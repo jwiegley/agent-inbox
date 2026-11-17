@@ -257,7 +257,8 @@ and `chat.css`, and the components under `src/ui/look`. What can be said of
 it without a browser is said by the unit tests under `test/policy` (the
 tokens' contrast from a declared table, the sheets' pinned declarations, the
 scans). What only a browser can say is measured on the gallery, in WebKit and
-in Chromium, by `e2e/gallery.spec.ts`.
+in Chromium, by `e2e/gallery.spec.ts`, and on the app's own screens by
+`e2e/look.spec.ts`.
 
 **The gallery** (`e2e/gallery/`) is a page of the tests' own: one entry of
 `states.tsx` for each state of each component, drawn by the app's own
@@ -314,6 +315,12 @@ it stands, the gallery's or the app's:
 | `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
 | `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
 | `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
+| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. The five roots are its rows: `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label, all quiet |
+| `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
+| `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
+| `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |
+| `consoleIs(guard, expected)` | The guard holds no violation and no error thrown in the page, and the console's error lines are exactly `expected`, in order; the three lists are then emptied, so that the lines a test named do not fail it at its end |
+| `cssomAdmitted(page, guard, field)` | With `field` focused, `--vvh` on the root reads a whole number of pixels and the guard holds no violation: the policy admits the one write of the CSSOM |
 
 `e2e/gallery.spec.ts` holds the gallery to: the floors in both themes, over
 the whole gallery and each page state, and under the pointer on a risky
@@ -326,6 +333,40 @@ scrolling; a field's focus and selection kept through a redraw beside it;
 hostile text staying text; nothing moving for a reader who asked for less
 motion; and a tap on the end of a row being the row's, and no hidden
 button's.
+
+`e2e/look.spec.ts` holds the app's own screens to the helpers, in the four
+projects, on the worker's paired page and on the unpaired screen of a profile
+of its own: each quiet screen left alone for 30 s asks for nothing; every
+screen and the pairing screen fit at the five widths; the one navigation is a
+bar at the foot at 390, a rail of 76 pixels at 800 and the head of the
+sidebar, 220 wide, at 1,200, and is the same node throughout, the first child
+of the app's root; a click on an entry names it alone the current one and
+loads nothing, and the focus goes to the root's heading at 700 or wider and
+not under it; the title and the Inbox entry's badge carry the counts' `badge`,
+the badge is read with its unit, and one of three digits stays inside its
+entry; every screen and the pairing screen meet the floors in both themes; a
+stored theme is on the root before the app is drawn, the two `theme-color`
+metas follow a fixed choice and come back on System, and another page of the
+browser shows the choice at its next load; the stores hold what `stores`
+lists after every route was visited; the unpaired screen's field admits the
+CSSOM write; the cover is opaque, the window's size and over everything while
+the page is told it is hidden; the focus and its ring survive the freshness
+line's tick; and the console holds nothing after the five roots and a reload.
+
+**A screen added to the app adds its row to `SCREENS`, in the same task**
+(the addendum's 12.2, rule 11): `look.spec.ts` then holds it to `idle`,
+`fits`, `contrast` and the console with no further line. A screen that polls
+says `quiet: false`, and its own test gives its reads to `idle` as `allowed`.
+
+**A route of a test and the service worker.** WebKit passes the requests of
+a page that a service worker controls by a test's `page.route`, though the
+worker listens for no request; Chromium does not. A paired page of the
+worker's profile is controlled from its second load on. So a test that
+answers the page's own requests (`look.spec.ts` replaces a sync's counts and
+holds the stream's opening, whose first frame is hera's own counts) first
+removes the worker's registration in the page and then loads it again, as
+`loadedAnew` of that spec does: the page that loads then is controlled by
+none, and its own start registers the worker anew for the load after it.
 
 ## Spikes
 

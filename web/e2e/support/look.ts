@@ -1,11 +1,15 @@
 // The look's shared browser assertions (the look-and-feel addendum, 10.1 and
 // 10.2): what only a browser can say of a page of the look, as helpers that a
 // spec calls on the gallery and on the app's own screens. Each takes the page
-// as it stands and reads it; none knows which page it is given. What a helper
-// runs in the page is a plain function of this file given to page.evaluate,
-// which has nothing of Node and nothing of src in it.
+// as it stands and reads it; none knows which page it is given, but SCREENS,
+// the table of the app's own screens, each of which a spec opens and then
+// holds to the helpers. What a helper runs in the page is a plain function of
+// this file given to page.evaluate, which has nothing of Node and nothing of
+// src in it.
 import { expect } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
+import { paced, WORKER_WAIT_MS } from "../fixtures";
+import { readEnv } from "./env";
 
 // The widths a screen is tried at: under the phone's, the phone's, and the first width of each wider layout, and the desktop's.
 export const WIDTHS = [320, 390, 700, 1100, 1440] as const;
@@ -249,4 +253,207 @@ export async function literal(page: Page, holders: string): Promise<void> {
     }
     expect(page.url()).toBe(here);
   }
+}
+
+// A screen of the app, as a spec reaches it: its name, how a page is brought
+// to it, ready to be read, and whether it is quiet. A quiet screen, left
+// alone, asks hera for nothing but its stream; a screen that polls says
+// `quiet: false`, and its own test names its reads to `idle`.
+export interface Screen { name: string; open(page: Page): Promise<void>; quiet: boolean }
+
+// A root of the app: opened by its path, one load of the many a spec makes in
+// a row, and ready once the root's heading reads its label.
+function root(name: string, path: string, label: string): Screen {
+  return {
+    name,
+    quiet: true,
+    open: async (page) => {
+      await paced(page);
+      await page.goto(path);
+      await expect(page.getByTestId("root-title")).toHaveText(label);
+    },
+  };
+}
+
+// The screens of the app, which the spec of the look (e2e/look.spec.ts) holds
+// to the helpers of this file. A task that adds a screen to the app adds its
+// row here, in the same task (the addendum, 12.2, rule 11).
+export const SCREENS: Screen[] = [
+  root("stream", "/stream", "Inbox"),
+  root("history", "/history", "Read"),
+  root("fleet", "/fleet", "Fleet"),
+  root("health", "/health", "Health"),
+  root("settings", "/settings", "Settings"),
+];
+
+// With no input for `seconds` the page began no request whose path no
+// expression of `allowed` matches: none at all as it stands, since the stream
+// is open already and its keepalives are bytes of that one answer, and no
+// requests. A screen that polls names its reads in `allowed`.
+//
+// The requests are counted in the browser alone. The development gateway's
+// log (gateway.log in the state directory) holds no line for a request it
+// answers, so there is nothing of them to count there.
+export async function idle(page: Page, seconds: number, allowed: RegExp[] = []): Promise<void> {
+  const began: string[] = [];
+  const note = (request: Request): void => {
+    const path = URL.canParse(request.url()) ? new URL(request.url()).pathname : request.url();
+    if (!allowed.some((one) => one.test(path))) began.push(request.method() + " " + path);
+  };
+  page.on("request", note);
+  try {
+    await page.waitForTimeout(seconds * 1_000);
+  } finally {
+    page.off("request", note);
+  }
+  expect(began, "the requests the page began in " + String(seconds) + " s with no input").toEqual([]);
+}
+
+// The layout that the app's root names at each of WIDTHS (the design, section 8).
+const LAYOUTS: Readonly<Record<(typeof WIDTHS)[number], string>> = { 320: "one", 390: "one", 700: "two", 1100: "three", 1440: "three" };
+
+// The least side of a control, in CSS pixels: 2.75rem.
+const TARGET = 44;
+
+interface Fit { window: [number, number]; document: [number, number]; body: [number, number]; cut: string[]; small: string[] }
+
+// In the page: the window's width and height, what the document and the body
+// hold of each, every label of the navigation that holds more than it shows,
+// and every visible control that is under `least` by `least`.
+function fit(least: number): Fit {
+  const cut: string[] = [], small: string[] = [];
+  for (const label of document.querySelectorAll(".nav-label"))
+    if (label.scrollWidth > label.clientWidth) cut.push((label.textContent ?? "") + " " + String(label.scrollWidth) + " in " + String(label.clientWidth));
+  for (const control of document.querySelectorAll("button, a, input, textarea, select")) {
+    const rect = control.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0 || getComputedStyle(control).visibility !== "visible") continue;
+    if (rect.width < least || rect.height < least)
+      small.push((control.getAttribute("data-testid") ?? control.tagName.toLowerCase() + "." + (control.getAttribute("class") ?? "")) + " " + String(rect.width) + " by " + String(rect.height));
+  }
+  return {
+    window: [window.innerWidth, window.innerHeight],
+    document: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+    body: [document.body.scrollWidth, document.body.scrollHeight],
+    cut,
+    small,
+  };
+}
+
+// The page fits its window at each of WIDTHS, the window's height kept (10.2):
+// the app's root names the layout of that width; neither the document nor the
+// body holds more than the window shows, across or down; every label of the
+// navigation fits its entry; and no visible control is under 44 by 44. The
+// window is given back the size it had.
+export async function fits(page: Page): Promise<void> {
+  const whole = page.viewportSize();
+  if (whole === null) throw new Error("the page has no viewport of its own to change");
+  try {
+    for (const width of WIDTHS) {
+      const at = "at " + String(width) + " wide";
+      await page.setViewportSize({ width, height: whole.height });
+      await expect(page.getByTestId("app"), at).toHaveAttribute("data-layout", LAYOUTS[width]);
+      const found = await page.evaluate(fit, TARGET);
+      expect(found.window, at).toEqual([width, whole.height]);
+      for (const [what, [across, down]] of [["the document", found.document], ["the body", found.body]] as const) {
+        expect(across, at + ": " + what + " across").toBeLessThanOrEqual(width);
+        expect(down, at + ": " + what + " down").toBeLessThanOrEqual(whole.height);
+      }
+      expect(found.cut, at + ": the labels of the navigation that are cut").toEqual([]);
+      expect(found.small, at + ": the controls under 44 by 44").toEqual([]);
+    }
+  } finally {
+    await page.setViewportSize(whole);
+  }
+}
+
+// The one database, its nine stores (the design, 7.3) in the order of their
+// names, the one key of its store `settings`, and the eight keys that record
+// may hold (store/settings.ts).
+const DATABASE = "inbox";
+const STORES: readonly string[] = ["audit", "cache", "drafts", "journal", "key", "marks", "outbox", "settings", "timing"];
+const SETTINGS = "settings";
+const SETTINGS_KEYS: readonly string[] = [
+  "hold_seconds", "full_swipe", "double_hold", "full_swipe_tripped_at", "full_swipe_trip_corrected", "full_swipe_trip_answers", "theme", "quick_replies",
+];
+
+interface Kept { local: number; session: number; cookie: string; databases: string[]; caches: string[] }
+
+// In the page: everything a script of the origin can find kept, by its name,
+// once the worker is active, whose install opens the bundle's cache, or
+// `within` ms have passed.
+async function kept(within: number): Promise<Kept> {
+  if ("serviceWorker" in navigator)
+    await Promise.race([navigator.serviceWorker.ready, new Promise((lapsed) => { setTimeout(lapsed, within); })]);
+  return {
+    local: localStorage.length, session: sessionStorage.length, cookie: document.cookie,
+    databases: (await indexedDB.databases()).map((database) => database.name ?? ""), caches: await caches.keys(),
+  };
+}
+
+interface Stored { stores: string[]; keys: string[]; fields: string[] }
+
+// In the page: the stores of the database `p.database`, which is there
+// already, in the order of their names; the keys of its store `p.settings`;
+// and the keys of the record under the key of that same name. The database
+// is opened as it stands: an opening that would make or change it is given up.
+async function stored(p: { database: string; settings: string }): Promise<Stored> {
+  const db = await new Promise<IDBDatabase>((opened, failed) => {
+    const request = indexedDB.open(p.database);
+    request.onupgradeneeded = () => { request.transaction?.abort(); };
+    request.onsuccess = () => { opened(request.result); };
+    request.onerror = () => { failed(request.error ?? new Error("the database could not be opened")); };
+  });
+  try {
+    const stores = [...db.objectStoreNames].sort();
+    if (!stores.includes(p.settings)) return { stores, keys: [], fields: [] };
+    const store = db.transaction(p.settings).objectStore(p.settings);
+    const read = <T>(request: IDBRequest<T>): Promise<T> => new Promise((done, failed) => {
+      request.onsuccess = () => { done(request.result); };
+      request.onerror = () => { failed(request.error ?? new Error("the store could not be read")); };
+    });
+    const [keys, record] = await Promise.all([read(store.getAllKeys()), read<unknown>(store.get(p.settings))]);
+    return { stores, keys: keys.map(String), fields: typeof record === "object" && record !== null ? Object.keys(record) : [] };
+  } finally {
+    db.close();
+  }
+}
+
+// What the page keeps is what the design lists, and no more (7.3; 10.2):
+// IndexedDB holds the one database `inbox`, with exactly the nine stores; its
+// store `settings` holds at most the one key `settings`, and that record's
+// keys are among the eight; localStorage and sessionStorage are empty, and no
+// cookie is set; and the cache storage holds the bundle's one cache.
+export async function stores(page: Page): Promise<void> {
+  const found = await page.evaluate(kept, WORKER_WAIT_MS);
+  expect(found, "what the origin keeps, by name").toEqual({ local: 0, session: 0, cookie: "", databases: [DATABASE], caches: ["inbox-" + readEnv().bundle] });
+  const inside = await page.evaluate(stored, { database: DATABASE, settings: SETTINGS });
+  expect(inside.stores, "the stores of the database").toEqual(STORES);
+  expect(inside.keys.filter((key) => key !== SETTINGS), "the keys of the store `settings` beyond its one").toEqual([]);
+  expect(inside.fields.filter((field) => !SETTINGS_KEYS.includes(field)), "the keys of the settings beyond the eight").toEqual([]);
+}
+
+// The console is what the test provoked (10.2): the guard holds no violation
+// of the policy and no error thrown in the page, and the console's error
+// lines are exactly `expected`, in their order. The three lists are then
+// emptied, so that the lines the test named do not fail it at its end.
+export function consoleIs(guard: { console: string[]; violations: string[]; errors: string[] }, expected: string[]): void {
+  expect(guard.violations, "the violations of the policy").toEqual([]);
+  expect(guard.errors, "the errors thrown in the page").toEqual([]);
+  expect(guard.console, "the console's error lines").toEqual(expected);
+  guard.violations.length = 0;
+  guard.errors.length = 0;
+  guard.console.length = 0;
+}
+
+// The policy admits the one write of the CSSOM (10.2; 3.3): with `field`
+// focused, the root's --vvh, which the viewport's module writes there, reads a
+// whole number of pixels, and the guard holds no violation. A violation's
+// report is a task of the page's, and reaches the guard in its order: the
+// guard is read once a task queued after the write has run.
+export async function cssomAdmitted(page: Page, guard: { violations: string[] }, field: Locator): Promise<void> {
+  await field.focus();
+  await expect(field).toBeFocused();
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--vvh").trim()), "--vvh on the root").toMatch(/^\d+px$/);
+  await page.evaluate(() => new Promise<void>((ran) => { setTimeout(ran, 0); }));
+  expect(guard.violations, "the violations of the policy").toEqual([]);
 }
