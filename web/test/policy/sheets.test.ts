@@ -644,6 +644,13 @@ describe("base.css", () => {
       "font-size": "var(--fs-3)", "color": "var(--text)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
     });
     expectDecls(base, ".row-mark", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    // A row's parts stand inside the row's control, a button, whose weight is
+    // 600 and which the row variant leaves as it is. The name alone keeps
+    // that weight (4.3); the host, the age, the line and the marks each say
+    // their own, so that the name is told from the line by its weight.
+    expect(decl(base, ".btn", "font-weight")).toBe("600");
+    expect(decl(base, ".btn--row", "font-weight")).toBeNull();
+    for (const quiet of [".row-host", ".row-age", ".row-line", ".row-mark"]) expectDecls(base, quiet, { "font-weight": "400" });
     expectDecls(base, '.row-mark[data-tone="attention"]', { "color": "var(--attention)" });
     expectDecls(base, '.row-mark[data-tone="danger"]', { "color": "var(--danger)" });
     expectDecls(base, ".row-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--accent)" });

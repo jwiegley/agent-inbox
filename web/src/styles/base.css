@@ -1249,14 +1249,19 @@ time {
   text-overflow: ellipsis;
 }
 
-/* The host, after its middle dot. */
+/* The host, after its middle dot. A row's parts stand inside the row's
+   control, a button, and a button's weight is 600: the name keeps it, and
+   the host, the age, the line and the marks each say their own, so that the
+   name is told from the line by its weight. */
 .row-host {
+  font-weight: 400;
   color: var(--text-muted);
 }
 
 /* The age, at the far end. */
 .row-age {
   font-size: var(--fs-1);
+  font-weight: 400;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   text-align: end;
@@ -1265,6 +1270,7 @@ time {
 /* The row's line: two lines of it, and a long word broken where it must be. */
 .row-line {
   font-size: var(--fs-3);
+  font-weight: 400;
   color: var(--text);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -1280,6 +1286,7 @@ time {
   align-items: center;
   gap: var(--s-2);
   font-size: var(--fs-2);
+  font-weight: 400;
   color: var(--text-muted);
 }
 
