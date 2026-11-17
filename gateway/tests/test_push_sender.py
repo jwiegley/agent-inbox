@@ -3,13 +3,16 @@
 composer's own, what an acceptance writes, and what an answer that is none does: the retries, an expiry, a device's
 own outage, the `push-down` notice and the push carrier's health; and a close, which each device is sent the line of
 where its own card stands and never a clear. Each test stands on `push_ctx`, whose push service is the fixture
-fleet's fake with no socket, and time is the context's clock."""
+fleet's fake with no socket, and time is the context's clock; the last test alone makes a sender with no `post` and
+serves that fake on a free port of 127.0.0.1, so that the sender's own call is run once (`pushcall.send`)."""
 import hashlib
 import json
 import logging
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
+from aiohttp.test_utils import TestServer
 
 from agent_inbox.api.reads import current_counts
 from agent_inbox.clock import ts
@@ -17,13 +20,13 @@ from agent_inbox.devfleet import fakepush
 from agent_inbox.health import Notices
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.model import summary_tag, tag_of
-from agent_inbox.notify import compose, push
+from agent_inbox.notify import compose, push, pushcall, webpush
 from agent_inbox.notify.compose import encode
 from agent_inbox.notify.pushcall import Answer
 from agent_inbox.pairing import revoke_device
 from agent_inbox.store import get_item, meta_get, notification, put_item, set_notified, txn
 from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
-from tests.helpers import CTX_NOW, contract_blocks, poll, push_ctx, pushes, run
+from tests.helpers import CTX_NOW, contract_blocks, enrol_web, poll, push_ctx, pushes, run
 from tests.test_policy import leave
 
 D1 = json.loads(contract_blocks("1.7")[0])
@@ -683,3 +686,35 @@ def test_an_acceptance_that_arrives_after_its_subscription_ended_writes_no_card(
     sender.post = to_fake
     assert run(sender.pump(CTX_NOW)) == 1 and cards(ctx) == {(pad, item["tag"]): ("sent", 1)}
     assert notification(ctx.db, item["tag"])["result"] == "pushed" and ctx.notifier.sender.sent_today(CTX_NOW) == 1
+
+
+# M24 of the notifications' whole-branch review, as ruled: every other test's push sender is handed the fake with no
+# socket (`fakepush.poster`), so nothing held the sender's own call. This one makes a sender with no `post` and
+# pumps it against the fleet's fake served on a free port of 127.0.0.1, which is no real push service.
+
+def test_a_sender_given_no_post_sends_by_the_one_call_and_the_served_fake_opens_what_it_sent(tmp_path, monkeypatch):
+    ctx, _, _ = push_ctx(tmp_path, browsers=0)
+    mac, item = enrol_web(ctx, 1, "Mac Safari"), poll(ctx)
+    sender = push.PushSender(ctx, ctx.vapid)                # as `server.build_context` makes production's
+    # the served fake judges a call's token at the wall clock (`fakepush.app`): here that is the context's clock
+    monkeypatch.setattr(fakepush, "time", SimpleNamespace(time=ctx.clock.now))
+
+    async def go():
+        async with TestServer(fakepush.app(ctx.cfg)) as served:
+            made = fakepush.new_subscription(ctx.cfg, port=served.port)
+            push.subscribe(ctx.db, mac, pushcall.usable(made["endpoint"], ctx.cfg.env), webpush.unb64u(made["p256dh"]),
+                           webpush.unb64u(made["auth"]), CTX_NOW)
+            with txn(ctx.db):
+                sender.enqueue(mac, item["tag"], "item", CTX_NOW, level="active")
+            return await sender.pump(CTX_NOW)
+
+    assert run(go()) == 1 and sender.queued() == []
+    made = card_of(ctx, item)
+    (call,) = fakepush.calls(ctx.cfg)
+    assert (call["status"], call["problem"], call["vapid"]) == (201, None, "ok")
+    assert (call["ttl"], call["topic"], call["urgency"]) == (86400, item["tag"], "high")
+    assert call["payload"] == {"v": 1, "kind": "item", "tag": item["tag"], "title": made["title"], "body": made["body"],
+                               "level": "active", "path": "/item/" + item["tag"],
+                               "badge": current_counts(ctx)["badge"], "at": ts(CTX_NOW)}
+    assert cards(ctx) == {(mac, item["tag"]): ("sent", 1)} and push.subscription(ctx.db, mac)["last_ok_at"] == CTX_NOW
+    assert notification(ctx.db, item["tag"])["result"] == "pushed"
