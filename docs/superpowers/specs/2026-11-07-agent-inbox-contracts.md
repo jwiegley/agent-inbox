@@ -87,7 +87,7 @@ option key     [1-9][0-9]? for a router card's numbers; [A-Z] for a steward's le
 
 - A lowercase UUID is required: Swift's `UUID().uuidString` is uppercase, and the app must lowercase it. The gateway refuses an uppercase one with 400, so that one answer never has two spellings.
 - Ids appear in URL paths without percent-encoding: every id alphabet above is legal in a path segment as it stands.
-- **The gateway's notice checks** (`pipe:<check>:<episode>`, §8.1): `scanner-silent`, `host-<host>`, `router-drift`, `router-changed`, `refresh-failed`, `build-unapproved`, `reconcile`, `answer-unsigned`, `not-applied`, `breaker`, `roster-unseen`, `ha-down`, `ha-limit`, `ha-refused` and `ha-unsent`. The episode counts up from 1 for each check each time its condition newly arises.
+- **The gateway's notice checks** (`pipe:<check>:<episode>`, §8.1): `scanner-silent`, `host-<host>`, `router-drift`, `router-changed`, `refresh-failed`, `build-unapproved`, `reconcile`, `answer-unsigned`, `not-applied`, `breaker`, `roster-unseen`, `ha-down`, `ha-limit`, `ha-refused`, `ha-unsent` and `push-down`. The episode counts up from 1 for each check each time its condition newly arises.
 - **The pseudo device `ha`** stands where a device id would for an answer from a notification (C7.7). It is outside the device id's alphabet, so it is never a device of the roster, and no key id names it.
 
 ### 0.6 Errors (§12.7; CC-7)
@@ -2756,6 +2756,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `nonce_invalid` | 409 | `That button no longer works.` |
 | `nonce_used` | 409 | `That button was already used.` |
 | `nonce_expired` | 409 | `That button has expired.` |
+| `push_off` | 409 | `Web push is not set up on hera.` |
 | `resync` | 410 | `Too far behind: reloading.` |
 | `too_large` | 413 | `Request too large.` |
 | `idempotency_mismatch` | 422 | `That answer was already sent with different content.` |
@@ -2784,6 +2785,8 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `unknown_commit` | 422 | `Unknown commit.` |
 | `review_altered` | 422 | `Masked or invisible content in the diff: approve it at hera's terminal.` |
 | `invalid_hold` | 422 | `The hold must be 0 to 10 seconds.` |
+| `push_host_refused` | 422 | `This browser's push service is not one hera sends to.` |
+| `no_subscription` | 422 | `Web push is not on for this browser.` |
 | `rate_limited` | 429 | `Too many requests: wait {n} s.` |
 | `device_rate` | 429 | `Too many answers in a minute: wait a moment.` |
 | `refresh_too_soon` | 429 | `A refresh was asked for in the last 6 hours.` |
@@ -2943,8 +2946,11 @@ The item's `ask`, by check:
 | `ha-limit` | `Home Assistant's limit: {n} of 500 today` |
 | `ha-refused` | `Notification answer refused: {secret, host or user}` |
 | `ha-unsent` | `Gateway restarted with {n} unsent notifications`; for one, `Gateway restarted with 1 unsent notification` |
+| `push-down` | `Web push down since {time}` |
 
 The four `ha-` notices' episodes (CC-60): `ha-down` is open while C7.9's condition holds, its `{time}` the failure that opened it; `ha-limit` is one episode a UTC day, opened by a report that names the rate limit, its `{n}` the day's count then (C7.4); `ha-refused` is one episode while refusals for the secret, the host or the user come, ended after 24 hours without one, its `{secret, host or user}` one of the words `secret`, `host` and `user` (C7.4); and `ha-unsent` is one event at a start, its `{n}` the notifications found unsent (C7.9). How each ends: `ha-down` is cleared when its condition ends, with C1.5's `Running again {time}`; `ha-limit` at midnight UTC and `ha-refused` after its 24 hours are settled, not cleared, each notice left in the stream until John reads it, as an event's is; and `ha-unsent`, an event, stays until he reads it. All four are time-sensitive; `ha-down` alone is never sent to Home Assistant (C7.8).
+
+The `push-down` notice's episode (C7.10): it is open while every device that holds a push subscription is in its outage, and is cleared by the first push that a push service accepts. It is time-sensitive.
 
 ### 11.9 The doing line (§10.3; CC-56)
 
@@ -3013,8 +3019,9 @@ The gateway composes every notification it posts (C7.2) from these, and the comp
 | the other buttons | `Later`; `Open`; `Reply`; `Mark read`; `Done for now` |
 | the summary's title | `Agent inbox` |
 | the summary's body, the first two when all its items are on one host and none of them is Positron's (C7.8) | `{n} blocking items from {host}`; `1 blocking item from {host}`; `{n} blocking items`; `1 blocking item` |
+| the body of a web push test (C7.10) | `Notifications are on for this browser.` |
 
-A replacement's lines are C11.5's.
+A web push test's title is the summary's. A replacement's lines are C11.5's.
 
 ## 12. Test vectors
 

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from agent_inbox import health
 from agent_inbox.ids import PIPE_CHECKS
+from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
                                already_answered_line, BREAKER_TRIPPED_WEB, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE,
                                DELIVERY, NOTICE_ASKS, NOTICE_ASKS_ONE, REASONS, REPLY_MOST, SENDING_LINE,
@@ -19,8 +20,9 @@ def test_refusal_table_is_c11_1():
     # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it. Amended for the
     # whole-branch review's finding on gitrepo.py:79 and M36 (the coordinator's rulings): `review_altered` and
     # `review_stale`, the phone's two refusals of an approval whose review it may not approve; phase 2A's `one_line`
-    # and `placeholder_text`; phase 2B's `session_not_listed`; phase 2C's nine of the notification answer intake
-    assert len(REFUSALS) == 79
+    # and `placeholder_text`; phase 2B's `session_not_listed`; phase 2C's nine of the notification answer intake; web
+    # push's three
+    assert len(REFUSALS) == 82
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers paused on hera.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -99,8 +101,9 @@ def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
     # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale; phase 2A: one_line,
     # and placeholder_text, a Reply's or a No, then chat's text that is its field's own placeholder; phase 2B:
-    # session_not_listed; phase 2C: the intake's nine (ha_action to ha_device, unknown_tag, the three nonce refusals)
-    assert len(rows) == 79
+    # session_not_listed; phase 2C: the intake's nine (ha_action to ha_device, unknown_tag, the three nonce refusals);
+    # web push: push_off, push_host_refused, no_subscription
+    assert len(rows) == 82
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
@@ -479,8 +482,8 @@ def test_the_held_line_without_its_title_is_an_entry_of_its_own():
 # Phase 2A (the amended contracts): a Reply, a held Chat and a No, then chat; the direct route's delivery lines.
 
 def test_phase_2a_refusals():
-    # 69 in phase 2A; phase 2B: session_not_listed; phase 2C: the intake's nine
-    assert len(REFUSALS) == 79 and len(contract_table("11.1")) == 79
+    # 69 in phase 2A; phase 2B: session_not_listed; phase 2C: the intake's nine; web push: its three
+    assert len(REFUSALS) == 82 and len(contract_table("11.1")) == 82
     assert REFUSALS["one_line"] == (422, "One line only: no line break or tab.")
     assert REFUSALS["placeholder_text"] == (422, "That is the field's own placeholder: word it differently.")
     assert REFUSALS["resend_needs_pane"] == (422, "Not sent: the session is no longer listed.")
@@ -548,7 +551,7 @@ def test_doing_lines_are_c11_9_row_for_row():
 
 
 def test_session_not_listed_is_c11_1s_row():
-    assert len(REFUSALS) == 79 and len(contract_table("11.1")) == 79  # phase 2C: the intake's nine
+    assert len(REFUSALS) == 82 and len(contract_table("11.1")) == 82  # phase 2C: the intake's nine; web push's three
     assert REFUSALS["session_not_listed"] == (404, "Session not listed.")
     assert list(REFUSALS)[list(REFUSALS).index("not_a_steward") + 1] == "session_not_listed"
 
@@ -569,7 +572,7 @@ def test_the_fleet_headers_failure_lines_name_the_sources_health_serves():
 # checks, the three words of `ha-refused`, C11.5's replacements, C11.11's notification lines and the breaker's causes.
 
 def test_the_intakes_refusals_are_c11_1s_rows():
-    assert len(REFUSALS) == 79 == len(contract_table("11.1"))
+    assert len(REFUSALS) == 82 == len(contract_table("11.1"))
     assert {code: REFUSALS[code] for code in ("ha_action", "ha_secret", "ha_source", "ha_user", "ha_device",
                                               "unknown_tag", "nonce_invalid", "nonce_used", "nonce_expired")} == {
         "ha_action": (400, "Notification answer refused: its action is not the inbox's."),
@@ -587,11 +590,12 @@ def test_each_refusal_stands_where_c11_1_has_it():
     assert list(REFUSALS) == [quoted(row[0])[0] for row in contract_table("11.1")]
 
 
-def test_pipe_checks_are_c0_5s_fifteen():
+def test_pipe_checks_are_c0_5s_sixteen():
     text = CONTRACTS.read_text(encoding="utf-8")
     listed = next(line for line in text.split("\n") if line.startswith("- **The gateway's notice checks**"))
     assert tuple(re.findall(r"`([a-z<>-]+)`", listed.split("):", 1)[1].split(". The episode")[0])) == PIPE_CHECKS
-    assert PIPE_CHECKS[-4:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent") and len(PIPE_CHECKS) == 15
+    assert (PIPE_CHECKS[-5:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down")
+            and len(PIPE_CHECKS) == 16)
 
 
 def test_ha_unsent_counts_one_notification_in_the_singular():
@@ -626,10 +630,10 @@ def test_replacements_are_c11_5():
 
 def test_notification_lines_are_c11_11_row_for_row():
     rows = contract_table("11.11")
-    assert len(rows) == 10 == len(NOTIFICATION)
+    assert len(rows) == 11 == len(NOTIFICATION)
     assert [tuple(quoted(row[1])) for row in rows] == list(NOTIFICATION.values())
     assert list(NOTIFICATION) == ["kind", "title", "option", "default", "positron", "unfit", "answer", "button",
-                                  "summary_title", "summary"]
+                                  "summary_title", "summary", "push_test"]
     assert NOTIFICATION["kind"] == tuple(KIND_LABELS.values()) == ("POLL", "YES/NO", "CHAT", "NOTICE")
     assert NOTIFICATION["title"] == ("{kind} · {title} · {host}", "{kind} ! · {title} · {host}", "{kind} · {host}",
                                      "{kind} ! · {host}")
@@ -656,3 +660,22 @@ def test_the_reports_steward_line_is_c8_11s():
     said = [text for row in contract_section("8.11").split("\n") for text in quoted(row)]
     assert said.count(REPORT_LINES["steward_lines"]) == 1
     assert placeholders(REPORT_LINES["steward_lines"]) == {"lines", "stewards", "missed", "paged_twice", "undecided"}
+
+
+# Web push (C7.10): its three refusals, the notice of its outage and the body of its test.
+
+def test_web_pushs_three_refusals_its_notice_and_its_tests_line():
+    assert {code: REFUSALS[code] for code in ("push_off", "push_host_refused", "no_subscription")} == {
+        "push_off": (409, "Web push is not set up on hera."),
+        "push_host_refused": (422, "This browser's push service is not one hera sends to."),
+        "no_subscription": (422, "Web push is not on for this browser.")}
+    codes = list(REFUSALS)
+    assert codes[codes.index("nonce_expired") + 1] == "push_off"
+    assert codes[codes.index("invalid_hold") + 1:][:2] == ["push_host_refused", "no_subscription"]
+    assert PIPE_CHECKS[-1] == "push-down" and NOTICE_ASKS["push-down"] == "Web push down since {time}"
+    assert line(NOTICE_ASKS["push-down"], TZ, time="2026-11-07T22:02:00.000Z") == "Web push down since 14:02"
+    notice = shape_pipe("push-down", 1, "Web push down since 14:02", 1794090010.0, "hera", None)
+    assert notice["id"] == "pipe:push-down:1" and notice["time_sensitive"]["value"] is True
+    assert list(NOTIFICATION)[-1] == "push_test"
+    assert NOTIFICATION["push_test"] == ("Notifications are on for this browser.",)
+    assert not any(text.endswith("!") for _, text in REFUSALS.values())
