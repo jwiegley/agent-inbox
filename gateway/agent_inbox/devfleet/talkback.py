@@ -7,8 +7,10 @@ gateway reads the session as agent-deck and the copy's transcript reader would r
   set` changed it since (`fleet.set_session`, which takes the live `status` and `substate` out again with
   `clear_live`, so that the row it wrote is the one listed). `live_substate` is the one reading of the session's
   substate now. With them, `response_at`, when that response was said, which `write_live` stamps and no caller
-  gives; and the `form` in which the session's menu or dialog was last opened again (`fleet.rearm_menu`), null for
-  its own, which no row shows and `fleet.up` starts a lacking pane by.
+  gives; the `form` in which the session's menu or dialog was last opened again (`fleet.rearm_menu`), null for
+  its own, which no row shows and `fleet.up` starts a lacking pane by; and `step`, the step of a form's pane, null or
+  absent for a session that draws none, which nothing but a form's pane writes (`panes.form`) and nothing reads but
+  `fleet.questions`, and that only while the session's substate is `interactive-menu`.
 - Its transcript's records, as Claude writes them: a human prompt, and the assistant's turn that answers it.
 - The scripted replies of the fixture sessions that are not the steward, whose answers are `fixture_steward`'s.
 
@@ -21,7 +23,7 @@ import uuid
 from pathlib import Path
 
 LIVE = Path("fleet") / "live"  # under the state directory
-LIVE_KEYS = ("status", "substate", "last_activity_at", "response", "response_at", "form")
+LIVE_KEYS = ("status", "substate", "last_activity_at", "response", "response_at", "form", "step")
 
 # Each fixture session's replies, by its title, in the order a session gives them, going round once all are given.
 # dev-prose's second ends with a question, so that the app offers its chips.

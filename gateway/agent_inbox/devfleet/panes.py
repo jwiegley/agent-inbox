@@ -1,13 +1,22 @@
 """The fixture fleet's pane programs (Task 39; Task 12 of the dialog plan): what each fixture session's tmux pane runs,
-as `python3 -u panes.py menu|permission|permission-esc|prose|steward <state> <title>`, and the screens they draw, which
-`fleet` takes for each session's transcript and last response, so that a pane, its transcript and agent-deck's answers
-agree. As a script it uses the standard library alone, and `talkback` from its own directory.
+as `python3 -u panes.py menu|permission|permission-esc|prose|steward|form <state> <title>`, and the screens they draw,
+which `fleet` takes for each session's transcript and last response, so that a pane, its transcript and agent-deck's
+answers agree. As a script it uses the standard library alone, and `talkback` from its own directory.
 
 - `menu` draws MENU, a real Claude menu, the director's own fixture; it moves the selection on the arrow keys, and on
   row 3, Type something., the printable keys build a draft drawn in place of the label, which Backspace edits and C-u
   or Esc clears. Enter on row 1, row 2 or a drafted row 3 answers the AskUserQuestion call with that label or the
   draft, and Claude says it will use it; Enter on row 4, Chat about this, answers that John wants to clarify, and
   Claude asks what.
+- `form` draws dev-menu's two-question form, which `fleet.rearm_menu` opens in place of its menu (`dev-fleet menu
+  dev-menu --form`): below FORM_PREAMBLE, what Claude said, one AskUserQuestion call of FORM's two questions as
+  Claude's multi-question dialog, a tab for each (`form_tab`) and then the review (`form_review`). On a tab, Enter on
+  an option takes its label as that tab's answer, and on a drafted Type something. the draft; Enter on Chat about this
+  answers the whole call, as the menu's does, and Claude asks what. On the review, Submit answers the call with each
+  question and its answer, and Claude says it will use them; Cancel rejects the call as a plain No does. The form
+  goes forward only, and a pane started again while its call is open begins at the first tab. Before it draws a step
+  it writes that step to the session's live state (`step`), by which the scanner's stand-in names the question that
+  the pane asks now (`asked`).
 - `permission` draws PERMISSION, a Bash permission dialog whose No row is an input row, as the director's reader reads
   one (`discord_qna.permission_read`): `No` while the selection is elsewhere and nothing is typed, NO_PLACEHOLDER
   while it is selected and empty, and `No, <draft>` with a draft, which the printable keys build there. Enter on row 1
@@ -81,6 +90,33 @@ MENU_CLARIFY = ("The user wants to clarify these questions. This means they may 
                 "or questions for you. Take their response into account and then reformulate the questions if "
                 "appropriate. Start by asking them what they would like to clarify.")
 MENU_CLARIFY_REPLY = "What would you like to clarify about the policy?"
+
+# dev-menu's two-question form (`form`): what Claude says above the dialog, and the two questions of its one
+# AskUserQuestion call, each `(header, question, ((label, description), ...))`. No label holds a word of the risk
+# vocabulary (`shape.risk.VOCAB`) or of the router's custom-choice pattern, and no question's two options read as a yes
+# and a no, so that each tab is a routine poll. Claude's characters are written by their escapes: the box's bar, a tab
+# not yet answered and one answered, Submit's tick, the two arrows and the review's dot.
+FORM_PREAMBLE = "Two questions before the evaluation runs."
+FORM = (
+    ("Lanes", "Which lanes should the evaluation cover?", (
+        ("All lanes (Recommended)", "Every lane of the fixture store."),
+        ("Changed lanes only", "The lanes changed since the last run."))),
+    ("Records", "Which records should the evaluation keep?", (
+        ("Every record (Recommended)", "One record for each lane."),
+        ("Failures only", "The failed lanes' records."),
+        ("No records", "The summary line alone."))),
+)
+REVIEW_HEADING = "Review your answers"
+REVIEW_ASK = "Ready to submit your answers?"
+REVIEW_SUBMIT, REVIEW_CANCEL = 1, 2
+FORM_CLARIFY_REPLY = "What would you like to clarify about the evaluation?"
+# For each form of the menu that draws a line of its own above the dialog (`fleet.FORMS`), that line, which the
+# call's record holds as its text (`fleet.rearm_menu`).
+PREAMBLES = {"form": FORM_PREAMBLE}
+_BAR, _TODO, _DONE, _TICK, _LEFT, _RIGHT, _DOT = "\u2502", "\u2610", "\u2612", "\u2714", "\u2190", "\u2192", "\u25cf"
+_SHORT_RULE = "\u2500" * 22  # the rule above Chat about this, as MENU has it
+_CHAT_LABEL = "Chat about this"
+_FORM_FOOTER = "Enter to select \u00b7 Tab/Arrow keys to navigate \u00b7 Esc to cancel"
 
 # dev-permission's pane: a Bash call's permission dialog, below the response its call follows. Its No row is an input
 # row, drawn here as it stands while the selection is elsewhere and nothing is typed; PERMISSION_ESC is the dialog
@@ -297,6 +333,90 @@ def menu(state: Path, title: str) -> None:
     composer(response)
 
 
+def form_tabs(done: int) -> str:
+    """A form's line of tabs: the left arrow; each question's header after its box, the answered box for the first
+    `done` of them and the empty one for the rest; then Submit after its tick, and the right arrow."""
+    tabs = "".join(f"{_DONE if n < done else _TODO} {header}  " for n, (header, _, _) in enumerate(FORM))
+    return f"{_LEFT}  {tabs}{_TICK} Submit  {_RIGHT}"
+
+
+def _form_head(done: int) -> list[str]:
+    """What stands above a form's tab and above its review: FORM_PREAMBLE as what Claude said, the rule, the line of
+    tabs with `done` of them answered, and an empty line."""
+    return [*_said(FORM_PREAMBLE), RULE, form_tabs(done), ""]
+
+
+def form_tab(index: int, answers: tuple[str, ...]) -> str:
+    """The screen of the form's question `index`, counted from 0, with `len(answers)` tabs answered and the marker on
+    row 1: the head (`_form_head`), the question after the box's bar, then its rows, the question's options, each with
+    its description under it, Type something., the short rule and Chat about this, as MENU has them, and the
+    footer."""
+    _, question, options = FORM[index]
+    rows = []
+    for n, (label, description) in enumerate(options, 1):
+        rows += [f"{MARKER if n == 1 else ' '} {n}. {label}", f"     {description}"]
+    return "\n".join([*_form_head(len(answers)), f"{_BAR} {question}", "", *rows,
+                      f"  {len(options) + 1}. {TEXT_PLACEHOLDER}", _SHORT_RULE, f"  {len(options) + 2}. {_CHAT_LABEL}",
+                      _FORM_FOOTER, ""])
+
+
+def form_review(answers: tuple[str, ...]) -> str:
+    """The form's review, line for line the director's own fixture's (`director/test_discord_qna.py`'s
+    CLAUDE_REVIEW): the head with every tab answered, the heading, each question after the bar and the dot with its
+    answer of `answers` under it after the arrow, the ask, its two rows with the marker on Submit, two empty lines
+    and the rule."""
+    said = []
+    for (_, question, _), answer in zip(FORM, answers, strict=True):
+        said += [f" {_BAR} {_DOT} {question}", f"   {_RIGHT} {answer}"]
+    return "\n".join([*_form_head(len(FORM)), REVIEW_HEADING, "", *said, "", REVIEW_ASK, "",
+                      f"{MARKER} {REVIEW_SUBMIT}. Submit answers", f"  {REVIEW_CANCEL}. Cancel", "", "", RULE, ""])
+
+
+def asked(form: str | None, step: object) -> str:
+    """The question that a menu's pane asks now, which the scanner's stand-in offers the copy (`fleet.questions`):
+    MENU_QUESTION with no form. For the form `form`, whose pane (`form`) keeps its `step` in the session's live
+    state, the question of tab `step`, counted from 1, REVIEW_ASK for the step after the last question, and the first
+    question for a step that is neither, as before the pane has written one."""
+    if form != "form":
+        return MENU_QUESTION
+    questions = [question for _, question, _ in FORM]
+    if type(step) is not int or not 1 <= step <= len(questions) + 1:
+        return questions[0]
+    return REVIEW_ASK if step > len(questions) else questions[step - 1]
+
+
+def form(state: Path, title: str) -> None:
+    """The program `form`: a composer below the session's last response where its transcript holds no open call; else
+    the form's tabs in their order and then its review, each drawn by `choose`, and before each is drawn its step
+    written to the session's live state, counted from 1, the review's the number of questions and one. A tab's Enter
+    on an option takes that label as the tab's answer, as drawn, `(Recommended)` and all; on Type something. with a
+    draft it takes the draft, and with none it is not taken; on Chat about this it answers the whole call with
+    MENU_CLARIFY, and Claude replies FORM_CLARIFY_REPLY. The review's Submit answers the call with each question and
+    its answer, and Claude says it will use them; its Cancel rejects the call as a plain No does, with no reply. No
+    key goes back a tab, and nothing of the answers is kept but here, so that a pane started again while its call is
+    open begins at the first tab."""
+    if not _asks(state, title):
+        return composer(_last_response(state, _row(state, title)))
+    tty.setraw(0)
+    session = _row(state, title)["id"]
+    answers: tuple[str, ...] = ()
+    for index in range(len(FORM)):
+        talkback.write_live(state, session, step=index + 1)
+        screen = form_tab(index, answers)
+        draft_row = input_row(screen)  # Type something., and Chat about this the row after it
+        selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state))
+        if selected == draft_row + 1:
+            return composer(_answer(state, title, MENU_CLARIFY, reply=FORM_CLARIFY_REPLY))
+        answers += (draft if selected == draft_row else labels(screen)[selected],)
+    talkback.write_live(state, session, step=len(FORM) + 1)
+    selected, _ = choose(form_review(answers), lambda n, typed: True)
+    if selected == REVIEW_CANCEL:
+        return composer(_answer(state, title, REJECTED + REJECTED_STOP, rejected=True))
+    pairs = ", ".join(f'"{question}"="{answer}"' for (_, question, _), answer in zip(FORM, answers))
+    composer(_answer(state, title, f"User has answered your questions: {pairs}. You can now continue with the user's "
+                                   "answers in mind.", reply=f"Using {' and '.join(answers)} for the evaluation."))
+
+
 def permission(state: Path, title: str, screen: str = PERMISSION) -> None:
     if not _asks(state, title):
         return composer(_last_response(state, _row(state, title)))
@@ -349,7 +469,8 @@ def composer(response: str) -> None:
 PROGRAMS = {"menu": menu, "permission": permission,
             "permission-esc": lambda state, title: permission(state, title, PERMISSION_ESC),
             "prose": lambda state, title: composer(_last_response(state, _row(state, title))),
-            "steward": lambda state, title: composer(_last_response(state, _row(state, title)))}
+            "steward": lambda state, title: composer(_last_response(state, _row(state, title))),
+            "form": form}
 
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:

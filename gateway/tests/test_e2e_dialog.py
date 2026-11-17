@@ -55,12 +55,16 @@ class Dialog:
 
 
 @contextmanager
-def dialog(tmp_path: Path, needs: str | None = None, *, form: str | None = None, again: bool = False):
+def dialog(tmp_path: Path, needs: str | None = None, *, form: str | None = None, again: bool = False,
+           menu: str | None = None):
     """The fixture fleet up on the director's commit (`dialog_config`), skipped while its capabilities lack `needs`,
     scanned once, and the development gateway's context over it; with `form`, dev-permission's dialog answered Yes at
     its pane first and opened again in that form (`fleet.rearm_menu`), so that the one scan registers that dialog
     alone; with `again`, dev-menu's menu answered at its pane first (its first option) and opened again, as `dev-fleet
-    menu` opens it for a second look. One pass is enough for a permission dialog's card: the stand-in's pass completes after the row it
+    menu` opens it for a second look; with `menu`, dev-menu's menu answered at its pane first (its first option) and
+    opened again in that form of it (`fleet.rearm_menu`; `dev-fleet menu dev-menu --form`), before the one scan, as
+    `again` does for the menu's own form. One pass is enough for a permission dialog's card: the stand-in's
+    pass completes after the row it
     registered, as the scanner's does (C8.7's dev-scan; §4.3 rows 6 to 8). After a test that passed, the fleet's
     stores hold nothing bound for Discord (`nothing_posted`); the fleet is brought down after the test, pass, fail or
     skip, and the context's store closed."""
@@ -77,6 +81,10 @@ def dialog(tmp_path: Path, needs: str | None = None, *, form: str | None = None,
             pane_keys(cfg, "dev-menu", "Enter")
             until_sync(lambda: talkback.read_live(cfg.state_dir, MENU_ID).get("substate") == IDLE)
             fleet.rearm_menu(cfg, "dev-menu")
+        if menu is not None:
+            pane_keys(cfg, "dev-menu", "Enter")
+            until_sync(lambda: talkback.read_live(cfg.state_dir, MENU_ID).get("substate") == IDLE)
+            fleet.rearm_menu(cfg, "dev-menu", form=menu)
         rows = {asked["session"]["title"]: question_id for asked, question_id in fleet._scan(cfg)}
         ctx = build_context(cfg)
         yield Dialog(cfg, ctx, rows)
@@ -873,3 +881,61 @@ def test_no_then_chat_reaches_the_agent(tmp_path, form):
             assert replied["text"] == scripted_reply("dev-permission", 0)
         assert transcript_text(d.cfg, "dev-permission").count(text) == (2 if form is None else 1)
         assert not (d.cfg.state_dir / "fleet" / ALWAYS_ALLOW_TRIPWIRE).exists()
+
+
+FORM_ANSWERED = ('User has answered your questions: "Which lanes should the evaluation cover?"="Changed lanes only", '
+                 '"Which records should the evaluation keep?"="Every record (Recommended)". You can now continue with '
+                 "the user's answers in mind.")
+
+
+def test_a_two_question_form_is_answered_step_by_step_through_the_approved_copy(tmp_path):
+    with dialog(tmp_path, menu="form") as d:
+        device = begin(d)
+        item_id = f"qna:{d.rows['dev-menu']}"
+
+        def at(step):
+            item = get_item(d.ctx.db, item_id)
+            return item is not None and item["state"] == "open" and (item["form"] or {}).get("step") == step
+
+        async def go():
+            seen = []
+            async with client_for(build_app(d.ctx)) as c:
+                for step, choice in ((1, "2"), (2, "1"), (3, "1")):
+                    await ticked(d.ctx, lambda: at(step))
+                    item = get_item(d.ctx.db, item_id)
+                    if step == 2:                           # the first step's digest answers nothing of the second
+                        late = answer_body(d.ctx, seen[0], choice, new_id())
+                        refused = await post(c, d, device, f"/v1/items/{item_id}/answer", late, 409)
+                        assert refused["error"]["code"] == "item_changed"
+                    seen.append(item)
+                    answer_id = new_id()
+                    await post(c, d, device, f"/v1/items/{item_id}/answer",
+                               answer_body(d.ctx, item, choice, answer_id))
+                    receipt = await settled(d.ctx, device, answer_id)
+                    assert receipt["state"] == "recorded", receipt
+                    if step < 3:                            # the loop's next pass registers the tab the pane shows now
+                        await asyncio.to_thread(fleet.scan, d.cfg)
+            return seen
+
+        first, second, review = run(go())
+        assert [(i["ask"], [o["label"] for o in i["options"]], i["form"], i["kind"])
+                for i in (first, second, review)] == [
+            ("Which lanes should the evaluation cover?", ["All lanes", "Changed lanes only"],
+             {"step": 1, "steps": 3, "review": False}, "poll"),
+            ("Which records should the evaluation keep?", ["Every record", "Failures only", "No records"],
+             {"step": 2, "steps": 3, "review": False}, "poll"),
+            ("Ready to submit your answers?", ["Submit answers", "Cancel"],
+             {"step": 3, "steps": 3, "review": True}, "yesno")]
+        assert [o["recommended"] for o in first["options"]] == [True, False]
+        assert [i["native"]["question_index"] for i in (first, second, review)] == [0, 1, 2]
+        rows = [i["native"]["router_id"] for i in (first, second, review)]
+        assert rows[0] == d.rows["dev-menu"] and len(set(rows)) == 3      # a row for each step, one item for them all
+        assert len({i["native"]["tool_use_id"] for i in (first, second, review)}) == 1
+        assert len({i["display_digest"] for i in (first, second, review)}) == 3
+        assert [read_row(data_dir(d.cfg) / "discord-qna.sqlite3", row).status for row in rows] == ["recorded"] * 3
+        until_sync(lambda: talkback.read_live(d.cfg.state_dir, MENU_ID).get("substate") == IDLE)
+        assert tool_results(d.cfg, "dev-menu")[-1] == FORM_ANSWERED       # typed tab by tab, and submitted, by R1
+        done = get_item(d.ctx.db, item_id)
+        assert (done["state"], done["answer"]["receipt"]["state"]) == ("answered", "recorded")
+        until_sync(lambda: "Using Changed lanes only and Every record (Recommended) for the evaluation."
+                   in fleet.capture(d.cfg, "dev-menu"))

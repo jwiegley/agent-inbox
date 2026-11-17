@@ -909,16 +909,26 @@ def dev_fleet_register(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(register)
 
 
+MENU_FORMS = ("esc", "form")  # `dev-fleet menu`'s flags, each the form of its name (`devfleet.fleet.FORMS`)
+
+
 @command("dev-fleet menu", "open a fresh menu or permission dialog on a fixture session that has answered its own",
          (("title",), {"help": "the fixture session: dev-menu or dev-permission"}),
          (("--esc",), {"action": "store_true", "help": "dev-permission's dialog with a No row that takes no text, its "
-                                                       "label ending (esc), where its own is an input row"}))
+                                                       "label ending (esc), where its own is an input row"}),
+         (("--form",), {"action": "store_true", "help": "dev-menu's two-question form in place of its menu, a tab for "
+                                                        "each question and then the review"}))
 def dev_fleet_menu(args: argparse.Namespace, cfg: Config) -> int:
     """Open a fresh menu on the fixture session `title` (`devfleet.fleet.rearm_menu`): a new call in its transcript and
-    its pane started again, with `--esc` in the form whose No row takes no text. Print `<title>: a fresh menu is open`
-    and return 0, or say why not on stderr and return 1."""
+    its pane started again, with `--esc` in the form whose No row takes no text and with `--form` as a two-question
+    form. Print `<title>: a fresh menu is open` and return 0, or say why not on stderr and return 1; two of the flags
+    together are refused so, `dev-fleet menu takes one form at most: --esc, --form`, before anything is written."""
     def rearm() -> int:
-        fleet.rearm_menu(cfg, args.title, form="esc" if args.esc else None)
+        forms = [form for form in MENU_FORMS if getattr(args, form)]
+        if len(forms) > 1:
+            raise fleet.FleetError("dev-fleet menu takes one form at most: "
+                                   + ", ".join(f"--{form}" for form in MENU_FORMS))
+        fleet.rearm_menu(cfg, args.title, form=forms[0] if forms else None)
         print(f"{args.title}: a fresh menu is open")
         return 0
     return _dev_fleet(rearm)
