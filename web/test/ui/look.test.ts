@@ -2,7 +2,9 @@
 // the root heading, each pane as a bar over its one scroller, the freshness
 // line with its dot, and the cover; and the button (4.1), which every later
 // screen's controls are; the theme's setting (2.2, 4.7); and the pairing
-// screens and this device, drawn with the classes of the look (4.3 to 4.5).
+// screens and this device, drawn with the classes of the look (4.3 to 4.5);
+// the notice line (4.9), which the frame places under the freshness line;
+// and the anatomy of a sheet (4.6).
 // Each is a function of its props that calls no hook, read through `expand`;
 // the app's root and the pairing screens keep listeners and refs, so what
 // they draw is read from their text. How they are laid out is the sheet's,
@@ -13,16 +15,19 @@ import type { InboxApp } from "../../src/core/app/inboxApp";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import type { ThemeController } from "../../src/core/app/theme";
+import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
 import type { Theme } from "../../src/core/store/settings";
 import { Frame } from "../../src/ui/Frame";
 import { Freshness } from "../../src/ui/FreshnessLine";
 import { Button } from "../../src/ui/look/Button";
+import { Notice } from "../../src/ui/look/Notice";
 import { RootHeading } from "../../src/ui/look/RootHeading";
+import { SheetShell } from "../../src/ui/look/SheetShell";
 import { PairFailed } from "../../src/ui/pair/PairScreen";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
 import { ThisDevice } from "../../src/ui/settings/ThisDevice";
-import { settle } from "../support/clock";
+import { settle, TestClock } from "../support/clock";
 import { readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";
@@ -49,14 +54,22 @@ function themeOf(theme: Theme, chosen: Theme[] = [], kept: () => Promise<void> =
 // The theme of a frame whose test does not turn on it.
 const theme = themeOf("system");
 
+// A notice board over a clock of the test's own.
+function boardOf(clock: TestClock = new TestClock()): NoticeBoard {
+  return new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+}
+
+// The board of a frame whose test does not turn on it: it shows nothing.
+const notices = boardOf();
+
 function frame(layout: Layout, route: Route): El[] {
-  return expand(Frame({ app, theme, layout, route, freshness: line })) as El[];
+  return expand(Frame({ app, theme, notices, layout, route, freshness: line })) as El[];
 }
 
 // The line of a pairing that failed on a paired page, as the app hands it to the frame.
 const FAILED = "Pairing failed: codes differ";
 function failedFrame(layout: Layout, route: Route): El[] {
-  return expand(Frame({ app, theme, layout, route, freshness: line, failed: h(PairFailed, { line: FAILED }) })) as El[];
+  return expand(Frame({ app, theme, notices, layout, route, freshness: line, failed: h(PairFailed, { line: FAILED }) })) as El[];
 }
 
 // A pane's children as their classes, with the freshness line by its test id.
@@ -140,22 +153,22 @@ describe("a button (4.1)", () => {
 });
 
 describe("the frame (3.2)", () => {
-  it("eachPaneIsABarThenItsOneScrollerAndTheListHasTheFreshnessLineBetween", () => {
+  it("eachPaneIsABarThenItsOneScrollerAndTheListHasTheFreshnessLineAndTheNoticeBetween", () => {
     const three = frame("three", { name: "fleet" });
     expect(three.map((pane) => [pane.tag, pane.props.class, pane.props["data-testid"]])).toEqual([
       ["section", "col col--side", "sidebar"], ["section", "col col--list", "list"], ["section", "col col--detail", "detail"]]);
-    expect(three.map(parts)).toEqual([["bar", "scroll scroll--last"], ["bar", "freshness", "scroll scroll--last"], ["bar", "scroll scroll--last"]]);
+    expect(three.map(parts)).toEqual([["bar", "scroll scroll--last"], ["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "scroll scroll--last"]]);
     for (const pane of three) expect((pane.children as El[]).map((child) => child.tag).filter((tag) => tag !== "div"), String(pane.props["data-testid"])).toEqual(["header"]);
 
     const two = frame("two", { name: "fleet" });
     expect(two.map((pane) => [pane.props.class, pane.props["data-testid"]])).toEqual([["col col--list", "list"], ["col col--detail", "detail"]]);
-    expect(two.map(parts)).toEqual([["bar", "freshness", "scroll scroll--last"], ["bar", "scroll scroll--last"]]);
+    expect(two.map(parts)).toEqual([["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "scroll scroll--last"]]);
 
-    // In one column the one pane is the route's, and has the heading and the freshness line whichever it is.
+    // In one column the one pane is the route's, and has the heading, the freshness line and the notice line whichever it is.
     for (const [route, which] of [[{ name: "fleet" }, "list"], [{ name: "stream" }, "list"], [{ name: "health" }, "detail"], [{ name: "item", tag: "t-1" }, "detail"]] as const) {
       const one = frame("one", route);
       expect(one.map((pane) => [pane.props.class, pane.props["data-testid"]]), route.name).toEqual([["col col--" + which, which]]);
-      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "scroll scroll--last"]]);
+      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "notice", "scroll scroll--last"]]);
     }
     // The line is the one the app handed over, and no pane has two scrollers.
     for (const drawn of [three, two, frame("one", { name: "fleet" })]) {
@@ -173,7 +186,7 @@ describe("the frame (3.2)", () => {
   // line is a pinned part of the list pane, and of the one pane under 700:
   // inside a column, over its scroller, and so over the navigation at the foot.
   it("aFailedPairingsLineIsPinnedInTheListPaneOverItsScroller", () => {
-    const WITH = ["bar", "freshness", "quote failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
+    const WITH = ["bar", "freshness", "notice", "quote failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
     expect(failedFrame("three", { name: "fleet" }).map(parts)).toEqual([WITHOUT, WITH, WITHOUT]);
     expect(failedFrame("two", { name: "fleet" }).map(parts)).toEqual([WITH, WITHOUT]);
     // In one column the one pane has it, whichever pane the route's is.
@@ -190,15 +203,15 @@ describe("the frame (3.2)", () => {
         expect([alert.tag, alert.props.class, alert.props["data-tone"], alert.props.role, textOf(alert)], layout).toEqual(["p", "quote failed", "danger", "alert", FAILED]);
         // Its pane is the list, or the one pane there is; and it is the pane's own child, not a thing that scrolls away.
         const pane = layout === "one" ? drawn[0]! : byTestId(drawn, "list");
-        expect(pane.children.indexOf(alert), layout + " " + route.name).toBe(2);
+        expect(pane.children.indexOf(alert), layout + " " + route.name).toBe(3);
         expect(all(all(drawn, (el) => String(el.props.class).split(" ").includes("scroll")), (el) => el === alert), layout).toEqual([]);
       }
     }
 
     // With no failure the app hands the frame nothing, and no pane gains a part.
     for (const nothing of [false, null, undefined]) {
-      const drawn = expand(Frame({ app, theme, layout: "three", route: { name: "fleet" }, freshness: line, failed: nothing })) as El[];
-      expect(drawn.map(parts), String(nothing)).toEqual([WITHOUT, ["bar", "freshness", "scroll scroll--last"], WITHOUT]);
+      const drawn = expand(Frame({ app, theme, notices, layout: "three", route: { name: "fleet" }, freshness: line, failed: nothing })) as El[];
+      expect(drawn.map(parts), String(nothing)).toEqual([WITHOUT, ["bar", "freshness", "notice", "scroll scroll--last"], WITHOUT]);
     }
   });
 
@@ -238,7 +251,7 @@ describe("the frame (3.2)", () => {
   it("settingsHoldsTheThemesSettingOverThisDevice", async () => {
     for (const layout of ["one", "two", "three"] as const) {
       const chosen: Theme[] = [];
-      const drawn = expand(Frame({ app, theme: themeOf("dark", chosen), layout, route: { name: "settings" }, freshness: line })) as El[];
+      const drawn = expand(Frame({ app, theme: themeOf("dark", chosen), notices, layout, route: { name: "settings" }, freshness: line })) as El[];
       const [scroller] = all([byTestId(drawn, "detail")], (el) => el.props.class === "scroll scroll--last");
       expect((scroller!.children as El[]).map((child) => child.props["data-testid"]), layout).toEqual(["theme-setting", "this-device"]);
       const pressed = (id: string): unknown => byTestId(drawn, id).props["aria-pressed"];
@@ -253,7 +266,7 @@ describe("the frame (3.2)", () => {
     // of it is left unhandled: Vitest fails a run that leaves a rejection so.
     const chosen: Theme[] = [];
     const failing = themeOf("system", chosen, () => Promise.reject(new Error("the settings could not be written")));
-    const drawn = expand(Frame({ app, theme: failing, layout: "two", route: { name: "settings" }, freshness: line })) as El[];
+    const drawn = expand(Frame({ app, theme: failing, notices, layout: "two", route: { name: "settings" }, freshness: line })) as El[];
     expect((byTestId(drawn, "theme-light").props.onClick as (event: unknown) => void)({})).toBeUndefined();
     await settle();
     expect(chosen).toEqual(["light"]);
@@ -390,6 +403,107 @@ describe("the freshness line (4.10)", () => {
   });
 });
 
+describe("the notice line (4.9)", () => {
+  it("aNoticeIsAStatusLineThatIsAlwaysThere", () => {
+    // With no text: the one element, which a reader's software watches, and nothing in it. The sheet hides it while it is empty.
+    expect(expand(Notice({ view: { text: null, tone: "neutral" } }))).toEqual([
+      { tag: "div", props: { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line" }, children: [] }]);
+    // With a text: that text alone as its child, and the tone as its attribute.
+    expect(expand(Notice({ view: { text: "No item for that link.", tone: "neutral" } }))).toEqual([
+      { tag: "div", props: { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line" }, children: ["No item for that link."] }]);
+    for (const tone of ["success", "warning"] as const) {
+      const [toned] = expand(Notice({ view: { text: "Id copied", tone } })) as [El];
+      expect([toned.props["data-tone"], toned.children], tone).toEqual([tone, ["Id copied"]]);
+    }
+    // Another place's line has its own test id, and is the same element.
+    const [elsewhere] = expand(Notice({ view: { text: null, tone: "neutral" }, testid: "chat-line" })) as [El];
+    expect(elsewhere.props).toEqual({ "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "chat-line" });
+    expect(readText("src/ui/look/Notice.tsx")).not.toMatch(/useState|useEffect|useRef|useSignal|style=/);
+  });
+
+  // The frame draws the board's notice directly under the freshness line: in
+  // the list pane, and in the one pane under 700, whichever the route's is.
+  // It is there with nothing to say, and says what the board shows.
+  it("theFrameDrawsTheBoardsNoticeDirectlyUnderTheFreshnessLine", async () => {
+    const clock = new TestClock();
+    const board = boardOf(clock);
+    const drawn = (layout: Layout, route: Route): El[] => expand(Frame({ app, theme, notices: board, layout, route, freshness: line })) as El[];
+    const cases = [["three", { name: "fleet" }, "list"], ["two", { name: "stream" }, "list"], ["one", { name: "stream" }, "list"], ["one", { name: "settings" }, "detail"],
+      ["one", { name: "item", tag: "t-1" }, "detail"]] as const;
+    for (const [layout, route, which] of cases) {
+      const panes = drawn(layout, route);
+      const notice = byTestId(panes, "stream-line");
+      expect([notice.tag, notice.props, notice.children], layout + " " + route.name).toEqual([
+        "div", { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line" }, []]);
+      // It is the pane's own child, directly after the freshness line, and no pane scrolls it away.
+      const pane = byTestId(panes, which);
+      expect(pane.children.indexOf(notice), layout + " " + route.name).toBe(2);
+      expect((pane.children[1] as El).props["data-testid"], layout + " " + route.name).toBe("freshness");
+    }
+    board.show("No item for that link.", "neutral");
+    for (const [layout, route] of cases) expect(textOf(byTestId(drawn(layout, route), "stream-line")), layout + " " + route.name).toBe("No item for that link.");
+    board.show("Id copied", "success");
+    expect(byTestId(drawn("two", { name: "fleet" }), "stream-line").props["data-tone"]).toBe("success");
+    // A success lapses, and the line is there still, with nothing in it.
+    await clock.advance(4_000);
+    const lapsed = byTestId(drawn("two", { name: "fleet" }), "stream-line");
+    expect([lapsed.props["data-tone"], lapsed.children]).toEqual(["neutral", []]);
+    // The frame draws the look's own line from the board's cell, and no line of its own.
+    const text = readText("src/ui/Frame.tsx");
+    expect(text).toContain("<Notice view={signalOf(notices.view).value} />");
+    expect(text.match(/<Notice\b/g)).toHaveLength(1);
+  });
+});
+
+describe("a sheet (4.6)", () => {
+  const close = (): void => undefined;
+
+  it("aSheetIsANativeDialogNamedByItsTitle", () => {
+    const tree = expand(SheetShell({ kind: "reply", title: "Reply", onClose: close }));
+    const [dialog] = tree as [El];
+    expect(tree).toHaveLength(1);
+    expect([dialog.tag, dialog.props]).toEqual(["dialog", { "class": "sheet", "data-testid": "sheet", "data-sheet": "reply", "aria-labelledby": "sheet-title-reply" }]);
+    // Its head is the title, an h2 with the id the dialog names, and the one button that closes it; then its body. With no actions it has no foot.
+    expect((dialog.children as El[]).map((child) => [child.tag, child.props.class])).toEqual([["header", "sheet-head"], ["div", "sheet-body"]]);
+    const [head, body] = dialog.children as [El, El];
+    expect((head.children as El[]).map((child) => child.tag)).toEqual(["h2", "button"]);
+    const headings = all(tree, (el) => el.tag === "h2");
+    expect(headings.map((heading) => [heading.props, textOf(heading)])).toEqual([[{ "class": "sheet-title", "id": "sheet-title-reply" }, "Reply"]]);
+    const buttons = all(tree, (el) => el.tag === "button");
+    expect(buttons.map((button) => button.props)).toEqual([
+      { "type": "button", "class": "btn btn--icon btn--quiet", "aria-label": "Close", "data-testid": "sheet-close", "onClick": close }]);
+    expect((buttons[0]!.children as El[]).map((child) => [child.tag, child.props["data-icon"]])).toEqual([["svg", "close"]]);
+    expect(body.children).toEqual([]);
+    expect(all(tree, (el) => el.tag === "footer")).toEqual([]);
+    // The dialog's role, that it is modal and its backdrop are the browser's own: none is written by hand.
+    expect(all(tree, (el) => "role" in el.props || "aria-modal" in el.props || String(el.props.class).split(" ").includes("scrim"))).toEqual([]);
+    // Nor does the shell open the dialog, or keep anything: its code, without its comments, names none of these.
+    const code = readText("src/ui/look/SheetShell.tsx").split("\n").filter((written) => !written.trimStart().startsWith("//")).join("\n");
+    expect(code).toContain("<dialog ");
+    expect(code).not.toMatch(/role=|aria-modal|scrim|showModal|useState|useEffect|useRef|useSignal|style=/);
+  });
+
+  // The body holds what the caller gives it, and the foot is there only when actions are given.
+  it("aSheetsBodyIsItsChildrenAndItsFootItsActions", () => {
+    const tree = expand(SheetShell({ kind: "more", title: "More options", onClose: close, children: h("p", { id: "inside" }, "One"), actions: [h(Button, { children: "Cancel" }), h(Button, { variants: ["primary"], children: "Send" })] }));
+    const [dialog] = tree as [El];
+    expect([dialog.props["data-sheet"], dialog.props["aria-labelledby"], all(tree, (el) => el.tag === "h2").map((heading) => heading.props.id)]).toEqual(["more", "sheet-title-more", ["sheet-title-more"]]);
+    expect((dialog.children as El[]).map((child) => [child.tag, child.props.class])).toEqual([["header", "sheet-head"], ["div", "sheet-body"], ["footer", "sheet-actions"]]);
+    const [, body, foot] = dialog.children as [El, El, El];
+    expect((body.children as El[]).map((child) => [child.tag, child.props.id, textOf(child)])).toEqual([["p", "inside", "One"]]);
+    expect((foot.children as El[]).map((child) => [child.tag, child.props.class, textOf(child)])).toEqual([["button", "btn", "Cancel"], ["button", "btn btn--primary", "Send"]]);
+    // Actions that draw nothing are no actions.
+    for (const none of [null, undefined, false, []]) expect(all(expand(SheetShell({ kind: "reply", title: "Reply", onClose: close, actions: none })), (el) => el.tag === "footer"), String(none)).toEqual([]);
+  });
+
+  // The caller opens the dialog, by the element its ref is given; `open`, when it is given, is the dialog's own attribute.
+  it("aSheetHandsItsDialogToTheCallersRef", () => {
+    expect((expand(SheetShell({ kind: "reply", title: "Reply", onClose: close, open: true }))[0] as El).props.open).toBe(true);
+    expect("open" in (expand(SheetShell({ kind: "reply", title: "Reply", onClose: close }))[0] as El).props).toBe(false);
+    expect(readText("src/ui/look/SheetShell.tsx")).toMatch(/<dialog class="sheet" data-testid="sheet" data-sheet=\{props\.kind\} aria-labelledby=\{titleId\} ref=\{props\.dialogRef\} open=\{props\.open\}>/);
+  });
+});
+
 describe("the app's root (3.2, 4.15)", () => {
   const shell = readText("src/ui/App.tsx");
 
@@ -429,7 +543,7 @@ describe("the app's root (3.2, 4.15)", () => {
   // The freshness line is the frame's on a paired page, and the pairing
   // screen's otherwise, which places it at its top: once, wherever it is.
   it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
-    expect(shell).toContain("<Frame app={app} theme={theme} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />");
+    expect(shell).toContain("<Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />");
     expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
     expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
     expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);
@@ -446,7 +560,19 @@ describe("the app's root (3.2, 4.15)", () => {
 
   // The theme's controller goes to the frame, whose Settings pane holds its setting.
   it("theThemeIsHandedToTheFrame", () => {
-    expect(shell).toContain("export function App({ app, theme, now, timeZone }: AppProps) {");
+    expect(shell).toContain("export function App({ app, theme, notices, now, timeZone }: AppProps) {");
     expect(shell.match(/theme=\{theme\}/g)).toHaveLength(1);
+  });
+
+  // The one notice board, which the page's start makes over the browser's
+  // timers, goes to the frame, which draws its line; the root draws none.
+  it("theNoticeBoardIsHandedToTheFrame", () => {
+    expect(shell.match(/notices=\{notices\}/g)).toHaveLength(1);
+    expect(shell).not.toMatch(/<Notice\b|new NoticeBoard/);
+    const main = readText("src/main.tsx");
+    expect(main.match(/new NoticeBoard\(/g)).toHaveLength(1);
+    expect(main).toMatch(/const notices = new NoticeBoard\(\{ setTimeout: [^\n]*, clearTimeout: [^\n]* \}\);\n/);
+    expect(main).toContain("render(<App app={app} theme={theme} notices={notices} now={now} timeZone={timeZone} />, root);");
+    expect(main.indexOf("new NoticeBoard(")).toBeLessThan(main.indexOf("render(<App "));
   });
 });

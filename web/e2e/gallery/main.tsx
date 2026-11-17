@@ -8,16 +8,19 @@
 // there is a section for every state that is no page. A `state` that names
 // none draws nothing, so that a test of a misspelt id finds nothing, and
 // fails. `theme`, when it is `light` or `dark`, is set on the root as the
-// app's theme is; with neither the page follows the system.
+// app's theme is; with neither the page follows the system. A sheet's state
+// is a page whose dialog is opened once it is drawn, as the app opens one:
+// with showModal(), so that the browser makes it modal and draws its backdrop.
 
 // The sheets, in the app's order: the tokens before what is written on them.
 import "../../src/styles/tokens.css";
 import "../../src/styles/base.css";
+import "../../src/styles/chat.css";
 import "./gallery.css";
 import { render } from "preact";
 import type { VNode } from "preact";
 import { watchViewport } from "../../src/ui/viewport";
-import { GALLERY_MARK, STATES } from "./states";
+import { GALLERY_MARK, SHEET_DIALOG, STATES } from "./states";
 import type { GalleryState } from "./states";
 
 // A state that is no page, in its section.
@@ -49,3 +52,5 @@ render(
   </main>,
   document.getElementById("gallery") ?? document.body,
 );
+// The sheet that was drawn, if the state is one: the ref holds its dialog now, and none in any other state.
+SHEET_DIALOG.current?.showModal();

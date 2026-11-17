@@ -199,6 +199,186 @@ describe("the gallery's states", () => {
     for (const id of ["quote-plain", "quote-tones", "quote-raised"]) expect(all(drawn(id), (el) => hasClass(el, "label")), id).toEqual([]);
   });
 
+  // The states of the sheets (4.6), the notice line (4.9), the undo strip
+  // (4.11), the pinned answer panel (4.12) and the quick replies' strip (8),
+  // each by its id, in the order they are drawn.
+  it("theSheetsNoticesStripsPanelsAndRepliesHaveTheirStates", () => {
+    for (const component of ["sheet", "notice", "strip", "panel", "replies"]) expect(COMPONENTS, component).toContain(component);
+    const ids = (component: string): string[] => STATES.filter((s) => s.component === component).map((s) => s.id);
+    expect(ids("sheet")).toEqual(["sheet-foot", "sheet-with-actions", "sheet-long"]);
+    expect(ids("notice")).toEqual(["notice-neutral", "notice-success", "notice-warning", "notice-six-lines"]);
+    expect(ids("strip")).toEqual(["strip-undoable", "strip-success", "strip-warning", "strip-empty"]);
+    expect(ids("panel")).toEqual(["panel-two-options", "panel-three-options", "panel-risky", "panel-option-with-reason", "panel-offline", "panel-proposal-reserved"]);
+    expect(ids("replies")).toEqual(["replies-row", "replies-empty"]);
+  });
+
+  // A sheet's state is a page: the dialog alone, which the gallery's entry
+  // opens as the app will, with showModal() by its ref, so that the browser
+  // makes it modal and draws its backdrop. Nothing here writes `open`.
+  it("theStatesOfSheetsAreDialogsThatTheEntryOpens", () => {
+    const sheets = ["sheet-foot", "sheet-with-actions", "sheet-long"];
+    for (const id of sheets) {
+      expect(STATES.find((s) => s.id === id)?.page, id).toBe(true);
+      const tree = drawn(id);
+      const [dialog] = tree as [El];
+      expect([tree.length, dialog.tag, dialog.props.class, dialog.props["data-testid"], "open" in dialog.props], id).toEqual([1, "dialog", "sheet", "sheet", false]);
+      // It is named by its title, and has the one button that closes it.
+      const titles = all(tree, (el) => el.tag === "h2");
+      expect(titles.map((title) => [title.props.id, textOf(title).length > 0]), id).toEqual([[dialog.props["aria-labelledby"], true]]);
+      expect(all(tree, (el) => el.props["data-testid"] === "sheet-close").map((button) => button.props["aria-label"]), id).toEqual(["Close"]);
+    }
+    // No other state draws a dialog: in a section it would be one that is not open, and so not drawn.
+    expect(STATES.filter((s) => all(expand(s.render()), (el) => el.tag === "dialog").length > 0).map((s) => s.id)).toEqual(sheets);
+
+    // A field in the body, under its label, which is tied to it.
+    for (const id of ["sheet-foot", "sheet-with-actions"]) {
+      const [body] = all(drawn(id), (el) => hasClass(el, "sheet-body"));
+      const fields = all([body!], (el) => hasClass(el, "field"));
+      const labels = all([body!], (el) => hasClass(el, "field-label"));
+      expect([fields.length, typeof fields[0]?.props.id], id).toEqual([1, "string"]);
+      expect(labels.map((label) => [label.tag, label.props.for]), id).toEqual([["label", fields[0]?.props.id]]);
+    }
+    // Only the one with actions has a foot: a plain button, and the recommended one at its end.
+    expect(all(drawn("sheet-foot"), (el) => el.tag === "footer")).toEqual([]);
+    const feet = all(drawn("sheet-with-actions"), (el) => el.tag === "footer");
+    expect(feet.map((foot) => [foot.props.class, (foot.children as El[]).map((child) => [child.tag, child.props.class, textOf(child).length > 0])])).toEqual([
+      ["sheet-actions", [["button", "btn", true], ["button", "btn btn--primary", true]]]]);
+    // A body of sixty lines, so that the sheet scrolls in itself.
+    const [long] = all(drawn("sheet-long"), (el) => hasClass(el, "sheet-body"));
+    expect((long!.children as El[]).map((child) => child.tag)).toEqual(Array.from({ length: 60 }, () => "p"));
+    expect(new Set(long!.children.map((child) => textOf(child))).size).toBe(60);
+
+    // The three hand the one ref to their dialogs, and the entry opens what
+    // the ref holds once the page is drawn. In the page of every state no sheet is drawn, and nothing is opened.
+    const states = readText("e2e/gallery/states.tsx");
+    expect(states).toContain("export const SHEET_DIALOG: RefObject<HTMLDialogElement> = createRef();");
+    expect(states.match(/dialogRef=\{SHEET_DIALOG\}/g)).toHaveLength(1);
+    expect(states.match(/<SheetShell\b/g)).toHaveLength(1);
+    const main = readText("e2e/gallery/main.tsx");
+    expect(main.match(/\.showModal\(/g)).toHaveLength(1);
+    expect(main).toContain("SHEET_DIALOG.current?.showModal();");
+    expect(main.indexOf("SHEET_DIALOG.current?.showModal();")).toBeGreaterThan(main.indexOf("render("));
+    expect(main + states).not.toMatch(/\bopen=|\.show\(\)|setAttribute\("open"/);
+  });
+
+  // What a state's name says of it is what it draws.
+  it("theStatesOfNoticesStripsPanelsAndRepliesHoldWhatTheirNamesSay", () => {
+    const classed = (nodes: Node[], name: string): El[] => all(nodes, (el) => hasClass(el, name));
+    const classes = (el: El): unknown[] => (el.children as El[]).map((child) => child.props.class);
+
+    // The notice in each of its three tones, with its words; and one whose
+    // words take six lines or more of a place 16rem wide, so that it scrolls in itself.
+    for (const tone of ["neutral", "success", "warning"])
+      expect(classed(drawn("notice-" + tone), "notice").map((notice) => [notice.tag, notice.props.role, notice.props["data-tone"], notice.props["data-testid"], textOf(notice).length > 0]), tone)
+        .toEqual([["div", "status", tone, "stream-line", true]]);
+    const [narrowNotice] = drawn("notice-six-lines") as [El];
+    expect([narrowNotice.props.class, classes(narrowNotice)]).toEqual(["gallery-narrow", ["notice"]]);
+    // Six sentences, each as long as a line of the place or longer.
+    const sentences = textOf(narrowNotice).split(/(?<=\.) /);
+    expect(sentences).toHaveLength(6);
+    for (const sentence of sentences) expect(sentence.length, sentence).toBeGreaterThanOrEqual(40);
+
+    // The strip: in the page from the start, a status that is read out when it changes.
+    const strip = (id: string): El => {
+      const found = classed(drawn(id), "strip");
+      expect(found.map((one) => [one.props.role, one.props["aria-live"]]), id).toEqual([["status", "polite"]]);
+      return found[0]!;
+    };
+    // While its write is held: the line, the Undo button at its end, and under them the bar of the hold, at 0.4.
+    const undoable = strip("strip-undoable");
+    expect([undoable.props["data-tone"], undoable.props["data-undoable"]]).toEqual(["neutral", "true"]);
+    expect((undoable.children as El[]).map((child) => [child.tag, child.props.class])).toEqual([["p", "strip-line"], ["button", "btn"], ["progress", undefined]]);
+    const [line, undo, bar] = undoable.children as [El, El, El];
+    expect([textOf(line).length > 0, textOf(undo), undo.props.type, bar.props]).toEqual([true, "Undo", "button", { value: 0.4, max: 1 }]);
+    // The outcome: the line alone, in its tone, with no Undo and no bar.
+    for (const tone of ["success", "warning"]) {
+      const outcome = strip("strip-" + tone);
+      expect([outcome.props["data-tone"], outcome.props["data-undoable"], classes(outcome), textOf(outcome).length > 0], tone).toEqual([tone, undefined, ["strip-line"], true]);
+    }
+    expect(strip("strip-empty").children).toEqual([]);
+
+    // The panel. Each state is one panel, whose parts stand in the one order:
+    // the question, the command, the default line, the step, the proposal slot, the options.
+    const ORDER = ["panel-question", "panel-command", "panel-default", "panel-step", "panel-proposal", "panel-options"];
+    const panel = (id: string): El => {
+      const [only] = drawn(id) as [El];
+      expect([drawn(id).length, only.props.class, classed(drawn(id), "panel").length], id).toEqual([1, "panel", 1]);
+      const parts = classes(only).filter((name): name is string => typeof name === "string" && ORDER.includes(name));
+      expect(parts, id).toEqual(ORDER.filter((name) => parts.includes(name)));
+      return only;
+    };
+    const options = (id: string): El => {
+      const found = classed([panel(id)], "panel-options");
+      expect(found, id).toHaveLength(1);
+      return found[0]!;
+    };
+    const option = (button: El): unknown[] => [button.tag, button.props.class, button.props["data-key"], button.props["data-recommended"]];
+    // Two options, side by side: the first is the recommended one, with its mark.
+    const two = options("panel-two-options");
+    expect([two.props["data-style"], (two.children as El[]).map(option)]).toEqual(["sideBySide", [["button", "btn btn--primary", "1", "true"], ["button", "btn", "2", "false"]]]);
+    expect((two.children as El[]).map((button) => textOf(button).includes("\u2605"))).toEqual([true, false]);
+    expect(classed([panel("panel-two-options")], "panel-question").map((question) => textOf(question).length > 0)).toEqual([true]);
+    // Three options, one under another, none of them recommended.
+    const three = options("panel-three-options");
+    expect([three.props["data-style"], (three.children as El[]).map(option)]).toEqual(["stacked", [
+      ["button", "btn", "1", "false"], ["button", "btn", "2", "false"], ["button", "btn", "3", "false"]]]);
+    for (const button of [...two.children, ...three.children] as El[]) expect(textOf(button).length).toBeGreaterThan(0);
+
+    // A risky item: its command whole, 400 characters with a mark at each end, and every option in the danger's outline.
+    const risky = panel("panel-risky");
+    const commands = classed([risky], "panel-command");
+    expect(commands.map((command) => [command.props.class, textOf(command).length, textOf(command).startsWith("[first]"), textOf(command).endsWith("[last]")])).toEqual([
+      ["panel-command", 400, true, true]]);
+    const riskyOptions = (options("panel-risky").children as El[]).map(option);
+    expect(riskyOptions.length).toBeGreaterThan(1);
+    expect(riskyOptions).toEqual(riskyOptions.map((_, index) => ["button", "btn btn--danger", String(index + 1), "false"]));
+    // No other state of the panel has a command, and none marks an option as armed.
+    for (const s of STATES.filter((one) => one.component === "panel")) {
+      if (s.id !== "panel-risky") expect(classed(drawn(s.id), "panel-command"), s.id).toEqual([]);
+      expect(all(drawn(s.id), (el) => "data-armed" in el.props), s.id).toEqual([]);
+    }
+
+    // A disabled option keeps its reason under it, in the line the option names.
+    const withReason = options("panel-option-with-reason");
+    const off = all([withReason], (el) => el.tag === "button" && el.props.disabled === true);
+    const reasons = classed([withReason], "option-reason");
+    expect([off.length, reasons.length]).toEqual([1, 1]);
+    expect([reasons[0]!.props.id, textOf(reasons[0]!).length > 0]).toEqual([off[0]!.props["aria-describedby"], true]);
+    expect(withReason.children.indexOf(reasons[0]!)).toBe(withReason.children.indexOf(off[0]!) + 1);
+    expect(all([withReason], (el) => el.tag === "button").length).toBeGreaterThan(1);
+
+    // A bar that offers no option: its line as a quote in the attention tone, and its one button.
+    const offline = panel("panel-offline");
+    expect((offline.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-tone"], textOf(child).length > 0])).toEqual([
+      ["p", "quote", "attention", true], ["button", "btn", undefined, true]]);
+
+    // The proposal slot: present and empty, between the step and the options.
+    const reserved = panel("panel-proposal-reserved");
+    expect(classes(reserved).slice(-3)).toEqual(["panel-step", "panel-proposal", "panel-options"]);
+    const [slot] = classed([reserved], "panel-proposal");
+    expect([slot!.tag, slot!.props, slot!.children]).toEqual(["div", { "class": "panel-proposal", "data-testid": "panel-proposal" }, []]);
+    expect(textOf(classed([reserved], "panel-step")).length).toBeGreaterThan(0);
+
+    // The replies: a group with its name, of eight chips in a place 16rem
+    // wide, each a reply as John may keep one (8), and one of them of the whole 40 characters.
+    const [narrowReplies] = drawn("replies-row") as [El];
+    expect([narrowReplies.props.class, classes(narrowReplies)]).toEqual(["gallery-narrow", ["replies"]]);
+    const [row] = classed(drawn("replies-row"), "replies");
+    expect([row!.tag, row!.props.role, row!.props["aria-label"]]).toEqual(["div", "group", "Quick replies"]);
+    expect((row!.children as El[]).map((chip) => [chip.tag, chip.props.class, chip.props.type])).toEqual(Array.from({ length: 8 }, () => ["button", "btn chip", "button"]));
+    const replies = row!.children.map((chip) => textOf(chip));
+    expect(new Set(replies).size).toBe(8);
+    for (const reply of replies) expect([reply.length >= 1 && reply.length <= 40, reply === reply.trim(), reply.includes("\n")], reply).toEqual([true, true, false]);
+    expect(replies.filter((reply) => reply.length === 40)).toHaveLength(1);
+    // With no reply the group is there and holds nothing: the sheet draws nothing of it.
+    expect(drawn("replies-empty").map((el) => [(el as El).props.class, (el as El).props.role, (el as El).props["aria-label"], (el as El).children])).toEqual([
+      ["replies", "group", "Quick replies", []]]);
+
+    // The gallery's page has the sheets the app has, in the app's order, and then its own.
+    const sheets = [...readText("e2e/gallery/main.tsx").matchAll(/^import "([^"]+\.css)";$/gm)].map((match) => match[1]);
+    expect(sheets).toEqual(["../../src/styles/tokens.css", "../../src/styles/base.css", "../../src/styles/chat.css", "./gallery.css"]);
+  });
+
   // The gallery's own sheet lays its page out and nothing more: the scans of
   // the app's sheets find nothing in it, and it sets no colour, no size of
   // type and no radius at all, by a token or otherwise.

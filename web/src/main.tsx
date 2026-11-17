@@ -2,8 +2,9 @@
 // 7.3): the Trusted Types policy before anything else; the build's stamp;
 // the database; the theme John chose, on the root before anything of the app
 // is drawn (the look's addendum, 2.2); the app over the browser's own network,
-// clock and storage; the pairing code out of the URL; the mount; and only
-// then the app's start.
+// clock and storage; the page's one notice board over the browser's timers
+// (the look's addendum, 4.9); the pairing code out of the URL; the mount; and
+// only then the app's start.
 
 // The tokens come before every other sheet: the others are written on them (the look-and-feel addendum, 2).
 import "./styles/tokens.css";
@@ -14,6 +15,7 @@ import { parseRoute, replaceWithPath } from "./core/app/routes";
 import { ThemeController } from "./core/app/theme";
 import { storeCouldNotBeRead } from "./core/lines";
 import { faultReport } from "./core/net/sync";
+import { NoticeBoard } from "./core/notice";
 import { openDb } from "./core/store/db";
 import { SettingsStore } from "./core/store/settings";
 import { isBundleId } from "./core/wire/ids";
@@ -21,6 +23,7 @@ import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
 import { browserLocks } from "./ports";
 import "./styles/base.css";
+import "./styles/chat.css";
 import { App } from "./ui/App";
 import { browserThemePort } from "./ui/theme";
 
@@ -61,6 +64,15 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+// The browser's timers, as core/ takes them: a timer's id is whatever setTimer gave.
+function setTimer(fn: () => void, ms: number): unknown {
+  return window.setTimeout(fn, ms);
+}
+
+function clearTimer(id: unknown): void {
+  if (typeof id === "number") window.clearTimeout(id);
+}
+
 // Everything after the policy and the stamp. `bundle` is the build's id.
 async function boot(bundle: string): Promise<void> {
   const root = document.getElementById("app") ?? document.body;
@@ -89,10 +101,8 @@ async function boot(bundle: string): Promise<void> {
     timeZone,
     now,
     sleep,
-    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-    clearTimeout: (id) => {
-      if (typeof id === "number") window.clearTimeout(id);
-    },
+    setTimeout: setTimer,
+    clearTimeout: clearTimer,
     storage: storageOf(navigator),
     // One pairing at a time for the browser, across its tabs and windows (7.8).
     locks: browserLocks(),
@@ -112,7 +122,9 @@ async function boot(bundle: string): Promise<void> {
   const code = codeFromLocation(location.pathname, fragment);
   if (hadFragment) replaceWithPath(history, location.pathname);
 
-  render(<App app={app} theme={theme} now={now} timeZone={timeZone} />, root);
+  // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
+  const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
+  render(<App app={app} theme={theme} notices={notices} now={now} timeZone={timeZone} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
   // A page restored from the back-forward cache was frozen with its stream,
   // and that stream is not to be trusted: the app is told the page was

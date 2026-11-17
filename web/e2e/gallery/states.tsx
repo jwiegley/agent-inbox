@@ -7,16 +7,20 @@
 //
 // Nothing under src imports this file, and the production bundle holds
 // nothing of it (test/policy/sources.test.ts, test/policy/bundle.test.ts).
-import type { ComponentChildren, VNode } from "preact";
+import { createRef } from "preact";
+import type { ComponentChildren, RefObject, VNode } from "preact";
 import type { Root } from "../../src/core/app/nav";
 import * as L from "../../src/core/lines";
+import type { Tone } from "../../src/core/notice";
 import { Freshness } from "../../src/ui/FreshnessLine";
 import { Icon } from "../../src/ui/Icon";
 import { Nav } from "../../src/ui/Nav";
 import { ICON_NAMES } from "../../src/ui/icons";
 import { Badge } from "../../src/ui/look/Badge";
 import { Button } from "../../src/ui/look/Button";
+import { Notice } from "../../src/ui/look/Notice";
 import { RootHeading } from "../../src/ui/look/RootHeading";
+import { SheetShell } from "../../src/ui/look/SheetShell";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
 
 // The mark of the gallery's page, on its main element. The production bundle is searched for it.
@@ -28,7 +32,12 @@ export interface GalleryState { id: string; component: string; page?: true; rend
 
 // Every component that must have a state; each component's task adds its names.
 export const COMPONENTS: readonly string[] = ["icon", "nav", "badge", "root-heading", "frame", "freshness", "cover", "button", "tag", "chip",
-  "field", "seg", "menu", "card", "quote"];
+  "field", "seg", "menu", "card", "quote", "sheet", "notice", "strip", "panel", "replies"];
+
+// The dialog of the sheet that is drawn. A sheet's state is a page, drawn
+// alone, so the ref holds one dialog or none; main.tsx opens what it holds,
+// with showModal(), once the page is drawn.
+export const SHEET_DIALOG: RefObject<HTMLDialogElement> = createRef();
 
 // The fixture text of a pane that scrolls: sixty lines.
 const FIXTURE_LINE = "Rename the columns only.";
@@ -222,6 +231,109 @@ const QUOTE_LABEL = "Question";
 // The three tones of a quote's bar, each with its words.
 const QUOTE_TONES = [["attention", "Waiting for your answer."], ["danger", "This command deletes the build directory."], ["ok", "Answered: rename the columns only."]] as const;
 
+// A sheet with its dialog in the gallery's ref: `body` in its body, and `actions`, when given, at its foot.
+function sheet(kind: string, title: string, body: ComponentChildren, actions?: ComponentChildren): VNode {
+  return (
+    <SheetShell kind={kind} title={title} onClose={keep} dialogRef={SHEET_DIALOG} actions={actions}>
+      {body}
+    </SheetShell>
+  );
+}
+
+// The two actions of a sheet that sends: the one that cancels, and the recommended one at the end.
+function sheetActions(): VNode {
+  return (
+    <>
+      <Button>{L.cancel}</Button>
+      <Button variants={["primary"]}>Send</Button>
+    </>
+  );
+}
+
+// A notice's words in each tone; and one of six sentences, each as long as a
+// line of a place 16rem wide or longer, so that the line scrolls in itself.
+const NOTICES: Readonly<Record<Tone, string>> = { neutral: "No item for that link.", success: "Id copied", warning: "Offline: that item opens when hera answers." };
+const SIX_SENTENCES: readonly string[] = [
+  "Not sent: hera refused the answer to dev-menu.",
+  "The item changed while the answer was on its way.",
+  "Its question now offers three options where it offered two.",
+  "The text of the reply was kept as an unsent draft of the item.",
+  "Nothing was typed into the pane of the session that asked.",
+  "Open the item again to read the new version before answering.",
+];
+
+// The notice line as the board shows `text` in `tone`.
+function notice(tone: Tone, text: string): VNode {
+  return <Notice view={{ text, tone }} />;
+}
+
+// The strip's line while a write is held, and the line of each outcome.
+const STRIP_HELD = "Answered 2 \u00B7 dev-menu";
+const STRIP_OUTCOMES = { success: "\u2713 Recorded", warning: "Item changed: look again." } as const;
+
+// The undo strip: in the page from the start, a status that is read out when
+// it changes, and empty while there is nothing. `line` is what it says;
+// while its write is held it has the Undo button at its end and, under them,
+// the bar of the hold, at `held` of its length.
+function strip(tone: Tone, line: string | null, held?: number): VNode {
+  return (
+    <div class="strip" role="status" aria-live="polite" data-tone={tone} data-undoable={held === undefined ? undefined : "true"}>
+      {line !== null && <p class="strip-line">{line}</p>}
+      {held !== undefined && <Button icon="undo">Undo</Button>}
+      {held !== undefined && <progress value={held} max={1} />}
+    </div>
+  );
+}
+
+// The mark of the recommended option, before its label: a star (the contracts, 1.2).
+const RECOMMENDED_MARK = "\u2605";
+
+// One option of a panel's bar: its key and its whole label. The recommended
+// one is the primary button, with its mark; an option of a risky item has the
+// danger's outline; a disabled one names the line under it that says why.
+function option(key: string, label: string, how: { recommended?: true; risky?: true; reasonId?: string } = {}): VNode {
+  const recommended = how.recommended === true;
+  const variants = how.risky === true ? (["danger"] as const) : recommended ? (["primary"] as const) : [];
+  return (
+    <Button variants={variants} data={{ key, recommended: recommended ? "true" : "false" }} disabled={how.reasonId !== undefined} describedBy={how.reasonId}>
+      {key + " " + (recommended ? RECOMMENDED_MARK + " " : "") + label}
+    </Button>
+  );
+}
+
+// A panel's question, and the default line under one with a deadline.
+const PANEL_QUESTION = "Should the columns of the quarterly summary be renamed before the export runs?";
+const PANEL_DEFAULT = "Default by 18:34: Rename the columns only \u00B7 in 1 h 59 min";
+
+// The command of a risky item: 400 characters, with a mark at each end, so that a cut at either end is seen.
+const COMMAND_FIRST = "[first] ";
+const COMMAND_LAST = " [last]";
+const COMMAND_STEP = "rm -rf build/quarterly_summary && ";
+const COMMAND_BODY_LENGTH = 400 - COMMAND_FIRST.length - COMMAND_LAST.length;
+const FIXTURE_COMMAND = COMMAND_FIRST + COMMAND_STEP.repeat(Math.ceil(COMMAND_BODY_LENGTH / COMMAND_STEP.length)).slice(0, COMMAND_BODY_LENGTH) + COMMAND_LAST;
+
+// The id of the line that says why the disabled option is disabled.
+const OPTION_REASON_ID = "gallery-option-reason";
+
+// The step of a question that is one of several.
+const PANEL_STEP = "Question 2 of 3";
+
+// John's own quick replies: eight, the fourth of the whole 40 characters a reply may have.
+const QUICK_REPLIES: readonly string[] = ["Yes", "No", "Go ahead", "Show me the whole diff before you commit", "Not now", "Continue", "Stop there", "Explain that"];
+
+// The quick replies' strip: a group with its name, of chips in the list's order; with no reply it holds nothing.
+function replies(list: readonly string[]): VNode {
+  return (
+    <div class="replies" role="group" aria-label={L.quickReplies}>
+      {list.map((reply) => (
+        <button key={reply} type="button" class="btn chip">
+          {reply}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export const STATES: readonly GalleryState[] = [
   { id: "icon-all", component: "icon", render: allIcons },
 
@@ -340,4 +452,99 @@ export const STATES: readonly GalleryState[] = [
     ),
   },
   { id: "quote-raised", component: "quote", render: () => <p class="quote quote--raised">{FIXTURE_QUOTE}</p> },
+
+  { id: "sheet-foot", component: "sheet", page: true, render: () => sheet("reply", "Reply", field("gallery-sheet-foot", "Reply", { rows: 3 })) },
+  {
+    id: "sheet-with-actions", component: "sheet", page: true,
+    render: () => sheet("reply", "Reply", field("gallery-sheet-actions", "Reply", { value: FIXTURE_REPLY, rows: 3 }), sheetActions()),
+  },
+  {
+    id: "sheet-long", component: "sheet", page: true,
+    render: () => sheet("keys", L.keys, SIXTY_LINES.map((line) => (
+      <p key={line}>{line}</p>
+    ))),
+  },
+
+  { id: "notice-neutral", component: "notice", render: () => notice("neutral", NOTICES.neutral) },
+  { id: "notice-success", component: "notice", render: () => notice("success", NOTICES.success) },
+  { id: "notice-warning", component: "notice", render: () => notice("warning", NOTICES.warning) },
+  { id: "notice-six-lines", component: "notice", render: () => <div class="gallery-narrow">{notice("warning", SIX_SENTENCES.join(" "))}</div> },
+
+  { id: "strip-undoable", component: "strip", render: () => strip("neutral", STRIP_HELD, 0.4) },
+  { id: "strip-success", component: "strip", render: () => strip("success", STRIP_OUTCOMES.success) },
+  { id: "strip-warning", component: "strip", render: () => strip("warning", STRIP_OUTCOMES.warning) },
+  { id: "strip-empty", component: "strip", render: () => strip("neutral", null) },
+
+  {
+    id: "panel-two-options", component: "panel", render: () => (
+      <div class="panel">
+        <p class="panel-question">{PANEL_QUESTION}</p>
+        <p class="panel-default" data-tone="attention">{PANEL_DEFAULT}</p>
+        <div class="panel-options" data-style="sideBySide">
+          {option("1", "Rename the columns only", { recommended: true })}
+          {option("2", "Rename the columns and the sheet")}
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: "panel-three-options", component: "panel", render: () => (
+      <div class="panel">
+        <p class="panel-question">{PANEL_QUESTION}</p>
+        <p class="panel-default">{PANEL_DEFAULT}</p>
+        <div class="panel-options" data-style="stacked">
+          {option("1", "Rename the columns only")}
+          {option("2", "Rename the columns and the sheet")}
+          {option("3", "Leave the names as they are")}
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: "panel-risky", component: "panel", render: () => (
+      <div class="panel">
+        <p class="panel-question">Allow this command?</p>
+        <p class="panel-command">{FIXTURE_COMMAND}</p>
+        <div class="panel-options" data-style="stacked">
+          {RISKY_OPTIONS.map((label, index) => option(String(index + 1), label, { risky: true }))}
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: "panel-option-with-reason", component: "panel", render: () => (
+      <div class="panel">
+        <p class="panel-question">{PANEL_QUESTION}</p>
+        <div class="panel-options" data-style="stacked">
+          {option("1", "Rename the columns only")}
+          {option("2", "Rename the columns and the sheet", { reasonId: OPTION_REASON_ID })}
+          <p class="option-reason" id={OPTION_REASON_ID}>Needs the pane for now</p>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: "panel-offline", component: "panel", render: () => (
+      <div class="panel">
+        <p class="quote" data-tone="attention">Offline: this item answers when hera is heard again.</p>
+        <Button>Chat</Button>
+      </div>
+    ),
+  },
+  {
+    id: "panel-proposal-reserved", component: "panel", render: () => (
+      <div class="panel">
+        <p class="panel-question">{PANEL_QUESTION}</p>
+        <p class="panel-step">{PANEL_STEP}</p>
+        <div class="panel-proposal" data-testid="panel-proposal" />
+        <div class="panel-options" data-style="sideBySide">
+          {option("1", "Rename the columns only", { recommended: true })}
+          {option("2", "Rename the columns and the sheet")}
+        </div>
+      </div>
+    ),
+  },
+
+  { id: "replies-row", component: "replies", render: () => <div class="gallery-narrow">{replies(QUICK_REPLIES)}</div> },
+  { id: "replies-empty", component: "replies", render: () => replies([]) },
 ];

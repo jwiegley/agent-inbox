@@ -16,6 +16,7 @@ import type { Root } from "../core/app/nav";
 import { pageTitle, parseRoute, pushRoute } from "../core/app/routes";
 import type { Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
+import type { NoticeBoard } from "../core/notice";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
@@ -28,6 +29,9 @@ export interface AppProps {
   app: InboxApp;
   // The theme on the page, started before the mount. The frame's Settings pane shows its choice and changes it.
   theme: ThemeController;
+  // The page's one notice board (the look's addendum, 4.9). The frame draws
+  // its notice under the freshness line; a screen gives it what has no home of its own.
+  notices: NoticeBoard;
   // The page's clock, in milliseconds since 1970.
   now: () => number;
   // The zone the page shows its times in.
@@ -39,7 +43,7 @@ function routeOf(pathname: string): Route {
   return parseRoute(pathname) ?? { name: "stream" };
 }
 
-export function App({ app, theme, now, timeZone }: AppProps) {
+export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const route = useSignal<Route>(routeOf(location.pathname));
   const layout = useSignal<Layout>(layoutFor(window.innerWidth));
   useEffect(() => {
@@ -131,7 +135,7 @@ export function App({ app, theme, now, timeZone }: AppProps) {
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}

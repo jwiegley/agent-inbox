@@ -2,7 +2,8 @@
    the reset, the type, the focus ring and the classes every screen shares.
    Every colour, size of type and radius here is a token of tokens.css, which
    main.tsx imports first; lengths are rem, but the 1px of a border and of
-   what is hidden, the focus ring's 2px and the 3px of a quote's bar; nothing
+   what is hidden, the focus ring's 2px and the 3px of the bar at the start
+   of a quote, of the strip and of a panel's command and proposal; nothing
    is fetched.
    test/policy/look.test.ts scans this sheet, and test/policy/sheets.test.ts
    pins what each class must hold. */
@@ -943,15 +944,302 @@ time {
   padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
 }
 
+/* A sheet (4.6): a native dialog, which its caller opens modally, so the
+   browser makes it modal and draws its backdrop. As it stands it is a sheet
+   at the foot: its foot is placed at the end of what the phone's keyboard
+   leaves, by its top and its translate, so that it rides the keyboard as the
+   root does (3.3), and it is at most 85% of the root's height, not of the
+   window's; past that it scrolls in itself. It adds the bottom inset itself,
+   and none while the keyboard is open and covers the home indicator. No rule
+   here gives it a display: a dialog that is not open is not drawn. */
+.sheet {
+  position: fixed;
+  margin: 0;
+  inset-inline: 0;
+  top: calc(var(--vvt, 0px) + var(--vvh, 100dvh));
+  bottom: auto;
+  translate: 0 -100%;
+  width: 100%;
+  max-width: none;
+  max-height: calc(var(--vvh, 100dvh) * 0.85);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background-color: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-4) var(--r-4) 0 0;
+  box-shadow: var(--shadow-sheet);
+  padding: var(--s-5) var(--s-6) calc(var(--s-5) + env(safe-area-inset-bottom));
+  z-index: var(--z-sheet);
+}
+
+:root[data-keyboard="open"] .sheet {
+  padding-bottom: var(--s-5);
+}
+
+/* The scrim behind it is the dialog's own backdrop. */
+.sheet::backdrop {
+  background-color: var(--scrim);
+}
+
+/* Its head: the title, and at its end the button that closes it. */
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+
+.sheet-title {
+  min-width: 0;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.sheet-body {
+  margin-top: var(--s-4);
+}
+
+/* Its actions at the foot: each as wide as the sheet, one under another. */
+.sheet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-top: var(--s-5);
+}
+
+/* From 700 a sheet is a dialog at the page's centre, 12% from the top, and
+   its actions are a row at its end. */
+@media (min-width: 700px) {
+  .sheet {
+    inset-inline: auto;
+    left: 50%;
+    top: 12%;
+    translate: -50% 0;
+    width: min(35rem, 92vw);
+    max-height: 76%;
+    border-radius: var(--r-3);
+    box-shadow: var(--shadow-pop);
+    padding-bottom: var(--s-5);
+  }
+
+  .sheet-actions {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+}
+
+/* The notice line (4.9): one passing line for what belongs to no single
+   thing on screen, a pinned part of the list under the freshness line. It is
+   in the page from the start and takes no room while it is empty. At most
+   four lines of its text, then it scrolls in itself: its box is measured
+   without its padding, so that the four lines are the text's. */
+.notice {
+  flex: none;
+  box-sizing: content-box;
+  font-size: var(--fs-2);
+  line-height: 1.45;
+  padding: var(--s-3) var(--s-6);
+  max-height: calc(4 * 1.45em);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.notice:empty {
+  display: none;
+}
+
+/* Its tone, beside its words: what was done, and what John should know. */
+.notice[data-tone="success"] {
+  color: var(--ok);
+}
+
+.notice[data-tone="warning"] {
+  color: var(--attention);
+}
+
+/* The undo strip (4.11): the write just made, Undo for the hold, then the
+   outcome. In the page from the start, and no room while it is empty. A
+   raised row with a bar at its start in the colour of its tone: the line,
+   the Undo button at its end and, under them, the bar of the hold. */
+.strip {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3) var(--s-4);
+  border-inline-start: 3px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background-color: var(--raised);
+  padding: var(--s-3) var(--s-5);
+}
+
+.strip:empty {
+  display: none;
+}
+
+.strip[data-tone="success"] {
+  border-inline-start-color: var(--ok);
+}
+
+.strip[data-tone="warning"] {
+  border-inline-start-color: var(--attention);
+}
+
+/* The line names what was sent: up to two lines of it, beside the button. */
+.strip-line {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* The hold's countdown: a native progress, on a line of its own under the
+   others, whose value the component moves as a property. It is never the
+   only sign of the hold: the Undo button stands over it. */
+.strip progress {
+  flex: none;
+  display: block;
+  width: 100%;
+  height: 0.25rem;
+  accent-color: var(--accent);
+}
+
+/* The pinned answer panel (4.12): the question and its answers, fixed at the
+   foot of the item. It keeps its height under the pane's scroller, has a
+   rule over it, and adds the bottom inset; what it holds is no wider than a
+   column of reading. Its parts stand one under another, with a space
+   between each and the next, in the one order: the question, the command,
+   the default line, the step, the proposal slot, the options. */
+.panel {
+  flex: none;
+  background-color: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b));
+}
+
+.panel > * {
+  max-width: var(--w-read);
+}
+
+.panel > * + * {
+  margin-top: var(--s-4);
+}
+
+/* The question: whole up to six lines, then it scrolls in its own region. */
+.panel-question {
+  font-size: var(--fs-5);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-strong);
+  max-height: calc(6 * 1.3em);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+/* The command, or the protected action, of a risky item: a quote in the
+   mono face with the danger's bar. It is whole, both ends on screen: it keeps
+   its own line breaks, breaks a long word where it must, and nothing here
+   sets a height on it or hides what does not fit. */
+.panel-command {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-inline-start: 3px solid var(--danger);
+  padding: var(--s-3) var(--s-5);
+}
+
+/* The default line; a deadline is in the attention's colour, beside its words. */
+.panel-default {
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+}
+
+.panel-default[data-tone="attention"] {
+  color: var(--attention);
+}
+
+/* The step of a question that is one of several. */
+.panel-step {
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The proposal slot (4.12, 13): a named place between the step and the
+   options, reserved for a session's proposal. It holds nothing today and
+   takes no room while it is empty, so that nothing moves when it is filled.
+   Its bar is the strong line's and never the accent's, so that it cannot
+   read as the recommended option. */
+.panel-proposal {
+  border-inline-start: 3px solid var(--line-strong);
+  padding: var(--s-3) var(--s-5);
+}
+
+.panel-proposal:empty {
+  display: none;
+}
+
+/* A proposal's text: whole up to four lines, then it scrolls in its own region. */
+.panel-proposal-text {
+  line-height: 1.55;
+  max-height: calc(4 * 1.55em);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The options: one under another; two of them side by side at equal width;
+   and one under another again in large type, each at full width. An option's
+   label starts at its start, whole, on as many lines as it needs. */
+.panel-options {
+  display: grid;
+  gap: var(--s-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.panel-options[data-style="sideBySide"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.app[data-type="large"] .panel-options[data-style="sideBySide"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.panel-options .btn {
+  justify-content: flex-start;
+  text-align: start;
+}
+
+/* The reason a disabled option is disabled, under it. */
+.option-reason {
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+}
+
 /* For a reader who asked for less motion (2.4): nothing is animated. A rule
    that gives something a transition says here what that transition becomes,
    a cross-fade of --t-1 or none; this block stays the sheet's last, and the
    test holds every rule in it to that. The floor is marked important so that
-   no rule above, whatever it selects by, brings an animation back. */
+   no rule above, whatever it selects by, brings an animation back. The
+   strip's countdown is motion too, and is not drawn. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
   ::after {
     animation: none !important;
+  }
+
+  .strip progress {
+    display: none;
   }
 }

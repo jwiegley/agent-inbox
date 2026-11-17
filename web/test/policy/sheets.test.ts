@@ -1,12 +1,14 @@
 // The pinned declarations of the sheets (the look-and-feel addendum, sections
-// 2 to 4 and 11): what each shared class must hold, value for value, read from
-// the sheet itself by test/support/css.ts. A task that adds a class adds its
-// rows here; the rest of a rule is the sheet's own.
+// 2 to 4, 8 and 11): what each shared class must hold, value for value, read
+// from the sheet itself, base.css or chat.css, by test/support/css.ts. A task
+// that adds a class adds its rows here; the rest of a rule is the sheet's own.
 import { describe, expect, it } from "vitest";
 import { decl, expectDecls, rules } from "../support/css";
 import { readText } from "../support/node";
 
 const base = readText("src/styles/base.css");
+// The chat's own sheet, which main.tsx imports after the base: the quick replies' strip, for now.
+const chat = readText("src/styles/chat.css");
 
 // The condition of the block that holds what changes for a reader who asked for less motion (2.4).
 const REDUCED = "(prefers-reduced-motion: reduce)";
@@ -479,6 +481,140 @@ describe("base.css", () => {
       "flex": "none", "margin": "0", "padding-block": "var(--s-2)",
       "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))",
     });
+  });
+
+  // Sheets (4.6), the notice line (4.9), the undo strip (4.11), the pinned
+  // answer panel with its reserved slot (4.12) and the quick replies' strip
+  // (8). A sheet is a native dialog: fixed to the foot of what the keyboard
+  // leaves and at most 85% of it, a centred dialog from 700, the scrim its own
+  // backdrop. A notice, a strip, a proposal slot and a replies strip take no
+  // room while they are empty. A tone is a colour beside its words.
+  it("sheetsNoticesTheStripThePanelAndTheReplies", () => {
+    const WIDE = "(min-width: 700px)";
+    expectDecls(base, ".sheet", {
+      "position": "fixed", "margin": "0", "inset-inline": "0", "top": "calc(var(--vvt, 0px) + var(--vvh, 100dvh))", "bottom": "auto", "translate": "0 -100%",
+      "width": "100%", "max-width": "none", "max-height": "calc(var(--vvh, 100dvh) * 0.85)", "overflow-y": "auto", "overscroll-behavior": "contain",
+      "background-color": "var(--raised)", "color": "var(--text)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-4) var(--r-4) 0 0",
+      "box-shadow": "var(--shadow-sheet)", "padding": "var(--s-5) var(--s-6) calc(var(--s-5) + env(safe-area-inset-bottom))", "z-index": "var(--z-sheet)",
+    });
+    expectDecls(base, ':root[data-keyboard="open"] .sheet', { "padding-bottom": "var(--s-5)" });
+    expectDecls(base, ".sheet", {
+      "inset-inline": "auto", "left": "50%", "top": "12%", "translate": "-50% 0", "width": "min(35rem, 92vw)", "max-height": "76%",
+      "border-radius": "var(--r-3)", "box-shadow": "var(--shadow-pop)", "padding-bottom": "var(--s-5)",
+    }, WIDE);
+    expectDecls(base, ".sheet::backdrop", { "background-color": "var(--scrim)" });
+    expectDecls(base, ".sheet-head", { "display": "flex", "align-items": "center", "justify-content": "space-between" });
+    expectDecls(base, ".sheet-title", { "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)" });
+    expectDecls(base, ".sheet-actions", { "display": "flex", "flex-direction": "column", "gap": "var(--s-3)" });
+    expectDecls(base, ".sheet-actions", { "flex-direction": "row", "justify-content": "flex-end" }, WIDE);
+
+    expectDecls(base, ".notice", {
+      "flex": "none", "font-size": "var(--fs-2)", "padding": "var(--s-3) var(--s-6)", "max-height": "calc(4 * 1.45em)", "overflow-y": "auto",
+      "overscroll-behavior": "contain", "color": "var(--text)",
+    });
+    expectDecls(base, ".notice:empty", { "display": "none" });
+    expectDecls(base, '.notice[data-tone="success"]', { "color": "var(--ok)" });
+    expectDecls(base, '.notice[data-tone="warning"]', { "color": "var(--attention)" });
+
+    expectDecls(base, ".strip", {
+      "flex": "none", "border-inline-start": "3px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--raised)",
+      "padding": "var(--s-3) var(--s-5)",
+    });
+    expectDecls(base, ".strip:empty", { "display": "none" });
+    expectDecls(base, '.strip[data-tone="success"]', { "border-inline-start-color": "var(--ok)" });
+    expectDecls(base, '.strip[data-tone="warning"]', { "border-inline-start-color": "var(--attention)" });
+    expectDecls(base, ".strip-line", {
+      "font-size": "var(--fs-3)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
+    });
+    expectDecls(base, ".strip progress", { "display": "block", "width": "100%", "height": "0.25rem", "accent-color": "var(--accent)" });
+
+    expectDecls(base, ".panel", {
+      "flex": "none", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
+      "padding": "var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))",
+    });
+    expectDecls(base, ".panel > *", { "max-width": "var(--w-read)" });
+    expectDecls(base, ".panel-question", {
+      "font-size": "var(--fs-5)", "font-weight": "600", "line-height": "1.3", "color": "var(--text-strong)", "max-height": "calc(6 * 1.3em)",
+      "overflow-y": "auto", "overscroll-behavior": "contain",
+    });
+    expectDecls(base, ".panel-command", {
+      "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "white-space": "pre-wrap", "overflow-wrap": "anywhere",
+      "border-inline-start": "3px solid var(--danger)", "padding": "var(--s-3) var(--s-5)",
+    });
+    expectDecls(base, ".panel-default", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, '.panel-default[data-tone="attention"]', { "color": "var(--attention)" });
+    expectDecls(base, ".panel-proposal", { "border-inline-start": "3px solid var(--line-strong)", "padding": "var(--s-3) var(--s-5)" });
+    expectDecls(base, ".panel-proposal:empty", { "display": "none" });
+    expectDecls(base, ".panel-proposal-text", { "max-height": "calc(4 * 1.55em)", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expectDecls(base, ".panel-options", { "display": "grid", "gap": "var(--s-3)", "grid-template-columns": "minmax(0, 1fr)" });
+    expectDecls(base, '.panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr) minmax(0, 1fr)" });
+    expectDecls(base, '.app[data-type="large"] .panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr)" });
+    expectDecls(base, ".panel-options .btn", { "justify-content": "flex-start", "text-align": "start" });
+    expectDecls(base, ".option-reason", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+
+    expectDecls(chat, ".replies", {
+      "flex": "none", "display": "flex", "gap": "var(--s-3)", "overflow-x": "auto", "overscroll-behavior": "contain", "padding": "var(--s-3) var(--s-6)",
+    });
+    expectDecls(chat, ".replies:empty", { "display": "none" });
+    expectDecls(chat, '.app[data-type="large"] .replies', { "flex-wrap": "wrap", "overflow-x": "visible" });
+    // A chip of the replies' strip shows its reply whole (8): it grows with its text, which wraps inside it.
+    expectDecls(chat, ".replies .chip", { "height": "auto", "white-space": "normal", "max-width": "80%" });
+
+    const all = rules(base);
+    const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
+    // A sheet is the dialog's own box: no rule gives it a display, which would draw a dialog that is not open.
+    for (const rule of [...all, ...rules(chat)].filter((one) => /\.sheet(?![\w-])/.test(one.selector)))
+      expect(rule.decls["display"], rule.selector + " { display }").toBeUndefined();
+    // What changes at 700 stands after the rule it changes, whose weight it has.
+    for (const selector of [".sheet", ".sheet-actions"]) expect(at(selector, WIDE), selector).toBeGreaterThan(at(selector));
+    // The large type's one column stands after the two it undoes; and a tone's rule after the rule whose colour it changes.
+    expect(at('.app[data-type="large"] .panel-options[data-style="sideBySide"]')).toBeGreaterThan(at('.panel-options[data-style="sideBySide"]'));
+    for (const [toned, plainRule] of [['.notice[data-tone="success"]', ".notice"], ['.notice[data-tone="warning"]', ".notice"], ['.strip[data-tone="success"]', ".strip"],
+      ['.strip[data-tone="warning"]', ".strip"], ['.panel-default[data-tone="attention"]', ".panel-default"]] as const)
+      expect(at(toned), toned).toBeGreaterThan(at(plainRule));
+    // The four lines of a notice are its text's: its box is measured without its padding.
+    expect(decl(base, ".notice", "box-sizing")).toBe("content-box");
+    // The proposal's bar is the strong line's and never the accent's (4.12): no rule of the slot names the accent.
+    for (const rule of all.filter((one) => one.selector.includes(".panel-proposal")))
+      for (const value of Object.values(rule.decls)) expect(value, rule.selector).not.toContain("--accent");
+    // Whatever scrolls in the chat's sheet keeps its scroll to itself, as in the base.
+    for (const rule of rules(chat).filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
+      expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
+    // The chat's sheet stands on the tokens and the base: it is imported after them, and before the app.
+    const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
+    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css"]);
+  });
+
+  // The countdown bar is motion (4.11): for a reader who asked for less it is
+  // not drawn. It is never the only sign of the hold: the Undo button stands beside it.
+  it("theCountdownBarIsNotDrawnUnderReducedMotion", () => {
+    expectDecls(base, ".strip progress", { "display": "none" }, REDUCED);
+    // The block that says so is the one at the sheet's end, after the rule that draws the bar.
+    const all = rules(base);
+    const drawn = all.findIndex((rule) => rule.selector === ".strip progress" && rule.media === null);
+    const hidden = all.findIndex((rule) => rule.selector === ".strip progress" && rule.media === REDUCED);
+    expect(drawn).toBeGreaterThan(-1);
+    expect(hidden).toBeGreaterThan(drawn);
+    expect(motionFaults(base)).toEqual([]);
+    // The bar moves by its value, which script sets as a property: no rule animates or moves it.
+    for (const rule of [...all, ...rules(chat)].filter((one) => /(?<![\w.#-])progress(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:animation|transition)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+  });
+
+  // A command, or a protected action, is whole on the panel (4.12): both its
+  // ends are on screen, and no rule that reaches it cuts it or hides what
+  // does not fit. It wraps, and the panel grows with it.
+  it("aCommandIsNeverClipped", () => {
+    const reaching = [...rules(base), ...rules(chat)].filter((rule) => rule.selector.includes(".panel-command"));
+    expect(reaching.map((rule) => rule.selector)).toContain(".panel-command");
+    for (const rule of reaching)
+      for (const property of ["overflow", "overflow-x", "overflow-y", "max-height", "height", "text-overflow", "-webkit-line-clamp", "line-clamp"])
+        expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+    // It keeps its own line breaks and breaks a long word where it must.
+    expectDecls(base, ".panel-command", { "white-space": "pre-wrap", "overflow-wrap": "anywhere" });
+    // The panel that holds it sets no height on what it holds, and hides nothing of it.
+    for (const holder of [".panel", ".panel > *"])
+      for (const property of ["overflow", "overflow-x", "overflow-y", "max-height", "height"]) expect(decl(base, holder, property), holder + " { " + property + " }").toBeNull();
   });
 
   it("theBottomInsetIsAddedOnce", () => {
