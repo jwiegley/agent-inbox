@@ -32,10 +32,13 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
 4. Then the pending devices and rekeys past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
    the store pruned, the audit chain is verified, outside any transaction, a break logged as `audit.broken` with its
    seq and refusing nothing, and the router copy's files and stores are checked against it.
-5. Last, the notifier: where gateway.toml holds no key of Home Assistant's, what Home Assistant's notifier left open
-   is ended (`notifier.settle_unconfigured`); where there is a VAPID key, the subscriptions made under another are
-   removed (`push.adopt_key`, C7.10); and where there is a notifier, it takes up the queues that the stop left
-   (`Notifier.at_start`, C7.9). A failure there is logged as `startup.notifier_failed`, and the start goes on.
+5. Last, the notifier, in the four parts of its start (`_start_notifier`), each where it applies: `home_assistant`,
+   where gateway.toml holds no key of Home Assistant's, what Home Assistant's notifier left open is ended
+   (`notifier.settle_unconfigured`); `push_key`, where there is a VAPID key, the subscriptions made under another
+   are removed (`push.adopt_key`, C7.10); `push_off`, where there is none, an open `push-down` is cleared, since
+   nothing is down while nothing is sent; and `queues`, where there is a notifier, it takes up the queues that the
+   stop left (`Notifier.at_start`, C7.9). Each part is tried whatever came of the others, and a failure of one is
+   logged as `startup.notifier_failed` by its name, `part`; the start goes on.
 Each settle of steps 2 and 3 is its owner's own, written as the owner writes its outcome, with the audit record of what
 the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`, made
 only for a call in flight at the stop, its `calling` record with no outcome after it (`audit.last_call`; an answer or
