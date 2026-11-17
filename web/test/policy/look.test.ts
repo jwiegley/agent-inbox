@@ -1,0 +1,212 @@
+// The look's own rules, read from the sources (the look-and-feel addendum,
+// 10.1 and its principles 10 and 11): a colour lives in tokens.css alone; a
+// size of type, a radius, a weight, a line height and a tracking are the
+// tokens' and the scale's; lengths are rem and nothing is fetched (W2-28's two
+// rules); script writes style in one file, for three properties; and no file
+// under src imports from outside src. Each scan is tried on planted text
+// first, then run on the project.
+import { describe, expect, it } from "vitest";
+import { listFiles, readText } from "../support/node";
+import { scanCss, scanOutsideImport, scanSinks, scanStyleWrite, STYLE_PROPERTIES, STYLE_WRITE_FILE } from "./scan";
+
+describe("the scans of the look, on planted text", () => {
+  it("aColourLivesInTheTokensFileAlone", () => {
+    for (const line of [".a { color: #a51f30; }", ".a { background: rgb(0 0 0 / 0.3); }", ".a { border-color: hsl(0 0% 0%); }", ".a { color: red; }",
+                        ".a { box-shadow: 0 0 1rem black; }", ".a { background: color(srgb 1 0 0); }", ".a { color: #fff; }"])
+      expect(scanCss("src/styles/base.css", line), line).toEqual([expect.objectContaining({ rule: "colour-literal" })]);
+    expect(scanCss("src/styles/tokens.css", ":root { --bg: light-dark(#f5f1e8, #0a0b0e); }")).toEqual([]);
+    expect(scanCss("src/styles/base.css", ".a { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--raised)); border-color: transparent; "
+      + "white-space: pre; text-shadow: 0 0 0.625rem light-dark(transparent, var(--accent)); color: currentColor; }")).toEqual([]);
+    expect(scanCss("src/styles/base.css", "/* was #fff */ .a { color: var(--text); }")).toEqual([]);
+    expect(scanCss("src/styles/base.css", ".b9 { grid-area: a; } #app { margin: 0; }")).toEqual([]);         // a selector is no value
+  });
+
+  // Each form of a colour the rule names, with its file, line and rule; and what only looks like one.
+  it("everyFormOfAColourIsFoundOnItsLine", () => {
+    const sheet = "src/styles/base.css";
+    const found = [{ file: sheet, line: 2, rule: "colour-literal" }];
+    for (const value of ["#abc", "#abcd", "#aabbcc", "#aabbccdd", "#ABC", "rgb(1 2 3)", "rgba(1, 2, 3, 0.5)", "hsl(0 0% 0%)", "hsla(0, 0%, 0%, 1)", "hwb(0 0% 0%)",
+      "lab(50% 0 0)", "lch(50% 0 0)", "oklab(50% 0 0)", "oklch(50% 0 0)", "color(display-p3 1 0 0)", "RGB(1 2 3)", "Red",
+      "aqua", "black", "blue", "fuchsia", "gray", "grey", "green", "lime", "maroon", "navy", "olive", "orange", "purple", "red", "silver", "teal", "white", "yellow",
+      "color-mix(in srgb, red 12%, var(--raised))", "light-dark(#fff, var(--bg))", "1px solid black"])
+      expect(scanCss(sheet, ".a {\n  border: " + value + ";\n}\n"), value).toEqual(found);
+    // A custom property outside the tokens' file holds no colour either; one declaration is one finding, however many it holds.
+    expect(scanCss(sheet, ".a {\n  --mine: #abc;\n}\n")).toEqual(found);
+    expect(scanCss(sheet, ".a {\n  background: linear-gradient(red, #000);\n}\n")).toEqual(found);
+    // No colours: five and seven digits, a longer word, a token's name, the space a mix is made in, and a quoted text.
+    for (const value of ["#abcde", "#abcdeff", "var(--red)", "var(--text-black)", "redder", "blue-grey", "color-mix(in oklab, var(--ok) 12%, transparent)",
+      "inherit", "currentColor", "transparent", '"red"', "'#fff'"])
+      expect(scanCss(sheet, ".a { border: " + value + "; }"), value).toEqual([]);
+    expect(scanCss(sheet, ".red, #fff, a[title=\"black\"] { color: var(--text); }")).toEqual([]);
+    expect(scanCss(sheet, "/* red;\n   color: blue; } */\n.a { color: var(--text); }")).toEqual([]);
+    // A file that is no sheet is not read as one.
+    expect(scanCss("src/ui/a.tsx", ".a { color: red; }")).toEqual([]);
+  });
+
+  it("typeRadiiAndTheScalesAreTokens", () => {
+    expect(scanCss("src/styles/base.css", ".a { font-size: 0.9rem; }")).toEqual([expect.objectContaining({ rule: "type-literal" })]);
+    expect(scanCss("src/styles/base.css", ".a { border-radius: 0.5rem; }")).toEqual([expect.objectContaining({ rule: "radius-literal" })]);
+    expect(scanCss("src/styles/base.css", ".a { border-top-left-radius: 50%; }")).toHaveLength(1);
+    for (const line of [".a { font-weight: 500; }", ".a { line-height: 1.5; }", ".a { letter-spacing: 0.02em; }", ".a { font-weight: bold; }"])
+      expect(scanCss("src/styles/base.css", line), line).toEqual([expect.objectContaining({ rule: "off-scale" })]);
+    expect(scanCss("src/styles/base.css", "@media (max-width: 699px) { .a { margin: 0; } }")).toEqual([expect.objectContaining({ rule: "max-width-query" })]);
+    expect(scanCss("src/styles/base.css", ".a { font-size: var(--fs-3); border-radius: var(--r-4) var(--r-4) 0 0; font-weight: 600; line-height: 1.45; "
+      + "letter-spacing: 0.04em; max-width: var(--w-read); } @media (min-width: 700px) { .a { margin: 0; } }")).toEqual([]);
+  });
+
+  it("everyMemberOfEachScaleIsLetBeAndNothingElse", () => {
+    const sheet = "src/styles/base.css";
+    const rulesOf = (declaration: string): string[] => scanCss(sheet, ".a { " + declaration + "; }").map((found) => found.rule);
+    for (const ok of ["font-size: var(--fs-1)", "font-size: var(--fs-6)", "font-size: inherit", "border-radius: 0", "border-radius: var(--r-pill)",
+      "border-radius: var(--r-1) / var(--r-2)", "border-bottom-right-radius: var(--r-3)", "border-start-start-radius: var(--r-1)",
+      "font-weight: 400", "font-weight: 600", "font-weight: 700", "font-weight: inherit", "line-height: 1", "line-height: 1.3", "line-height: 1.45",
+      "line-height: 1.55", "line-height: inherit", "letter-spacing: 0.04em", "letter-spacing: 0.08em", "letter-spacing: normal"])
+      expect(rulesOf(ok), ok).toEqual([]);
+    for (const bad of ["font-size: var(--fs-7)", "font-size: var(--fs-0)", "font-size: 1rem", "font-size: 100%", "font-size: larger", "font-size: var(--s-4)",
+      "font-size: var(--fs-3, 1rem)", "font-size: calc(var(--fs-3) * 2)"])
+      expect(rulesOf(bad), bad).toEqual(["type-literal"]);
+    for (const bad of ["border-radius: 0.5rem", "border-radius: var(--r-1) 0.25rem", "border-radius: 50%", "border-radius: var(--s-4)", "border-radius: 1px",
+      "border-radius: var(--r-1) / 50%", "border-top-right-radius: 0.5rem", "border-bottom-left-radius: 1em", "border-end-end-radius: 0.5rem",
+      "border-radius: var(--r-1, 0.5rem)"])
+      expect(rulesOf(bad), bad).toEqual(["radius-literal"]);
+    for (const bad of ["font-weight: 500", "font-weight: bold", "font-weight: normal", "font-weight: 650", "line-height: 1.5", "line-height: 1.2", "line-height: normal",
+      "line-height: 1.5rem", "letter-spacing: 0.02em", "letter-spacing: 0", "letter-spacing: 0.1em"])
+      expect(rulesOf(bad), bad).toEqual(["off-scale"]);
+    // A finding names its file, its line and its rule; and the width that is held is the query's, never a declaration's.
+    expect(scanCss(sheet, ".a {\n  margin: 0;\n  font-weight: 500;\n}\n")).toEqual([{ file: sheet, line: 3, rule: "off-scale" }]);
+    expect(scanCss(sheet, ".a { margin: 0; }\n@media (min-width: 700px) and (max-width: 1099px) {\n  .a { max-width: 20rem; }\n}\n"))
+      .toEqual([{ file: sheet, line: 2, rule: "max-width-query" }]);
+  });
+
+  // Which rules the tokens' file is let off: the colour's alone.
+  it("theTokensFileIsLetOffTheColourRuleAndNoOther", () => {
+    const tokens = "src/styles/tokens.css";
+    const rulesOf = (text: string): string[] => scanCss(tokens, text).map((found) => found.rule);
+    expect(rulesOf(":root { --scrim: rgb(0 0 0 / 0.45); --ink: black; }")).toEqual([]);
+    expect(rulesOf(":root { font-size: 100%; }")).toEqual(["type-literal"]);
+    expect(rulesOf(".a { border-radius: 0.5rem; }")).toEqual(["radius-literal"]);
+    expect(rulesOf(".a { font-weight: 500; }")).toEqual(["off-scale"]);
+    expect(rulesOf("@media (max-width: 699px) { :root { --fs-6: 1.1875rem; } }")).toEqual(["max-width-query"]);
+    expect(rulesOf(":root { padding: 4px; }")).toEqual(["px-size"]);
+    expect(rulesOf("@import url(more.css);")).toEqual(["css-fetch", "css-fetch"]);
+  });
+
+  it("w2sTwoRulesHoldAsThatPlanWritesThem", () => {
+    expect(scanCss("src/styles/a.css", ".row { font-size: 14px; }").map((f) => f.rule)).toContain("px-size");
+    expect(scanCss("src/styles/a.css", ".row { padding: 0.5rem 1rem; border: 1px solid; margin: 0; }")).toEqual([]);
+    expect(scanCss("src/styles/a.css", "@import url(x.css);").filter((f) => f.rule === "css-fetch")).toHaveLength(2);
+  });
+
+  it("aLengthInPixelsIsFoundInTheFivePropertiesAndTheirSides", () => {
+    const sheet = "src/styles/a.css";
+    const rulesOf = (declaration: string): string[] => scanCss(sheet, ".a { " + declaration + "; }").map((found) => found.rule);
+    for (const bad of ["padding: 4px", "padding: 0.5rem 12px", "padding-left: 8px", "padding-inline: 8px", "margin: 2px", "margin-top: 16px", "margin-block-end: 3px",
+      "gap: 8px", "row-gap: 8px", "column-gap: 0.5px", "margin: calc(1rem + 2px)", "padding: 10PX", "margin: -4px"])
+      expect(rulesOf(bad), bad).toEqual(["px-size"]);
+    expect(rulesOf("line-height: 20px")).toEqual(["px-size", "off-scale"]);
+    for (const ok of ["padding: 0", "padding: 1px", "margin: -1px", "margin: 0 auto", "gap: 0.75rem", "padding: var(--s-4) 1px", "border: 2px solid", "width: 44px",
+      "outline-offset: -2px", "top: var(--vvt, 0px)", "min-height: 2.75rem", "padding: 0px"])
+      expect(rulesOf(ok), ok).toEqual([]);
+    expect(scanCss(sheet, ".a {\n  background: url(x.png);\n}\n")).toEqual([{ file: sheet, line: 2, rule: "css-fetch" }]);
+    expect(scanCss(sheet, '.a { color: var(--text); }\n@import "x.css";\n')).toEqual([{ file: sheet, line: 2, rule: "css-fetch" }]);
+  });
+
+  it("styleIsWrittenFromScriptInOneFileOnOneElementForThreeProperties", () => {
+    for (const line of ["el.style.height = h;", 'el.style["height"] = h;', 'row.style.setProperty("--swipe", x);'])
+      expect(scanStyleWrite("src/ui/stream/SwipeRow.tsx", line), line).toEqual([expect.objectContaining({ rule: "style-write" })]);
+    expect(scanStyleWrite("src/ui/viewport.ts", 'root.style.setProperty("--vvh", px);')).toEqual([]);
+    expect(scanStyleWrite("src/ui/viewport.ts", 'root.style.setProperty("--swipe", px);')).toEqual([]);
+    expect(scanStyleWrite("src/ui/viewport.ts", 'root.style.setProperty("--kb", px);')).toEqual([expect.objectContaining({ rule: "style-property" })]);
+    expect(scanStyleWrite("src/ui/viewport.ts", "root.style.setProperty(name, px);")).toEqual([expect.objectContaining({ rule: "style-property" })]);
+    for (const line of ['document.createElement("style")', "document.createElement('style')", "<style>{css}</style>", "document.adoptedStyleSheets = [s];",
+                        "new CSSStyleSheet()", 'sheet.insertRule("a{}")', "el.style.cssText = x;"])
+      expect(scanStyleWrite("src/ui/a.tsx", line).map((f) => f.rule), line).toContain("style-element");
+    expect(scanStyleWrite("src/ui/a.tsx", 'const lifestyle = stylesheet.length; <p class="style-guide" />')).toEqual([]);
+  });
+
+  it("theOneFileAndItsThreePropertiesAreTheAddendums", () => {
+    expect(STYLE_WRITE_FILE).toBe("src/ui/viewport.ts");
+    expect(STYLE_PROPERTIES).toEqual(["--vvh", "--vvt", "--swipe"]);
+  });
+
+  it("aStyleWriteIsFoundHoweverItIsSpelt", () => {
+    const ui = "src/ui/stream/SwipeRow.tsx";
+    const found = (rule: string) => [{ file: ui, line: 2, rule }];
+    for (const line of ["el.style.height = h;", "el . style . height = h;", "el?.style.height = h;", "el.style?.height;", 'el.style["height"] = h;',
+      'el["style"].height = h;', "el['style']['height'] = h;", "const h = el.style.height;", "el.style.removeProperty(name);",
+      'document.documentElement.style.setProperty("--vvh", px);', "// writes el.style.height"])
+      expect(scanStyleWrite(ui, "ok();\n" + line + "\n"), line).toEqual(found("style-write"));
+    for (const line of ['document.createElement( "style" )', "document.createElement(`style`)", 'document.createElement("STYLE")', "<style>", "<style\n  media={m}>",
+      'h("style", null, css)', "createElement('style', null, css)",
+      "shadow.adoptedStyleSheets.push(s);", "new  CSSStyleSheet()", "sheet.insertRule(rule, 0);", "const text = declaration.cssText;",
+      "// never cssText"])
+      expect(scanStyleWrite(ui, "ok();\n" + line + "\n"), line).toEqual(found("style-element"));
+    // The whole of a style as text is both: a member of the style, and the text of a sheet.
+    for (const line of ["el.style.cssText = s", 'el.style["cssText"] = s'])
+      expect(scanStyleWrite(ui, "ok();\n" + line + "\n"), line).toEqual([...found("style-write"), ...found("style-element")]);
+    for (const line of ['document.createElement("div")', "<styles />", "<style-guide />", "const styles = restyle(list);", 'import "./styles/base.css";',
+      "const computed = getComputedStyle(el).height;", "if (el.style === s) ok();", 'el.setAttribute("data-theme", theme);', "insertRuleFor(x);",
+      "const myCssText = 1;", 'name.match("style")', 'h("p", null, line)', 'push("style")'])
+      expect(scanStyleWrite(ui, line), line).toEqual([]);
+    // A sheet writes no style from script, and a selector of that word is no finding.
+    expect(scanStyleWrite("src/styles/base.css", ".style.wide, .a[style] { margin: 0; }")).toEqual([]);
+  });
+
+  it("theOneFileSetsItsThreePropertiesByALiteralNameAndNoOther", () => {
+    const file = STYLE_WRITE_FILE;
+    for (const property of STYLE_PROPERTIES) {
+      expect(scanStyleWrite(file, 'root.style.setProperty("' + property + '", px);'), property).toEqual([]);
+      expect(scanStyleWrite(file, "root.style.setProperty('" + property + "', px);"), property).toEqual([]);
+      expect(scanStyleWrite(file, "root.style.setProperty( \n  '" + property + "' , px);"), property).toEqual([]);
+    }
+    const found = [{ file, line: 2, rule: "style-property" }];
+    for (const line of ['root.style.setProperty("--kb", px);', "root.style.setProperty(name, px);", 'root.style.setProperty("--vvh" + suffix, px);',
+      'root.style.setProperty("--vvhh", px);', 'root.style.setProperty("height", px);', "root.style.setProperty(`--vvh`, px);",
+      'root.style.setProperty(STYLE_PROPERTIES[0], px);', 'root.style.setProperty("--VVH", px);', 'root.style . setProperty ("color", c);'])
+      expect(scanStyleWrite(file, "ok();\n" + line + "\n"), line).toEqual(found);
+    // The rest of the rule holds in that file as in any other.
+    expect(scanStyleWrite(file, 'document.createElement("style")')).toEqual([{ file, line: 1, rule: "style-element" }]);
+    expect(scanStyleWrite(file, "root.style.cssText = s;")).toEqual([{ file, line: 1, rule: "style-element" }]);
+    // The sinks of the foundation hold there too: the one file may not assign a style whole.
+    expect(scanSinks(file, "root.style = s;")).toEqual([{ file, line: 1, rule: ".style=" }]);
+    expect(scanSinks(file, 'root.style.setProperty("--vvh", px);')).toEqual([]);
+  });
+
+  it("noSourceImportsFromOutsideSrc", () => {
+    for (const line of ['import { STATES } from "../../e2e/gallery/states";', 'import "../../test/support/node";', 'export { x } from "../../e2e/support/look";'])
+      expect(scanOutsideImport("src/ui/App.tsx", line), line).toEqual([expect.objectContaining({ rule: "outside-import" })]);
+    expect(scanOutsideImport("src/main.tsx", 'import "../e2e/gallery/main";')).toHaveLength(1);
+    expect(scanOutsideImport("src/ui/look/Button.tsx", 'import { Icon } from "../Icon";\nimport * as L from "../../core/lines";\nimport { h } from "preact";')).toEqual([]);
+  });
+
+  it("anImportIsResolvedFromItsFileByEveryWayThereIsToAskForAModule", () => {
+    const ui = "src/ui/App.tsx";
+    const found = [{ file: ui, line: 2, rule: "outside-import" }];
+    for (const line of ['import { STATES } from "../../e2e/gallery/states";', 'import type { State } from "../../e2e/gallery/states";', 'import "../../e2e/gallery/main";',
+      'export { x } from "../../e2e/support/look";', 'export * from "../../test/support/node";', 'const m = await import("../../e2e/gallery/main");',
+      'const m = require("../../test/support/node");', 'import m = require("../../test/support/node");', 'type S = import("../../e2e/gallery/states").State;',
+      'import x from "../../node_modules/nanoid/index.js";', 'import x from "../../../gateway/x";', 'import x from "./../../../e2e/x";', 'import x from "../..";',
+      'import x from "../../package.json";', 'import x from "../core/../../e2e/x";'])
+      expect(scanOutsideImport(ui, "ok();\n" + line + "\n"), line).toEqual(found);
+    expect(scanOutsideImport(ui, 'import {\n  a,\n  b,\n} from "../../e2e/x";\n')).toEqual([{ file: ui, line: 4, rule: "outside-import" }]);
+    // What stays under src, however it gets there; a package's name is the import rule's (deps.test.ts).
+    for (const line of ['import { Icon } from "./Icon";', 'import * as L from "../core/lines";', 'import "../styles/base.css";', 'import x from "./look/../Icon";',
+      'import x from "../ui/pair/../../core/lines";', 'import { h } from "preact";', 'import { signal } from "@preact/signals";',
+      'import x from "../e2e/gallery/states";', "// import x from \"../../e2e/x\";", 'const hint = "../../e2e/x";'])
+      expect(scanOutsideImport(ui, line), line).toEqual([]);
+    // The same specifier leaves src from the one place and stays under it from the other.
+    expect(scanOutsideImport("src/main.tsx", 'import "../e2e/gallery/main";')).toEqual([{ file: "src/main.tsx", line: 1, rule: "outside-import" }]);
+    expect(scanOutsideImport("src/ui/look/Button.tsx", 'import "../../e2e/gallery/main";')).toEqual([]);
+    expect(scanOutsideImport("src/styles/base.css", '@import "../../e2e/gallery/gallery.css";')).toEqual([]);     // the sheets' own rule: css-fetch
+  });
+});
+
+describe("the project's own sheets", () => {
+  // Every style sheet under src, wherever it stands: the two of src/styles among them.
+  it("theSheetsAreClean", () => {
+    const sheets = listFiles("src").map((f) => "src/" + f).filter((f) => f.endsWith(".css"));
+    expect(sheets).toContain("src/styles/tokens.css");
+    expect(sheets).toContain("src/styles/base.css");
+    expect(sheets.flatMap((f) => scanCss(f, readText(f)))).toEqual([]);
+  });
+});

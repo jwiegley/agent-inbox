@@ -1,6 +1,6 @@
 // The source scans of the policy tests: pure functions over a file's text or
 // bytes, so that each is itself tested on planted text (sources.test.ts,
-// copy.test.ts, deps.test.ts, index.test.ts). A file is named by its path from web/, with "/". A scan is
+// copy.test.ts, deps.test.ts, index.test.ts, look.test.ts). A file is named by its path from web/, with "/". A scan is
 // the quick sign of a broken rule, never the proof: the proofs are the built
 // bundle's own test, the compile of core/ without the DOM library, and the
 // headers the gateway sends. It is there to stop an honest change that
@@ -68,10 +68,10 @@ const SINKS: readonly Rule[] = [
   // an alias of window or of the document, and the cookie store are found as the plain spelling is.
   ...["localStorage", "sessionStorage", "cookie"].map(token),
   // 6.1: classes only. The style attribute and the handlers by setAttribute (`srcdoc` is found by its
-  // own token, and `href` by scanHref), the whole of an element's style as text, and its style assigned.
+  // own token, and `href` by scanHref), and an element's style assigned whole. A member of the style,
+  // and the whole of it as text (`cssText`), are scanStyleWrite's.
   // Not seen: setAttributeNS, the method named as a quoted key, and an attribute's name in parentheses.
   { rule: "setAttribute", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`](?:style|on\w+)["'`]/gi },
-  token("cssText"),
   { rule: ".style=", pattern: /(?:\.\s*style|\[\s*["'`]style["'`]\s*\])\s*\+?=(?!=)/g },
   // Node's types are in the program for the tests' sake; nothing under src may lean on them. The two
   // words are found in every file, of whatever kind, and in a comment; scanCode finds the names as code.
@@ -267,22 +267,11 @@ function asksForAModule(call: ts.CallExpression): boolean {
   return call.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(call.expression) && call.expression.text === "require");
 }
 
-// P7: every module a .ts or .tsx file under src asks for, by any of the ways
-// there are (import and export declarations, `import x = require()`, a call
-// of `import()` or `require()`, a type's `import()`), is one of
-// RUN_TIME_IMPORTS or a relative path. A specifier that is no plain string
-// cannot be read and is a finding too. The finding is on the specifier's line.
-// Not seen: a relative specifier that leaves src (a path into node_modules),
-// `import.meta.glob`, and a style sheet's `@import` of a package.
-export function scanImports(file: string, text: string): Finding[] {
-  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
-  const source = parse(file, text);
-  const findings: Finding[] = [];
-  const asked = (specifier: ts.Node | undefined, at: ts.Node): void => {
-    const name = specifier !== undefined && ts.isStringLiteralLike(specifier) ? specifier.text : null;
-    if (name === null || !(RUN_TIME_IMPORTS.includes(name) || name.startsWith("./") || name.startsWith("../")))
-      findings.push({ file, line: lineAt(text, (specifier ?? at).getStart(source)), rule: "import" });
-  };
+// Every module a parsed file asks for, by any of the ways there are (import
+// and export declarations, `import x = require()`, a call of `import()` or
+// `require()`, a type's `import()`): `asked` is given the specifier, which is
+// undefined where there is none to read, and the node that asks.
+function eachModuleAsked(source: ts.SourceFile, asked: (specifier: ts.Node | undefined, at: ts.Node) => void): void {
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node)) asked(node.moduleSpecifier, node);
     else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) asked(node.moduleSpecifier, node);
@@ -292,6 +281,58 @@ export function scanImports(file: string, text: string): Finding[] {
     node.forEachChild(visit);
   };
   visit(source);
+}
+
+// P7: every module a .ts or .tsx file under src asks for, by any of the ways
+// there are, is one of RUN_TIME_IMPORTS or a relative path. A specifier that
+// is no plain string cannot be read and is a finding too. The finding is on
+// the specifier's line. Where a relative path leads is scanOutsideImport's.
+// Not seen: `import.meta.glob`, and a style sheet's `@import` of a package
+// (which scanCss finds as a fetch).
+export function scanImports(file: string, text: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  eachModuleAsked(source, (specifier, at) => {
+    const name = specifier !== undefined && ts.isStringLiteralLike(specifier) ? specifier.text : null;
+    if (name === null || !(RUN_TIME_IMPORTS.includes(name) || name.startsWith("./") || name.startsWith("../")))
+      findings.push({ file, line: lineAt(text, (specifier ?? at).getStart(source)), rule: "import" });
+  });
+  return findings;
+}
+
+// Where a relative specifier leads from the file that names it, as a path
+// from web/ with "/"; null when it climbs out of web/ itself.
+function resolveFrom(file: string, specifier: string): string | null {
+  const parts = file.split("/").slice(0, -1);
+  for (const part of specifier.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") parts.push(part);
+    else if (parts.pop() === undefined) return null;
+  }
+  return parts.join("/");
+}
+
+// The look plan's Review Focus 5: no .ts or .tsx file under src asks for a
+// module outside src, by any of the ways there are, so that nothing of the
+// tests or of the gallery (test/, e2e/) can reach the bundle. A relative
+// specifier is resolved from its file; the finding is on the specifier's
+// line (rule `outside-import`). A specifier that is not relative, or is no
+// plain string, is scanImports' to judge.
+// Not seen: `import.meta.glob`, and a path that a link in the file system
+// leads out of src.
+export function scanOutsideImport(file: string, text: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  eachModuleAsked(source, (specifier) => {
+    if (specifier === undefined || !ts.isStringLiteralLike(specifier)) return;
+    const name = specifier.text;
+    if (name !== "." && name !== ".." && !name.startsWith("./") && !name.startsWith("../")) return;
+    const target = resolveFrom(file, name);
+    if (target === null || !(target === "src" || target.startsWith("src/")))
+      findings.push({ file, line: lineAt(text, specifier.getStart(source)), rule: "outside-import" });
+  });
   return findings;
 }
 
@@ -342,6 +383,174 @@ const DIGEST_PLACES: Readonly<Record<string, number>> = { "src/core/digest.ts": 
 export function scanDigestRead(file: string, text: string): Finding[] {
   const allowed = Object.hasOwn(DIGEST_PLACES, file) ? DIGEST_PLACES[file] ?? 0 : 0;
   return findAll(file, text, [{ rule: "digest-read", pattern: DIGEST_NAME }]).slice(allowed);
+}
+
+// 6.1 and the look-and-feel addendum's 3.3 and 14: script writes a style in
+// one file, on the root, by setProperty of three custom properties. So a
+// member of an element's style is named nowhere else (rule `style-write`:
+// `.style.` or `.style[`, however it is spaced, with `?.`, or with the style
+// as a quoted key); in that file a `setProperty(` names one of the three as a
+// plain string in either quote (rule `style-property`); and no file makes a
+// sheet from script: a style element, by createElement, by Preact's `h` or by
+// JSX, a constructed sheet, a rule inserted, a style's whole text (rule
+// `style-element`). The rules are by word, a comment included. A style sheet
+// is not read: it writes nothing from script, and `.style.` in one is two
+// classes. The style assigned whole, and the style attribute, are scanSinks',
+// which holds in the one file as in every other.
+// Not seen: the style under another name (`const s = el.style; s.height = h`);
+// in the one file, a style written by another way than setProperty, and which
+// element it is written on; setProperty named as a quoted key; a style element
+// made by createElementNS or under a capitalised alias.
+export const STYLE_WRITE_FILE = "src/ui/viewport.ts";
+export const STYLE_PROPERTIES = ["--vvh", "--vvt", "--swipe"] as const;
+
+const STYLE_MEMBER: Rule = { rule: "style-write", pattern: /(?:\.\s*style|\[\s*["'`]style["'`]\s*\])\s*(?:\?\.|\.|\[)/g };
+const SET_PROPERTY = /(?<![\w$])setProperty\s*\(/g;
+// What follows `setProperty(` where it is one of the three: the name, in one quote, and the comma after it.
+const ALLOWED_PROPERTY = new RegExp("^\\s*([\"'])(?:" + STYLE_PROPERTIES.join("|") + ")\\1\\s*,");
+const STYLE_ELEMENT: readonly Rule[] = [
+  { rule: "style-element", pattern: /(?<![\w$])(?:createElement|h)\s*\(\s*["'`]style["'`]/gi },
+  { rule: "style-element", pattern: /<style(?![\w-])/g },
+  { rule: "style-element", pattern: /(?<![\w$])new\s+CSSStyleSheet(?![\w$])/g },
+  ...["adoptedStyleSheets", "insertRule(", "cssText"].map((text) => ({ ...token(text), rule: "style-element" })),
+];
+
+export function scanStyleWrite(file: string, text: string): Finding[] {
+  if (file.endsWith(".css")) return [];
+  if (file !== STYLE_WRITE_FILE) return findAll(file, text, [STYLE_MEMBER, ...STYLE_ELEMENT]);
+  const findings = findAll(file, text, STYLE_ELEMENT);
+  for (const match of text.matchAll(SET_PROPERTY))
+    if (!ALLOWED_PROPERTY.test(text.slice(match.index + match[0].length))) findings.push({ file, line: lineAt(text, match.index), rule: "style-property" });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// A style sheet's text with every comment, and the inside of every quoted
+// string, made spaces. Line breaks and the quotes stay where they were, so an
+// index or a line of the result is the text's own.
+function sheetOf(text: string): string {
+  const out = text.split("");
+  const blank = (from: number, to: number): void => {
+    for (let i = from; i < to && i < out.length; i += 1) if (out[i] !== "\n") out[i] = " ";
+  };
+  const end = text.length;
+  let i = 0;
+  while (i < end) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "*") {
+      const stop = text.indexOf("*/", i + 2);
+      blank(i, stop === -1 ? end : stop + 2);
+      i = stop === -1 ? end : stop + 2;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < end && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+      blank(i + 1, j);
+      i = j + 1;
+    } else i += 1;
+  }
+  return out.join("");
+}
+
+// What a sheet says, as the scan reads it: each declaration, with its property
+// in lower case, its value with white space collapsed, and the index its
+// property begins at; and each at-rule's own text (`@media (min-width:
+// 700px)`, `@import url(x.css)`) with its index.
+interface Declaration { property: string; value: string; at: number }
+interface AtRule { text: string; at: number }
+
+// The sheet is split at `{`, `}` and `;`. What ends at `{` is a selector or an
+// at-rule that opens a block; what begins with `@` is an at-rule; anything
+// else with a colon is a declaration, whose value is what follows its first
+// colon. So a selector, a property's name and a comment are never judged as a
+// value. Not seen: a `;` or a brace in a url() without quotes, which splits
+// what holds it (and is itself the finding `css-fetch`).
+function readSheet(code: string): { declarations: Declaration[]; atRules: AtRule[] } {
+  const declarations: Declaration[] = [];
+  const atRules: AtRule[] = [];
+  let from = 0;
+  for (let i = 0; i <= code.length; i += 1) {
+    const c = i === code.length ? "}" : code[i];
+    if (c !== "{" && c !== "}" && c !== ";") continue;
+    const raw = code.slice(from, i);
+    const at = from + raw.length - raw.trimStart().length;
+    const part = raw.trim();
+    from = i + 1;
+    if (part.startsWith("@")) atRules.push({ text: part.replace(/\s+/g, " "), at });
+    else if (c !== "{" && part.indexOf(":") > 0) {
+      const colon = part.indexOf(":");
+      declarations.push({ property: part.slice(0, colon).trim().toLowerCase(), value: part.slice(colon + 1).replace(/\s+/g, " ").trim(), at });
+    }
+  }
+  return { declarations, atRules };
+}
+
+// The one sheet that may hold a colour (the look-and-feel addendum, 2 and 10.1).
+const TOKENS_FILE = "src/styles/tokens.css";
+
+// W2-28: sizes are rem. The five properties, each with its sides and its two
+// axes; and a length in px, which may be 1px, or none at all (0px), and no other.
+const PX_PROPERTY = /^(?:font-size|line-height|(?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap)$/;
+const PX_LENGTH = /(?<![\w.#])(\d*\.?\d+)px(?![\w-])/gi;
+
+// A colour written out: `#` and 3, 4, 6 or 8 hex digits as a whole word; a
+// colour function (`color-mix(` and `light-dark(` are none: they make a colour
+// of others, which are read in their turn); and a colour's name as a whole
+// word, where a hyphen is a part of a word, so that `var(--text-red)` holds none.
+// Not seen: the named colours beyond these eighteen, and the system's colours
+// (`Canvas`, `GrayText`).
+const COLOUR_NAMES = "aqua black blue fuchsia gray grey green lime maroon navy olive orange purple red silver teal white yellow".split(" ");
+const COLOUR = new RegExp("#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\\w-])"
+  + "|(?<![\\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\("
+  + "|(?<![\\w-])(?:" + COLOUR_NAMES.join("|") + ")(?![\\w(-])", "i");
+
+// The type's sizes, the corners and the three scales (2.3, 2.4).
+const FONT_SIZE = /^(?:var\(--fs-[1-6]\)|inherit)$/;
+const RADIUS_PROPERTY = /^border-(?:(?:top|bottom|start|end)-(?:left|right|start|end)-)?radius$/;
+const RADIUS_PART = /^(?:0|var\(--r-[a-z0-9-]+\))$/;
+const SCALES: Readonly<Record<string, readonly string[]>> = {
+  "font-weight": ["400", "600", "700", "inherit"],
+  "line-height": ["1", "1.3", "1.45", "1.55", "inherit"],
+  "letter-spacing": ["0.04em", "0.08em", "normal"],
+};
+
+// The rules a declaration breaks, each once, whatever it holds twice.
+function declarationRules(file: string, { property, value }: Declaration): string[] {
+  const broken: string[] = [];
+  if (PX_PROPERTY.test(property) && [...value.matchAll(PX_LENGTH)].some((match) => Number(match[1]) !== 0 && Number(match[1]) !== 1)) broken.push("px-size");
+  if (file !== TOKENS_FILE && COLOUR.test(value)) broken.push("colour-literal");
+  if (property === "font-size" && !FONT_SIZE.test(value)) broken.push("type-literal");
+  if (RADIUS_PROPERTY.test(property) && !value.split(/[\s/]+/).every((part) => RADIUS_PART.test(part))) broken.push("radius-literal");
+  const scale = Object.hasOwn(SCALES, property) ? SCALES[property] : undefined;
+  if (scale !== undefined && !scale.includes(value)) broken.push("off-scale");
+  return broken;
+}
+
+// The sheets (the look-and-feel addendum, 2 and 10.1; the look plan's Global
+// Constraints), for a .css file, over its text with comments and quoted text
+// removed. W2-28's two rules: one of the five sizes in px other than 0 and
+// 1px (rule `px-size`); and `url(` and `@import`, wherever they stand, since
+// nothing is fetched but the bundle (rule `css-fetch`). And the look's: a
+// colour written out in any sheet but the tokens' (rule `colour-literal`); a
+// `font-size` that is not one of `var(--fs-1)` to `var(--fs-6)` or `inherit`
+// (rule `type-literal`); a `border-radius`, or one corner's, with a part that
+// is not `0` or a `var(--r-...)` (rule `radius-literal`); a `font-weight`, a
+// `line-height` or a `letter-spacing` outside its scale (rule `off-scale`);
+// and an `@media` that names `max-width`, the widths being written from the
+// narrow up (rule `max-width-query`). The tokens' file is let off the colour
+// rule alone. A finding is on the line its declaration, or its at-rule, begins.
+// Not seen: a size of type, a weight or a line height given by the `font`
+// shorthand; a width held from above by a range (`(width < 700px)`); and a
+// token's name given a value outside the tokens' file (`--fs-3: 2rem`, or a
+// `--r-` of the sheet's own).
+export function scanCss(file: string, text: string): Finding[] {
+  if (!file.endsWith(".css")) return [];
+  const code = sheetOf(text);
+  const { declarations, atRules } = readSheet(code);
+  const findings = findAll(file, code, [{ rule: "css-fetch", pattern: /(?<![\w-])url\(/gi }, { rule: "css-fetch", pattern: /@import(?![\w-])/gi }]);
+  for (const declaration of declarations)
+    for (const rule of declarationRules(file, declaration)) findings.push({ file, line: lineAt(text, declaration.at), rule });
+  for (const { text: rule, at } of atRules)
+    if (/^@media(?![\w-])/i.test(rule) && /(?<![\w-])max-width(?![\w-])/i.test(rule)) findings.push({ file, line: lineAt(text, at), rule: "max-width-query" });
+  return findings.sort((a, b) => a.line - b.line);
 }
 
 // One finding for each line that holds a byte outside 0x20 to 0x7E other than LF.

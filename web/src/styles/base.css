@@ -1,61 +1,165 @@
-/* The base: system fonts, sizes in rem, both colour schemes by the system's
-   own colours. Nothing is fetched. The root carries its layout as a class,
-   layout-one, layout-two or layout-three (the design, section 8). */
-:root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-  font-size: 100%;
-  line-height: 1.5;
-}
+/* The base of the look (the look-and-feel addendum, sections 2 to 4 and 11):
+   the reset, the type, the focus ring and the classes every screen shares.
+   Every colour, size of type and radius here is a token of tokens.css, which
+   main.tsx imports first; lengths are rem, but the 1px of a border and of
+   what is hidden, and the focus ring's 2px; nothing is fetched.
+   test/policy/look.test.ts scans this sheet, and test/policy/sheets.test.ts
+   pins what each class must hold. */
 
-body {
-  margin: 0;
-  font-size: 1rem;
-  background: Canvas;
-  color: CanvasText;
-}
-
-p,
-h2 {
-  margin: 0 0 0.5rem;
-}
-
-h2 {
-  font-size: 1.125rem;
-}
-
-/* Tap targets: 44 CSS pixels at the least, for the buttons, the field and the entries. */
-button,
-input {
+/* The reset. Every box is measured by its border. */
+*,
+::before,
+::after {
   box-sizing: border-box;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid GrayText;
-  border-radius: 0.5rem;
+}
+
+/* The blocks of text have no margin of the browser's: space is a component's own. */
+body,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+ul,
+ol,
+pre,
+figure {
+  margin: 0;
+}
+
+/* A list that carries a class is a component's, and is drawn without markers;
+   a list with none is prose, and keeps them. */
+ul[class],
+ol[class] {
+  padding: 0;
+  list-style: none;
+}
+
+/* A control is set in the type of what holds it, and not in the browser's own. */
+button,
+input,
+textarea,
+select {
   font: inherit;
 }
 
+/* The page never scrolls (3.2): each pane scrolls by itself. The root's size
+   of type is never set, so that 1rem is the reader's. */
+html {
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg);
+}
+
+/* The type (2.3): rows and controls are the body's; prose, labels and
+   headings say their own. */
+body {
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-3);
+  line-height: 1.45;
+  font-weight: 400;
+}
+
+/* Numerals keep their columns in every time. */
+time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The focus ring (2.4), inside the control's own edge. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Visually hidden: not drawn, and still read out. */
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The label style (2.3): run headings, table heads, section heads. The
+   capitals are the sheet's alone; the text stays as it was written. */
+.label {
+  font-size: var(--fs-2);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+/* The display treatment (11): the brand's name and a root heading's name, and
+   nowhere else. Its size is the place's own. */
+.display {
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  line-height: 1.3;
+  color: var(--text-strong);
+}
+
+/* A time, an age, a count or a position: tabular numerals, at the line's end. */
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* Pane text, a command, an id. */
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+}
+
+/* What follows is the foundation's, kept until the tasks of the look replace
+   it (the navigation and the frame, then the components and the pairing
+   screens), with each of its literals now a token. */
+
+h2 {
+  font-size: var(--fs-5);
+}
+
+/* Tap targets: 2.75rem at the least, for the buttons, the field and the entries. */
+button,
+input {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  padding: var(--s-4) var(--s-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+}
+
+/* A field's type is 1rem at every width, which keeps iOS from zooming on focus. */
 input {
   width: 100%;
+  font-size: var(--fs-4);
 }
 
 button.primary {
-  background: Highlight;
-  color: HighlightText;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 button:disabled {
-  background: Canvas;
-  color: GrayText;
+  background: var(--bg);
+  color: var(--text-muted);
 }
 
 /* The freshness line, over every screen. */
 .freshness {
-  margin: 0;
-  padding: 0.25rem 1rem;
-  border-bottom: 1px solid GrayText;
-  font-size: 0.875rem;
+  padding: var(--s-2) var(--s-6);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-2);
 }
 
 /* The frame: one pane under 700 pixels; the list and the detail from 700; the sidebar beside them from 1,100. */
@@ -74,19 +178,19 @@ button:disabled {
 
 .pane {
   min-width: 0;
-  padding: 1rem;
+  padding: var(--s-6);
 }
 
 .layout-two .pane + .pane,
 .layout-three .pane + .pane {
-  border-left: 1px solid GrayText;
+  border-left: 1px solid var(--line);
 }
 
 /* The entries: a row in a header, a column in the sidebar. */
 .entries {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: var(--s-2);
 }
 
 .layout-three .entries {
@@ -96,69 +200,81 @@ button:disabled {
 .entries a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0 0.5rem;
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  padding: 0 var(--s-4);
 }
 
 /* The pairing screens: a full page in one column, a centred card otherwise. */
 .pair {
-  padding: 1rem;
+  padding: var(--s-6);
 }
 
 .layout-two .pair,
 .layout-three .pair {
   max-width: 28rem;
   margin: 4rem auto;
-  padding: 1.5rem;
-  border: 1px solid GrayText;
-  border-radius: 0.75rem;
+  padding: var(--s-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+}
+
+/* The space under a line of the card, and under this device's heading, which every paragraph and heading had. */
+.pair p,
+.this-device h2 {
+  margin-bottom: var(--s-4);
 }
 
 .pair-form label {
   display: block;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--s-4);
 }
 
 .pair .code {
-  font-size: 1.25rem;
+  font-size: var(--fs-5);
   font-variant-numeric: tabular-nums;
 }
 
 .choices {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--s-5);
 }
 
 .failed {
-  margin: 0.5rem 0 0;
+  margin: var(--s-4) 0 0;
 }
 
 .app > .failed {
-  padding: 0 1rem;
+  padding: 0 var(--s-6);
 }
 
 /* This device: a label and its value to a row; an id or a fingerprint breaks where it must. */
-.rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.25rem 0;
+  gap: var(--s-4);
+  padding: var(--s-2) 0;
 }
 
 .row .label {
   min-width: 4rem;
-  color: GrayText;
 }
 
 .row .value {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
+}
+
+/* For a reader who asked for less motion (2.4): nothing is animated. A rule
+   that gives something a transition says here what that transition becomes,
+   a cross-fade of --t-1 or none; this block stays the sheet's last, and the
+   test holds every rule in it to that. The floor is marked important so that
+   no rule above, whatever it selects by, brings an animation back. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+  }
 }
