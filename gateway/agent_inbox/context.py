@@ -82,7 +82,8 @@ class Context:
     ha_unsettled: dict[str, str] = field(default_factory=dict)
     # True once a production gateway in `loopback` mode took a request that carried no forwarded address (C0.7,
     # CC-77), which the proxies before it never send: logged once, as `proxy.no_forwarded_address`, when it turns,
-    # and it stays so until the next start.
+    # and it stays so until the next start. A browser's own request, which carries `Sec-Fetch-Site`, and a call of
+    # `/v1/ha/*` never turn it (`api.app._client`).
     unforwarded: bool = False
     # The web client's bundle, which the static routes serve (C0.7, CC-78): None in `addresses` mode, which serves
     # none; in `loopback` mode `api.app.build_app` gives a context without one the bundle under `web_root`.

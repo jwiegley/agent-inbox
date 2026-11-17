@@ -9,6 +9,7 @@ import pytest
 from aiohttp import web
 
 from agent_inbox.api.app import PAIR_BODY_MAX, build_app, client_of
+from agent_inbox.health import Health
 from agent_inbox.limits import AddressLimiter
 from agent_inbox.logrule import log_event
 from agent_inbox.proxy import FORWARDED, client_address, limit_key, own_authority
@@ -135,6 +136,67 @@ def test_development_takes_a_request_with_no_forwarded_address_as_the_direct_way
     assert ctx.unforwarded is False and events == ["test.listening"]
 
 
+# A browser on hera that speaks for itself (the re-review of the fix wave; C0.7). The loopback listener is plain HTTP
+# on 127.0.0.1, so a browser on hera reaches it with no proxy between and so with no `X-Forwarded-For`: John's own, at
+# the page, or a page of any site by an image, a fetch or a form. Its browser sets `Sec-Fetch-Site` on each such
+# request and no page can take it off. Such a request says nothing of the proxies, whatever it asks for; the one with
+# neither header is what a hop that dropped `X-Forwarded-For` hands on from a client that is no browser, and still
+# turns the latch.
+
+BROWSER_ON_HERA = [
+    ("GET", "/pair", {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200),
+    ("GET", "/v1/sync", {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}, 401),
+    ("POST", "/v1/pair", {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Origin": "http://evil.example",
+                          "Content-Type": "text/plain"}, 401),
+]
+
+
+def proxy_state(ctx):
+    """What the gateway holds of the proxies: the latch, and health's `proxy` as its snapshot reads it."""
+    return ctx.unforwarded, Health(ctx).snapshot(ctx.clock.now())["proxy"]
+
+
+def proxy_lines(caplog):
+    """How many times the log holds `proxy.no_forwarded_address` so far."""
+    events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    return events.count("proxy.no_forwarded_address")
+
+
+@pytest.mark.parametrize("method,path,marks,status", BROWSER_ON_HERA)
+def test_in_production_a_browsers_own_request_with_no_forwarded_address_says_nothing_of_the_proxies(
+        tmp_path, caplog, method, path, marks, status):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = as_loopback(make_ctx(tmp_path))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert proxy_state(ctx) == (False, "ok")
+            for _ in range(2):
+                assert (await c.request(method, path, headers=marks)).status == status
+            assert proxy_state(ctx) == (False, "ok")                           # the latch not set, health as it was
+            assert set(ctx.addresses._buckets) == {"127.0.0.1"}                # and limited by its peer's, as before
+    run(go())
+    log_event("test.listening")                                                # the positive beside the negative
+    events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    assert events == ["test.listening"]
+
+
+@pytest.mark.parametrize("method,path,marks,status", BROWSER_ON_HERA)
+def test_in_production_the_same_request_without_sec_fetch_site_turns_the_latch_as_before(
+        tmp_path, caplog, method, path, marks, status):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = as_loopback(make_ctx(tmp_path))
+    bare = {name: value for name, value in marks.items() if name != "Sec-Fetch-Site"}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert proxy_state(ctx) == (False, "ok") and proxy_lines(caplog) == 0
+            for _ in range(2):                                     # what a hop that dropped the header sends
+                assert (await c.request(method, path, headers=bare)).status == status
+            assert proxy_state(ctx) == (True, "no_forwarded_address") and proxy_lines(caplog) == 1
+            assert (await c.request(method, path, headers=marks)).status == status
+            assert proxy_state(ctx) == (True, "no_forwarded_address") and proxy_lines(caplog) == 1    # as it was
+    run(go())
+
+
 def test_the_addresses_mode_never_reads_the_header(tmp_path):
     ctx = make_ctx(tmp_path)
     ctx.addresses = AddressLimiter(per_minute=300, burst=2)
@@ -199,7 +261,14 @@ def test_client_of_is_the_address_the_caps_counted_by_and_the_peers_where_they_r
     (["localhost.evil.example:7443"], "/pair", 7443, False), (["evil.localhost:7443"], "/pair", 7443, False),
     (["john@127.0.0.1:7443"], "/pair", 7443, False), (["127.0.0.1:7443 "], "/pair", 7443, False),
     (["127.0.0.1:7443/"], "/pair", 7443, False), (["http://127.0.0.1:7443"], "/pair", 7443, False),
-    (["LOCA\u212aHOST:7443"], "/pair", 7443, False),                           # no letter outside ASCII folds to one
+    # Look-alike spellings are refused: the Kelvin sign for `k`, the dotless i, fullwidth digits. These rows show
+    # that and no more. No character outside ASCII lower-cases to a letter of `localhost` or to a digit, so each is
+    # refused by the comparison alone: `proxy._one_of`'s `isascii` guard is defensive, and no input tells it from its
+    # absence.
+    (["LOCA\u212aHOST:7443"], "/pair", 7443, False), (["loca\u212ahost:7443"], "/pair", 7443, False),
+    (["local\u0131ost:7443"], "/pair", 7443, False), (["127.0.0.\uff11:7443"], "/pair", 7443, False),
+    (["127.0.0.1:\uff17\uff14\uff14\uff13"], "/pair", 7443, False), (["\uff11\uff12\uff17.0.0.1"], "/pair", 80, False),
+    (["127.0.0.1:7443"], "http://LOCA\u212aHOST:7443/pair", 7443, False),      # and in an absolute target's authority
     (["127.0.0.1:7443"], "http://evil.example:7443/pair", 7443, False),        # an absolute target of another name
     (["127.0.0.1:7443"], "http://evil.example/pair", 7443, False),
     (["127.0.0.1:7443"], "http://john@127.0.0.1:7443/pair", 7443, False),

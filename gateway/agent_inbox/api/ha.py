@@ -6,7 +6,12 @@ Home Assistant holds no key of the app's, so the intake is authenticated by what
 comes from, and its checks run in C7.3's order, the first failure its refusal:
 - H0, the caps, and the listener: the middleware's (`api.app`), which answers 404 before the body is read: with
   no configuration for the notifier, in either mode, and in `addresses` mode through any listener but the LAN's. In
-  the web mode the one listener serves the calls, and the 404 is for no configuration alone (CC-1, CC-82);
+  the web mode the one listener serves the calls, and the 404 is for three things: no configuration; a `Host` that
+  is not the listener's own authority, as for every request of that mode, whatever it asks for (C0.7, CC-76); and a
+  call that a page in a browser on hera could have made, which is one that carries a `Sec-Fetch-Site` header, in
+  production and in development alike, or in production one that carries no `X-Forwarded-For`
+  (`api.app._ha_served`; CC-1, CC-82). So a 404 to a call of Home Assistant's own may be a hop that changed `Host`
+  or dropped `X-Forwarded-For`, and not only a configuration that is missing;
 - H1, the secret: exactly one `X-Agent-Inbox-Secret` header, whose value's SHA-256 is the one gateway.toml keeps,
   compared in constant time, `ha_secret`;
 - H2, the source: the client's address (`api.app.client_of`) is `ha_host`, `ha_source`. In `addresses` mode that

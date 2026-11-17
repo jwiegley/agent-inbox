@@ -371,7 +371,13 @@ class Switches:
         once again after its reset; and take the count read as the one seen. The count moves only with a reset, in
         the reset's own transaction, so nothing is forgotten without one. It is compared for inequality: where a
         reset made inside a caller's transaction was read here and then rolled back with it, the count read next is
-        the older one, and is followed likewise."""
+        the older one, and is followed likewise.
+
+        The residue (C3.6): the look and the count that follows it are two steps, so a reset that another process, the
+        terminal's, commits between a strike's look here and that strike's own count is not followed in time. The
+        strike is counted with the strikes held from before the reset, and where it is then the third within 600 s
+        it trips the breaker again, that one strike after the reset. It fails closed: the trip's own read of the
+        breaker follows the reset and forgets the counts, and a second reset clears it."""
         resets = _resets(self.db)
         if resets != self._resets_seen:
             self._resets_seen = resets

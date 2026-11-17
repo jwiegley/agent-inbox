@@ -6,16 +6,20 @@ Every request passes three middlewares, outermost first, and the first refusal e
 - errors: a refusal (`GatewayError`) becomes C0.6's body; a request that no route takes is `not_found`; any other
   exception is logged by its class name alone and answered 500 `internal`, so nothing of the fault reaches the client
   or the log;
-- caps, before authentication (§12.7 checks 0 and H0, C3.1): the request line and headers at most 8 KiB, the body at
-  most 64 KiB, 4 KiB for a pairing (`too_large`); the requests of each source address, at most PRE_AUTH_IN_FLIGHT of
-  them with a body still being read (`rate_limited`), the source address being the peer's in `addresses` mode and in
-  `loopback` mode the client's, read from the end of the forwarded header (`proxy`; C0.7, CC-77); `/v1/ha/*`, Home
-  Assistant's calls, `not_found` before the body is read while gateway.toml holds no configuration for the notifier,
-  and in `addresses` mode through any listener but the LAN's, the one listener of `loopback` mode serving them
-  (`_ha_served`; CC-1, CC-82; C7.3, C7.6); and the body read within PRE_AUTH_READ_S, or the connection closed with no
-  answer, as aiohttp closes one whose head has not come whole within as long of its opening or of its last response
-  (M38 of the whole-branch review, ruled by the coordinator). While there is such a configuration, a cap's own
-  refusal of `/v1/ha/answer` carries `"notified": false` beside its error, as every refusal of the intake does
+- caps, before authentication (§12.7 checks 0 and H0, C3.1): first of all, in `loopback` mode, a request whose `Host` or
+  whose absolute target names anything but the listener's own authority, `not_found` whatever it asks for, before
+  anything of it is sized, counted or read (`_own_host`; C0.7, CC-76); the request line and headers at most 8 KiB, the
+  body at most 64 KiB, 4 KiB for a pairing (`too_large`); the requests of each source address, at most
+  PRE_AUTH_IN_FLIGHT of them with a body still being read (`rate_limited`), the source address being the peer's in
+  `addresses` mode and in `loopback` mode the client's, read from the end of the forwarded header (`proxy`; C0.7,
+  CC-77); `/v1/ha/*`, Home Assistant's calls, `not_found` before the body is read while gateway.toml holds no
+  configuration for the notifier, in `addresses` mode through any listener but the LAN's, and in `loopback` mode, whose
+  one listener serves them, to a call that a page in a browser on hera could have made: one that carries a
+  `Sec-Fetch-Site` header, in production and in development alike, or in production one that carries no
+  `X-Forwarded-For` (`_ha_served`; CC-1, CC-82; C7.3, C7.6); and the body read within PRE_AUTH_READ_S, or the connection
+  closed with no answer, as aiohttp closes one whose head has not come whole within as long of its opening or of its
+  last response (M38 of the whole-branch review, ruled by the coordinator). While there is such a configuration, a cap's
+  own refusal of `/v1/ha/answer` carries `"notified": false` beside its error, as every refusal of the intake does
   (C7.3);
 - authentication, in C4.3's order (checks 1 and 2): the signature headers' grammar, `created`, the key and the state
   of its device, the key's type for the call (CC-26), the body's digest, the signature, and last the nonce, so that
@@ -122,7 +126,8 @@ SECURITY_HEADERS: dict[str, str] = {
 }
 HSTS = "max-age=31536000"
 # The header a browser sets on every request it makes, which no page can change or take off: an intake call that
-# carries it is no call of Home Assistant's (`_ha_served`; C7.3, CC-82).
+# carries it is no call of Home Assistant's (`_ha_served`; C7.3, CC-82), and a request that carries it and no forwarded
+# address says nothing of the proxies (`_client`; C0.7).
 FETCH_SITE = "Sec-Fetch-Site"
 
 # C0.2 and C0.3: non-ASCII characters written as they are, and no NaN or Infinity.
@@ -471,17 +476,30 @@ def _client(ctx: Context, request: web.Request) -> str:
     read; in `loopback` mode the one `proxy.client_address` reads from the end of the `X-Forwarded-For` lines against
     gateway.toml's `forwarders` (C0.7, CC-77). A request that carried no forwarded address is the direct way in to a
     development gateway; in production the proxies send none such, so the first one turns `ctx.unforwarded` and is
-    logged, once, as `proxy.no_forwarded_address` with no field. One of Home Assistant's calls, `/v1/ha/*`, that
-    carried none turns nothing and is not logged: the caps answer it `not_found` (`_ha_served`), it is what a page
-    in a browser on hera can send at will, and it says nothing of the proxies."""
+    logged, once, as `proxy.no_forwarded_address` with no field. Two such requests turn nothing and are not logged,
+    since neither says anything of the proxies, and each is answered and limited as any other, by its peer's address:
+    one that carries a `Sec-Fetch-Site` header, whatever its value and whatever it asks for, which is a browser on
+    hera speaking for itself, the header being the browser's own on every request it makes and none that a hop adds
+    (`_spoke_for_itself`); and one of Home Assistant's calls, `/v1/ha/*`, which the caps answer `not_found`
+    (`_ha_served`) and which a page in a browser on hera can send at will. A request with neither header latches as
+    before: a hop that dropped the forwarded header hands on just that from a client that is no browser."""
     peer = request.remote or ""
     if ctx.cfg.listen != "loopback":
         return peer
     address, carried = client_address(peer, request.headers.getall(FORWARDED, []), ctx.cfg.forwarders)
-    if not carried and ctx.cfg.env == "prod" and not ctx.unforwarded and not _ha_call(request):
+    if (not carried and ctx.cfg.env == "prod" and not ctx.unforwarded and not _ha_call(request)
+            and not _spoke_for_itself(request)):
         ctx.unforwarded = True
         log_event("proxy.no_forwarded_address")
     return address
+
+
+def _spoke_for_itself(request: web.Request) -> bool:
+    """Whether `request` is a browser's own: it carries a `Sec-Fetch-Site` header, of any value, which a browser sets
+    on every request it makes to a loopback address and no page can take off (C0.7, C7.3). Two residues: a browser
+    that sends no such header is not told from a hop, and a browser's request that a hop handed on without the
+    forwarded header carries this one still, so is taken for a browser on hera."""
+    return FETCH_SITE in request.headers
 
 
 def _limit_key(ctx: Context, address: str) -> str:
