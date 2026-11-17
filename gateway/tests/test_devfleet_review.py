@@ -326,3 +326,25 @@ def test_a_stand_in_that_git_cannot_be_asked_about_is_a_fault_and_never_the_cond
     monkeypatch.setattr(subprocess, "run", real)
     assert current(store, cfg).commit == b and repo_of(cfg) == stand_in
     assert git(stand_in, "rev-parse", "refs/heads/review") == made["head"]
+
+
+# M19 of the same review: no test held approve-router to the stand-in, and its help said the conductor's HEAD.
+def test_approve_router_with_no_commit_approves_the_stand_ins_head_and_says_so_in_its_help(tmp_path, store,
+                                                                                           monkeypatch, capsys):
+    repo, b, cfg = approved(tmp_path, store)
+    made = review.change(cfg)
+    monkeypatch.setattr(builtins, "input", lambda prompt: "y")
+    monkeypatch.setenv("COLUMNS", "400")                    # argparse wraps its help to the terminal's width
+    capsys.readouterr()
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "approve-router"]) == 0
+    out = capsys.readouterr().out
+    assert out.endswith(f"approved {made['head']}\n") and SUBJECT.format(n=1) in out
+    assert current(store, cfg).commit == made["head"] != git(repo, "rev-parse", "HEAD")
+    with pytest.raises(SystemExit):
+        main(["approve-router", "--help"])
+    said = " ".join(capsys.readouterr().out.split())
+    assert "the review's repository: the conductor's, or in development the stand-in once one stands" in said
+    assert "the conductor's HEAD" not in said
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "approve a commit of the review's repository as the router copy" in capsys.readouterr().out

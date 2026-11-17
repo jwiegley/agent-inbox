@@ -530,9 +530,10 @@ def _breaker_reset(db: sqlite3.Connection, cfg: Config) -> int:
     return 0
 
 
-@command("approve-router", "approve a commit of the conductor's repository as the router copy",
+@command("approve-router", "approve a commit of the review's repository as the router copy",
          (("commit",), {"metavar": "COMMIT", "nargs": "?", "default": "HEAD",
-                        "help": "the commit to approve (default: the conductor's HEAD)"}))
+                        "help": "the commit to approve (default: the HEAD of the review's repository: the conductor's, "
+                                "or in development the stand-in once one stands)"}))
 def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     """Approve COMMIT as the router copy, as the terminal (design §12.1, §16.0): show the approved copy and the commits
     and files changed since it, up to COMMIT, ask `Approve <commit>? [y/N]`, and on a yes approve it. Print `approved

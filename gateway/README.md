@@ -642,7 +642,7 @@ Five things stand for John to decide or confirm:
 - **No Pause or Resume on the dashboard.** John types `pause` or `resume` in the steward's chat, behind the control's confirmation (ruling 7). This is a decision John may reverse.
 - **`agent_mail` in production** names the agent-mail command that the LaunchAgent can find: the default, `agent-mail`, is looked up on the `PATH` the plist gives the agent, as `agent-deck` is, and a command that is not on it is named in `gateway.toml` by its full path. While none is found the Fleet shows no topics and no mail pause, and health says `unreadable` for `sources.channels` and `sources.mail_doctor`.
 
-`approve-router` approves the conductor's HEAD unless it is given a commit. A copy without R1 and R2 serves the fixture menu's card, but an answer to it cannot be recorded, nor a chat message saved, until a commit that carries them is approved; the steward's question is answered through the stand-in by the conductor route, and needs only an approved copy.
+`approve-router` approves the HEAD of the review's repository unless it is given a commit: the conductor's, or in development the stand-in once one stands (step 9). A copy without R1 and R2 serves the fixture menu's card, but an answer to it cannot be recorded, nor a chat message saved, until a commit that carries them is approved; the steward's question is answered through the stand-in by the conductor route, and needs only an approved copy.
 
 ### The fake Home Assistant
 
