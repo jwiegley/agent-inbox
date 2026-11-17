@@ -85,3 +85,24 @@ def test_a_pending_devices_requests_are_counted_before_its_refusal(tmp_path):
                 assert await refused(await call(c, i, pending + ".sig", 4, "/v1/sync")) == (403, "device_pending")
             assert await refused(await call(c, 120, pending + ".sig", 4, "/v1/sync")) == (429, "rate_limited")
     run(go())
+
+
+def test_the_devices_count_is_taken_after_the_nonce_so_a_replay_spends_nothing(tmp_path):
+    # The whole-branch review's pin of the order that the design names (5.6 row 7, "after the nonce"): a request
+    # whose nonce was seen before is refused `nonce_replayed` and is no request of the device's budget.
+    ctx = make_ctx(tmp_path)
+    d = enrol(ctx)
+    as_loopback(ctx)
+    path = "/v1/nothing-here"
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            once = sign_headers("GET", path, "", b"", d + ".sig", 1, int(CTX_NOW), new_token())
+            r = await c.get(path, headers={**once, **forwarded("10.2.9.1")})
+            assert await refused(r) == (404, "not_found")                       # verified and counted: the first
+            for i in range(200):                 # the same signed bytes again, more often than a burst holds
+                r = await c.get(path, headers={**once, **forwarded(f"10.2.{8 - i // 250}.{i % 250}")})
+                assert await refused(r) == (401, "nonce_replayed"), i
+            for i in range(119):                 # and the burst's other 119 are all still there
+                assert await refused(await call(c, i, d + ".sig", 1)) == (404, "not_found"), i
+            assert await refused(await call(c, 119, d + ".sig", 1)) == (429, "rate_limited")
+    run(go())

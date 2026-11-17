@@ -57,6 +57,7 @@ LISTEN_MODES = ("addresses", "loopback")
 # The web mode's three keys, in the order in which a missing one is named: each stands only with `listen = "loopback"`.
 WEB_KEYS = ("origin", "web_root", "forwarders")
 LOOPBACK = "127.0.0.1"
+HTTPS_PORT, HTTP_PORT = 443, 80  # each scheme's own port, which a browser's origin never spells (`origin`)
 FORWARDERS_MOST = 4  # how many proxies' addresses `forwarders` may name
 # The development gateway's bundle where gateway.toml names none: the checkout's own build of the web client.
 DEV_WEB_ROOT = Path(__file__).resolve().parents[2] / "web" / "dist"
@@ -262,8 +263,19 @@ def _ha_config(raw: dict) -> HaConfig | None:
 
 
 def loopback_origin(port: int) -> str:
-    """The origin of a gateway that a browser on hera reaches directly, at its loopback listener's `port`."""
-    return f"http://{LOOPBACK}:{port}"
+    """The origin of a gateway that a browser on hera reaches directly, at its loopback listener's `port`, as the
+    browser spells it: without the port where that is 80, `http`'s own, which no origin names."""
+    return f"http://{LOOPBACK}" if port == HTTP_PORT else f"http://{LOOPBACK}:{port}"
+
+
+def _spells_its_schemes_port(origin: object, dev: bool, port: int) -> bool:
+    """Whether `origin` is one that a gateway at `port` would take but for spelling the port that is its scheme's
+    own: an `https` origin of C0.7's form at port 443, or, for a development gateway at port 80, its loopback origin
+    written with that port. A browser's `location.origin` never spells that port, and a pairing must name the
+    configured origin exactly (C6.2), so no browser could ever pair with a gateway that held such an origin."""
+    if dev and port == HTTP_PORT and origin == f"http://{LOOPBACK}:{HTTP_PORT}":
+        return True
+    return _https_origin(origin) and origin.endswith(f":{HTTPS_PORT}")
 
 
 def _https_origin(value: object) -> bool:
@@ -309,7 +321,8 @@ def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Pat
     """The web mode's `origin`, `origins`, `web_root` and `forwarders` (C0.7), read with `listen = "loopback"`.
     Production requires each of WEB_KEYS, the first one missing named; development defaults `origin` to its own
     loopback origin, `web_root` to DEV_WEB_ROOT and `forwarders` to none. Each value is held to its form, and a
-    ValueError says the form: an https origin, which in development may also be the gateway's own loopback origin; an
+    ValueError says the form: an https origin, which in development may also be the gateway's own loopback origin,
+    and which never spells its scheme's own port, refused by a line of its own (`_spells_its_schemes_port`); an
     absolute path once `~` is expanded, of which nothing is read here; and a list of unicast IPv4 addresses in their
     canonical spelling, each once, 1 to FORWARDERS_MOST of them in production and none to that many in development.
     `origins` is `origin`, and in development the loopback origin after it unless that is `origin` itself."""
@@ -320,6 +333,9 @@ def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Pat
                 raise ValueError(f'gateway.toml: {key} is required with listen = "loopback"')
     own = loopback_origin(port)
     origin = raw.get("origin", own)
+    if _spells_its_schemes_port(origin, dev, port):
+        raise ValueError("gateway.toml: origin must be written without its port, the scheme's own, which no browser "
+                         "spells")
     if not (_https_origin(origin) or (dev and origin == own)):
         raise ValueError("gateway.toml: origin must be of the form https://host[:port]")
     web_root = _absolute_path(raw["web_root"]) if "web_root" in raw else DEV_WEB_ROOT

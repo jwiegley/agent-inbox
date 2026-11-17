@@ -3,10 +3,13 @@ the development gateway in the loopback mode on a free port and a temporary stat
 child process, and the browser's three calls made as a browser makes them, over plain HTTP on 127.0.0.1."""
 import asyncio
 import json
+import logging
+import logging.handlers
 import os
 import signal
 import socket
 import time
+import warnings
 from asyncio.subprocess import PIPE
 from pathlib import Path
 
@@ -19,11 +22,39 @@ from agent_inbox.config import load_config
 from agent_inbox.ids import new_token
 from agent_inbox.pairing import comparison_code_v2
 from tests.helpers import BUNDLE_ID, b64url, point_of, run, sign_headers, web_bundle
+from tests.test_server import pristine_logging  # its import makes it this module's too: autouse, around each test
 
 GATEWAY = Path(__file__).resolve().parents[1]
 KEY = b64url(point_of(1))                      # C12's test key, scalar 1: the browser's one key
 SYNC = "after=0&limit=500&audit_after=0&build=" + BUNDLE_ID
 WAIT_S = 30
+
+
+@pytest.fixture(scope="module", autouse=True)
+def logging_left_as_found():
+    """The check that this module leaves the process's logging as it found it, made once its last test's own
+    fixtures have put things back: `server.serve` sets the gateway's log up (`logrule.setup_logging`), which
+    outlives it, and pytest runs every later module in the same process. No handler of the gateway's stays on its
+    logger or on the root's, each logger's level and the access log are as they stood, and Python's warnings are
+    shown by what showed them before."""
+    root = logging.getLogger()
+    level, shown_by = root.level, warnings.showwarning
+    yield
+    logger = logging.getLogger("agent_inbox")
+    files = [handler for handler in root.handlers if isinstance(handler, logging.handlers.RotatingFileHandler)]
+    assert (logger.handlers, logger.level, logger.propagate, files, root.level) == ([], logging.NOTSET, True, [], level)
+    assert not logging.getLogger("aiohttp.access").disabled and warnings.showwarning is shown_by
+
+
+@pytest.fixture(autouse=True)
+def warnings_shown_as_before():
+    """`logging.captureWarnings`, which `serve` turns on with the gateway's log and `pristine_logging` leaves as it
+    is, turned off again where this test turned it on, so that Python's warnings are shown by what showed them
+    before the test."""
+    shown_by = warnings.showwarning
+    yield
+    if warnings.showwarning is not shown_by:
+        logging.captureWarnings(False)
 
 
 def free_port():

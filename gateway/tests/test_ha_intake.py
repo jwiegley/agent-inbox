@@ -169,6 +169,20 @@ def test_in_the_loopback_mode_the_intake_is_served_on_the_one_listener_and_404_o
     assert run(go(as_loopback(make_ctx(tmp_path / "plain")))) == (404, "not_found")
 
 
+def test_in_the_loopback_mode_h2_takes_an_ipv6_address_whole_though_the_limit_counts_by_its_64(tmp_path):
+    # C0.7: the unsigned limit's bucket is an IPv6 client's /64; the address that H2 compares stays the whole one.
+    ctx, posts, item, button = intake(tmp_path, host="2001:db8:1:2::9")
+    as_loopback(ctx, forwarders=(FORWARDER,))
+    def by(client):
+        return {SECRET_HEADER: HA_SECRET, FORWARDED: f"{client}, {FORWARDER}"}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, button, headers=by("2001:db8:1:2::a"))) == (403, "ha_source", False)
+            assert (await tap(c, button, headers=by("2001:DB8:1:2:0:0:0:9"))).status == 202
+    run(go())
+    assert set(ctx.addresses._buckets) == {"2001:db8:1:2::/64"}
+
+
 # A page in a browser on hera (C7.3's order, CC-82; the whole-branch review's finding on the loopback listener). The
 # listener is plain HTTP on 127.0.0.1, so a page open in any browser on hera reaches it with a cross-site simple
 # request, which carries no header a page may not set: no `X-Forwarded-For`, and always the browser's own

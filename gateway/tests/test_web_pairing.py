@@ -352,6 +352,23 @@ def test_the_web_mode_refuses_a_rekey_and_a_name_with_nothing_visible_before_the
         assert (status, out, err, factor.reasons) == (1, "", line, [])
 
 
+def test_a_name_past_64_characters_is_refused_before_the_factor_and_one_of_64_is_kept_whole(tmp_path, monkeypatch,
+                                                                                           capsys):
+    # The whole-branch review: the name rides in the roster of every sync, and had no bound. It is counted as it is
+    # kept, sanitized and folded.
+    db, cfg = web_setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf ""')
+    for name in ("N" * 65, "N" * 40 + " " + "M" * 24, "N" * 4000):
+        factor = FakeFactor()
+        status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", name], factor, link="https://")
+        assert (status, out, err, factor.reasons) == (1, "", "--name must be at most 64 characters\n", [])
+    assert db.execute("SELECT COUNT(*) FROM pair_codes").fetchone()[0] == 0
+    kept = "N" * 31 + " " + "M" * 32                                    # 64 once its white space is folded
+    device, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 1,
+                                      name="  " + "N" * 31 + " \t  " + "M" * 32 + " ")
+    assert (status, err, len(kept)) == (0, "", 64) and roster(db)[0]["name"] == kept
+
+
 def test_revoking_the_older_entry_says_when_it_was_the_notifiers_device(tmp_path, monkeypatch, capsys):
     db, cfg = web_setup(tmp_path)
     qrencode_on_path(tmp_path, monkeypatch, 'printf ""')
@@ -370,3 +387,76 @@ def test_revoking_the_older_entry_says_when_it_was_the_notifiers_device(tmp_path
     assert {d["device_id"]: d["state"] for d in roster(db)} == {old: "revoked", new: "active"}
     # the revocation was told which device is the notifier's: its nonces went with it (C7.7)
     assert [row["state"] for row in db.execute("SELECT state FROM ha_nonces")] == ["void"]
+
+
+# One store served in the other mode (the whole-branch review's leftovers for Tasks 10 and 11): the development store
+# is the likely place, which changes mode on one state directory and then holds devices of both kinds.
+
+NATIVE_TOML = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+
+
+def turned(tmp_path, text):
+    """The state directory's configuration once its gateway.toml is `text`: the same store, served in another mode."""
+    (tmp_path / "gateway.toml").write_text(text)
+    return load_config("prod", state_dir=tmp_path)
+
+
+def web_device(db, cfg, scalar=1, name="Phone Safari", at=T0):
+    """An active web device of the loopback store `db`, paired and confirmed at `at`: its id."""
+    key = b64url(point_of(scalar))
+    code = issue_pair_code(db, cfg, None, at, name=name).code
+    device = begin_pairing(db, cfg, web_body(code, key), "pair:" + key, None, at)["device_id"]
+    confirm_pairing(db, device, at)
+    return device
+
+
+def native_device(db, cfg, sig, roster_key, name="iPhone", at=T0):
+    """A native pairing begun on the addresses-mode store `db` at `at`: the 202 body."""
+    s, r = b64url(point_of(sig)), b64url(point_of(roster_key))
+    code = issue_pair_code(db, cfg, PIN, at).code
+    return begin_pairing(db, cfg, body(code, s, r, name=name), "pair:" + s, PIN, at)
+
+
+def test_in_the_addresses_mode_a_rekey_of_a_web_device_is_refused_before_the_factor(tmp_path, monkeypatch, capsys):
+    # It ended in a KeyError at the terminal's question, once the factor was given and a body posted: a web device's
+    # guard, `none`, has no words (`vocab.roster_guard_words`).
+    db, loopback = web_setup(tmp_path)
+    browser_id = web_device(db, loopback)
+    turned(tmp_path, NATIVE_TOML)
+    factor = FakeFactor()
+    argv = ["pair", "--name", "Phone", "--rekey", browser_id]
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, argv, factor)
+    assert (status, out, err, factor.reasons) == (
+        1, "", "a web device has no roster key: --rekey is the native app's\n", [])
+    assert db.execute("SELECT COUNT(*) FROM pair_codes WHERE rekey IS NOT NULL").fetchone()[0] == 0
+
+
+def test_a_native_pairing_awaits_a_device_only_where_an_active_one_holds_a_roster_key(tmp_path):
+    db, loopback = web_setup(tmp_path)
+    web_device(db, loopback)                                            # active, and it can approve nothing
+    native = turned(tmp_path, NATIVE_TOML)
+    first = native_device(db, native, 4, 5, at=T0 + 1)
+    assert first["awaiting"] == ["terminal"]                            # no web device approves: the terminal alone
+    assert confirm_pairing(db, first["device_id"], T0 + 2)["state"] == "active"
+    second = native_device(db, native, 6, 7, name="iPad", at=T0 + 3)
+    assert second["awaiting"] == ["terminal", "device"]                 # and now a device with a roster key is there
+    assert confirm_pairing(db, second["device_id"], T0 + 4)["awaiting"] == ["device"]
+
+
+def test_the_revoke_offer_never_offers_a_native_device_of_the_same_name(tmp_path, monkeypatch, capsys):
+    # The predicate `platform == "web"` of the offer is the whole guarantee: a native device takes its name from its
+    # own body, so one may bear a browser's name on a store that served the addresses mode before.
+    (tmp_path / "gateway.toml").write_text(NATIVE_TOML)
+    db, native = open_store(tmp_path / "inbox.sqlite3"), load_config("prod", state_dir=tmp_path)
+    phone = native_device(db, native, 4, 5, name="Phone Safari")["device_id"]
+    assert confirm_pairing(db, phone, T0)["state"] == "active"
+    loopback = turned(tmp_path, PROD_TOML)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf ""')
+    old, *_ = paired(tmp_path, monkeypatch, capsys, db, loopback, 1)
+    since = roster(db)[1]["paired_at"]
+    new, status, out, err = paired(tmp_path, monkeypatch, capsys, db, loopback, 6, typed="y\ny\ny\n")
+    assert (status, err) == (0, "")
+    assert out.count("Revoke the older") == 1                           # the older browser, and never the native device
+    assert out.endswith(f"paired {new}\nRevoke the older Phone Safari ({old}, paired {since})? [y/N] revoked {old}\n")
+    assert {d["device_id"]: (d["platform"], d["state"]) for d in roster(db)} == {
+        phone: ("ios", "active"), old: ("web", "revoked"), new: ("web", "active")}

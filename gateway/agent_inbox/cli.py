@@ -41,6 +41,9 @@ Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
 # What John types to say yes, when the codes match or to approve a commit; anything else, nothing included, is no
 CONFIRMATIONS = ("y", "yes")
+# The most characters of the name that `pair --name` gives a browser (C6.1), counted as it is kept: the name rides
+# in the roster of every sync
+WEB_NAME_MOST = 64
 
 
 @dataclass(frozen=True)
@@ -190,14 +193,16 @@ def pair(args: argparse.Namespace, cfg: Config) -> int:
     """Pair a device, or rekey one (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for
     the device's request until the code expires, then the comparison code, which John confirms at the terminal and
     with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
-    factor is asked for when its device is not active, and so is any pairing while no gateway serves the state
+    factor is asked for when its device is not active, or is a web device, which has no roster key to replace
+    whatever mode the store is served in, and so is any pairing while no gateway serves the state
     directory (`server.serving`), since the device's request reaches the store only through one. A factor helper
     refused for its SHA-256 is recorded in the audit as `factor-mismatch`. A second device is confirmed here and
     approved on an enrolled one within 10 minutes of its request (C6.4).
 
     In the web mode, `listen = "loopback"`, it pairs a browser (C6.1's web link): `--name` is the device's name, kept
     as the sanitizer leaves it with each run of whitespace one space, and one that keeps nothing visible is refused
-    before the factor, as `--rekey` is, a web device having no roster key. The link is the web link, a development
+    before the factor, as is one that is then longer than WEB_NAME_MOST characters, and as `--rekey` is, a web
+    device having no roster key. The link is the web link, a development
     gateway's loopback link on the line after it where its origin is another, and no TLS identity is made
     (`server.pin_of`). The terminal's confirmation makes the browser active, and then each older active web device of
     its name is offered for revocation (`_offer_older`), which changes no exit."""
@@ -215,12 +220,20 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
         if not name:
             print("--name must hold something visible", file=sys.stderr)
             return 1
+        if len(name) > WEB_NAME_MOST:
+            print(f"--name must be at most {WEB_NAME_MOST} characters", file=sys.stderr)
+            return 1
         if rekey is not None:
             print("a web device has no roster key: --rekey is the native app's", file=sys.stderr)
             return 1
-    if rekey is not None and not any(d["device_id"] == rekey and d["state"] == "active" for d in roster(db)):
-        print(f"no active device {rekey} to rekey", file=sys.stderr)
-        return 1
+    if rekey is not None:
+        device = next((d for d in roster(db) if d["device_id"] == rekey and d["state"] == "active"), None)
+        if device is None:
+            print(f"no active device {rekey} to rekey", file=sys.stderr)
+            return 1
+        if device["platform"] == "web":  # one paired while this store served the web mode (C6.4)
+            print("a web device has no roster key: --rekey is the native app's", file=sys.stderr)
+            return 1
     # The device's request reaches the store only through a gateway that serves it: none asks nothing and issues no
     # code, rather than waiting the code out (F17 of the whole-branch review, ruled by the coordinator).
     try:

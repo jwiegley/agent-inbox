@@ -91,3 +91,39 @@ def test_each_refusal_of_a_value_out_of_its_form_says_its_rule_whole(tmp_path):
     with pytest.raises(ValueError) as refused:
         cfg_of(tmp_path, 'listen = "loopback"\nforwarders = ["192.168.1.2", "192.168.1.2"]\n', "dev")
     assert str(refused.value) == "gateway.toml: forwarders must be a list of 0 to 4 IPv4 addresses, each once"
+
+
+# The whole-branch review of the web gateway: a browser's `location.origin` never spells its scheme's own port, and a
+# pairing must name the configured origin exactly (C6.2), so an origin written with that port could pair no browser.
+
+OWN_PORT = "gateway.toml: origin must be written without its port, the scheme's own, which no browser spells"
+
+
+@pytest.mark.parametrize("env,text", [
+    ("prod", without("origin") + 'origin = "https://inbox.vulcan.lan:443"\n'),
+    ("dev", 'listen = "loopback"\norigin = "https://inbox-dev.vulcan.lan:443"\n'),
+    ("dev", 'listen = "loopback"\nport = 80\norigin = "http://127.0.0.1:80"\n')])
+def test_an_origin_that_spells_its_schemes_own_port_is_refused_with_the_line_that_says_to_leave_it_out(tmp_path, env,
+                                                                                                    text):
+    with pytest.raises(ValueError) as refused:
+        cfg_of(tmp_path, text, env)
+    assert str(refused.value) == OWN_PORT
+
+
+def test_every_other_port_passes_and_the_loopback_origin_of_port_80_is_written_without_it(tmp_path):
+    for origin in ("https://inbox.vulcan.lan:8443", "https://inbox.vulcan.lan:80", "https://inbox.vulcan.lan:4430",
+                   "https://inbox.vulcan.lan:44", "https://inbox.vulcan.lan:1443", "https://inbox.vulcan.lan"):
+        assert cfg_of(tmp_path, without("origin") + f'origin = "{origin}"\n').origins == (origin,)
+    for port in (7444, 7450, 8080, 443, 8000):                              # development's loopback ports
+        dev = cfg_of(tmp_path, f'listen = "loopback"\nport = {port}\n', "dev")
+        assert dev.origin == f"http://127.0.0.1:{port}" == config.loopback_origin(port)
+        assert cfg_of(tmp_path, f'listen = "loopback"\nport = {port}\norigin = "{dev.origin}"\n', "dev") == dev
+    on_80 = cfg_of(tmp_path, 'listen = "loopback"\nport = 80\n', "dev")     # as a browser spells that origin
+    assert (on_80.origin, on_80.origins) == ("http://127.0.0.1", ("http://127.0.0.1",))
+    assert cfg_of(tmp_path, 'listen = "loopback"\nport = 80\norigin = "http://127.0.0.1"\n', "dev") == on_80
+    staged = cfg_of(tmp_path, 'listen = "loopback"\nport = 80\norigin = "https://inbox-dev.vulcan.lan"\n', "dev")
+    assert staged.origins == ("https://inbox-dev.vulcan.lan", "http://127.0.0.1")
+    for port, origin in ((7444, "http://127.0.0.1:80"), (7444, "http://127.0.0.1"), (80, "http://127.0.0.1:7444")):
+        with pytest.raises(ValueError) as refused:                          # not its own loopback origin: the form's
+            cfg_of(tmp_path, f'listen = "loopback"\nport = {port}\norigin = "{origin}"\n', "dev")
+        assert str(refused.value) == "gateway.toml: origin must be of the form https://host[:port]"

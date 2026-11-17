@@ -3,6 +3,7 @@ client's bundle, in `loopback` mode only; and the bundle, read once and whole in
 development."""
 import dataclasses
 import json
+import os
 
 import pytest
 from yarl import URL
@@ -124,14 +125,32 @@ def test_production_serves_from_memory_and_development_looks_each_file_up(tmp_pa
 # Beyond the brief: the error's text, which names the file or the key and nothing a file holds; a bundle reached
 # through a link, as a built one is; and a directory under a file's name.
 
+NOT_LISTABLE = "build.json: files[{}] is not /assets/<name>, /icons/<name> or /manifest.webmanifest"
+
+
 @pytest.mark.parametrize("text,said", [
     ("{", "build.json is not JSON"),
     ("[]", "build.json is not a JSON object"),
     ('{"bundle": "AB", "files": []}', "build.json: bundle is not 64 lowercase hex characters"),
     ('{"bundle": "' + BUNDLE_ID + '", "files": ["assets/' + ASSET + '"]}',
      "build.json: files is not a list of paths that each begin with /"),
-    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/build.json", "/assets/none.js"]}',
-     "build.json: files[1] names no file of the bundle")])
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/manifest.webmanifest", "/assets/none.js"]}',
+     "build.json: files[1] names no file of the bundle"),
+    # The whole-branch review: a path of `files` is one that a route serves a listed file by, and the three root
+    # files that the table also holds are none: the page is served at `/`, never at `/index.html`.
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/index.html", "/sw.js", "/build.json", "/assets/' + ASSET + '"]}',
+     "build.json: files[0] is /index.html, which no route serves: the page is served at /"),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/assets/' + ASSET + '", "/index.html"]}',
+     "build.json: files[1] is /index.html, which no route serves: the page is served at /"),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/assets/' + ASSET + '", "/sw.js"]}', NOT_LISTABLE.format(1)),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/build.json"]}', NOT_LISTABLE.format(0)),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/icons/icon-192.png", "/manifest.webmanifest", "/"]}',
+     NOT_LISTABLE.format(2)),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/pair"]}', NOT_LISTABLE.format(0)),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/assets/../build.json"]}', NOT_LISTABLE.format(0)),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/assets/sub/app.js"]}', NOT_LISTABLE.format(0)),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/assets/app.js.map"]}', NOT_LISTABLE.format(0)),
+    ('{"bundle": "' + BUNDLE_ID + '", "files": ["/sub/' + ASSET + '"]}', NOT_LISTABLE.format(0))])
 def test_a_bundle_errors_text_names_the_key_and_nothing_the_file_holds(tmp_path, text, said):
     ctx = served(tmp_path)
     (ctx.cfg.web_root / "build.json").write_text(text)
@@ -171,3 +190,41 @@ def test_a_bundle_reached_through_a_link_is_served_and_a_directory_under_a_files
             assert (r.status, (await r.json())["error"]["code"]) == (404, "not_found")
     run(go())
     assert ctx.bundle.bundle_id() == BUNDLE_ID
+
+
+def test_a_build_json_that_lists_every_file_the_routes_serve_by_a_listed_path_starts_production(tmp_path):
+    ctx = served(tmp_path)
+    listed = ["/assets/" + ASSET, "/icons/icon-192.png", "/manifest.webmanifest"]      # as the client's stamp writes it
+    (ctx.cfg.web_root / "build.json").write_text(json.dumps({"bundle": BUNDLE_ID, "files": listed}))
+    assert static.load_bundle(ctx.cfg).bundle_id() == BUNDLE_ID
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert [(await c.get(path)).status for path in listed] == [200, 200, 200]
+    run(go())
+
+
+# The whole-branch review: on a file system that matches names without regard to case, as hera's, a lookup by path
+# finds `app.js` under `APP.JS`. A file is served by its exact name alone, as the directory's own listing spells it,
+# so that development answers as production does and as a file system that tells the cases apart.
+
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_a_file_is_served_under_its_exact_name_alone_whatever_the_file_system_makes_of_case(tmp_path, env):
+    ctx = served(tmp_path, env)
+    root = ctx.cfg.web_root
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for path in ("/assets/APP-0A1B2C3D.js", "/assets/App-0a1b2c3d.js", "/icons/ICON-192.png"):
+                r = await c.get(path)
+                assert (r.status, (await r.json())["error"]["code"]) == (404, "not_found"), path
+            for path in ("/assets/" + ASSET, "/icons/icon-192.png", "/sw.js", "/"):
+                assert (await c.get(path)).status == 200, path
+    run(go())
+    # and the fixed names: a bundle that spells one of them in another case does not hold that file
+    (root / "sw.js").rename(root / "SW.js")
+    (root / "assets").rename(root / "Assets")
+    assert {"SW.js", "Assets"} <= set(os.listdir(root)) and not {"sw.js", "assets"} & set(os.listdir(root))
+    assert static._file(root, "sw.js") is None and static._file(root, "assets/" + ASSET) is None
+    assert static._file(root, "index.html") == (root / "index.html").resolve()
+    if env == "prod":
+        with pytest.raises(static.BundleError, match=r"^sw\.js is not a file of the bundle$"):
+            static.load_bundle(ctx.cfg)

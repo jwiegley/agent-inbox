@@ -549,6 +549,26 @@ def test_the_gateways_commit_is_its_environments_when_that_is_40_hex_and_gits_ot
         gateway_commit.cache_clear()
 
 
+def test_a_commit_set_in_the_environment_asks_git_nothing(monkeypatch):
+    # The whole-branch review's pin: a packaged gateway is no checkout, and a read that asked git first and then
+    # preferred the variable would give every answer of the test above.
+    asked = []
+    def git(repo, rev):
+        asked.append(rev)
+        return "f" * 40
+    monkeypatch.setattr(health_module, "resolve_commit", git)
+    try:
+        monkeypatch.setenv("AGENT_INBOX_COMMIT", "0123456789abcdef0123456789abcdef01234567")
+        gateway_commit.cache_clear()
+        assert (gateway_commit(), asked) == ("0123456789abcdef0123456789abcdef01234567", [])
+        monkeypatch.setenv("AGENT_INBOX_COMMIT", "dev")            # the control: one that is ignored does ask git
+        gateway_commit.cache_clear()
+        assert (gateway_commit(), asked) == ("f" * 40, ["HEAD"])
+    finally:
+        monkeypatch.delenv("AGENT_INBOX_COMMIT", raising=False)
+        gateway_commit.cache_clear()
+
+
 def test_the_snapshot_reads_the_scanner_the_sources_and_the_hosts(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
     ctx.catalog.set_hosts({"hera": HostState(True, T0, T0), "clio": HostState(False, T0 - 60, None)})

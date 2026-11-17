@@ -72,14 +72,32 @@ def _named(rel: str) -> bool:
             and os.path.splitext(name)[1] in TYPES)
 
 
+def _listable(path: str) -> bool:
+    """Whether `path` may stand in `build.json`'s `files` (C0.7), by its form alone: a path that a browser asks for
+    and a route serves a file of the bundle by, other than the page, the worker and `build.json` itself, which the
+    client's stamp never lists. So `/manifest.webmanifest`, or `/assets/<name>` or `/icons/<name>` with a name that
+    `_named` takes. `/index.html` is none: no route serves it, the page being served at `/`."""
+    rel = path[1:]
+    return path == "/manifest.webmanifest" or (path.startswith("/") and "/" in rel and _named(rel))
+
+
 def _file(root: Path, rel: str) -> Path | None:
     """The file that the bundle under `root` serves at `rel`, as its resolved path: `rel` named as `_named` has it,
-    the path resolved lying under the resolved root, and a regular file. None for anything else, a link that leaves
-    the root, a directory and a file that is not there among them."""
+    each part of it spelt exactly as the listing of its directory spells an entry, the path resolved lying under the
+    resolved root, and a regular file. None for anything else, a link that leaves the root, a directory and a file
+    that is not there among them. The listing is asked because the file system may not tell: hera's matches a name
+    without regard to case, so that a lookup by path alone would find `app.js` under `APP.js` too, in development,
+    which looks each file up as it is asked, where production's table and a file system that tells the cases apart
+    hold the one name."""
     if not _named(rel):
         return None
     try:
         base = root.resolve(strict=True)
+        directory = base
+        for part in rel.split("/"):
+            if part not in os.listdir(directory):
+                return None
+            directory = directory / part
         path = (base / rel).resolve(strict=True)
     except OSError:  # not there, or a link that leads nowhere or in a circle
         return None
@@ -184,9 +202,11 @@ class Bundle:
 def load_bundle(cfg: Config) -> Bundle:
     """The bundle under `cfg.web_root`, of a `loopback` configuration. In production it is read once, whole, into
     memory, and a BundleError names what is missing: a root that is no directory; one of the four root files that is
-    not served; a `build.json` out of its form (`_build`); or a path of its `files` that names no file of the table,
-    its leading `/` dropped, named by its place in the list. In development nothing is read here: the bundle looks
-    each file up as it is asked."""
+    not served; a `build.json` out of its form (`_build`); or a path of its `files`, named by its place in the list,
+    that is `/index.html`, which no route serves, that is no path a listed file is served by (`_listable`), or that
+    names no file of the table, its leading `/` dropped. So a bundle whose `files` the gateway could not serve, path
+    for path, to the service worker that fetches them does not start. In development nothing is read here: the
+    bundle looks each file up as it is asked."""
     root = cfg.web_root
     if cfg.env != "prod":
         return Bundle(root)
@@ -198,6 +218,11 @@ def load_bundle(cfg: Config) -> Bundle:
             raise BundleError(f"{rel} is not a file of the bundle")
     bundle, files = _build(table[BUILD])
     for place, path in enumerate(files):
+        if path == "/" + INDEX:
+            raise BundleError(f"build.json: files[{place}] is /{INDEX}, which no route serves: the page is served at /")
+        if not _listable(path):
+            raise BundleError(f"build.json: files[{place}] is not /assets/<name>, /icons/<name> or "
+                              "/manifest.webmanifest")
         if path[1:] not in table:
             raise BundleError(f"build.json: files[{place}] names no file of the bundle")
     return Bundle(root, table, bundle)

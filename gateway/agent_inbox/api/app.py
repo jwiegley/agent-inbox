@@ -64,7 +64,7 @@ from agent_inbox.config import LOOPBACK, Config
 from agent_inbox.context import Context
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.logrule import log_event
-from agent_inbox.proxy import FORWARDED, client_address
+from agent_inbox.proxy import FORWARDED, client_address, limit_key
 from agent_inbox.sigs import (ParsedSig, check_created, check_digest, nonce_fresh, parse_sig_headers, signature_base,
                               verify_raw)
 from agent_inbox.store import open_ro
@@ -411,7 +411,8 @@ def _caps(ctx: Context):
     async def caps(request: web.Request, handler: Handler) -> web.StreamResponse:
         """The head's size and a stated length first, so that nothing is read of a request too large already; then
         the client's address (`_client`), kept as `CLIENT`, and that address's requests in flight, whose bodies are
-        being read, and its rate, each `rate_limited`, the first spending no request of the rate; then `/v1/ha/*`,
+        being read, and its rate, each `rate_limited`, the first spending no request of the rate, and each counted
+        by the address's key (`_limit_key`), in `loopback` mode an IPv6 client's /64; then `/v1/ha/*`,
         `not_found` where this gateway does not serve it to the request (`_ha_served`; CC-1, CC-82), with no
         configuration for the notifier, in `addresses` mode through a listener other than the LAN's, or in
         `loopback` mode for a request that a page in a browser on hera could have made; then the body, read only
@@ -422,7 +423,8 @@ def _caps(ctx: Context):
         beside = _beside_caps(ctx, request)
         if _head_size(request) > HEADERS_MAX or (request.content_length or 0) > cap:
             raise GatewayError("too_large", beside)
-        address = request[CLIENT] = _client(ctx, request)
+        request[CLIENT] = _client(ctx, request)
+        address = _limit_key(ctx, request[CLIENT])
         in_flight = request.app[IN_FLIGHT]
         if in_flight[address] >= PRE_AUTH_IN_FLIGHT:
             raise GatewayError("rate_limited", beside, retry_after_s=1, n=1)  # a body read ends in PRE_AUTH_READ_S
@@ -463,6 +465,13 @@ def _client(ctx: Context, request: web.Request) -> str:
         ctx.unforwarded = True
         log_event("proxy.no_forwarded_address")
     return address
+
+
+def _limit_key(ctx: Context, address: str) -> str:
+    """What the caps count the client's `address` by: in `addresses` mode the address itself, as before; in
+    `loopback` mode `proxy.limit_key`'s, an IPv6 address's /64 and any other as it stands (C0.7, CC-77). `CLIENT`
+    keeps the address whole, for the intake's source check."""
+    return limit_key(address) if ctx.cfg.listen == "loopback" else address
 
 
 def _authenticate(ctx: Context):

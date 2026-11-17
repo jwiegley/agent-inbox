@@ -157,7 +157,8 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
       the roster key must be new; else `key_reused`.
 
     A new device takes a new id and is `pending`, awaiting `["terminal"]`, or `["terminal", "device"]` while an
-    active device exists. Its name is kept as `sanitize` leaves it. A rekey changes no device: the device stays
+    active device that holds a roster key exists (`_an_active_device`). Its name is kept as `sanitize` leaves it.
+    A rekey changes no device: the device stays
     `active` and goes on signing with its sig key, and the new roster key waits in the code's row, in place of any
     earlier rekey of the device still waiting, until the terminal confirms it (`confirm_pairing`) or 10 minutes
     after this POST (`expire_pending`); the coordinator's ruling on Task 10. Its `roster` event carries the device
@@ -516,7 +517,11 @@ def _pending_rekey(db: sqlite3.Connection, device_id: str) -> sqlite3.Row | None
 
 
 def _an_active_device(db: sqlite3.Connection) -> bool:
-    return db.execute("SELECT 1 FROM devices WHERE state = 'active' LIMIT 1").fetchone() is not None
+    """Whether the roster holds an active device that can approve another (C6.4): one that holds a roster key. A
+    web device holds none (`NO_ROSTER_KEY`) and approves nothing, so a store that holds only such devices beside
+    the new one, as one that served the web mode before, makes a native pairing await the terminal alone."""
+    return db.execute("SELECT 1 FROM devices WHERE state = 'active' AND roster_key != ? LIMIT 1",
+                      (NO_ROSTER_KEY,)).fetchone() is not None
 
 
 def _enrolled(db: sqlite3.Connection, point: bytes) -> bool:

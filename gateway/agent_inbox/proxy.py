@@ -24,15 +24,23 @@ from collections.abc import Sequence
 
 FORWARDED = "X-Forwarded-For"  # the header's name, as both proxies write it
 
+V6_PREFIX = 64  # the bits of an IPv6 address that the limits count a client by (`limit_key`)
+
 _LOOPBACK = ipaddress.ip_network("127.0.0.0/8")
 
 
 def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    """`text` as the address it spells, IPv4 or IPv6, or None where it spells none."""
+    """`text` as the address it spells, IPv4 or IPv6, or None where it spells none. An IPv4-mapped IPv6 address,
+    `::ffff:a.b.c.d` however it is spelt, is the IPv4 address it maps, as a proxy that listens on both families
+    writes an IPv4 peer. A text with a zone, `fe80::1%en0`, spells none: a zone names an interface of the machine
+    that wrote it, means nothing here, and may be any text at all."""
+    if "%" in text:
+        return None
     try:
-        return ipaddress.ip_address(text)
+        address = ipaddress.ip_address(text)
     except ValueError:
         return None
+    return getattr(address, "ipv4_mapped", None) or address
 
 
 def client_address(peer: str, lines: Sequence[str], forwarders: tuple[str, ...]) -> tuple[str, bool]:
@@ -46,7 +54,9 @@ def client_address(peer: str, lines: Sequence[str], forwarders: tuple[str, ...])
     4. where the last entry is an address of `forwarders` and another entry stands before it, the client is that
        entry before it; else the client is the last entry;
     5. the entry chosen, and in rule 4 the last entry, are read as addresses, IPv4 or IPv6, and the client is the
-       chosen one's canonical text: `(text, True)`. An entry that is no address makes it `(peer, True)`."""
+       chosen one's canonical text: `(text, True)`. An IPv4-mapped IPv6 entry is read as the IPv4 address it maps,
+       the last entry against `forwarders` too. An entry that is no address, one with a zone among them, makes it
+       `(peer, True)`."""
     near = _address(peer)
     if near is None or near not in _LOOPBACK or not lines:
         return peer, False
@@ -55,3 +65,14 @@ def client_address(peer: str, lines: Sequence[str], forwarders: tuple[str, ...])
     if last is not None and str(last) in forwarders and len(entries) > 1:
         chosen = _address(entries[-2])
     return (peer, True) if chosen is None else (str(chosen), True)
+
+
+def limit_key(address: str) -> str:
+    """What the limits before authentication count the client's `address` by (C0.7, C3.1): an IPv6 address's /64,
+    as `2001:db8:1:2::/64`, since one machine holds every address of its /64 and would else take a full bucket for
+    each; and any other text as it stands, an IPv4 address and a peer that is no address among them. The address
+    itself stays whole wherever it is compared, as at the intake's source check."""
+    found = _address(address)
+    if not isinstance(found, ipaddress.IPv6Address):
+        return address
+    return str(ipaddress.ip_network((found, V6_PREFIX), strict=False))
