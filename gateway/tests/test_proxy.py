@@ -1,6 +1,7 @@
 """The client's address behind the two proxies (C0.7, CC-77; the web app's design, 5.6 row 6): `proxy.client_address`
 by its five rules, and the caps before authentication, which limit by that address in `loopback` mode and by the peer's
 in `addresses` mode, as before."""
+import asyncio
 import json
 import logging
 
@@ -10,8 +11,9 @@ from aiohttp import web
 from agent_inbox.api.app import PAIR_BODY_MAX, build_app, client_of
 from agent_inbox.limits import AddressLimiter
 from agent_inbox.logrule import log_event
-from agent_inbox.proxy import FORWARDED, client_address, limit_key
-from tests.helpers import FORWARDER, as_loopback, client_for, forwarded, make_ctx, run
+from agent_inbox.proxy import FORWARDED, client_address, limit_key, own_authority
+from tests.helpers import (ASSET, CTX_NOW, FORWARDER, as_loopback, client_for, enrol, forwarded, make_ctx, run,
+                           sign_headers)
 
 V = FORWARDER
 
@@ -161,3 +163,165 @@ def test_client_of_is_the_address_the_caps_counted_by_and_the_peers_where_they_r
             assert await refused(r) == (413, "too_large")
     run(go())
     assert seen == ["192.168.1.50", "127.0.0.1"]
+
+
+# The listener's own authority (C0.7; the fix wave's A4). A page under a plain `http` name that its own resolver
+# points at 127.0.0.1 is of one origin with the loopback listener in its browser's eyes: the browser sends it no
+# `Sec-Fetch-Site` and lets it write any header, `X-Forwarded-For` among them. What such a page cannot write is the
+# `Host` its browser sends, which names the page's own name. hera's nginx sets `Host` to the loopback authority, and
+# a browser or a test that opens the gateway directly sends it, as this module's client does: `127.0.0.1:<port>`.
+
+@pytest.mark.parametrize("hosts,target,port,own", [
+    (["127.0.0.1:7443"], "/pair", 7443, True),
+    (["localhost:7443"], "/v1/sync?after=0", 7443, True),
+    (["LOCALHOST:7443"], "/", 7443, True),                                     # compared once lower-cased
+    (["LocalHost:7444"], "/", 7444, True),
+    (["127.0.0.1:80"], "/", 80, True), (["localhost:80"], "/", 80, True),      # at port 80, with the port or bare
+    (["127.0.0.1"], "/", 80, True), (["localhost"], "/", 80, True), (["LOCALHOST"], "/", 80, True),
+    (["127.0.0.1:7443"], "http://127.0.0.1:7443/pair", 7443, True),            # an absolute target, its authority too
+    (["localhost:7443"], "HTTP://LocalHost:7443", 7443, True),
+    (["127.0.0.1:7443"], "http://localhost:7443?x=1", 7443, True),
+    ([], "/pair", 7443, False),                                                # no Host
+    (["127.0.0.1:7443", "127.0.0.1:7443"], "/pair", 7443, False),              # two, though each is the listener's
+    (["127.0.0.1:7443", "evil.example"], "/pair", 7443, False),
+    ([""], "/pair", 7443, False),
+    (["127.0.0.1"], "/pair", 7443, False), (["localhost"], "/pair", 7443, False),      # bare, and the port not 80
+    (["127.0.0.1:7444"], "/pair", 7443, False), (["127.0.0.1:80"], "/pair", 7443, False),   # another port
+    (["127.0.0.1:443"], "/pair", 443, True), (["127.0.0.1"], "/pair", 443, False),     # only 80 is ever left out
+    (["127.0.0.1:07443"], "/pair", 7443, False), (["127.0.0.1:7443:7443"], "/pair", 7443, False),
+    (["127.0.0.1.:7443"], "/pair", 7443, False), (["localhost.:7443"], "/pair", 7443, False),   # a trailing dot
+    (["localhost."], "/pair", 80, False),
+    (["[::1]:7443"], "/pair", 7443, False), (["::1"], "/pair", 80, False),
+    (["0.0.0.0:7443"], "/pair", 7443, False), (["127.0.0.2:7443"], "/pair", 7443, False),
+    (["127.1:7443"], "/pair", 7443, False), (["2130706433:7443"], "/pair", 7443, False),
+    (["evil.example:7443"], "/pair", 7443, False), (["evil.example"], "/pair", 80, False),
+    (["inbox.vulcan.lan"], "/pair", 7443, False),                              # the page's own name: nginx sends none
+    (["localhost.evil.example:7443"], "/pair", 7443, False), (["evil.localhost:7443"], "/pair", 7443, False),
+    (["john@127.0.0.1:7443"], "/pair", 7443, False), (["127.0.0.1:7443 "], "/pair", 7443, False),
+    (["127.0.0.1:7443/"], "/pair", 7443, False), (["http://127.0.0.1:7443"], "/pair", 7443, False),
+    (["LOCA\u212aHOST:7443"], "/pair", 7443, False),                           # no letter outside ASCII folds to one
+    (["127.0.0.1:7443"], "http://evil.example:7443/pair", 7443, False),        # an absolute target of another name
+    (["127.0.0.1:7443"], "http://evil.example/pair", 7443, False),
+    (["127.0.0.1:7443"], "http://john@127.0.0.1:7443/pair", 7443, False),
+    (["127.0.0.1:7443"], "http://127.0.0.1:7444/pair", 7443, False),
+    (["127.0.0.1:7443"], "http://127.0.0.1/pair", 7443, False),
+    (["127.0.0.1:7443"], "https://127.0.0.1:7443/pair", 7443, False),          # the listener is plain HTTP
+    (["127.0.0.1:7443"], "ftp://127.0.0.1:7443/pair", 7443, False),
+    (["127.0.0.1:7443"], "*", 7443, False), (["127.0.0.1:7443"], "evil.example:443", 7443, False),
+    (["127.0.0.1:7443"], "", 7443, False),
+    (["evil.example:7443"], "http://127.0.0.1:7443/pair", 7443, False),        # the target's alone is not enough
+])
+def test_the_listeners_own_authority_is_one_of_the_two_loopback_names_at_its_port(hosts, target, port, own):
+    assert own_authority(hosts, target, port) is own
+
+
+SECURITY = ("Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Cross-Origin-Opener-Policy",
+            "Cross-Origin-Resource-Policy")
+
+
+async def raw(port, head):
+    """The bytes `head`, a request's whole head, sent to 127.0.0.1 at `port` on a connection of their own: the
+    response's status and its body's bytes."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        writer.write(head)
+        await writer.drain()
+        answer = await asyncio.wait_for(reader.read(), 30)
+    finally:
+        writer.close()
+    top, _, body = answer.partition(b"\r\n\r\n")
+    return int(top.split(b" ")[1]), top, body
+
+
+def counted(ctx):
+    """What a request refused for its Host must leave as it was: the addresses' buckets, the bodies in flight being
+    none either way, the devices' buckets, and the proxy's state."""
+    return dict(ctx.addresses._buckets), dict(ctx.device_requests._buckets), ctx.unforwarded
+
+
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_in_the_loopback_mode_a_request_is_served_only_under_the_listeners_own_authority(tmp_path, env):
+    ctx = as_loopback(make_ctx(tmp_path, env))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            port, via = c.port, forwarded("192.168.1.50")
+            for path in ("/pair", "/assets/" + ASSET):
+                for name in ("evil.example", "0.0.0.0", "[::1]", "127.0.0.1.", "localhost.", "127.0.0.2", "hera.lan",
+                             "inbox.vulcan.lan", "localhost.evil.example"):
+                    for host in (f"{name}:{port}", name):
+                        r = await c.get(path, headers={"Host": host, **via})
+                        assert await refused(r) == (404, "not_found"), host
+                        assert all(header in r.headers for header in SECURITY) and "Server" not in r.headers
+                for host in (f"127.0.0.1:{port + 1}", f"localhost:{port + 1}", "127.0.0.1", "localhost", "127.0.0.1:80",
+                             f"127.0.0.1:0{port}", f"john@127.0.0.1:{port}"):
+                    assert await refused(await c.get(path, headers={"Host": host, **via})) == (404, "not_found"), host
+            # the forms that only a hand-made request has: no Host, an empty one, and an absolute target
+            for head in (f"GET /pair HTTP/1.0\r\n\r\n",
+                         f"GET /pair HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n",
+                         f"GET http://evil.example:{port}/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                         "Connection: close\r\n\r\n",
+                         f"GET http://evil.example/pair HTTP/1.1\r\nHost: localhost:{port}\r\n"
+                         "Connection: close\r\n\r\n",
+                         f"GET https://127.0.0.1:{port}/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                         "Connection: close\r\n\r\n"):
+                status, top, body = await raw(port, head.encode())
+                assert (status, json.loads(body)["error"]["code"]) == (404, "not_found"), head
+                assert b"Content-Security-Policy: " in top and b"\r\nServer:" not in top
+            # two forms never reach the gateway: aiohttp's own parser answers each with its bare 400 (C0.7's residue)
+            for head in (f"GET /pair HTTP/1.1\r\nConnection: close\r\n\r\n",
+                         f"GET /pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nHost: 127.0.0.1:{port}\r\n"
+                         "Connection: close\r\n\r\n",
+                         f"GET /pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nHost: evil.example\r\n"
+                         "Connection: close\r\n\r\n"):
+                status, top, body = await raw(port, head.encode())
+                assert status == 400 and b"<!doctype html>" not in body, head
+            assert counted(ctx) == ({}, {}, False)                 # nothing counted, and no word on the proxies
+            # and what is served: the client's own authority, `localhost` at the port, any case, an absolute target
+            assert (await c.get("/pair")).status == 200
+            for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LOCALHOST:{port}", f"LocalHost:{port}"):
+                r = await c.get("/pair", headers={"Host": host, **via})
+                assert (r.status, r.headers["Content-Type"]) == (200, "text/html; charset=utf-8"), host
+                assert (await c.get("/assets/" + ASSET, headers={"Host": host, **via})).status == 200, host
+            for target, host in ((f"http://127.0.0.1:{port}/pair", f"127.0.0.1:{port}"),
+                                 (f"HTTP://LocalHost:{port}/pair?x=1", f"localhost:{port}")):
+                head = f"GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+                status, top, body = await raw(port, head.encode())
+                assert status == 200 and body.startswith(b"<!doctype html>"), target
+    run(go())
+
+
+def test_under_another_name_no_page_no_file_and_no_signed_call_is_reached_and_nothing_is_counted(tmp_path):
+    ctx = make_ctx(tmp_path)
+    d = enrol(ctx)
+    as_loopback(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            there = {"Host": f"evil.example:{c.port}", FORWARDED: f"192.168.1.50, {V}"}     # as a rebound page sends
+            for path in ("/", "/pair", "/stream", "/assets/" + ASSET, "/sw.js", "/build.json", "/v1/sync",
+                         "/v1/nothing-here"):
+                assert await refused(await c.get(path, headers=there)) == (404, "not_found"), path
+            assert await refused(await c.post("/v1/pair", data=b"x" * (PAIR_BODY_MAX + 1), headers=there)) == (
+                404, "not_found")                                  # before the sizes too: never 413
+            once = sign_headers("GET", "/v1/nothing-here", "", b"", d + ".sig", 1, int(CTX_NOW), "n" * 22)
+            for _ in range(3):
+                r = await c.get("/v1/nothing-here", headers={**once, **there})
+                assert await refused(r) == (404, "not_found")
+            assert counted(ctx) == ({}, {}, False)
+            assert ctx.db.execute("SELECT COUNT(*) FROM seen_nonces").fetchone()[0] == 0     # its nonce is not spent
+            r = await c.get("/v1/nothing-here", headers={**once, **forwarded("192.168.1.50")})
+            assert await refused(r) == (404, "not_found")          # the same signed bytes, verified now: no replay
+            assert ctx.db.execute("SELECT COUNT(*) FROM seen_nonces").fetchone()[0] == 1
+            assert set(ctx.addresses._buckets) == {"192.168.1.50"} and set(ctx.device_requests._buckets) == {d}
+            r = await c.get("/v1/nothing-here", headers={**once, **forwarded("192.168.1.50")})
+            assert await refused(r) == (401, "nonce_replayed")
+    run(go())
+
+
+def test_the_addresses_mode_asks_nothing_of_the_host(tmp_path):
+    ctx = make_ctx(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for host in ("evil.example", "hera.lan:7443", f"127.0.0.1:{c.port}"):
+                assert await refused(await c.get("/v1/sync", headers={"Host": host})) == (401, "signature_missing")
+                assert await refused(await c.get("/pair", headers={"Host": host})) == (401, "signature_missing")
+    run(go())

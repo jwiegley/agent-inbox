@@ -1,4 +1,5 @@
-"""The client's address behind the two proxies (C0.7, CC-77; the web app's design, sections 4 and 5.6 row 6).
+"""The client's address behind the two proxies (C0.7, CC-77; the web app's design, sections 4 and 5.6 row 6), what
+the limits count it by (`limit_key`), and whether a request names the loopback listener itself (`own_authority`).
 
 In `loopback` mode every request reaches the gateway from hera's own nginx, so its peer is 127.0.0.1 and says nothing
 of who asked. The address is read from the `X-Forwarded-For` header instead, and from its end, because of how the two
@@ -22,11 +23,17 @@ The limits and the intake's source check that are by this address stop the machi
 forwarders, not a process on either.
 """
 import ipaddress
+import re
 from collections.abc import Sequence
+
+from agent_inbox.config import HTTP_PORT, LOOPBACK
 
 FORWARDED = "X-Forwarded-For"  # the header's name, as both proxies write it
 
 V6_PREFIX = 64  # the bits of an IPv6 address that the limits count a client by (`limit_key`)
+OWN_NAMES = (LOOPBACK, "localhost")  # the names a request may give the loopback listener by (`own_authority`)
+
+_AUTHORITY_END = re.compile("[/?#]")  # what ends the authority of an absolute request target
 
 _LOOPBACK = ipaddress.ip_network("127.0.0.0/8")
 
@@ -78,3 +85,32 @@ def limit_key(address: str) -> str:
     if not isinstance(found, ipaddress.IPv6Address):
         return address
     return str(ipaddress.ip_network((found, V6_PREFIX), strict=False))
+
+
+def own_authority(hosts: Sequence[str], target: str, port: int) -> bool:
+    """Whether a request names the loopback listener at `port` itself and nothing else (C0.7): by its `Host` header
+    lines `hosts`, and by its request target `target` as sent. The listener's own authorities are `127.0.0.1:<port>`
+    and `localhost:<port>`, and at port 80 the two bare names as well, each compared exactly once lower-cased; so
+    another port, a trailing dot, `[::1]`, `0.0.0.0`, any other address and every name are none of them. The rule:
+
+    1. there is exactly one `Host` line, and its value is one of those authorities;
+    2. the target is in origin form, beginning with `/`; or it is an absolute `http://` target whose authority, the
+       text up to the first `/`, `?` or `#`, is one of those authorities too. Any other target, another scheme's,
+       `*` and a bare authority among them, names something else.
+
+    hera's nginx sets `Host` to the loopback authority, and a browser, a test or the fleet's fake Home Assistant
+    that opens the gateway directly sends it. A page served under a name that its own resolver points at 127.0.0.1
+    cannot: its browser sends that name as `Host`, and no page may write the header."""
+    names = {f"{name}:{port}" for name in OWN_NAMES} | (set(OWN_NAMES) if port == HTTP_PORT else set())
+    if len(hosts) != 1 or not _one_of(hosts[0], names):
+        return False
+    if target.startswith("/"):
+        return True
+    scheme, found, rest = target.partition("://")
+    return bool(found) and scheme.lower() == "http" and _one_of(_AUTHORITY_END.split(rest, maxsplit=1)[0], names)
+
+
+def _one_of(text: str, names: set[str]) -> bool:
+    """Whether `text`, lower-cased, is one of `names`: only ASCII text is, since a letter outside ASCII may fold to
+    one inside it."""
+    return text.isascii() and text.lower() in names

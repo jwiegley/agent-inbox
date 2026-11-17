@@ -222,6 +222,31 @@ def test_in_production_loopback_mode_a_page_in_a_browser_on_hera_reaches_no_chec
     assert events == ["test.listening"]                # neither `ha.refused` nor `proxy.no_forwarded_address`
 
 
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_a_rebinding_page_reaches_no_check_of_the_intake_though_it_writes_the_forwarded_header(tmp_path, caplog, env):
+    # The fix wave's A4: a page under a plain `http` name that its resolver points at 127.0.0.1 is of one origin
+    # with the listener, so its browser sends no `Sec-Fetch-Site` and lets it write `X-Forwarded-For`: neither mark
+    # above tells it. Its `Host` does, which is the page's name and never the listener's own authority (C0.7).
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, posts, item, button = intake(tmp_path, env=env, host="192.168.1.9")
+    as_loopback(ctx, forwarders=(FORWARDER,))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert untouched(ctx) == (False, None, 0, False, "ok")
+            for secret in ("wrong", "wrong", "wrong", HA_SECRET):            # three would trip it; a right one too
+                headers = {"Host": f"evil.example:{c.port}", SECRET_HEADER: secret, **forwarded("192.168.1.9")}
+                assert await code_of(tap(c, button, headers=headers)) == (404, "not_found", None)
+                reply = await c.post("/v1/ha/report", data=b"{}", headers=headers)
+                assert (reply.status, (await reply.json())["error"]["code"]) == (404, "not_found")
+            assert untouched(ctx) == (False, None, 0, False, "ok") and ctx.addresses._buckets == {}
+            headers = {"Host": f"localhost:{c.port}", SECRET_HEADER: HA_SECRET, **forwarded("192.168.1.9")}
+            assert (await tap(c, button, headers=headers)).status == 202     # the control: the listener's own name
+    run(go())
+    log_event("test.listening")                                              # the positive beside the negative
+    events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    assert "ha.refused" not in events and "proxy.no_forwarded_address" not in events and "test.listening" in events
+
+
 def test_in_production_loopback_mode_a_forwarded_call_from_home_assistants_address_passes_as_before(tmp_path):
     ctx, posts, item, button = intake(tmp_path, env="prod", host="192.168.1.9")
     as_loopback(ctx)

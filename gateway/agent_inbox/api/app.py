@@ -64,7 +64,7 @@ from agent_inbox.config import LOOPBACK, Config
 from agent_inbox.context import Context
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.logrule import log_event
-from agent_inbox.proxy import FORWARDED, client_address, limit_key
+from agent_inbox.proxy import FORWARDED, client_address, limit_key, own_authority
 from agent_inbox.sigs import (ParsedSig, check_created, check_digest, nonce_fresh, parse_sig_headers, signature_base,
                               verify_raw)
 from agent_inbox.store import open_ro
@@ -409,7 +409,12 @@ def _errors(ctx: Context):
 def _caps(ctx: Context):
     @web.middleware
     async def caps(request: web.Request, handler: Handler) -> web.StreamResponse:
-        """The head's size and a stated length first, so that nothing is read of a request too large already; then
+        """In `loopback` mode, first of all, the request's `Host`: one that does not name the listener's own
+        loopback authority (`_own_host`; C0.7) is `not_found`, whatever it asks for, before any size, limit or
+        latch below, so that nothing is counted for it, nothing of it is read, and no route, static or signed, and
+        no check of the intake's is reached. Then, in both modes:
+
+        The head's size and a stated length first, so that nothing is read of a request too large already; then
         the client's address (`_client`), kept as `CLIENT`, and that address's requests in flight, whose bodies are
         being read, and its rate, each `rate_limited`, the first spending no request of the rate, and each counted
         by the address's key (`_limit_key`), in `loopback` mode an IPv6 client's /64; then `/v1/ha/*`,
@@ -419,6 +424,8 @@ def _caps(ctx: Context):
         up to its cap, since one sent in chunks states no length, and within PRE_AUTH_READ_S, or the connection is
         closed with no answer: a body that trickles is an attack or a network gone, and there is nothing to tell
         either. A size's or a rate's refusal of the answer intake carries `beside` (`_beside_caps`)."""
+        if ctx.cfg.listen == "loopback" and not _own_host(request):
+            raise GatewayError("not_found")
         cap = PAIR_BODY_MAX if ROUTE_KEYS.get(_call_of(request)) == "pair" else BODY_MAX
         beside = _beside_caps(ctx, request)
         if _head_size(request) > HEADERS_MAX or (request.content_length or 0) > cap:
@@ -447,6 +454,16 @@ def _caps(ctx: Context):
                 del in_flight[address]
         return await handler(request)
     return caps
+
+
+def _own_host(request: web.Request) -> bool:
+    """Whether a request to the loopback listener names that listener itself (C0.7): `proxy.own_authority` of its
+    `Host` lines and its target as sent, for the port of the socket that took it, which is the port the gateway
+    listens on. It is what stops a page served under a name that its own resolver points at 127.0.0.1: such a page
+    is of one origin with the listener in its browser's eyes, so no `Sec-Fetch-Site` tells it and it may write
+    `X-Forwarded-For`, but its `Host` is its own name. A request whose socket is gone names nothing."""
+    sockname = None if request.transport is None else request.transport.get_extra_info("sockname")
+    return bool(sockname) and own_authority(request.headers.getall("Host", []), request.raw_path, sockname[1])
 
 
 def _client(ctx: Context, request: web.Request) -> str:
