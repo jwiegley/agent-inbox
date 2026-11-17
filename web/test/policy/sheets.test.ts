@@ -556,8 +556,10 @@ describe("base.css", () => {
     expectDecls(base, ".panel-options .btn", { "justify-content": "flex-start", "text-align": "start" });
     expectDecls(base, ".option-reason", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
 
+    // The strip's chips keep their own heights: a short reply's chip is not drawn as tall as the one beside it whose reply wraps.
     expectDecls(chat, ".replies", {
-      "flex": "none", "display": "flex", "gap": "var(--s-3)", "overflow-x": "auto", "overscroll-behavior": "contain", "padding": "var(--s-3) var(--s-6)",
+      "flex": "none", "display": "flex", "align-items": "center", "gap": "var(--s-3)", "overflow-x": "auto", "overscroll-behavior": "contain",
+      "padding": "var(--s-3) var(--s-6)",
     });
     expectDecls(chat, ".replies:empty", { "display": "none" });
     expectDecls(chat, '.app[data-type="large"] .replies', { "flex-wrap": "wrap", "overflow-x": "visible" });

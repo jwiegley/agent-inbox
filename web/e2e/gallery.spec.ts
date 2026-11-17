@@ -254,6 +254,9 @@ test("aLabelWrapsAndNothingIsCut", async ({ page }) => {
   const whole = chips.filter((chip) => chip.text.length === 40);
   expect(whole).toHaveLength(1);
   for (const chip of whole) expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth);
+  // It wraps, and is taller for it; each short reply beside it keeps a chip's own height, and is not drawn as tall as it.
+  for (const chip of whole) expect(chip.height).toBeGreaterThan(TARGET);
+  expect(chips.filter((chip) => chip.text.length !== 40).map((chip) => chip.height)).toEqual([TARGET, TARGET, TARGET, TARGET, TARGET, TARGET, TARGET]);
 });
 
 test("everyControlIsAtLeastFortyFourByFortyFour", async ({ page }) => {
