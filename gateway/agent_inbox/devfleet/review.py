@@ -32,7 +32,10 @@ review): a run that is refused at step 4, or that fails at any step, removes wha
 stand-in's path as it found it, with no stand-in for `repo_of` to name, and a later run starts again. What a run
 finds at that path that is no stand-in, a plain directory or a repository with no commit, as an earlier build's
 failed run left one, is moved out of the way and removed once a whole one takes its place. On a stand-in that stands,
-a run that fails leaves REF where it was.
+a run that fails leaves REF where it was. One failure leaves the path otherwise than it found it: where the rename
+into place fails after what stood there was moved out of the way (`routercopy._swap_in`), the stand-in's path is
+left empty, and what stood there may be left beside it under the name of the directory made aside with `.old` after
+it, which no run sweeps. There is still no stand-in for `repo_of` to name, and the next run starts again.
 
 The conductor's repository is never written. One command is run in it, `git rev-parse --git-path objects`, which
 writes nothing; every other names the stand-in, or the one being made aside, by `--git-dir` and is run from
