@@ -115,7 +115,7 @@ function picked(action: KeyAction, of: Item, marks: LocalState = NO_MARKS): stri
 const choose = (index: number): KeyAction => ({ type: "choose", index });
 const YES: KeyAction = { type: "yes" }, NO: KeyAction = { type: "no" };
 
-const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, ...more });
+const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, composing: false, ...more });
 const stream: KeyContext = { screen: "stream", fieldFocused: false, sheetOpen: false, armed: false }, onItem: KeyContext = { ...stream, screen: "item" };
 
 describe("the plan's own cases", () => {
@@ -327,6 +327,24 @@ describe("DeclaredPollContractTests.swift", () => {
 });
 
 describe("the key map, on what no Swift test holds", () => {
+  // While a text is being composed (an input method's keys, a dead key's),
+  // every key is the composition's: none acts, whatever the screen, with a
+  // sheet open or a field focused, Escape and the sending Return among them
+  // (the look-and-feel addendum, 12.1 row 12).
+  it("noKeyActsWhileATextIsBeingComposed", () => {
+    const contexts = [stream, onItem, { ...onItem, armed: true }, { ...stream, sheetOpen: true }, { ...onItem, fieldFocused: true }, { ...onItem, sheetOpen: true, fieldFocused: true }];
+    for (const context of contexts) {
+      for (const k of ["j", "k", "o", "1", "y", "n", "r", "c", "p", "e", "z", " ", "Enter", "Escape", "ArrowDown", "Process"])
+        expect(keyAction(press(k, { composing: true }), context), k + JSON.stringify(context)).toBeNull();
+      expect(keyAction(press("Enter", { meta: true, composing: true }), context)).toBeNull();
+      expect(keyAction(press("Enter", { ctrl: true, composing: true }), context)).toBeNull();
+      expect(keyAction(press("Escape", { shift: true, composing: true }), context)).toBeNull();
+    }
+    // The same keys act once the composition has ended.
+    expect([keyAction(press("j"), stream), keyAction(press("Escape"), { ...stream, sheetOpen: true }), keyAction(press("Enter", { meta: true }), { ...onItem, fieldFocused: true })])
+      .toEqual([{ type: "next" }, { type: "escape" }, { type: "send" }]);
+  });
+
   it("the stream has no Reply, Chat, Pane or paging, and an item no Open", () => {
     for (const k of ["r", "c", "p", " "]) expect(keyAction(press(k), stream), k).toBeNull();
     expect(keyAction(press(" ", { shift: true }), stream)).toBeNull();

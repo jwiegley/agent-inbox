@@ -32,9 +32,11 @@ export type KeyAction = { type: "next" } | { type: "previous" } | { type: "open"
   | { type: "undo" } | { type: "send" } | { type: "escape" };
 
 // A key going down: `key` as KeyboardEvent.key gives it (`j`, `3`, ` `,
-// `Enter`, `Escape`, `ArrowDown`), the modifiers held with it, and whether it
-// is the keyboard's automatic repeat of a key held down.
-export interface KeyPress { key: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean; repeat: boolean }
+// `Enter`, `Escape`, `ArrowDown`), the modifiers held with it, whether it
+// is the keyboard's automatic repeat of a key held down, and whether it is a
+// part of a text being composed, as an input method's keys and a dead key's
+// are (KeyboardEvent.isComposing).
+export interface KeyPress { key: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean; repeat: boolean; composing: boolean }
 
 // Where a key is pressed: on the stream's list or on an item's screen;
 // whether a field has the focus, which then takes the bare keys as text;
@@ -46,7 +48,9 @@ export interface KeyContext { screen: "stream" | "item"; fieldFocused: boolean; 
 // which is then the field's or the browser's.
 //
 // An automatic repeat does nothing, whatever else holds: one press is one
-// act. Under an open sheet, and while a field has the focus, Escape acts,
+// act. Nor does a key of a text being composed, Escape and Return among
+// them: it is the composition's, which Escape cancels and Return commits.
+// Under an open sheet, and while a field has the focus, Escape acts,
 // whatever is held with it, Return with Cmd or with Ctrl, and with nothing
 // else held, sends, and no other press reaches the screen. Otherwise a press
 // with Cmd, Ctrl or Alt is the browser's, and of the bare keys:
@@ -65,7 +69,7 @@ export interface KeyContext { screen: "stream" | "item"; fieldFocused: boolean; 
 // A letter is read whatever its case, so that Caps Lock changes nothing, and
 // only while Shift is not held: Shift goes with Space and with Escape alone.
 export function keyAction(press: KeyPress, context: KeyContext): KeyAction | null {
-  if (press.repeat) return null;
+  if (press.repeat || press.composing) return null;
   if (context.sheetOpen || context.fieldFocused) {
     if (press.key === "Escape") return { type: "escape" };
     const sends = press.key === "Enter" && press.meta !== press.ctrl && !press.alt && !press.shift;
