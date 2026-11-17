@@ -14,13 +14,22 @@
 // digest that version's text stays on screen under the bar that says it
 // changed, until John takes the new one (S6.8).
 //
+// A snapshot the session marks as superseded is shown in place of the whole
+// copy: hera sent a later version of the item that could not be read, so the
+// copy, whose `rev` is the snapshot's, is no longer what hera holds, though
+// no `rev` here says so. The item then takes no answer and is read whole
+// once more; a copy above the marked snapshot, and the next snapshot that
+// can be read, show it as hera holds it again (`#marked`).
+//
 // What a write carries. An answer, and a Drop, is given `view.shown`, the
 // version on screen, and nothing else: so what hera is sent is the digest of
 // the words John read, whatever the session holds by then (7.6 item 4). A
 // Reply's and a held Chat's sheets take the same value. `view.shown` is null
 // while the item on screen is withheld: there is nothing of it John read.
 // Mark read, Not a question and More bind nothing, and go on the version the
-// screen shows, withheld or not.
+// screen shows, withheld or not. Chat about this is the bar's own held Chat
+// (`chatAboutThis`): it carries no sheet's text, so the flow leaves it to
+// this screen to say why one was not sent, on the session's passing line.
 //
 // The advance. An answer and a Mark read leave the item at the tap: the pass
 // passes over it while the flow makes the write, and the screen shows the
@@ -34,11 +43,12 @@
 //
 // The whole copies are memory's alone. Each item drawn that needs one is
 // read while hera is heard, once: a read that brought nothing is not asked
-// again until the item's `rev` moves, a purge has taken the copies, hera is
-// heard anew, the page may hold Positron text again, or hera has said the
-// item changed. No Positron item is asked for while the page may hold no
-// Positron text. At a purge the copies go, and each Positron version kept
-// becomes its withheld form (C1.6).
+// again until the item's `rev` moves, its snapshot is marked as superseded,
+// a purge has taken the copies, hera is heard anew, the page may hold
+// Positron text again, or hera has said the item changed. No Positron item
+// is asked for while the page may hold no Positron text. At a purge the
+// copies go, and each Positron version kept becomes its withheld form
+// (C1.6).
 //
 // The time log (S6.12) is the model's: an item is opened as it shows, its
 // clock stops as John leaves it with a write or under a screen pushed over
@@ -56,9 +66,10 @@ import { position } from "../stream/pass";
 import { navigationTitle } from "../stream/row";
 import type { Item } from "../wire/item";
 import type { TypeSize } from "./answerBar";
-import type { FlowResult, UndoOutcome } from "./answerFlow";
+import type { FlowResult, HeldChat, UndoOutcome } from "./answerFlow";
 import { ItemCopies } from "./copies";
 import type { Shown } from "./copies";
+import { chatAction } from "./escapeAction";
 import { shownScreen } from "./itemScreen";
 import type { ShownScreen } from "./itemScreen";
 import { ItemPager } from "./pager";
@@ -199,7 +210,7 @@ export class ItemScreenModel {
     if (live) for (const id of slots) this.#read(id, holding);
 
     const id = this.#pager.current;
-    const item = id === null ? null : this.#copies.shown(id, this.#session.stored(id));
+    const item = id === null ? null : this.#itemOf(id);
     let screen: ShownScreen | null = null, shown: Shown<Item> | null = null;
     if (item !== null) {
       const version = this.#copies.show(item);
@@ -256,7 +267,7 @@ export class ItemScreenModel {
   // one before it is let go.
   takeNewVersion(): void {
     const id = this.#pager.current;
-    const item = id === null ? null : this.#copies.shown(id, this.#session.stored(id));
+    const item = id === null ? null : this.#itemOf(id);
     if (item === null) return;
     this.#copies.takeNewVersion(item);
     this.#armed = null;
@@ -325,6 +336,24 @@ export class ItemScreenModel {
     return this.#session.flow.write({ type: "drop" }, shown);
   }
 
+  // Chat about this (S6.9; chatAction's `heldChat`): a held Chat on the
+  // version on screen, with nothing typed, which leaves the item where it
+  // is. hera's 202 names the session's chat (`chatId`), which the screen
+  // pushes. Where the result is refused or uncertain, its line shows on the
+  // session's passing line, since the flow leaves the line of a write that
+  // carries no sheet's text to the screen that asked; unless the flow's strip
+  // reads that line already, so that it shows once. Null, with nothing sent,
+  // while the screen shows no version, and for a version whose Chat is not
+  // Chat about this.
+  async chatAboutThis(): Promise<HeldChat | null> {
+    const shown = this.view.get().shown;
+    if (shown === null || chatAction(shown.item) !== "heldChat") return null;
+    const held = await this.#session.flow.heldChat(shown, null, false);
+    const result = held.result;
+    if ((result.type === "refused" || result.type === "uncertain") && this.#session.flow.strip.get()?.text !== result.line) this.#session.line.set(result.line);
+    return held;
+  }
+
   // Undo, the strip's or Z (S6.6). An Undo that took effect, or that waits
   // for hera's word, brings the pass back to the item of the write once the
   // stream has it again, unless John moves first: the item the strip names
@@ -375,6 +404,27 @@ export class ItemScreenModel {
     return this.#pager.walk(stream.orderedIds, stream.rows, marks.sending, marks.queued, this.#session.counts?.unreachable ?? {});
   }
 
+  // The snapshot the session holds of `id` where it is marked as superseded
+  // and the whole copy is not above it; null otherwise. hera then holds a
+  // later version of the item than anything here, one that could not be
+  // read: the mark is the session's, set on the snapshot at its own `rev`, so
+  // a copy of that `rev` would hide it (mergeDisplay), and the item would be
+  // answered as the version before. A copy whose `rev` is above the
+  // snapshot's was read after it, and is the item as hera holds it.
+  #marked(id: string): Item | null {
+    const stored = this.#session.stored(id);
+    if (stored === null || !stored.superseded) return null;
+    const copy = this.#copies.shown(id, null);
+    return copy !== null && copy.rev > stored.rev ? null : stored;
+  }
+
+  // The item `id` as the screen shows it: the snapshot marked as superseded
+  // while nothing newer is held, which needs the pane and takes no answer;
+  // else the newer of the session's snapshot and the whole copy.
+  #itemOf(id: string): Item | null {
+    return this.#marked(id) ?? this.#copies.shown(id, this.#session.stored(id));
+  }
+
   // Shows `to`, null for the end of the pass, by a move on through the
   // stream or back, John's or the stream's. A move that turns the direction
   // is shown at once too: no slide is drawn for it to wait on.
@@ -389,14 +439,16 @@ export class ItemScreenModel {
     if (id !== null) void this.#session.timing.closed(id, outcome, null, null).catch(() => undefined);
   }
 
-  // Reads the item `id` whole where the copies need it, once under what it
-  // is asked under: its stored `rev`, the purges, and how often hera was
-  // heard, or Positron text allowed, anew. A Positron item is not asked for
-  // while the page may hold no Positron text (`holding`).
+  // Reads the item `id` whole where the copies need it, or its snapshot is
+  // marked as superseded with no copy above it, once under what it is asked
+  // under: its stored `rev` and that mark, the purges, and how often hera
+  // was heard, or Positron text allowed, anew. A Positron item is not asked
+  // for while the page may hold no Positron text (`holding`).
   #read(id: string, holding: boolean): void {
     const stored = this.#session.stored(id);
-    if (this.#reading.has(id) || !this.#copies.needsWhole(id, stored) || (stored?.positron === true && !holding)) return;
-    const asking = String(stored?.rev ?? "") + "|" + String(this.#purges) + "|" + String(this.#heardAnew);
+    const needed = this.#copies.needsWhole(id, stored) || this.#marked(id) !== null;
+    if (this.#reading.has(id) || !needed || (stored?.positron === true && !holding)) return;
+    const asking = String(stored?.rev ?? "") + (stored?.superseded === true ? "s" : "") + "|" + String(this.#purges) + "|" + String(this.#heardAnew);
     if (this.#asked.get(id) === asking) return;
     this.#asked.set(id, asking);
     this.#reading.add(id);

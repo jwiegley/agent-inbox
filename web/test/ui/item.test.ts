@@ -423,6 +423,9 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
     expect(text).toContain('props.over({ v: 1, item_id: shownId, session_id: asking, view: "pane" })');
     expect(text).toContain('props.over({ v: 1, session_id: asking, view: "session" })');
     expect(text).toContain("answer: (key) => void current?.tapOption(key),");
+    // Chat about this is the model's, which shows a refusal's line: the screen holds no Chat of its own.
+    expect(text).toContain("const held = await current.chatAboutThis();");
+    expect(text).not.toMatch(/\.heldChat\(/);
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);

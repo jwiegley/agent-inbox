@@ -304,3 +304,121 @@ describe("the item screen's model: this client's own", () => {
     expect(posts()).toHaveLength(1);
   });
 });
+
+describe("the item screen's model: the coordinator's rulings", () => {
+  // Pre-flight ruling 3 (S5, SR2). hera sent an update of the item that could
+  // not be read: the session marks its snapshot, at the `rev` the whole copy
+  // has, and the screen shows the marked snapshot, which takes no answer,
+  // whatever copy it holds.
+  it("anUpdateThatCouldNotBeReadLeavesTheItemOnScreenUnanswerableUntilOneThatCan", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.context, readsOf(POLL)]).toEqual(["options", "THE POLL'S CONTEXT", 1]);
+    // The change names the item and brings no snapshot of it.
+    await session.changed(change({ items: [POLL] })); m.refresh();
+    expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev]).toEqual([true, 1]);
+    expect(m.view.get().screen!.bar).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect([m.view.get().id, m.view.get().screen!.content.question, m.view.get().shown!.item.superseded]).toEqual([POLL, POLL_ASK, true]);
+    // Nothing answers it: no tap, no key, and not the flow, given the version on screen.
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" })]).toEqual([null, null, null, null]);
+    expect(await session.flow.answer(m.view.get().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    // The item is asked for again, once; hera's answer of the same `rev` is not taken for the later one.
+    await settle(); m.refresh(); m.refresh(); await settle();
+    expect([readsOf(POLL), m.view.get().screen!.bar.type, m.view.get().shown!.item.superseded]).toEqual([2, "needsPane", true]);
+    expect(await m.tapOption("1")).toBeNull();
+    expect(posts()).toEqual([]);
+    // The next snapshot that can be read clears it, and its whole copy is read.
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { rev: 2 }));
+    await session.changed(changeWith(item("c17-poll", { context: null, rev: 2 }))); m.refresh(); await settle();
+    const v = m.view.get();
+    expect([readsOf(POLL), v.screen!.bar.type, v.screen!.content.context, v.shown!.item.superseded, v.shown!.item.rev]).toEqual([3, "options", "THE POLL'S CONTEXT", false, 2]);
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(posts()).toHaveLength(1);
+  });
+
+  // The read the mark asks for may bring the later version itself: a whole copy above the marked snapshot is what hera holds, and is shown.
+  it("aWholeCopyAboveTheMarkedSnapshotIsShownAndAnswered", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
+    await session.changed(change({ items: [POLL] })); m.refresh();
+    expect(m.view.get().screen!.bar.type).toBe("needsPane");
+    await settle();
+    const v = m.view.get();
+    expect([session.stored(POLL)!.superseded, readsOf(POLL), v.screen!.bar.type, v.screen!.content.context, v.shown!.item.rev, v.shown!.item.superseded]).toEqual(
+      [true, 2, "options", "THE POLL'S LATER CONTEXT", 2, false]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.key({ type: "choose", index: 1 })).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choice: "2", path: "keyboard" });
+  });
+});
+
+describe("the item screen's model: Chat about this", () => {
+  const CHAT = wholeOf(POLL) + "/chat", POLL_CHAT = "chat:0a1b2c3d-1794000000";
+  const UNCERTAIN = "Uncertain: check the session", NOT_SENT = "Not sent \u00B7 Send";
+  // hera's 202 for a held Chat, under the message id the request carried, naming the session's chat.
+  const taken = (request: { body: Uint8Array | null }): Scripted => ({ status: 202, json: { ...ACCEPTED, op: "chat", chat_id: POLL_CHAT,
+    message_id: (JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as { message_id: string }).message_id } });
+
+  // The poll as ares-pipeline's router card serves it, whose Chat is Chat about this (via `router-chat`).
+  beforeEach(async () => {
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+  });
+
+  it("aHeldChatNamesItsChatAndShowsNoLine", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("POST", CHAT, taken);
+    expect(await m.chatAboutThis()).toEqual({ result: { type: "held", holdId: H }, chatId: POLL_CHAT, asksCommand: false });
+    expect(sentBody()).toMatchObject({ text: null, as_command: false, display_digest: "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a" });
+    expect([session.line.get(), m.view.get().id]).toEqual([null, POLL]);              // the item stays: the chat is pushed over it
+  });
+
+  // The flow leaves the line of a Chat about this that was not sent to the
+  // screen that asked (answerFlow.ts, `#showUnsent`): hera's refusal, and a
+  // tap while hera is not heard, show on the session's passing line.
+  it("aRefusedChatAboutThisSaysWhyOnTheSessionsLine", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("POST", CHAT, { status: 409, json: refusal("already_answered", "Already answered.") });
+    expect(await m.chatAboutThis()).toEqual({ result: { type: "refused", line: "Already answered." }, chatId: null, asksCommand: false });
+    expect([session.line.get(), session.flow.strip.get()?.text ?? null, posts().length]).toEqual(["Already answered.", null, 1]);
+    session.line.set(null);
+    // Not heard: nothing is sent, and the line says so.
+    session.connectionChanged("backoff", CONNECTION);
+    expect((await m.chatAboutThis())!.result).toEqual({ type: "refused", line: NOT_SENT });
+    expect([session.line.get(), posts().length]).toEqual([NOT_SENT, 1]);
+  });
+
+  // A line the flow's strip reads already is not said twice; one the strip
+  // does not take, under a newer write's live Undo, is the session's line's.
+  it("anUncertainChatAboutThisShowsOnceOnTheStripOrOnTheSessionsLine", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("POST", CHAT, { status: 202, json: {} });
+    expect((await m.chatAboutThis())!.result).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([session.flow.strip.get()?.text, session.line.get()]).toEqual([UNCERTAIN, null]);
+    // Again, on a session of its own: while the chat's call is out, John answers the dialog, whose strip offers Undo.
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    const again = new ItemScreenModel(session, POLL, deps); again.refresh(); await settle();
+    let answers: (answer: Scripted) => void = () => undefined;
+    f.on("POST", CHAT, () => new Promise<Scripted>((resolve) => { answers = resolve; }));
+    const asked = again.chatAboutThis();
+    await settle();
+    expect(posts().map((r) => r.path)).toEqual([CHAT]);
+    again.skip();
+    f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    expect((await again.tapOption("1"))!.type).toBe("held");
+    expect([session.flow.strip.get()?.target, session.flow.strip.get()?.undoable]).toEqual([PERMISSION, true]);
+    answers({ status: 202, json: {} });
+    expect((await asked)!.result).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([session.flow.strip.get()?.target, session.flow.strip.get()?.undoable, session.line.get()]).toEqual([PERMISSION, true, UNCERTAIN]);
+  });
+
+  // Nothing is sent for an item whose Chat is not Chat about this, nor while the screen shows no version.
+  it("noChatIsHeldWhereTheItemOffersNone", async () => {
+    const m = new ItemScreenModel(session, PERMISSION, deps); m.refresh(); await settle();
+    expect(await m.chatAboutThis()).toBeNull();
+    m.skip(); m.skip(); m.skip();
+    expect([m.view.get().id, await m.chatAboutThis()]).toEqual([null, null]);
+    expect([posts(), session.line.get()]).toEqual([[], null]);
+  });
+});

@@ -255,25 +255,23 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     await showChat(opened.chatId);
   };
   // The bar's Chat, as escapeAction decides it: the session's chat, opened
-  // with nothing typed; or Chat about this, a held Chat on the version on
-  // screen, whose chat is pushed once hera has taken it. No, then chat asks
+  // with nothing typed; or Chat about this, the model's held Chat on the
+  // version on screen, whose chat is pushed once hera has taken it, and
+  // whose refusal the model shows on the session's line. No, then chat asks
   // for its text first, in its sheet.
   const chat = (): void => {
-    if (screen === null) return;
+    if (screen === null || current === null) return;
     switch (chatAction(screen.item)) {
       case "openChat":
       case "ownChat":
         void during(() => openChat(screen.item));
         return;
-      case "heldChat": {
-        const shown = view?.shown ?? null;
-        if (shown === null) return;
+      case "heldChat":
         void during(async () => {
-          const held = await session.flow.heldChat(shown, null, false);
-          if (held.chatId !== null) await showChat(held.chatId);
+          const held = await current.chatAboutThis();
+          if (held !== null && held.chatId !== null) await showChat(held.chatId);
         });
         return;
-      }
       default:
         return;
     }
