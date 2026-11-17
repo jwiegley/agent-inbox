@@ -1,0 +1,132 @@
+"""Home Assistant alone, held to what it did before the dispatcher stood in front of it (the web notifications plan,
+Task 15; the design's 10.3). `replay` runs one scripted life of the notifier on `ha_ctx` and reads everything of it
+after each act; `fixtures/notifier_replay.json` is that outcome as recorded at the commit before `notify/carriers.py`
+existed. No later change may alter the file: a difference is a change to Home Assistant's own behaviour."""
+import json
+import os
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+
+from agent_inbox.health import Notices
+from agent_inbox.store import meta_set, txn
+from tests.helpers import ha_burst, ha_ctx, ha_step
+from tests.test_policy import SUMMARY_TAG, accept_into, leave, mark_still_open, new_iphone, refuse, restart, reword
+
+GOLDEN = Path(__file__).parent / "fixtures" / "notifier_replay.json"
+RECORD = "AGENT_INBOX_RECORD_REPLAY"     # set, the run is written to GOLDEN: used once, in this task
+NONCE = re.compile(r'(AINBOX:[0-9a-f]{16}:[^:"]+:)[A-Za-z0-9_-]{22}')
+TABLES = ("ha_queue", "notifications", "ha_arrivals", "checks")
+PUSH = ("push_subscriptions", "push_queue", "push_cards")
+HEALTH = ("state", "since", "sent_today", "limit", "mode")           # the five keys the notifier's health has today
+
+
+def count(ctx, n):
+    """`n` bodies accepted on the clock's own UTC day, which gives the mode (C7.8)."""
+    day = datetime.fromtimestamp(ctx.clock.now(), UTC).date().isoformat()
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_day", json.dumps({"day": day, "n": n}))
+
+
+def seen(ctx, posts, names):
+    """Everything of the notifier that can be read, with what differs from one run to the next made the same: each
+    nonce reads `<nonce>`, and each device id the name `names` gives it."""
+    db = ctx.db
+
+    def rows(sql):
+        return [dict(row) for row in db.execute(sql)]
+
+    health = ctx.notifier.health(ctx.clock.now())
+    whole = {
+        "posts": posts,
+        "tables": {table: rows(f"SELECT * FROM {table} ORDER BY 1") for table in TABLES},
+        "meta": {row["key"]: row["value"] for row in db.execute(
+            "SELECT key, value FROM meta WHERE key LIKE 'ha@_%' ESCAPE '@' OR key LIKE 'notify%' OR key LIKE 'push%' "
+            "ORDER BY key")},
+        "items": {row["id"]: [row["state"], json.loads(row["data"])["notified"]]
+                  for row in db.execute("SELECT id, state, data FROM items ORDER BY id")},
+        "nonces": rows("SELECT tag, choice, kind, state, COUNT(*) AS n FROM ha_nonces GROUP BY 1, 2, 3, 4 "
+                       "ORDER BY 1, 2, 3, 4"),
+        "records": [[body["tag"], body["what"], body["level"], len(body["nonces"]), body["result"]]
+                    for body in (json.loads(row["body"]) for row in db.execute(
+                        "SELECT body FROM audit WHERE op = 'ha-notify' ORDER BY seq"))],
+        "health": {key: health[key] for key in HEALTH},
+        "push": {table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in PUSH}}
+    text = NONCE.sub(r"\1<nonce>", json.dumps(whole, sort_keys=True))
+    for device, name in names.items():
+        text = text.replace(device, name)
+    return json.loads(text)
+
+
+def replay(tmp_path):
+    """One scripted life of the notifier with Home Assistant alone, on a context of its own under `tmp_path`: what
+    `seen` reads after each act, under the act's name, in the order of the acts."""
+    ctx, posts = ha_ctx(tmp_path)
+    names, marks = {ctx.cfg.ha.iphone: "<iphone>"}, {}
+
+    def mark(act):
+        marks[act] = seen(ctx, posts, names)
+
+    def step(dt=0):
+        ha_step(ctx, dt)
+
+    burst = ha_burst(ctx, 7); step(); step(20)
+    mark("a burst of seven: five places and two joins")
+    Notices(ctx).once("reconcile", ctx.clock.now(), n=2); step(); step(20)
+    mark("a time-sensitive notice")
+    leave(ctx, burst[0]["id"]); step()
+    mark("a card withdrawn: its line, then its clear")
+    leave(ctx, burst[5]["id"]); leave(ctx, burst[6]["id"]); step(); step(5)
+    mark("the summary's items gone: its clear")
+    reword(ctx, burst[1]["id"], "Both, or neither?"); step()
+    mark("a changed item: a fresh card")
+    count(ctx, 300); step(200); ha_burst(ctx, 3, start=0x100); step(); step(20)
+    mark("the mode summaries: one place a window")
+    count(ctx, 450); ha_burst(ctx, 2, start=0x200); step(); step(20)
+    mark("the mode health_only: a summary owed")
+    step(3600)
+    mark("the hour over: the owed summary")
+    count(ctx, 0); step(200)
+    ctx.notifier.sender.post = refuse
+    ha_burst(ctx, 2, start=0x300); Notices(ctx).once("reconcile", ctx.clock.now(), n=3); step(); step(20)
+    for dt in (5, 10, 20, 40, 60):
+        step(dt)
+    mark("an outage: the queued first cards join, the notice stays queued")
+    ctx.notifier.sender.post = accept_into(posts); step(60)
+    mark("the return: one summary and the notice")
+    step(14400); mark_still_open(ctx, burst[2]["id"]); step()
+    mark("the steward's re-page")
+    ctx.notifier.sender.post = refuse; ha_burst(ctx, 1, start=0x400); step(); step(20)
+    restart(ctx, posts); step()
+    mark("a restart with a row queued")
+    names[new_iphone(ctx)] = "<another iphone>"; step(); ha_burst(ctx, 1, start=0x500); step(); step(20)
+    mark("another iPhone: a turning on")
+    return marks
+
+
+def covered(marks):
+    """The run met each thing the dispatcher could change: without these the recording would prove little."""
+    last = list(marks.values())[-1]
+    notify = [post for post in last["posts"] if post["op"] == "notify"]
+    assert any(post["op"] == "clear" for post in last["posts"])
+    assert any(post["buttons"] == [] and post["tag"] != SUMMARY_TAG for post in notify)          # a replacement
+    assert sum(post["tag"] == SUMMARY_TAG for post in notify) >= 3
+    assert {post["level"] for post in notify} == {"active", "passive", "time-sensitive"}
+    assert any(row["result"] == "summarized" for row in last["tables"]["notifications"])
+    assert any(record[-1] == "dropped" for record in last["records"])
+    assert "ha_summary_owed" in marks["the mode health_only: a summary owed"]["meta"]
+    outage = marks["an outage: the queued first cards join, the notice stays queued"]
+    assert json.loads(outage["meta"]["ha_outage"])["open"]
+    assert any(item.startswith("pipe:ha-unsent:") for item in last["items"])
+    assert last["meta"]["ha_on_device"] == "<another iphone>"
+    for mark in marks.values():
+        assert mark["push"] == dict.fromkeys(PUSH, 0) and not [key for key in mark["meta"] if not key.startswith("ha_")]
+
+
+def test_home_assistant_alone_behaves_as_it_was_recorded_before_the_dispatcher(tmp_path):         # Review Focus 4
+    marks = replay(tmp_path / "a")
+    covered(marks)
+    assert marks == replay(tmp_path / "b")                  # nothing of one run is its own
+    if os.environ.get(RECORD):
+        GOLDEN.write_text(json.dumps(marks, indent=1, sort_keys=True) + "\n", encoding="ascii")
+    assert json.loads(GOLDEN.read_text(encoding="ascii")) == marks
