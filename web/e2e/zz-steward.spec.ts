@@ -27,17 +27,17 @@ const SENT = "Sent \u00B7 the steward applies it at its next turn", APPLIED = "\
 // In the page: every line the strip reads from now on, in order. hera
 // settles an answer it has sent at its next tick, which may follow the send
 // at once, so the line of the receipt between is one that a poll may miss.
+// The whole page is watched: the pass moves on once hera has taken the
+// answer, and the strip is drawn anew where the next screen is a chat's.
 async function recordStrip(page: Page): Promise<() => Promise<string[]>> {
   await page.evaluate(() => {
     const seen: string[] = [];
     Reflect.set(window, "e2eStripLines", seen);
-    const strip = document.querySelector('[data-testid="strip"]');
-    if (strip === null) throw new Error("the strip's region is not drawn");
     const note = (): void => {
-      const line = strip.querySelector('[data-testid="strip-line"]')?.textContent ?? "";
+      const line = document.querySelector('[data-testid="strip-line"]')?.textContent ?? "";
       if (line !== "" && seen.at(-1) !== line) seen.push(line);
     };
-    new MutationObserver(note).observe(strip, { subtree: true, childList: true, characterData: true });
+    new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
     note();
   });
   return () => page.evaluate(() => {
