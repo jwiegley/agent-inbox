@@ -1096,7 +1096,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain('push({ name: "item", tag }, { v: 1, item_id: itemId });');
     // The history is written through routes.ts alone, by the app's own push.
     expect(text).not.toMatch(/pushState|replaceState|history\./);
-    expect(readText("src/ui/App.tsx")).toContain("if (routePath(to) !== routePath(route.value)) pushScreen(history, to, state);");
+    expect(readText("src/ui/App.tsx")).toContain("if (step.entry) pushScreen(history, to, state);");
   });
 
   // What the app's root does for the stream: it draws the screen of the
