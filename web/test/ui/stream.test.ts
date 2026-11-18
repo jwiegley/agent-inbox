@@ -1058,8 +1058,12 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The items the rows were drawn from are kept at each drawing, and the version is made of that item at the tap.
     expect(text).toContain("items.set(item.id, mergeDisplay(item, rowCopies.get(item.id) ?? null));");
     expect(text).toContain("asDrawn.current = { items, grouped };");
-    expect(text).toMatch(/const item = asDrawn\.current\.items\.get\(id\);\n\s+if \(item === undefined\) return null;\n\s+copies\.keepOnly\(\[\]\);\n\s+return copies\.show\(item\);/);
+    expect(text).toMatch(/const item = asDrawn\.current\.items\.get\(id\);\n\s+return item === undefined \? null : rowVersion\(item\);/);
     expect(text).not.toMatch(/copies\.show\(session\.stored|as Shown</);
+    // The screen keeps no version (the screens' review, U5 and U16): it holds no copies of its own, and core makes each press its version
+    // with copies that are not kept (stream/rowWrites.ts's rowVersion, held by rowWrites.test.ts), so no Positron text outlives a purge here.
+    expect(text).not.toContain("ItemCopies");
+    expect(readText("src/core/stream/rowWrites.ts")).toMatch(/export function rowVersion\(item: Item\): Shown<Item> \{\n\s+return new ItemCopies\(\)\.show\(item\);\n\}/);
     expect(text).toContain("session.flow.answer(shown, key, null, path)");
     expect(text).toContain('case "answer": return answer(itemId, action.key, press);');
     expect(text).toContain('answer(effect.id, effect.key, { by: "key" });');

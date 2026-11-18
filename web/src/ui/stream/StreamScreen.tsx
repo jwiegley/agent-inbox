@@ -41,12 +41,12 @@
 //   selection is dropped.
 //
 // An answer from a row is made on the version of the row as it is drawn (7.6
-// item 4): the items the list's rows were last drawn from are kept, and the
-// screen's own copies make the version from that item at the tap, so that
+// item 4): the items the list's rows were last drawn from are kept, and core
+// makes the version from that item at the tap (stream/rowWrites.ts), so that
 // what is sent is the digest of the words John saw in the row, whatever the
 // session holds by then. The list draws each row from its newest version,
-// anew when that changed (stream/drawn.ts), so no version is kept from one
-// tap to the next.
+// anew when that changed (stream/drawn.ts), so the screen keeps no version
+// at all: none outlives its tap, and none a purge.
 //
 // The list stands inside its pane's one scroller, which is the frame's: the
 // scroll it listens to, and the box rows are on screen in, are that element's.
@@ -60,7 +60,6 @@ import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
 import type { WriteOp } from "../../core/item/answerFlow";
 import { paneSession } from "../../core/item/canAct";
-import { ItemCopies } from "../../core/item/copies";
 import type { Shown } from "../../core/item/copies";
 import * as L from "../../core/lines";
 import type { AnswerPath } from "../../core/net/endpoints";
@@ -72,6 +71,7 @@ import { rowId } from "../../core/stream/model";
 import type { StreamView } from "../../core/stream/model";
 import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
+import { rowVersion } from "../../core/stream/rowWrites";
 import { ARRIVED_FOR_MS, headerParts, rowOfTag, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ScreenRow } from "../../core/stream/screen";
 import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
@@ -156,8 +156,6 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   const at = useSignal(now());
   // The row the keys act on. A session's own, as the rows are.
   const selection = useMemo(() => new StreamSelection(), [session]);
-  // What makes the version an answer from a row is made on.
-  const copies = useMemo(() => new ItemCopies(), [session]);
   // The items the list's rows were last drawn from, by id, and those of them
   // whose rows stand in an unreachable host's group.
   const asDrawn = useRef<{ items: ReadonlyMap<string, Item>; grouped: ReadonlySet<string> }>({ items: new Map(), grouped: new Set() });
@@ -406,14 +404,11 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   };
 
   // The version of the row of the item `id`, as the row is drawn (7.6 item
-  // 4): the item its row was last drawn from, shown by the screen's own
-  // copies. The list draws each row from its newest version, so a version
-  // kept at an earlier tap is let go first, and never stands for the row.
+  // 4): the item its row was last drawn from, in a version made for this
+  // tap, which the screen does not keep.
   const shownOf = (id: string): Shown<Item> | null => {
     const item = asDrawn.current.items.get(id);
-    if (item === undefined) return null;
-    copies.keepOnly([]);
-    return copies.show(item);
+    return item === undefined ? null : rowVersion(item);
   };
 
   // A write the row of `itemId` starts: the row's controls wait from the
