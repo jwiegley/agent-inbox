@@ -350,6 +350,117 @@ its cover; a test's clock is its own; and the dump of a paired page names
 the nine stores, the key by its type, the title and the URL, while a page
 without the database gets none.
 
+**The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
+`e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"
+and "What fixture mode cannot run") was run by hand in the Simulator; here
+each row that concerns the stream and the item is a test named for it,
+against the fixture fleet, and skipped where the run has no fleet. A test
+runs in the projects that have what it needs: a pointer that hovers and a
+keyboard in the two desktop projects, a finger in the two phone projects.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/stream.spec.ts
+e2e/item.spec.ts e2e/dialog.spec.ts` runs the three, in some three and a
+half minutes for each project.
+
+| Test | Spec | The row it stands for | Projects |
+|---|---|---|---|
+| `theFixtureStreamShowsAfterPairing` | stream | "Task 40's steps", step 1: after pairing, the stream of the fixture sessions under its freshness line; and the dot of an item not yet opened | all four |
+| `arrivalsWaitBehindThePillWhileAPointerIsDown` | stream | "What fixture mode cannot run", rows 1 and 2: arrivals held while a pointer is down, and the pill that counts them | all four |
+| `aQuestionAnsweredInThePaneLeavesWithItsReason` | stream | the same table, rows 3 and 4: a row whose item leaves under a pointer stays, reads its `reason.text`, fades and goes; and a swipe on such a row ends with nothing done | all four; the swipe in the phone projects |
+| `theFilterNamesWhatItHides` | stream | S5.5: the filter's bar says what it shows and how many rows it hides, and Clear brings them back | all four |
+| `aRowsButtonsAndMenuWithoutTouch` | stream | S5.6 without touch: a row's own buttons under a hover, its More, and the context menu | desktop |
+| `aSwipeAnswersARoutineRowAndOnlyThat` | stream | S5.6's guards: the label before the release, the hold, a risky row's Open alone, the screen's left edge | phone |
+| `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus | desktop |
+| `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
+| `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
+| `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
+| `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
+| `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
+| `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
+| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the screens that later plans fill, and what the history's state holds of each | all four |
+| `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
+| `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
+| `row4ChatAboutThis` | dialog | row 4, as far as the item goes: the strip, the chat's screen, the pane's question | all four |
+| `row5ThePermissionDialogsYes` | dialog | row 5 | all four |
+| `row6NoThenChat` | dialog | row 6, as far as the item goes: the sheet, the strip, the pane's reply | all four |
+| `row12TheSamePathsWithHeraUnreachable` | dialog | row 12 | all four |
+| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, Y, Return, C | desktop |
+| `aDigitOnAProtectedPollSendsNothingUntilReturn` | dialog | S6.7 on a declared, protected poll: a digit arms, the arming lapses when the screen changes, and only Return sends | desktop |
+
+Rows that these three specs leave. Of "Phase 2A's dialog run": row 1,
+Health's capabilities, which is W5's; rows 7 to 11, the chat's own, which
+are W3's; and of rows 2, 4 and 6 what the history and the chat show. Of
+"What fixture mode cannot run": the line of an item that changed while it
+was shown is Task 31's (`e2e/digest.spec.ts`); the sheet of more than four
+options and the pass's count of questions marked read and still waiting are
+Task 34's (`e2e/states.spec.ts`); a 422 on Chat has no end-to-end test in
+this phase; and the two device rows, haptics and the screen readers, have no
+headless counterpart.
+
+What a test of these rows must know of the fleet and of the page, each found
+by running them:
+
+- **A row is pressed at its start.** Under a pointer that hovers, a row's own
+  buttons lie over the far end of its control, on its first lines: at 1,440
+  CSS pixels a row is 415 wide, its middle at 207, and its buttons begin 167
+  to 243 from its start, the more of them the nearer. The steward's row (A,
+  B, Mark read, Chat, More) and a notice's with a Chat (Open, Mark read,
+  Chat, More) have a button over the middle, where Playwright presses: there
+  a press meant to open the row presses A, or Open. `openItem` of
+  `e2e/support/page.ts` presses the middle; these specs press at
+  `{ x: 20, y: 20 }`.
+- **A session's question is found by its kind.** After a Chat on `dev-menu`
+  or a No, then chat on `dev-permission`, the stream holds that session's
+  chat too, under the same title and below its question, so the last row of
+  a title (`row`) is the chat. The specs look among the rows whose
+  `data-kind` is `poll` or `yesno`; a declared question's row is found by its
+  item's id, `ask:` and what `declare` printed, since a declaration left
+  unanswered by an earlier project stands until the session asks again.
+- **A card that left its pane is gone at the gateway's next tick, not at
+  once.** A test that wants a fresh menu waits until the old card's row has
+  left the page before it asks for the new one; otherwise it reads the old
+  row and opens the new.
+- **Why a question answered in the pane left.** hera closes such a card by
+  whichever of its rules sees the pane first: its own read of the session's
+  transcript, some tens of seconds after the keys, as `Answered in the
+  pane`; or a pass of the scanner that finds no question there, as `Question
+  gone`. With the fleet's loop scanning every 60 s beside it, either can come
+  first, and the kept row reads the one hera gave.
+- **The gateway's own notices are titled `agent-inbox`**, as the gateway
+  names itself now, where the native runbook saw `gateway`. The fleet has
+  one, of the router's change, and the stall of `dev-stalled`; a notice that
+  was read stays read for the projects after. The test that reads a notice
+  makes its own: `dev-fleet set dev-limited hold=<a reason of its own>`, a
+  pass, and at its end `hold=none`.
+- **A pass ends at a chat that waits on John.** A chat's screen is a later
+  plan's (W3): it shows its heading and the way back, and no way on. The
+  fleet's stream always holds `dev-prose`'s chat, so a pass through the whole
+  stream cannot reach its last line by skipping. The pass walks the stream
+  under its filter, so the two tests that take a pass to its end filter the
+  stream first: to the notices, and to the polls that are risky or protected.
+- **WebKit reports each `select` as an inline style.** In Playwright's build
+  of WebKit, a `select` attached to the document under the page's policy is
+  reported once as `style-src-attr`, with the engine's own line in the
+  console, though no source of the client writes a style; a bare
+  `document.createElement("select")` does it. The filter's form draws four,
+  so each drawing of it breaks the policy four times in the two WebKit
+  projects and never in Chromium. It is a finding against the filter's form,
+  not yet ruled on: `takeSelectReports`, in each spec that opens the filter,
+  takes exactly those reports out of the guard and fails on any other, so
+  that the count is seen to change when the form does.
+- **A key follows a drawing by a hand's time.** The page takes a key for a
+  screen once the frame that drew the screen is painted, and an item that
+  took another's place keeps its controls and its keys waiting for 300 ms
+  that begin with that frame. A test waits 800 ms between an item's drawing
+  and its first key (`HAND_MS`); a key sent at once is dropped, as no hand
+  sends one.
+- **Return confirms an armed answer wherever the focus was.** Return on a
+  focused button is that button's own press, and the row an item was opened
+  by keeps the focus in the list beside it (after a click, in Chromium; after
+  J and Return, in both engines), as does the control whose sheet was closed.
+  `row13TheKeys` showed Return pressing that button and confirming nothing.
+  Since then the item's screen takes the focus to its question as a key arms
+  an answer (`src/ui/item/ItemScreen.tsx`), and Return confirms.
+
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.
 
