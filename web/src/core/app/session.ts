@@ -42,6 +42,13 @@
 // four stores, the opened marks, the drafts, the outbox and the time log,
 // refuse every write before a transaction is opened, so that nothing begun
 // under the pairing that ended lands in the stores of the next.
+//
+// The development check of the served digests (C5.1; the design, 7.6 item
+// 5). The engine checks each item a sync brings. The items the session reads
+// from hera itself are checked here, under the same switch: the item read
+// whole, which is the version the item's screen shows, the rows' Positron
+// text, and the item a link's tag names.
+import { servedDigestDiffers } from "../digest";
 import { AnswerFlow } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import type { Shown } from "../item/copies";
@@ -81,9 +88,14 @@ import { formatWireTime } from "../wire/time";
 // its channel between tabs, the device the pairing made, the zone the page
 // shows its times in, and the clock; and `onFault`, which is handed what a
 // listener of the answer flow's cells threw, a fault of the page's own that
-// the flow keeps from unwinding a write (item/answerFlow.ts).
+// the flow keeps from unwinding a write (item/answerFlow.ts). And C5.1's
+// check, as the engine is given it (net/sync.ts): `checkDigests` says whether
+// it is on, asked before each item, and is off when left out;
+// `onDigestMismatch` is told the id of each item whose served digest is not
+// the one the page computes.
 export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "call">; cache: Cache; settings: SettingsStore; locks: LockPort;
-  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number; onFault?: (error: unknown) => void }
+  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number; onFault?: (error: unknown) => void;
+  checkDigests?: () => boolean; onDigestMismatch?: (itemId: string) => void }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
 // of form and one hera does not hold; or hera could not be asked.
@@ -141,6 +153,8 @@ export class InboxSession {
   readonly #cache: Cache;
   readonly #settingsStore: SettingsStore;
   readonly #now: () => number;
+  readonly #digestsChecked: () => boolean;
+  readonly #digestMismatch: (itemId: string) => void;
   readonly #marks: MarksStore;
   readonly #drafts: DraftStore;
   readonly #outbox: Outbox;
@@ -192,6 +206,9 @@ export class InboxSession {
     this.#cache = deps.cache;
     this.#settingsStore = deps.settings;
     this.#now = () => now();
+    const { checkDigests, onDigestMismatch } = deps;
+    this.#digestsChecked = () => checkDigests !== undefined && checkDigests();
+    this.#digestMismatch = (itemId) => onDigestMismatch?.(itemId);
     this.#marks = new MarksStore(db, this.#now);
     this.#drafts = new DraftStore(db);
     this.#outbox = new Outbox(db, deps.deviceId);
@@ -365,6 +382,7 @@ export class InboxSession {
         continue;
       }
       if (this.#closed || fetched.id !== id) return NOTHING_READ;
+      this.#checkDigests([fetched]);
       const live = this.#state === "live";
       if (this.marksOf(id) !== marks) return { item: null, live };
       if (!fetched.positron) return { item: fetched, live };
@@ -394,6 +412,7 @@ export class InboxSession {
     try {
       const item = (await this.#client.call(readItemByTag(tag))).item;
       if (this.#closed || item.tag !== tag) return { type: "offline" };
+      this.#checkDigests([item]);
       return this.#opens(item, tag);
     } catch (error) {
       return error instanceof GatewayError && error.kind === "refused" && error.status === 404 ? { type: "noItem" } : { type: "offline" };
@@ -806,6 +825,21 @@ export class InboxSession {
     await this.#settingsStore.write(record);
   }
 
+  // C5.1's check, while it is on, of `items`, which the session has just read
+  // from hera: each one's served digest against the one the page computes. A
+  // withheld item has none to compute. It holds up nothing: the read goes on
+  // at once, and what was read is kept and shown whatever the check finds. A
+  // digest that cannot be computed at all, of a text that has no canonical
+  // form (C5.2), ends the check and tells nothing.
+  #checkDigests(items: readonly Item[]): void {
+    void (async (): Promise<void> => {
+      for (const item of items) {
+        if (this.#closed || !this.#digestsChecked()) return;
+        if (await servedDigestDiffers(item)) this.#digestMismatch(item.id);
+      }
+    })().catch(() => undefined);
+  }
+
   // Resolves once `ms` have passed, at a tick, or when the session closes.
   #after(ms: number): Promise<void> {
     return new Promise((go) => {
@@ -837,7 +871,10 @@ export class InboxSession {
         return;
       }
       if (this.#closed) return;
-      this.#text.store(items.filter((item) => item !== null).filter((item) => !markedSince(item.id)), epoch);
+      // Each item read is checked (C5.1), whether or not it is kept.
+      const read = items.filter((item) => item !== null);
+      this.#checkDigests(read);
+      this.#text.store(read.filter((item) => !markedSince(item.id)), epoch);
       const held = new Map<string, Item>();
       for (const id of request.ids) {
         const copy = this.#text.item(id);

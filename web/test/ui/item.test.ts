@@ -805,4 +805,16 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // After the pass moves on, the focus goes to the new item's question, which can take it (thePanelHoldsItsPartsInTheOneOrder).
     expect(text).toContain("root.current?.querySelector<HTMLElement>('[data-testid=\"panel-question\"]')?.focus({ preventScroll: true });");
   });
+
+  // An answer that a key arms moves no focus. With an answer armed, Return confirms the armed option whatever has
+  // the focus: that is the page's listener's rule (keyStep of ui/keys.ts, held by test/ui/keys.test.ts), and the
+  // focus stays where John put it, on the row he opened the item by or on a control he reached by Tab. The pass's
+  // move is the one place that puts the focus on the question. Read from the screen's text.
+  it("anAnswerArmedByAKeyMovesNoFocusAndReturnIsTheListenersToConfirm", () => {
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).not.toContain("useLayoutEffect");
+    expect(text).not.toContain("armedNow");
+    expect(text.match(/'\[data-testid="panel-question"\]'\)\?\.focus\(\{ preventScroll: true \}\)/g)).toHaveLength(1);
+    expect(readText("src/ui/keys.ts")).toContain('if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };');
+  });
 });

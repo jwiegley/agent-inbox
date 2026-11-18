@@ -410,8 +410,12 @@ export class InboxApp {
         if (this.#inForce?.session === session) this.connection.set(told(this.connection.get()));
       });
     };
+    // C5.1's check is a development build's (7.6 item 5): it runs while hera says it is the development gateway, on
+    // what the engine brings and on what the session reads itself.
+    const checkDigests = (): boolean => this.health.get()?.gateway?.env === "dev";
     const session: InboxSession = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks,
-      channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, onFault: sessionFault });
+      channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, onFault: sessionFault, checkDigests,
+      onDigestMismatch: this.#fn.onDigestMismatch });
     await session.start(kept ?? NO_CACHE);
     // The session's changes, each after the one before it has been taken.
     let taken: Promise<void> = Promise.resolve();
@@ -439,8 +443,7 @@ export class InboxApp {
         }
       },
       onRevoked: () => this.#revoked(inForce),
-      // C5.1's check is a development build's (7.6 item 5): it runs while hera says it is the development gateway.
-      checkDigests: () => this.health.get()?.gateway?.env === "dev",
+      checkDigests,
       onDigestMismatch: this.#fn.onDigestMismatch,
       onFault: this.#fn.onFault,
     });

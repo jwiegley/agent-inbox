@@ -524,6 +524,12 @@ describe("the engine's changes (7.4, 7.6 item 5)", () => {
       await settle();
       expect([app.syncState.get(), app.health.get()?.gateway?.env ?? null], String(env)).toEqual([{ name: "live" }, env]);
       expect(mismatches, String(env) + " " + String(digest)).toEqual(found);
+      // The session's own reads are checked under the same rule: here the item read whole.
+      const whole = { ...decodeItem(parseJson(fixture("c17-poll"))), ...(digest === null ? {} : { display_digest: digest }) };
+      f.on("GET", "/v1/items/" + POLL, { status: 200, json: { item: whole } });
+      expect((await app.session.get()?.whole(POLL))?.item?.id, String(env)).toBe(POLL);
+      await settle();
+      expect(mismatches, "read whole: " + String(env) + " " + String(digest)).toEqual([...found, ...found]);
     }
   });
 });

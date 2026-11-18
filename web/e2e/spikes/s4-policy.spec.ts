@@ -19,6 +19,9 @@ const POLICY_REFUSED = "trusted-types trusted-types-policy";
 // The mark on `window` that an injected script would set.
 const MARK = "inboxInjected";
 
+// The worker's registration is the spike's own subject, so these tests run on a profile whose pages may register it.
+test.use({ pageWorker: "allow" });
+
 // The viewport changes nothing here, so the two desktop projects are the two engines.
 test.beforeEach(({}, info) => {
   test.skip(info.project.name.endsWith("-phone"), "S4 runs once in each engine, in the desktop projects");

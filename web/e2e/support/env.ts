@@ -13,6 +13,8 @@ export interface E2eEnv {
   galleryDir: string; // the gallery, built by the setup into the state directory (support/gallery.ts)
   servePid: number;
   fleet: boolean;     // whether the fixture fleet is up
+  fleetDir: string;   // the state directory's `fleet`, where the fixture fleet keeps its files; there while the fleet is up
+  tmuxDir: string;    // the state directory's `tmux`, the directory of the fleet's own tmux server; there while the fleet is up
 }
 
 export const ENV_VARIABLE = "INBOX_E2E_ENV";
@@ -30,6 +32,7 @@ function isEnv(value: unknown): value is E2eEnv {
   if (typeof value !== "object" || value === null) return false;
   const kinds: Record<keyof E2eEnv, string> = {
     origin: "string", port: "number", stateDir: "string", repoRoot: "string", bundle: "string", galleryDir: "string", servePid: "number", fleet: "boolean",
+    fleetDir: "string", tmuxDir: "string",
   };
   return Object.entries(kinds).every(([key, kind]) => typeof Reflect.get(value, key) === kind);
 }

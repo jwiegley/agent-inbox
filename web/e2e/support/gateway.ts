@@ -245,6 +245,20 @@ export function revoke(deviceId: string): void {
     throw new Error("revoke " + deviceId + " failed; it printed:\n" + said(done));
 }
 
+// The terminal's reset of the breaker, which takes no factor in development:
+// whether the breaker was tripped. hera counts each answer that it refuses
+// for its display digest toward the breaker, and the third within 10 minutes
+// trips it, for every write of every device, until it is reset (the system's
+// design, 13.9; CC-83). A run's projects share one gateway, so a test that
+// has hera refuse an answer for its digest calls this before its next write.
+// A breaker that is not tripped stays as it is, and what it has counted too.
+export function resetBreaker(): boolean {
+  const done = inbox(["breaker", "reset"]);
+  if (done.status === 0) return true;
+  if (done.stderr !== "The breaker is not tripped.\n") throw new Error("breaker reset failed; it printed:\n" + said(done));
+  return false;
+}
+
 // The gateway stopped where it stands, answering nothing, and let go on again.
 export function pauseGateway(): void {
   process.kill(readEnv().servePid, "SIGSTOP");

@@ -224,12 +224,323 @@ id stands, and only then awaits the line's `live`, which a pairing that is
 being replaced still shows; the page is left on Settings.
 `e2e/support/gateway.ts` holds what a spec needs of the gateway's processes:
 the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
-`revoke`, the gateway stopped and continued (`pauseGateway`,
-`resumeGateway`), hera's own check of a raw signature (`verifyRaw`) and a
-device name used once (`uniqueName`).
+`revoke`, a tripped breaker reset at the terminal (`resetBreaker`), the
+gateway stopped and continued (`pauseGateway`, `resumeGateway`), hera's own
+check of a raw signature (`verifyRaw`) and a device name used once
+(`uniqueName`). `readEnv()` (`e2e/support/env.ts`)
+gives what the setup wrote of the run: the origin and the port, the state
+directory, the bundle's id, the gallery's directory, whether the fleet is up
+(`fleet`), and the two directories of the fleet under the state directory,
+`fleetDir` (its `fleet`, the fleet's files) and `tmuxDir` (its `tmux`, the
+fleet's own tmux server), which are there only while the fleet is up.
+
+**No service worker over a test's page.** The contexts of the fixtures,
+`profile` and `fresh`, are opened with Playwright's `serviceWorkers: "block"`,
+so that no page of an ordinary spec is controlled by a worker and a test's
+route answers for every request of the page, in both engines. A spec whose
+subject is the worker itself asks for a context that allows it, by the
+fixtures' option `pageWorker`, at the top of its file:
+`test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
+`e2e/spikes/s4-policy.spec.ts` and `e2e/look.spec.ts`, one test of which
+counts the worker's cache, do. The reason is WebKit's: it hands the requests
+of a page that a worker controls to no `page.route`, though the worker
+listens for no fetch, so a refusal staged, a sample served or an answer held
+would silently not happen there. Under `block` Playwright answers the page's
+registration itself, with a warning in the console and no worker, and the
+page runs on without one. The option is of the worker's scope, since the
+worker's own profile is opened with it, and Playwright takes such an option
+for a whole file and for no group of tests: the files that allow run in a
+worker process of their own, after the others of their project, on a
+profile that is paired for them. `aRouteAnswersForAPageOfADefaultContext` of
+`e2e/harness.spec.ts` proves the rule in each engine: a route on `/v1/sync`
+is called for a page that was loaded twice, and no worker is registered for
+it or controls it.
+
+**The page's visibility, and its clock.** A headless engine tells no page
+that it is hidden, so both contexts take an init script that has
+`document.visibilityState` and `document.hidden` read a value the test sets,
+`visible` at each load; `setVisibility` (below) sets it and dispatches
+`visibilitychange`. A test that needs a clock of its own installs
+Playwright's on its `fresh` context before the first page
+(`await fresh.clock.install()`), after which the page's timers run as before,
+and moves the page's `Date.now()` by `page.clock.setSystemTime`: in both
+engines the page reads the time that was set, and signs by it
+(`aTestsClockIsItsOwn`). hera takes a signature made within 60 s of its own
+clock, so a test sets the clock back to now before the page signs anything
+that hera is to accept.
+
+**The fixture fleet in a test** (`e2e/support/fleet.ts`). The run has one
+fleet, which the four projects use one after another, so what one test
+answered stays answered for the next. Its limits:
+
+- The five panes are `dev-menu`, `dev-prose`, `conductor-dev-steward`,
+  `dev-permission` and `dev-positron`; every other session the fleet lists
+  has no pane.
+- `dev-menu` and `dev-permission` each ask one question at a time. A fresh
+  menu or dialog opens only once the one before it is answered: `openForm`
+  asks for it and takes the fleet's refusal `<title> has a call still open:
+  answer it first` to mean that the form is there.
+- The steward's question, `dev-1`, is asked once for each fleet: its
+  accepted answer, its condition and its receipt can be proved in one
+  project of a run, and in no other after it.
+- The fleet's loop scans every 60 s. `scan` makes a pass by hand beside it
+  (`dev-fleet scan`), so that a test need not wait for the loop's own. The
+  gateway's README does not say that a pass by hand is safe beside the loop;
+  none has failed for it so far, and a test whose `scan` throws for the
+  loop's sake waits for the loop's pass instead, 60 s at the most.
+- The fleet has no form of more than one step and no menu of more than four
+  options: a test draws those from a wire sample, by interception (`alter`).
+- No call of the gateway returns a device's presence: a test reads what the
+  page reported (`watch`).
+- With `INBOX_E2E_NO_FLEET=1` there is no fleet at all: a test that needs
+  it skips on `readEnv().fleet`.
+
+The helpers: `fleet(args)` runs `dev-fleet` with those arguments for the
+run's gateway and gives its status and what it printed; `scan()` is one
+pass, and throws what a failed one wrote; `openForm(title, { esc })` opens a
+fresh menu on `dev-menu` or a fresh dialog on `dev-permission`, with `esc`
+the dialog whose No row takes no text, and then scans; `declare(title,
+args)` declares a question for a session by `inbox-declare`'s own arguments
+and gives the record's id; `paneText(title)` is the pane as tmux shows it;
+`paneKeys(title, keys)` types into it, for a question that is answered in
+the pane; `MENU_OPEN` is the line that `dev-menu`'s pane shows while its
+menu is open; and `fleetFile(name)` says whether the fleet's directory holds a
+file, as `ALWAYS-ALLOW-CHOSEN`, which no test may find there. **A test never
+types into a pane but through `paneKeys`**, and reads one through
+`paneText`: both run tmux with `TMUX` removed and `TMUX_TMPDIR` the run's
+own, and refuse where that directory is not there, so that no test reaches
+another tmux server than the fleet's.
+
+**What a test does to a page** (`e2e/support/page.ts`). `setVisibility(page,
+"hidden" | "visible")` tells the page that it is hidden or shown.
+`goOffline(page)` cuts every call of the page's context to hera
+(`**/v1/**`), as a device without a network has it, makes the page hidden
+and shown so that its open stream ends, and waits until the line reads
+`Offline`; `goOnline(page)` ends that, tells the window `online` and waits
+for `live`. `loseAnswerOnce(page, pathEnds)` lets the first request whose
+path ends so reach hera and then resets the connection, so that hera has
+taken what the page never hears of; its promise resolves, once that has
+happened, with the body the page sent, so a test calls it, has the page
+send, and then awaits it. `alter(page, urlGlob, change)` answers each call
+that the glob names with hera's own answer, its JSON changed by the
+function, the request still signed and still hera's to judge; the function
+gives the changed JSON or a promise of it, where what it puts in is computed
+first, as a digest is; it gives back the function that ends the route, and a
+glob is held against the whole URL, so the sync's is `**/v1/sync*`.
+`watch(context)` notes every request and
+answer of a context from then on: `bodies(method, pathEnds)` and
+`responses(method, pathEnds)`, the second filled a moment after each answer,
+so a test polls it, and reads a body or an answer by `member(value, key)`.
+`openStream(page, hold?)` brings the page to the stream and waits for `live`
+(`live(page)`), with the hold set first where one is named, and gives each
+later action of the page 20 s. `row(page, title)` is the last row of the
+stream with exactly that title, and `row(page, title, kinds)` the last among
+the rows of those kinds; `question(page, title)` is the row of the question
+that a session asks, a poll's or a yes/no's, and never the session's chat.
+`open(page, row, bar?)` waits for a row, presses its own control at the
+row's start (`ROW_START`), waits until the item's screen shows that row's
+item under the bar named, an open question's `options` unless another is
+given, and gives the item's id; `openItem(page, title)` is that for a
+session's question. `setHold(page, seconds)` writes the
+hold into the page's own `settings` record, John's other settings kept, and
+loads the page again, since Settings' control for it is a later plan's.
+`takeSelectReports(guard, engine, drawings)` takes WebKit's reports for the
+filter's four selects out of the guard, for each time a test drew the
+filter, and expects none in Chromium (below, "WebKit reports each `select`").
+The waits these helpers and their specs share stand there too: `ACT_WAIT_MS`,
+`ROW_WAIT_MS`, `WRITE_WAIT_MS`, `RECORDED_WAIT_MS`, the hold of a test that
+undoes (`HOLD_S`) and a hand's time before a key (`HAND_MS`).
+`dump(page)` is everything the page keeps outside its screen, as one JSON
+text: every record of every store of the database `inbox`, a `CryptoKey`
+named by its type alone, the cache storage's names and keys, the title, the
+URL and `history.state`; for a page that keeps no database `inbox` it is
+rejected, since a test searches the text for what must be absent from it.
+Chromium writes a line to the console, as an error,
+for each request that `goOffline` or `loseAnswerOnce` cut, and WebKit writes
+none: `takeCutLines(guard)` takes those lines out of the guard, at the
+test's end, since a line arrives a moment after its request. A test that
+changes a sync's or a stream's answer keeps it readable, or expects a
+fault's line and not `Offline`; an event that it adds to a sync carries a
+`seq` above the request's `after`, or it is drawn and not kept.
+`e2e/harness.spec.ts` is the proof of these two files as far as it needs no
+item, and the three specs of the W2 runbook rows (below) are the proof of
+what finds and opens a row: the fleet answers `status` and `scan` and shows `dev-menu`'s pane; a
+page goes offline and comes back; a hidden page stops its stream and shows
+its cover; a test's clock is its own; and the dump of a paired page names
+the nine stores, the key by its type, the title and the URL, while a page
+without the database gets none.
+
+**The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
+`e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"
+and "What fixture mode cannot run") was run by hand in the Simulator; here
+each row that concerns the stream and the item is a test named for it,
+against the fixture fleet, and skipped where the run has no fleet. A test
+runs in the projects that have what it needs: a pointer that hovers and a
+keyboard in the two desktop projects, a finger in the two phone projects.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/stream.spec.ts
+e2e/item.spec.ts e2e/dialog.spec.ts` runs the three, in some three and a
+half minutes for each project.
+
+| Test | Spec | The row it stands for | Projects |
+|---|---|---|---|
+| `theFixtureStreamShowsAfterPairing` | stream | "Task 40's steps", step 1: after pairing, the stream of the fixture sessions under its freshness line; and the dot of an item not yet opened | all four |
+| `arrivalsWaitBehindThePillWhileAPointerIsDown` | stream | "What fixture mode cannot run", rows 1 and 2: arrivals held while a pointer is down, and the pill that counts them | all four |
+| `aQuestionAnsweredInThePaneLeavesWithItsReason` | stream | the same table, rows 3 and 4: a row whose item leaves under a pointer stays, reads its `reason.text`, fades and goes; and a swipe on such a row ends with nothing done | all four; the swipe in the phone projects |
+| `theFilterNamesWhatItHides` | stream | S5.5: the filter's bar says what it shows and how many rows it hides, and Clear brings them back | all four |
+| `aRowsButtonsAndMenuWithoutTouch` | stream | S5.6 without touch: a row's own buttons under a hover, its More, and the context menu | desktop |
+| `aSwipeAnswersARoutineRowAndOnlyThat` | stream | S5.6's guards: the label before the release, the hold, a risky row's Open alone, the screen's left edge | phone |
+| `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus | desktop |
+| `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
+| `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
+| `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
+| `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
+| `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
+| `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
+| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the screens that later plans fill, and what the history's state holds of each | all four |
+| `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
+| `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
+| `row4ChatAboutThis` | dialog | row 4, as far as the item goes: the strip, the chat's screen, the pane's question | all four |
+| `row5ThePermissionDialogsYes` | dialog | row 5 | all four |
+| `row6NoThenChat` | dialog | row 6, as far as the item goes: the sheet, the strip, the pane's reply | all four |
+| `row12TheSamePathsWithHeraUnreachable` | dialog | row 12 | all four |
+| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, Y, Return, C | desktop |
+| `aDigitOnAProtectedPollSendsNothingUntilReturn` | dialog | S6.7 on a declared, protected poll: a digit arms, the arming lapses when the screen changes, and only Return sends | desktop |
+
+Rows that these three specs leave. Of "Phase 2A's dialog run": row 1,
+Health's capabilities, which is W5's; rows 7 to 11, the chat's own, which
+are W3's; and of rows 2, 4 and 6 what the history and the chat show. Of
+"What fixture mode cannot run": the line of an item that changed while it
+was shown is Task 31's (`e2e/digest.spec.ts`); the sheet of more than four
+options and the pass's count of questions marked read and still waiting are
+Task 34's (`e2e/states.spec.ts`); a 422 on Chat has no end-to-end test in
+this phase; and the two device rows, haptics and the screen readers, have no
+headless counterpart.
+
+What a test of these rows must know of the fleet and of the page, each found
+by running them:
+
+- **A row is pressed at its start.** Under a pointer that hovers, a row's own
+  buttons lie over the far end of its control, on its first lines: at 1,440
+  CSS pixels a row is 415 wide, its middle at 207, and its buttons begin 167
+  to 243 from its start, the more of them the nearer. The steward's row (A,
+  B, Mark read, Chat, More) and a notice's with a Chat (Open, Mark read,
+  Chat, More) have a button over the middle, where Playwright presses: there
+  a press meant to open the row presses A, or Open. So `open` and `openItem`
+  of `e2e/support/page.ts` press at `ROW_START`, `{ x: 20, y: 20 }`, and a
+  spec that presses a row's control itself does the same.
+- **A session's question is found by its kind.** After a Chat on `dev-menu`
+  or a No, then chat on `dev-permission`, the stream holds that session's
+  chat too, under the same title and below its question, so the last row of
+  a title (`row` without kinds) is the chat. `question`, and `openItem` by
+  it, look among the rows whose `data-kind` is `poll` or `yesno`; a declared
+  question's row is found by its item's id, `ask:` and what `declare`
+  printed, since a declaration left unanswered by an earlier project stands
+  until the session asks again.
+- **A card that left its pane is gone at the gateway's next tick, not at
+  once.** A test that wants a fresh menu waits until the old card's row has
+  left the page before it asks for the new one; otherwise it reads the old
+  row and opens the new.
+- **Why a question answered in the pane left.** hera closes such a card by
+  whichever of its rules sees the pane first: its own read of the session's
+  transcript, some tens of seconds after the keys, as `Answered in the
+  pane`; or a pass of the scanner that finds no question there, as `Question
+  gone`. With the fleet's loop scanning every 60 s beside it, either can come
+  first, and the kept row reads the one hera gave.
+- **The gateway's own notices are titled `agent-inbox`**, as the gateway
+  names itself now, where the native runbook saw `gateway`. The fleet has
+  one, of the router's change, and the stall of `dev-stalled`; a notice that
+  was read stays read for the projects after. The test that reads a notice
+  makes its own: `dev-fleet set dev-limited hold=<a reason of its own>`, a
+  pass, and at its end `hold=none`.
+- **A pass ends at a chat that waits on John.** A chat's screen is a later
+  plan's (W3): it shows its heading and the way back, and no way on. The
+  fleet's stream always holds `dev-prose`'s chat, so a pass through the whole
+  stream cannot reach its last line by skipping. The pass walks the stream
+  under its filter, so the two tests that take a pass to its end filter the
+  stream first: to the notices, and to the polls that are risky or protected.
+- **WebKit reports each `select` as an inline style.** In Playwright's build
+  of WebKit, a `select` attached to the document under the page's policy is
+  reported once as `style-src-attr`, with the engine's own line in the
+  console, though no source of the client writes a style; a bare
+  `document.createElement("select")` does it. The filter's form draws four,
+  so each drawing of it breaks the policy four times in the two WebKit
+  projects and never in Chromium. It is a finding against the filter's form,
+  not yet ruled on: `takeSelectReports` of `e2e/support/page.ts`, called by
+  each test that opens the filter, takes exactly those reports out of the
+  guard and fails on any other, so that the count is seen to change when the
+  form does.
+- **A key follows a drawing by a hand's time.** The page takes a key for a
+  screen once the frame that drew the screen is painted, and an item that
+  took another's place keeps its controls and its keys waiting for 300 ms
+  that begin with that frame. A test waits 800 ms between an item's drawing
+  and its first key (`HAND_MS` of `e2e/support/page.ts`); a key sent at once
+  is dropped, as no hand sends one.
+- **Return confirms an armed answer wherever the focus was.** Return on a
+  focused button is that button's own press, and the row an item was opened
+  by keeps the focus in the list beside it (after a click, in Chromium; after
+  J and Return, in both engines), as does the control whose sheet was closed.
+  `row13TheKeys` showed Return pressing that button and confirming nothing.
+  The page's key listener now decides it: while an answer is armed, Return
+  confirms the armed option whatever has the focus, and the focus stays where
+  it was (`keyStep` of `src/ui/keys.ts`); Space stays the focused control's.
+  The task that found it had first moved the focus to the item's question as
+  a key armed an answer; the merge with the fix waves kept the listener's
+  rule alone.
 
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.
+
+**The digest, judged by the gateway** (`e2e/digest.spec.ts`,
+`e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
+an item as it stands and refuses an answer that carries another, so these
+tests leave the verdict to it: a 202 says that the page hashed what hera
+holds, and a 409 `item_changed` that it hashed what it showed. What a digest
+must be is said by the client's own `digestOfItem`, run in Node on the item
+as hera served it to the page (`watch`).
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/digest.spec.ts
+e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
+
+| Test | Spec | What it holds | Projects |
+|---|---|---|---|
+| `anAnswerIsAcceptedForEachKindTheFleetCanShow` | digest | an answer taken 202, its digest the client's own of the item hera served, for the menu's poll, the permission dialog (the fleet's one yes/no), a declared poll, and a declared poll of the Positron session, tapped once its text has come | all four |
+| `aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged` | digest | 7.6's change case: a tap on a version hera does not hold carries that version's digest and is refused 409 `item_changed`; the strip reads hera's line, the bar says that the item changed (`changedShowNewVersion`) over the version John read, and the new version takes an answer | all four |
+| `theDigestIsNeverTheServedValueSentBack` | digest | an item served with a digest that is not its own: the page says so (`C5.1: display digest differs`), and its answer carries the digest the page computed, which hera takes | all four |
+| `theStewardsQuestionFromMoreToApplied` | zz-steward | the steward's question: More, the letter sheet that sends nothing without a letter, Drop's confirmation cancelled, then a letter with its condition, which hera takes, and its two receipts on the strip: sent to the steward, then applied | chromium-desktop |
+
+What these tests found of the page and of hera, and what they leave:
+
+- **A form's step is answered in no end-to-end test.** The fleet has no
+  form of more than one step, so the gateway judges no answer to one here,
+  though 7.6 lists it. What stands for it is
+  `theQuestionIndexIsTheCurrentStepsAsItStands` of `test/core/digest.test.ts`,
+  which holds the step's index in the digest's document to the gateway's own
+  reading, and the form that Task 34 draws from a wire sample
+  (`e2e/states.spec.ts`).
+- **A read that a test changes arrives as a change of the item.** The page
+  draws an item from the stream's snapshot at once and reads it whole behind
+  that, and it keeps the version John read on screen while hera serves
+  another digest (S6.8). So the two tests that change the item read whole
+  (`alter` on `**/v1/items/qna:*`) see the bar say `Changed` first, and take
+  the new version, as John would, before they tap: the version then on
+  screen is the changed one.
+- **The development check covers the item read whole.** C5.1's check of the
+  served digest ran on the items of a sync alone, while the version the
+  item's screen shows is the item read whole. Since this task the session
+  checks what it reads from hera itself, under the same switch: the item
+  read whole, the rows' Positron text and the item a link's tag names
+  (`src/core/app/session.ts`).
+- **The third digest refused trips hera's breaker.** hera counts each answer
+  it refuses for its digest, and the third within 10 minutes trips the
+  breaker (the system's design, 13.9): every write of every device is then
+  answered 503 until the breaker is reset. The change case is refused once in
+  each project, on the run's one gateway, so it calls `resetBreaker()` after
+  its 409, which is `agent-inbox breaker reset` at the terminal and leaves a
+  breaker that is not tripped as it is. A later test that has an answer
+  refused for its digest does the same.
+- **The steward's question is answered for good once.** `zz-steward.spec.ts`
+  is named to sort last, and its test runs in the last project alone: the
+  fleet asks `dev-1` once, and the answer that the steward applies closes
+  it. Every other test of that question undoes what it sent.
 
 **The gateway's limit by address.** Every test of a run comes from one
 address, which the gateway gives 300 requests a minute with bursts of 60
@@ -382,9 +693,12 @@ state of the gallery that is marked `page` needs its row in the same way.
 
 **A route of a test and the service worker.** WebKit passes the requests of
 a page that a service worker controls by a test's `page.route`, though the
-worker listens for no request; Chromium does not. A paired page of the
-worker's profile is controlled from its second load on. So a test that
-answers the page's own requests (`look.spec.ts` replaces a sync's counts and
+worker listens for no request; Chromium does not. The fixtures' contexts
+therefore block the worker for every spec that does not ask for it (above,
+"No service worker over a test's page"). `look.spec.ts` asks for it, since
+one of its tests counts the worker's cache, and there a paired page of the
+worker's profile is controlled from its second load on. So a test of that
+spec that answers the page's own requests (it replaces a sync's counts and
 holds the stream's opening, whose first frame is hera's own counts) first
 removes the worker's registration in the page and then loads it again, as
 `loadedAnew` of that spec does: the page that loads then is controlled by

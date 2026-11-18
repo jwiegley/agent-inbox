@@ -1,0 +1,391 @@
+// What a test does to a page of the client, and reads of it, beyond what the
+// fixtures give: the page told that it is hidden or shown; the page cut off
+// from hera and let back; one answer of hera's lost on its way to the page;
+// an answer of hera's changed on its way; the calls of a context as they were
+// made and answered; the page brought to the stream, live; a row of the
+// stream found and opened; the hold set; the engine's own reports for the
+// filter's selects taken out of the guard; and everything the page keeps, as
+// one text.
+//
+// Every interception here rests on the fixtures' rule that a page of an
+// ordinary spec is controlled by no service worker (fixtures.ts,
+// `pageWorker`): WebKit hands the requests of a controlled page to no route.
+// A request that a route cuts is written to the console by Chromium, as an
+// error, which the guard holds: the test takes those lines out with
+// takeCutLines, at its end, since a line reaches the guard a moment after
+// the request was cut.
+import { expect } from "@playwright/test";
+import type { BrowserContext, Locator, Page, Request, Route } from "@playwright/test";
+import { LIVE_WAIT_MS, paced, takeViolations, VISIBILITY } from "../fixtures";
+import type { Guard } from "../fixtures";
+
+// Every call of the client to hera, the sync and the stream among them.
+const CALLS = "**/v1/**";
+// The database of the client and the store and key of John's settings (src/core/store/settings.ts).
+const DATABASE = "inbox";
+const SETTINGS = "settings";
+// How long one wait for `live` lasts before goOnline says `online` again.
+const ONLINE_AGAIN_MS = 3_000;
+
+// Chromium's own lines in the console for a request that a route of this
+// file cut: goOffline's, as a device without a network has it, and
+// loseAnswerOnce's, a connection that was reset. WebKit writes nothing for
+// either (measured with Playwright 1.64.1's builds).
+const CUT_LINES: readonly string[] = [
+  "Failed to load resource: net::ERR_INTERNET_DISCONNECTED",
+  "Failed to load resource: net::ERR_CONNECTION_RESET",
+];
+
+// Every line that the guard's `console` holds for a request that goOffline or
+// loseAnswerOnce cut is taken out of it, and their number given back, which
+// is 0 in WebKit. A line of anything else stays, and fails the test.
+export function takeCutLines(guard: Guard): number {
+  const kept = guard.console.filter((written) => !CUT_LINES.includes(written));
+  const taken = guard.console.length - kept.length;
+  guard.console.splice(0, guard.console.length, ...kept);
+  return taken;
+}
+
+// The page is told that it is hidden, or that it is shown again, as the
+// system tells one that goes to the background and comes back: the value
+// that the fixtures' contexts read `document.visibilityState` and
+// `document.hidden` from is set, and `visibilitychange` is dispatched. A
+// page that was loaded reads `visible` until it is told otherwise.
+export async function setVisibility(page: Page, state: "hidden" | "visible"): Promise<void> {
+  await page.evaluate(({ name, value }) => {
+    Reflect.set(window, name, value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, { name: VISIBILITY, value: state });
+}
+
+// What every call to hera meets while the page's context is offline.
+function cut(route: Route): Promise<void> {
+  return route.abort("internetdisconnected");
+}
+
+// The page loses hera, as a phone in a tunnel does: from now on every call
+// of the page's context to hera fails as it does without a network. A route
+// reaches no request that is already open, so the page is made hidden and
+// shown again, which ends its stream and has it sync anew; and it is awaited
+// until that sync has failed and the line reads `Offline`. It is the whole
+// context that is offline, every page of the profile with this one, until
+// goOnline.
+export async function goOffline(page: Page): Promise<void> {
+  await page.context().route(CALLS, cut);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  const line = page.getByTestId("freshness");
+  await expect(line, "the page's sync, cut off, waits out a delay").toHaveAttribute("data-state", "backoff", { timeout: LIVE_WAIT_MS });
+  await expect(line).toHaveText(/^Offline/);
+}
+
+// The page finds hera again: goOffline's route is gone, the window is told
+// `online`, which has the page skip the rest of the delay it waits out, and
+// the line is awaited until it is live. A page that was between two delays
+// when it was told hears nothing of it, so it is told again every 3 s until
+// it is live: told in any other state, the page does nothing (7.4).
+export async function goOnline(page: Page): Promise<void> {
+  await page.context().unroute(CALLS, cut);
+  const line = page.getByTestId("freshness");
+  await expect(async () => {
+    await page.evaluate(() => { window.dispatchEvent(new Event("online")); });
+    await expect(line).toHaveAttribute("data-state", "live", { timeout: ONLINE_AGAIN_MS });
+  }, "the page goes live once hera can be reached again").toPass({ timeout: LIVE_WAIT_MS });
+}
+
+// A request's body as JSON, as its text where it is no JSON, and null where it has none.
+function bodyOf(request: Request): unknown {
+  const text = request.postData();
+  if (text === null) return null;
+  try {
+    const read: unknown = JSON.parse(text);
+    return read;
+  } catch {
+    return text;
+  }
+}
+
+function pathOf(url: string): string {
+  return URL.canParse(url) ? new URL(url).pathname : url;
+}
+
+// The first request of the page whose path ends with `pathEnds` reaches
+// hera, which takes it, and its answer is lost: the page hears a connection
+// that was reset, and nothing of what hera said. Only that one request is
+// touched. The promise resolves once the answer is lost, with the body that
+// the page sent, null for a request without one: call it, have the page
+// send, and then await it. An awaited call that nothing follows waits for
+// a request that is never made.
+export function loseAnswerOnce(page: Page, pathEnds: string): Promise<{ body: unknown }> {
+  let lost: (sent: { body: unknown }) => void = () => undefined;
+  let failed: (error: unknown) => void = () => undefined;
+  const taken = new Promise<{ body: unknown }>((resolve, reject) => {
+    lost = resolve;
+    failed = reject;
+  });
+  const routed = page.route((url) => url.pathname.endsWith(pathEnds), async (route) => {
+    try {
+      const body = bodyOf(route.request());
+      await route.fetch();
+      await route.abort("connectionreset");
+      lost({ body });
+    } catch (error) {
+      failed(error);
+    }
+  }, { times: 1 });
+  return routed.then(() => taken);
+}
+
+// From now on each call of the page that `urlGlob` names is answered with
+// hera's own answer, its JSON changed by `change`: the request is the page's
+// own, signed, and reaches hera as it stands. `change` gives the changed
+// JSON, or a promise of it, where what it puts in must be computed first, as
+// a digest is. An answer that is no success, or whose body is no JSON, is
+// passed on as hera gave it. The glob is held against the whole URL, its
+// query with it, so the sync's is `**/v1/sync*`; and it must name no stream
+// (`/v1/stream`), whose answer never ends. The function that is given back
+// ends the route.
+export async function alter(page: Page, urlGlob: string, change: (json: unknown) => unknown): Promise<() => Promise<void>> {
+  const answer = async (route: Route): Promise<void> => {
+    const response = await route.fetch();
+    let heras: unknown;
+    try {
+      heras = response.ok() ? await response.json() : undefined;
+    } catch {
+      heras = undefined;
+    }
+    if (heras === undefined) {
+      await route.fulfill({ response });
+      return;
+    }
+    // The body's length is the changed body's, and it is sent as it is written here.
+    const headers = Object.fromEntries(Object.entries(response.headers())
+      .filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
+    await route.fulfill({ status: response.status(), headers, body: JSON.stringify(await change(heras)) });
+  };
+  await page.route(urlGlob, answer);
+  return () => page.unroute(urlGlob, answer);
+}
+
+export interface Watched {
+  // The bodies of the requests made so far by `method` to a path that ends with `pathEnds`, in order; null for one without a body.
+  bodies(method: string, pathEnds: string): unknown[];
+  // What those requests were answered, in order: an answer joins once its body has been read, its `json` null where it is no JSON.
+  responses(method: string, pathEnds: string): { status: number; json: unknown }[];
+}
+
+// Every request of `context` from now on, and every answer to one, a request
+// that a route answered or cut among them. A request is noted as it is made;
+// an answer a moment after it arrived, so a test that expects one polls
+// (`expect.poll`). A request that got no answer has none here.
+export function watch(context: BrowserContext): Watched {
+  const asked: { method: string; path: string; body: unknown }[] = [];
+  const answered: { method: string; path: string; status: number; json: unknown }[] = [];
+  context.on("request", (request) => {
+    asked.push({ method: request.method(), path: pathOf(request.url()), body: bodyOf(request) });
+  });
+  context.on("response", (response) => {
+    const request = response.request();
+    const note = (json: unknown): void => {
+      answered.push({ method: request.method(), path: pathOf(request.url()), status: response.status(), json });
+    };
+    // Only a JSON body is read: the stream's never ends.
+    if ((response.headers()["content-type"] ?? "").startsWith("application/json")) void response.json().then(note, () => { note(null); });
+    else note(null);
+  });
+  const named = <T extends { method: string; path: string }>(all: readonly T[], method: string, pathEnds: string): T[] =>
+    all.filter((one) => one.method === method && one.path.endsWith(pathEnds));
+  return {
+    bodies: (method, pathEnds) => named(asked, method, pathEnds).map((one) => one.body),
+    responses: (method, pathEnds) => named(answered, method, pathEnds).map((one) => ({ status: one.status, json: one.json })),
+  };
+}
+
+// The waits and the times that the specs of the stream and the item share.
+// How long one action of a test's page may take: a control that never comes
+// fails its own step, and not the whole test.
+export const ACT_WAIT_MS = 20_000;
+// How long a row has to come or to go after the fleet was asked: a pass by
+// hand is made at once, and the fleet's loop scans every 60 s.
+export const ROW_WAIT_MS = 90_000;
+// The hold of a test that undoes, in seconds; how long hera has to take a
+// write; and how long an applied write has to be recorded and typed.
+export const HOLD_S = 5;
+export const WRITE_WAIT_MS = 15_000;
+export const RECORDED_WAIT_MS = 20_000;
+// A hand's time between an item's drawing and a key. The page takes a key for
+// a screen once the frame that drew it is painted; and an item that took
+// another's place keeps its controls waiting, its keys with them, for 300 ms
+// that begin with that frame.
+export const HAND_MS = 800;
+
+// The page's line, awaited until it is live.
+export async function live(page: Page): Promise<void> {
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+}
+
+// The page at the stream, live, each of its actions given ACT_WAIT_MS from
+// now on; with `hold`, the hold of its writes set to that many seconds first.
+export async function openStream(page: Page, hold?: number): Promise<void> {
+  page.setDefaultTimeout(ACT_WAIT_MS);
+  await paced(page);
+  await page.goto("/stream");
+  await live(page);
+  if (hold === undefined) return;
+  await setHold(page, hold);
+  await live(page);
+}
+
+// The kinds of row that ask a question (`data-kind`).
+const QUESTION_KINDS: readonly string[] = ["poll", "yesno"];
+
+// The last row of the stream whose title is exactly `title`; with `kinds`,
+// the last of that title among the rows of those kinds. A session's chat has
+// its session's title too, and stands below the session's question: after a
+// Chat or a No, then chat, the last row of a title is the chat.
+export function row(page: Page, title: string, kinds?: readonly string[]): Locator {
+  const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
+  const rows = kinds === undefined ? page.getByTestId("row")
+    : page.locator('[data-testid="row"]:is(' + kinds.map((kind) => '[data-kind="' + kind + '"]').join(", ") + ")");
+  return rows.filter({ has: named }).last();
+}
+
+// The row of the question that the session `title` asks: the last of that
+// title among the polls and the yes/no rows.
+export function question(page: Page, title: string): Locator {
+  return row(page, title, QUESTION_KINDS);
+}
+
+// Where a row's own control is pressed: at its start. Under a pointer that
+// hovers, the row's own buttons lie over its far end, and a press at its
+// middle can land on one of them: on the steward's row on A, which answers
+// the question that the fleet asks once.
+export const ROW_START = { x: 20, y: 20 };
+
+// The row `found` opened by its own control, once it is there, and awaited
+// until the item's screen shows its item under the bar `bar`, an open
+// question's unless another is named. The item's id is given back.
+export async function open(page: Page, found: Locator, bar: string = "options"): Promise<string> {
+  await expect(found).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await found.getAttribute("data-item")) ?? "";
+  await found.getByTestId("row-open").click({ position: ROW_START });
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+  await expect(page.getByTestId("item"), "the bar of the item of " + id).toHaveAttribute("data-bar", bar);
+  return id;
+}
+
+// The question that the session `title` asks, opened from its row as `open`
+// opens a row: its item's id.
+export function openItem(page: Page, title: string): Promise<string> {
+  return open(page, question(page, title));
+}
+
+// WebKit reports each select it draws as an inline style of its own making
+// (`style-src-attr`), though no source of the client writes a style: the
+// engine's doing, as Playwright's build of it has it, and a finding against
+// the filter's form, which draws four selects. Chromium reports none.
+const SELECT_REPORT = "style-src-attr inline";
+const FILTER_SELECTS = 4;
+
+// The engine's reports for the filter's selects, the filter drawn `drawings`
+// times, taken out of the guard: in WebKit (`engine`, a test's `browserName`)
+// exactly those, each with the engine's own line in the console, and in
+// Chromium none. Any other report stays, and fails the test.
+export async function takeSelectReports(guard: Guard, engine: string, drawings: number): Promise<void> {
+  const reports = engine === "webkit" ? Array.from({ length: FILTER_SELECTS * drawings }, () => SELECT_REPORT) : [];
+  expect(await takeViolations(guard, reports), "the engine's own line for each report").toHaveLength(reports.length);
+}
+
+// A member of a JSON object, as a test reads a body or an answer: undefined where `value` is no object.
+export function member(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
+}
+
+// The hold of every write set to `seconds`, 0 to 5, as Settings' control
+// will set it: the record `settings` of the store `settings` is written
+// with it through the page's own IndexedDB, John's other settings kept, and
+// the page is loaded again, paced, so that it reads the record. What the
+// test awaits of the loaded page is the test's.
+export async function setHold(page: Page, seconds: number): Promise<void> {
+  await page.evaluate(async ({ database, settings, hold }) => {
+    const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
+      request.addEventListener("success", () => { found(request.result); });
+      request.addEventListener("error", () => { failed(request.error ?? new Error("the database could not be read")); });
+    });
+    const db = await asked(indexedDB.open(database));
+    try {
+      const tx = db.transaction(settings, "readwrite"), store = tx.objectStore(settings);
+      const done = new Promise<void>((committed, failed) => {
+        tx.addEventListener("complete", () => { committed(); });
+        tx.addEventListener("abort", () => { failed(tx.error ?? new Error("the settings could not be written")); });
+      });
+      const kept: unknown = await asked<unknown>(store.get(settings));
+      store.put({ ...(typeof kept === "object" && kept !== null ? kept : {}), hold_seconds: hold }, settings);
+      await done;
+    } finally {
+      db.close();
+    }
+  }, { database: DATABASE, settings: SETTINGS, hold: seconds });
+  await paced(page);
+  await page.reload();
+}
+
+// In the page: every record of every store of the database `database`, each
+// with its key; the names of the cache storage's caches, each with the URLs
+// it holds; and the title, the URL and the state of the history's entry.
+// All of it is plain JSON: a CryptoKey is named by its type alone, bytes are
+// written in hex, and a date as its ISO text. It throws where the page keeps
+// no database of that name.
+async function everythingKept(database: string): Promise<string> {
+  const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
+    request.addEventListener("success", () => { found(request.result); });
+    request.addEventListener("error", () => { failed(request.error ?? new Error("the database could not be read")); });
+  });
+  const hex = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const plain = (value: unknown): unknown => {
+    if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+    if (typeof value === "bigint") return String(value);
+    if (typeof value !== "object") return typeof value;
+    if (value instanceof CryptoKey) return "CryptoKey " + value.type;
+    if (value instanceof Date) return value.toISOString();
+    if (value instanceof ArrayBuffer) return { bytes: hex(new Uint8Array(value)) };
+    if (ArrayBuffer.isView(value)) return { bytes: hex(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) };
+    if (value instanceof Map) return { map: Array.from(value, ([key, held]) => [plain(key), plain(held)]) };
+    if (value instanceof Set) return { set: Array.from(value, plain) };
+    if (Array.isArray(value)) return value.map(plain);
+    return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, plain(held)]));
+  };
+  // A database is opened only where the page has one: opening another would
+  // make an empty one under the client's name. And where it has none, nothing
+  // is given back: a text with no store in it would hold nothing that a test
+  // looks for, and pass every search for what must be absent.
+  if (!(await indexedDB.databases()).some((one) => one.name === database)) {
+    throw new Error("the page at " + location.origin + location.pathname + " keeps no database " + database + ": nothing of it was read");
+  }
+  const stores: Record<string, { key: unknown; value: unknown }[]> = {};
+  const db = await asked(indexedDB.open(database));
+  try {
+    for (const name of Array.from(db.objectStoreNames).sort()) {
+      const store = db.transaction(name).objectStore(name);
+      const [keys, values] = await Promise.all([asked(store.getAllKeys()), asked<unknown[]>(store.getAll())]);
+      stores[name] = keys.map((key, at) => ({ key: plain(key), value: plain(values[at]) }));
+    }
+  } finally {
+    db.close();
+  }
+  const kept: { name: string; keys: string[] }[] = [];
+  for (const name of await caches.keys()) kept.push({ name, keys: (await (await caches.open(name)).keys()).map((request) => request.url) });
+  const state: unknown = history.state;
+  return JSON.stringify({ stores, caches: kept, title: document.title, href: location.href, state: plain(state) });
+}
+
+// Everything the page keeps and shows of itself outside its screen, as one
+// JSON text: every record of every store of the database `inbox`, the names
+// and keys of the cache storage, `document.title`, `location.href` and
+// `history.state`. A test searches it for a text that must be in none of
+// them, so a page that keeps no database `inbox` (one that never ran the
+// client, or whose database was deleted) gets no dump: the promise is
+// rejected, with the page's address in what it says.
+export function dump(page: Page): Promise<string> {
+  return page.evaluate(everythingKept, DATABASE);
+}

@@ -177,13 +177,17 @@ interface Bench {
   cache: Cache;
   settings: SettingsStore;
   session: InboxSession;
+  // The ids the session's check of the served digests found, in order.
+  mismatches: string[];
 }
 
 // A session over `db`, a fresh database unless one is given, on a scripted
 // hera that takes every presence report, the clock at T0 in UTC, and the
 // device 7c1e2b9a40d3; started on `snapshot`, an empty cache unless given.
-// `prepare` runs on the database before the session is made.
-async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void> } = {}): Promise<Bench> {
+// `prepare` runs on the database before the session is made. C5.1's check of
+// the served digests is on while `checkDigests` says so, and off without it.
+async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void>;
+  checkDigests?: () => boolean } = {}): Promise<Bench> {
   const db = on.db ?? await openDb(new IDBFactory());
   const f = new ScriptedFetch(), clock = on.clock ?? new TestClock(T0), locks = new TestLocks(), channel = new TestChannel();
   f.on("POST", PRESENCE, { status: 204 });
@@ -192,10 +196,11 @@ async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: T
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   const cache = new Cache(db), settings = new SettingsStore(db);
+  const mismatches: string[] = [];
   const session = new InboxSession({ db, client, cache, settings, locks: locks.port(), channel: channel.port(), deviceId: DEVICE, timeZone: "UTC",
-    now: clock.now });
+    now: clock.now, checkDigests: on.checkDigests, onDigestMismatch: (itemId) => { mismatches.push(itemId); } });
   await session.start(on.snapshot ?? NO_CACHE);
-  return { db, f, clock, locks, channel, cache, settings, session };
+  return { db, f, clock, locks, channel, cache, settings, session, mismatches };
 }
 
 // The page is visible and hera is heard.
@@ -719,6 +724,50 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(sending(b), "the snapshot the page brought, without the answer, is no word of hera's").toEqual([POLL]);
     await b.session.changed(page([sample(POLL, { seq: 1052, rev: 3 })], { serverTime: formatWireTime(T0 + 62_000) }));
     expect(sending(b)).toEqual([]);
+  });
+
+  // The design, 7.6 item 5: the engine checks each item a sync brings, and the
+  // session each item it reads from hera itself, which is what the item's
+  // screen and a Positron row show.
+  it("theDevelopmentCheckCoversEachItemTheSessionReadsItself", async () => {
+    const wrong = "0".repeat(64);
+    let on = true;
+    const b = await following({ checkDigests: () => on });
+    // The item read whole: a digest that is not its own is told, and hera's own is not.
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll", { display_digest: wrong }) } });
+    expect((await b.session.whole(POLL)).item?.id).toBe(POLL);
+    await settle();
+    expect(b.mismatches).toEqual([POLL]);
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll") } });
+    await b.session.whole(POLL);
+    await settle();
+    expect(b.mismatches).toEqual([POLL]);
+    // The rows' Positron text.
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), display_digest: wrong }] } });
+    b.session.rowAppeared(POSITRON);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([...b.session.rowCopies.get().keys()]).toEqual([POSITRON]);
+    expect(b.mismatches).toEqual([POLL, POSITRON]);
+    // While the check is off, as against a production gateway, nothing is told.
+    on = false;
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll", { display_digest: wrong }) } });
+    await b.session.whole(POLL);
+    await settle();
+    expect(b.mismatches).toEqual([POLL, POSITRON]);
+    // The item a link's tag names, which the page did not hold.
+    const linked = await bench({ checkDigests: () => true });
+    await live(linked);
+    linked.f.on("GET", ITEMS, { status: 200, json: { item: item("c17-steward", { context: null, display_digest: wrong }) } });
+    expect(await linked.session.resolveTag(STEWARD_TAG)).toEqual({ type: "item", id: STEWARD, tag: STEWARD_TAG });
+    await settle();
+    expect(linked.mismatches).toEqual([STEWARD]);
+    // And a session that was given no check tells nothing.
+    const plain = await following();
+    plain.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll", { display_digest: wrong }) } });
+    expect((await plain.session.whole(POLL)).item?.id).toBe(POLL);
+    await settle();
+    expect(plain.mismatches).toEqual([]);
   });
 
   // The time log counts only while the page is visible: the session starts hidden, and tells the log of each showing and hiding.

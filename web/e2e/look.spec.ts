@@ -63,6 +63,13 @@ const AT_MOUNT = "inboxLookThemeAtMount";
 const SYNC = (url: URL): boolean => url.pathname === "/v1/sync";
 const STREAM = (url: URL): boolean => url.pathname === "/v1/stream";
 
+// One test of this spec counts the cache that the page's own worker opens
+// (theStoresHoldExactlyWhatTheSpecLists), and Playwright takes an option of
+// the worker's scope for a whole file only: so the spec runs on profiles
+// whose pages may register the worker, and a test of it that answers the
+// page's own requests loads the page with no worker over it first (loadedAnew).
+test.use({ pageWorker: "allow" });
+
 function phone(project: string): boolean {
   return project.endsWith("phone");
 }
