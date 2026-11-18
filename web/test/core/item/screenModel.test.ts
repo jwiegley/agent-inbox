@@ -741,6 +741,63 @@ describe("the item screen's model: the wait once what can be answered has change
   });
 });
 
+// The screens' review, U18: a guard that keeps a write from starting where
+// it must not. A screen pushed over the item, the pane of the session that
+// asks it or that session itself, covers the item: none of its controls is
+// drawn, and John sees another screen. A key pressed there answers nothing,
+// arms nothing and marks nothing read, and neither does any control of the
+// item's: the model takes no such write while it is covered, whatever a
+// screen hands it. The Undo of a write made before stays his.
+describe("the item screen's model: under a screen pushed over the item", () => {
+  it("aCoveredItemTakesNoKeyAndNoWriteOfItsControls", async () => {
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    f.on("POST", wholeOf(POLL) + "/read", { status: 202, json: { ...ACCEPTED, op: "read" } });
+    m.setCovered(true);
+    expect([await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" }), await m.tapOption("1"), await m.markRead(false),
+      await m.markRead(true)]).toEqual([null, null, null, null, null, null]);
+    // Long after any wait has had its time, still.
+    await clock.advance(10 * SETTLE_MS);
+    expect([await m.key({ type: "choose", index: 1 }), await m.tapOption("2"), posts(), m.view.get().id]).toEqual([null, null, [], POLL]);
+    // The screen is popped, and the item is John's to answer again.
+    m.setCovered(false);
+    expect(await m.key({ type: "choose", index: 0 })).toEqual({ type: "held", holdId: H });
+    expect(posts().map((r) => r.path)).toEqual([ANSWER]);
+    m.close();
+  });
+
+  // On a risky item a key under the cover arms nothing, so that Return, once the item is back, confirms nothing John did not arm on what he saw.
+  it("aKeyUnderTheCoverArmsNothing", async () => {
+    const m = await opened(PERMISSION);
+    m.setCovered(true);
+    expect([await m.key({ type: "yes" }), m.view.get().armedKey]).toEqual([null, null]);
+    m.setCovered(false);
+    expect([m.view.get().armedKey, await m.key({ type: "confirm" }), posts()]).toEqual([null, null, []]);
+    expect([await m.key({ type: "yes" }), m.view.get().armedKey]).toEqual([null, "1"]);
+    m.close();
+  });
+
+  // A steward question's More, and Chat about this, are the bar's writes too.
+  it("moreAndChatAboutThisAreNotTakenUnderTheCover", async () => {
+    const STEWARD = "stq:ingest-steward:ingest-2";
+    await synced([item("steward-ready", { context: null }), item("c17-poll-r6", { context: null })]);
+    f.on("GET", wholeOf(STEWARD), whole("steward-ready", "THE STEWARD'S CONTEXT"));
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    f.on("POST", wholeOf(STEWARD) + "/more", { status: 202, json: { ...ACCEPTED, op: "more", target: STEWARD } });
+    const m = await opened(STEWARD);
+    m.setCovered(true);
+    expect([await m.more(), posts()]).toEqual([null, []]);
+    m.setCovered(false);
+    expect((await m.more())!.type).toBe("held");
+    m.close();
+    const poll = await opened(POLL);
+    const before = posts().length;
+    poll.setCovered(true);
+    expect([await poll.chatAboutThis(), posts().length, session.line.get()]).toEqual([null, before, null]);
+    poll.close();
+  });
+});
+
 // The screens' review, N10 (ruling Q16): a sheet is its item's. It keeps the
 // id of the item it opened on, and the drawing that shows another item draws
 // no sheet: no frame offers More options' buttons, or Drop's confirmation,

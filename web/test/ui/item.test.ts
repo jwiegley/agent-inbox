@@ -737,6 +737,12 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("input: () => current.touched(),");
     expect(text).toContain("const touched = (): void => current?.touched();");
     expect(text).toContain("onPointerDown={touched}");
+    // A screen pushed over the item covers it: the model is told, and takes no key and no write of its own screen's meanwhile (screenModel.test.ts, under a screen pushed
+    // over the item). The screen hands it none either: under such a screen, on a chat and before the item is known, Escape alone is taken, and goes back, so that J and K
+    // move no pass that John does not see. That gate is the screen's own, and these two lines are all that holds it here.
+    expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covering !== undefined\);\n\s+\}, \[current, covering\]\);/);
+    expect(text).toContain('const beneath = covering !== undefined || view?.screen?.item.kind === "chat";');
+    expect(text).toMatch(/if \(current === null \|\| beneath\) \{\n\s+if \(action\.type !== "escape"\) return false;\n\s+back\(\);\n\s+return true;\n\s+\}/);
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current.disarm(),");
     // What stands over the item, its sheet and its menu, is core's record (item/over.ts, held by screenModel.test.ts): the screen makes one over the session's purges, asks it in
