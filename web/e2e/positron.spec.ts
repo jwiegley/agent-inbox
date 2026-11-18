@@ -7,28 +7,32 @@
 // and no word; after a reload nothing the page keeps holds a word of the
 // question, of its options, of its session or of that session's pane, and
 // the screen reads `Positron item` until the text is read again; a page that
-// is hidden is covered and drops the text; and a page that cannot reach hera
-// offers a Positron item no answer, by a button, a swipe or the outbox. A
-// chat and a session's detail join this spec with the plans that build them.
+// is hidden is covered and drops the text, the title in the strip's line of
+// a row just marked read with it; and a page that cannot reach hera offers a
+// Positron item no answer, by a button, a swipe or the outbox. A chat and a
+// session's detail join this spec with the plans that build them.
 //
 // What the page keeps is read from the page itself (`dump`): every record of
 // its database, the cache storage, the title, the URL and the state of the
-// history's entry. A read that a test holds back (`holdBack`) is held for a
-// moment only, well inside the time a call of the client waits for its
-// answer.
+// history's entry. What it draws is read from its document (`drawn`): the
+// text and every attribute of every element. What a screen's script holds in
+// its memory no test of a page can read: that is the unit tests' to hold. A
+// read that a test holds back (`holdBack`) is held for a moment only, well
+// inside the time a call of the client waits for its answer.
 //
 // The run has one fleet, which the four projects use one after another, and
 // a session's declared question stands until it is answered: each test
 // declares its own and ends with it answered, once dev-positron's pane holds
 // the answer (web/README.md, "The waits a spec respects").
 import type { Locator, Page } from "@playwright/test";
+import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { declare, paneText, scan } from "./support/fleet";
 import {
-  answersOf, dump, goOffline, goOnline, itemWrites, LIST_SETTLE_MS, member, open, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility,
-  takeCutLines, waitedOut, watch, WRITE_WAIT_MS,
+  answersOf, dump, goOffline, goOnline, HOLD_S, itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS,
+  rowButton, rowOf, setVisibility, takeCutLines, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -54,6 +58,12 @@ const POSITRON_TEST_MS = 240_000;
 const SWIPE_FINGER = 33;
 // What a row's trailing edge offers a question, by `data-action`: Mark read, and Chat where the session takes one.
 const OTHER_EDGE: readonly string[] = ["read", "chat"];
+// What the strip reads of a Mark read while hera holds it, beside its Undo (`markedRead` of src/core/lines.ts): with
+// the session's title while the device holds the item's text, and with `Positron item` in its place from the purge on.
+const MARKED_READ = "Marked read \u00B7 dev-positron";
+const MARKED_READ_WITHHELD = "Marked read \u00B7 " + POSITRON_ITEM;
+// How far past one button's width a finger goes to leave an edge's buttons showing.
+const PAST_A_BUTTON_PX = 28;
 
 // The question declared for dev-positron and paged: its item's id.
 function ask(): string {
@@ -68,6 +78,10 @@ function rowReadsOf(id: string): (url: URL) => boolean {
 }
 function wholeReadsOf(id: string): (url: URL) => boolean {
   return (url) => url.pathname === "/v1/items/" + id;
+}
+// Every read of the rows' text, whichever items it names.
+function rowReads(url: URL): boolean {
+  return url.pathname === "/v1/items" && url.searchParams.has("ids");
 }
 
 interface Held {
@@ -130,6 +144,13 @@ function stringsOf(value: unknown): string[] {
   if (typeof value === "string") return [value];
   if (typeof value !== "object" || value === null) return [];
   return Object.values(value).flatMap(stringsOf);
+}
+
+// Everything the page draws, as its document's markup: the text and every
+// attribute of every element, an accessible name among them, under the cover
+// or not.
+function drawn(page: Page): Promise<string> {
+  return page.evaluate(() => document.documentElement.outerHTML);
 }
 
 // The question on the item's screen is answered with its option A: hera takes
@@ -308,4 +329,69 @@ test("offlineAPositronItemTakesNoAnswerAndNoSwipe", async ({ page, profile, guar
   await expect(page.getByTestId("panel-question")).toHaveText(ASK);
   await answeredOnScreen(page, seen, id);
   takeCutLines(guard);
+});
+
+test("afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText", async ({ page, profile }, info) => {
+  test.setTimeout(POSITRON_TEST_MS);
+  const seen = watch(profile.context);
+  const id = ask();
+  // Mark read is held for the test's hold, so that the strip still stands, with its Undo, once the page was hidden.
+  await openStream(page, HOLD_S);
+  const row = rowOf(page, id), title = row.getByTestId("row-title"), line = page.getByTestId("strip-line"), cover = page.getByTestId("cover");
+  await onScreen(row);
+  await textHasCome(page, row);
+
+  // The row is marked read from the list, with its text on it: by its own button under a pointer that hovers, and
+  // on a phone by the button that a swipe from its trailing edge leaves. The row goes, and the strip names its session.
+  if (info.project.name.endsWith("-phone")) {
+    await waitedOut(page, LIST_SETTLE_MS);
+    const box = await row.boundingBox();
+    if (box === null) throw new Error("the row to swipe is not drawn");
+    const lift = await swipe(row, box.x + box.width - 40, -(SWIPE_BUTTON_PX + PAST_A_BUTTON_PX));
+    await expect(row).toHaveAttribute("data-swiping", "true");
+    await lift();
+    await row.locator('[data-testid="swipe-action"][data-action="read"]').click();
+  } else {
+    await row.hover();
+    await rowButton(row, "read").click();
+  }
+  await expect(line).toHaveText(MARKED_READ);
+  await expect(row).toHaveCount(0);
+  await expect.poll(() => itemWrites(seen)).toEqual(["/v1/items/" + id + "/read"]);
+
+  // Hidden, the page is covered, and the strip's line names `Positron item` where it named the session. No word of
+  // the question, of its options or of its session is drawn anywhere on the stream's screen, in a text or in an
+  // attribute, nor kept; and a hidden page asks for no text.
+  const reads = await holdBack(page, rowReads);
+  await setVisibility(page, "hidden");
+  await expect(cover).toBeVisible();
+  await expect(line).toHaveText(MARKED_READ_WITHHELD);
+  const hidden = await drawn(page), kept = await dump(page);
+  for (const text of WORDS) expect(hidden.includes(text), "what the hidden page draws holds: " + text).toBe(false);
+  for (const text of [...WORDS, ...linesOf(paneText("dev-positron"))]) expect(kept.includes(text), "what the page keeps holds: " + text).toBe(false);
+  expect(reads.asked(), "a hidden page asks for no text").toBe(0);
+
+  // Shown again, the line stays as the purge left it, and the screen draws no such word while no text has been read again.
+  await setVisibility(page, "visible");
+  await expect(cover).toBeHidden();
+  await live(page);
+  await expect(line).toHaveText(MARKED_READ_WITHHELD);
+  // The Mark read is undone inside its hold: the row is back as a Positron item's, with no line of its question.
+  await expect.poll(() => seen.responses("POST", "/v1/items/" + id + "/read").length, { timeout: WRITE_WAIT_MS }).toBe(1);
+  const hold = member(seen.responses("POST", "/v1/items/" + id + "/read")[0]?.json, "hold_id");
+  await page.getByTestId("strip-undo").click();
+  await expect(row).toBeVisible({ timeout: WRITE_WAIT_MS });
+  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + String(hold)), { timeout: WRITE_WAIT_MS })
+    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: id }) }]);
+  await expect(title).toHaveText(POSITRON_ITEM);
+  await expect(row.getByTestId("row-line")).toHaveCount(0);
+  const shown = await drawn(page);
+  for (const text of WORDS) expect(shown.includes(text), "what the page draws before its text is read again holds: " + text).toBe(false);
+
+  // Its text is read again, and the question is answered as it then reads.
+  await expect.poll(reads.asked, { message: "the rows ask for their text again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
+  reads.letGo();
+  await expect(title).toHaveText("dev-positron", { timeout: TEXT_WAIT_MS });
+  await open(page, row);
+  await answeredOnScreen(page, seen, id);
 });

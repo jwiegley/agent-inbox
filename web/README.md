@@ -587,14 +587,15 @@ screen for which the fleet has no fixture, each drawn from a wire sample
 (`test/fixtures/wire`) that is joined to hera's own answer to the page's
 syncs. All three need the fleet.
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/positron.spec.ts
-e2e/hostile.spec.ts e2e/states.spec.ts` runs them, in some two minutes for
-each project.
+e2e/hostile.spec.ts e2e/states.spec.ts` runs them, in under three minutes
+for each project.
 
 | Test | Spec | What it holds | Projects |
 |---|---|---|---|
 | `noTextOfAPositronItemOutlivesItsScreen` | positron | P9 for the row and the item's screen, on a question declared for `dev-positron`: its row reads `Positron item`, with no line of the question, until the row's read has brought its text; its screen is titled `Positron item` and its entry of the history holds its item's id and no word; after a reload the bar reads `Positron item` until the item is read whole again; and the dump then holds no word of the question, of its options, of its session or of that session's pane, under a URL that is `/item/` and 16 hex | all four |
 | `hidingThePageCoversItAndDropsTheText` | positron | the cover and the purge (section 8): hidden, the page is covered and the row under the cover reads `Positron item`; shown again it reads so until the read it then makes has brought the text back | all four |
 | `offlineAPositronItemTakesNoAnswerAndNoSwipe` | positron | C1.6 out of hera's reach: loaded again offline, the row reads `Positron item` and offers no answer, a full swipe names nothing and leaves Open, the item's bar is `loading` with no option, and nothing is written or queued; in reach again the text is read and the question answered | all four; the swipe in the phone projects |
+| `afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText` | positron | C1.6 on the stream's screen, case 48 of the reviews' list (below, "The cases the reviews' fixes owe, by number"): a Positron row marked read from the list with its text on it, by its own button or, on a phone, by the button that a swipe from its trailing edge leaves: the strip names its session; hidden, the page is covered, the strip's line names `Positron item` in the session's place, and nothing the page draws or keeps holds a word of the question, of its options or of its session; shown again the line stays so, and the row that Undo brings back reads `Positron item` until its text is read again | all four; the swipe in the phone projects |
 | `aHostileContextDrawsOnlyTheElementsTheParserNames` | hostile | P3 on `dev-menu`'s item, read whole with a Markdown context of markup, a script, a link that would run code, a link to the page's own origin, three addresses that may be links, a table and a fenced block: only the parser's elements are drawn; exactly three anchors, each opened apart from the page (`target="_blank"`, `rel="noopener noreferrer"`) with its host in the span after it; no handler on any element; nothing ran; and the guard's lists are empty, so nothing was asked of another origin, the picture least of all | all four |
 | `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `1 of 3` over its options | all four |
@@ -662,13 +663,29 @@ leave:
   and its session still asks it, so the fleet opens no fresh dialog. The
   case answers `dev-permission`'s dialog in its pane at its end, whatever
   came before, and scans, as `answerMenuInThePane` does for `dev-menu`.
+- **What a screen's script holds in its memory, no test of a page reads.**
+  The reviews found the stream's screen keeping the version of a Positron
+  row that it last wrote on, text and all, through every purge; nothing drew
+  it, and no store held it. The case of a row marked read holds what a page
+  shows of that rule: the strip's line, every text and attribute of the
+  document (`drawn` of `e2e/positron.spec.ts`), and what the page keeps
+  (`dump`). That the screen makes no version of its own and keeps none is
+  held by `theScreenAnswersOnTheVersionDrawnAndWritesThroughTheFlow` of
+  `test/ui/stream.test.ts` and
+  `aPositronRowsVersionCarriesItsTextToTheFlowAndIsKeptByNothingHere` of
+  `test/core/stream/rowWrites.test.ts`, and the strip's line at a purge by
+  `aPositronTitleLeavesTheFlowsLinesAndTheStripAtThePurge` of
+  `test/core/item/flowText.test.ts`. The case sets the hold to `HOLD_S`, so
+  that the strip stands with its Undo while the page is hidden and shown,
+  and it undoes inside that hold: between its press and its Undo it awaits
+  nothing that takes time.
 - **A pane shows some sixteen typed lines and no more.** A session's pane
   draws every line it was typed from its top, under the session's own
   response and with a blank line after each, in a pane 40 rows high: the
   seventeenth and the eighteenth push the response out at the top, and each
-  line after them the oldest typed one. A whole run now types twenty answers
-  into
-  `dev-positron` (one of `digest.spec.ts` and three of `positron.spec.ts` in
+  line after them the oldest typed one. A whole run now types twenty-four
+  answers into
+  `dev-positron` (one of `digest.spec.ts` and four of `positron.spec.ts` in
   each project, two of `stream.spec.ts` in each desktop one). The specs that
   count a line's occurrences before and after (`times`) still hold in that
   run, since the lines that leave first are other tests'; `positron.spec.ts`
@@ -787,6 +804,70 @@ What the cases of these waits found of hera and of the fleet:
   A case that needs its own rows at a known place, run alone and first,
   filters the list to their kind and waits for the fleet's own rows of that
   kind before it measures anything.
+
+**The cases the reviews' fixes owe, by number.** The two reviews of the
+whole branch, and the merge that joined their fixes to the end-to-end
+specs, left a list of forty-nine end-to-end cases: one for each rule of the
+fixes whose deciding input is read off a page. The coordinator ruled where
+each goes, and this is the list, kept here since the phase's own ledger is
+not tracked. `Built` names the test that holds the case, which has its row
+in a table above; the closing pass built thirteen of them and Task 34 one.
+`Before the merge` is owed before this branch is merged into the first-use
+line, and no test holds it yet: its deciding input is read off the page,
+and nothing else runs its refusing branch. `W7` is the parity pass, which
+takes the case; until then its rule is held by its unit tests in core.
+
+| No. | The case | Where it went |
+|---|---|---|
+| 1 | An item opened from the list, by J and Return and by a click at 1,440, an answer armed, Return with the focus on the list's row: one POST, by the path `keyboard`, of the armed option | Built: `returnConfirmsTheArmedAnswerWhereverTheFocusIs` (dialog) |
+| 2 | The focus tabbed onto another option's button, N arms, Return sends the armed option | Built: the same test |
+| 3 | Return held with its repeats on a row's More and on the item's More: no POST, the menu open, nothing pressed in it | Built: `aReturnHeldOnMoreOpensItsMenuAndPressesNothing` (stream) |
+| 4 | The steward's letter sheet: a letter chosen by a click and by the keyboard, Cmd-Return or Ctrl-Return without touching the field and from the condition's field: one answer, with the letter chosen | Built: `theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs` (zz-steward) |
+| 5 | Cmd-Return in the Reply's field sends exactly one POST | Built: `row13TheKeys` (dialog) |
+| 6 | J, the selected row wheeled out of view, `1` sends nothing and brings the row back; the second `1` answers | Before the merge |
+| 7 | J, Tab to the next row, `1`: nothing goes to the first row; with the focus on Filter, `1` only selects | Before the merge |
+| 8 | The gallery: a hovered row that is not selected has no fill on its control | W7 |
+| 9 | Y arms, Escape leaves the item with nothing armed and no request; a second Escape goes back | W7 |
+| 10 | A row selected by J with its menu, the filter's panel or the review open: a digit, Y and E send nothing; after Escape the digit answers | W7 |
+| 11 | More options or Drop's confirmation open: a digit and E send nothing; Escape closes the sheet and leaves the item | W7 |
+| 12 | The pane pushed over an item: a digit, Y and E send nothing and J moves nothing; Escape closes it and the same item shows | W7 |
+| 13 | From 700, the list's filter or a row's menu left open, Reply opened by the keyboard: Cmd-Return sends the Reply; Escape closes the item's sheet, then the list's panel, then leaves | W7 |
+| 14 | Drop's confirmation opens with the focus on Cancel and Return does not drop; a closed sheet returns the focus to its opener; More options opens with the focus on its close control and Return sends nothing | Before the merge: the focus with which the two open, and Return there. W7: the focus returned to a closed sheet's opener |
+| 15 | A double click on the first row's answer: one POST, and the second item unanswered; the same for Mark read | Built: `aSecondPressAnswersNoRowThatMovedUp` (stream) |
+| 16 | A single click on the row that moved up, inside the list's settle time: nothing, its button disabled and busy; after that time and a move of the pointer it answers | Built: the same test |
+| 17 | The pointer at rest after the first row's answer: a click on the second row's button sends nothing even after the settle time; after a move it answers | Built: the same test |
+| 18 | The fixture's menu replaced under a pointer at rest: no POST, the open row menu shut, a digit nothing until J or K and the changed row's settle time; then the answer carries the new digest | Built: `aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads` (stream). W7: the digit that answers again only after J or K |
+| 19 | A row's button, key and swipe on an item hera changed before the page drew it: 409 `item_changed`, with the digest of the row as drawn | W7 |
+| 20 | A Positron row whose text arrives under a pointer at rest: a click where Open stood, inside the settle time, answers nothing, and a digit only selects | Built: `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` (stream). W7: the digit that only selects |
+| 21 | The answer's response delayed: the row's write buttons are disabled and busy until it lands | W7 |
+| 22 | A row answered from its menu and refused comes back with no menu open and the focus unmoved | W7 |
+| 23 | The context menu on a run's header, then an arrival: no pill; the window's blur with a pointer down lets the list go | W7 |
+| 24 | The first drawing of an item (a phone's double tap on a low row) and a move of the pass: the options disabled and busy, a tap then sends nothing; once the item's wait is over one tap answers | Built: `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` (item), which taps the option's own point at once after the first drawing. W7: the literal double tap on a low row |
+| 25 | A key at once after J, and at once after Show new version, sends nothing; after the item's wait it answers | Built: `aKeyAtOnceAfterTheScreenChangedAnswersNothing` (item) |
+| 26 | A sheet open when the stream moves the screen to another item is not drawn over it and does not reopen when the first returns | W7 |
+| 27 | The steward's letter with a condition, Send: the next item shows and the time log has `answered` with the letter and the path `screen`; a refused Send (409, 422) keeps the sheet, the letter, the condition and the line | Built: `aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet` (zz-steward), with the 409. The 422 is struck: the page refuses such a condition before it sends |
+| 28 | A held Reply moves on and is logged answered; a held No, then chat pushes the chat and leaves one answered record | W7 |
+| 29 | Open A, J to B, click A's row: A shows; Open pane from A's row menu while A shows opens the pane | W7 |
+| 30 | From 700, Open pane from a row's menu while that item's pane is in front: no second entry, one Back returns | W7 |
+| 31 | A letter and a condition chosen, the browser's Back, Reply again: both there; on a Positron steward question, gone after the page was hidden | W7 |
+| 32 | A letter chosen with a condition, the item left, the question changed under the same letters: Reply opens with no letter, the condition kept, and Send waits | W7 |
+| 33 | The cover with a Reply sheet, More options, the review and the phone's filter open: hidden, no dialog is open; shown, none reopens, and the Reply's text is there when it is opened again | W7 |
+| 34 | A Reply sheet on a Positron item with text typed is gone after the page was hidden, and after the idle purge | W7 |
+| 35 | `/item/<tag>` cold: the item's way back, Escape and Review land on `/stream` in the same entry; an item opened from a row goes back by the browser's Back, through a reload too | W7 |
+| 36 | Phone, the thirtieth row opened, Back: the row in view and selected, its shut group opened; a touch clears the mark | W7 |
+| 37 | After the idle purge a key alone brings a Positron item's text back | W7 |
+| 38 | Chat from a row with hera delayed, another row or Settings opened meanwhile: no chat pushed | W7 |
+| 39 | From 700, an answer held, the list's filter opened: the strip's Undo brings the item back | W7 |
+| 40 | Two old answers, a double tap on Discard at a phone's width and at 700: one remains each time; the same for Send, one POST | W7 |
+| 41 | The review closed while a Send is out and the filter opened: the late reading closes nothing | W7 |
+| 42 | Two windows: an answer queued offline in one, its send by the second lost at the proxy (502) with the entry kept, then Undo in the first: never `undone`, and the DELETE goes once the hold is seen | W7 |
+| 43 | Undo of a queued answer while another window's flush of another entry is held at the gateway: undone at once, no request for it | W7 |
+| 44 | An item whose update cannot be read twice, with a whole copy read between: the bar needs the pane, a tap sends nothing | W7 |
+| 45 | A session fault while the engine is live: the freshness line reads the reload line | W7 |
+| 46 | A chat's item-screen menu has no Not a question | W7 |
+| 47 | `[](<https://a.example>)` in a context draws no anchor | W7 |
+| 48 | After Mark read on a Positron row and a hidden page, the stream's screen holds no Positron text | Built: `afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText` (positron), by Task 34 |
+| 49 | An item's menu open, the page hidden or the pane pushed, then shown: no menu is open and a digit answers | W7 |
 
 **The gateway's limit by address.** Every test of a run comes from one
 address, which the gateway gives 300 requests a minute with bursts of 60
@@ -1213,7 +1294,8 @@ spikes) in runs of their own.
 
 ### What W2 leaves
 
-By the plan that takes each (the plan's Appendix B):
+By the plan that takes each (the plan's Appendix B), and after them what
+is owed before the merge:
 
 - **W3, the chat.** The chat's screen behind the screen a later plan fills;
   `core/chat/`; a chat's message in the outbox, with its move to a draft and
@@ -1232,7 +1314,13 @@ By the plan that takes each (the plan's Appendix B):
   the alarms' segment. Until then an answer given on staging is signed and
   not journalled, which that plan allows for when it sets its floor.
 - **W7, the parity pass.** Every row of the ledger that this phase left
-  `part`.
+  `part`; and the end-to-end cases of the reviews' list that went to it
+  (above, "The cases the reviews' fixes owe, by number").
+- **Before this branch is merged into the first-use line.** Cases 6, 7 and
+  the focus half of 14 of that list: a digit that writes from the stream
+  only with the focus inside the selected row and the row in view, and the
+  focus with which Drop's confirmation and More options open, with Return
+  there.
 
 And what the phase found and did not settle, each recorded where it was
 found:
@@ -1248,9 +1336,9 @@ found:
 - The outbox is read at every tick of a visible tab, three read-only
   transactions a second; folding them into one, or a notice between tabs,
   is parked for the parity pass.
-- A pane shows some sixteen typed lines, and a whole run types twenty into
-  `dev-positron`: the specs that count a line's occurrences have no margin
-  left there.
+- A pane shows some sixteen typed lines, and a whole run types twenty-four
+  into `dev-positron`: the specs that count a line's occurrences have no
+  margin left there.
 
 ### John's row on staging
 
