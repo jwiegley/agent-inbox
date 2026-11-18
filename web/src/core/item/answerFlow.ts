@@ -123,7 +123,7 @@ import type { Strip, StripTone } from "./strip";
 export type FlowResult = { type: "held"; holdId: string } | { type: "queued" } | { type: "refused"; line: string } | { type: "uncertain"; line: string };
 
 // What became of John's Undo.
-// - undone: hera dropped the write, or the answer left the outbox.
+// - undone: hera dropped the write, or the answer left the outbox with no window having sent it.
 // - waiting: it will be dropped once its 202 comes back or a sync shows its hold.
 // - refused: hera or the connection refused it, and `line` is the strip's, as `Too late to undo: already sent.`
 // - nothing: there was nothing to undo.
@@ -951,11 +951,11 @@ export class AnswerFlow {
   // Undoes the newest write that can still be undone: a hold before its
   // `due_at`, with `DELETE /v1/holds/{id}`, or, when its 202 has not come
   // back, as soon as it does; or an answer queued while hera could not be
-  // reached, which leaves the outbox. Once hera has dropped the hold, its
-  // items leave `sending`, and the text a Reply or a No, then chat carried is
-  // back in its sheet as an unsent draft, under a new message id. hera's
-  // refusal shows its `error.reason`, which for a hold already applied is
-  // `Too late to undo: already sent.`
+  // reached, which is taken out of the outbox. Once hera has dropped the
+  // hold, its items leave `sending`, and the text a Reply or a No, then chat
+  // carried is back in its sheet as an unsent draft, under a new message id.
+  // hera's refusal shows its `error.reason`, which for a hold already applied
+  // is `Too late to undo: already sent.`
   //
   // The strip stops offering Undo at the tap. While a write's Undo is under
   // way, that write keeps Undo's place, so that a second tap before it is
@@ -963,6 +963,14 @@ export class AnswerFlow {
   // keeps its write, its strip and Undo, so that John can take it back again.
   // A lost answer under the Queued strip may be held on hera: it leaves the
   // outbox, and its Undo waits for a sync, its item `sending` again.
+  //
+  // An answer queued at the tap is undone only when this window took its
+  // entry out of the outbox while it held the lock `outbox`. Every window of
+  // the browser sends the outbox's entries (the design, 7.5, 7.8): where the
+  // entry was gone, another window has sent it, and where another window
+  // held the lock, its send of it may be under way. Either way hera may hold
+  // the answer, so it is never said undone: its item is `sending`, and its
+  // Undo waits for the sync that names its hold, as a lost answer's does.
   //
   // An answer John undoes is remembered as undone, and the entry of one sent
   // from the outbox leaves the outbox at the tap: no flush and no Send under
@@ -984,15 +992,25 @@ export class AnswerFlow {
 
     const outboxId = write.outboxId;
     if (outboxId !== null && write.requestedAtMs === null) {
-      // Queued at the tap: it never left the device, and only leaves the outbox.
-      return this.#inOutbox(() => this.#deps.outbox.remove(outboxId), (removed) => {
+      // Queued at the tap: this window never sent it, but another may have,
+      // or may be sending it now. It is undone only when its entry was taken
+      // out with the lock `outbox` held: nobody sent it, and nobody will.
+      let unsent = false;
+      return this.#inOutbox(async () => {
+        unsent = await this.#takeUnsent(outboxId);
+      }, (asked) => {
         if (this.#closed) return NOTHING;
-        if (!removed) {
+        if (!asked) {
           write.undoRequested = false;
           return refused(L.queued);
         }
-        this.#forget(write);
-        return UNDONE;
+        // A write the store refused at its tap is tracked no longer: nothing of it was ever kept, so hera holds nothing of it.
+        if (unsent || !this.#isTracked(write)) {
+          this.#forget(write);
+          return UNDONE;
+        }
+        this.#mayBeHeld(write);
+        return WAITING;
       });
     }
     if (outboxId !== null) {
@@ -1309,6 +1327,38 @@ export class AnswerFlow {
       this.#forget(write);
       return undoing ? refused(L.riskyOutbox) : this.#refuse(L.riskyOutbox, item.id);
     });
+  }
+
+  // Takes the entry `id` out of the outbox, and says whether that leaves the
+  // answer unsent for certain: the entry was there, and this window held the
+  // lock `outbox` as it took it, so that no other window was between reading
+  // the entry again and hera's reply to its send (`flushDue`, `send`). The
+  // lock is asked for only if it is free: where another holds it, a flush or
+  // a review's send is under way, of this entry for all this window can
+  // tell, so the entry is taken all the same, and the answer is not unsent
+  // for certain. It rejects when the store cannot remove the entry.
+  #takeUnsent(id: string): Promise<boolean> {
+    return this.#deps.locks.request(LOCK_OUTBOX, { mode: "exclusive", ifAvailable: true }, async (granted) => {
+      const held = await this.#deps.outbox.take(id);
+      return granted && held;
+    });
+  }
+
+  // `queued`, an answer queued at the tap whose Undo found its entry gone,
+  // or another window at the outbox: that window sent it, or may be sending
+  // it, and hera may hold it under its answer id. The write that stood for
+  // it under the Queued strip gives way to one on its way, with its request
+  // begun now, which no entry of the outbox stands behind: its item is
+  // `sending`, its Undo waits for a sync, and the strip says `Offline` for
+  // 2 s. The item's answer under that id then names the hold its DELETE goes
+  // to, and a sync served a minute on that shows no such answer lets it go
+  // (`learn`).
+  #mayBeHeld(queued: TrackedWrite): void {
+    const write = new TrackedWrite([queued.target], queued.answerId, queued.key, queued.target);
+    write.undoRequested = true;
+    this.#forget(queued);
+    this.#begin(write, L.sending(queued.key), false);
+    this.#awaitSync(write, OFFLINE_LINE, "neutral");
   }
 
   // Shows `Queued: sends when hera answers` for the outbox's answer

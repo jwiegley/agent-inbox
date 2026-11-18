@@ -29,8 +29,8 @@
 //   owed with the chat.
 // - The line an Undo shows while hera cannot be heard is `Offline`, where
 //   the Swift's is `Offline \u00B7 last synced 14:20`.
-// - A store that cannot remove is an Outbox whose `remove` rejects, where the
-//   Swift adds a trigger to SQLite.
+// - A store that cannot remove is an Outbox whose `remove` and `take` reject,
+//   where the Swift adds a trigger to SQLite.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the check mark "\u2713".
@@ -205,6 +205,11 @@ class KeepingOutbox extends Outbox {
   override async remove(id: string): Promise<void> {
     if (this.keep) throw new Error("kept");
     return super.remove(id);
+  }
+
+  override async take(id: string): Promise<boolean> {
+    if (this.keep) throw new Error("kept");
+    return super.take(id);
   }
 }
 
@@ -982,6 +987,78 @@ describe("the outbox's flush: this client's own", () => {
     expect([on.f.requests.length, on.locks.held(LOCK_OUTBOX), await a.outbox.all()]).toEqual([1, { exclusive: 0, shared: 0 }, []]);
     // The tab that sent it tracks it; the other only reads that it has gone.
     expect([sending(a), queued(a), sending(b), queued(b)]).toEqual([[POLL], [], [], []]);
+  });
+
+  // An answer queued at the tap in window A, which window B, live, sent
+  // within the 2 s of A's Queued strip: hera holds it, and A's Undo is never
+  // said undone. The entry is gone when A takes it, so the answer is one hera
+  // may hold: its item is `sending`, the Undo waits, and the DELETE goes once
+  // hera's frames name the hold under the answer's id.
+  it("anUndoOfAQueuedAnswerAnotherWindowSentIsNeverSaidUndone", async () => {
+    const on = await browser();
+    const a = await world({ newId: () => A }, on), b = await world({}, on);
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(a.flow.strip.get()).toEqual(queuedStrip(a, POLL));
+    on.f.on("POST", ANSWER, accepted(H, { answer_id: A }));
+    on.f.on("DELETE", holdOf(H), cancelled(H));
+    await on.clock.advance(500);
+    await b.flow.flush();
+    expect([postPaths(on.f), await idsIn(a.outbox)]).toEqual([[ANSWER], []]);
+    expect(await a.flow.undo()).toEqual({ type: "waiting" });
+    expect([sending(a), queued(a), deletes(on.f), a.flow.strip.get()]).toEqual([[POLL], [], [], outcome(a, OFFLINE, POLL)]);
+    expect(await a.flow.answer(show(sample(POLL)), "2", null, "screen"), "a second answer is refused meanwhile").toEqual({ type: "refused", line: "Sending 1" });
+    heraHolds(a, POLL, A, H);
+    await until(() => sending(a).length === 0);
+    expect(deletes(on.f)).toEqual([holdOf(H)]);
+
+    // The entry gone with nothing sent, as by a Discard in another window: a sync a minute on that shows no such answer lets it go, and no sooner.
+    const other = await browser();
+    const g = await world({ newId: () => A }, other);
+    g.knobs.offline = true;
+    expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    await new Outbox(other.db).remove(A);
+    expect(await g.flow.undo()).toEqual({ type: "waiting" });
+    g.flow.itemsChanged([sample(POLL)], syncedAfter(g, 59));
+    expect(sending(g)).toEqual([POLL]);
+    g.flow.itemsChanged([sample(POLL)], syncedAfter(g, 60));
+    expect([sending(g), other.f.requests]).toEqual([[], []]);
+  });
+
+  // The same while window B's send is still on its way: the entry is in the
+  // store, but B holds the lock `outbox`, so A cannot tell that nobody sends
+  // it. A takes the entry out and treats the answer as one hera may hold.
+  it("anUndoOfAQueuedAnswerWhileAnotherWindowSendsItIsNeverSaidUndone", async () => {
+    const on = await browser();
+    const a = await world({ newId: () => A }, on), b = await world({}, on);
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    const sent = gate(on.f, "POST", ANSWER, accepted(H, { answer_id: A }));
+    on.f.on("DELETE", holdOf(H), cancelled(H));
+    await on.clock.advance(500);
+    const flushing = b.flow.flush();
+    await arrived(on.f, 1);
+    expect([await idsIn(a.outbox), on.locks.held(LOCK_OUTBOX)]).toEqual([[A], { exclusive: 1, shared: 0 }]);
+    expect(await a.flow.undo()).toEqual({ type: "waiting" });
+    expect([await idsIn(a.outbox), sending(a), queued(a), deletes(on.f)]).toEqual([[], [POLL], [], []]);
+    sent.open();
+    await flushing;
+    heraHolds(a, POLL, A, H);
+    await until(() => sending(a).length === 0);
+    expect(deletes(on.f)).toEqual([holdOf(H)]);
+  });
+
+  // With the lock free and the entry there, nobody sent it and nobody will: undone.
+  it("anUndoOfAQueuedAnswerTakesItUnderTheLock", async () => {
+    const on = await browser();
+    const a = await world({ newId: () => A }, on), b = await world({}, on);
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(await a.flow.undo()).toEqual({ type: "undone" });
+    expect([await idsIn(a.outbox), sending(a), queued(a), a.flow.strip.get(), on.locks.held(LOCK_OUTBOX)]).toEqual([[], [], [], null, { exclusive: 0, shared: 0 }]);
+    on.f.on("POST", ANSWER, accepted(H));
+    await b.flow.flush();
+    expect(on.f.requests).toEqual([]);
   });
 
   // A tab whose turn comes second sends what the first could not, under the same answer id.

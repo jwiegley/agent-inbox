@@ -191,6 +191,11 @@ class StoppableOutbox extends Outbox {
     return super.remove(id);
   }
 
+  override async take(id: string): Promise<boolean> {
+    if (this.keep) throw new Error("kept");
+    return super.take(id);
+  }
+
   override async enqueueAnswer(...given: Parameters<Outbox["enqueueAnswer"]>): Promise<void> {
     this.asked += 1;
     if (this.gate !== null) await this.gate;
@@ -1092,10 +1097,10 @@ describe("AnswerFlowContractTests.swift", () => {
   // the write is kept, its item stays `sending` and nothing is queued, and a
   // second answer is refused. When a sync shows hera holds it, by the item's
   // answer in `itemsChanged`, after the hold's frame in `holdsChanged` or
-  // without it, the DELETE goes at once, as it would on the 202; past its hold, it can no
-  // longer be undone, and the strip says so while its receipt settles it; a
-  // sync served at least 60 s after the request began that shows the item
-  // without that answer drops the write.
+  // without it, the DELETE goes at once, as it would on the 202; past its
+  // hold, it can no longer be undone, and the strip says so while its receipt
+  // settles it; a sync served at least 60 s after the request began that
+  // shows the item without that answer drops the write.
   it("anUndoBeforeA202WhoseRequestIsLostWaitsForASync", async () => {
     const { w: f, answerId: first } = await lostAfterUndo();
     expect(f.flow.strip.get()).toEqual(outcome(f, OFFLINE, POLL));
@@ -2069,6 +2074,27 @@ describe("the answer flow: this client's own", () => {
     g.f.on("POST", ANSWER, { fail: true });
     expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
     expect([sending(g), queued(g), await stopped.all()]).toEqual([[POLL], [], []]);
+  });
+
+  // An Undo tapped while the answer queued at the tap is still on its way
+  // into a store that then refuses it: nothing was ever kept, so nothing can
+  // be held on hera. The Undo is undone, and the item is not `sending`.
+  it("anUndoOfAnAnswerTheStoreThenRefusesIsUndoneAndMarksNothing", async () => {
+    const stopped = await stoppableOutbox();
+    let enter: () => void = () => {};
+    stopped.gate = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    stopped.refuse = true;
+    const w = await world({ outbox: stopped });
+    w.knobs.offline = true;
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await until(() => stopped.asked === 1);
+    const undoing = w.flow.undo();
+    enter();
+    expect(await answering).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect(await undoing).toEqual({ type: "undone" });
+    expect([sending(w), queued(w), w.flow.strip.get(), await stopped.all(), w.f.requests]).toEqual([[], [], null, [], []]);
   });
 
   // While a lost answer goes into the outbox, John's Undo, or a sync that settles it, keeps it from waiting there.
