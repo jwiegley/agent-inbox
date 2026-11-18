@@ -1011,7 +1011,9 @@ export class AnswerFlow {
   // hold, its items leave `sending`, and the text a Reply or a No, then chat
   // carried is back in its sheet as an unsent draft, under a new message id.
   // hera's refusal shows its `error.reason`, which for a hold already applied
-  // is `Too late to undo: already sent.`
+  // is `Too late to undo: already sent.` An Undo that did not reach hera, or
+  // that hera refused for itself, leaves the hold standing: the strip offers
+  // it again until the hold is due (`cancel`).
   //
   // The strip stops offering Undo at the tap. While a write's Undo is under
   // way, that write keeps Undo's place, so that a second tap before it is
