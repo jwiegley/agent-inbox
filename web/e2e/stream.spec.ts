@@ -13,38 +13,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
+import { answerMenuInThePane, openForm, paneKeys } from "./support/fleet";
 import {
-  HAND_MS, HOLD_S, member, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, takeSelectReports, watch, WRITE_WAIT_MS,
+  HAND_MS, HOLD_S, holdPointer, member, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, takeSelectReports, watch,
+  WRITE_WAIT_MS,
 } from "./support/page";
-
-// dev-menu's question answered, in its pane, where it still stands; and the pass that takes its card out of the stream.
-async function answerMenuInThePane(): Promise<void> {
-  if (paneText("dev-menu").includes(MENU_OPEN)) paneKeys("dev-menu", ["Enter"]);
-  await expect.poll(() => paneText("dev-menu"), "dev-menu's pane has left its menu").not.toContain(MENU_OPEN);
-  scan();
-}
-
-// A pointer down at the middle of `on` and held there: the mouse in the
-// desktop projects, and a touch, as dispatched pointer events, in the phone
-// projects. The function given back lifts it, away from any control, so that
-// the lift presses nothing.
-async function holdPointer(page: Page, on: Locator, touch: boolean): Promise<() => Promise<void>> {
-  const box = await on.boundingBox();
-  if (box === null) throw new Error("what the pointer comes down on is not drawn");
-  const at = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
-  if (touch) {
-    const finger = { pointerId: 31, pointerType: "touch", isPrimary: true, ...at };
-    await on.dispatchEvent("pointerdown", finger);
-    return () => page.getByTestId("stream").dispatchEvent("pointerup", finger);
-  }
-  await page.mouse.move(at.clientX, at.clientY);
-  await page.mouse.down();
-  return async () => {
-    await page.mouse.move(2, 2);
-    await page.mouse.up();
-  };
-}
 
 // In the page: every state of the row of the item `id` from now on, in
 // order, each as `<data-swiping>|<data-departing>|<its line>`, and `gone`

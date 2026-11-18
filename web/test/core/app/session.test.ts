@@ -43,7 +43,7 @@ import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { Outbox } from "../../../src/core/store/outbox";
+import { OUTBOX_WINDOW_MS, Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
 import type { TimingRecord } from "../../../src/core/store/timing";
 import { navigationTitle, presentRow } from "../../../src/core/stream/row";
@@ -798,6 +798,114 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(b.session.settings.get()).toMatchObject({ full_swipe: "automatic", full_swipe_trip_corrected: 2, full_swipe_trip_answers: 50 });
     // A swipe that is no full swipe counts in neither number, and the trip stands.
     expect(rowActions(sample(STQ), b.session.local.get(), b.session.fullSwipe.get(), false).leadingFullSwipe).toBe(false);
+  });
+
+  // The design, 7.8: all tabs of a browser are one device on one database,
+  // and nothing tells a tab of what another tab wrote to the outbox. So the
+  // tick reads the outbox again, and a row says that its answer waits, or
+  // waits no more, a second after another tab made it so (found by
+  // e2e/tabs.spec.ts: a second tab offered a question's answers while the
+  // first tab's answer to it waited).
+  it("anAnswerAnotherTabKeptMarksItsRowAtTheNextTick", async () => {
+    const b = await following();
+    b.session.connectionChanged("backoff", CONNECTION);
+    // Another tab of the browser, offline as this one is, keeps an answer in the one database: it is the one device, with that device's outbox.
+    const others = new Outbox(b.db, DEVICE);
+    await waiting(sample(POLL), T0, "screen")(b.db);
+    await settle();
+    expect(queued(b), "nothing has told this tab").toEqual([]);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(queued(b)).toEqual([POLL]);
+    expect(rowActions(sample(POLL), b.session.local.get(), b.session.fullSwipe.get(), false).leading, "the row offers Open alone, and no second answer")
+      .toEqual([{ type: "open" }]);
+    // The other tab sends it, and it leaves the database: this tab's row waits no more.
+    for (const entry of await others.all()) await others.remove(entry.id);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(queued(b)).toEqual([]);
+    // The reading sends nothing: an answer goes at a flush, under its lock.
+    expect(b.f.requests).toEqual([]);
+  });
+
+  // The tick reads the outbox as every other reading of this device does
+  // (store/outbox.ts): an entry given under another device, which a window on
+  // an ended pairing left in the one database, is none of this tab's, and
+  // marks no row; and an entry of which another tab has tried a send is
+  // still in the store, and still reads as waiting.
+  it("theTicksReadingListsATriedEntryAndNoOtherDevices", async () => {
+    const b = await following();
+    b.session.connectionChanged("backoff", CONNECTION);
+    await new Outbox(b.db, "0a1b2c3d4e5f").enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: newUuid(),
+      givenAt: formatWireTime(T0), holdMs: 3000 });
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([queued(b), await recordsOf(b.db, "outbox")]).toEqual([[], [expect.objectContaining({ device_id: "0a1b2c3d4e5f" })]]);
+    // This device's own tab keeps one, and tries a send of it that is not yet answered.
+    const others = new Outbox(b.db, DEVICE);
+    await waiting(sample(POLL), T0, "screen")(b.db);
+    const [mine] = await others.all();
+    expect(await others.markTried(mine!.id)).toBe(true);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(queued(b)).toEqual([POLL]);
+    expect(b.f.requests).toEqual([]);
+  });
+
+  // One reading of the outbox at a time: a tick that comes while one is on its way asks for no second.
+  it("aTickWhileTheOutboxIsBeingReadAsksForNoSecondReading", async () => {
+    const b = await following();
+    let opened = 0;
+    const transaction = b.db.transaction.bind(b.db);
+    b.db.transaction = (...args: Parameters<IDBDatabase["transaction"]>) => {
+      if (args[0] === "outbox") opened += 1;
+      return transaction(...args);
+    };
+    const readsOf = async (ticks: number): Promise<number> => {
+      opened = 0;
+      for (let n = 0; n < ticks; n += 1) b.session.tick(b.clock.now());
+      await settle();
+      return opened;
+    };
+    const one = await readsOf(1);
+    expect(one, "a tick reads the outbox").toBeGreaterThan(0);
+    expect(await readsOf(3), "three ticks in one turn read it once").toBe(one);
+    expect(await readsOf(1), "and the tick after the reading has ended reads it again").toBe(one);
+  });
+
+  // The tick's reading is taken at the tick's own time, so 7.5's 600 s are
+  // judged at each tick as they are at a flush: an answer that waits while
+  // hera cannot be reached reads `queued` and nothing else for 600 s after
+  // its tap, and at the first tick 600 s or more after it the answer heads
+  // its run for review and its item's bar reads its line, with no flush, no
+  // change of the stream and no tap between. Before the tick read the
+  // outbox, the review row came only at the next flush or the next write of
+  // this tab to its outbox.
+  it("aWaitingAnswerHeadsItsRunForReviewAtTheFirstTick600SAfterItsTap", async () => {
+    // The answer is this tab's own, kept at T0 by an earlier visit, and hera is not heard: the page is shown its stream, and nothing flushes.
+    const b = await bench({ prepare: waiting(sample(POLL), T0, "screen") });
+    b.session.setVisible(true);
+    b.session.connectionChanged("backoff", CONNECTION);
+    await b.session.changed(page(STREAM));
+    await settle();
+    const heads = (): unknown[] => b.session.stream.view.get().blocking.filter((row) => row.type === "notSent");
+    const lines = (): [string, string][] => [...b.session.local.get().reviewLines];
+    expect([queued(b), heads(), lines()]).toEqual([[POLL], [], []]);
+    // One millisecond inside the 600 s: the answer still goes by itself, and nothing is under review.
+    await b.clock.advance(OUTBOX_WINDOW_MS - 1);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([queued(b), heads(), lines()]).toEqual([[POLL], [], []]);
+    // At 600 s to the millisecond it goes only on John's Send: the tick alone puts it under the review.
+    await b.clock.advance(1);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(b.session.stream.view.get().blocking[0]).toEqual({ type: "notSent", run: "blocking", count: 1 });
+    expect(lines()).toEqual([[POLL, "Answer 1, given " + hm(T0, "UTC") + " offline"]]);
+    expect(queued(b)).toEqual([POLL]);
+    // The reading sent nothing, and the answer is kept as it was.
+    expect(sentTo(b.f, "POST", answerOf(POLL))).toEqual([]);
+    expect(await recordsOf(b.db, "outbox")).toHaveLength(1);
   });
 });
 

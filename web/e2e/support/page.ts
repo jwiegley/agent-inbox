@@ -4,8 +4,11 @@
 // an answer of hera's changed on its way; the calls of a context as they were
 // made and answered; the page brought to the stream, live; a row of the
 // stream found and opened; the hold set; the engine's own reports for the
-// filter's selects taken out of the guard; and everything the page keeps, as
-// one text.
+// filter's selects taken out of the guard; everything the page keeps, as
+// one text, and the records of its outbox read from it; and what several
+// specs find and do on the item's screen and a row: an option by its key, a
+// row's mark `queued` and the answers it offers, the way back to the stream,
+// and a pointer held down.
 //
 // Every interception here rests on the fixtures' rule that a page of an
 // ordinary spec is controlled by no service worker (fixtures.ts,
@@ -280,6 +283,51 @@ export function openItem(page: Page, title: string): Promise<string> {
   return open(page, question(page, title));
 }
 
+// The option of the key `key` on the item's screen.
+export function option(page: Page, key: string): Locator {
+  return page.getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
+}
+
+// The mark `queued` of a row, and the answers that the row itself offers.
+export function queuedMark(row: Locator): Locator {
+  return row.getByTestId("row-mark").filter({ hasText: /^queued$/ });
+}
+export function answersOf(row: Locator): Locator {
+  return row.locator('[data-testid="row-action"][data-action^="answer:"]');
+}
+
+// From an item's screen, or from the screen a later plan fills, where the
+// pass came to a chat, back to the stream: the screen's own way back.
+export async function backToTheStream(page: Page): Promise<void> {
+  await page.getByTestId("item-back").or(page.getByTestId("later-back")).click();
+  await expect(page.getByTestId("item").or(page.getByTestId("later"))).toHaveCount(0);
+  await expect(page.getByTestId("stream")).toBeVisible();
+}
+
+// The pointer id of the finger that holdPointer holds down.
+const HELD_FINGER = 31;
+
+// A pointer down at the middle of `on` and held there: the mouse in the
+// desktop projects, and a touch, as dispatched pointer events, in the phone
+// projects. The function given back lifts it, away from any control, so that
+// the lift presses nothing.
+export async function holdPointer(page: Page, on: Locator, touch: boolean): Promise<() => Promise<void>> {
+  const box = await on.boundingBox();
+  if (box === null) throw new Error("what the pointer comes down on is not drawn");
+  const at = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+  if (touch) {
+    const finger = { pointerId: HELD_FINGER, pointerType: "touch", isPrimary: true, ...at };
+    await on.dispatchEvent("pointerdown", finger);
+    return () => page.getByTestId("stream").dispatchEvent("pointerup", finger);
+  }
+  await page.mouse.move(at.clientX, at.clientY);
+  await page.mouse.down();
+  return async () => {
+    await page.mouse.move(2, 2);
+    await page.mouse.up();
+  };
+}
+
 // WebKit reports each select it draws as an inline style of its own making
 // (`style-src-attr`), though no source of the client writes a style: the
 // engine's doing, as Playwright's build of it has it, and a finding against
@@ -388,4 +436,12 @@ async function everythingKept(database: string): Promise<string> {
 // rejected, with the page's address in what it says.
 export function dump(page: Page): Promise<string> {
   return page.evaluate(everythingKept, DATABASE);
+}
+
+// The records of the store `outbox` of the page's database, each as the page kept it.
+export async function outbox(page: Page): Promise<unknown[]> {
+  const kept: unknown = JSON.parse(await dump(page));
+  const records = member(member(kept, "stores"), "outbox");
+  if (!Array.isArray(records)) throw new Error("the dump names no store outbox");
+  return records.map((record: unknown) => member(record, "value"));
 }

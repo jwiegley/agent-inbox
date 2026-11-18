@@ -22,14 +22,14 @@
 // after another: each test asks for its question first, and ends with what it
 // asked either answered and applied or, where the test's point is that
 // nothing was sent, standing open in its pane as it stood.
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { declare, MENU_OPEN, openForm, paneText, scan } from "./support/fleet";
+import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  dump, goOffline, goOnline, loseAnswerOnce, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines,
-  watch, WRITE_WAIT_MS,
+  answersOf, backToTheStream, goOffline, goOnline, loseAnswerOnce, member, open, openItem, openStream, option, outbox, question, queuedMark,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // The lines of C11.7 and C11.1 that the offline paths show.
@@ -42,8 +42,7 @@ const RECORDED = "\u2713 Recorded";
 // An answer's line under the review of those not sent (C11.7).
 const NOT_SENT_ANSWER = /^Answer 1, given \d\d:\d\d offline$/;
 
-// What dev-menu's pane says once its menu has taken option 1, and option 2.
-const STRICT_TAKEN = "Using Strict (Recommended) for the evaluation.";
+// What dev-menu's pane says once its menu has taken option 2.
 const PERMISSIVE_TAKEN = "Using Permissive for the evaluation.";
 // What dev-permission's pane shows while its dialog is open.
 const DIALOG_OPEN = "Do you want to proceed?";
@@ -67,40 +66,9 @@ const CLOCK_SLACK_MS = 2_000;
 const TWO_QUESTIONS_MS = 180_000;
 const LONG_TEST_MS = 300_000;
 
-// How often `text` stands in `whole`.
-function times(whole: string, text: string): number {
-  return whole.split(text).length - 1;
-}
-
-// A pane's text, awaited until it holds `text`.
-async function paneHolds(title: string, text: string): Promise<void> {
-  await expect.poll(() => paneText(title), { message: "the pane of " + title + " holds: " + text, timeout: RECORDED_WAIT_MS }).toContain(text);
-}
-
-// The option of the key `key` on the item's screen.
-function option(page: Page, key: string): Locator {
-  return page.getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
-}
-
-// The mark `queued` of a row, and the answers that the row itself offers.
-function queuedMark(row: Locator): Locator {
-  return row.getByTestId("row-mark").filter({ hasText: /^queued$/ });
-}
-function answersOf(row: Locator): Locator {
-  return row.locator('[data-testid="row-action"][data-action^="answer:"]');
-}
-
 // The path of the answer call of the item `id`.
 function answerPath(id: string): string {
   return "/v1/items/" + id + "/answer";
-}
-
-// The records of the store `outbox` of the page's database, each as the page kept it.
-async function outbox(page: Page): Promise<unknown[]> {
-  const kept: unknown = JSON.parse(await dump(page));
-  const records = member(member(kept, "stores"), "outbox");
-  if (!Array.isArray(records)) throw new Error("the dump names no store outbox");
-  return records.map((record: unknown) => member(record, "value"));
 }
 
 // The one answer that waits in the page's outbox, once it is kept there.
@@ -132,14 +100,6 @@ async function recordStrip(page: Page): Promise<() => Promise<string[]>> {
     const seen: unknown = Reflect.get(window, "e2eStripLines");
     return Array.isArray(seen) ? seen.map(String) : [];
   });
-}
-
-// From an item's screen, or from the screen a later plan fills, where the
-// pass came to a chat, back to the stream: the screen's own way back.
-async function backToTheStream(page: Page): Promise<void> {
-  await page.getByTestId("item-back").or(page.getByTestId("later-back")).click();
-  await expect(page.getByTestId("item").or(page.getByTestId("later"))).toHaveCount(0);
-  await expect(page.getByTestId("stream")).toBeVisible();
 }
 
 // The item on screen, offline, is risky or protected: the bar says that it

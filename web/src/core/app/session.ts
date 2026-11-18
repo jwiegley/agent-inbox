@@ -43,6 +43,41 @@
 // refuse every write before a transaction is opened, so that nothing begun
 // under the pairing that ended lands in the stores of the next.
 //
+// The other tabs. All tabs of a browser are one device on one database (the
+// design, 7.8), and nothing tells a tab of what another tab wrote to the
+// outbox. So each tick reads the outbox again into the flow's marks: a row
+// says that its answer waits, or waits no more, within a second of another
+// tab's making it so. It is a reading of the shared database and no
+// coordination: an answer is sent at a flush, under its lock.
+//
+// Two things follow from it, which the design does not state. The reading is
+// taken at the tick's own time, so 7.5's 600 s are judged at each tick as
+// they are at a flush: a waiting answer, this tab's own or another's, goes
+// under its run's review row within a second of the end of its 600 s, where
+// it would otherwise wait there for the next flush or the next write of this
+// tab to its outbox. And each reading is three read-only transactions on the
+// store `outbox`, once a second for as long as the tab is visible, with one
+// tab open or several, and whatever the outbox holds.
+//
+// Ruled by the coordinator on 2026-11-18 (ruling A5 of this phase's
+// pre-flight rulings, for its Task 33). The reading at every tick of a
+// visible tab stands as built: its cost is accepted for first use, and
+// folding the three reads into one transaction and slowing the beat, or a
+// notice between tabs, is parked for the parity plan (W7). And the 600 s
+// judged at a tick are wanted: a waiting answer goes under its run's review
+// row at the first tick 600 s after its tap, which agrees with the rule that
+// an answer older than 600 s is never sent without John's review.
+//
+// The reading is the flow's own (`refreshQueued`), made through this
+// device's outbox (store/outbox.ts): a record given under another device is
+// not listed, and an entry of which a send was tried, by this tab or by
+// another, is in the store still and reads as waiting. With each reading the
+// flow lets go of a write of this tab's whose entry left the outbox another
+// way, so that too is now seen within a second. And the 600 s are judged
+// twice, each for its own end: at the tick, for what John sees; and again
+// for each entry as it is read under the lock at a send, for what is sent
+// (item/answerFlow.ts).
+//
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
 // from hera itself are checked here, under the same switch: the item read
@@ -192,6 +227,8 @@ export class InboxSession {
   // Whether a flush is on its way, and whether another was asked for meanwhile.
   #flushing = false;
   #flushOwed = false;
+  // Whether a tick's reading of the outbox is on its way.
+  #rereading = false;
   // How often each item was marked as superseded since the session began, by id (`marksOf`). Memory only, ids alone.
   readonly #supersessions = new Map<string, number>();
   // Who is told of each item to which hera refused a write because it changed, or whose latest word could not be read (`onItemChanged`).
@@ -535,12 +572,14 @@ export class InboxSession {
   }
 
   // Once a second while the page is visible: the strip's time and the
-  // filter's idle time, the passing line's 2 s, the reads that waited out a
-  // 429, the purge after ten idle minutes, and, while hera is heard and the
-  // page may hold Positron text, the fetch the rows on screen are due.
+  // filter's idle time, what another tab wrote to the outbox, the passing
+  // line's 2 s, the reads that waited out a 429, the purge after ten idle
+  // minutes, and, while hera is heard and the page may hold Positron text,
+  // the fetch the rows on screen are due.
   tick(nowMs: number): void {
     if (this.#closed) return;
     this.flow.tick(nowMs);
+    this.#reread();
     this.stream.expireFilter(nowMs);
     if (this.#lineUntilMs !== null && nowMs >= this.#lineUntilMs) this.line.set(null);
     const due = this.#waits.filter((wait) => nowMs >= wait.dueMs);
@@ -748,6 +787,18 @@ export class InboxSession {
       if (!this.#flushOwed) return;
       this.#flushOwed = false;
       if (this.#state === "live" && this.#visible) this.#flush();
+    });
+  }
+
+  // Reads the outbox again into the flow's marks, as another tab of the
+  // browser may have left it (7.8), one reading at a time: a tick that comes
+  // while one is on its way asks for no second. A reading that fails leaves
+  // the marks as they were, and the next tick reads again.
+  #reread(): void {
+    if (this.#rereading) return;
+    this.#rereading = true;
+    void this.flow.refreshQueued().catch(() => undefined).then(() => {
+      this.#rereading = false;
     });
   }
 
