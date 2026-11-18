@@ -25,14 +25,17 @@
 //    it: no escape is read inside a code span.
 // 3. Address. `<`, the eight characters `https://`, one or more characters
 //    none of which is white space, `<` or `>`, then `>`: a link whose
-//    `dest` and whose one text child are the address. Any other `<` is text.
+//    `dest` and whose one text child are the address. Any other `<` is text,
+//    and so is every `<` of a label (rule 4).
 // 4. Link. `[`, a label up to the `]` that matches it, then at once `(`, a
 //    destination of one or more characters with no white space and no `(`,
 //    and `)`. The link's children are the label, read by this grammar with
-//    rule 4 off: no link stands inside a label, in its strong and emphasis
-//    either, though an address of rule 3 may. A `!` directly before such a
-//    link is dropped: an image is a link, and is never fetched. Anything
-//    else leaves the `[`, and the `!`, as text.
+//    rules 3 and 4 off: no link stands inside a link, in a label's strong
+//    and emphasis either. An address in angle brackets there is text of the
+//    label, brackets and all, and what it holds is read as any text of the
+//    label is: were it a link, the words of one link would open another. A
+//    `!` directly before such a link is dropped: an image is a link, and is
+//    never fetched. Anything else leaves the `[`, and the `!`, as text.
 // 5. Strong and emphasis. A run of `*`, or of `_`, of length 2 is the strong
 //    delimiter and of length 1 the emphasis delimiter; a longer run is text.
 //    A run opens when a character that is not white space follows it and,
@@ -56,8 +59,8 @@
 // rule 3 has taken the backticks that opened that code.
 //
 // Strong, emphasis and labels nest at most INLINE_DEPTH deep; deeper, their
-// marks are text. An address of rule 3 is read at any depth: it holds one
-// text and nothing is read inside it.
+// marks are text. An address of rule 3 is read at any depth outside a label:
+// it holds one text and nothing is read inside it.
 //
 // White space is Unicode's (White_Space), a letter is \p{L} and a digit
 // \p{Nd}. Every mark is a character of ASCII, and a string is read here by
@@ -76,8 +79,8 @@
 // - code: what stood between the backticks, verbatim.
 // - strong, em: their content's spans.
 // - link: `dest` is the destination as the text wrote it, unjudged, and the
-//   children are the label's spans; an address in angle brackets has itself
-//   for its one text child.
+//   children are the label's spans, none of them a link at any depth; an
+//   address in angle brackets has itself for its one text child.
 export type InlineSpan =
   | { type: "text"; text: string }
   | { type: "code"; text: string }
@@ -150,7 +153,7 @@ class Reader {
   readonly #text: string;
   // How many strong, emphasis and labels stand around this text.
   readonly #depth: number;
-  // Whether rule 4 is on: off in a label, and in everything inside one.
+  // Whether rules 3 and 4 are on: off in a label, and in everything inside one.
   readonly #links: boolean;
   readonly #spans: InlineSpan[] = [];
   // The text read since the last span, which is one text span when the next begins.
@@ -205,10 +208,10 @@ class Reader {
     return close + (end - at);
   }
 
-  // Rule 3: a `<` that begins an address.
+  // Rule 3: a `<` that begins an address, outside a label.
   #address(at: number): number | null {
     const text = this.#text;
-    if (!text.startsWith(ADDRESS_OPENS, at)) return null;
+    if (!this.#links || !text.startsWith(ADDRESS_OPENS, at)) return null;
     const start = at + ADDRESS_OPENS.length;
     let end = start;
     while (end < text.length && text[end] !== "<" && text[end] !== ">" && !WHITE_SPACE.test(text.charAt(end))) end++;

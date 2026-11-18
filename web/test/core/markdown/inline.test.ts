@@ -127,7 +127,7 @@ function standsIn(part: string, whole: string): boolean {
 // The grammar once more, as its six rules are written and with no memory:
 // every search reads the text afresh from where it begins, so a text of marks
 // costs it the square of its length. parseInline must read every text as
-// this does.
+// this does. `links` is whether rules 3 and 4 are on: off in a label.
 const ESCAPED = "\\`*_[]()<>!";
 const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 
@@ -208,7 +208,7 @@ function model(text: string, depth = 0, links = true): InlineSpan[] {
         spans.push({ type: "code", text: padded ? inner.slice(1, -1) : inner });
       }
       at = close < 0 ? end : close + (end - at);
-    } else if (character === "<" && /^<https:\/\/[^\p{White_Space}<>]+>/u.test(text.slice(at))) {
+    } else if (links && character === "<" && /^<https:\/\/[^\p{White_Space}<>]+>/u.test(text.slice(at))) {
       const dest = text.slice(at + 1, text.indexOf(">", at));
       spans.push({ type: "link", dest, children: [{ type: "text", text: dest }] });
       at += dest.length + 2;
@@ -251,6 +251,16 @@ function nested(levels: number): string {
 // How deep the spans of a tree stand in one another: 0 for texts and code alone.
 function deepest(spans: readonly InlineSpan[]): number {
   return Math.max(0, ...spans.map((span) => (span.type === "text" || span.type === "code" ? 0 : 1 + deepest(span.children))));
+}
+
+// Whether a link stands inside a link anywhere in a tree; `inside` is whether these spans are a link's own.
+function linkInALink(spans: readonly InlineSpan[], inside: boolean): boolean {
+  return spans.some((span) => span.type !== "text" && span.type !== "code" && ((inside && span.type === "link") || linkInALink(span.children, inside || span.type === "link")));
+}
+
+// What each link of a tree shows for its label, at any depth.
+function labels(spans: readonly InlineSpan[]): string[] {
+  return spans.flatMap((span) => (span.type === "text" || span.type === "code" ? [] : [...(span.type === "link" ? [inlineText(span.children)] : []), ...labels(span.children)]));
 }
 
 // How deep emphasis stands in emphasis, down a text's first of each level.
@@ -332,6 +342,27 @@ describe("inline Markdown's small subset (P3, E14)", () => {
     for (const row of rows) expect(model(row.input).map(written), row.input).toEqual(row.spans);
   });
 
+  // R22: no link stands inside a link, however the text writes its labels.
+  // The texts are drawn from marks and from whole labels, addresses and
+  // destinations, so that most hold an address in angle brackets inside a
+  // label; and what such a label shows is the address with its brackets.
+  it("noLinkStandsInsideALink", () => {
+    const next = seeded(3);
+    const failed: string[] = [];
+    let addressInALabel = 0;
+    let addressOutside = 0;
+    for (let count = 0; count < 20_000; count++) {
+      const text = drawn(next, 60, [...WORDS, ...PHRASES, "<https://a>", "](https://b)", "[x <https://c> y](d)", "[*<https://e>*", "[__"]);
+      const spans = parseInline(text);
+      if (linkInALink(spans, false)) failed.push(JSON.stringify(text));
+      if (labels(spans).some((label) => /<https:\/\/[^\s<>]+>/.test(label))) addressInALabel++;
+      if (JSON.stringify(spans).includes('"children":[{"type":"text","text":"https://')) addressOutside++;
+    }
+    expect(failed).toEqual([]);
+    // The texts drawn do hold what the test is about, and an address outside a label is a link still.
+    expect([addressInALabel > 1_000, addressOutside > 1_000]).toEqual([true, true]);
+  });
+
   it("the text a reader sees is each text's and each code span's, a link's children's among them", () => {
     expect(inlineText([])).toBe("");
     expect(inlineText(parseInline("use `ls -la` now"))).toBe("use ls -la now");
@@ -395,10 +426,19 @@ describe("inline Markdown's small subset (P3, E14)", () => {
       ["[a `]` b](https://example.com)", [L("https://example.com", T("a "), C("]"), T(" b"))]],
       ["[](https://example.com)", [L("https://example.com")]],
       ["[a](b)c)", [L("b", T("a")), T("c)")]],
-      // Rule 4 is off in the whole of a label, in its strong and its emphasis too; an address in angle brackets is rule 3.
+      // Rule 4 is off in the whole of a label, in its strong and its emphasis too.
       ["[**[a](https://a.example)**](https://b.example)", [L("https://b.example", S(T("[a](https://a.example)")))]],
       ["[![a](https://a.example)](https://b.example)", [L("https://b.example", T("![a](https://a.example)"))]],
-      ["[see <https://a.example>](https://b.example)", [L("https://b.example", T("see "), L("https://a.example", T("https://a.example")))]],
+      // And rule 3 with it (R22): an address in angle brackets there is text of the label, brackets and all, and no
+      // second link; what it holds is read as any text of the label is.
+      ["[see <https://a.example>](https://b.example)", [L("https://b.example", T("see <https://a.example>"))]],
+      ["[*see <https://a.example>*](https://b.example)", [L("https://b.example", E(T("see <https://a.example>")))]],
+      ["[__a__ **<https://a.example> b**](https://b.example)", [L("https://b.example", S(T("a")), T(" "), S(T("<https://a.example> b")))]],
+      ["[<https://a.example>](https://b.example)", [L("https://b.example", T("<https://a.example>"))]],
+      ["[a <https://x*y*z> `<https://c.example>`](https://b.example)", [L("https://b.example", T("a <https://x"), E(T("y")), T("z> "), C("<https://c.example>"))]],
+      // Outside a label it is a link still, before one and after one.
+      ["<https://a.example> [b](https://b.example) <https://c.example>",
+       [L("https://a.example", T("https://a.example")), T(" "), L("https://b.example", T("b")), T(" "), L("https://c.example", T("https://c.example"))]],
       ["!", [T("!")]],
       ["![a]", [T("![a]")]],
       ["a!!![b](c)", [T("a!!"), L("c", T("b"))]],
