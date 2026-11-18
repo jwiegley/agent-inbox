@@ -480,6 +480,53 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect([picking.controls.onAct, picking.controls.onMenu, picking.controls.onPick]).toEqual([hands.onAct, hands.onMenu, hands.onPick]);
   });
 
+  // What a row's actions are made of (the screens' second review, of slice
+  // V): the row's own place in an unreachable host's group, the device's
+  // marks and the session's full-swipe rule, each as the drawing holds it.
+  // The drawn actions are the guard here: the rows' writes judge no group for
+  // a button or a swipe, and a swipe is offered what the row is handed. So
+  // each row is drawn through rowControls, and its buttons and its swipe's
+  // offer are read: a row of an open unreachable host's group offers Open
+  // alone and no full swipe at either edge; a row whose answer is sending or
+  // queued offers no answer again; and with the full swipe off the
+  // recommended option keeps its place and no swipe commits it.
+  it("aRowsActionsFollowItsUnreachableGroupItsAnswerOnItsWayAndTheFullSwipeRule", () => {
+    const CLIO_MENU = "qna:c1c2c3c4c5c6", CLIO_NOTICE = "page:00112233445566778899aabbccddeeff";
+    const poll = item("c17-poll"), menu = item("clio-menu"), notice = item("notice-stall"), away = item("clio-notice");
+    const hands = { onAct: (): void => undefined, onMenu: (): void => undefined, onPick: (): void => undefined };
+    const writes = { waits: (): boolean => false };
+    // Every item's row of a drawing, a group's rows among them.
+    const itemRows = (rows: ScreenRow[]): Extract<ScreenRow, { type: "item" }>[] =>
+      rows.flatMap((row) => (row.type === "item" ? [row] : row.type === "group" ? itemRows(row.rows) : []));
+    // The row of `id` as the screen hands it its controls: its own buttons as drawn, and what a swipe on it is offered.
+    const read = (rows: ScreenRow[], id: string, local: LocalState, fullSwipe: boolean): unknown[] => {
+      const row = itemRows(rows).find((one) => one.itemId === id)!;
+      const controls = rowControls(row, { writes, local, fullSwipe, menuId: null, picked: null }, hands);
+      const [li] = expand(Row({ ...PLAIN, row, controls })) as [El];
+      const offer = swipeOffer(controls.actions);
+      return [row.grouped, buttons(li).map((button) => button.props["data-action"]), offer.leading.map(actionCode), offer.leadingFullSwipe, offer.trailingFullSwipe];
+    };
+    const ITEMS = [poll, menu, notice, away];
+    const open = rowsOf(ITEMS, NO_MARKS, ["unreachable-blocking-clio", "unreachable-rest-clio"]);
+    // Outside a group, a routine poll's row answers, the recommended option by a full swipe, and a notice is marked read by one.
+    expect(read(open, POLL, NO_MARKS, true)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], true, false]);
+    expect(read(open, NOTICE, NO_MARKS, true)).toEqual([false, ["open", "read"], ["open"], false, true]);
+    // In its unreachable host's open group the same kind of row offers Open only: no answer, and no full swipe at either edge.
+    expect(read(open, CLIO_MENU, NO_MARKS, true)).toEqual([true, ["open", "read"], ["open"], false, false]);
+    expect(read(open, CLIO_NOTICE, NO_MARKS, true)).toEqual([true, ["open", "read"], ["open"], false, false]);
+    // A row whose answer is on its way, in the drawing that still holds it, and one whose answer waits in the outbox: no answer is offered again.
+    const sending = { ...NO_MARKS, sending: new Set([POLL]) }, queued = { ...NO_MARKS, queued: new Set([POLL]) };
+    expect(read(open, POLL, sending, true)).toEqual([false, ["open", "read"], ["open"], false, false]);
+    expect(read(rowsOf(ITEMS, queued), POLL, queued, true)).toEqual([false, ["open", "read"], ["open"], false, false]);
+    // The full swipe: on, the recommended option stands first and a full swipe commits it; off, the producer's order stands and no leading swipe is full.
+    const second = item("c17-poll", { options: poll.options!.map((option, place) => ({ ...option, recommended: place === 1 })) });
+    const rows = rowsOf([second, notice]);
+    expect(read(rows, POLL, NO_MARKS, true)).toEqual([false, ["answer:2", "answer:1", "answer:3", "read"], ["answer:2", "answer:1", "answer:3"], true, false]);
+    expect(read(rows, POLL, NO_MARKS, false)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], false, false]);
+    // The trailing full swipe, which answers nothing, is not the rule's.
+    expect(read(rows, NOTICE, NO_MARKS, false)).toEqual([false, ["open", "read"], ["open"], false, true]);
+  });
+
   it("aRiskyRowOffersOpenAndAStewardsItsChat", () => {
     const risky = item("d3-permission");
     const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], PERMISSION), controls: controlsOf(risky) })) as [El];
