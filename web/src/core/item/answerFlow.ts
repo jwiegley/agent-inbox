@@ -359,6 +359,13 @@ class TrackedWrite {
   // dropped, `Not sent \u00B7 Send` or the drop's reason, so that a 202 that
   // comes back after is not reported held; null while it may be.
   notPlaced: string | null = null;
+  // For a Reply or a held Chat: how many purges of Positron text the flow
+  // had made at its tap, and whether the text it sends is a Positron item's
+  // there, by its item or by the draft kept for it. A purge that comes
+  // before its call is over is a purge inside the tap: what the tap then
+  // keeps of Positron text, the purge did not take (C1.6; `purgedSince`).
+  purgesAtTap = 0;
+  positronText = false;
 
   // An answer unless `op` says otherwise, on the items it marks unless `opTargets` names others.
   constructor(marks: readonly string[], answerId: string | null, key: string | null, target: string, op: string = "answer", opTargets: readonly string[] = marks) {
@@ -577,6 +584,10 @@ export class AnswerFlow {
   // meanwhile ends its looks, so that what the store held before never
   // replaces what John did since.
   readonly #looks = new Map<string, { itemId: string }>();
+  // How many purges of Positron text the flow has made
+  // (`forgetPositronDrafts`): the purge's epoch for what the flow itself
+  // reads and sets across a wait (C1.6), as the session's text cache has one.
+  #purges = 0;
   #closed = false;
 
   constructor(deps: FlowDeps) {
@@ -726,6 +737,12 @@ export class AnswerFlow {
   // replay whose final receipt does not put it back, uncertain with the
   // receipt's text, on which the sheet closes without saying the Reply was
   // placed.
+  //
+  // A purge of Positron text that comes while the tap waits for its digest
+  // finds no draft of this Reply to forget. Where the text is a Positron
+  // item's, the Reply then goes under its message id and carries no draft,
+  // and none is set: a lost call, a refusal or an Undo puts nothing back, as
+  // after a purge that came once the call was out (C1.6).
   async reply(shown: Shown<Item>, text: string): Promise<FlowResult> {
     const item = shown.item;
     const kept = { text, form: "reply" } as const;
@@ -736,9 +753,10 @@ export class AnswerFlow {
     const digest = await this.#digest(covered);
     if (this.#closed) return refused(L.deviceRevoked);
     if (digest === null) return this.#changing(() => this.#undigested(write, item, kept));
-    const draft = this.#changing(() => this.#carry(write, this.#sendingDraft(text, item, "reply", digest)));
-    const body = replyBody({ message_id: draft.messageId, text, hold_ms: holdMs }, digest);
-    return (await this.#sendDialog(write, draft.messageId, () => replyCall(item.id, body, draft.messageId), draft)).result;
+    const going = this.#sendingDraft(text, item, "reply", digest);
+    const draft = this.#changing(() => this.#carry(write, going));
+    const body = replyBody({ message_id: going.messageId, text, hold_ms: holdMs }, digest);
+    return (await this.#sendDialog(write, going.messageId, () => replyCall(item.id, body, going.messageId), draft)).result;
   }
 
   // Places a held Chat on the version `shown` (C3.3): Chat about this, via
@@ -787,8 +805,9 @@ export class AnswerFlow {
     const digest = await this.#digest(covered);
     if (this.#closed) return notHeld(refused(L.deviceRevoked));
     if (digest === null) return notHeld(this.#changing(() => this.#undigested(write, item, kept)));
-    const draft = this.#changing(() => (noThenChat ? this.#carry(write, this.#sendingDraft(text ?? "", item, "noThenChat", digest)) : null));
-    const messageId = draft?.messageId ?? this.#unsentChatId(item.id, digest);
+    const going = noThenChat ? this.#sendingDraft(text ?? "", item, "noThenChat", digest) : null;
+    const draft = going === null ? null : this.#changing(() => this.#carry(write, going));
+    const messageId = going?.messageId ?? this.#unsentChatId(item.id, digest);
     write.answerId = messageId;
     const command = noThenChat && asCommand && text !== null && looksLikeCommand(text);
     const body = heldChatBody({ message_id: messageId, text: noThenChat ? text : null, as_command: command, hold_ms: holdMs }, digest);
@@ -889,9 +908,13 @@ export class AnswerFlow {
   // The purge of Positron text (C1.6): every Positron item's draft goes, the
   // draft hera took of one on a lost call, the copy of one read again
   // (`sheetItem`), and the text a write on a Positron item carries, so that
-  // an Undo or a refused receipt after it puts no Positron text back.
+  // an Undo or a refused receipt after it puts no Positron text back. It is
+  // counted, so that what a tap begun before it reads or sets after it is
+  // not kept either: the copy its read brings (`readItemAgain`) and the
+  // draft its call would carry (`carry`).
   forgetPositronDrafts(): void {
     this.#changing(() => {
+      this.#purges += 1;
       for (const write of [...this.#writes, ...this.#onTheirWay]) if (write.sheet?.positron === true) write.sheet = null;
       for (const [itemId, draft] of [...this.#drafts]) if (draft.positron) this.#drafts.delete(itemId);
       this.#taken.clear();
@@ -1809,6 +1832,8 @@ export class AnswerFlow {
     }
     const write = new TrackedWrite([item.id], null, null, item.id, op);
     write.withheldLine = withheldLineOf(item, line);
+    write.purgesAtTap = this.#purges;
+    write.positronText = item.positron || this.#drafts.get(item.id)?.positron === true;
     this.#begin(write, line(item));
     return { type: "begun", write, covered, holdMs: this.#deps.holdMs() };
   }
@@ -1838,15 +1863,29 @@ export class AnswerFlow {
   #undigested(write: TrackedWrite, item: Item, kept: { text: string; form: SheetForm } | null): FlowResult {
     this.#end(write);
     if (!write.undoRequested) this.#showLate(L.answerInThePane, "neutral", item.id, write);
-    return kept === null ? refused(L.answerInThePane) : this.#keepRefused(kept.text, item, kept.form, L.answerInThePane);
+    // A Positron item's text is not kept after a purge that came inside the tap (C1.6).
+    if (kept === null || this.#purgedSince(write)) return refused(L.answerInThePane);
+    return this.#keepRefused(kept.text, item, kept.form, L.answerInThePane);
   }
 
-  // `write` goes as `draft`: under its message id, carrying it, the draft kept in its item's sheet while the call is out.
-  #carry(write: TrackedWrite, draft: SheetDraft): SheetDraft {
-    this.#setDraft(draft, write.target);
+  // `write` goes as `draft`: under its message id, carrying it, the draft
+  // kept in its item's sheet while the call is out; and gives the draft it
+  // carries. After a purge that came inside the tap of a write whose text is
+  // a Positron item's, it goes under the id all the same, but carries
+  // nothing, and no draft is set: null (C1.6).
+  #carry(write: TrackedWrite, draft: SheetDraft): SheetDraft | null {
     write.answerId = draft.messageId;
+    if (this.#purgedSince(write)) return null;
+    this.#setDraft(draft, write.target);
     write.sheet = draft;
     return draft;
+  }
+
+  // Whether a purge of Positron text came since the tap of `write`, a Reply
+  // or a held Chat whose text is a Positron item's: the purge found nothing
+  // of this write to forget, so nothing of it is set after it.
+  #purgedSince(write: TrackedWrite): boolean {
+    return write.positronText && this.#purges !== write.purgesAtTap;
   }
 
   // Sends `write`, a Reply or a held Chat under `messageId`, by the call
@@ -1909,7 +1948,7 @@ export class AnswerFlow {
           this.#showUnsent(write, code === "confirm_command" ? L.notSentSend : reason);
         });
         // hera's `item_changed`: the item is read again, so that the next Send goes against it as it stands (C3.3).
-        if (code === "item_changed") await this.#readItemAgain(itemId);
+        if (code === "item_changed") await this.#readItemAgain(itemId, write.purgesAtTap);
         this.#tellIfChanged(reply, itemId);
         return came(refused(reason), null, code);
       }
@@ -1976,12 +2015,25 @@ export class AnswerFlow {
   // Positron item's as a Positron draft is kept, in memory until the purge.
   // A read that brings nothing leaves what the flow held; a pairing that
   // ended meanwhile keeps nothing.
-  async #readItemAgain(itemId: string): Promise<void> {
+  //
+  // The read belongs to the tap that led to it, whose count of purges is
+  // `purgesAtTap`: a Positron item's copy is kept only while no purge has
+  // come since that tap, during its POST or during this read, since a read
+  // begun before a purge keeps nothing when it returns after it (C1.6). A
+  // count taken as the read begins would let through the purge of a page
+  // hidden while the POST was out. The item's draft, which that purge did
+  // not know for a Positron item's, then goes too, from the sheet and from
+  // the store, as the purge would have taken it.
+  async #readItemAgain(itemId: string, purgesAtTap: number): Promise<void> {
     const reply = await this.#call(() => readItem(itemId));
     if (reply.type !== "accepted") return;
     const item = reply.value.item;
     if (item.id !== itemId || item.withheld) return;
     this.#changing(() => {
+      if (item.positron && this.#purges !== purgesAtTap) {
+        this.#dropDraft(itemId);
+        return;
+      }
       this.#reread.set(itemId, item);
       if (item.positron) this.#turnPositron(itemId);
     });

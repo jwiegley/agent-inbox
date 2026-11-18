@@ -2151,6 +2151,168 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     expect(barLine(p, POLL)).toBe("Marked read \u00B7 ares-pipeline");
   });
 
+  // The purge as the session makes it (C1.6): the flow forgets its Positron drafts and withholds its titles.
+  const purge = (w: World): void => {
+    w.flow.forgetPositronDrafts();
+    w.flow.withholdPositronTitles();
+  };
+
+  // C1.6: a read begun before a purge keeps nothing when it returns after
+  // it. The flow's own read of an item, after hera's 409 `item_changed` on a
+  // Reply, belongs to the tap that led to it: a purge that came since the
+  // tap, while the POST was out or while the read was, leaves the Positron
+  // copy unkept, so that the sheet of a hidden page draws no Positron words
+  // again. A Positron draft the purge could not yet know, of an item the
+  // read shows to be Positron's now, goes as the purge would have taken it.
+  // A personal item's copy is kept across a purge, as its draft is.
+  it("aPositronCopyReadAgainAcrossAPurgeIsNotKept", async () => {
+    const fetched = fetchedPositron(), stored = sample(POSITRON);
+    const whole: Scripted = { status: 200, json: { item: { ...fetched, rev: fetched.rev + 1 } } };
+    const paths = (w: World): string[] => w.f.requests.map((request) => request.method + " " + request.path);
+
+    // The purge while the read is out.
+    const w = await world();
+    w.f.on("POST", replyOf(POSITRON), refuses(409, "item_changed", CHANGED));
+    const reading = gate(w.f, "GET", wholeOf(POSITRON), whole);
+    const sent = w.flow.reply(show(fetched), "gpu-3 first");
+    await arrived(w.f, 2);
+    purge(w);
+    reading.open();
+    expect(await sent).toEqual(refusedWith(CHANGED));
+    expect(paths(w)).toEqual(["POST " + replyOf(POSITRON), "GET " + wholeOf(POSITRON)]);
+    expect(w.flow.sheetItem(stored), "the purge during the read").toBe(stored);
+    expect(draftOf(w, POSITRON)).toBeNull();
+
+    // The purge while the POST is out, the read begun after it.
+    const g = await world();
+    const posting = gate(g.f, "POST", replyOf(POSITRON), refuses(409, "item_changed", CHANGED));
+    g.f.on("GET", wholeOf(POSITRON), whole);
+    const posted = g.flow.reply(show(fetched), "gpu-3 first");
+    await arrived(g.f, 1);
+    purge(g);
+    posting.open();
+    expect(await posted).toEqual(refusedWith(CHANGED));
+    expect(paths(g)).toEqual(["POST " + replyOf(POSITRON), "GET " + wholeOf(POSITRON)]);
+    expect(g.flow.sheetItem(stored), "the purge during the POST").toBe(stored);
+    expect(draftOf(g, POSITRON)).toBeNull();
+
+    // With no purge since the tap the copy is kept, until the next purge.
+    const c = await world();
+    c.f.on("POST", replyOf(POSITRON), refuses(409, "item_changed", CHANGED));
+    c.f.on("GET", wholeOf(POSITRON), whole);
+    purge(c);                                                                           // an earlier purge is no purge of this tap
+    expect(await c.flow.reply(show(fetched), "gpu-3 first")).toEqual(refusedWith(CHANGED));
+    expect([c.flow.sheetItem(stored).withheld, c.flow.sheetItem(stored).rev, draftOf(c, POSITRON)?.positron]).toEqual([false, fetched.rev + 1, true]);
+    purge(c);
+    expect([c.flow.sheetItem(stored), draftOf(c, POSITRON)]).toEqual([stored, null]);
+
+    // A personal item the read shows to be Positron's now, across a purge: no copy, and its draft goes from memory and from the store.
+    const opened = dialog(POLL);
+    const now = { ...(parseJson(fixture("c17-poll-r6")) as Record<string, unknown>), rev: 3, ask: "Write both migrations now?" };
+    const t = await world();
+    const turning = gate(t.f, "POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
+    t.f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...now, positron: true } } });
+    const turned = t.flow.reply(show(opened), "Both.");
+    await arrived(t.f, 1);
+    await settle();
+    expect(await t.drafts.get(POLL), "the personal draft is mirrored while the call is out").toBe("Both.");
+    purge(t);
+    turning.open();
+    await turned;
+    await settle();
+    expect([t.flow.sheetItem(opened), draftOf(t, POLL), await t.drafts.get(POLL)]).toEqual([opened, null, null]);
+
+    // A personal item's copy is kept across a purge, and its draft with it.
+    const p = await world();
+    const personal = gate(p.f, "POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
+    p.f.on("GET", wholeOf(POLL), { status: 200, json: { item: now } });
+    const kept = p.flow.reply(show(opened), "Both.");
+    await arrived(p.f, 1);
+    purge(p);
+    personal.open();
+    await kept;
+    expect([p.flow.sheetItem(opened).rev, draftOf(p, POLL)?.text]).toEqual([3, "Both."]);
+  });
+
+  // A Reply's and a No, then chat's tap waits once before its call, for the
+  // digest, and sets the draft the call carries after that wait. A purge
+  // inside it finds no such draft to forget: so for text that is a Positron
+  // item's the write then goes under its message id and carries nothing, and
+  // a lost call, hera's refusal or an Undo puts nothing back, as after a
+  // purge that came once the POST was out (C1.6).
+  it("aPositronDraftIsNotSetAfterAPurgeThatCameInsideTheTap", async () => {
+    const fetched = fetchedPositron();
+
+    // The call lost.
+    const w = await world();
+    w.f.on("POST", replyOf(POSITRON), { fail: true });
+    w.flow.keepTyping("gpu-3 first", fetched, "reply");
+    const typed = keptDraft(w, POSITRON).messageId;
+    const sent = w.flow.reply(show(fetched), "gpu-3 first");
+    expect(w.f.requests, "the tap still waits for its digest").toEqual([]);
+    purge(w);
+    expect(draftOf(w, POSITRON)).toBeNull();
+    expect(await sent).toEqual(refusedWith(NOT_SENT));
+    expect([draftOf(w, POSITRON), sending(w), posts(w.f).length]).toEqual([null, [], 1]);
+    expect(idsTo(w.f, replyOf(POSITRON))[0], "the purged draft's id is not carried on").not.toBe(typed);
+
+    // hera's refusal.
+    const r = await world();
+    r.f.on("POST", replyOf(POSITRON), refuses(422, "not_answerable", NEEDS_PANE));
+    const refusedReply = r.flow.reply(show(fetched), "gpu-3 first");
+    purge(r);
+    expect(await refusedReply).toEqual(refusedWith(NEEDS_PANE));
+    expect(draftOf(r, POSITRON)).toBeNull();
+
+    // The Reply held, then undone.
+    const u = await world();
+    u.f.on("POST", replyOf(POSITRON), takes("reply", POSITRON, H, "Replied \u00B7 Undo"));
+    u.f.on("DELETE", holdOf(H), cancelled(H, "reply", POSITRON));
+    const held = u.flow.reply(show(fetched), "gpu-3 first");
+    purge(u);
+    expect(heldId(await held)).toBe(H);
+    expect(await u.flow.undo()).toEqual({ type: "undone" });
+    expect([draftOf(u, POSITRON), sending(u)]).toEqual([null, []]);
+
+    // A No, then chat's text on a Positron item, the call lost.
+    const n = await world(), positron = dialog(PERMISSION, { positron: true });
+    n.f.on("POST", chatOf(PERMISSION), { fail: true });
+    const chat = n.flow.heldChat(show(positron), FAST_TESTS, false);
+    purge(n);
+    expect(await chat).toEqual(notHeld(refusedWith(NOT_SENT)));
+    expect([draftOf(n, PERMISSION), posts(n.f).length]).toEqual([null, 1]);
+
+    // A draft that turned Positron, sent on a version shown before it did: nothing of it is set, in memory or in the store.
+    const t = await world();
+    t.f.on("POST", replyOf(POLL), { fail: true });
+    t.flow.keepTyping("Both.", dialog(POLL, { positron: true }), "reply");
+    const old = t.flow.reply(show(dialog(POLL)), "Both.");
+    purge(t);
+    expect(await old).toEqual(refusedWith(NOT_SENT));
+    await settle();
+    expect([draftOf(t, POLL), await t.drafts.get(POLL)]).toEqual([null, null]);
+
+    // A text whose digest cannot be computed is kept with its line, but not a Positron item's after such a purge.
+    const undigested = { ...fetched, ask: "Retry the shard \uD800" };
+    const d = await world();
+    expect(await d.flow.reply(show(undigested), "gpu-3 first")).toEqual(refusedWith(PANE));
+    expect(keptDraft(d, POSITRON).line).toBe(PANE);
+    const e = await world();
+    const failing = e.flow.reply(show(undigested), "gpu-3 first");
+    purge(e);
+    expect(await failing).toEqual(refusedWith(PANE));
+    expect([draftOf(e, POSITRON), e.f.requests]).toEqual([null, []]);
+
+    // A personal item's draft is set as ever: the purge is of Positron text alone.
+    const p = await world();
+    p.f.on("POST", replyOf(POLL), { fail: true });
+    const personal = p.flow.reply(show(dialog(POLL)), "Both.");
+    purge(p);
+    expect(await personal).toEqual(refusedWith(NOT_SENT));
+    await settle();
+    expect([keptDraft(p, POLL).text, keptDraft(p, POLL).line, await p.drafts.get(POLL)]).toEqual(["Both.", NOT_SENT, "Both."]);
+  });
+
   // A live answer whose call was lost keeps its write while its entry waits
   // in the outbox, and the write marks its item, so that the sheet looks for
   // no earlier draft meanwhile. Once the entry has left the outbox another
