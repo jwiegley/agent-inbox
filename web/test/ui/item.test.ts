@@ -3,9 +3,14 @@
 // Markdown as elements, the pinned panel and each answer bar, the screens a
 // later plan fills, the frame's place for the item, and the undo strip with
 // the frame's place for it (4.11). Each is a function of
-// its props that calls no hook, read through `expand`; the screen itself
-// keeps listeners and refs, so what it does is read from its text. How they
-// are laid out is the sheet's.
+// its props that calls no hook, read through `expand`. The screen itself
+// keeps listeners and refs, and no test here can mount it: what it decides
+// is core's or plain code's, held by cases that run it (the model and its
+// wait, what stands over the item, the keys' hands, the screen in front),
+// and what is read from its text here is policy (one model, no history
+// written, no title, no Drop from the menu, no key heard by a sheet) and
+// wiring, the lines that join those pieces to the page. How the parts are
+// laid out is the sheet's.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the star "\u2605".
@@ -275,6 +280,8 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect((panel.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"]])).toEqual([["p", "panel-question", "panel-question"],
       ["pre", "panel-command", "panel-command"], ["p", "option-reason", "panel-clipped"], ["p", "quote", "panel-warning"], ["p", "panel-default", "panel-default"],
       ["div", "panel-proposal", "panel-proposal"], ["div", "item-bar", "bar"]]);
+    // The question can take the focus, which goes to it once the pass has moved on, and stands in no Tab order.
+    expect(byTestId([panel], "panel-question").props.tabindex).toBe(-1);
     expect([textOf(byTestId([panel], "panel-question")), textOf(byTestId([panel], "panel-command")), textOf(byTestId([panel], "panel-clipped")),
       textOf(byTestId([panel], "panel-warning")), textOf(byTestId([panel], "panel-default"))]).toEqual(["Do you want to proceed?", "rm -rf build &&\n  make", "command clipped",
       "Deletes build/", "No deadline. The session waits."]);
@@ -556,10 +563,12 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
     }
   });
 
-  // What the screen and the app's root do, read from their text: the model is
-  // made for the item the route's tag names and closed with its screen; a tag
-  // that names none goes back to the stream with its line; the history is
-  // written through routes.ts alone; and the title is the root's.
+  // The policy the screen and the app's root keep, and their wiring, read
+  // from their text: the model is made for the item the route's tag names,
+  // one and no second, and closed with its screen; a tag that names none goes
+  // back to the stream with its line; the history is written through
+  // routes.ts alone; the title is the root's; and no Drop is sent from the
+  // menu.
   it("theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("void session.resolveTag(tag).then((result) => {");
@@ -699,7 +708,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
       for (const name of ["stream", "item", "settings", "fleet"] as const) expect(withId(frame(layout, name), "strip"), layout + " " + name).toHaveLength(1);
   });
 
-  // What the root and the item's screen do with the strip, the keys, the cover and the size of type, read from their text.
+  // How the root and the item's screen are joined to the strip, the keys, the cover and the size of type, read from their text: each line hands a
+  // press, a key or a drawing to a piece that a case of its own runs, named beside it.
   it("theRootDrawsTheStripAndHandsTheItemsScreenItsKeysAndTheSizeOfType", () => {
     const shell = readText("src/ui/App.tsx");
     // One strip, on every paired screen, whose Undo is the undo of the item's screen where one stands and else of the screen in front (undoTaker, held by keys.test.ts), and the flow's own where no screen takes it.
@@ -757,8 +767,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("if (control === null || control.disabled) return false;\n    control.click();");
     // The context is paged by the part of its height the key map's hand names.
     expect(text).toContain("box?.scrollBy({ top: pages * box.clientHeight });");
-    // After the pass moves on, the focus goes to the new item's question, which can take it.
+    // After the pass moves on, the focus goes to the new item's question, which can take it (thePanelHoldsItsPartsInTheOneOrder).
     expect(text).toContain("root.current?.querySelector<HTMLElement>('[data-testid=\"panel-question\"]')?.focus({ preventScroll: true });");
-    expect(readText("src/ui/item/Panel.tsx")).toContain('<p class="panel-question" data-testid="panel-question" tabindex={-1}>');
   });
 });

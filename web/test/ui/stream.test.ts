@@ -4,8 +4,13 @@
 // the line of an empty stream. Each is a function of its props that calls no
 // hook, read through `expand`; the rows they are given are core's own, made
 // by streamScreen over the wire samples. The screen that holds them keeps
-// listeners, timers and an observer, so what it does is read from its text
-// here and proved in a browser by the end-to-end tests.
+// listeners, timers and an observer, and no test here can mount it: what it
+// decides is core's or plain code's, held by cases that run it (the rows'
+// writes and the list's stillness, the selection, what stands over the list,
+// what a row is handed of its controls, the taker of its keys), and what is
+// read from its text here is policy (no history written, no style, no
+// version kept) and wiring, the lines that join those pieces to the page.
+// A browser proves the whole in the end-to-end tests.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7" and the pill's arrow "\u2191".
@@ -943,21 +948,20 @@ describe("a swipe on a row (S5.6)", () => {
     }
   });
 
-  // The component that hangs the holder on a row, and the screen behind it.
+  // The component that hangs the holder on a row, and the screen behind it:
+  // its wiring, and that it writes no style of its own. What the holder does
+  // with a touch is held by the cases above, which drive it: that only a
+  // touch swipes, that the session is made from what the row offers when the
+  // finger comes down, that one row of a list is swiped at a time, which way
+  // the offset goes and that it is taken back, and the click's count each
+  // press of a row and of its menu is handed on with.
   it("theSwipesRowHoldsATouchOnTheRowAndWritesNoStyleOfItsOwn", () => {
     const text = readText("src/ui/stream/SwipeRow.tsx");
-    // Touch alone: the holder's first word on a pointer that comes down.
-    expect(text).toContain('if (point.pointerType !== "touch") return;');
-    // The session is made at the touch's start, from what the row offers a swipe then and the row's measured width.
-    expect(text).toContain("const session = new SwipeSession(swipeOffer(this.#host.actions()), rowWidth);");
-    // One finger swipes one row of the list: a second ends the swipe of whichever row holds the list's slot.
-    expect(text).toContain("if (this.#slot.held !== null) return this.#slot.held.end();");
+    // The holder is told of a touch with the row's measured width.
     expect(text).toContain("holder.down(event, row.getBoundingClientRect().width);");
     // The offset is the root's --swipe, by the one module that writes a style; the row is marked by its attribute, in Row.
     expect(text).toContain('import { setSwipe } from "../viewport";');
     expect(text).toContain("setOffset: (px) => setSwipe(px),");
-    expect(text).toContain('this.#host.setOffset(phase.name === "leading" ? phase.offset : -phase.offset);');
-    expect(text).toContain("this.#host.setOffset(null);");
     expect(text).not.toMatch(/\.style\b|style=|setProperty|setAttribute|matchMedia/);
     // The row's four events go to the holder; a touch that begins on what stands over the row is not the row's.
     expect(text).toContain("onPointerMove: (event) => holder.move(event), onPointerUp: (event) => holder.up(event), onPointerCancel: (event) => holder.cancel(event),");
@@ -972,20 +976,15 @@ describe("a swipe on a row (S5.6)", () => {
     // A committed answer, and a revealed one's tap, are the screen's swipe answer; a committed Read the row's own action.
     expect(text).toContain("onAnswer: (key, full, clicks) => latest.current.onSwipeAnswer(latest.current.row.itemId, key, full, clicks),");
     expect(text).toContain('onAct: (action, clicks) => latest.current.controls.onAct(latest.current.row.itemId, action, { by: "swipe", clicks }),');
-    // A tap on a button a swipe left goes to the holder with its click's count, and each of the row's presses with the count the browser gives.
+    // A tap on a button a swipe left goes to the holder with its click's count.
     expect(text).toContain("onAct: (action, clicks) => holder.tap(action, clicks),");
-    const row = readText("src/ui/stream/Row.tsx");
-    expect(row).toContain("const act = (event: MouseEvent): void => onAct(action, event.detail);");
-    expect(readText("src/ui/stream/RowMenu.tsx")).toContain("onClick={(event) => onAct(action, event.detail)}>");
-    expect(row).toContain("data-swiping={flag(swipe?.swiping === true)}");
-    expect(row).toContain('data-testid="swipe-label"');
   });
 
   it("theScreenAnswersASwipeThroughTheSessionOnTheVersionDrawn", () => {
     const text = readText("src/ui/stream/StreamScreen.tsx");
-    // The hold and the measurement: a swipe's answer is the session's, by the path swipe, logged as full or not; core's rows make it, on the version drawn (rowWrites.test.ts).
+    // The hold and the measurement: a swipe's answer is the session's, by the path swipe, logged as full or not; core's rows make it, on the version drawn
+    // (rowWrites.test.ts), and are given the session's swipe answer where the screen makes them (theScreenAnswersOnTheVersionDrawnAndWritesThroughTheFlow below).
     expect(text).toContain("const swipeAnswer = (itemId: string, key: string, full: boolean, clicks: number): void => writes.swipeAnswer(itemId, key, full, clicks);");
-    expect(text).toContain("swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),");
     // An item's row is the swipe's; a row kept after its item left is a plain one.
     expect(text).toContain("<SwipeRow key={row.key}");
     expect(text).toContain("onSwipeAnswer={swipeAnswer}");
@@ -993,8 +992,6 @@ describe("a swipe on a row (S5.6)", () => {
     expect(text).toContain("const swipes = useMemo<SwipeSlot>(() => ({ held: null }), [session]);");
     expect(text).toContain("slot={swipes}");
     expect(text).toContain("if (controls === undefined) return <Row key={row.key}");
-    // The answers by a row's button and by a key keep their own paths, which core's rows choose (rowWrites.test.ts).
-    expect(readText("src/core/stream/rowWrites.ts")).toContain('this.#flow.answer(shown, key, press.by === "key" ? "keyboard" : "screen")');
   });
 
   it("theSheetKeepsWhatStandsAtTheEdgeWhereTheRowCameFromAndCutsTheRowAtTheLists", () => {
@@ -1165,9 +1162,12 @@ describe("the review of the answers not sent (S9.5)", () => {
   });
 });
 
-// The screen keeps listeners, timers and an observer, so it is read from its
-// text: what it tells the model and the session, and that it draws through
-// the one value core/ gives.
+// The screen keeps listeners, timers and an observer, so its wiring is read
+// from its text: what it tells the model and the session, which of core's
+// pieces it hands each press and each drawing to, and that it draws through
+// the one value core/ gives. No case here pins a line of core's own source
+// but the one that makes a row's version with copies that are not kept (the
+// screens' review, U5): what core does is held where it is run.
 describe("the stream's screen (S5.7; the design, section 8)", () => {
   const text = readText("src/ui/stream/StreamScreen.tsx");
 
@@ -1346,10 +1346,6 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(reviewed).toMatch(/useEffect\(\(\) => \{\n\s+void review\.open\(\);\n\s+return \(\) => review\.gone\(\);\n\s+\}, \[review\]\);/);
     expect(reviewed).toContain("<ReviewList entries={state.entries} lines={lines} waiting={state.waiting} line={state.line} onSend={(id) => void review.send(id)} onDiscard={(id) => void review.discard(id)} onDone={onClose} />");
     expect(reviewed).not.toMatch(/flow\.(review|sendReviewed|discardReviewed)\(/);
-    const core = readText("src/core/stream/review.ts");
-    expect(core).toContain("entries = await this.#deps.flow.review();");
-    expect(core).toContain("this.#deps.flow.sendReviewed(id)");
-    expect(core).toContain("await this.#deps.flow.discardReviewed(id);");
     expect(reviewed).toContain('<SheetShell kind="review" title={L.notSent} onClose={onClose} dialogRef={dialog}>');
   });
 
