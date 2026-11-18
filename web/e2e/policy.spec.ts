@@ -30,6 +30,11 @@ const TITLE = /^Inbox( \(\d+\))?$/;
 
 const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
 
+// The page's own worker is part of what is held to the policy here: it is
+// registered through the one policy, asks for its script, and opens the one
+// cache. So these tests run on a profile whose pages may register it.
+test.use({ pageWorker: "allow" });
+
 // The paired page at `path`, once it shows that route and its line reads live.
 // These tests load the page route after route, so every load of theirs is
 // paced against the gateway's limit by address (`paced`, fixtures.ts).

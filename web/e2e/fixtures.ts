@@ -1,5 +1,7 @@
 // The fixtures of every end-to-end spec: the browser's profiles, which are
-// persistent contexts on directories of the run's own; the pairing of one with
+// persistent contexts on directories of the run's own, their pages under no
+// service worker unless a spec's file allows one, and reading their
+// visibility from the test; the pairing of one with
 // no one at the terminal; and the guard, which fails a test whose page broke a
 // rule of the policy, asked another origin for anything, threw, or wrote an
 // error to the console. And what more than one spec needs beside them: the
@@ -90,12 +92,45 @@ async function watch(context: BrowserContext, origin: string): Promise<void> {
   });
 }
 
+// The name, on a page's `window`, of what its `document.visibilityState` reads.
+export const VISIBILITY = "inboxE2eVisibility";
+
+// Every page of `context`, now and later, reads `document.visibilityState`
+// and `document.hidden` from a value that the test sets (setVisibility,
+// support/page.ts), `visible` at each load: a headless engine tells no page
+// that it is hidden. The two are redefined on the prototype, so that a
+// property a test puts on the document itself, and takes away again, still
+// reads as the test left it.
+async function settableVisibility(context: BrowserContext): Promise<void> {
+  await context.addInitScript((name) => {
+    Reflect.set(window, name, "visible");
+    Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get: (): unknown => Reflect.get(window, name) });
+    Object.defineProperty(Document.prototype, "hidden", { configurable: true, get: (): boolean => Reflect.get(window, name) === "hidden" });
+  }, VISIBILITY);
+}
+
 interface Opened { context: BrowserContext; close(): Promise<void> }
+
+// Whether a page of the fixtures' contexts may register the client's service
+// worker. `block` is every spec's, unless its file says otherwise: WebKit
+// hands the requests of a page that a worker controls to no route of a test,
+// though the worker listens for no fetch, so a test's interception would
+// silently not happen there. Under `block` Playwright answers the page's
+// registration itself, with a warning in the console and no worker, and the
+// page runs on without one, as it does in a browser that gives it none. A
+// spec whose subject is the worker asks for `allow` at the top of its file:
+// `test.use({ pageWorker: "allow" })`. It is an option of the worker's
+// scope, since the worker's own profile is opened with it, and Playwright
+// takes such an option for a whole file and for no group of tests: the
+// files that allow run in a worker of their own, after the others of their
+// project, with a profile that is paired for them.
+export type PageWorker = "allow" | "block";
 
 // A persistent context of the project's browser on a new directory under the
 // run's state directory, with the project's viewport and touch, headless, its
-// base URL the gateway's origin. `close` closes it and removes the directory.
-async function open(browser: BrowserType, use: { viewport?: ViewportSize | null; hasTouch?: boolean }, kind: string): Promise<Opened> {
+// base URL the gateway's origin, and its pages' service worker allowed or
+// blocked. `close` closes it and removes the directory.
+async function open(browser: BrowserType, use: { viewport?: ViewportSize | null; hasTouch?: boolean }, kind: string, pageWorker: PageWorker): Promise<Opened> {
   const env = readEnv();
   const profiles = join(env.stateDir, "e2e-browsers");
   mkdirSync(profiles, { recursive: true, mode: 0o700 });
@@ -103,10 +138,11 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
   const remove = (): void => rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   try {
     const context = await browser.launchPersistentContext(directory, {
-      headless: true, baseURL: env.origin, viewport: use.viewport ?? null, hasTouch: use.hasTouch ?? false,
+      headless: true, baseURL: env.origin, viewport: use.viewport ?? null, hasTouch: use.hasTouch ?? false, serviceWorkers: pageWorker,
     });
     try {
       await watch(context, env.origin);
+      await settableVisibility(context);
     } catch (error) {
       await context.close();
       throw error;
@@ -235,10 +271,13 @@ export function assignMarkup(): string {
   }
 }
 
-export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profile: Profile }>({
+export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profile: Profile; pageWorker: PageWorker }>({
+  // No worker over a page, unless the spec's file allows it (PageWorker, above).
+  pageWorker: ["block", { option: true, scope: "worker" }],
+
   // The worker's own profile, paired once, before the first test that uses it.
-  profile: [async ({ playwright, browserName }, use, worker) => {
-    const opened = await open(playwright[browserName], worker.project.use, "profile");
+  profile: [async ({ playwright, browserName, pageWorker }, use, worker) => {
+    const opened = await open(playwright[browserName], worker.project.use, "profile", pageWorker);
     try {
       const paired = await pairIn(opened.context, uniqueName("pw"));
       await paired.page.close();
@@ -273,8 +312,8 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profi
   },
 
   // A profile of the test's own, unpaired, closed and removed after the test.
-  fresh: async ({ playwright, browserName, guard }, use, info) => {
-    const opened = await open(playwright[browserName], info.project.use, "fresh");
+  fresh: async ({ playwright, browserName, guard, pageWorker }, use, info) => {
+    const opened = await open(playwright[browserName], info.project.use, "fresh", pageWorker);
     try {
       await use(opened.context);
     } finally {

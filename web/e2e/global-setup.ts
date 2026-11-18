@@ -64,7 +64,11 @@ export default async function globalSetup(): Promise<void> {
     const servePid = await startServe(stateDir, origin, bundle);
 
     // 6. What the workers read.
-    const env: E2eEnv = { origin, port, stateDir, repoRoot, bundle, galleryDir, servePid, fleet };
+    const env: E2eEnv = {
+      origin, port, stateDir, repoRoot, bundle, galleryDir, servePid, fleet,
+      // Where the development gateway keeps the fleet's files and its tmux server (gateway/README.md): made by `dev-fleet up`.
+      fleetDir: join(stateDir, "fleet"), tmuxDir: join(stateDir, "tmux"),
+    };
     const file = join(stateDir, "e2e-env.json");
     writeFileSync(file, JSON.stringify(env) + "\n", { mode: 0o600 });
     process.env[ENV_VARIABLE] = file;

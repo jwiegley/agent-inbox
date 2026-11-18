@@ -226,7 +226,125 @@ being replaced still shows; the page is left on Settings.
 the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
 `revoke`, the gateway stopped and continued (`pauseGateway`,
 `resumeGateway`), hera's own check of a raw signature (`verifyRaw`) and a
-device name used once (`uniqueName`).
+device name used once (`uniqueName`). `readEnv()` (`e2e/support/env.ts`)
+gives what the setup wrote of the run: the origin and the port, the state
+directory, the bundle's id, the gallery's directory, whether the fleet is up
+(`fleet`), and the two directories of the fleet under the state directory,
+`fleetDir` (its `fleet`, the fleet's files) and `tmuxDir` (its `tmux`, the
+fleet's own tmux server), which are there only while the fleet is up.
+
+**No service worker over a test's page.** The contexts of the fixtures,
+`profile` and `fresh`, are opened with Playwright's `serviceWorkers: "block"`,
+so that no page of an ordinary spec is controlled by a worker and a test's
+route answers for every request of the page, in both engines. A spec whose
+subject is the worker itself asks for a context that allows it, by the
+fixtures' option `pageWorker`, at the top of its file:
+`test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
+`e2e/spikes/s4-policy.spec.ts` and `e2e/look.spec.ts`, one test of which
+counts the worker's cache, do. The reason is WebKit's: it hands the requests
+of a page that a worker controls to no `page.route`, though the worker
+listens for no fetch, so a refusal staged, a sample served or an answer held
+would silently not happen there. Under `block` Playwright answers the page's
+registration itself, with a warning in the console and no worker, and the
+page runs on without one. The option is of the worker's scope, since the
+worker's own profile is opened with it, and Playwright takes such an option
+for a whole file and for no group of tests: the files that allow run in a
+worker process of their own, after the others of their project, on a
+profile that is paired for them. `aRouteAnswersForAPageOfADefaultContext` of
+`e2e/harness.spec.ts` proves the rule in each engine: a route on `/v1/sync`
+is called for a page that was loaded twice, and no worker is registered for
+it or controls it.
+
+**The page's visibility, and its clock.** A headless engine tells no page
+that it is hidden, so both contexts take an init script that has
+`document.visibilityState` and `document.hidden` read a value the test sets,
+`visible` at each load; `setVisibility` (below) sets it and dispatches
+`visibilitychange`. A test that needs a clock of its own installs
+Playwright's on its `fresh` context before the first page
+(`await fresh.clock.install()`), after which the page's timers run as before,
+and moves the page's `Date.now()` by `page.clock.setSystemTime`: in both
+engines the page reads the time that was set, and signs by it
+(`aTestsClockIsItsOwn`). hera takes a signature made within 60 s of its own
+clock, so a test sets the clock back to now before the page signs anything
+that hera is to accept.
+
+**The fixture fleet in a test** (`e2e/support/fleet.ts`). The run has one
+fleet, which the four projects use one after another, so what one test
+answered stays answered for the next. Its limits:
+
+- The five panes are `dev-menu`, `dev-prose`, `conductor-dev-steward`,
+  `dev-permission` and `dev-positron`; every other session the fleet lists
+  has no pane.
+- `dev-menu` and `dev-permission` each ask one question at a time. A fresh
+  menu or dialog opens only once the one before it is answered: `openForm`
+  asks for it and takes the fleet's refusal `<title> has a call still open:
+  answer it first` to mean that the form is there.
+- The steward's question, `dev-1`, is asked once for each fleet: its
+  accepted answer, its condition and its receipt can be proved in one
+  project of a run, and in no other after it.
+- The fleet's loop scans every 60 s. `scan` makes a pass by hand beside it
+  (`dev-fleet scan`), so that a test need not wait for the loop's own. The
+  gateway's README does not say that a pass by hand is safe beside the loop;
+  none has failed for it so far, and a test whose `scan` throws for the
+  loop's sake waits for the loop's pass instead, 60 s at the most.
+- The fleet has no form of more than one step and no menu of more than four
+  options: a test draws those from a wire sample, by interception (`alter`).
+- No call of the gateway returns a device's presence: a test reads what the
+  page reported (`watch`).
+- With `INBOX_E2E_NO_FLEET=1` there is no fleet at all: a test that needs
+  it skips on `readEnv().fleet`.
+
+The helpers: `fleet(args)` runs `dev-fleet` with those arguments for the
+run's gateway and gives its status and what it printed; `scan()` is one
+pass, and throws what a failed one wrote; `openForm(title, { esc })` opens a
+fresh menu on `dev-menu` or a fresh dialog on `dev-permission`, with `esc`
+the dialog whose No row takes no text, and then scans; `declare(title,
+args)` declares a question for a session by `inbox-declare`'s own arguments
+and gives the record's id; `paneText(title)` is the pane as tmux shows it;
+`paneKeys(title, keys)` types into it, for a question that is answered in
+the pane; and `fleetFile(name)` says whether the fleet's directory holds a
+file, as `ALWAYS-ALLOW-CHOSEN`, which no test may find there. **A test never
+types into a pane but through `paneKeys`**, and reads one through
+`paneText`: both run tmux with `TMUX` removed and `TMUX_TMPDIR` the run's
+own, and refuse where that directory is not there, so that no test reaches
+another tmux server than the fleet's.
+
+**What a test does to a page** (`e2e/support/page.ts`). `setVisibility(page,
+"hidden" | "visible")` tells the page that it is hidden or shown.
+`goOffline(page)` cuts every call of the page's context to hera
+(`**/v1/**`), as a device without a network has it, makes the page hidden
+and shown so that its open stream ends, and waits until the line reads
+`Offline`; `goOnline(page)` ends that, tells the window `online` and waits
+for `live`. `loseAnswerOnce(page, pathEnds)` lets the first request whose
+path ends so reach hera and then resets the connection, so that hera has
+taken what the page never hears of; its promise resolves, once that has
+happened, with the body the page sent, so a test calls it, has the page
+send, and then awaits it. `alter(page, urlGlob, change)` answers each call
+that the glob names with hera's own answer, its JSON changed by the
+function, the request still signed and still hera's to judge; it gives back
+the function that ends the route, and a glob is held against the whole URL,
+so the sync's is `**/v1/sync*`. `watch(context)` notes every request and
+answer of a context from then on: `bodies(method, pathEnds)` and
+`responses(method, pathEnds)`, the second filled a moment after each answer,
+so a test polls it. `row(page, title)` is the last row of the stream with
+exactly that title, and `openItem(page, title)` opens it and waits until the
+item's screen shows that row's item. `setHold(page, seconds)` writes the
+hold into the page's own `settings` record, John's other settings kept, and
+loads the page again, since Settings' control for it is a later plan's.
+`dump(page)` is everything the page keeps outside its screen, as one JSON
+text: every record of every store of the database `inbox`, a `CryptoKey`
+named by its type alone, the cache storage's names and keys, the title, the
+URL and `history.state`. Chromium writes a line to the console, as an error,
+for each request that `goOffline` or `loseAnswerOnce` cut, and WebKit writes
+none: `takeCutLines(guard)` takes those lines out of the guard, at the
+test's end, since a line arrives a moment after its request. A test that
+changes a sync's or a stream's answer keeps it readable, or expects a
+fault's line and not `Offline`; an event that it adds to a sync carries a
+`seq` above the request's `after`, or it is drawn and not kept.
+`e2e/harness.spec.ts` is the proof of these two files as far as it needs no
+item: the fleet answers `status` and `scan` and shows `dev-menu`'s pane; a
+page goes offline and comes back; a hidden page stops its stream and shows
+its cover; and a test's clock is its own.
 
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.
@@ -382,9 +500,12 @@ state of the gallery that is marked `page` needs its row in the same way.
 
 **A route of a test and the service worker.** WebKit passes the requests of
 a page that a service worker controls by a test's `page.route`, though the
-worker listens for no request; Chromium does not. A paired page of the
-worker's profile is controlled from its second load on. So a test that
-answers the page's own requests (`look.spec.ts` replaces a sync's counts and
+worker listens for no request; Chromium does not. The fixtures' contexts
+therefore block the worker for every spec that does not ask for it (above,
+"No service worker over a test's page"). `look.spec.ts` asks for it, since
+one of its tests counts the worker's cache, and there a paired page of the
+worker's profile is controlled from its second load on. So a test of that
+spec that answers the page's own requests (it replaces a sync's counts and
 holds the stream's opening, whose first frame is hera's own counts) first
 removes the worker's registration in the page and then loads it again, as
 `loadedAnew` of that spec does: the page that loads then is controlled by
