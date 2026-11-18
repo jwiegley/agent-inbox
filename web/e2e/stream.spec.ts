@@ -394,8 +394,9 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
   const width = (await menu.boundingBox())?.width ?? 0;
   const full = Math.ceil(width * 0.6) + 8;
-  // A row that has just come to its place takes no write for the list's settle time, a swipe's release among them
-  // (LIST_SETTLE_MS), though its label shows: the second row came a moment ago, and may have moved the first.
+  // A row that has just come to its place takes no write for the list's settle time (LIST_SETTLE_MS), and a swipe
+  // that begins inside it shows no label and takes nothing, whenever it is lifted: the second row came a moment
+  // ago, and may have moved the first.
   await waitedOut(page, LIST_SETTLE_MS);
 
   // A full swipe on a routine row names what it commits before the finger lifts, and answers when it does.
@@ -1104,4 +1105,92 @@ test("theNoticeLineMovesNoRowAsItComesAndGoes", async ({ page, guard }) => {
     expect(moved(plain.rows, state.rows), about + ", its rows").toEqual([]);
     expect(state.reached, about + ", what a press reaches under the notice").toEqual([]);
   });
+});
+
+// On a phone the second press is a second swipe (the rulings Q8, Q8b and Q26; the closing review's n1 and n6). The
+// first row's answer brings the row under it up beneath the thumb, and a swipe there is aimed at the row that stood
+// there a moment before: released inside the list's settle time it sends nothing; begun inside it and lifted after
+// it, it sends nothing either, since a finger's aim is fixed as it comes down; and the row shows no label for
+// either, so that the screen says so. A swipe begun once the row has stood for its settle time answers it, once.
+test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
+  test.setTimeout(STILLNESS_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("swipe"));
+  const typed = times(paneText("dev-prose"), KEPT);
+  // A routine poll of the test's own beside dev-menu's question, each with an option that a full swipe commits.
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture thumb where it is?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
+  scan();
+  await openStream(page);
+  const menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const menuId = (await menu.getAttribute("data-item")) ?? "";
+  // The list is filtered to those two, so that the one stands right above the other, whichever came first: its
+  // polls, of the group the fleet's own sessions are in.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("filter-sheet")).toHaveCount(0);
+  await expect(page.getByTestId("row")).toHaveCount(2);
+  const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
+  expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
+  const upper = rowOf(page, upperId), lower = rowOf(page, lowerId), label = lower.getByTestId("swipe-label");
+  // The option that a full swipe commits on each row, by its key.
+  const key = (id: string): string => (id === menuId ? "1" : "A");
+  const full = Math.ceil(((await upper.boundingBox())?.width ?? 0) * 0.6) + 8;
+
+  // The page's clock stands from here on, every row having stood at its place for the list's settle time
+  // (LIST_SETTLE_MS). The first row is answered by a full swipe, and the row under it comes up to its place.
+  await stopClock(page);
+  await letPass(page, LIST_SETTLE_MS);
+  let lift = await swipe(upper, 40, full);
+  await expect(upper.getByTestId("swipe-label")).toBeVisible();
+  await lift();
+  await expect(upper).toHaveCount(0);
+  const one = [write(upperId, "answer")];
+  await expect.poll(() => itemWrites(seen)).toEqual(one);
+  await expect(rowButton(lower, "answer:" + key(lowerId)), "the row that came up waits").toBeDisabled();
+
+  // The same swipe at once on the row that came up, released inside its settle time: nothing.
+  const labels: number[] = [];
+  lift = await swipe(lower, 40, full);
+  await expect(lower).toHaveAttribute("data-swiping", "true");
+  labels.push(await label.count());
+  await lift();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a swipe released inside the settle time sent nothing").toEqual(one);
+  // And again, begun inside the settle time and lifted once the row waits no more: nothing either.
+  lift = await swipe(lower, 40, full);
+  await expect(lower).toHaveAttribute("data-swiping", "true");
+  labels.push(await label.count());
+  await letPass(page, LIST_SETTLE_MS);
+  await expect(rowButton(lower, "answer:" + key(lowerId)), "the row waits no more").toBeEnabled();
+  labels.push(await label.count());
+  await lift();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a swipe begun inside the settle time and lifted after it sent nothing").toEqual(one);
+  await expect(lower).toBeVisible();
+  // Neither swipe showed the name of an answer that its release would not send.
+  expect(labels, "the labels shown by the swipes that began inside the settle time").toEqual([0, 0, 0]);
+
+  // A swipe begun now names what it commits, and answers the row, once.
+  lift = await swipe(lower, 40, full);
+  await expect(label).toBeVisible();
+  await lift();
+  await expect.poll(() => itemWrites(seen)).toEqual([...one, write(lowerId, "answer")]);
+  expect(seen.bodies("POST", write(upperId, "answer"))).toEqual([expect.objectContaining({ choice: key(upperId), path: "swipe" })]);
+  expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: key(lowerId), path: "swipe" })]);
+  await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+
+  // Each session takes its one answer in its pane.
+  await page.clock.resume();
+  await paneHolds("dev-menu", STRICT_TAKEN);
+  await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  expect(itemWrites(seen)).toHaveLength(2);
+  await takeSelectReports(guard, browserName, 1);
 });

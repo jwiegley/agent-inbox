@@ -20,6 +20,12 @@
 // - the measurement: the session logs the answer, as full or not, and its
 //   2% rule turns the full swipe off, which the row's actions then follow.
 //
+// And the list's stillness (the ruling Q26): whether the row's writes wait
+// is read when the finger comes down, with what the row offers, and a swipe
+// that began while they waited is offered no full swipe, so that it shows
+// no label and takes nothing at its release, whenever it is lifted. The
+// release is judged again as it comes, as a tap on a revealed button is.
+//
 // Three parts. `swipeOffer` is what a swipe is offered of a row's actions.
 // `SwipeHolder` holds one row's touch: it is plain code over core's session,
 // which a test drives by samples as a pointer gives them, and it asks its
@@ -76,7 +82,8 @@ export interface SwipeSlot { held: SwipeHolder | null }
 export interface SwipeHost {
   // The row's actions as they are drawn now.
   actions: () => RowActions;
-  // The row's writes wait (Row's `busy`).
+  // The row's writes wait (Row's `busy`), as the last drawing has it: a row
+  // that came to its place was drawn so in the drawing that placed it.
   busy: () => boolean;
   // What the row is to draw of the swipe; called when that changes.
   draw: (drawn: SwipeDrawn) => void;
@@ -117,13 +124,14 @@ export class SwipeHolder {
   }
 
   // A pointer came down on the row, which is `rowWidth` wide. A finger
-  // begins a swipe, from what the row offers one now, and shuts the buttons
-  // an earlier one left. A second finger, while one is down on this row or
-  // on another of the list, ends that one's swipe and begins none.
+  // begins a swipe, from what the row offers one now and whether its writes
+  // wait now, and shuts the buttons an earlier one left. A second finger,
+  // while one is down on this row or on another of the list, ends that
+  // one's swipe and begins none.
   down(point: SwipePoint, rowWidth: number): void {
     if (point.pointerType !== "touch") return;
     if (this.#slot.held !== null) return this.#slot.held.end();
-    const session = new SwipeSession(swipeOffer(this.#host.actions()), rowWidth);
+    const session = new SwipeSession(swipeOffer(this.#host.actions()), rowWidth, this.#host.busy());
     session.down(point.clientX, point.clientY);
     this.#touch = { id: point.pointerId, session };
     this.#slot.held = this;

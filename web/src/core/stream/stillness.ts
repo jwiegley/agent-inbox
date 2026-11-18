@@ -34,6 +34,11 @@
 // a button takes a pointer's click only once the pointer has moved over the
 // row again. A row that comes holds only the rows whose places it moves.
 //
+// A swipe is judged twice (the coordinator's ruling Q26): at its release, as
+// every press is (takes), and by when it began, since a finger's aim is
+// fixed as it comes down. A touch that came down while the row's writes
+// waited commits nothing however long it is then held (swipeSession.ts).
+//
 // A key on the selected row is not held by a row's place: the selection is
 // its item's, wherever the row stands, and is cleared when the row leaves
 // (selection.ts).

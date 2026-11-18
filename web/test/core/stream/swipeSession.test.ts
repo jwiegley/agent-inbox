@@ -51,6 +51,31 @@ describe("a swipe's session", () => {
     expect(s.up()).toEqual({ type: "committed", action: { type: "read" }, full: true });     // a notice's trailing full swipe marks it read
   });
 
+  // The ruling Q26: a row's writes wait for a settle time after the row came
+  // to its place, and a finger's aim is fixed as it comes down. So a touch
+  // that began while they waited commits nothing at its release, whenever
+  // that comes: it is never full, shows no label, and leaves its edge's
+  // buttons, each of which then needs a tap of its own.
+  it("aTouchThatBeganWhileTheRowsWritesWaitedCommitsNothingWheneverItLifts", () => {
+    const actions = rowActions(item("c17-poll"), NO_MARKS, true, false);
+    const waited = new SwipeSession(actions, 390, true);
+    waited.down(100, 300); waited.move(340, 302);
+    expect([waited.phase, waited.label]).toEqual([{ name: "leading", offset: 240, full: false }, null]);
+    waited.move(389, 302);
+    expect(waited.label).toBeNull();
+    expect(waited.up()).toEqual({ type: "revealed", edge: "leading", actions: actions.leading });
+    // A notice's trailing swipe, which would mark it read, the same.
+    const notice = new SwipeSession(rowActions(item("notice-stall"), NO_MARKS, true, false), 390, true);
+    notice.down(300, 300); notice.move(20, 300);
+    expect([notice.label, notice.up()]).toEqual([null, { type: "revealed", edge: "trailing", actions: [{ type: "read" }] }]);
+    // A touch that began once they waited no more commits as any does; and so does one that is told nothing of it.
+    for (const session of [new SwipeSession(actions, 390, false), new SwipeSession(actions, 390)]) {
+      session.down(100, 300); session.move(340, 302);
+      expect(session.label).toBe("1 \u00B7 File (2) only \u2605");
+      expect(session.up()).toMatchObject({ type: "committed", action: { type: "answer", key: "1" }, full: true });
+    }
+  });
+
   it("aRevealedEdgeGivesThatEdgesActionsAsTheRowOffersThem", () => {
     const actions = rowActions(item("c17-poll"), NO_MARKS, true, false);
     const s = new SwipeSession(actions, 390);

@@ -974,6 +974,36 @@ describe("a swipe on a row (S5.6)", () => {
     expect([flat.answers, flat.holder.drawn]).toEqual([[], { swiping: false, edge: "leading", label: null }]);
   });
 
+  // The ruling Q26 (the closing review's n1): the settle time judged a swipe
+  // at its release alone, so a full swipe that began on a row inside its
+  // settle time, aimed at the row that stood there a moment before, and was
+  // lifted after it, was committed. Whether the row's writes wait is read
+  // when the finger comes down, as what the row offers is: a swipe that
+  // began while they waited takes nothing at its release, whenever it is
+  // lifted, and the row says so, by showing no label.
+  it("aSwipeThatBeganWhileTheRowsWritesWaitedTakesNothingWheneverItIsLifted", () => {
+    const h = held(item("c17-poll"), { busy: true });
+    h.holder.down(at(100), 390);
+    // The settle time ends while the finger is down: the row's writes wait no more.
+    h.offer.busy = false;
+    h.holder.move(at(340, 302));
+    expect([h.offsets, h.holder.drawn]).toEqual([[240], { swiping: true, edge: null, label: null }]);
+    h.holder.up(at(340, 302));
+    // Nothing is answered; the edge's buttons stand, each a tap of its own.
+    expect([h.answers, h.acts, h.holder.drawn]).toEqual([[], [], { swiping: false, edge: "leading", label: null }]);
+    // A notice's Read by a full swipe from the trailing edge, the same.
+    const read = held(item("notice-stall"), { busy: true });
+    read.holder.down(at(300), 390);
+    read.offer.busy = false;
+    read.holder.move(at(20)); read.holder.up(at(20));
+    expect([read.acts, read.holder.drawn]).toEqual([[], { swiping: false, edge: "trailing", label: null }]);
+    // The next swipe, begun once the row's writes wait no more, answers once.
+    h.holder.down(at(100), 390); h.holder.move(at(340, 302));
+    expect(h.holder.drawn).toEqual({ swiping: true, edge: "leading", label: STAR });
+    h.holder.up(at(340, 302));
+    expect([h.answers, h.clicks]).toEqual([[["1", true]], [0]]);
+  });
+
   // A chat's Done for now is the chat's own screen's (W3): a swipe offers it
   // nowhere, and the full swipe that would commit it is not offered, so that
   // it never commits the action that stands after it.

@@ -13,6 +13,16 @@
 // unreachable, and the release commits only a swipe that is full. The label
 // before the release: `label` names what the release would commit for as
 // long as it would commit it, and is null otherwise.
+//
+// And a touch is judged by when it began (the coordinator's ruling Q26). A
+// row's controls that start a write wait for a settle time after the row
+// came to its place (stillness.ts), and a finger's aim is fixed as it comes
+// down: a swipe that begins on a row inside that time is aimed at the row
+// that stood there a moment before, however long the finger then stays
+// down. So a touch that began while the row's writes waited is never full:
+// it shows no label and commits nothing at its release, whenever that
+// comes, and leaves its edge's buttons, each of which needs a tap of its
+// own, judged when it comes.
 import type { RowAction, RowActions } from "./rowActions";
 import { commitLabel, swipeEnd, swipePhase } from "./swipe";
 import type { SwipePhase } from "./swipe";
@@ -39,8 +49,10 @@ export class SwipeSession {
 
   // `actions` are the row's as it is drawn, and `rowWidth` its width in CSS
   // pixels; a row of no width, one that was not measured, commits nothing.
-  constructor(actions: RowActions, rowWidth: number) {
-    this.#actions = actions;
+  // `waited` says that the row's writes waited as the touch came down: the
+  // touch is then offered neither edge's full swipe.
+  constructor(actions: RowActions, rowWidth: number, waited: boolean = false) {
+    this.#actions = waited ? { ...actions, leadingFullSwipe: false, trailingFullSwipe: false } : actions;
     this.#rowWidth = rowWidth;
   }
 
