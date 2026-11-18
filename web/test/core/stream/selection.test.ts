@@ -9,7 +9,7 @@ import type { KeyAction } from "../../../src/core/app/keyMap";
 import { DrawnStream } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { rowInView, selectedRow, StreamSelection } from "../../../src/core/stream/selection";
+import { clearOfItsFoot, rowInView, selectedRow, StreamSelection } from "../../../src/core/stream/selection";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
@@ -315,6 +315,24 @@ describe("the stream's selection and its keys (section 8)", () => {
     // A second change drops the selection again.
     take([{ ...v2, rev: v2.rev + 1, display_digest: "b".repeat(64) }, notice]);
     expect(sel.selected.get()).toBeNull();
+  });
+
+  // The room the list's scroller keeps at its foot, over which the undo strip
+  // is laid under 700 (the ruling Q25), is no part of what John sees of the
+  // list: a row that stands in it may stand under the strip, so a key that
+  // would write to it only selects it, which brings it clear.
+  it("aRowInTheRoomAtTheScrollersFootIsNotInView", () => {
+    const box = { top: 100, bottom: 700 }, room = 66;
+    expect(clearOfItsFoot(box, room)).toEqual({ top: 100, bottom: 634 });
+    // Whole above the room: in view. Reaching into it, or wholly in it: not.
+    expect(rowInView({ top: 500, bottom: 634 }, clearOfItsFoot(box, room))).toBe(true);
+    expect(rowInView({ top: 600, bottom: 664 }, box)).toBe(true);
+    expect(rowInView({ top: 600, bottom: 664 }, clearOfItsFoot(box, room))).toBe(false);
+    expect(rowInView({ top: 636, bottom: 700 }, clearOfItsFoot(box, room))).toBe(false);
+    // A scroller that keeps no room, as the list's beside a detail, is its whole box; and so is one whose room is no measure.
+    for (const none of [0, -4, Number.NaN]) expect(clearOfItsFoot(box, none), String(none)).toEqual(box);
+    // A room that leaves nothing of the box leaves no row in view.
+    expect(rowInView({ top: 100, bottom: 164 }, clearOfItsFoot(box, 600))).toBe(false);
   });
 
   // Whether a row is within the scroller's box, by the two boxes' tops and

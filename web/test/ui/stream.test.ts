@@ -1424,8 +1424,9 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const effect = writes.key(action, selection, { model: stream, openGroups: openGroups.value, local: session.local.get(), focused: focusedRow, inView });");
     expect(text).not.toContain("selection.effect(");
     expect(text).toMatch(/if \(active === null \|\| list\.current\?\.contains\(active\) !== true\) return null;\n\s+return active\.closest\("li\[data-item\]"\)\?\.getAttribute\("data-item"\) \?\? null;/);
-    expect(text).toContain('const row = rowOf(itemId)?.getBoundingClientRect(), box = list.current?.closest(".scroll")?.getBoundingClientRect();');
-    expect(text).toContain("return row !== undefined && box !== undefined && rowInView(row, box);");
+    // The scroller's box is taken less the room it keeps at its foot, over which the undo strip is laid under 700: a row there may stand under the strip.
+    expect(text).toContain('const row = rowOf(itemId)?.getBoundingClientRect(), scroller = list.current?.closest(".scroll") ?? null;');
+    expect(text).toContain("return row !== undefined && scroller !== null && rowInView(row, clearOfItsFoot(scroller.getBoundingClientRect(), parseFloat(getComputedStyle(scroller).paddingBottom)));");
     // A selected row takes the focus and is brought into view, though it had the focus already.
     expect(text).toMatch(/row\?\.querySelector\("button"\)\?\.focus\(\);\n\s+row\?\.scrollIntoView\(\{ block: "nearest" \}\);/);
     // A row that takes the focus takes the selection.

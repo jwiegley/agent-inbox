@@ -3,6 +3,8 @@
 // could not be resolved and a refusal with no row to sit on. It is one
 // element, in the page from the start, which a reader's software watches:
 // the sheet hides it while it holds nothing, and its tone is its attribute.
+// In the list's pane the sheet lays it over the top of the list, where it
+// takes no room from the rows: its coming and its going move none.
 // What it shows, and for how long, is the board's (core/notice.ts); this
 // draws the board's view and keeps nothing.
 import type { VNode } from "preact";

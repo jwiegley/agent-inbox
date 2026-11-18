@@ -13,7 +13,17 @@
 // is on every paired screen, and takes no room while it is empty: under 700
 // it is the last of what is pinned in the one pane, which on an item is the
 // top of the item; from 700 it stands at the top of the detail column, under
-// that column's bar, and the list has none. The roots' entries
+// that column's bar, and the list has none.
+//
+// In the list's pane neither of the two takes room from the list, with
+// words or without: the sheet lays the notice over the top of the list's
+// scroller and the strip over its foot, where the scroller keeps a room for
+// it always (base.css, `.col--list`). Each of them comes, changes and goes
+// while rows can be pressed, and a part that took its room over the
+// scroller would move every row under the finger at each step, with no
+// drawing of the list and so no wait of the list's stillness. So the frame
+// puts no part between the list's bar and its scroller whose height can
+// change while the list stands, but through that sheet. The roots' entries
 // are not here: they are the one navigation's (Nav.tsx), which the app draws
 // beside the frame, so the sidebar holds only what a root puts there, which
 // is nothing yet. The list's scroller holds the stream on the routes
@@ -77,7 +87,10 @@ const IN_DETAIL: readonly Route["name"][] = ["item", "health", "settings"];
 
 // One pane. `head` is what its bar holds, `pinned` what stands between the
 // bar and the scroller, and `children` what scrolls. No screen has a pinned
-// part at its foot yet, so the scroller is the pane's last and takes the bottom inset.
+// part at its foot yet, so the scroller is the pane's last and takes the
+// bottom inset. The list's pane is the sheet's grid, in which the notice and
+// the strip among what is pinned are laid over the scroller, and each other
+// pinned part says its row.
 function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?: ComponentChildren; pinned?: ComponentChildren; children?: ComponentChildren }): VNode {
   return (
     <section class={"col col--" + props.which} data-testid={props.testid}>

@@ -60,8 +60,9 @@ export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "o
 // whether an item's row was just drawn anew for a changed version, its
 // settle time not yet passed (RowStillness's changed); the id of the item
 // whose row holds the focus, null while no row of the list does; and whether
-// the row of an item is within the scroller's box (rowInView). The last two
-// are the screen's to read off the page, at the press.
+// the row of an item is within the scroller's box (rowInView), less the room
+// the scroller keeps at its foot (clearOfItsFoot). The last two are the
+// screen's to read off the page, at the press.
 export interface StreamKeyParams { model: StreamModel; openGroups: ReadonlySet<string>; item: (id: string) => Item | null; local: LocalState;
   unreachable: (id: string) => boolean; changed: (id: string) => boolean; focused: () => string | null; inView: (id: string) => boolean }
 
@@ -82,6 +83,15 @@ export function rowInView(row: Span, box: Span): boolean {
   if (!(height > 0) || !(room > 0)) return false;
   const seen = Math.min(row.bottom, box.bottom) - Math.max(row.top, box.top);
   return seen >= Math.min(height, room) - EDGE;
+}
+
+// The scroller's box `box` less the room it keeps at its foot, `room` CSS
+// pixels of its own padding: under 700 the undo strip is laid over that
+// room (base.css, `.col--list`), so a row that stands in it may stand under
+// the strip, and is not within what John sees of the list. A scroller that
+// keeps no room is its whole box, and so is one whose room is no measure.
+export function clearOfItsFoot(box: Span, room: number): Span {
+  return { top: box.top, bottom: box.bottom - (room > 0 ? room : 0) };
 }
 
 // The id of the item whose row reads as selected, one row at most: the row

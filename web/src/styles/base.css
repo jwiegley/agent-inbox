@@ -355,6 +355,64 @@ time {
   padding-bottom: var(--inset-b);
 }
 
+/* The list's pane: what passes over the list takes no room from it, so that
+   no step of it, its coming, its changes or its going, moves a row under a
+   finger or a pointer. The pane is a grid of one column whose last row is
+   the scroller's, and the notice line (4.9) and, under 700, the undo strip
+   (4.11) stand in that row with the scroller, laid over it as the pill is
+   laid over the rows (stream.css). Each part that is pinned in this pane
+   says its row. */
+.col--list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+.col--list > .bar {
+  grid-row: 1;
+}
+
+.col--list > .freshness {
+  grid-row: 2;
+}
+
+.col--list > .failed {
+  grid-row: 3;
+}
+
+.col--list > .scroll,
+.col--list > .notice,
+.col--list > .strip {
+  grid-area: 4 / 1;
+}
+
+/* The notice over the list: at its top, under the freshness line, on the
+   pane's own ground and with a rule under it, so that it reads whatever is
+   under it. */
+.col--list > .notice {
+  align-self: start;
+  z-index: var(--z-notice);
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+/* The strip over the list: at the pane's foot, over the navigation, which
+   takes the bottom inset. A menu of the list's own stands over it. */
+.col--list > .strip {
+  align-self: end;
+  z-index: var(--z-bar);
+}
+
+/* The room the list's scroller keeps at its foot for the strip, always, with
+   a strip or without: as tall as the strip at its tallest, which is its
+   padding, a control's least height, the space under it and the bar of the
+   hold. So the list's last rows can be scrolled clear of the strip, and a
+   row that is brought into view is brought clear of it. */
+.col--list > .scroll--last {
+  padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+  scroll-padding-bottom: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+}
+
 /* A bar: Back where the screen was pushed, the heading or the title, then
    the actions. Its 3rem is its content's, and the top inset is added to it. */
 .bar {
@@ -490,6 +548,17 @@ time {
     grid-area: list;
     background-color: var(--surface);
     border-inline-end: 1px solid var(--line);
+  }
+
+  /* Beside a detail the strip is the detail's: the list keeps no room for
+     one, and its notice stands on the list's ground. */
+  .col--list > .scroll--last {
+    padding-bottom: var(--inset-b);
+    scroll-padding-bottom: 0;
+  }
+
+  .col--list > .notice {
+    background-color: var(--surface);
   }
 
   .col--detail {
@@ -1045,9 +1114,11 @@ time {
 
 /* The notice line (4.9): one passing line for what belongs to no single
    thing on screen, a pinned part of the list under the freshness line. It is
-   in the page from the start and takes no room while it is empty. At most
-   four lines of its text, then it scrolls in itself: its box is measured
-   without its padding, so that the four lines are the text's. */
+   in the page from the start and is not drawn while it is empty; in the
+   list's pane it is laid over the list, and takes no room there with words
+   either (.col--list, above). At most four lines of its text, then it
+   scrolls in itself: its box is measured without its padding, so that the
+   four lines are the text's. */
 .notice {
   flex: none;
   box-sizing: content-box;
@@ -1075,9 +1146,11 @@ time {
 }
 
 /* The undo strip (4.11): the write just made, Undo for the hold, then the
-   outcome. In the page from the start, and no room while it is empty. A
-   raised row with a bar at its start in the colour of its tone: the line,
-   the Undo button at its end and, under them, the bar of the hold. */
+   outcome. In the page from the start, and no room while it is empty; in the
+   list's pane it is laid over the list's foot, and takes no room there with
+   a line either (.col--list, above). A raised row with a bar at its start in
+   the colour of its tone: the line, the Undo button at its end and, under
+   them, the bar of the hold. */
 .strip {
   flex: none;
   display: flex;
@@ -1090,8 +1163,15 @@ time {
   padding: var(--s-3) var(--s-5);
 }
 
+/* Empty, the strip shows nothing and takes no pointer: it has neither
+   padding nor edge, and so no height. It is not taken out of the page, as
+   `display: none` would take it: a reader's software is told of a line that
+   comes into a region it already knows, and would not be told of the first
+   line of one that was not there. */
 .strip:empty {
-  display: none;
+  border: 0;
+  padding: 0;
+  pointer-events: none;
 }
 
 .strip[data-tone="success"] {

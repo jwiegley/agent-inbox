@@ -259,7 +259,9 @@ export async function waitedOut(page: Page, ms: number): Promise<void> {
 }
 
 // How far ahead of now the page's clock is stopped: Playwright's clock stops
-// at a time that is not behind it.
+// at a time that is not behind it. Now is the later of the test's clock and
+// the page's own, which runs ahead of the test's once a test has let more of
+// it pass than passed meanwhile, and is resumed from where it stood.
 const STOPPED_AHEAD_MS = 1_000;
 
 // The clock of a page whose context took Playwright's clock before its first
@@ -271,7 +273,8 @@ const STOPPED_AHEAD_MS = 1_000;
 // a signature made within 60 s of its own: a test stops the clock only once
 // the fleet has drawn what it waits for, and for seconds.
 export async function stopClock(page: Page): Promise<void> {
-  await page.clock.pauseAt(Date.now() + STOPPED_AHEAD_MS);
+  const pages = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(Math.max(Date.now(), pages) + STOPPED_AHEAD_MS);
 }
 
 // The stopped clock of the page moved on by `ms`, its timers that fall due run; it stands again after.

@@ -222,7 +222,7 @@ Shared classes live in `base.css`; a screen's sheet holds its layout and its own
 ### 4.9 Notice line (`.notice`)
 
 - **Purpose.** One passing line for what belongs to no single thing on screen: W2-23's `stream-line` (the two lines of an unresolved link, a refusal with no row to sit on).
-- **Anatomy.** One element in the list pane, under the freshness line; `role="status"`; `--fs-2`; padding `--s-3 --s-6`; at most four lines, then it scrolls inside itself; hidden while empty.
+- **Anatomy.** One element in the list pane, under the freshness line; `role="status"`; `--fs-2`; padding `--s-3 --s-6`; at most four lines, then it scrolls inside itself; hidden while empty. In the list pane it takes no room from the list, with words or without: it is laid over the top of the list's scroller, on the pane's own ground with a `--line` rule under it, so that neither its coming nor its going moves a row under a finger or a pointer (the coordinator's ruling Q25, 2026-11-18).
 - **Rules.** A notice stays until the next replaces it. One that reports success lapses after 4 s, and only if its text is still the one shown. One tied to a condition is removed when the condition ends. A refusal's line is the gateway's own `reason`, as it stands. Tone by `data-tone` (the strip's three: `neutral` `--text`, `success` `--ok`, `warning` `--attention`).
 - **Wording order**, for every line that reports a failure, and the test of any line proposed to C11: what did not happen; why, in the gateway's words; what was kept; the one next act.
 - An outcome that has a home is drawn there and is **not** repeated here: an answer's in the strip, a message's under the message, a field's under the field.
@@ -237,7 +237,7 @@ Shared classes live in `base.css`; a screen's sheet holds its layout and its own
 
 - **Purpose.** The write just made, Undo for the hold, then the outcome for 2 s (W2-10, W2-28).
 - **Anatomy.** In the page from the start, `aria-live="polite"`, `role="status"`, empty while there is nothing (W2-28). When filled: a `.quote--raised` row, the bar by `data-tone` (`neutral` `--line-strong`, `success` `--ok`, `warning` `--attention`); the line (`strip-line`, `--fs-3`, up to two lines; it names what was sent, in the contracts' words); and, while `data-undoable`, the Undo `.btn` at its end. Under the line, while the hold runs, a native `progress` element 0.25rem tall whose `value` property the component moves (a property, not a style); not drawn under reduced motion, and never the only sign of the hold.
-- **Where.** At the top of the item under 700 and of the detail column otherwise (section 8 of the design); at the top of a chat (W3-14).
+- **Where.** At the top of the item under 700 and of the detail column otherwise (section 8 of the design); at the top of a chat (W3-14). In the list's own pane, which holds it under 700, it takes no room from the list: it is laid over the pane's foot, above the navigation, over a room that the list's scroller keeps there always and that is as tall as the strip at its tallest, so that none of its steps moves a row, and empty it stays in the page with no box, for a reader's software to be told of its first line (the coordinator's ruling Q25, 2026-11-18).
 
 ### 4.12 Pinned answer panel (`.panel`)
 

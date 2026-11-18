@@ -491,12 +491,53 @@ describe("base.css", () => {
     });
   });
 
+  // The list's pane (the coordinator's ruling Q25; 4.9, 4.11): what passes
+  // over the list takes no room from it. The notice line and, under 700, the
+  // undo strip stood between the list's bar and its scroller, and took their
+  // room only while they had something to say, so that each step of either
+  // moved every row under a finger. The pane is a grid whose last row is the
+  // scroller's, and the two stand in that row with it: the notice at its top,
+  // over everything of the list, on the pane's own ground; the strip at its
+  // foot, under a menu of the list's; and the scroller keeps a room at its
+  // foot, always, as tall as the strip at its tallest. From 700 the strip is
+  // the detail's, and the list keeps no room for it.
+  it("theListsPaneLaysTheNoticeAndTheStripOverItsScroller", () => {
+    const TWO = "(min-width: 700px)";
+    expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto auto minmax(0, 1fr)" });
+    expectDecls(base, ".col--list > .bar", { "grid-row": "1" });
+    expectDecls(base, ".col--list > .freshness", { "grid-row": "2" });
+    expectDecls(base, ".col--list > .failed", { "grid-row": "3" });
+    // The scroller, the notice and the strip share the one cell: neither of the two takes a row of its own, whose height would be the list's loss.
+    for (const part of [".scroll", ".notice", ".strip"]) expectDecls(base, ".col--list > " + part, { "grid-area": "4 / 1" });
+    expectDecls(base, ".col--list > .notice", { "align-self": "start", "z-index": "var(--z-notice)", "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" });
+    expectDecls(base, ".col--list > .notice", { "background-color": "var(--surface)" }, TWO);
+    expectDecls(base, ".col--list > .strip", { "align-self": "end", "z-index": "var(--z-bar)" });
+    // The room at the scroller's foot is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold.
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "calc(var(--inset-b) + " + room + ")", "scroll-padding-bottom": "calc(" + room + ")" });
+    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "var(--inset-b)", "scroll-padding-bottom": "0" }, TWO);
+    expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
+      .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
+    // No rule of the list's pane gives the notice or the strip a height, a margin or a place of its own outside the scroller's cell, by which it would take room again.
+    const all = rules(base);
+    for (const rule of all.filter((one) => /\.col--list > \.(?:notice|strip)(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|grid-row|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // What changes at 700 stands after the rule it changes, whose weight it has.
+    const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
+    for (const selector of [".col--list > .scroll--last", ".col--list > .notice"]) expect(at(selector, TWO), selector).toBeGreaterThan(at(selector));
+    // An empty strip is in the page still, for a reader's software to be told of its first line: it has no box to speak of, and takes no pointer, and no rule takes it out of the page.
+    expectDecls(base, ".strip:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
+    expect([decl(base, ".strip:empty", "display"), decl(base, ".strip:empty", "visibility")]).toEqual([null, null]);
+  });
+
   // Sheets (4.6), the notice line (4.9), the undo strip (4.11), the pinned
   // answer panel with its reserved slot (4.12) and the quick replies' strip
   // (8). A sheet is a native dialog: fixed to the foot of what the keyboard
   // leaves and at most 85% of it, a centred dialog from 700, the scrim its own
   // backdrop. A notice, a strip, a proposal slot and a replies strip take no
-  // room while they are empty. A tone is a colour beside its words.
+  // room while they are empty; the strip by having no box, since it stays in
+  // the page (theListsPaneLaysTheNoticeAndTheStripOverItsScroller). A tone is
+  // a colour beside its words.
   it("sheetsNoticesTheStripThePanelAndTheReplies", () => {
     const WIDE = "(min-width: 700px)";
     expectDecls(base, ".sheet", {
@@ -528,7 +569,6 @@ describe("base.css", () => {
       "flex": "none", "border-inline-start": "3px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--raised)",
       "padding": "var(--s-3) var(--s-5)",
     });
-    expectDecls(base, ".strip:empty", { "display": "none" });
     expectDecls(base, '.strip[data-tone="success"]', { "border-inline-start-color": "var(--ok)" });
     expectDecls(base, '.strip[data-tone="warning"]', { "border-inline-start-color": "var(--attention)" });
     expectDecls(base, ".strip-line", {

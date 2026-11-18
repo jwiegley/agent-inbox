@@ -77,7 +77,7 @@ import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
 import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, stillWhere, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
-import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
+import { clearOfItsFoot, rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
 import type { RowPress } from "../../core/stream/stillness";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
@@ -545,10 +545,14 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     if (active === null || list.current?.contains(active) !== true) return null;
     return active.closest("li[data-item]")?.getAttribute("data-item") ?? null;
   };
-  // Whether the row of the item `itemId` is within the scroller's box, as the two stand now. A row that is not drawn, or one with no scroller to stand in, is not.
+  // Whether the row of the item `itemId` is within the scroller's box, as the
+  // two stand now: the box less the room the scroller keeps at its foot,
+  // which is its padding there and under 700 the place the undo strip is laid
+  // over, so that a row which may stand under the strip is not counted as
+  // seen. A row that is not drawn, or one with no scroller to stand in, is not.
   const inView = (itemId: string): boolean => {
-    const row = rowOf(itemId)?.getBoundingClientRect(), box = list.current?.closest(".scroll")?.getBoundingClientRect();
-    return row !== undefined && box !== undefined && rowInView(row, box);
+    const row = rowOf(itemId)?.getBoundingClientRect(), scroller = list.current?.closest(".scroll") ?? null;
+    return row !== undefined && scroller !== null && rowInView(row, clearOfItsFoot(scroller.getBoundingClientRect(), parseFloat(getComputedStyle(scroller).paddingBottom)));
   };
   // A row that takes the focus takes the selection (section 8), by Tab or by
   // a press as by J and K, so that the focus and the selection are one

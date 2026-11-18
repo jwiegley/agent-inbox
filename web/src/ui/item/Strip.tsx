@@ -6,7 +6,9 @@
 //
 // The region is in the page from the start, on every paired screen, and
 // holds nothing while there is no strip, so that it takes no room and a
-// reader of the page hears each line as it comes into it. With a strip: the
+// reader of the page hears each line as it comes into it: empty, the sheet
+// gives it no box to speak of, and does not take it out of the page, since
+// a region that was not there is not heard at its first line. With a strip: the
 // line, without the ` \u00B7 Undo` a held write's template ends in (stripLine);
 // while the write can be undone, the Undo button, whose press is the undo of
 // the screen in front; and, under them, the bar of the hold, a native
@@ -16,7 +18,9 @@
 //
 // The frame places it (Frame.tsx): under what is pinned in the one pane
 // under 700 CSS pixels, which on an item is the top of the item, and at the
-// top of the detail column from there.
+// top of the detail column from there. In the list's own pane the sheet lays
+// it over the list's foot, where it takes no room from the rows: none of its
+// steps moves a row.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect } from "preact/hooks";
@@ -56,7 +60,7 @@ export interface StripRegionProps {
 
 // The region, and in it the strip as it stands. It is a function of its
 // props and keeps nothing. With no strip it has no child at all, which is
-// what the sheet's `:empty` asks.
+// what the sheet's `:empty` asks, by which it has no height.
 export function StripRegion({ strip, bar, onUndo }: StripRegionProps): VNode {
   return (
     <div class="strip" role="status" aria-live="polite" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}>
