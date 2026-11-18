@@ -1,0 +1,242 @@
+// The answer bar (S6.4, S6.7, S6.8; the look-and-feel addendum, 4.1 and
+// 4.12): what the pinned panel offers under the question, one drawing for
+// each bar core gives (item/answerBar.ts).
+//
+// - options: the offline line over them while hera cannot be reached; the
+//   option buttons in the bar's layout, each with its key, its whole label
+//   and the first line of its description, the recommended one filled and
+//   marked, every one in the danger's outline on a risky or protected item,
+//   a disabled one with the gateway's reason under it; `More options` past
+//   four; Reply, Chat and More, each with its reason where it is disabled;
+//   and, where the panel offers it, the Context button. While a key has
+//   armed an option (S6.7) that option is drawn armed, the confirming
+//   control stands beside the options, and a reader of the page is told at
+//   once which option Return would send.
+// - stewardNotReady: the reason, the options disabled under it, and More.
+// - needsPane: `Answer in the pane`, the reason, the Pane button, and Not a
+//   question one tap away.
+// - notice: Next, and Chat where the session can take one.
+// - settled, resolved: the line in the answers' place, and Next for an item
+//   that left the stream.
+// - changed: the one button, `Changed \u00B7 Show new version`.
+// - loading: `Positron item`, where the text will be.
+//
+// An option's press is a deliberate tap on a labelled button, which answers
+// (S6.7): the armed look is the keyboard's alone. A control whose press
+// opens a sheet does nothing where its opener is not handed in, and hands
+// its opener the press, whose control takes the focus back when the sheet
+// closes. Every word is the gateway's or a line of core's; it is a function
+// of its props and keeps nothing.
+import { h } from "preact";
+import type { ComponentChildren, JSX, VNode } from "preact";
+import { optionButtons } from "../../core/item/answerBar";
+import type { AnswerBar as Bar, EscapeButton, OptionButton, PanelStyle } from "../../core/item/answerBar";
+import * as L from "../../core/lines";
+import { Button } from "../look/Button";
+import type { ButtonVariant } from "../look/Button";
+
+// What the bar's controls do. Each is the screen's; one that is not given leaves its control with nothing to do.
+export interface BarActions {
+  // A tap on the option of this key.
+  answer: (key: string) => void;
+  // The confirming control beside an armed option.
+  confirm: () => void;
+  // Reply and Chat, each given its press: either may open a sheet.
+  reply?: (event: MouseEvent) => void;
+  chat?: (event: MouseEvent) => void;
+  // A steward question's More.
+  more: () => void;
+  // The sheet of every option, past four, given its press.
+  moreOptions?: (event: MouseEvent) => void;
+  // The Context button: the context comes in front of the panel, or goes back behind it.
+  context: () => void;
+  // The pane of the session that asks the item; null for an item no session asks.
+  pane: (() => void) | null;
+  // Not a question, on an item that needs the pane.
+  notAQuestion: () => void;
+  // Next, on a bar that offers it.
+  next: () => void;
+  // The one button of a bar that says the item changed.
+  showNewVersion: () => void;
+}
+
+export interface AnswerBarProps {
+  bar: Bar;
+  // The item the bar is of, by id: the ids of its reasons are made of it.
+  itemId: string;
+  // The line over the options while hera cannot be reached; null otherwise.
+  offlineLine: string | null;
+  // The key of the option a key has armed; null while none is.
+  armedKey: string | null;
+  // Whether the panel offers its Context button, and whether the context is in front now.
+  contextOffered: boolean;
+  contextFront: boolean;
+  // A write the screen started is under way: the controls that start one wait.
+  busy: boolean;
+  actions: BarActions;
+}
+
+// The options' box. Its layout is the attribute `data-style`, which the
+// look's sheet selects on; the element is made by `h`, since that attribute's
+// name written in a tag reads to the policy's scan as the style attribute.
+function OptionsBox({ layout, children }: { layout: PanelStyle; children: ComponentChildren }): VNode {
+  const named: Record<string, string> = { "data-style": layout, "data-testid": "bar-options" };
+  const attributes: JSX.HTMLAttributes<HTMLDivElement> = { ...named, "class": "panel-options" };
+  return h("div", attributes, children);
+}
+
+// The id of the line that says why the option of `key` is disabled, which its button names as its description.
+function reasonId(itemId: string, key: string): string {
+  return "option-reason-" + itemId + "-" + key;
+}
+
+// One option, on the bar and in the sheet of every option: its key, its
+// label whole, the first line of its description, and the mark of the
+// recommended one. It is named as a row's answer is, `Answer 1: File (2)
+// only, recommended`. On a risky or protected item it has the danger's
+// outline, and never the fill of the recommended one. `testid` says where it
+// stands, and `reason` is the id of the line that says why it is disabled,
+// where it has one.
+export function Option(props: { option: OptionButton; testid: string; reason: string | undefined; risky: boolean; armed: boolean; disabled: boolean; busy: boolean;
+  onAnswer: (key: string) => void }): VNode {
+  const { option } = props;
+  const variants: readonly ButtonVariant[] = props.risky ? ["danger"] : option.recommended ? ["primary"] : [];
+  const stopped = props.disabled || !option.enabled;
+  return (
+    <Button variants={variants} testid={props.testid} data={{ key: option.key, recommended: option.recommended ? "true" : "false" }} armed={props.armed}
+      name={L.answerAction(option.key, option.label, option.recommended)} disabled={stopped} busy={props.busy} describedBy={props.reason}
+      onClick={() => props.onAnswer(option.key)}>
+      <span class="item-option-key">{option.key}</span>
+      <span class="item-option-text">
+        <span class="item-option-label">{option.label}</span>
+        {option.detail !== null && <span class="item-option-detail">{option.detail}</span>}
+      </span>
+      {option.recommended && <span class="item-option-mark" aria-hidden="true">&#9733;</span>}
+    </Button>
+  );
+}
+
+// The options in their box, each disabled one's reason directly under it.
+function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; itemId: string; risky: boolean; armedKey: string | null; disabled: boolean; busy: boolean;
+  onAnswer: (key: string) => void }): VNode {
+  return (
+    <OptionsBox layout={props.layout}>
+      {props.buttons.map((option) => [
+        <Option key={option.key} option={option} testid="option" reason={option.disabledReason === null ? undefined : reasonId(props.itemId, option.key)} risky={props.risky}
+          armed={props.armedKey === option.key} disabled={props.disabled} busy={props.busy} onAnswer={props.onAnswer} />,
+        option.disabledReason !== null && (
+          <p key={"reason-" + option.key} class="option-reason" id={reasonId(props.itemId, option.key)} data-testid="option-reason">{option.disabledReason}</p>
+        ),
+      ])}
+    </OptionsBox>
+  );
+}
+
+// Reply, Chat or More: a quiet button, and under a disabled one why it is.
+function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: boolean;
+  onPress: ((event: MouseEvent) => void) | undefined }): VNode | null {
+  const { which, button } = props;
+  if (button === null) return null;
+  const id = "escape-reason-" + props.itemId + "-" + which;
+  return (
+    <div class="item-escape">
+      <Button variants={["quiet"]} testid={"escape-" + which} disabled={!button.enabled} busy={props.busy} describedBy={button.reason === null ? undefined : id} onClick={props.onPress}>
+        {button.title}
+      </Button>
+      {button.reason !== null && <p class="option-reason" id={id} data-testid="escape-reason">{button.reason}</p>}
+    </div>
+  );
+}
+
+// A bar's line in the answers' place: a quote, which a reader of the page hears as it comes.
+function Line({ line }: { line: string }): VNode {
+  return <p class="quote" role="status" data-testid="bar-line">{line}</p>;
+}
+
+function Next({ onNext, busy }: { onNext: () => void; busy: boolean }): VNode {
+  return <Button variants={["primary"]} testid="bar-next" busy={busy} onClick={onNext}>{L.next}</Button>;
+}
+
+export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions }: AnswerBarProps): VNode {
+  switch (bar.type) {
+    case "options": {
+      const buttons = optionButtons(bar, armedKey);
+      const armed = armedKey === null ? null : buttons.find((button) => button.key === armedKey) ?? null;
+      return (
+        <div class="item-bar" data-testid="bar">
+          {offlineLine !== null && <p class="quote" data-tone="attention" data-testid="bar-offline">{offlineLine}</p>}
+          <Options buttons={buttons} layout={bar.style} itemId={itemId} risky={bar.armed} armedKey={armedKey} disabled={false} busy={busy} onAnswer={actions.answer} />
+          <p class="vh" aria-live="assertive">{armed === null ? null : L.armed(armed.label)}</p>
+          {armed !== null && <Button variants={["danger"]} testid="bar-confirm" name={L.confirm} busy={busy} onClick={actions.confirm}>{L.returnToConfirm}</Button>}
+          <div class="item-escapes">
+            {bar.moreSheet !== null && <Button variants={["quiet"]} testid="more-options" onClick={actions.moreOptions}>{L.moreOptions}</Button>}
+            <Escape which="more" button={bar.more} itemId={itemId} busy={busy} onPress={actions.more} />
+            <Escape which="reply" button={bar.reply} itemId={itemId} busy={busy} onPress={actions.reply} />
+            <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} onPress={actions.chat} />
+            {contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>}
+          </div>
+        </div>
+      );
+    }
+    case "stewardNotReady":
+      return (
+        <div class="item-bar" data-testid="bar">
+          <p class="quote" data-tone="attention" data-testid="bar-reason">{bar.reason}</p>
+          <Options buttons={bar.buttons} layout={bar.style} itemId={itemId} risky={false} armedKey={null} disabled busy={busy} onAnswer={actions.answer} />
+          <div class="item-escapes">
+            <Escape which="more" button={bar.more} itemId={itemId} busy={busy} onPress={actions.more} />
+            {actions.pane !== null && <Button variants={["quiet"]} icon="pane" testid="bar-pane" onClick={actions.pane}>{L.pane}</Button>}
+          </div>
+        </div>
+      );
+    case "needsPane":
+      return (
+        <div class="item-bar" data-testid="bar">
+          <div class="quote" data-tone="attention">
+            <p class="label">{L.answerInThePaneHeading}</p>
+            <p data-testid="bar-reason">{bar.reason}</p>
+          </div>
+          <div class="item-escapes">
+            {actions.pane !== null && <Button variants={["primary"]} icon="pane" testid="bar-pane" onClick={actions.pane}>{L.pane}</Button>}
+            <Button variants={["quiet"]} testid="bar-noise" busy={busy} onClick={actions.notAQuestion}>{L.notAQuestionAction}</Button>
+          </div>
+        </div>
+      );
+    case "notice":
+      return (
+        <div class="item-bar" data-testid="bar">
+          <div class="item-escapes">
+            <Next onNext={actions.next} busy={busy} />
+            <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} onPress={actions.chat} />
+          </div>
+        </div>
+      );
+    case "settled":
+      return (
+        <div class="item-bar" data-testid="bar">
+          <Line line={bar.line} />
+        </div>
+      );
+    case "resolved":
+      return (
+        <div class="item-bar" data-testid="bar">
+          <Line line={bar.line} />
+          <div class="item-escapes">
+            <Next onNext={actions.next} busy={busy} />
+          </div>
+        </div>
+      );
+    case "changed":
+      return (
+        <div class="item-bar" data-testid="bar">
+          <Button variants={["primary"]} testid="bar-changed" onClick={actions.showNewVersion}>{L.changedShowNewVersion}</Button>
+        </div>
+      );
+    case "loading":
+      return (
+        <div class="item-bar" data-testid="bar">
+          <p class="quote" role="status" data-testid="bar-loading">{L.positronItem}</p>
+        </div>
+      );
+  }
+}

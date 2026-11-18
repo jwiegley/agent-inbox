@@ -21,7 +21,7 @@ import type { LinkTarget } from "../../../src/core/markdown/links";
 import { readText } from "../../support/node";
 
 // The page's own origin in these tests.
-const OWN = "https://inbox.vulcan.lan";
+const OWN = "https://inbox.hera.lan";
 
 // Every link a text's inline Markdown writes, at any depth, in order: the words it covers and its destination.
 function written(spans: readonly InlineSpan[]): { words: string; dest: string }[] {
@@ -45,8 +45,8 @@ describe("the link rule and the one place an address is set (P3)", () => {
   it("everyHostileLinkIsRefusedAndDrawnAsItsText", () => {
     const rows = JSON.parse(readText("test/fixtures/links.json")) as { dest: string; target: LinkTarget | null }[];
     expect([rows.length, rows.filter((r) => r.target === null).length]).toEqual([37, 32]);
-    for (const row of rows) expect(linkTarget(row.dest, "https://inbox.vulcan.lan"), JSON.stringify(row.dest)).toEqual(row.target);
-    expect(linkTarget("https://inbox-dev.vulcan.lan/stream", "https://inbox-dev.vulcan.lan")).toBeNull();   // the own origin is whatever the page's is
+    for (const row of rows) expect(linkTarget(row.dest, OWN), JSON.stringify(row.dest)).toEqual(row.target);
+    expect(linkTarget("https://inbox-dev.hera.lan/stream", "https://inbox-dev.hera.lan")).toBeNull();   // the own origin is whatever the page's is
     expect(linkTarget("http://127.0.0.1:7444/stream", "http://127.0.0.1:7444")).toBeNull();
     // The file is ASCII, and no row stands twice.
     expect(readText("test/fixtures/links.json")).toMatch(/^[\x20-\x7e\n]*$/);
@@ -66,7 +66,7 @@ describe("the link rule and the one place an address is set (P3)", () => {
 
   it("the one place an address is set", () => {
     const anchor = { href: "", target: "", rel: "" };
-    setLinkTarget(anchor, linkTarget("https://example.com/a", "https://inbox.vulcan.lan")!);
+    setLinkTarget(anchor, linkTarget("https://example.com/a", OWN)!);
     expect(anchor).toEqual({ href: "https://example.com/a", target: "_blank", rel: "noopener noreferrer" });
   });
 
@@ -79,7 +79,7 @@ describe("the link rule and the one place an address is set (P3)", () => {
     }
     // A host as written: the parser passes over more slashes and takes the first name of the path for the host.
     expect(linkTarget("https:///example.com/a", OWN)).toBeNull();
-    expect(linkTarget("https:////inbox.vulcan.lan/v1/sync", OWN)).toBeNull();
+    expect(linkTarget("https:////inbox.hera.lan/v1/sync", OWN)).toBeNull();
     expect(new URL("https:///example.com/a").href).toBe("https://example.com/a");
     // White space, a control and a format character anywhere, which the parser strips or encodes, and a backslash, which it reads as a slash.
     for (const dest of ["https://example.com/a b", "https://example.com/\u00a0", "https://example.com/\u2028", "https://exa\tmple.com/", "https://exa\nmple.com/",
@@ -92,15 +92,17 @@ describe("the link rule and the one place an address is set (P3)", () => {
       expect(() => new URL(dest), dest).toThrow();
     }
     // A name or a password before the host.
-    for (const dest of ["https://user:pass@example.com/", "https://user@example.com/", "https://:pass@example.com/", "https://inbox.vulcan.lan@example.com/"])
+    for (const dest of ["https://user:pass@example.com/", "https://user@example.com/", "https://:pass@example.com/", "https://inbox.hera.lan@example.com/"])
       expect(linkTarget(dest, OWN), dest).toBeNull();
     // The page's own origin, however it is written; another port or another name is another origin.
-    for (const dest of ["https://inbox.vulcan.lan", "https://inbox.vulcan.lan/", "https://INBOX.VULCAN.LAN/x", "https://inbox.vulcan.lan:443/x", "https://inbox.vulcan.lan:0443/x",
-                        "https://inbox.vulcan.lan?x", "https://inbox.vulcan.lan#x", "https://@inbox.vulcan.lan/x"])
+    for (const dest of ["https://inbox.hera.lan", "https://inbox.hera.lan/", "https://INBOX.HERA.LAN/x", "https://inbox.hera.lan:443/x", "https://inbox.hera.lan:0443/x",
+                        "https://inbox.hera.lan?x", "https://inbox.hera.lan#x", "https://@inbox.hera.lan/x"])
       expect(linkTarget(dest, OWN), dest).toBeNull();
-    expect(linkTarget("https://inbox.vulcan.lan:8443/x", OWN)).toEqual({ href: "https://inbox.vulcan.lan:8443/x", host: "inbox.vulcan.lan:8443" });
-    expect(linkTarget("https://vulcan.lan/x", OWN)).toEqual({ href: "https://vulcan.lan/x", host: "vulcan.lan" });
-    expect(linkTarget("https://inbox.vulcan.lan.example.com/x", OWN)).toEqual({ href: "https://inbox.vulcan.lan.example.com/x", host: "inbox.vulcan.lan.example.com" });
+    expect(linkTarget("https://inbox.hera.lan:8443/x", OWN)).toEqual({ href: "https://inbox.hera.lan:8443/x", host: "inbox.hera.lan:8443" });
+    expect(linkTarget("https://hera.lan/x", OWN)).toEqual({ href: "https://hera.lan/x", host: "hera.lan" });
+    expect(linkTarget("https://inbox.hera.lan.example.com/x", OWN)).toEqual({ href: "https://inbox.hera.lan.example.com/x", host: "inbox.hera.lan.example.com" });
+    // The name production had until 2026-11-18 is another origin now, as staging's is: a link to it is a link.
+    expect(linkTarget("https://inbox.vulcan.lan/stream", OWN)).toEqual({ href: "https://inbox.vulcan.lan/stream", host: "inbox.vulcan.lan" });
     // The address set is the parser's, never the text's: what the text wrote loosely is written as the parser reads it.
     expect(linkTarget("https://EXAMPLE.com:443/a/../b?c%20d", OWN)).toEqual({ href: "https://example.com/b?c%20d", host: "example.com" });
     expect(linkTarget("https://[::1]:7443/x", OWN)).toEqual({ href: "https://[::1]:7443/x", host: "[::1]:7443" });

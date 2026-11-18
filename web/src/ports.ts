@@ -1,8 +1,8 @@
 // The browser's side of core's ports (core/ports.ts): what core takes as an
 // argument because it names nothing of the DOM (the design, 7.1). main.tsx
 // hands these to the app, and a screen copies a text through copyText. And
-// the worker's registration, which main.tsx starts, here so that a test can
-// run it without a browser.
+// the worker's registration and the listening for John's input, which
+// main.tsx starts, here so that a test can run them without a browser.
 import { CHANNEL_NAME } from "./core/ports";
 import type { ChannelPort, LockPort } from "./core/ports";
 import type { JsonValue } from "./core/wire/json";
@@ -123,4 +123,21 @@ export async function registerWorker(container: WorkerContainer, url: string, re
   } catch (error) {
     report("worker not registered: " + (error instanceof Error ? error.name : typeof error));
   }
+}
+
+// The events of the document that are John's input (CC-16; the design,
+// section 8): a key or a pointer going down, and a field's change of text.
+// The last is the text that reaches a field without a key: dictated, pasted
+// from a menu, corrected, or swipe-typed on a phone. The browser fires
+// `input` for a user's change of a field alone, never for a value the page
+// sets, which is CC-16's own line between the two.
+const INPUT_EVENTS: readonly string[] = ["keydown", "pointerdown", "input"];
+
+// Calls `noted` at each event of `target`, the document, that is John's
+// input: presence's touch, and the start of the ten idle minutes after which
+// Positron text goes. Each is heard as it is captured, so that no screen
+// stops it first, and passively: the listener prevents nothing. main.tsx
+// starts it, here so that a test can run it without a browser.
+export function watchInput(target: { addEventListener: (type: string, listener: () => void, options: { capture: boolean; passive: boolean }) => void }, noted: () => void): void {
+  for (const type of INPUT_EVENTS) target.addEventListener(type, noted, { capture: true, passive: true });
 }

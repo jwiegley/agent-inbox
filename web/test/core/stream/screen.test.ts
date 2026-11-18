@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { DrawnStream } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { headerParts, rowOfTag, streamScreen, titleRest } from "../../../src/core/stream/screen";
+import { headerParts, LinkArrival, returnStep, ReturnPlace, rowOfTag, standsAsSheet, stillWhere, streamScreen, titleRest } from "../../../src/core/stream/screen";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -120,6 +120,58 @@ describe("the stream's screen", () => {
     expect(stale).toMatchObject({ type: "item", positron: true, row: { title: "Positron item", line: null } });
   });
 
+  // The screens' review, U4 (ruling Q13): the item a row was drawn from is
+  // derived once, here, and the stream's screen answers on that. A row
+  // presents the copy mergeDisplay picks; a row inside an unreachable host's
+  // group says so; a shut group draws no row, so none of its items is there
+  // to answer; and a row kept after its item left carries none.
+  it("anItemsRowCarriesTheItemItWasDrawnFrom", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const poll = item("c17-poll"), withheld = item("c17-positron");
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const { model, drawn } = drawnOf([poll, withheld]);
+    const p = { view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA };
+    const rowsOf = (screen: ReturnType<typeof streamScreen>) => screen.runs.flatMap((run) => run.rows);
+    const of = (screen: ReturnType<typeof streamScreen>, id: string) => {
+      const found = rowsOf(screen).find((row) => row.type === "item" && row.itemId === id);
+      if (found?.type !== "item") throw new Error("no row of " + id);
+      return found;
+    };
+    // With no copy: the snapshot itself, and no row is grouped.
+    const bare = streamScreen(p);
+    expect([of(bare, POLL).item, of(bare, POLL).grouped, of(bare, POSITRON).item, of(bare, POSITRON).grouped]).toEqual([poll, false, withheld, false]);
+    expect(of(bare, POLL).item).toBe(poll);
+    // The Positron copy where its rev is at least the snapshot's: the row is drawn from the copy, with its text, and that is what an answer is made on.
+    const copied = of(streamScreen({ ...p, rowCopies: new Map([[POSITRON, fetched]]) }), POSITRON);
+    expect([copied.item, copied.row.title, copied.row.line]).toEqual([fetched, "pos-train", "Retry the shard on gpu-7?"]);
+    const ahead = of(streamScreen({ ...p, rowCopies: new Map([[POSITRON, { ...fetched, rev: withheld.rev + 1 }]]) }), POSITRON);
+    expect([ahead.item.rev, ahead.item.ask]).toEqual([withheld.rev + 1, "Retry the shard on gpu-7?"]);
+    // The snapshot where it is the newer: the copy is of an item that is no longer this one, and the row is drawn from the snapshot.
+    const moved = { ...withheld, rev: withheld.rev + 1 };
+    const later = drawnOf([poll, moved]);
+    const stale = of(streamScreen({ ...p, view: later.model.view.get(), drawn: later.drawn, rowCopies: new Map([[POSITRON, fetched]]) }), POSITRON);
+    expect([stale.item, stale.row.title]).toEqual([moved, "Positron item"]);
+
+    // A group that is shut draws no row of its items; open, each is drawn from its item and marked as grouped.
+    const menu = item("clio-menu"), notice = item("notice-stall");
+    const grouped = new StreamModel(() => T0), groupedDrawn = new DrawnStream();
+    grouped.update([poll, menu, notice], counts, down, NO_MARKS);
+    groupedDrawn.update(grouped, false, () => null);
+    const g = { ...p, view: grouped.view.get(), drawn: groupedDrawn };
+    const inner = (screen: ReturnType<typeof streamScreen>) => rowsOf(screen).flatMap((row) => (row.type === "group" ? row.rows : []));
+    expect([inner(streamScreen(g)), rowsOf(streamScreen(g)).filter((row) => row.type === "item").map((row) => row.type === "item" && [row.itemId, row.grouped])]).toEqual([
+      [], [[POLL, false], [notice.id, false]]]);
+    const open = inner(streamScreen({ ...g, openGroups: new Set(["unreachable-blocking-clio"]) }));
+    expect(open.map((row) => row.type === "item" && [row.itemId, row.item, row.grouped])).toEqual([[CLIO_MENU, menu, true]]);
+
+    // A row kept after its item left carries no item to answer on.
+    const kept = drawnOf([poll]);
+    kept.model.update([], counts, null, NO_MARKS);
+    kept.drawn.update(kept.model, true, () => null);
+    const departing = streamScreen({ ...p, view: kept.model.view.get(), drawn: kept.drawn }).runs[0]!.rows[0]!;
+    expect([departing.type, "item" in departing, "grouped" in departing]).toEqual(["departing", false, false]);
+  });
+
   it("aRowKeptAfterItsItemLeftReadsHerasReason", () => {
     const poll = item("c17-poll");
     const { model, drawn } = drawnOf([poll]);
@@ -174,5 +226,126 @@ describe("what the screen's parts take of it", () => {
     expect(rowOfTag(view, CLIO_MENU_TAG)).toEqual({ itemId: CLIO_MENU, group: "unreachable-blocking-clio" });
     expect(rowOfTag(view, CLIO_NOTICE_TAG)).toEqual({ itemId: "page:00112233445566778899aabbccddeeff", group: "unreachable-rest-clio" });
     expect(rowOfTag(view, "0000000000000000")).toBeNull();
+  });
+
+  // The arrival a link is owed is the page's, and is made once (the addendum,
+  // section 6). The list's screen is drawn anew at each return to the Inbox;
+  // the one drawn after the arrival was made is owed nothing, though the page
+  // shows the same item beside it.
+  it("aLinksArrivalIsOwedUntilItIsMadeAndToNoScreenAfter", () => {
+    const link = new LinkArrival(POLL_TAG);
+    expect(link.tag).toBe(POLL_TAG);
+    // Beside its list, on the item it was opened at: owed for as long as the row has yet to be shown.
+    link.shows(false, POLL_TAG);
+    link.shows(false, POLL_TAG);
+    expect(link.tag).toBe(POLL_TAG);
+    link.made();
+    expect(link.tag).toBeNull();
+    // Fleet and back, a row opened and this one opened again: nothing brings it back.
+    link.shows(false, null);
+    link.shows(false, POLL_TAG);
+    expect(link.tag).toBeNull();
+    link.made();
+    expect(link.tag).toBeNull();
+  });
+
+  // Under 700 the item's own screen is the arrival, so a window widened later
+  // owes the row nothing; and a page that went on to another item, or to
+  // none, before the row was shown has left the link.
+  it("aLinksArrivalLapsesInOneColumnAndOnceThePageShowsAnotherItemOrNone", () => {
+    const narrow = new LinkArrival(POLL_TAG);
+    narrow.shows(true, POLL_TAG);
+    expect(narrow.tag).toBeNull();
+    narrow.shows(false, POLL_TAG);                                        // widened to two columns, the item still shown
+    expect(narrow.tag).toBeNull();
+
+    const another = new LinkArrival(POLL_TAG);
+    another.shows(false, CLIO_MENU_TAG);
+    expect(another.tag).toBeNull();
+    another.shows(false, POLL_TAG);                                       // and back to the first
+    expect(another.tag).toBeNull();
+
+    const none = new LinkArrival(POLL_TAG);
+    none.shows(false, null);                                              // Fleet, Health, Settings, Read, or the Inbox with no item open
+    expect(none.tag).toBeNull();
+    none.shows(false, POLL_TAG);
+    expect(none.tag).toBeNull();
+
+    // A page opened at no item owes no row anything, whatever it shows.
+    const plain = new LinkArrival(null);
+    plain.shows(false, null);
+    expect(plain.tag).toBeNull();
+    plain.shows(false, POLL_TAG);
+    expect(plain.tag).toBeNull();
+  });
+
+  // The screens' review, N5 (ruling Q23): Chat from a row asks hera to open
+  // the chat, and for its tag, which may each take seconds; the chat's screen
+  // is pushed only if the page still stands where the act began: the stream's
+  // screen still drawn, and the detail showing the item it showed then, or
+  // none as then.
+  it("anActOfTheStreamsEndsOnlyWhereThePageStillStandsWhereItBegan", () => {
+    expect([stillWhere(null, { tag: null }), stillWhere(POLL_TAG, { tag: POLL_TAG })]).toEqual([true, true]);
+    // John opened an item meanwhile, or another one, or closed the one that was open.
+    expect([stillWhere(null, { tag: POLL_TAG }), stillWhere(POLL_TAG, { tag: CLIO_MENU_TAG }), stillWhere(POLL_TAG, { tag: null })]).toEqual([false, false, false]);
+    // The stream's screen has gone: he is on an item in one column, or on another root.
+    expect([stillWhere(null, null), stillWhere(POLL_TAG, null)]).toEqual([false, false]);
+  });
+
+  // The screens' review, N9 (ruling Q21): a sheet is a modal dialog, which the
+  // browser draws above everything the page draws, the cover among it; so a
+  // sheet is closed when the root is covered. Of what stands over the list,
+  // the review of the answers not sent is always one, and the filter is one in
+  // one column; beside a detail the filter is a panel of the list's own, which
+  // the cover covers, and it stays.
+  it("theReviewIsASheetAndTheFilterIsOneInOneColumn", () => {
+    expect((["one", "two", "three"] as const).map((layout) => [standsAsSheet("review", layout), standsAsSheet("filter", layout)])).toEqual([[true, true], [true, false], [true, false]]);
+  });
+
+  // The screens' review, U6 (ruling Q19). Under 700 the item's screen stands
+  // in the stream's place, so each open of a row takes the list off the
+  // page, and Back draws a new one at its top. The page keeps the tag of the
+  // item last in front there, and the next screen of the stream takes it,
+  // once: no screen drawn after that one is owed it.
+  it("thePlaceJohnComesBackToIsOwedOnceToTheNextScreenOfTheStream", () => {
+    const place = new ReturnPlace();
+    expect(place.take()).toBeNull();
+    // The latest item in front is the place, as the pass moves on from the row John opened; and it stays the place once the pass has ended.
+    place.inFront(true, POLL_TAG);
+    place.inFront(true, CLIO_MENU_TAG);
+    place.inFront(true, null);
+    expect(place.take()).toBe(CLIO_MENU_TAG);
+    expect(place.take()).toBeNull();
+    // An open after the return is a place again.
+    place.inFront(true, POLL_TAG);
+    expect(place.take()).toBe(POLL_TAG);
+    expect(place.take()).toBeNull();
+  });
+
+  // From 700 the list stands beside the item and never left the page: it is owed no place, and a window widened over an item owes none either.
+  it("besideAnItemTheListIsOwedNoPlace", () => {
+    const place = new ReturnPlace();
+    place.inFront(false, POLL_TAG);
+    expect(place.take()).toBeNull();
+    place.inFront(true, POLL_TAG);
+    place.inFront(false, POLL_TAG);
+    expect(place.take()).toBeNull();
+    place.inFront(false, null);
+    expect(place.take()).toBeNull();
+  });
+
+  // What the stream's screen does with the place it took: the group that holds the row is opened first, then the row is arrived at; a tag no row shown is of is owed nothing more.
+  it("thePlaceIsARowToArriveAtOnceItsGroupIsOpen", () => {
+    const model = new StreamModel(() => T0);
+    model.update([item("c17-poll"), item("clio-menu"), item("clio-notice")], counts, down, NO_MARKS);
+    const view = model.view.get(), shut = new Set<string>();
+    expect(returnStep(view, POLL_TAG, shut)).toEqual({ type: "arrive", itemId: POLL });
+    expect(returnStep(view, CLIO_MENU_TAG, shut)).toEqual({ type: "openGroup", group: "unreachable-blocking-clio" });
+    expect(returnStep(view, CLIO_MENU_TAG, new Set(["unreachable-rest-clio"]))).toEqual({ type: "openGroup", group: "unreachable-blocking-clio" });
+    expect(returnStep(view, CLIO_MENU_TAG, new Set(["unreachable-blocking-clio"]))).toEqual({ type: "arrive", itemId: CLIO_MENU });
+    // The item was answered meanwhile, or a filter hides it: nothing.
+    expect(returnStep(view, "0000000000000000", shut)).toEqual({ type: "none" });
+    model.setFilter({ kinds: ["notice"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    expect(returnStep(model.view.get(), POLL_TAG, shut)).toEqual({ type: "none" });
   });
 });

@@ -102,7 +102,9 @@ describe("the opened marks", () => {
 describe("the drafts", () => {
   // S4: the native store dropped the draft in the transaction that wrote the
   // Positron snapshot. Here the draft's own store is told what its item is
-  // now, at the next write of the draft.
+  // now, at the next write of the draft: the flow's, for a draft it holds in
+  // memory, and the session's as it takes a snapshot that turns the item
+  // Positron (test/core/app/session.test.ts).
   it("aPositronSnapshotTakesItsItemsStoredDraft", async () => {
     const personal = "qna:aaaaaaaaaaaa", other = "qna:bbbbbbbbbbbb";
     await drafts.set(personal, "Rename only", { positron: false });

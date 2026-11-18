@@ -58,6 +58,14 @@ export class PositronTextCache {
     }
   }
 
+  // Drops the copy held of the item `id`, if any: hera holds a later version
+  // of it, which could not be read, so the copy is no longer the item as
+  // hera holds it. The epoch stands: whoever fetches says for itself whether
+  // its fetch of that item began before (app/session.ts, `marksOf`).
+  drop(id: string): void {
+    this.#copies.delete(id);
+  }
+
   // Drops every copy held and begins the next epoch, so that no fetch begun
   // before it keeps anything.
   purge(): void {

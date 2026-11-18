@@ -355,6 +355,106 @@ time {
   padding-bottom: var(--inset-b);
 }
 
+/* The list's pane: nothing above the list's scroller changes height while
+   rows can be pressed, so that nothing moves a row under a finger or a
+   pointer but a drawing of the list itself. What passes over the list
+   takes no room from it: the pane is a grid of one column whose last row is
+   the scroller's, and the notice line (4.9), a failed pairing's line and,
+   under 700, the undo strip (4.11) stand in that row with the scroller,
+   laid over it as the pill is laid over the rows (stream.css). And what
+   stands above the scroller for good, the bar with the list's heading and
+   the freshness line, is one line always, whatever its words (below). Each
+   part that is pinned in this pane says its row. */
+.col--list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.col--list > .bar {
+  grid-row: 1;
+}
+
+.col--list > .freshness {
+  grid-row: 2;
+  white-space: nowrap;
+}
+
+/* The list's head is one line always: a second line of the heading or of
+   the freshness line would move every row, and their words change while
+   the list stands, the heading's with hera's counts and the line's with
+   each thing that goes amiss. The heading's name stands whole, and what
+   follows it, which keeps the space before it, is cut at its end; each
+   segment of the freshness line gives way and is cut at its end. The words
+   are in the page whole, for a reader's software, and the line's segments
+   stand whole on Health (4.10). */
+.col--list > .bar > .root-title {
+  display: flex;
+  align-items: baseline;
+}
+
+.col--list > .bar > .root-title > .display {
+  flex: none;
+  white-space: nowrap;
+}
+
+.col--list > .bar > .root-title > .root-title-rest {
+  flex: 1;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col--list > .freshness > .freshness-seg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col--list > .scroll,
+.col--list > .notice,
+.col--list > .failed,
+.col--list > .strip {
+  grid-area: 3 / 1;
+}
+
+/* The notice over the list: at its top, under the freshness line, on the
+   pane's own ground and with a rule under it, so that it reads whatever is
+   under it. */
+.col--list > .notice {
+  align-self: start;
+  z-index: var(--z-notice);
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+/* A failed pairing's line over the list, laid as the notice is, which
+   passes over it where both stand; the pill stands over it. */
+.col--list > .failed {
+  align-self: start;
+  z-index: var(--z-bar);
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+/* The strip over the list: at the pane's foot, over the navigation, which
+   takes the bottom inset. A menu of the list's own stands over it. */
+.col--list > .strip {
+  align-self: end;
+  z-index: var(--z-bar);
+}
+
+/* The room the list's scroller keeps at its foot for the strip, always, with
+   a strip or without: as tall as the strip at its tallest, which is its
+   padding, a control's least height, the space under it and the bar of the
+   hold. So the list's last rows can be scrolled clear of the strip, and a
+   row that is brought into view is brought clear of it. */
+.col--list > .scroll--last {
+  padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+  scroll-padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+}
+
 /* A bar: Back where the screen was pushed, the heading or the title, then
    the actions. Its 3rem is its content's, and the top inset is added to it. */
 .bar {
@@ -394,7 +494,8 @@ time {
 
 /* The root heading (11): the root's name in the display treatment, and the
    rest of a heading that carries counts in its own case. It wraps and never
-   shrinks: nothing here holds it to one line. Its own size is the name's, so
+   shrinks: nothing here holds it to one line; the list's pane does, where a
+   second line would move the rows (.col--list, above). Its own size is the name's, so
    that its line is no taller than the name. */
 .root-title {
   flex: 1;
@@ -490,6 +591,25 @@ time {
     grid-area: list;
     background-color: var(--surface);
     border-inline-end: 1px solid var(--line);
+  }
+
+  /* Beside a detail the strip is the detail's: the list keeps no room for
+     one, and its notice stands on the list's ground. What the scroller
+     keeps at its foot is the bottom inset alone, and a row that is brought
+     into view is brought clear of that too: the two measures are one in
+     each rule, since the keys count a row as seen only above the scroller's
+     padding (the stream's inView). */
+  .col--list > .scroll--last {
+    padding-bottom: var(--inset-b);
+    scroll-padding-bottom: var(--inset-b);
+  }
+
+  .col--list > .notice {
+    background-color: var(--surface);
+  }
+
+  .col--list > .failed {
+    background-color: var(--surface);
   }
 
   .col--detail {
@@ -947,7 +1067,9 @@ time {
 /* A failed pairing's line on a paired page: a pinned part of the list, and
    of the one pane under 700, under the freshness line and in its measure. It
    keeps its height over the pane's scroller, and so stands over the
-   navigation at the foot: the root's grid has no place for it. */
+   navigation at the foot: the root's grid has no place for it. In the
+   list's own pane it is laid over the list's top, and takes no room from
+   the rows (.col--list, above). */
 .col > .failed {
   flex: none;
   margin: 0;
@@ -1045,9 +1167,11 @@ time {
 
 /* The notice line (4.9): one passing line for what belongs to no single
    thing on screen, a pinned part of the list under the freshness line. It is
-   in the page from the start and takes no room while it is empty. At most
-   four lines of its text, then it scrolls in itself: its box is measured
-   without its padding, so that the four lines are the text's. */
+   in the page from the start and takes no room while it is empty; in the
+   list's pane it is laid over the list, and takes no room there with words
+   either (.col--list, above). At most four lines of its text, then it
+   scrolls in itself: its box is measured without its padding, so that the
+   four lines are the text's. */
 .notice {
   flex: none;
   box-sizing: content-box;
@@ -1061,8 +1185,14 @@ time {
   color: var(--text);
 }
 
+/* Empty, the notice shows nothing and takes no pointer: it has neither
+   padding nor edge, and so no height. It is not taken out of the page, as
+   `display: none` would take it, for the reason the strip is not (below):
+   a reader's software is told of a line that comes into a region it knows. */
 .notice:empty {
-  display: none;
+  border: 0;
+  padding: 0;
+  pointer-events: none;
 }
 
 /* Its tone, beside its words: what was done, and what John should know. */
@@ -1075,9 +1205,11 @@ time {
 }
 
 /* The undo strip (4.11): the write just made, Undo for the hold, then the
-   outcome. In the page from the start, and no room while it is empty. A
-   raised row with a bar at its start in the colour of its tone: the line,
-   the Undo button at its end and, under them, the bar of the hold. */
+   outcome. In the page from the start, and no room while it is empty; in the
+   list's pane it is laid over the list's foot, and takes no room there with
+   a line either (.col--list, above). A raised row with a bar at its start in
+   the colour of its tone: the line, the Undo button at its end and, under
+   them, the bar of the hold. */
 .strip {
   flex: none;
   display: flex;
@@ -1090,8 +1222,15 @@ time {
   padding: var(--s-3) var(--s-5);
 }
 
+/* Empty, the strip shows nothing and takes no pointer: it has neither
+   padding nor edge, and so no height. It is not taken out of the page, as
+   `display: none` would take it: a reader's software is told of a line that
+   comes into a region it already knows, and would not be told of the first
+   line of one that was not there. */
 .strip:empty {
-  display: none;
+  border: 0;
+  padding: 0;
+  pointer-events: none;
 }
 
 .strip[data-tone="success"] {
@@ -1115,13 +1254,29 @@ time {
 
 /* The hold's countdown: a native progress, on a line of its own under the
    others, whose value the component moves as a property. It is never the
-   only sign of the hold: the Undo button stands over it. */
+   only sign of the hold: the Undo button stands over it. The page draws its
+   two parts itself, since an engine's own bar differs by engine and by
+   theme, and Chromium's in dark showed no value at all: the element gives up
+   the engine's look and is the track, in the line colour; the engine's bar
+   inside it adds nothing to that; and the value is the accent. The two
+   parts are the engines' own pseudo-elements, which WebKit and Chromium
+   name alike, each in a rule of its own. */
 .strip progress {
   flex: none;
   display: block;
   width: 100%;
   height: 0.25rem;
-  accent-color: var(--accent);
+  appearance: none;
+  border: 0;
+  background-color: var(--line);
+}
+
+.strip progress::-webkit-progress-bar {
+  background-color: transparent;
+}
+
+.strip progress::-webkit-progress-value {
+  background-color: var(--accent);
 }
 
 /* The pinned answer panel (4.12): the question and its answers, fixed at the
@@ -1722,11 +1877,17 @@ kbd {
 
 /* Under a pointer, where the device has one that hovers: a row shows its
    own buttons, a head the table is not sorted by shows its icon, and the pill
-   keeps its fill. */
+   keeps its fill. A row's own control takes no fill there: on a row the soft
+   fill says that it is the selected one, the row the keys act on, and a row
+   under the pointer is told from it by its buttons alone. */
 @media (hover: hover) {
   .row:hover .row-actions {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .row > .btn--row:hover {
+    background-color: transparent;
   }
 
   .table th[aria-sort="none"]:hover .icon {

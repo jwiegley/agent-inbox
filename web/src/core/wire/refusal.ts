@@ -84,3 +84,11 @@ export function decodeRefusal(raw: JsonValue): Refusal {
 export function unreadableRefusal(status: number): Refusal {
   return { error: { code: "", reason: notSentHeraRefused(status), args: null, retry_after_s: null }, winner: null, receipt: null };
 }
+
+// Whether `refusal` is hera's own word: it brought a body of C0.6's, and so
+// a code. One that did not is the device's stand-in for an answer outside
+// 2xx that something between the page and hera composed (`unreadableRefusal`;
+// the design, section 4), and says nothing of what hera did with the call.
+export function isHerasOwn(refusal: Refusal): boolean {
+  return refusal.error.code !== "";
+}

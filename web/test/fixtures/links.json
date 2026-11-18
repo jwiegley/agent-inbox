@@ -3,7 +3,7 @@
 {"dest": "https://EXAMPLE.com", "target": {"href": "https://example.com/", "host": "example.com"}},
 {"dest": "https://example.com:8443/x", "target": {"href": "https://example.com:8443/x", "host": "example.com:8443"}},
 {"dest": "https://\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444/", "target": {"href": "https://xn--e1afmkfd.xn--p1ai/", "host": "xn--e1afmkfd.xn--p1ai"}},
-{"dest": "https://inbox-dev.vulcan.lan/stream", "target": {"href": "https://inbox-dev.vulcan.lan/stream", "host": "inbox-dev.vulcan.lan"}},
+{"dest": "https://inbox-dev.hera.lan/stream", "target": {"href": "https://inbox-dev.hera.lan/stream", "host": "inbox-dev.hera.lan"}},
 {"dest": "http://example.com/", "target": null},
 {"dest": "javascript:alert(1)", "target": null},
 {"dest": "JaVaScRiPt:alert(1)", "target": null},
@@ -32,8 +32,8 @@
 {"dest": "/v1/items", "target": null},
 {"dest": "#top", "target": null},
 {"dest": "", "target": null},
-{"dest": "https://inbox.vulcan.lan/stream", "target": null},
-{"dest": "https://INBOX.vulcan.lan/pair#day6-mTEWr8OgGabwfPAjg", "target": null},
-{"dest": "https://inbox.vulcan.lan:443/v1/sync", "target": null},
-{"dest": "https://inbox.vulcan.lan", "target": null}
+{"dest": "https://inbox.hera.lan/stream", "target": null},
+{"dest": "https://INBOX.hera.lan/pair#day6-mTEWr8OgGabwfPAjg", "target": null},
+{"dest": "https://inbox.hera.lan:443/v1/sync", "target": null},
+{"dest": "https://inbox.hera.lan", "target": null}
 ]

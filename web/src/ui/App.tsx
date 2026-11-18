@@ -7,24 +7,41 @@
 // whole page stands in (the look-and-feel addendum, 3.2): a grid of the one
 // navigation and the frame's panes, laid out by base.css from the width alone.
 // On a paired page it draws the stream of the session in force, which the
-// frame places, and pushes the screen a row opens.
+// frame places, and pushes the screen a row opens; and on the route of an
+// item it draws that item's screen, for the frame to give the detail to,
+// with what the entry's state holds of a screen pushed over the item. And it
+// holds the page's one listener for the keys that act (the design, section
+// 8): what a press does is the key map's to say, and the screen in front
+// does it. It draws the undo strip, on every paired screen, whose Undo is
+// the item's screen's where one stands and else that screen's; it tells the
+// session the page is hidden in the moment it covers it, so that the
+// Positron text goes as the cover comes; and it reads the size of type off
+// the root, which the root then says and the item's screen lays out for.
 import { useSignal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
-import { pageTitle, parseRoute, pushRoute, pushScreen, routePath } from "../core/app/routes";
-import type { Route } from "../core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../core/app/routes";
+import type { HistoryState, Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
+import { typeSizeFor } from "../core/item/answerBar";
+import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
+import { LinkArrival, ReturnPlace } from "../core/stream/screen";
 import type { JsonValue } from "../core/wire/json";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
 import { Nav } from "./Nav";
 import { signalOf } from "./cells";
+import { ItemScreen } from "./item/ItemScreen";
+import { Strip } from "./item/Strip";
+import { frontOf, keyDown, pressOf, undoTaker } from "./keys";
+import type { KeyFronted, KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { StreamScreen } from "./stream/StreamScreen";
 import { watchViewport } from "./viewport";
@@ -49,37 +66,57 @@ function routeOf(pathname: string): Route {
 
 export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const route = useSignal<Route>(routeOf(location.pathname));
+  // What the entry's state holds, as it may be trusted (routes.ts): the
+  // identifiers of the screen and, for a screen pushed over an item, its word.
+  const entry = useSignal<HistoryState>(cleanHistoryState(history.state));
   const layout = useSignal<Layout>(layoutFor(window.innerWidth));
+  // The size of type the page is read at (S6.2; section 8): `large` from
+  // twice the root's font size a browser starts from. It is read off the
+  // root at the start and at each resize, which a zoom of the page is too.
+  const type = useSignal<TypeSize>(typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize)));
   useEffect(() => {
-    // Back and Forward: the path is the browser's, and the route follows it.
+    // Back and Forward: the path and the state are the browser's, and the route follows them.
     const moved = (): void => {
       route.value = routeOf(location.pathname);
+      entry.value = cleanHistoryState(history.state);
     };
     const resized = (): void => {
       layout.value = layoutFor(window.innerWidth);
+      type.value = typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize));
     };
     window.addEventListener("popstate", moved);
     window.addEventListener("resize", resized);
-    // The width was read when the page was first drawn, which is before this
-    // listens: a resize in between was told to no one, so it is read again.
+    // The width and the size of type were read when the page was first drawn,
+    // which is before this listens: a resize in between was told to no one, so
+    // they are read again.
     resized();
     return () => {
       window.removeEventListener("popstate", moved);
       window.removeEventListener("resize", resized);
     };
-  }, [route, layout]);
+  }, [route, layout, type]);
 
-  // The cover (the look's addendum, 4.15): while the page is hidden the root
-  // says so, and the sheet draws the cover over everything, so that a picture
-  // the system takes of a page in the background holds nothing of an item.
+  // The cover (the look's addendum, 4.15; the design, section 8): while the
+  // page is hidden the root says so, and the sheet draws the cover over
+  // everything, so that a picture the system takes of a page in the
+  // background holds nothing of an item. The cover's moment is the purge's:
+  // the session of the pairing in force is told the page is hidden here, in
+  // the listener that covers the root, and with that it drops the Positron
+  // text (C1.6); the page's own listener tells the app the same, whichever of
+  // the two runs first, and the session takes it once. When the page is
+  // shown again the cover goes, the app begins a sync, and the screens read
+  // again what they show. A sheet is a modal dialog, which the browser draws
+  // above the cover: each screen is told that the root is covered, and closes
+  // the sheet that is open over it.
   const covered = useSignal(document.visibilityState === "hidden");
   useEffect(() => {
     const seen = (): void => {
       covered.value = document.visibilityState === "hidden";
+      if (covered.value) app.session.get()?.setVisible(false);
     };
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
-  }, [covered]);
+  }, [covered, app]);
 
   // The phone keyboard rule, for every screen, while the app is mounted (the
   // look's addendum, 3.3). It is kept on the document's root, the element that
@@ -91,15 +128,87 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const navigate = (to: Route): void => {
     if (to.name !== route.value.name) pushRoute(history, to);
     route.value = to;
+    entry.value = cleanHistoryState(history.state);
   };
+
+  // What the item's screen shows, as it says: the tag of the item in front,
+  // which its pass moves on from the one the route names, and whether that
+  // item is a Positron item. Null while no such screen stands.
+  const inFront = useSignal<{ tag: string | null; positron: boolean } | null>(null);
+  // Counts the passes begun anew at the item the route already names: the
+  // item's screen makes a new model when it moves.
+  const pass = useSignal(0);
 
   // A screen pushed over the one shown, as a row's open does: a new entry at
   // the route's path, whose state is what may be kept of `state`, the
-  // identifiers the screen is of. The path already shown gets no second entry.
+  // identifiers the screen is of. What a push to the path already shown comes
+  // to is core's to say (pushStep of routes.ts): no second entry, but for a
+  // screen pushed over the item that is not the one already in front, and a
+  // new pass at the route's item where the item's screen has moved on from
+  // it, so that its row in the list beside the item opens it again.
   const push = (to: Route, state: JsonValue): void => {
-    if (routePath(to) !== routePath(route.value)) pushScreen(history, to, state);
+    const step = pushStep(route.value, to, state, inFront.value, entry.value);
+    if (step.entry) pushScreen(history, to, state);
+    if (step.newPass) pass.value += 1;
     route.value = to;
+    entry.value = cleanHistoryState(history.state);
   };
+
+  // A screen pushed over the item shown, the pane of the session that asks
+  // it or that session itself: a new entry at the same path, since the item
+  // lies under it, whose state names the screen by the client's own word.
+  const pushOver = (state: JsonValue): void => {
+    pushScreen(history, route.value, state);
+    entry.value = cleanHistoryState(history.state);
+  };
+
+  // The route's tag names no item the page can show (D14): the stream stands
+  // in its place, in the same entry, under the line the session shows.
+  const toStream = (): void => {
+    replaceWithPath(history, routePath({ name: "stream" }));
+    route.value = { name: "stream" };
+    entry.value = cleanHistoryState(history.state);
+  };
+
+  // The way back from an item's screen, its Back, Escape and Review: the
+  // browser's own Back where the page pushed the entry, and the stream in the
+  // entry's place where the item's entry is the page's first, as one opened
+  // by its link is, with nothing of the page before it (wayBack of
+  // routes.ts, by what the entry's state holds).
+  const back = (): void => {
+    if (wayBack(entry.value) === "stream") toStream();
+    else history.back();
+  };
+
+  // The keys (section 8). One listener for the page: it reads the press off
+  // the event and what has the focus off the document, and the rest is plain
+  // code (keyDown of ui/keys.ts): which screen is in front on the route
+  // (frontOf), whether a sheet lies over that screen or an answer is armed on
+  // it, what the press comes to there (keyStep, which asks the key map), and
+  // the action handed to the screen, which says whether it took it; a key
+  // that was taken is kept from the browser. The key map holds the
+  // guards (the look's addendum, 12.1 row 12): nothing with Cmd, Ctrl or
+  // Alt, nothing of a text being composed, nothing on an automatic repeat,
+  // and under a sheet only Escape. Return and Space on a button or a link
+  // are that control's own press, and are left to it, but Return while an
+  // answer is armed, which confirms that answer whatever has the focus; and
+  // a repeat of either on a control is stopped, on every route, so that a
+  // key held down presses a control once. The stream's screen takes the
+  // keys of the stream's route and an item's screen those of the item's,
+  // each where it puts itself while it stands; on every other route a key
+  // is the browser's, but for that repeat.
+  const streamKeys = useRef<KeyTaker | null>(null);
+  const itemKeys = useRef<KeyTaker | null>(null);
+  // The screen in front, which takes the keys, under the key map's name for
+  // it; null where none does (frontOf).
+  const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current);
+  useEffect(() => {
+    const down = (event: KeyboardEvent): void => {
+      if (keyDown(document.activeElement, pressOf(event), inFrontNow())) event.preventDefault();
+    };
+    document.addEventListener("keydown", down);
+    return () => document.removeEventListener("keydown", down);
+  }, [route]);
 
   // Whether the heading of the root just gone to is owed the focus: said by a
   // click on an entry, and spent once that root's screen is drawn.
@@ -125,17 +234,36 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
 
   // The session of the pairing in force, and its stream as it now reads.
   const session = signalOf(app.session).value;
+  // The strip's Undo (S6.6): the undo of the item's screen whenever one
+  // stands, which comes back to the item of the write, though a menu or the
+  // filter of the list beside it is open; otherwise that of the screen in
+  // front, as Z is (undoTaker of ui/keys.ts); and where no screen takes it,
+  // the flow's own.
+  const undo = (): void => {
+    const taker = undoTaker(itemKeys.current, inFrontNow()?.taker ?? null);
+    if (taker === null || !taker.act({ type: "undo" })) void session?.flow.undo();
+  };
   const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
-  // The tag of the item the path names, and the tag the page was opened at:
-  // a link's, whose row the stream arrives at (the look's addendum, section 6).
+  // The tag of the item the path names, and the arrival owed to the tag the
+  // page was opened at: a link's, whose row the stream arrives at, once (the
+  // look's addendum, section 6). It is kept for the page's life, here and not
+  // in the stream's screen, which the frame draws anew at each return to the
+  // Inbox and when one column becomes two.
   const shownTag = route.value.name === "item" ? route.value.tag : null;
-  const openedAt = useRef(shownTag);
+  const link = useMemo(() => new LinkArrival(shownTag), []);
+  // The place John comes back to (section 6): under 700 the item's screen
+  // stands in the stream's place, so the root keeps the tag of the item last
+  // in front there, as a value the item's screen does not clear as it goes,
+  // and the next screen of the stream takes it, once.
+  const place = useMemo(() => new ReturnPlace(), []);
 
   // The title carries the count the Inbox entry's badge carries, so that the
-  // two agree; and while the item on screen is a Positron item, as far as the
-  // stream's rows say, it names no count and no item (P9).
+  // two agree; and while the item on screen is a Positron item, as its
+  // screen says, and before that as far as the stream's rows say, it names
+  // no count and no item (P9).
   const counts = signalOf(app.counts).value;
-  const positronOnScreen = shownTag !== null && session !== null && session.stream.rows.some((item) => item.tag === shownTag && item.positron);
+  const positronOnScreen = shownTag !== null && session !== null
+    && (inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));
   const title = pageTitle(titleCount(counts), positronOnScreen);
   useEffect(() => {
     document.title = title;
@@ -175,15 +303,34 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // the failure's line pinned in the list, where the frame places it: the
   // root's grid has no place for a line of its own.
   const failed = framed && step.name === "failed" && <PairFailed line={step.line} />;
+  // The undo strip (4.11): on every paired screen from the start, empty
+  // while the flow has none, where the frame places it.
+  const strip = framed && <Strip session={session} now={now} onUndo={undo} />;
+  // The link's arrival is told what the paired page shows, before the stream
+  // is drawn from it: under 700 its arrival is the item's own screen, and no
+  // row's, and a page that shows another item, or none, has left the link.
+  // And the place John comes back to is told what the item's screen has in
+  // front, while one stands: the stream's screen that is drawn once it has
+  // gone takes the last of it.
+  if (framed && inFront.value !== null) place.inFront(layout.value === "one", inFront.value.tag);
+  if (framed && session !== null) link.shows(layout.value === "one", shownTag);
   // The stream of the session in force, which the frame places in the list.
-  // Under 700 a link's arrival is the item's own screen, and no row's.
+  // Its selected row is the item in front, where an item's screen says which.
   const stream = framed && session !== null && (
-    <StreamScreen app={app} session={session} shownTag={shownTag} arrivalTag={layout.value === "one" ? null : openedAt.current} now={now} timeZone={timeZone} push={push} />
+    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} hidden={covered.value} layout={layout.value} keys={streamKeys} />
   );
+  // The screen of the item the route names, which the frame gives the detail
+  // to, around what it pins there.
+  const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
+    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} onBack={back} onGone={toStream}
+      onShows={(shown) => {
+        inFront.value = shown;
+      }} pinned={pinned} keys={itemKeys} size={type.value} />
+  ));
   return (
-    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>
+    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} stream={stream} streamTitle={streamTitle} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}

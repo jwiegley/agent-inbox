@@ -29,6 +29,12 @@ export function fixture(name: string): string {
   return readText("test/fixtures/wire/" + name + ".json");
 }
 
+// The text of a wire sample of the web client's own, test/fixtures/web/<name>.json: a shape the gateway serves that
+// none of the samples copied from the native app holds.
+export function webSample(name: string): string {
+  return readText("test/fixtures/web/" + name + ".json");
+}
+
 // Writes the file, making the directories above it.
 export function writeText(path: string, text: string): void {
   mkdirSync(dirname(at(path)), { recursive: true });

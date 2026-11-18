@@ -287,12 +287,38 @@ describe("base.css", () => {
     const fills = rules(base).filter((rule) => rule.selector.includes(".freshness-dot") && (rule.decls["background-color"] ?? rule.decls["background"]) !== undefined);
     expect(fills.map((rule) => rule.selector)).toEqual(['.freshness[data-state="live"] .freshness-dot']);
 
-    // The root heading wraps and never shrinks (11): nothing holds it, or a span of it, to one line.
-    const heading = rules(base).filter((rule) => rule.selector.includes(".root-title"));
+    // The root heading wraps and never shrinks (11): nothing holds it, or a span of it, to one line, but in the list's
+    // pane, where a second line would move every row (theListsHeadIsOneLineAlways, below).
+    const heading = rules(base).filter((rule) => rule.selector.includes(".root-title") && !rule.selector.startsWith(".col--list "));
     expect(heading.length).toBeGreaterThan(0);
     for (const rule of heading) {
       for (const property of ["white-space", "text-overflow", "overflow"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
     }
+  });
+
+  // The list's head is one line always (the coordinator's ruling Q28). The
+  // list's heading carries hera's counts after its name, and the freshness
+  // line a segment for each thing amiss; each wrapped where its words were
+  // longer than the list is wide, and a second line of either moved every
+  // row under a finger, with no drawing of the list. In the list's pane the
+  // heading's name stands whole and what follows it is cut at its end, and
+  // every segment of the freshness line gives way and is cut at its end, as
+  // the look cuts a one-line text elsewhere; the words themselves are in the
+  // page whole. Nothing else between the list's bar and its scroller takes a
+  // room that can change: the notice, the strip and a failed pairing's line
+  // are laid over the scroller (theListsPaneLaysTheNoticeAndTheStripOverItsScroller).
+  it("theListsHeadIsOneLineAlways", () => {
+    expectDecls(base, ".col--list > .bar > .root-title", { "display": "flex", "align-items": "baseline" });
+    expectDecls(base, ".col--list > .bar > .root-title > .display", { "flex": "none", "white-space": "nowrap" });
+    // What follows the name keeps the space before it, which a flex item would lose at its start.
+    expectDecls(base, ".col--list > .bar > .root-title > .root-title-rest", { "flex": "1", "min-width": "0", "white-space": "pre", "overflow": "hidden", "text-overflow": "ellipsis" });
+    expectDecls(base, ".col--list > .freshness", { "white-space": "nowrap" });
+    expectDecls(base, ".col--list > .freshness > .freshness-seg", { "min-width": "0", "overflow": "hidden", "text-overflow": "ellipsis" });
+    // The line is a row of its segments that does not wrap, and no rule lets it.
+    expect(decl(base, ".freshness", "display")).toBe("flex");
+    for (const rule of rules(base).filter((one) => /\.freshness(?![\w-])/.test(one.selector))) expect(rule.decls["flex-wrap"], rule.selector + " { flex-wrap }").toBeUndefined();
+    // The one-line text the look cuts elsewhere is cut the same way.
+    expect([decl(base, ".bar-title", "white-space"), decl(base, ".bar-title", "overflow"), decl(base, ".bar-title", "text-overflow")]).toEqual(["nowrap", "hidden", "ellipsis"]);
   });
 
   // Buttons (4.1), tags and chips (4.2). A button is its fill, its boundary and
@@ -491,12 +517,63 @@ describe("base.css", () => {
     });
   });
 
+  // The list's pane (the coordinator's ruling Q25; 4.9, 4.11): what passes
+  // over the list takes no room from it. The notice line and, under 700, the
+  // undo strip stood between the list's bar and its scroller, and took their
+  // room only while they had something to say, so that each step of either
+  // moved every row under a finger. The pane is a grid whose last row is the
+  // scroller's, and the two stand in that row with it: the notice at its top,
+  // over everything of the list, on the pane's own ground; the strip at its
+  // foot, under a menu of the list's; and the scroller keeps a room at its
+  // foot, always, as tall as the strip at its tallest. From 700 the strip is
+  // the detail's, and the list keeps no room for it.
+  it("theListsPaneLaysTheNoticeAndTheStripOverItsScroller", () => {
+    const TWO = "(min-width: 700px)";
+    expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto minmax(0, 1fr)" });
+    expectDecls(base, ".col--list > .bar", { "grid-row": "1" });
+    expectDecls(base, ".col--list > .freshness", { "grid-row": "2" });
+    // The scroller, the notice, a failed pairing's line and the strip share the one cell: none of the three takes a row of its own, whose height would be the list's loss.
+    for (const part of [".scroll", ".notice", ".failed", ".strip"]) expectDecls(base, ".col--list > " + part, { "grid-area": "3 / 1" });
+    expectDecls(base, ".col--list > .notice", { "align-self": "start", "z-index": "var(--z-notice)", "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" });
+    expectDecls(base, ".col--list > .notice", { "background-color": "var(--surface)" }, TWO);
+    // A failed pairing's line is laid as the notice is (Q28), under it where both stand, and under the pill.
+    expectDecls(base, ".col--list > .failed", { "align-self": "start", "z-index": "var(--z-bar)", "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" });
+    expectDecls(base, ".col--list > .failed", { "background-color": "var(--surface)" }, TWO);
+    expectDecls(base, ".col--list > .strip", { "align-self": "end", "z-index": "var(--z-bar)" });
+    // The room at the scroller's foot is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold.
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "calc(var(--inset-b) + " + room + ")", "scroll-padding-bottom": "calc(var(--inset-b) + " + room + ")" });
+    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "var(--inset-b)", "scroll-padding-bottom": "var(--inset-b)" }, TWO);
+    // In each rule the room a row is brought clear of is the room the scroller keeps: the keys count a row as seen only above the scroller's padding
+    // (clearOfItsFoot), and a row that J brought into view flush with the foot, on a device with a bottom inset, would never count as seen.
+    for (const media of [undefined, TWO])
+      expect(decl(base, ".col--list > .scroll--last", "scroll-padding-bottom", media), media ?? "under 700").toBe(decl(base, ".col--list > .scroll--last", "padding-bottom", media));
+    expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
+      .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
+    // No rule of the list's pane gives the notice or the strip a height, a margin or a place of its own outside the scroller's cell, by which it would take room again.
+    const all = rules(base);
+    for (const rule of all.filter((one) => /\.col--list > \.(?:notice|failed|strip)(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|grid-row|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // What changes at 700 stands after the rule it changes, whose weight it has.
+    const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
+    for (const selector of [".col--list > .scroll--last", ".col--list > .notice", ".col--list > .failed"]) expect(at(selector, TWO), selector).toBeGreaterThan(at(selector));
+    // An empty strip is in the page still, for a reader's software to be told of its first line: it has no box to speak of, and takes no pointer, and no rule takes it out of the page.
+    expectDecls(base, ".strip:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
+    expect([decl(base, ".strip:empty", "display"), decl(base, ".strip:empty", "visibility")]).toEqual([null, null]);
+    // And so is an empty notice (Q28), whose rule stands after the list's pane's, which gives a notice its edge.
+    expectDecls(base, ".notice:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
+    expect([decl(base, ".notice:empty", "display"), decl(base, ".notice:empty", "visibility")]).toEqual([null, null]);
+    expect(at(".notice:empty")).toBeGreaterThan(at(".col--list > .notice"));
+  });
+
   // Sheets (4.6), the notice line (4.9), the undo strip (4.11), the pinned
   // answer panel with its reserved slot (4.12) and the quick replies' strip
   // (8). A sheet is a native dialog: fixed to the foot of what the keyboard
   // leaves and at most 85% of it, a centred dialog from 700, the scrim its own
   // backdrop. A notice, a strip, a proposal slot and a replies strip take no
-  // room while they are empty. A tone is a colour beside its words.
+  // room while they are empty; the strip by having no box, since it stays in
+  // the page (theListsPaneLaysTheNoticeAndTheStripOverItsScroller). A tone is
+  // a colour beside its words.
   it("sheetsNoticesTheStripThePanelAndTheReplies", () => {
     const WIDE = "(min-width: 700px)";
     expectDecls(base, ".sheet", {
@@ -520,7 +597,6 @@ describe("base.css", () => {
       "flex": "none", "font-size": "var(--fs-2)", "padding": "var(--s-3) var(--s-6)", "max-height": "calc(4 * 1.45em)", "overflow-y": "auto",
       "overscroll-behavior": "contain", "color": "var(--text)",
     });
-    expectDecls(base, ".notice:empty", { "display": "none" });
     expectDecls(base, '.notice[data-tone="success"]', { "color": "var(--ok)" });
     expectDecls(base, '.notice[data-tone="warning"]', { "color": "var(--attention)" });
 
@@ -528,13 +604,22 @@ describe("base.css", () => {
       "flex": "none", "border-inline-start": "3px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--raised)",
       "padding": "var(--s-3) var(--s-5)",
     });
-    expectDecls(base, ".strip:empty", { "display": "none" });
     expectDecls(base, '.strip[data-tone="success"]', { "border-inline-start-color": "var(--ok)" });
     expectDecls(base, '.strip[data-tone="warning"]', { "border-inline-start-color": "var(--attention)" });
     expectDecls(base, ".strip-line", {
       "font-size": "var(--fs-3)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
     });
-    expectDecls(base, ".strip progress", { "display": "block", "width": "100%", "height": "0.25rem", "accent-color": "var(--accent)" });
+    // The bar of the hold is drawn by the page, in both engines and both
+    // themes alike: the element gives up the engine's own look and is the
+    // track, in the line colour; the engine's bar inside it adds nothing to
+    // that; and the value is the accent. An engine's own accent is not asked for.
+    expectDecls(base, ".strip progress", { "display": "block", "width": "100%", "height": "0.25rem", "appearance": "none", "border": "0", "background-color": "var(--line)" });
+    expectDecls(base, ".strip progress::-webkit-progress-bar", { "background-color": "transparent" });
+    expectDecls(base, ".strip progress::-webkit-progress-value", { "background-color": "var(--accent)" });
+    expect(decl(base, ".strip progress", "accent-color")).toBeNull();
+    // Each pseudo-element of an engine stands in a rule of its own: a list with a name an engine does not know would void the whole rule.
+    expect(rules(base).filter((rule) => rule.selector.includes("::-webkit-progress")).map((rule) => rule.selector)).toEqual([
+      ".strip progress::-webkit-progress-bar", ".strip progress::-webkit-progress-value"]);
 
     expectDecls(base, ".panel", {
       "flex": "none", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
@@ -591,9 +676,9 @@ describe("base.css", () => {
     // Whatever scrolls in the chat's sheet keeps its scroll to itself, as in the base.
     for (const rule of rules(chat).filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
-    // The chat's sheet and the stream's stand on the tokens and the base: each is imported after them, and before the app.
+    // The chat's sheet, the stream's and the item's stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
-    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css"]);
+    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css"]);
   });
 
   // The countdown bar is motion (4.11): for a reader who asked for less it is
@@ -747,6 +832,14 @@ describe("base.css", () => {
     // They take a pointer where they are shown, and nowhere else: every rule
     // that shows them gives the pointer back, and no other rule does.
     expectDecls(base, ".row:hover .row-actions", { "opacity": "1", "pointer-events": "auto" }, HOVER);
+    // A row under the pointer does not read as the selected one (the screens'
+    // review, U14): the soft fill on a row is the selection's, the row the
+    // keys act on, so the row's own control takes no fill from the pointer.
+    // Its rule outweighs the button's hover rule wherever the two stand, and
+    // no other rule fills a row, or its control, under a pointer.
+    expectDecls(base, ".row > .btn--row:hover", { "background-color": "transparent" }, HOVER);
+    expect(all.filter((one) => /^\.row\b/.test(one.selector) && one.selector.includes(":hover") && "background-color" in one.decls).map((rule) => [rule.selector, rule.decls["background-color"]]))
+      .toEqual([[".row > .btn--row:hover", "transparent"]]);
     expect(all.filter((one) => one.selector.includes(".row-actions")).map((rule) => [rule.selector, rule.media, rule.decls["opacity"], rule.decls["pointer-events"]])).toEqual([
       [".row-actions", null, "0", "none"], [".row:focus-within .row-actions", null, "1", "auto"], [".row:hover .row-actions", HOVER, "1", "auto"]]);
     for (const rule of all.filter((one) => one.selector.includes(".row-actions"))) {

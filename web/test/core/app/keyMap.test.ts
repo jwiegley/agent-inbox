@@ -32,7 +32,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
+import { fixture, webSample } from "../../support/node";
 import { itemEvent } from "../../support/pages";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at.
@@ -115,7 +115,7 @@ function picked(action: KeyAction, of: Item, marks: LocalState = NO_MARKS): stri
 const choose = (index: number): KeyAction => ({ type: "choose", index });
 const YES: KeyAction = { type: "yes" }, NO: KeyAction = { type: "no" };
 
-const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, ...more });
+const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, composing: false, ...more });
 const stream: KeyContext = { screen: "stream", fieldFocused: false, sheetOpen: false, armed: false }, onItem: KeyContext = { ...stream, screen: "item" };
 
 describe("the plan's own cases", () => {
@@ -149,7 +149,8 @@ describe("the plan's own cases", () => {
     expect(screen.bar.type === "options" && screen.bar.armed).toBe(true);
     expect(optionFor({ type: "yes" }, screen)?.key).toBe("1");
     expect(optionFor({ type: "no" }, screen)?.key).toBe("3");
-    expect(optionFor({ type: "choose", index: 1 }, screen)?.key).toBe("3");                           // by place in the producer's order, wherever the bar puts it
+    expect(optionFor({ type: "choose", index: 2 }, screen)?.key).toBe("3");                           // 3 is the option the pane numbers 3, wherever the bar puts it
+    expect(optionFor({ type: "choose", index: 1 }, screen)).toBeNull();                               // the pane's row 2 is no option of the item: 2 picks nothing
     expect(armedKey({ itemId: "qna:4e7a1c9b0d2f", key: "1" }, screen)).toBe("1");
     expect(keyAction(press("Enter"), { ...onItem, armed: armedKey({ itemId: "qna:4e7a1c9b0d2f", key: "1" }, screen) !== null })).toEqual({ type: "confirm" });
   });
@@ -193,7 +194,11 @@ describe("KeyMapTests.swift", () => {
   // A digit picks the option at its place in the producer's order: a router's
   // number, a steward's letter, and one past the four the bar shows, which the
   // sheet of every option shows; never a disabled option, nor a place with
-  // none.
+  // none. The Swift reads every digit as a place. Here a digit is a place only
+  // among letters, and among numbers the number the option carries (the fix
+  // wave's ruling R1): each of these routers numbers its options from 1 with
+  // no gap, so both readings give the Swift's values, and
+  // `aDigitNamesTheOptionThatCarriesItsNumber` holds where they part.
   it("digitsPickByPlace", () => {
     const poll = sample(POLL), steward = sample(READY);
     expect([picked(choose(0), poll), picked(choose(2), poll)]).toEqual(["1", "3"]);
@@ -327,12 +332,73 @@ describe("DeclaredPollContractTests.swift", () => {
 });
 
 describe("the key map, on what no Swift test holds", () => {
+  // While a text is being composed (an input method's keys, a dead key's),
+  // every key is the composition's: none acts, whatever the screen, with a
+  // sheet open or a field focused, Escape and the sending Return among them
+  // (the look-and-feel addendum, 12.1 row 12).
+  it("noKeyActsWhileATextIsBeingComposed", () => {
+    const contexts = [stream, onItem, { ...onItem, armed: true }, { ...stream, sheetOpen: true }, { ...onItem, fieldFocused: true }, { ...onItem, sheetOpen: true, fieldFocused: true }];
+    for (const context of contexts) {
+      for (const k of ["j", "k", "o", "1", "y", "n", "r", "c", "p", "e", "z", " ", "Enter", "Escape", "ArrowDown", "Process"])
+        expect(keyAction(press(k, { composing: true }), context), k + JSON.stringify(context)).toBeNull();
+      expect(keyAction(press("Enter", { meta: true, composing: true }), context)).toBeNull();
+      expect(keyAction(press("Enter", { ctrl: true, composing: true }), context)).toBeNull();
+      expect(keyAction(press("Escape", { shift: true, composing: true }), context)).toBeNull();
+    }
+    // The same keys act once the composition has ended.
+    expect([keyAction(press("j"), stream), keyAction(press("Escape"), { ...stream, sheetOpen: true }), keyAction(press("Enter", { meta: true }), { ...onItem, fieldFocused: true })])
+      .toEqual([{ type: "next" }, { type: "escape" }, { type: "send" }]);
+  });
+
   it("the stream has no Reply, Chat, Pane or paging, and an item no Open", () => {
     for (const k of ["r", "c", "p", " "]) expect(keyAction(press(k), stream), k).toBeNull();
     expect(keyAction(press(" ", { shift: true }), stream)).toBeNull();
     expect(keyAction(press("o"), onItem)).toBeNull();
     // Return opens the selected row whatever is armed: only an item's screen arms an answer.
     expect(keyAction(press("Enter"), { ...stream, armed: true })).toEqual({ type: "open" });
+  });
+
+  // The fix wave's ruling R1 (the review's S2). The gateway serves each option
+  // under the pane's own number and leaves the escape rows out, so the numbers
+  // can have a gap: Pi's goal draft is `1. Confirm`, `2. Continue chatting`,
+  // `3. Cancel`, served as a routine yes/no keyed 1 and 3. A digit names the
+  // option that carries its number, so that the number a button shows is the
+  // key that answers it, and 2, which is `Continue chatting` in the pane, is
+  // never read as the second option, Cancel. Only where no option's key is a
+  // number, a steward's letters and a declared poll's, is a digit a place.
+  it("aDigitNamesTheOptionThatCarriesItsNumber", () => {
+    const draft = decodeItem(parseJson(webSample("pi-goal-draft")));
+    const bar = options(shown(draft).bar);
+    expect([draft.kind, draft.source, draft.risk.level, bar.armed, bar.buttons.map((b) => b.key).sort()]).toEqual(["yesno", "goal-draft", "routine", false, ["1", "3"]]);
+    expect([picked(choose(0), draft), picked(choose(1), draft), picked(choose(2), draft)]).toEqual(["1", null, "3"]);
+    // Y and N read the labels, as before.
+    expect([picked(YES, draft), picked(NO, draft)]).toEqual(["1", "3"]);
+    // A permission dialog keyed 1 and 3: 3 arms its No, and 2 arms nothing.
+    const dialog = from(DIALOG, PERMISSION_R8);
+    expect([options(shown(dialog).bar).armed, picked(choose(0), dialog), picked(choose(1), dialog), picked(choose(2), dialog)]).toEqual([true, "1", null, "3"]);
+    // Numbers out of order are read by number, never by place.
+    const swapped = sample(POLL, { options: [{ ...numbered(1)[0], key: "2", label: "Second" }, { ...numbered(1)[0], key: "1", label: "First" }] as ItemOption[] });
+    expect([picked(choose(0), swapped), picked(choose(1), swapped), picked(choose(2), swapped)]).toEqual(["1", "2", null]);
+    // One number among the keys is enough: no digit is a place then, and a key that is no digit's own text is no digit's.
+    const mixed = sample(POLL, { options: [{ ...numbered(1)[0], key: "A", label: "A letter" }, { ...numbered(1)[0], key: "3", label: "Three" },
+      { ...numbered(1)[0], key: "02", label: "Two, padded" }] as ItemOption[] });
+    expect([0, 1, 2, 3].map((index) => picked(choose(index), mixed))).toEqual([null, null, "3", null]);
+    // Letters alone are answered by place: a steward's and a declared poll's.
+    expect([picked(choose(0), sample(READY)), picked(choose(1), sample(READY)), picked(choose(2), sample(READY))]).toEqual(["A", "B", null]);
+    const declared = from(DECLARED, DECLARED_ROUTINE);
+    expect([0, 1, 2, 3].map((index) => picked(choose(index), declared))).toEqual(["A", "B", "C", null]);
+  });
+
+  // The fix wave's ruling R5 (the review's M6): a risky yes/no whose refusing
+  // option begins Deny or Reject has it first on the bar (S6.4), and N arms it.
+  it("yAndNReadDenyAndRejectAsRefusingAndTheBarPutsThemFirst", () => {
+    const risky = sample(YESNO);
+    const allow = { ...risky, options: [{ ...numbered(1)[0], key: "1", label: "Allow once" }, { ...numbered(1)[0], key: "2", label: "Deny" }] as ItemOption[] };
+    expect([options(shown(allow).bar).armed, options(shown(allow).bar).buttons.map((b) => b.key)]).toEqual([true, ["2", "1"]]);
+    expect([picked(YES, allow), picked(NO, allow)]).toEqual(["1", "2"]);
+    const reject = { ...risky, options: [{ ...numbered(1)[0], key: "1", label: "Approve" }, { ...numbered(1)[0], key: "2", label: "Reject and say why" }] as ItemOption[] };
+    expect(options(shown(reject).bar).buttons.map((b) => b.key)).toEqual(["2", "1"]);
+    expect([picked(YES, reject), picked(NO, reject)]).toEqual(["1", "2"]);
   });
 
   it("every digit from 1 to 9 chooses by its place, and no other character does", () => {

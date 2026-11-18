@@ -191,7 +191,8 @@ function syncsAfter(): string[] {
 
 // A change that carries nothing but `over`.
 function change(over: Partial<SyncChange> = {}): SyncChange {
-  return { items: [], snapshots: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false, revoked: false, ...over };
+  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false,
+    revoked: false, ...over };
 }
 
 // What a page of syncPage reports when it brings nothing but `over`.
@@ -615,7 +616,8 @@ describe("a page with a stray value (C0.2, C2.4)", () => {
     // The item that could not be read is counted, and is the only loss.
     expect(engine.unreadable.get()).toBe(1);
     expect(changes).toEqual([pageChange({
-      items: [POLL, YESNO, ANSWERED], snapshots: [shot(1001, "c17-poll"), shot(1004, "answered")], health: decodeHealth({}), serverTime: "2026-11-07T22:20:05.311Z",
+      items: [POLL, YESNO, ANSWERED], snapshots: [shot(1001, "c17-poll"), shot(1004, "answered")], unread: [YESNO], health: decodeHealth({}),
+      serverTime: "2026-11-07T22:20:05.311Z",
     })]);
   });
 
@@ -1844,7 +1846,7 @@ describe("an update that cannot be read (C0.2)", () => {
     expect([await cache.cursor(), engine.unreadable.get()]).toEqual([1002, 1]);
     expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
     // The change names the poll, for the screen to read it again, and carries no snapshot of it.
-    expect(changes.at(-1)).toEqual(change({ items: [POLL] }));
+    expect(changes.at(-1)).toEqual(change({ items: [POLL], unread: [POLL] }));
     // A snapshot that can be read takes its place.
     s.push(sseOf(itemEvent(1003, "c17-poll")));
     await settle();
@@ -1854,7 +1856,7 @@ describe("an update that cannot be read (C0.2)", () => {
     s.push(sseOf(itemEvent(1005, "answered", { ask: 7 })));
     await settle();
     expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1005, 3, [[POLL, false], [YESNO, false]]]);
-    expect(changes.slice(-2)).toEqual([change(), change({ items: [ANSWERED] })]);
+    expect(changes.slice(-2)).toEqual([change(), change({ items: [ANSWERED], unread: [ANSWERED] })]);
   });
 
   // SR2 of the residual round (S5), the re-reviewer's probe: the update's data is whole, and its envelope
@@ -1868,7 +1870,7 @@ describe("an update that cannot be read (C0.2)", () => {
     // The cursor is past it and it is counted once, as before; the kept poll now needs the pane, and the change names it.
     expect([await cache.cursor(), engine.unreadable.get()]).toEqual([1002, 1]);
     expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
-    expect(changes.at(-1)).toEqual(change({ items: [POLL] }));
+    expect(changes.at(-1)).toEqual(change({ items: [POLL], unread: [POLL] }));
     // A later update that can be read clears the mark.
     s.push(sseOf(itemEvent(1003, "c17-poll")));
     await settle();
@@ -1877,7 +1879,7 @@ describe("an update that cannot be read (C0.2)", () => {
     s.push(sseOf({ ...(itemEvent(1004, "prose-yesno") as object), seq: "1004" }));
     await settle();
     expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1004, 2, [[POLL, false], [YESNO, true]]]);
-    expect(changes.at(-1)).toEqual(change({ items: [YESNO] }));
+    expect(changes.at(-1)).toEqual(change({ items: [YESNO], unread: [YESNO] }));
     // What names no kept item marks nothing, and is counted as before: an event of another type whatever
     // its data holds, data that names no item, and an item the cache does not keep.
     s.push(sseOf({ seq: 1005, at: "yesterday", type: "message", data: { id: POLL } }));
@@ -1885,7 +1887,7 @@ describe("an update that cannot be read (C0.2)", () => {
     s.push(sseOf({ ...(itemEvent(1007, "answered") as object), at: "yesterday" }));
     await settle();
     expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1007, 5, [[POLL, false], [YESNO, true]]]);
-    expect(changes.slice(-3)).toEqual([change(), change(), change({ items: [ANSWERED] })]);
+    expect(changes.slice(-3)).toEqual([change(), change(), change({ items: [ANSWERED], unread: [ANSWERED] })]);
     // A frame that is no log event's is no update of an item, whatever its data spells; and an event the
     // engine has taken already, sent again, marks nothing over the snapshot that came after it.
     s.push(frame("id: 1008", "event: counts", "data: " + JSON.stringify({ ...(itemEvent(1008, "c17-poll") as object), at: "yesterday" })));
@@ -1918,7 +1920,8 @@ describe("an update that cannot be read (C0.2)", () => {
     expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
     expect((await cache.read()).items[1]?.ask).toBe("Read again?");
     // The change names both, each once, in the order they came, and carries the one snapshot that could be read.
-    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], snapshots: [shot(14, "prose-yesno", { ask: "Read again?" })], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], snapshots: [shot(14, "prose-yesno", { ask: "Read again?" })], unread: [POLL],
+      serverTime: "2026-11-07T22:20:05.311Z" })]);
     // A readable snapshot and then an event whose seq cannot be read either, in one page: the page's own
     // snapshot is kept, and marked; and an event of another type, or one that names no item, marks nothing.
     f.on("GET", "/v1/sync", page({
@@ -1934,7 +1937,9 @@ describe("an update that cannot be read (C0.2)", () => {
     await clock.advance(1_000);
     expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([18, 5, [[POLL, true], [YESNO, true]]]);
     expect((await cache.read()).items[1]?.ask).toBe("And again?");
-    expect(changes.at(-1)).toEqual(pageChange({ items: [YESNO], snapshots: [shot(15, "prose-yesno", { ask: "And again?" })], serverTime: "2026-11-07T22:20:05.311Z" }));
+    // The change says so (the fix wave's ruling R3): the item has a snapshot in it, and its latest word could not be read.
+    expect(changes.at(-1)).toEqual(pageChange({ items: [YESNO], snapshots: [shot(15, "prose-yesno", { ask: "And again?" })], unread: [YESNO],
+      serverTime: "2026-11-07T22:20:05.311Z" }));
     // A later update that can be read clears the mark, in a page as on the stream.
     f.on("GET", "/v1/sync", page({ events: [itemEvent(19, "c17-poll"), itemEvent(20, "prose-yesno")], next: 20, head: 20 }));
     s.end();
@@ -1955,13 +1960,19 @@ describe("an update that cannot be read (C0.2)", () => {
     expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
     expect((await cache.read()).items[1]?.ask).toBe("Read again?");
     // The change names both, each once, in the order they came, and carries the one snapshot that could be read.
-    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], snapshots: [shot(14, "prose-yesno", { ask: "Read again?" })], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    // The poll's latest word could not be read; the yes/no's, an update that could not be read and then one that could, was.
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], snapshots: [shot(14, "prose-yesno", { ask: "Read again?" })], unread: [POLL],
+      serverTime: "2026-11-07T22:20:05.311Z" })]);
     // A readable snapshot and then one that cannot be read, in one page: the page's own snapshot is kept, and marked.
     f.on("GET", "/v1/sync", page({ events: [itemEvent(15, "prose-yesno", { ask: "And again?" }), itemEvent(16, "prose-yesno", { ask: 7 })], next: 16, head: 16 }));
     s.end();
     await clock.advance(1_000);
     expect(await keptItems()).toEqual([[POLL, true], [YESNO, true]]);
     expect((await cache.read()).items[1]?.ask).toBe("And again?");
+    // The change carries the snapshot that could be read, and says that it is not the item's latest word (the
+    // fix wave's ruling R3, the review's S3): a screen that took the snapshot alone would leave it answerable.
+    expect(changes.at(-1)).toEqual(pageChange({ items: [YESNO], snapshots: [shot(15, "prose-yesno", { ask: "And again?" })], unread: [YESNO],
+      serverTime: "2026-11-07T22:20:05.311Z" }));
   });
 });
 
@@ -2124,11 +2135,15 @@ describe("the snapshots of a change (S5.7, S6.8)", () => {
       { ...(itemEvent(1003, "answered") as object), at: "yesterday" },
     ];
     await goLive(1003, events);
-    expect(changes).toEqual([pageChange({ items: [POLL, YESNO, ANSWERED], snapshots: [shot(1001, "c17-poll")], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO, ANSWERED], snapshots: [shot(1001, "c17-poll")], unread: [YESNO, ANSWERED],
+      serverTime: "2026-11-07T22:20:05.311Z" })]);
+    // Every item named with no snapshot is among those whose latest word could not be read.
+    const first = changes[0];
+    expect(first?.items.filter((id) => !first.snapshots.some((snapshot) => snapshot.id === id))).toEqual(first?.unread);
     // On the stream: the poll's next snapshot cannot be read, and then one can.
     s.push(sseOf(itemEvent(1004, "c17-poll", { ask: 7 })));
     await settle();
-    expect(changes.at(-1)).toEqual(change({ items: [POLL] }));
+    expect(changes.at(-1)).toEqual(change({ items: [POLL], unread: [POLL] }));
     expect((await cache.item(POLL))?.superseded).toBe(true);
     s.push(sseOf(itemEvent(1005, "c17-poll", { rev: 3 })));
     await settle();

@@ -29,7 +29,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
 import { InboxSession } from "../../../src/core/app/session";
 import { answerBar } from "../../../src/core/item/answerBar";
@@ -38,19 +38,21 @@ import type { Shown } from "../../../src/core/item/copies";
 import { hm } from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
+import { mergeDisplay } from "../../../src/core/positron/merge";
 import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
-import { Outbox } from "../../../src/core/store/outbox";
+import { DraftStore } from "../../../src/core/store/drafts";
+import { OUTBOX_WINDOW_MS, Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
 import type { TimingRecord } from "../../../src/core/store/timing";
 import { navigationTitle, presentRow } from "../../../src/core/stream/row";
-import { rowActions } from "../../../src/core/stream/rowActions";
+import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { newUuid } from "../../../src/core/wire/ids";
-import { decodeItem } from "../../../src/core/wire/item";
+import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Answer, Item, ItemOption, Receipt } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
@@ -114,7 +116,7 @@ const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
 
 // A change that carries `part` and nothing else, as the engine makes one (net/sync.ts).
 function change(part: Partial<SyncChange> = {}): SyncChange {
-  return { items: [], snapshots: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
+  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
     resynced: false, revoked: false, ...part };
 }
 
@@ -175,13 +177,17 @@ interface Bench {
   cache: Cache;
   settings: SettingsStore;
   session: InboxSession;
+  // The ids the session's check of the served digests found, in order.
+  mismatches: string[];
 }
 
 // A session over `db`, a fresh database unless one is given, on a scripted
 // hera that takes every presence report, the clock at T0 in UTC, and the
 // device 7c1e2b9a40d3; started on `snapshot`, an empty cache unless given.
-// `prepare` runs on the database before the session is made.
-async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void> } = {}): Promise<Bench> {
+// `prepare` runs on the database before the session is made. C5.1's check of
+// the served digests is on while `checkDigests` says so, and off without it.
+async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void>;
+  checkDigests?: () => boolean } = {}): Promise<Bench> {
   const db = on.db ?? await openDb(new IDBFactory());
   const f = new ScriptedFetch(), clock = on.clock ?? new TestClock(T0), locks = new TestLocks(), channel = new TestChannel();
   f.on("POST", PRESENCE, { status: 204 });
@@ -190,10 +196,11 @@ async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: T
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   const cache = new Cache(db), settings = new SettingsStore(db);
+  const mismatches: string[] = [];
   const session = new InboxSession({ db, client, cache, settings, locks: locks.port(), channel: channel.port(), deviceId: DEVICE, timeZone: "UTC",
-    now: clock.now });
+    now: clock.now, checkDigests: on.checkDigests, onDigestMismatch: (itemId) => { mismatches.push(itemId); } });
   await session.start(on.snapshot ?? NO_CACHE);
-  return { db, f, clock, locks, channel, cache, settings, session };
+  return { db, f, clock, locks, channel, cache, settings, session, mismatches };
 }
 
 // The page is visible and hera is heard.
@@ -251,8 +258,13 @@ const logged = (b: Bench): Promise<TimingRecord[]> => b.session.timing.records(0
 
 // Keeps an answer `key` to `to` in the outbox of `db`, given at `givenAtMs` by the path `path`, as an earlier visit left it.
 function waiting(to: Item, givenAtMs: number, path: "swipe" | "screen" = "swipe"): (db: IDBDatabase) => Promise<void> {
-  return (db) => new Outbox(db).enqueueAnswer(show(to), { key: "1", condition: null, path, answerId: newUuid(), givenAt: formatWireTime(givenAtMs), holdMs: 3000 });
+  return (db) => new Outbox(db, DEVICE).enqueueAnswer(show(to), { key: "1", condition: null, path, answerId: newUuid(), givenAt: formatWireTime(givenAtMs), holdMs: 3000 });
 }
+
+// A spy a failed case left on a store's prototype is taken off before the next case.
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("one session for a pairing: the plan's own cases", () => {
   // Review Focus 4.
@@ -307,6 +319,71 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect((await b.session.whole(POSITRON)).item).toBeNull();
   });
 
+  // The fix wave's ruling R4 (the review's S9; the design, 7.3 and P9): the
+  // store `drafts` never holds a Positron item's draft. A personal item's
+  // sheet draft is mirrored to the store; the flow deletes it when the item
+  // turns Positron only while it holds that draft in memory, which it does
+  // not after a reload, in a tab opened since, or in another tab than the one
+  // John typed in. So the session deletes the store's draft itself as it
+  // takes a snapshot that turns the item Positron, whatever memory holds: in
+  // a change, at the start, at a resync and where a link's tag opens the item.
+  it("aStoredDraftLeavesTheStoreWhenItsItemTurnsPositronWhateverMemoryHolds", async () => {
+    const WORDS = "Rename only the staging columns";
+    // The poll as hera serves it once its session is Positron's: withheld, a `rev` on.
+    const turned = (id: string): Item => withheldForm(sample(id, { positron: true, seq: sample(id).seq + 100, rev: sample(id).rev + 1 }));
+    // A page where John typed a draft on each of the personal items `ids`, and left: the drafts are in the store.
+    const typed = async (...ids: string[]): Promise<IDBDatabase> => {
+      const a = await bench();
+      await live(a);
+      await a.session.changed(page(ids.map((id) => sample(id))));
+      for (const id of ids) a.session.flow.keepTyping(WORDS, sample(id), "reply");
+      await settle();
+      expect(await recordsOf(a.db, "drafts")).toEqual(ids.map(() => WORDS));
+      return a.db;
+    };
+
+    // In a change, after a reload: a second session over the same database, whose flow holds no draft.
+    let db = await typed(POLL, MENU);
+    let b = await bench({ db });
+    await live(b);
+    expect([[...b.session.flow.itemsToWatch], await recordsOf(db, "drafts")]).toEqual([[], [WORDS, WORDS]]);
+    await b.session.changed(page([turned(POLL), sample(MENU)]));
+    await settle();
+    expect([b.session.stored(POLL)?.positron, b.session.stored(POLL)?.withheld, b.session.flow.sheetDraft(b.session.stored(POLL)!, "reply")]).toEqual([true, true, null]);
+    // The Positron item's draft is gone; the personal item's stays, and is the sheet's.
+    expect(await new DraftStore(db).get(POLL)).toBeNull();
+    expect([await new DraftStore(db).get(MENU), await recordsOf(db, "drafts")]).toEqual([WORDS, [WORDS]]);
+    // It is deleted as the item turns, not again at each later snapshot of the Positron item.
+    const sets = vi.spyOn(DraftStore.prototype, "set");
+    await b.session.changed(frame({ ...turned(POLL), seq: turned(POLL).seq + 1, rev: turned(POLL).rev + 1 }));
+    await settle();
+    expect(sets).not.toHaveBeenCalled();
+    sets.mockRestore();
+
+    // At the start, from a cache that already holds the item as a Positron one.
+    db = await typed(POLL);
+    b = await bench({ db, snapshot: { ...NO_CACHE, items: [turned(POLL)], syncedAt: T0 } });
+    await settle();
+    expect([b.session.stored(POLL)?.positron, await recordsOf(db, "drafts")]).toEqual([true, []]);
+
+    // At a resync.
+    db = await typed(POLL);
+    b = await bench({ db });
+    await live(b);
+    await b.session.changed(change({ items: [POLL], snapshots: [turned(POLL)], resynced: true }));
+    await settle();
+    expect(await recordsOf(db, "drafts")).toEqual([]);
+
+    // Where a link's tag opens the item, read from hera.
+    db = await typed(POLL);
+    b = await bench({ db });
+    await live(b);
+    b.f.on("GET", ITEMS, { status: 200, json: { item: turned(POLL) } });
+    expect(await b.session.resolveTag(POLL_TAG)).toEqual({ type: "item", id: POLL, tag: POLL_TAG });
+    await settle();
+    expect(await recordsOf(db, "drafts")).toEqual([]);
+  });
+
   it("aTagThePageDoesNotHoldIsReadFromHera", async () => {
     const b = await bench();
     await live(b);
@@ -327,6 +404,13 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(b.session.stored(STEWARD)).toEqual(steward);
     expect(await b.session.resolveTag("ffffffffffffffff")).toEqual({ type: "noItem" });
     expect(sentTo(b.f, "GET", ITEMS).map((request) => request.query)).toEqual(["tag=" + STEWARD_TAG, "tag=ffffffffffffffff"]);
+    // hera answers a tag with an item that carries another tag: the link opens no item, and that item is not kept (D14).
+    const other = item("notice-stall", { context: null });
+    b.f.on("GET", ITEMS, { status: 200, json: { item: other } });
+    expect(other.tag).not.toBe("dddddddddddddddd");
+    expect(await b.session.resolveTag("dddddddddddddddd"), "another tag's item").toEqual({ type: "offline" });
+    expect([b.session.stored(other.id), b.session.stored(STEWARD)?.id]).toEqual([null, STEWARD]);
+    expect(sentTo(b.f, "GET", ITEMS).at(-1)?.query).toBe("tag=dddddddddddddddd");
     b.f.on("GET", ITEMS, { fail: true });
     expect(await b.session.resolveTag("eeeeeeeeeeeeeeee")).toEqual({ type: "offline" });
     // A tag out of form names no item, and nothing is asked.
@@ -452,6 +536,10 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(await b.session.tagOf("qna:e1e2e3e4e5e7")).toBe("67c00ae649a44b05");
     b.f.on("GET", wholeOf("qna:e1e2e3e4e5e8"), { fail: true });
     expect(await b.session.tagOf("qna:e1e2e3e4e5e8")).toBeNull();
+    // hera answers for another item than the one asked for: its tag is not this item's, and no path is written with it.
+    b.f.on("GET", wholeOf("qna:e1e2e3e4e5e9"), { status: 200, json: { item: item("answered", { id: "qna:e1e2e3e4e5e7", tag: "67c00ae649a44b05" }) } });
+    expect(await b.session.tagOf("qna:e1e2e3e4e5e9"), "another id's item").toBeNull();
+    expect(sentTo(b.f, "GET", wholeOf("qna:e1e2e3e4e5e9"))).toHaveLength(1);
   });
 
   // The rows' Positron text is fetched only while hera is heard and the page is visible, and never kept across a purge.
@@ -472,7 +560,13 @@ describe("one session for a pairing: the plan's own cases", () => {
     answer.open();
     await settle();
     expect(b.session.rowCopies.get().size).toBe(0);
-    expect((await b.session.whole(POSITRON)).item, "nothing reached the text cache").toBeNull();
+    // Nothing reached the text cache. A read of the item whole that hera
+    // answers while the page is hidden stores nothing and gives what the
+    // cache holds: null, unless the rows' reply was kept under the epoch
+    // after the purge, which would give the row's copy here.
+    b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: fetchedPositron("SHARD CONTEXT WORDS") } });
+    expect(await b.session.whole(POSITRON), "nothing reached the text cache").toEqual({ item: null, live: true });
+    expect(sentTo(b.f, "GET", wholeOf(POSITRON))).toHaveLength(1);
     // Back in front, the row's text is asked for again, at the pace, and kept.
     b.session.setVisible(true);
     await b.clock.advance(2_000);
@@ -602,12 +696,112 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     await swipe;
     expect(sending(b)).toEqual([POLL]);
     // hera updates the item in a form this build cannot read, and a sync a minute on reaches its head.
-    await b.session.changed(change({ items: [POLL] }));
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
     await b.clock.advance(61_000);
     await b.session.changed(page([], { serverTime: formatWireTime(T0 + 61_000) }));
     expect(sending(b), "the old snapshot, without the answer, is no word of hera's").toEqual([POLL]);
     await b.session.changed(page([sample(POLL, { seq: 1014, rev: 2 })], { serverTime: formatWireTime(T0 + 62_000) }));
     expect(sending(b)).toEqual([]);
+  });
+
+  // The same where the two came in one page of a catch-up (the fix wave's
+  // ruling R3, the review's S3): the page brought a snapshot of the item that
+  // could be read and then an update of it that could not, so the change
+  // carries the snapshot and names the item among those whose latest word
+  // was not read. That snapshot is no word of hera's either.
+  it("aSnapshotWhoseLaterUpdateInItsPageCouldNotBeReadIsNotShownToTheFlow", async () => {
+    const b = await following();
+    const posted = gate(b.f, "POST", answerOf(POLL), { fail: true });
+    const swipe = b.session.swipeAnswer(show(sample(POLL)), "1", false);
+    await until(() => b.f.requests.length === 1);
+    await b.session.flow.undo();
+    posted.open();
+    await swipe;
+    expect(sending(b)).toEqual([POLL]);
+    await b.clock.advance(61_000);
+    await b.session.changed(page([sample(POLL, { seq: 1050, rev: 2 })], { unread: [POLL], serverTime: formatWireTime(T0 + 61_000) }));
+    expect(b.session.stored(POLL)).toMatchObject({ rev: 2, superseded: true });
+    expect(sending(b), "the snapshot the page brought, without the answer, is no word of hera's").toEqual([POLL]);
+    await b.session.changed(page([sample(POLL, { seq: 1052, rev: 3 })], { serverTime: formatWireTime(T0 + 62_000) }));
+    expect(sending(b)).toEqual([]);
+  });
+
+  // The design, 7.6 item 5: the engine checks each item a sync brings, and the
+  // session each item it reads from hera itself, which is what the item's
+  // screen and a Positron row show.
+  it("theDevelopmentCheckCoversEachItemTheSessionReadsItself", async () => {
+    const wrong = "0".repeat(64);
+    let on = true;
+    const b = await following({ checkDigests: () => on });
+    // The item read whole: a digest that is not its own is told, and hera's own is not.
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll", { display_digest: wrong }) } });
+    expect((await b.session.whole(POLL)).item?.id).toBe(POLL);
+    await settle();
+    expect(b.mismatches).toEqual([POLL]);
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll") } });
+    await b.session.whole(POLL);
+    await settle();
+    expect(b.mismatches).toEqual([POLL]);
+    // The rows' Positron text.
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), display_digest: wrong }] } });
+    b.session.rowAppeared(POSITRON);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([...b.session.rowCopies.get().keys()]).toEqual([POSITRON]);
+    expect(b.mismatches).toEqual([POLL, POSITRON]);
+    // While the check is off, as against a production gateway, nothing is told.
+    on = false;
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll", { display_digest: wrong }) } });
+    await b.session.whole(POLL);
+    await settle();
+    expect(b.mismatches).toEqual([POLL, POSITRON]);
+    // The item a link's tag names, which the page did not hold.
+    const linked = await bench({ checkDigests: () => true });
+    await live(linked);
+    linked.f.on("GET", ITEMS, { status: 200, json: { item: item("c17-steward", { context: null, display_digest: wrong }) } });
+    expect(await linked.session.resolveTag(STEWARD_TAG)).toEqual({ type: "item", id: STEWARD, tag: STEWARD_TAG });
+    await settle();
+    expect(linked.mismatches).toEqual([STEWARD]);
+    // And a session that was given no check tells nothing.
+    const plain = await following();
+    plain.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll", { display_digest: wrong }) } });
+    expect((await plain.session.whole(POLL)).item?.id).toBe(POLL);
+    await settle();
+    expect(plain.mismatches).toEqual([]);
+  });
+
+  // The rows' fetch checks every item it read, whether or not it keeps it
+  // (C5.1; the design, 7.6 item 5): the two rules met in one line when the
+  // fix rounds were merged, the check of what the session reads itself and
+  // the dropping of what came of an item that was marked while its fetch was
+  // out (the closing review's n4). A Positron row is marked as superseded
+  // while its read is out, and hera's answer serves it under a digest that
+  // is not its own: the mismatch is told, and the copy is kept nowhere. Were
+  // only the kept items checked, nothing would be told of this one.
+  it("anItemTheRowsFetchReadIsCheckedThoughItIsNotKept", async () => {
+    const wrong = "0".repeat(64);
+    const b = await following({ checkDigests: () => true });
+    const answer = gate(b.f, "GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), display_digest: wrong }] } });
+    b.session.rowAppeared(POSITRON);
+    b.session.tick(b.clock.now());
+    await until(() => sentTo(b.f, "GET", ITEMS).length === 1);
+    // The mark comes while the read is out.
+    await b.session.changed(change({ items: [POSITRON], unread: [POSITRON] }));
+    expect([b.session.marksOf(POSITRON), b.mismatches]).toEqual([1, []]);
+    answer.open();
+    await settle();
+    expect(b.mismatches, "the item read is checked, though it was marked since").toEqual([POSITRON]);
+    // Nothing of it is kept: the row has no copy, and neither has the text cache, which a read of the withheld form passes over.
+    expect(b.session.rowCopies.get().has(POSITRON)).toBe(false);
+    b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: sample(POSITRON) } });
+    expect((await b.session.whole(POSITRON)).item).toBeNull();
+    // An item of the same answer that was not marked is checked and kept, as before.
+    const plain = await following({ checkDigests: () => true });
+    plain.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), display_digest: wrong }] } });
+    plain.session.rowAppeared(POSITRON);
+    plain.session.tick(plain.clock.now());
+    await settle();
+    expect([plain.mismatches, [...plain.session.rowCopies.get().keys()]]).toEqual([[POSITRON], [POSITRON]]);
   });
 
   // The time log counts only while the page is visible: the session starts hidden, and tells the log of each showing and hiding.
@@ -639,6 +833,114 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     // A swipe that is no full swipe counts in neither number, and the trip stands.
     expect(rowActions(sample(STQ), b.session.local.get(), b.session.fullSwipe.get(), false).leadingFullSwipe).toBe(false);
   });
+
+  // The design, 7.8: all tabs of a browser are one device on one database,
+  // and nothing tells a tab of what another tab wrote to the outbox. So the
+  // tick reads the outbox again, and a row says that its answer waits, or
+  // waits no more, a second after another tab made it so (found by
+  // e2e/tabs.spec.ts: a second tab offered a question's answers while the
+  // first tab's answer to it waited).
+  it("anAnswerAnotherTabKeptMarksItsRowAtTheNextTick", async () => {
+    const b = await following();
+    b.session.connectionChanged("backoff", CONNECTION);
+    // Another tab of the browser, offline as this one is, keeps an answer in the one database: it is the one device, with that device's outbox.
+    const others = new Outbox(b.db, DEVICE);
+    await waiting(sample(POLL), T0, "screen")(b.db);
+    await settle();
+    expect(queued(b), "nothing has told this tab").toEqual([]);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(queued(b)).toEqual([POLL]);
+    expect(rowActions(sample(POLL), b.session.local.get(), b.session.fullSwipe.get(), false).leading, "the row offers Open alone, and no second answer")
+      .toEqual([{ type: "open" }]);
+    // The other tab sends it, and it leaves the database: this tab's row waits no more.
+    for (const entry of await others.all()) await others.remove(entry.id);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(queued(b)).toEqual([]);
+    // The reading sends nothing: an answer goes at a flush, under its lock.
+    expect(b.f.requests).toEqual([]);
+  });
+
+  // The tick reads the outbox as every other reading of this device does
+  // (store/outbox.ts): an entry given under another device, which a window on
+  // an ended pairing left in the one database, is none of this tab's, and
+  // marks no row; and an entry of which another tab has tried a send is
+  // still in the store, and still reads as waiting.
+  it("theTicksReadingListsATriedEntryAndNoOtherDevices", async () => {
+    const b = await following();
+    b.session.connectionChanged("backoff", CONNECTION);
+    await new Outbox(b.db, "0a1b2c3d4e5f").enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: newUuid(),
+      givenAt: formatWireTime(T0), holdMs: 3000 });
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([queued(b), await recordsOf(b.db, "outbox")]).toEqual([[], [expect.objectContaining({ device_id: "0a1b2c3d4e5f" })]]);
+    // This device's own tab keeps one, and tries a send of it that is not yet answered.
+    const others = new Outbox(b.db, DEVICE);
+    await waiting(sample(POLL), T0, "screen")(b.db);
+    const [mine] = await others.all();
+    expect(await others.markTried(mine!.id)).toBe(true);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(queued(b)).toEqual([POLL]);
+    expect(b.f.requests).toEqual([]);
+  });
+
+  // One reading of the outbox at a time: a tick that comes while one is on its way asks for no second.
+  it("aTickWhileTheOutboxIsBeingReadAsksForNoSecondReading", async () => {
+    const b = await following();
+    let opened = 0;
+    const transaction = b.db.transaction.bind(b.db);
+    b.db.transaction = (...args: Parameters<IDBDatabase["transaction"]>) => {
+      if (args[0] === "outbox") opened += 1;
+      return transaction(...args);
+    };
+    const readsOf = async (ticks: number): Promise<number> => {
+      opened = 0;
+      for (let n = 0; n < ticks; n += 1) b.session.tick(b.clock.now());
+      await settle();
+      return opened;
+    };
+    const one = await readsOf(1);
+    expect(one, "a tick reads the outbox").toBeGreaterThan(0);
+    expect(await readsOf(3), "three ticks in one turn read it once").toBe(one);
+    expect(await readsOf(1), "and the tick after the reading has ended reads it again").toBe(one);
+  });
+
+  // The tick's reading is taken at the tick's own time, so 7.5's 600 s are
+  // judged at each tick as they are at a flush: an answer that waits while
+  // hera cannot be reached reads `queued` and nothing else for 600 s after
+  // its tap, and at the first tick 600 s or more after it the answer heads
+  // its run for review and its item's bar reads its line, with no flush, no
+  // change of the stream and no tap between. Before the tick read the
+  // outbox, the review row came only at the next flush or the next write of
+  // this tab to its outbox.
+  it("aWaitingAnswerHeadsItsRunForReviewAtTheFirstTick600SAfterItsTap", async () => {
+    // The answer is this tab's own, kept at T0 by an earlier visit, and hera is not heard: the page is shown its stream, and nothing flushes.
+    const b = await bench({ prepare: waiting(sample(POLL), T0, "screen") });
+    b.session.setVisible(true);
+    b.session.connectionChanged("backoff", CONNECTION);
+    await b.session.changed(page(STREAM));
+    await settle();
+    const heads = (): unknown[] => b.session.stream.view.get().blocking.filter((row) => row.type === "notSent");
+    const lines = (): [string, string][] => [...b.session.local.get().reviewLines];
+    expect([queued(b), heads(), lines()]).toEqual([[POLL], [], []]);
+    // One millisecond inside the 600 s: the answer still goes by itself, and nothing is under review.
+    await b.clock.advance(OUTBOX_WINDOW_MS - 1);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([queued(b), heads(), lines()]).toEqual([[POLL], [], []]);
+    // At 600 s to the millisecond it goes only on John's Send: the tick alone puts it under the review.
+    await b.clock.advance(1);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(b.session.stream.view.get().blocking[0]).toEqual({ type: "notSent", run: "blocking", count: 1 });
+    expect(lines()).toEqual([[POLL, "Answer 1, given " + hm(T0, "UTC") + " offline"]]);
+    expect(queued(b)).toEqual([POLL]);
+    // The reading sent nothing, and the answer is kept as it was.
+    expect(sentTo(b.f, "POST", answerOf(POLL))).toEqual([]);
+    expect(await recordsOf(b.db, "outbox")).toHaveLength(1);
+  });
 });
 
 describe("one session for a pairing: the coordinator's rulings", () => {
@@ -647,8 +949,8 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     const b = await following();
     const before = b.session.stored(POLL)!;
     expect(rowActions(before, b.session.local.get(), true, false).leading[0]).toMatchObject({ type: "answer", key: "1" });
-    // The change names the item and brings no snapshot of it.
-    await b.session.changed(change({ items: [POLL] }));
+    // The change names the item, brings no snapshot of it, and says that its latest word could not be read.
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
     const held = b.session.stored(POLL)!;
     expect(held.superseded).toBe(true);
     expect(presentRow(held, b.session.local.get(), b.clock.now(), "UTC").marks).toEqual([{ kind: "needsPane" }]);
@@ -663,8 +965,101 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     expect(now.superseded).toBe(false);
     expect(answerBar(now, null, "standard", b.session.local.get()).type).toBe("options");
     // An item out of the stream is marked the same way.
-    await b.session.changed(change({ items: ["qna:e1e2e3e4e5e6"] }));
+    await b.session.changed(change({ items: ["qna:e1e2e3e4e5e6"], unread: ["qna:e1e2e3e4e5e6"] }));
     expect(b.session.stored("qna:e1e2e3e4e5e6")?.superseded).toBe(true);
+  });
+
+  // The fix wave's ruling R3 (the review's S3). A page of a catch-up carries
+  // every event since the cursor, so a snapshot of an item that could be read
+  // and then an update of it that could not come in one change: the engine
+  // reports the snapshot, and names the item in `unread`. The session takes
+  // the snapshot and then marks it, as it marks one a frame of the stream
+  // could not bring: the row offers Open alone, the bar needs the pane and
+  // the flow refuses. The other order, an update that could not be read and
+  // then a snapshot that could, leaves the item clear.
+  it("aSnapshotFollowedInItsPageByAnUpdateThatCannotBeReadNeedsThePane", async () => {
+    const b = await following();
+    await b.session.changed(page([sample(POLL, { seq: 1050, rev: 2 })], { unread: [POLL] }));
+    const held = b.session.stored(POLL)!;
+    expect([held.seq, held.rev, held.superseded]).toEqual([1050, 2, true]);
+    expect(presentRow(held, b.session.local.get(), b.clock.now(), "UTC").marks).toEqual([{ kind: "needsPane" }]);
+    expect(rowActions(held, b.session.local.get(), true, false).leading).toEqual([{ type: "open" }]);
+    expect(rowKeyAnswer(held, b.session.local.get(), false, { type: "choose", index: 0 })).toBeNull();
+    expect(answerBar(held, null, "standard", b.session.local.get())).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(await b.session.flow.answer(show(held), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(b.session.stream.rows.find((row) => row.id === POLL)?.superseded).toBe(true);
+    expect(b.f.requests).toEqual([]);
+    // The other order in one page: the update that could not be read came first, and the snapshot is the item's latest word.
+    await b.session.changed(page([sample(POLL, { seq: 1053, rev: 3 })]));
+    const now = b.session.stored(POLL)!;
+    expect([now.rev, now.superseded, answerBar(now, null, "standard", b.session.local.get()).type]).toEqual([3, false, "options"]);
+    // An item out of the stream is marked the same way, and one the session does not hold is passed over.
+    const gone = sample(NOTICE, { seq: 1054, rev: 3, state: "read", stream: null });
+    await b.session.changed(page([gone], { unread: [NOTICE, "qna:0000000000ff"] }));
+    expect([b.session.stored(NOTICE)?.superseded, b.session.stored("qna:0000000000ff")]).toEqual([true, null]);
+  });
+
+  // The residual round's C5 (R2's residue). A copy with its text that a row
+  // holds, or the text cache, was read before the item's latest word, when
+  // that word could not be read: each mark of the item lets go of both, so
+  // that the row shows the marked snapshot, which offers Open alone, whatever
+  // `rev` the copy had; the text is asked for again; and what a fetch begun
+  // before the mark brings back is not kept, for the row or for a read of
+  // the item whole.
+  it("aCopyReadBeforeAnUpdateThatCannotBeReadIsLetGoByTheRowsAndTheTextCache", async () => {
+    const b = await following();
+    const shownOnTheRow = (): Item => mergeDisplay(b.session.stored(POSITRON)!, b.session.rowCopies.get().get(POSITRON) ?? null);
+    // What the row shows: its `rev`, whether its text is there, and whether it is the marked snapshot, which takes no answer.
+    const onTheRow = (): unknown[] => [shownOnTheRow().rev, shownOnTheRow().withheld, shownOnTheRow().superseded];
+    expect(b.session.marksOf(POSITRON)).toBe(0);
+    await b.session.changed(change({ items: [POSITRON], unread: [POSITRON] }));
+    expect([b.session.marksOf(POSITRON), b.session.stored(POSITRON)!.superseded, b.session.stored(POSITRON)!.rev]).toEqual([1, true, 1]);
+    // The row's read, made after that mark, brings the later version, with its text: the row shows it.
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), rev: 2 }] } });
+    b.session.rowAppeared(POSITRON);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([b.session.rowCopies.get().get(POSITRON)?.rev, onTheRow()]).toEqual([2, [2, false, false]]);
+    // hera now holds a third version, which cannot be read either. The reply to the row's next read stands at a gate.
+    const third = gate(b.f, "GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), rev: 3 }] } });
+    await b.session.changed(change({ items: [POSITRON], unread: [POSITRON] }));
+    expect([b.session.marksOf(POSITRON), b.session.rowCopies.get().has(POSITRON), onTheRow()]).toEqual([2, false, [1, true, true]]);
+    expect(rowActions(shownOnTheRow(), b.session.local.get(), true, false).leading).toEqual([{ type: "open" }]);
+    // The text cache let its copy go too: a read whose answer is the withheld form, which the cache passes over, gives what the cache holds.
+    b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: sample(POSITRON) } });
+    expect((await b.session.whole(POSITRON)).item, "the text cache holds no copy of it either").toBeNull();
+    // The text is asked for again, at the pace; a mark that comes while that read is out leaves nothing of it kept.
+    await b.clock.advance(2_000);
+    b.session.tick(b.clock.now());
+    await until(() => sentTo(b.f, "GET", ITEMS).length === 2);
+    await b.session.changed(change({ items: [POSITRON], unread: [POSITRON] }));
+    third.open();
+    await settle();
+    expect([b.session.rowCopies.get().has(POSITRON), onTheRow()]).toEqual([false, [1, true, true]]);
+    // And it is asked for once more: that read, begun after the latest mark, is kept.
+    await b.clock.advance(2_000);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([sentTo(b.f, "GET", ITEMS).length, b.session.rowCopies.get().get(POSITRON)?.rev, onTheRow()]).toEqual([3, 3, [3, false, false]]);
+  });
+
+  // The same for a read of the item whole: one begun before a mark gives
+  // nothing and keeps nothing, a personal item's and a Positron item's alike;
+  // one begun after it gives what hera sent.
+  it("aWholeReadBegunBeforeAnUpdateThatCannotBeReadGivesNothing", async () => {
+    const b = await following();
+    for (const [id, served] of [[POLL, { ...sample(POLL), context: "POLL CONTEXT", rev: 2 }], [POSITRON, { ...fetchedPositron("SHARD CONTEXT"), rev: 2 }]] as const) {
+      const held = gate(b.f, "GET", wholeOf(id), { status: 200, json: { item: served } });
+      const reading = b.session.whole(id);
+      await until(() => sentTo(b.f, "GET", wholeOf(id)).length === 1);
+      await b.session.changed(change({ items: [id], unread: [id] }));
+      held.open();
+      expect(await reading, id).toEqual({ item: null, live: true });
+      b.f.on("GET", wholeOf(id), { status: 404, json: refusal("not_found", "Item not found.") });
+      expect((await b.session.whole(id)).item, id + ": nothing of the first read was kept").toBeNull();
+      b.f.on("GET", wholeOf(id), { status: 200, json: { item: served } });
+      expect((await b.session.whole(id)).item, id).toMatchObject({ rev: 2, withheld: false });
+    }
   });
 
   it("aResyncMakesTheStreamExactlyWhatItBroughtAndSyncedWaitsForTheNextHead", async () => {
@@ -691,14 +1086,25 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     await b.session.changed(page(STREAM));
     // Offline, the answer goes to the outbox, whose entry waits for the digest of the version shown.
     const answering = b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const draftsEnded = vi.spyOn(DraftStore.prototype, "end");
     void b.session.close();
     expect(await answering).toEqual({ type: "refused", line: "This device was revoked." });
-    // What the other three stores are asked after the close is refused too: the mark stands in memory alone.
+    // What the marks and the time log are asked after the close is refused
+    // by the stores themselves: the mark stands in memory alone. A draft
+    // typed after it never reaches its store, since the closed flow keeps
+    // none; so the session's ending of the drafts' store is held on the
+    // store itself, which the close ended once and which then refuses a write
+    // before it asks anything of the database (pre-flight ruling 8).
     await b.session.markOpened(POLL);
     b.session.flow.keepTyping("Rename only", sample(POLL), "reply");
     b.session.timing.opened(sample(POLL));
     await b.session.timing.closed(POLL, "left", null, null).catch(() => undefined);
     await expect(b.session.timing.swipeAnswered(sample(POLL), "1", true)).rejects.toThrow("ended");
+    expect(draftsEnded).toHaveBeenCalledTimes(1);
+    const sessionsDrafts = draftsEnded.mock.contexts[0] as DraftStore;
+    await expect(sessionsDrafts.set(POLL, "Rename only", { positron: false })).rejects.toThrow("ended");
+    await expect(sessionsDrafts.remove(POLL)).rejects.toThrow("ended");
+    draftsEnded.mockRestore();
     await settle();
     for (const name of ["outbox", "marks", "drafts", "timing"]) expect(await recordsOf(b.db, name), name).toEqual([]);
     expect(b.f.requests).toEqual([]);
@@ -1058,6 +1464,47 @@ describe("InboxAppContractTests.swift", () => {
     ], { holds: [hold(H, "answer", POLL, "applied")], serverTime: formatWireTime(T0 + 4_000) }));
     expect(sending(b)).toEqual([]);
     expect([...b.session.stream.departedSince(read)]).toEqual([STQ]);
+  });
+
+  // A live answer whose call was lost waits in the outbox, its item no
+  // longer `sending`. hera took it all the same, and its frames come after:
+  // the hold's, which names no answer id and is no answer's by itself, and
+  // the item's, which names the hold under the answer's id. The session
+  // shows the flow the item of every answer in the outbox, so the answer
+  // learns its hold, and John's Undo under the Queued strip sends its DELETE
+  // at once, with no further change. The page is hidden, so that no flush
+  // sends the entry again meanwhile.
+  it("theFlowIsShownTheItemOfALostAnswerThatWaitsInTheOutbox", async () => {
+    const b = await following();
+    b.f.on("POST", answerOf(POLL), { fail: true });
+    b.f.on("DELETE", holdOf(H), cancelled(H, "answer", POLL));
+    expect(await b.session.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    const answerId = String(bodiesTo(b.f, answerOf(POLL))[0]?.answer_id);
+    expect([sending(b), queued(b)]).toEqual([[], [POLL]]);
+    b.session.setVisible(false);
+    await b.session.changed(change({ holds: [hold(H, "answer", POLL, "held")] }));
+    await b.session.changed(frame(sample(POLL, { seq: 1013, rev: 2, state: "held", stream: null,
+      answer: answerOfDevice(answerId, { state: "held", code: null, text: null, at: null }, { path: "screen", hold_id: H, due_at: "2026-11-07T22:20:08.000Z" }) })));
+    expect(sentTo(b.f, "POST", answerOf(POLL))).toHaveLength(1);
+    expect(await b.session.flow.undo()).toEqual({ type: "waiting" });
+    await until(() => deletes(b.f).length === 1);
+    expect(deletes(b.f)).toEqual([holdOf(H)]);
+  });
+
+  // An answer queued while hera could not be reached keeps its asker's
+  // title in the outbox. When a change then shows the item as a Positron
+  // item, the session shows the flow that snapshot, the item being one whose
+  // answer waits, and the title leaves the store: the entry is titled by its
+  // item's id (C1.6; the design, 7.3).
+  it("aQueuedAnswersTitleLeavesTheStoreWhenItsItemTurnsPositron", async () => {
+    const b = await following();
+    b.session.connectionChanged("backoff", CONNECTION);
+    expect(await b.session.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(await recordsOf(b.db, "outbox")).toMatchObject([{ target: POLL, title: "ares-pipeline" }]);
+    await b.session.changed(frame(withheldForm(sample(POLL, { seq: 1013, rev: 2, positron: true }))));
+    await b.session.flow.refreshQueued();
+    expect(await recordsOf(b.db, "outbox")).toMatchObject([{ target: POLL, key: "1", title: POLL }]);
+    expect(JSON.stringify(await recordsOf(b.db, "outbox"))).not.toContain("ares-pipeline");
   });
 
   it("aRowResolvedElsewhereReachesTheScreenThoughTheFlushUpdatesTheStreamFirst", async () => {

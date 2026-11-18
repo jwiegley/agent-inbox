@@ -497,8 +497,8 @@ describe("PairingTests.swift", () => {
   // where a web device sends null for each but the guard, `none`, and its origin beside them (the design, 5.2, 5.6 row 8).
   it("pairBody", () => {
     const body = pair({ code: "day6-mTEWr8OgGabwfPAjg", sigKey: "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
-      origin: "https://inbox.vulcan.lan", bundle: "0123456789abcdef".repeat(4) }).body;
-    expect(new TextDecoder().decode(canonicalBytes(body))).toBe('{"build":{"commit":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","profile_expires_at":null},"code":"day6-mTEWr8OgGabwfPAjg","key_storage":"webcrypto","model":null,"name":null,"origin":"https://inbox.vulcan.lan","os":null,"platform":"web","rekey":null,"roster_guard":"none","roster_key":null,"sig_key":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"}');
+      origin: "https://inbox.hera.lan", bundle: "0123456789abcdef".repeat(4) }).body;
+    expect(new TextDecoder().decode(canonicalBytes(body))).toBe('{"build":{"commit":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","profile_expires_at":null},"code":"day6-mTEWr8OgGabwfPAjg","key_storage":"webcrypto","model":null,"name":null,"origin":"https://inbox.hera.lan","os":null,"platform":"web","rekey":null,"roster_guard":"none","roster_key":null,"sig_key":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"}');
   });
 });
 

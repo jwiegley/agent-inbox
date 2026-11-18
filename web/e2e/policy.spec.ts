@@ -7,14 +7,20 @@
 // and a count, and no more (P9, as far as the shell goes). What a test runs
 // in the page is a plain function given to page.evaluate, and nothing of src/.
 import type { Page, Request } from "@playwright/test";
-import { assignMarkup, expect, LIVE_WAIT_MS, paced, SINK_REFUSED, takeViolations, test, WORKER_WAIT_MS } from "./fixtures";
+import { assignMarkup, expect, LIVE_WAIT_MS, paced, SINK_REFUSED, takeLines, takeViolations, test, WORKER_WAIT_MS } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { readEnv } from "./support/env";
 
+// The item's route as these tests ask for it: under a tag in form that names no item. The page asks hera for the
+// item of the tag, hera answers 404, and the page shows the stream in the route's place, with its line (D14).
+const NO_SUCH_ITEM = "/item/0000000000000000";
+// The stream's line for a link that opens no item, and the browser's own line in the console for hera's 404.
+const NO_ITEM_LINE = "No item for that link.";
+const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // The routes of the shell, each path with the name that the page gives it (`data-route`).
 const ROUTES: readonly (readonly [string, string])[] = [
   ["/stream", "stream"], ["/history", "history"], ["/fleet", "fleet"], ["/health", "health"], ["/settings", "settings"],
-  ["/item/0000000000000000", "item"],
+  [NO_SUCH_ITEM, "item"],
 ];
 // The five entries of the frame, each with the path it leads to.
 const ENTRIES: readonly (readonly [string, string])[] = [
@@ -30,6 +36,11 @@ const TITLE = /^Inbox( \(\d+\))?$/;
 
 const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
 
+// The page's own worker is part of what is held to the policy here: it is
+// registered through the one policy, asks for its script, and opens the one
+// cache. So these tests run on a profile whose pages may register it.
+test.use({ pageWorker: "allow" });
+
 // The paired page at `path`, once it shows that route and its line reads live.
 // These tests load the page route after route, so every load of theirs is
 // paced against the gateway's limit by address (`paced`, fixtures.ts).
@@ -42,6 +53,17 @@ async function openLive(page: Page, path: string, route: string): Promise<void> 
 async function settled(page: Page, route: string): Promise<void> {
   await expect(page.getByTestId("app")).toHaveAttribute("data-route", route);
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+}
+
+// The page that was loaded at NO_SUCH_ITEM, once it has left that route: it shows the stream, with the line of a
+// link that opens no item, at the stream's own path, live. hera's 404 for the tag is the test's own doing: the
+// browser's line for it is taken out of the guard, the one of it.
+async function leftForTheStream(page: Page, guard: Guard): Promise<void> {
+  await expect(page.getByTestId("stream-line")).toHaveText(NO_ITEM_LINE, { timeout: LIVE_WAIT_MS });
+  await expect(page).toHaveURL(/\/stream$/);
+  await settled(page, "stream");
+  await expect.poll(() => guard.console, "the browser's line for hera's 404").toContain(NOT_FOUND_LINE);
+  expect(takeLines(guard, NOT_FOUND_LINE)).toBe(1);
 }
 
 interface Kept { local: number; session: number; cookie: string; databases: (string | undefined)[]; caches: { name: string; entries: number }[] }
@@ -100,7 +122,9 @@ test("everyRouteOfTheShellRunsUnderThePolicyWithNoViolation", async ({ page, gua
     const directives = (response?.headers()["content-security-policy"] ?? "").split(";").map((directive) => directive.trim());
     expect(directives, path).toContain(REQUIRE_TRUSTED_TYPES);
     expect(directives, path).toContain(ONE_POLICY);
-    await settled(page, route);
+    // The item's route, asked for under a tag that names no item, is answered under the policy as every other, and then left for the stream.
+    if (path === NO_SUCH_ITEM) await leftForTheStream(page, guard);
+    else await settled(page, route);
     await expect(page.getByTestId("app"), path).toHaveAttribute("data-phase", "paired");
     expect(guard, path).toEqual(CLEAN);
   }
@@ -132,9 +156,19 @@ test("nothingIsWrittenOutsideTheOneDatabase", async ({ page, profile }) => {
   expect(await profile.context.cookies(), "the profile's cookies, those no script can read among them").toEqual([]);
 });
 
-test("theUrlTheTitleAndTheStateHoldNoWord", async ({ page }) => {
+test("theUrlTheTitleAndTheStateHoldNoWord", async ({ page, guard }) => {
   // Each route as a page that was loaded there: the entry's state is the browser's own, which is nothing.
   for (const [path, route] of ROUTES) {
+    if (path === NO_SUCH_ITEM) {
+      // The item's route under a tag that names no item is left for the stream, in the same entry of the history:
+      // what the browser then keeps is the stream's path and the state the page writes there, which holds no word.
+      await paced(page);
+      await page.goto(path);
+      await leftForTheStream(page, guard);
+      await expect(page, path).toHaveTitle(TITLE);
+      expect(await page.evaluate(whatTheBrowserKeeps), path).toEqual({ path: "/stream", search: "", hash: "", title: expect.stringMatching(TITLE), state: { v: 1 } });
+      continue;
+    }
     await openLive(page, path, route);
     await expect(page, path).toHaveTitle(TITLE);
     expect(await page.evaluate(whatTheBrowserKeeps), path).toEqual({ path, search: "", hash: "", title: expect.stringMatching(TITLE), state: null });

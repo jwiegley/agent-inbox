@@ -1,0 +1,275 @@
+// The stillness of the stream's list (S5.7, read for the pointer the design
+// adds in section 8; the screens' review, U13): a control of a row that
+// starts a write takes nothing for a settle time after the row came to the
+// place it stands at, so that a second press, aimed at the row that stood
+// there a moment before, answers no other question.
+//
+// A row leaves the list at John's own tap (the `sending` mark), and at once
+// when it is resolved elsewhere with no finger down; the rows below come up,
+// and the next row's buttons stand where the pressed one's did. The screen
+// tells this record, in each drawing, which place each item's row holds
+// (placesOf); the record keeps since when; and for LIST_SETTLE_MS from then
+// the row's controls that start a write are drawn waiting (waiting) and a
+// press on one is not taken (takes). Opening a row, its menu and Copy id
+// start no write and are never held.
+//
+// One of the row's own buttons stands at the same spot on every row, and
+// shows under a pointer that hovers (the screens' review, U1). So a click by
+// a pointer on one acts only if, besides, the pointer has really moved over
+// that row since the row came to its place (pointer): a row that slid under a
+// pointer at rest takes no click, however long it stands there. A press by
+// the keyboard on the button that has the focus needs no such move, nor does
+// the row's menu, which John opened on that row, nor a swipe.
+//
+// And a row can come under a pointer at rest while its place in the list is
+// what it was (the coordinator's ruling Q8b, for what the closing end-to-end
+// pass of W2 found). Where the list is longer than its scroller and scrolled
+// to its end, a row that leaves takes its height out of the list, the browser
+// brings the scroller back by it, and the rows above stand lower by a row:
+// the row above the one John answered, its own button where the pressed one
+// stood. So whenever a row of the drawing before is gone from a drawing,
+// whatever took it, John's own write, hera's word, the filter, a group shut
+// or a kept row's end, every row that stays is held as one that has just come
+// to its place: its controls that start a write wait for LIST_SETTLE_MS, and
+// a button takes a pointer's click only once the pointer has moved over the
+// row again. A row that comes holds only the rows whose places it moves.
+//
+// A swipe is judged twice (the coordinator's ruling Q26): at its release, as
+// every press is (takes), and by when it began, since a finger's aim is
+// fixed as it comes down. A touch that came down while the row's writes
+// waited commits nothing however long it is then held (swipeSession.ts).
+//
+// A key on the selected row is not held by a row's place: the selection is
+// its item's, wherever the row stands, and is cleared when the row leaves
+// (selection.ts).
+//
+// And a row is drawn from the newest version of its item, anew when hera
+// served it with another digest (drawn.ts): a form's next step comes under
+// the same id and the same keys (the screens' review, U2 and U17). For
+// CHANGED_SETTLE_MS after such a change every way to a write of that row is
+// withheld, a key among them, by time alone: no move of the pointer and no
+// new selection releases it, since either may be under way when the words
+// change. The row draws the new words and its controls waiting, in their
+// places, so that nothing moves under the pointer when the wait ends. Its
+// open menu is shut (menuStands) and the key selection dropped
+// (selection.ts). A change with the same digest, and a change of place
+// alone, hold nothing under this rule.
+//
+// And a row's writes can grow where it stands, under the same digest: a
+// routine Positron item's row is drawn withheld, with Open where its answers
+// will be, and when its text arrives the answers take that spot (the
+// screens' fix wave, slice T). The screen tells this record which writes
+// each row offers (placesOf), and a row that offers one it did not offer at
+// the drawing before is held as a row that has just come to its place: its
+// controls that start a write wait, and take nothing by a button, the menu
+// or a swipe, for LIST_SETTLE_MS, and a button then only once the pointer
+// has moved over the row as it now is. A key on the selected row is held for
+// the same time in this case, since the words it would answer are new. A row
+// whose writes shrink, or stay as they were, holds nothing under this rule.
+//
+// Time is the page's clock, handed in. Nothing here is drawn or timed: the
+// screen draws again once a wait has had its time (waitsFor).
+import type { ScreenRow, StreamScreenModel } from "./screen";
+
+// How long a row's controls that start a write wait once the row has come to
+// its place in the list: the interval of a double click as the systems set
+// it, so that the second click finds no live control on the row that moved
+// up; a later click of a double click is refused by its count besides, where
+// the system's interval is set longer.
+export const LIST_SETTLE_MS = 500;
+
+// How long every way to a write of a row waits once the row was drawn anew
+// for a version of its item with another digest: time for John to see that
+// the words changed.
+export const CHANGED_SETTLE_MS = 1_000;
+
+// How a press that would start a write reached a row (S5.6; section 8).
+//
+// - button: one of the row's own buttons;
+// - menu: an item of the row's menu;
+// - swipe: a full swipe's release, or a tap on a button a swipe left;
+// - key: a digit, Y, N or E on the selected row.
+//
+// `clicks` is the click's own count as the browser gives it (the event's
+// `detail`): 0 for a press by the keyboard on the control that has the focus
+// and for a swipe's release, 1 for a pointer's press, and more for the later
+// clicks of a double click.
+export type RowPress = { by: "button" | "menu" | "swipe"; clicks: number } | { by: "key" };
+
+// An item's row, the place it is drawn at, how many times its version has
+// moved, as the drawn stream counts the moves of its item's served digest
+// (DrawnStream's digestMovesOf), and the writes the row offers as it is
+// drawn, each by its word (rowActions.ts, offeredWrites).
+export interface PlacedRow { id: string; place: number; moves: number; writes: readonly string[] }
+
+// A row's menu that stands open: its item's id, and how many times the row's
+// version had moved when the menu was opened.
+export interface OpenMenu { id: string; moves: number }
+
+// Whether the menu `menu` still stands, given how many times its row's
+// version has moved by now (RowStillness's movesOf), null for a row that is
+// not drawn: not once the row is drawn for another version than the one the
+// menu was opened on, whose entries would be the new version's under John's
+// pointer; and not once its row is no longer drawn. A menu that stands no
+// more is shut for good: were it only hidden, it would open again by itself,
+// and take the focus, when the row came back.
+export function menuStands(menu: OpenMenu, moves: number | null): boolean {
+  return moves === menu.moves;
+}
+
+// The place of each item's row in `screen`, counted down the list as it is
+// drawn: the filter's bar where there is one, then each run's rows, a group's
+// row and, while it is open, each row inside it. A row kept after its item
+// left and the outbox's row hold a place and are no item's. `movesOf` gives
+// how many times an item's version has moved, and `writesOf` the writes an
+// item's row offers as it is drawn.
+export function placesOf(screen: StreamScreenModel, movesOf: (id: string) => number, writesOf: (row: Extract<ScreenRow, { type: "item" }>) => readonly string[]): PlacedRow[] {
+  const placed: PlacedRow[] = [];
+  let place = screen.filterBar === null ? 0 : 1;
+  const walk = (rows: readonly ScreenRow[]): void => {
+    for (const row of rows) {
+      if (row.type === "item") placed.push({ id: row.itemId, place, moves: movesOf(row.itemId), writes: writesOf(row) });
+      place += 1;
+      if (row.type === "group") walk(row.rows);
+    }
+  };
+  for (const run of screen.runs) walk(run.rows);
+  return placed;
+}
+
+// How many places `screen` draws in all, counted as placesOf counts them: the
+// filter's bar, every item's row, and every row that is no item's, a row kept
+// after its item left, a group's and the outbox's. By it the stillness knows
+// that the list has lost a row that was no item's, as when a kept row has
+// faded and gone.
+export function placesIn(screen: StreamScreenModel): number {
+  let places = screen.filterBar === null ? 0 : 1;
+  const walk = (rows: readonly ScreenRow[]): void => {
+    for (const row of rows) {
+      places += 1;
+      if (row.type === "group") walk(row.rows);
+    }
+  };
+  for (const run of screen.runs) walk(run.rows);
+  return places;
+}
+
+// A row as last noted: its place, since when it holds it, whether a pointer
+// has moved over it since, how many times its version has moved, and when it
+// last did, null for a row whose version has not moved while it was drawn;
+// the writes it offered, and when they last grew where it stood, null for a
+// row whose writes have not grown while it was drawn.
+interface Still { place: number; since: number; moved: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null }
+
+export class RowStillness {
+  // Each item's row as last noted, by the item's id.
+  #rows: ReadonlyMap<string, Still> = new Map<string, Still>();
+  // Where a pointer was last seen over the list; null before the first.
+  #pointer: { x: number; y: number } | null = null;
+  // How many places the list had at the last drawing that said so; null before the first.
+  #places: number | null = null;
+
+  // Notes the rows of a drawing made at `nowMs`. A row at the place it held
+  // in the drawing before keeps its time; any other, one drawn for the first
+  // time among them, holds its place from now, with no pointer yet moved
+  // over it; so does a row that stands where it stood and offers a write it
+  // did not offer in the drawing before, whose writes grew now; and a row
+  // whose version has moved since the drawing before changed now. And where
+  // the list has lost a row since the drawing before, every row that stays
+  // holds its place from now, whatever place it kept: an item's row that is
+  // drawn no more, or, by `places`, the count of the list's places
+  // (placesIn), a row that was no item's, as a kept row that has gone. A
+  // clock that went back starts the times of a row that stays again, so that
+  // no wait outlasts its length.
+  note(rows: readonly PlacedRow[], nowMs: number, places: number | null = null): void {
+    const drawn = new Set(rows.map((row) => row.id));
+    const left = [...this.#rows.keys()].some((id) => !drawn.has(id)) || (places !== null && this.#places !== null && places < this.#places);
+    this.#places = places;
+    const next = new Map<string, Still>();
+    for (const { id, place, moves, writes } of rows) {
+      const before = this.#rows.get(id);
+      const grew = before !== undefined && writes.some((write) => !before.writes.has(write));
+      const stays = before !== undefined && before.place === place && !grew && !left;
+      let changedAt = before?.changedAt ?? null;
+      if (before !== undefined && before.moves !== moves) changedAt = nowMs;
+      else if (changedAt !== null && changedAt > nowMs) changedAt = nowMs;
+      let grewAt = before?.grewAt ?? null;
+      if (grew || (grewAt !== null && grewAt > nowMs)) grewAt = nowMs;
+      next.set(id, { place, since: stays && before.since <= nowMs ? before.since : nowMs, moved: stays && before.moved, moves, changedAt, writes: new Set(writes), grewAt });
+    }
+    this.#rows = next;
+  }
+
+  // A pointer was seen over the list, moving or coming down, at the point
+  // `x`, `y` of the window, over the row of the item `id` or over none. It
+  // has really moved when the point is another than the last it was seen at:
+  // the move an engine makes up after the layout changed, to say what now
+  // lies under a pointer at rest, is at the same point, and so is the second
+  // press of a double click. The first sight of a pointer is no move.
+  pointer(id: string | null, x: number, y: number): void {
+    const last = this.#pointer;
+    this.#pointer = { x, y };
+    if (id === null || last === null || (last.x === x && last.y === y)) return;
+    const row = this.#rows.get(id);
+    if (row !== undefined) row.moved = true;
+  }
+
+  // Whether the controls of the row of the item `id` that start a write wait
+  // at `nowMs`, and are drawn so: the row has just come to its place, its
+  // writes have just grown there, or it was just drawn anew for a changed
+  // version. A row that was not in the last drawing waits: what is not drawn
+  // takes nothing.
+  waiting(id: string, nowMs: number): boolean {
+    const row = this.#rows.get(id);
+    return row === undefined || !(nowMs - row.since >= LIST_SETTLE_MS) || this.changed(id, nowMs);
+  }
+
+  // Whether the row of the item `id` was drawn anew for a changed version
+  // within the settle time before `nowMs`: its writes are then withheld from
+  // every way to them, the keys among them.
+  changed(id: string, nowMs: number): boolean {
+    const at = this.#rows.get(id)?.changedAt ?? null;
+    return at !== null && !(nowMs - at >= CHANGED_SETTLE_MS);
+  }
+
+  // Whether the writes of the row of the item `id` grew where it stood
+  // within the settle time before `nowMs`: a key is then held as the row's
+  // other ways to a write are, since the words it would answer are new.
+  grew(id: string, nowMs: number): boolean {
+    const at = this.#rows.get(id)?.grewAt ?? null;
+    return at !== null && !(nowMs - at >= LIST_SETTLE_MS);
+  }
+
+  // How many times the version of the row of the item `id` had moved at the last drawing; null for a row that was not in it.
+  movesOf(id: string): number | null {
+    return this.#rows.get(id)?.moves ?? null;
+  }
+
+  // Whether `press` on the row of the item `id` may start a write at `nowMs`:
+  // never on a row that was not in the last drawing, nor on one just drawn
+  // anew for a changed version; a key, wherever the row stands, but not
+  // while its writes have just grown; any other only once the row has stood
+  // at its place, with the writes it offers, for the settle time, and never
+  // as a later click of a double click, nor with a count that is no number;
+  // and a pointer's click on one of the row's own buttons only once the
+  // pointer has moved over the row at that place.
+  takes(id: string, press: RowPress, nowMs: number): boolean {
+    const row = this.#rows.get(id);
+    if (row === undefined || this.changed(id, nowMs)) return false;
+    if (press.by === "key") return !this.grew(id, nowMs);
+    if (this.waiting(id, nowMs) || !(press.clicks <= 1)) return false;
+    return press.by !== "button" || press.clicks === 0 || row.moved;
+  }
+
+  // How long from `nowMs` until the first of the waits that run has had its
+  // time, when the screen is to be drawn again; null while no row waits.
+  waitsFor(nowMs: number): number | null {
+    let least: number | null = null;
+    for (const row of this.#rows.values()) {
+      const waits = [Math.min(LIST_SETTLE_MS - (nowMs - row.since), LIST_SETTLE_MS)];
+      if (row.changedAt !== null) waits.push(Math.min(CHANGED_SETTLE_MS - (nowMs - row.changedAt), CHANGED_SETTLE_MS));
+      for (const left of waits) if (left > 0 && (least === null || left < least)) least = left;
+    }
+    return least;
+  }
+}

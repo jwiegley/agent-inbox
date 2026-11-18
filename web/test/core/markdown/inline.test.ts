@@ -98,6 +98,7 @@ function seen(spans: readonly InlineSpan[], around: number, into: Seen): Seen {
       if (around > INLINE_DEPTH || (around === INLINE_DEPTH && !address)) into.wrong.push("too deep: " + span.type);
       if (span.type === "link") {
         if (typeof span.dest !== "string" || span.dest === "" || WHITE_SPACE.test(span.dest)) into.wrong.push("a destination with white space or none: " + JSON.stringify(span.dest));
+        if (Array.isArray(span.children) && !/\P{White_Space}/u.test(inlineText(span.children))) into.wrong.push("a link with nothing to read: " + JSON.stringify(span.dest));
         if (address) into.maybe += kept(span.dest).length;
         else into.gone += kept(span.dest).length;
       }
@@ -127,7 +128,7 @@ function standsIn(part: string, whole: string): boolean {
 // The grammar once more, as its six rules are written and with no memory:
 // every search reads the text afresh from where it begins, so a text of marks
 // costs it the square of its length. parseInline must read every text as
-// this does.
+// this does. `links` is whether rules 3 and 4 are on: off in a label.
 const ESCAPED = "\\`*_[]()<>!";
 const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 
@@ -168,15 +169,17 @@ function searchStep(text: string, at: number): number {
   return character === "*" || character === "_" ? runEnd(text, at) : at + 1;
 }
 
-function model(text: string, depth = 0, links = true): InlineSpan[] {
+function model(text: string, depth = 0, links = true, addressesFrom = 0): InlineSpan[] {
   const spans: InlineSpan[] = [];
+  // The place before which no address is read: past the source of the last link that was none for its label.
+  let noAddressBefore = addressesFrom;
   const add = (characters: string): void => {
     const last = spans.at(-1);
     if (last?.type === "text") last.text += characters;
     else spans.push({ type: "text", text: characters });
   };
-  // The link that begins with the `[` at `open`, and where it ends.
-  const linkAt = (open: number): { span: InlineSpan; end: number } | null => {
+  // The link that begins with the `[` at `open`, and where it ends; with no span, a link that is none because its label has nothing to read.
+  const linkAt = (open: number): { span: InlineSpan | null; end: number } | null => {
     let count = 1;
     let close = open + 1;
     for (; close < text.length; close = searchStep(text, close)) {
@@ -187,12 +190,18 @@ function model(text: string, depth = 0, links = true): InlineSpan[] {
     let end = close + 2;
     while (end < text.length && text[end] !== "(" && text[end] !== ")" && !WHITE_SPACE.test(text[end] ?? "")) end++;
     if (end === close + 2 || text[end] !== ")") return null;
-    return { span: { type: "link", dest: text.slice(close + 2, end), children: model(text.slice(open + 1, close), depth + 1, false) }, end: end + 1 };
+    const children = model(text.slice(open + 1, close), depth + 1, false);
+    // A label with nothing to read makes no link.
+    if (!/\P{White_Space}/u.test(inlineText(children))) return { span: null, end: end + 1 };
+    return { span: { type: "link", dest: text.slice(close + 2, end), children }, end: end + 1 };
   };
   let at = 0;
   while (at < text.length) {
     const character = text[at] ?? "";
-    const link = links && depth < INLINE_DEPTH && (character === "[" || (character === "!" && text[at + 1] === "[")) ? linkAt(character === "!" ? at + 1 : at) : null;
+    const found = links && depth < INLINE_DEPTH && (character === "[" || (character === "!" && text[at + 1] === "[")) ? linkAt(character === "!" ? at + 1 : at) : null;
+    // In the source of a link that is none no address is read.
+    if (found !== null && found.span === null) noAddressBefore = Math.max(noAddressBefore, found.end);
+    const link = found !== null && found.span !== null ? { span: found.span, end: found.end } : null;
     if (character === "\\") {
       const escaped = text[at + 1] ?? "";
       const taken = escaped !== "" && ESCAPED.includes(escaped);
@@ -208,7 +217,7 @@ function model(text: string, depth = 0, links = true): InlineSpan[] {
         spans.push({ type: "code", text: padded ? inner.slice(1, -1) : inner });
       }
       at = close < 0 ? end : close + (end - at);
-    } else if (character === "<" && /^<https:\/\/[^\p{White_Space}<>]+>/u.test(text.slice(at))) {
+    } else if (links && at >= noAddressBefore && character === "<" && /^<https:\/\/[^\p{White_Space}<>]+>/u.test(text.slice(at))) {
       const dest = text.slice(at + 1, text.indexOf(">", at));
       spans.push({ type: "link", dest, children: [{ type: "text", text: dest }] });
       at += dest.length + 2;
@@ -228,7 +237,7 @@ function model(text: string, depth = 0, links = true): InlineSpan[] {
         }
       }
       if (close < 0) add(text.slice(at, end));
-      else spans.push({ type: length === 2 ? "strong" : "em", children: model(text.slice(end, close), depth + 1, links) });
+      else spans.push({ type: length === 2 ? "strong" : "em", children: model(text.slice(end, close), depth + 1, links, Math.max(0, noAddressBefore - end)) });
       at = close < 0 ? end : close + length;
     } else {
       add(character);
@@ -251,6 +260,16 @@ function nested(levels: number): string {
 // How deep the spans of a tree stand in one another: 0 for texts and code alone.
 function deepest(spans: readonly InlineSpan[]): number {
   return Math.max(0, ...spans.map((span) => (span.type === "text" || span.type === "code" ? 0 : 1 + deepest(span.children))));
+}
+
+// Whether a link stands inside a link anywhere in a tree; `inside` is whether these spans are a link's own.
+function linkInALink(spans: readonly InlineSpan[], inside: boolean): boolean {
+  return spans.some((span) => span.type !== "text" && span.type !== "code" && ((inside && span.type === "link") || linkInALink(span.children, inside || span.type === "link")));
+}
+
+// What each link of a tree shows for its label, at any depth.
+function labels(spans: readonly InlineSpan[]): string[] {
+  return spans.flatMap((span) => (span.type === "text" || span.type === "code" ? [] : [...(span.type === "link" ? [inlineText(span.children)] : []), ...labels(span.children)]));
 }
 
 // How deep emphasis stands in emphasis, down a text's first of each level.
@@ -332,6 +351,64 @@ describe("inline Markdown's small subset (P3, E14)", () => {
     for (const row of rows) expect(model(row.input).map(written), row.input).toEqual(row.spans);
   });
 
+  // R22: no link stands inside a link, however the text writes its labels.
+  // The texts are drawn from marks and from whole labels, addresses and
+  // destinations, so that most hold an address in angle brackets inside a
+  // label; and what such a label shows is the address with its brackets.
+  it("noLinkStandsInsideALink", () => {
+    const next = seeded(3);
+    const failed: string[] = [];
+    let addressInALabel = 0;
+    let addressOutside = 0;
+    for (let count = 0; count < 20_000; count++) {
+      const text = drawn(next, 60, [...WORDS, ...PHRASES, "<https://a>", "](https://b)", "[x <https://c> y](d)", "[*<https://e>*", "[__"]);
+      const spans = parseInline(text);
+      if (linkInALink(spans, false)) failed.push(JSON.stringify(text));
+      if (labels(spans).some((label) => /<https:\/\/[^\s<>]+>/.test(label))) addressInALabel++;
+      if (JSON.stringify(spans).includes('"children":[{"type":"text","text":"https://')) addressOutside++;
+    }
+    expect(failed).toEqual([]);
+    // The texts drawn do hold what the test is about, and an address outside a label is a link still.
+    expect([addressInALabel > 1_000, addressOutside > 1_000]).toEqual([true, true]);
+  });
+
+  // R23: a link with nothing to read is no link. An anchor with no words is
+  // one John cannot tap, and a link the link rule refuses is drawn as its
+  // label alone, which would be nothing: so the text stands as it was
+  // written, and no character of it is lost.
+  it("aLinkWithNothingToReadIsItsSourceText", () => {
+    for (const text of ["[](https://example.com)", "![](https://example.com/x.png)", "![](http://example.com/x.png)", "[](javascript:alert)", "[ ](https://example.com)",
+                        "![\t\n](https://example.com/x.png)", "see ![](https://example.com/a.png) and [](https://example.com/b)",
+                        "[](<https://a.example>)", "![](<https://a.example>)", "[\u00a0](<https://a.example>)", "see [](<https://a.example>) and ![ ](<https://b.example>)"]) {
+      expect(parseInline(text).map(written), JSON.stringify(text)).toEqual([T(text)]);
+      expect(inlineText(parseInline(text)), JSON.stringify(text)).toBe(text);
+    }
+    // And over texts drawn from marks and from labels with nothing in them: every link has words.
+    const next = seeded(4);
+    const failed: string[] = [];
+    let emptyLabel = 0;
+    let withLink = 0;
+    let addressAsDestination = 0;
+    for (let count = 0; count < 20_000; count++) {
+      const text = drawn(next, 60, [...WORDS, ...PHRASES, "[]", "![](c)", "[ ](d)", "[` `]", "](https://b)", "](<https://e>)", "[](<https://e>)"]);
+      const spans = parseInline(text);
+      if (labels(spans).some((label) => !/\P{White_Space}/u.test(label))) failed.push(JSON.stringify(text));
+      if (/\[(?:\s*|` `)\]\([^\s()]+\)/.test(text)) emptyLabel++;
+      if (labels(spans).length > 0) withLink++;
+      // The source of a link that is none draws no link: the address that stands as its destination is no span of its own,
+      // and the text reads as the six rules read it with no memory.
+      if (/\[\s*\]\(<https:\/\/e>\)/.test(text)) addressAsDestination++;
+      if (JSON.stringify(spans) !== JSON.stringify(model(text))) failed.push("model: " + JSON.stringify(text));
+    }
+    expect(failed).toEqual([]);
+    // The texts drawn do hold what the test is about, and links with words beside them.
+    expect([emptyLabel > 1_000, withLink > 1_000, addressAsDestination > 200]).toEqual([true, true, true]);
+    // An address that stands as the destination of a link that is none is never a link: wherever one is drawn, a
+    // label with words stands before it, or it is no destination at all.
+    for (const text of ["x [](<https://e>) y", "![](<https://e>)", "**[ ](<https://e>)**", "[a](b) [](<https://e>)"])
+      expect(JSON.stringify(parseInline(text)), text).not.toContain('"dest":"https://e"');
+  });
+
   it("the text a reader sees is each text's and each code span's, a link's children's among them", () => {
     expect(inlineText([])).toBe("");
     expect(inlineText(parseInline("use `ls -la` now"))).toBe("use ls -la now");
@@ -393,12 +470,46 @@ describe("inline Markdown's small subset (P3, E14)", () => {
       ["[a [b c](https://example.com)", [T("[a "), L("https://example.com", T("b c"))]],
       ["[a \\] b](https://example.com)", [L("https://example.com", T("a ] b"))]],
       ["[a `]` b](https://example.com)", [L("https://example.com", T("a "), C("]"), T(" b"))]],
-      ["[](https://example.com)", [L("https://example.com")]],
+      // A label with nothing to read makes no link (R23): the text stands as written, the `!` of an image too.
+      ["[](https://example.com)", [T("[](https://example.com)")]],
+      ["![](https://example.com/x.png)", [T("![](https://example.com/x.png)")]],
+      ["![](http://example.com/x.png)", [T("![](http://example.com/x.png)")]],
+      ["[ ](https://example.com)", [T("[ ](https://example.com)")]],
+      ["[\u00a0\n](https://example.com)", [T("[\u00a0\n](https://example.com)")]],
+      ["[` `](https://example.com)", [T("["), C(" "), T("](https://example.com)")]],
+      // A label of code alone has words to read, and is a link (the residual round's C6).
+      ["[`ls`](https://example.com)", [L("https://example.com", C("ls"))]],
+      ["[` ls `](https://example.com)", [L("https://example.com", C("ls"))]],
+      // The source of a link that is none draws no link either (C6, on R23): an address in angle brackets that
+      // stands as its destination is text, in an emphasis there too. An address after it is a link as anywhere.
+      ["[](<https://a.example>)", [T("[](<https://a.example>)")]],
+      ["![](<https://a.example>)", [T("![](<https://a.example>)")]],
+      ["[ ](<https://a.example>)", [T("[ ](<https://a.example>)")]],
+      ["[` `](<https://a.example>)", [T("["), C(" "), T("](<https://a.example>)")]],
+      ["[](*<https://a.example>*)", [T("[]("), E(T("<https://a.example>")), T(")")]],
+      ["[](<https://a)b>", [T("[](<https://a)b>")]],
+      ["[](<https://a.example>) <https://b.example>", [T("[](<https://a.example>) "), L("https://b.example", T("https://b.example"))]],
+      ["[](*a) <https://b.example> c*", [T("[]("), E(T("a) "), L("https://b.example", T("https://b.example")), T(" c"))]],
+      ["*[](<https://a.example>)* <https://b.example>", [E(T("[](<https://a.example>)")), T(" "), L("https://b.example", T("https://b.example"))]],
+      ["a [](b) [c](d) ![](e)", [T("a [](b) "), L("d", T("c")), T(" ![](e)")]],
+      ["[[](a)](b)", [L("b", T("[](a)"))]],
+      ["*[](a)*", [E(T("[](a)"))]],
+      ["[.](https://example.com)", [L("https://example.com", T("."))]],
+      ["[\\ ](https://example.com)", [L("https://example.com", T("\\ "))]],
       ["[a](b)c)", [L("b", T("a")), T("c)")]],
-      // Rule 4 is off in the whole of a label, in its strong and its emphasis too; an address in angle brackets is rule 3.
+      // Rule 4 is off in the whole of a label, in its strong and its emphasis too.
       ["[**[a](https://a.example)**](https://b.example)", [L("https://b.example", S(T("[a](https://a.example)")))]],
       ["[![a](https://a.example)](https://b.example)", [L("https://b.example", T("![a](https://a.example)"))]],
-      ["[see <https://a.example>](https://b.example)", [L("https://b.example", T("see "), L("https://a.example", T("https://a.example")))]],
+      // And rule 3 with it (R22): an address in angle brackets there is text of the label, brackets and all, and no
+      // second link; what it holds is read as any text of the label is.
+      ["[see <https://a.example>](https://b.example)", [L("https://b.example", T("see <https://a.example>"))]],
+      ["[*see <https://a.example>*](https://b.example)", [L("https://b.example", E(T("see <https://a.example>")))]],
+      ["[__a__ **<https://a.example> b**](https://b.example)", [L("https://b.example", S(T("a")), T(" "), S(T("<https://a.example> b")))]],
+      ["[<https://a.example>](https://b.example)", [L("https://b.example", T("<https://a.example>"))]],
+      ["[a <https://x*y*z> `<https://c.example>`](https://b.example)", [L("https://b.example", T("a <https://x"), E(T("y")), T("z> "), C("<https://c.example>"))]],
+      // Outside a label it is a link still, before one and after one.
+      ["<https://a.example> [b](https://b.example) <https://c.example>",
+       [L("https://a.example", T("https://a.example")), T(" "), L("https://b.example", T("b")), T(" "), L("https://c.example", T("https://c.example"))]],
       ["!", [T("!")]],
       ["![a]", [T("![a]")]],
       ["a!!![b](c)", [T("a!!"), L("c", T("b"))]],
@@ -463,12 +574,18 @@ describe("inline Markdown's small subset (P3, E14)", () => {
   });
 
   it("searches that fail are remembered, whatever the marks and however they lie", () => {
-    const units = ["[a ", "]a ", "[a](", "[a](b ", "*a **b _c __d ", "![", "<https://a ", "<https://a`> [ ", "`a ``b ```c ", "[[[[", "]]]]", "\\[\\*", "_a* *b_ "];
+    const units = ["[a ", "]a ", "[a](", "[a](b ", "*a **b _c __d ", "![", "<https://a ", "<https://a`> [ ", "`a ``b ```c ", "[[[[", "]]]]", "\\[\\*", "_a* *b_ ",
+                   "[](b) ", "![ ](b)", "![` `](b", "[<https://a>](b) "];
     for (const unit of units) {
       const text = unit.repeat(20_000), started = performance.now();
       expect(inlineText(parseInline(text)).length, unit).toBeLessThanOrEqual(text.length);
       expect(performance.now() - started, unit).toBeLessThan(1_000);
     }
+    // A label with nothing to read is read for its one `[` and then as the text it is, however long it is: here
+    // each of three is 20,000 code spans of one space, and what is shown is the text less their backticks.
+    const blank = "![" + " ` ` ".repeat(20_000) + "](b)", began = performance.now();
+    expect(inlineText(parseInline(blank.repeat(3))).length).toBe((blank.length - 40_000) * 3);
+    expect(performance.now() - began).toBeLessThan(1_000);
     // What one search found is told to another only from a place both stand on. Here the first star's search reads
     // the backticks as code and finds no closer; the second's begins inside that code, once the address has taken
     // the backtick that opened it, and comes to the first's places only at the `d`; and the third's begins on the

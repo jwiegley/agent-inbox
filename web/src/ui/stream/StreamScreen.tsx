@@ -11,9 +11,49 @@
 // - which unreachable hosts' groups John has opened, each shut at first;
 // - the holding of arrivals (S5.7): while a pointer is down on the list, and
 //   while the list is scrolled away from its top; the pill shows what waits,
-//   and a press on it shows them at the top;
+//   and a press on it shows them at the top. Which pointers are down is
+//   core's record (stream/pointers.ts), which a lift the page never hears
+//   does not leave holding;
 // - which rows are on screen, whose Positron text the session then fetches;
-// - the row a link brought the page to, centred once and ringed for 4 s.
+// - the row a link brought the page to, centred once and ringed for 4 s. The
+//   once is the page's (LinkArrival), since this screen is drawn anew at each
+//   return to the Inbox: the screen reads the page's value and says when the
+//   arrival is made;
+// - the place John comes back to from an item in one column, where the item
+//   stood in this screen's place (ReturnPlace): the screen takes the page's
+//   value as it is first drawn, opens the group that holds the row, selects
+//   it and brings it to the centre, once and with no ring; the next press on
+//   the list lets that mark of his place go (stream/selection.ts);
+// - the stream's own controls (S5.5, S5.6, S9.5; C3.3): the filter, with its
+//   bar while one is on; what each row offers without being opened, its own
+//   buttons and its menu; the review of the answers not sent; and Select,
+//   which marks the notices picked read together; and, on touch, the swipe
+//   on a row (SwipeRow.tsx), whose answer is the session's swipe answer.
+//   Which of them stands over the list, the filter, the review or a row's
+//   menu, is core's own record (stream/over.ts), which the screen opens and
+//   shuts and reads in each drawing. A sheet among them, the review and in
+//   one column the filter, is let go of there when the root is covered: the
+//   browser draws a modal dialog above the cover, and the picture the system
+//   takes of a hidden page must hold nothing of an item;
+// - the selected row, which the keys act on (section 8): the page's one key
+//   listener hands this screen the key map's actions while it is in front.
+//   A row that takes the focus takes the selection, and the screen reads off
+//   the page, at each press, which row holds the focus and whether the
+//   selected row is within the scroller's box: a key writes only there
+//   (stream/selection.ts);
+// - the pointers, the timer and the clock that the list's stillness needs
+//   (stream/stillness.ts): where a pointer is seen over the list, and one
+//   more drawing when a wait has had its time.
+//
+// A write a row starts without being opened, an answer by a button, the menu,
+// a key or a swipe, Mark read and Not a question, is core's to make
+// (stream/rowWrites.ts): on the version of the row as it is drawn (7.6 item
+// 4), which the screen's one value carries for each row, and only where the
+// list's stillness takes the press. This screen tells those rows of each
+// drawing, in the drawing itself, draws a row's controls waiting where they
+// say so, and hands each press on with how it came. It keeps no version of
+// any item, and derives none: what it asks of the session's store is a kept
+// row's item, the tag a row opens at, and a row's kind and age.
 //
 // The list stands inside its pane's one scroller, which is the frame's: the
 // scroll it listens to, and the box rows are on screen in, are that element's.
@@ -21,20 +61,40 @@ import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
+import type { KeyAction } from "../../core/app/keyMap";
+import type { Layout } from "../../core/app/layout";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
+import { paneSession } from "../../core/item/canAct";
+import * as L from "../../core/lines";
+import { filterChoices } from "../../core/stream/choices";
 import { DrawnStream, KEPT_FOR_MS } from "../../core/stream/drawn";
 import type { Run } from "../../core/stream/local";
 import type { StreamView } from "../../core/stream/model";
-import { ARRIVED_FOR_MS, headerParts, rowOfTag, streamScreen } from "../../core/stream/screen";
-import type { ScreenRow } from "../../core/stream/screen";
+import { StreamOver } from "../../core/stream/over";
+import { PointersDown } from "../../core/stream/pointers";
+import type { RowAction } from "../../core/stream/rowActions";
+import { RowWrites } from "../../core/stream/rowWrites";
+import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, stillWhere, streamScreen } from "../../core/stream/screen";
+import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
+import { clearOfItsFoot, rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
+import type { RowPress } from "../../core/stream/stillness";
 import type { JsonValue } from "../../core/wire/json";
+import { copyText } from "../../ports";
 import { signalOf } from "../cells";
+import { takerOf } from "../keys";
+import type { KeyTaker } from "../keys";
+import { Button } from "../look/Button";
 import { EndLine } from "./EndLine";
+import { FilterBar } from "./FilterBar";
+import { FilterSheet } from "./FilterSheet";
 import { Group } from "./Group";
 import { Pill } from "./Pill";
 import { ReviewRow } from "./ReviewRow";
-import { Row } from "./Row";
+import { ReviewSheet } from "./ReviewSheet";
+import { Row, rowControls } from "./Row";
+import { SwipeRow } from "./SwipeRow";
+import type { SwipeSlot } from "./SwipeRow";
 
 // How often the rows' ages are read again. An age is in whole minutes at its finest.
 const AGE_TICK_MS = 10_000;
@@ -46,6 +106,9 @@ const FADE_MS = 300;
 
 const RUNS: readonly Run[] = ["blocking", "rest"];
 
+// The most notices one batch marks read (C3.3).
+const BATCH_MOST = 200;
+
 export interface StreamScreenProps {
   // The app, of which the screen reads the connection alone: when a sync last ended.
   app: InboxApp;
@@ -53,33 +116,43 @@ export interface StreamScreenProps {
   session: InboxSession;
   // The tag of the item the detail shows, whose row is the selected one; null while it shows none.
   shownTag: string | null;
-  // The tag of the link the page was opened at, whose row is centred once and
-  // ringed (the addendum, section 6); null for none, and under 700, where the
-  // item's own screen is the arrival.
-  arrivalTag: string | null;
+  // The arrival the link the page was opened at is owed (the addendum,
+  // section 6), the page's own: the row of its tag is centred once and
+  // ringed, by whichever screen of the stream first shows it, and that screen
+  // says so.
+  link: LinkArrival;
+  // The place John comes back to from an item in one column (the addendum,
+  // section 6), the page's own: the tag of the item last in front there,
+  // owed once, to the screen of the stream that is drawn next.
+  place: ReturnPlace;
   // The page's clock, in milliseconds since 1970.
   now: () => number;
   // The zone the screen shows its times in.
   timeZone: string;
   // Pushes a screen over the one shown: a new entry at the route's path, whose state is what may be kept of `state`.
   push: (route: Route, state: JsonValue) => void;
+  // The layout: in one column the filter is a sheet, and beside a detail a panel under its button.
+  layout: Layout;
+  // Whether the page is hidden, and the root covered (the addendum, 4.15): no sheet stands over the list meanwhile.
+  hidden: boolean;
+  // Where the page's key listener finds the screen that takes the stream's
+  // keys: this screen puts itself there while it stands.
+  keys: { current: KeyTaker | null };
 }
 
-export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone, push }: StreamScreenProps): VNode {
+export function StreamScreen({ app, session, shownTag, link, place, now, timeZone, push, layout, hidden, keys }: StreamScreenProps): VNode {
   const stream = session.stream;
   // What this screen draws of the model's rows. A session's own: another pairing's stream is another's.
   const drawn = useMemo(() => new DrawnStream(), [session]);
   const list = useRef<HTMLDivElement>(null);
   // The pointers that are down on the list.
-  const fingers = useRef(new Set<number>());
+  const fingers = useRef(new PointersDown());
   // The timers that run: a kept row's two, and the ring's.
   const timers = useRef(new Set<number>());
   // The view the drawn stream was last told of, and which drawn stream that was.
   const taken = useRef<{ drawn: DrawnStream; view: StreamView } | null>(null);
   // The rows on screen: the observer, and the item each watched element is a row of.
   const watching = useRef<{ observer: IntersectionObserver; ids: Map<Element, string> } | null>(null);
-  // The link's tag while its row has yet to be arrived at.
-  const arrival = useRef(arrivalTag);
   const openGroups = useSignal<ReadonlySet<string>>(new Set<string>());
   const holding = useSignal(false);
   // The kept rows that fade, by item id: only a kept row reads it, so that an
@@ -88,6 +161,42 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
   const fading = useSignal<ReadonlySet<string>>(new Set<string>());
   const arrived = useSignal<string | null>(null);
   const at = useSignal(now());
+  // The row the keys act on. A session's own, as the rows are.
+  const selection = useMemo(() => new StreamSelection(), [session]);
+  // The tag of the place John comes back to, taken of the page as this
+  // screen is first drawn, and null once it is spent.
+  const owed = useRef<{ tag: string | null } | null>(null);
+  owed.current ??= { tag: place.take() };
+  // The writes the rows start without being opened, each made on the row as
+  // it was last drawn, and the list's stillness with them. A session's own, as the rows are.
+  const writes = useMemo(() => new RowWrites({
+    answer: (shown, key, path) => session.flow.answer(shown, key, null, path),
+    swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),
+    write: (op, shown) => session.flow.write(op, shown),
+  }, now), [session, now]);
+  // What stands over the list: the filter, the review, and the menu of a
+  // row, which is the menu of the version of the row it was opened on.
+  // Core's record, which judges a menu by the rows as they were last drawn.
+  const over = useMemo(() => new StreamOver((id) => writes.still.movesOf(id)), [writes]);
+  // The notices picked to be marked read together; null while Select is off.
+  const picking = useSignal<ReadonlySet<string> | null>(null);
+  // Moves on each time a wait may have had its time, which draws the screen again; and the timer that moves it, with when it is due.
+  const settled = useSignal(0);
+  const settling = useRef<{ timer: number; due: number } | null>(null);
+  // The control that opened what stands over the list, which takes the focus back when that closes.
+  const opener = useRef<HTMLElement | null>(null);
+  // The one swipe of the list: its rows share it, so that one finger swipes one row at a time.
+  const swipes = useMemo<SwipeSlot>(() => ({ held: null }), [session]);
+
+  // Where the page stands, as this screen was last drawn: the tag of the
+  // item the detail shows, null for none; and null once the screen has gone.
+  // An act that ends after a wait reads it, and ends only where the page
+  // still stands where it began (core's stillWhere).
+  const standing = useRef<{ tag: string | null } | null>(null);
+  standing.current = { tag: shownTag };
+  useEffect(() => () => {
+    standing.current = null;
+  }, []);
 
   // Runs `fn` once `ms` have passed, unless the screen has gone by then.
   const later = (fn: () => void, ms: number): void => {
@@ -116,14 +225,14 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
   if (taken.current?.drawn !== drawn || taken.current.view !== view) {
     taken.current = { drawn, view };
     const before = keptIds();
-    const tickets = drawn.update(stream, fingers.current.size > 0, (id) => session.stored(id));
+    const tickets = drawn.update(stream, fingers.current.any, (id) => session.stored(id));
     if (tickets.length > 0) {
       const fresh = keptIds().filter((id) => !before.includes(id));
       later(() => {
         fading.value = new Set([...fading.value, ...fresh]);
       }, KEPT_FOR_MS);
       later(() => {
-        for (const ticket of tickets) drawn.expire(ticket, fingers.current.size > 0);
+        for (const ticket of tickets) drawn.expire(ticket, fingers.current.any);
         fading.value = new Set([...fading.value].filter((id) => !fresh.includes(id)));
       }, KEPT_FOR_MS + FADE_MS);
     }
@@ -135,24 +244,68 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
     holding.value = stream.isHolding;
   };
 
+  // A pointer seen over the list, moving or coming down: the list's
+  // stillness is told over which row and where, by which it knows that the
+  // pointer has really moved over a row since the row came to its place.
+  const seen = (event: PointerEvent): void => {
+    const id = event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;
+    writes.still.pointer(id, event.clientX, event.clientY);
+  };
+
   // A pointer down on the list holds the arrivals until it is lifted or
   // cancelled, wherever that happens; and a screen that goes holds nothing.
+  // It is a touch of the list, by which the filter's idle time is counted,
+  // and at which the mark of the place John came back to goes.
   const pressed = (event: PointerEvent): void => {
-    fingers.current.add(event.pointerId);
+    selection.pressed();
+    fingers.current.down(event.pointerId, event.pointerType, event.isPrimary);
+    stream.touched(now());
     hold(true, "touch");
+    seen(event);
   };
+  // The list lets its arrivals go once no pointer is down on it.
+  const released = (): void => {
+    if (!fingers.current.any) hold(false, "touch");
+  };
+  // The browser's own menu, asked for on the list, swallows a mouse's lift: the mouse is let go (stream/pointers.ts).
+  const menuAsked = (): void => {
+    fingers.current.menuAsked();
+    released();
+  };
+  // A lift the page never hears must not leave the list holding: besides a
+  // lift and a cancel, a capture that is lost, a window that loses the
+  // focus and a page that is hidden let the list go.
   useEffect(() => {
     const down = fingers.current;
     const lifted = (event: PointerEvent): void => {
-      if (!down.delete(event.pointerId) || down.size > 0) return;
-      hold(false, "touch");
+      if (down.up(event.pointerId)) released();
+    };
+    // A capture lost at its element is its pointer's lift. One lost at the
+    // document is that of an element taken out of the page, as a row drawn
+    // anew under a finger is: the finger may be down still, and the list
+    // goes on holding until its lift is heard.
+    const uncaptured = (event: PointerEvent): void => {
+      if (event.target instanceof Element) lifted(event);
+    };
+    const lost = (): void => {
+      down.lost();
+      released();
+    };
+    const hidden = (): void => {
+      if (document.visibilityState === "hidden") lost();
     };
     window.addEventListener("pointerup", lifted);
     window.addEventListener("pointercancel", lifted);
+    window.addEventListener("lostpointercapture", uncaptured);
+    window.addEventListener("blur", lost);
+    document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("pointerup", lifted);
       window.removeEventListener("pointercancel", lifted);
-      down.clear();
+      window.removeEventListener("lostpointercapture", uncaptured);
+      window.removeEventListener("blur", lost);
+      document.removeEventListener("visibilitychange", hidden);
+      down.lost();
       stream.setHolding(false, "touch");
       stream.setHolding(false, "scroll");
     };
@@ -227,9 +380,12 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
   // The row a link brought the page to (the addendum, section 6), once its
   // item's row is among those shown: the group that holds it is opened first,
   // which draws the screen again; then the row is scrolled to the centre,
-  // once, and ringed for 4 s.
+  // once, and ringed for 4 s. The tag is read off the page's value at each
+  // drawing, and the arrival is said to be made before the row moves, so that
+  // no drawing after this one, and no screen drawn after this one has gone,
+  // centres or rings it again.
   useEffect(() => {
-    const tag = arrival.current;
+    const tag = link.tag;
     if (tag === null || list.current === null) return;
     const found = rowOfTag(view, tag);
     if (found === null) return;
@@ -239,12 +395,30 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
     }
     const row = [...list.current.querySelectorAll("li[data-item]")].find((one) => one.getAttribute("data-item") === found.itemId);
     if (row === undefined) return;
-    arrival.current = null;
+    link.made();
     row.scrollIntoView({ block: "center" });
     arrived.value = found.itemId;
     later(() => {
       arrived.value = null;
     }, ARRIVED_FOR_MS);
+  });
+
+  // The place John comes back to (the addendum, section 6), which this
+  // screen took as it was first drawn. What becomes of it is core's to say
+  // (returnStep): the group that holds the row is opened first, which draws
+  // the screen again; then the row is selected, as the mark of his place,
+  // and brought to the centre, once, with no ring. The place is spent before
+  // the row moves, and where no row shown is that item's.
+  useEffect(() => {
+    const tag = owed.current?.tag ?? null;
+    if (tag === null || owed.current === null || list.current === null) return;
+    const step = returnStep(view, tag, openGroups.value);
+    if (step.type === "openGroup") {
+      openGroups.value = new Set([...openGroups.value, step.group]);
+      return;
+    }
+    owed.current.tag = null;
+    if (step.type === "arrive" && selection.returnedTo(step.itemId, stream, openGroups.value)) rowOf(step.itemId)?.scrollIntoView({ block: "center" });
   });
 
   // A row's open control: the item is marked opened, on this device alone,
@@ -255,39 +429,314 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
     if (tag !== undefined) push({ name: "item", tag }, { v: 1, item_id: itemId });
   };
 
+  // Shuts what stands over the list. The control that opened it takes the focus back once it has gone.
+  const shut = (): void => over.shut();
+
   const toggle = (key: string): void => {
     const next = new Set(openGroups.value);
     if (!next.delete(key)) next.add(key);
     openGroups.value = next;
   };
 
+  // The filter's button opens it, and shuts it.
+  const toggleFilter = (event: MouseEvent): void => {
+    if (over.toggleFilter()) opener.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  };
+
+  // A row's More, or the context menu on it, opens the row's menu, and shuts the one that is open.
+  const toggleMenu = (itemId: string, by: EventTarget | null): void => {
+    if (over.toggleMenu(itemId, drawn.digestMovesOf(itemId))) opener.current = by instanceof HTMLElement ? by : null;
+  };
+
+  const review = (): void => {
+    // The sheet is a modal dialog, which gives the focus back by itself.
+    opener.current = null;
+    over.review();
+  };
+
+  // Chat, where it types nothing (S6.9): hera opens the chat, and the chat's
+  // item is pushed. A refusal's line is this screen's to show, for 2 s, and
+  // so is the line of a chat whose path cannot be had while hera is not heard.
+  // Each of the two may wait on hera for seconds: the chat's screen is pushed
+  // only where the page still stands where the press was made, and never
+  // over an item John has opened meanwhile or a root he has gone to.
+  const chat = async (itemId: string): Promise<void> => {
+    const item = writes.item(itemId), began = shownTag;
+    if (item === null) return;
+    const opened = await session.flow.openChat(item);
+    if (opened.type === "refused") return session.line.set(opened.line);
+    const tag = await session.tagOf(opened.chatId);
+    if (tag === null) return session.line.set(L.offlineThatItemOpens);
+    if (stillWhere(began, standing.current)) push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
+  };
+
+  // Open pane: the pane of the session that asks the item, pushed over it.
+  const openPane = (itemId: string): void => {
+    const item = writes.item(itemId);
+    const sessionId = item === null ? null : paneSession(item);
+    if (item !== null && sessionId !== null) push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });
+  };
+
+  // An action of a row, by one of its buttons, by its menu, which then
+  // shuts, or by a button a swipe left. One that starts a write is the rows'
+  // to judge and to make, by how the press came (stream/rowWrites.ts);
+  // opening the row, its pane and Copy id start none, and are never held.
+  const act = (itemId: string, action: RowAction, press: RowPress): void => {
+    shut();
+    if (writes.act(itemId, action, press)) return;
+    switch (action.type) {
+      case "more":
+      case "open": return open(itemId);
+      case "chat": return writes.run(itemId, press, () => chat(itemId));
+      case "openPane": return openPane(itemId);
+      case "copyId": return void copyText(itemId);
+      // A chat's Done for now is the chat's own screen's, and no control here offers it.
+      default: return;
+    }
+  };
+
+  // An answer by a swipe on the row (S5.6): by a full swipe, or by a tap on a
+  // button a swipe left, whose click's count is `clicks`. It is the session's
+  // swipe answer, a held write by the path `swipe`, which the session logs,
+  // as full or not, for the rule that turns the full swipe off; the rows
+  // make it, on the version drawn.
+  const swipeAnswer = (itemId: string, key: string, full: boolean, clicks: number): void => writes.swipeAnswer(itemId, key, full, clicks);
+
+  // Select: notices are picked, each by its row's checkbox, and marked read
+  // together under one hold and one Undo (C3.3). The pick goes with the
+  // write, and so does Select.
+  const toggleSelect = (): void => {
+    picking.value = picking.value === null ? new Set<string>() : null;
+  };
+  const pick = (itemId: string, on: boolean): void => {
+    const next = new Set(picking.value ?? []);
+    if (on) next.add(itemId);
+    else next.delete(itemId);
+    picking.value = next;
+  };
+  // The notices picked that the stream still holds, in its order: a batch's 200 at most.
+  const pickedIds = (): string[] => {
+    const picked = picking.value;
+    if (picked === null) return [];
+    return stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).map((item) => item.id).slice(0, BATCH_MOST);
+  };
+  const readPicked = (): void => {
+    const ids = pickedIds();
+    if (ids.length === 0) return;
+    picking.value = null;
+    void session.flow.write({ type: "readBatch", ids }, null);
+  };
+
+  // The row of the item `itemId`, as it stands in the list.
+  const rowOf = (itemId: string): Element | undefined => [...(list.current?.querySelectorAll("li[data-item]") ?? [])].find((one) => one.getAttribute("data-item") === itemId);
+
+  // The selected row's control takes the focus, which shows the row's own
+  // buttons, and the row is brought into view: a row that had the focus
+  // already is not scrolled to by being given it again.
+  const focusRow = (itemId: string): void => {
+    const row = rowOf(itemId);
+    row?.querySelector("button")?.focus();
+    row?.scrollIntoView({ block: "nearest" });
+  };
+
+  // The id of the item whose row holds the focus; null while the focus is in no row of the list.
+  const focusedRow = (): string | null => {
+    const active = document.activeElement;
+    if (active === null || list.current?.contains(active) !== true) return null;
+    return active.closest("li[data-item]")?.getAttribute("data-item") ?? null;
+  };
+  // Whether the row of the item `itemId` is within the scroller's box, as the
+  // two stand now: the box less the room the scroller keeps at its foot,
+  // which is its padding there and under 700 the place the undo strip is laid
+  // over, so that a row which may stand under the strip is not counted as
+  // seen. A row that is not drawn, or one with no scroller to stand in, is not.
+  const inView = (itemId: string): boolean => {
+    const row = rowOf(itemId)?.getBoundingClientRect(), scroller = list.current?.closest(".scroll") ?? null;
+    return row !== undefined && scroller !== null && rowInView(row, clearOfItsFoot(scroller.getBoundingClientRect(), parseFloat(getComputedStyle(scroller).paddingBottom)));
+  };
+  // A row that takes the focus takes the selection (section 8), by Tab or by
+  // a press as by J and K, so that the focus and the selection are one
+  // cursor: a key acts on the row John is on.
+  const focusTaken = (event: FocusEvent): void => {
+    const id = event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;
+    if (id !== null) selection.focused(id, stream, openGroups.value);
+  };
+
+  // An action of the key map, while this screen is in front (section 8); it
+  // says whether the key was taken. Escape shuts what stands over the list,
+  // and then ends Select. Every other is the selection's to judge, on the
+  // rows as they were last drawn, which the rows' writes hand it
+  // (stream/rowWrites.ts's key); an answer and a Mark read are made there,
+  // by the keyboard's path, on the version of the row as it is drawn, and
+  // the rest of what a key comes to is done here. A key that writes is given
+  // only while the focus is inside the selected row and that row is within
+  // the scroller's box, each read off the page at the press; otherwise the
+  // selection makes it a `select`, which gives that row the focus and brings
+  // it into view.
+  const onKey = (action: KeyAction): boolean => {
+    stream.touched(now());
+    if (action.type === "escape") {
+      if (!over.covers() && picking.value === null) return false;
+      if (over.covers()) shut();
+      else picking.value = null;
+      return true;
+    }
+    const effect = writes.key(action, selection, { model: stream, openGroups: openGroups.value, local: session.local.get(), focused: focusedRow, inView });
+    if (effect === null) return false;
+    switch (effect.type) {
+      case "select":
+        selection.selected.set(effect.id);
+        if (effect.id !== null) focusRow(effect.id);
+        return true;
+      case "open":
+        open(effect.id);
+        return true;
+      // An answer and a Mark read are made already, by the rows.
+      case "answer":
+      case "read":
+        return true;
+      case "undo":
+        void session.flow.undo();
+        return true;
+    }
+  };
+  // The page's key listener finds this screen for as long as it stands, and
+  // always its latest drawing's handlers. Whether anything stands over the
+  // list, under which only Escape reaches it, the taker reads off core's
+  // record at each press (takerOf), and this screen says nothing of it. No
+  // answer is armed on the stream.
+  const taking = useRef({ onKey });
+  taking.current = { onKey };
+  useEffect(() => {
+    const taker = takerOf(over, { armed: () => false, act: (action) => taking.current.onKey(action) });
+    keys.current = taker;
+    return () => {
+      if (keys.current === taker) keys.current = null;
+    };
+  }, [keys, over]);
+
+  const local = signalOf(session.local).value;
+  const rowCopies = signalOf(session.rowCopies).value;
+  const fullSwipe = signalOf(session.fullSwipe).value;
   const screen = streamScreen({
-    view, drawn, local: signalOf(session.local).value, rowCopies: signalOf(session.rowCopies).value, openGroups: openGroups.value,
+    view, drawn, local, rowCopies, openGroups: openGroups.value,
     synced: signalOf(session.synced).value, lastSyncedMs: signalOf(app.connection).value.lastSyncedMs, nowMs: at.value, timeZone,
   });
+  // The rows' writes are told of the drawing in the drawing itself: the item
+  // each row is drawn from, which a press is then made on, and, for the
+  // list's stillness, which place each row stands at and which version it
+  // shows, so that no drawing has a live control on a row that has just come
+  // to its place or to a newer version. And the screen is drawn again once
+  // the first wait that runs has had its time, by a timer that an earlier
+  // end brings forward.
+  writes.drew(screen, (id) => drawn.digestMovesOf(id), { local, fullSwipe });
+  // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
+  void signalOf(writes.busy).value;
+  void settled.value;
+  useEffect(() => {
+    const left = writes.still.waitsFor(now());
+    if (left === null) return;
+    const due = now() + left, pending = settling.current;
+    if (pending !== null && pending.due <= due) return;
+    if (pending !== null) {
+      window.clearTimeout(pending.timer);
+      timers.current.delete(pending.timer);
+    }
+    const timer = window.setTimeout(() => {
+      timers.current.delete(timer);
+      settling.current = null;
+      settled.value += 1;
+    }, left);
+    timers.current.add(timer);
+    settling.current = { timer, due };
+  });
+
   // The row of the item the detail shows, among the stream's rows.
   const shownId = shownTag === null ? null : stream.rows.find((item) => item.tag === shownTag)?.id ?? null;
+  const selectedId = signalOf(selection.selected).value;
+  // The one row that reads as selected.
+  const marked = selectedRow(shownId, selectedId);
+  const picked = picking.value;
+  // What stands over the list in this drawing, as core's record says, asked
+  // once the rows' writes are told of the drawing: a row's menu while its
+  // row is drawn for the version it was opened on, and the filter and the
+  // review, but a sheet while the root is covered. The record lets go here
+  // of what stands no more, so that the drawing that covers the root draws
+  // no sheet, which closes its dialog, and neither a sheet nor a menu opens
+  // again by itself. An open and a shut draw the screen again.
+  void signalOf(over.changes).value;
+  const stood = over.drawn(hidden, layout);
+  const menuId = stood.menu, filtering = stood.filter, reviewing = stood.review;
+
+  // The selection follows its row: it is cleared once that row takes no
+  // key, and when the row was drawn anew for another version.
+  useEffect(() => {
+    selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));
+  });
+
+  // What stands over the list, by name. A panel of the list's own, the
+  // filter's beside a detail or a row's menu, takes the focus as it opens,
+  // the filter's on its first control and a row's menu on the item it marks
+  // for it, the first that starts no write (RowMenu's menuFocus), and
+  // is shut by a press anywhere but in it and on the control that opened it,
+  // whose own press shuts it; a sheet is a modal dialog, which keeps the
+  // focus and hears its scrim itself. Once nothing stands there, the control
+  // that opened it has the focus again.
+  const what = menuId !== null ? "menu:" + menuId : filtering ? (standsAsSheet("filter", layout) ? "sheet" : "panel") : reviewing ? "sheet" : null;
+  useEffect(() => {
+    if (what === null) {
+      opener.current?.focus();
+      opener.current = null;
+      return undefined;
+    }
+    if (what === "sheet") return undefined;
+    list.current?.querySelector<HTMLElement>(what === "panel" ? ".menu button, .menu input, .menu select" : '.menu [data-focus="true"]')?.focus();
+    const away = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest(".menu") !== null || opener.current?.contains(target) === true) return;
+      shut();
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [what]);
 
   const draw = (row: ScreenRow, run: Run): VNode => {
     switch (row.type) {
       case "item":
       case "departing": {
         const stored = session.stored(row.itemId);
+        // What the row offers without being opened, of the item it is drawn
+        // from: of a row kept after its item left, nothing. What an item's
+        // row is handed is made in plain code (Row.tsx's rowControls), its
+        // writes waiting where core's rows say so.
+        const controls = row.type !== "item" ? undefined : rowControls(row, { writes, local, fullSwipe, menuId, picked }, { onAct: act, onMenu: toggleMenu, onPick: pick });
+        const isFading = row.type === "departing" && fading.value.has(row.itemId);
+        // A row that offers nothing, as one kept after its item left, is a plain row: nothing swipes it.
+        if (controls === undefined) return <Row key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null}
+          selected={row.itemId === marked} arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} />;
+        // Any other is one a finger swipes; a mouse and a pen have its buttons and its menu.
         return (
-          <Row key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null} selected={row.itemId === shownId}
-            arrived={row.itemId === arrived.value} fading={row.type === "departing" && fading.value.has(row.itemId)} timeZone={timeZone} onOpen={open} />
+          <SwipeRow key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null} selected={row.itemId === marked}
+            arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} controls={controls} slot={swipes} onSwipeAnswer={swipeAnswer} />
         );
       }
       case "group":
         return <Group key={row.key} group={row} onToggle={toggle}>{row.rows.map((inner) => draw(inner, run))}</Group>;
       case "review":
-        return <ReviewRow key={row.key} row={row} />;
+        return <ReviewRow key={row.key} row={row} onReview={review} />;
     }
   };
 
   return (
-    <div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed}>
+    <div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>
       <Pill line={screen.pill} onShow={showHeld} />
+      <div class="stream-tools">
+        <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>
+        <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>
+        {picked !== null && <Button variants={["primary"]} testid="select-read" disabled={pickedIds().length === 0} onClick={readPicked}>{L.markReadAction}</Button>}
+        {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)} onDone={shut} />}
+      </div>
+      {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />}
       {screen.runs.map(({ run, header, rows }) => {
         // A run with no row has no header.
         if (rows.length === 0) return null;
@@ -303,6 +752,7 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
         );
       })}
       {screen.clear !== null && <EndLine line={screen.clear} />}
+      {reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}
     </div>
   );
 }

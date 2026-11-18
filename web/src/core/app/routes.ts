@@ -35,9 +35,16 @@ export function parseRoute(pathname: string): Route | null {
   return name === undefined ? null : { name };
 }
 
-// The path of `route`: the stream's own is `/stream`.
+// The path of `route`: the stream's own is `/stream`. An item's is made only
+// of a tag of the tag's form: one out of form, words a session wrote among
+// them, makes no path, and this throws, as the endpoint that reads an item
+// by its tag does, so that no caller's slip writes one into a URL or an
+// entry of the history (P9). Every tag core itself hands out has the form
+// (parseRoute, the item's decoder), so nothing reaches here that throws.
 export function routePath(route: Route): string {
-  return route.name === "item" ? ITEM_PREFIX + route.tag : "/" + route.name;
+  if (route.name !== "item") return "/" + route.name;
+  if (!isTag(route.tag)) throw new RangeError("a tag out of form");
+  return ITEM_PREFIX + route.tag;
 }
 
 // What history.state holds for an entry. Its only strings are the four
@@ -88,7 +95,7 @@ export function cleanHistoryState(raw: unknown): HistoryState {
 // hands in the browser's own, and the three functions below are the only
 // callers of pushState and replaceState under src (the policy tests' scan),
 // so that no state reaches an entry but through cleanHistoryState, and no URL
-// but a path.
+// but a path, which routePath makes of a root or of a tag in its form.
 export interface HistoryPort {
   readonly state: unknown;
   pushState(state: HistoryState, unused: string, url: string): void;
@@ -105,6 +112,63 @@ export function pushRoute(history: HistoryPort, route: Route): void {
 // never a word, whatever was handed in.
 export function pushScreen(history: HistoryPort, route: Route, state: JsonValue): void {
   history.pushState(cleanHistoryState(state), "", routePath(route));
+}
+
+// What a push of the screen `to` with `state` comes to, on a page whose route
+// is `shown` and whose entry in front holds `entry` (as cleanHistoryState
+// gave it): whether a new entry is written, and whether the item's screen
+// begins a new pass at the route's item.
+//
+// An item's route keeps the tag of the item its pass began at, while the pass
+// moves the screen on to other items and tells the page which is in front
+// (`front`: its tag, null once the pass has ended; and null for the whole
+// while no item's screen has said). So a push to the path already shown is
+// one of four things:
+//
+// - a screen pushed over the item, where the state names one by the client's
+//   word (`view`): a new entry at the same path, as the item's own Pane
+//   button writes;
+// - that very screen while it is already in front, as Open pane chosen from
+//   the row's menu while the item's pane is pushed over it: no second entry,
+//   or Back would have to be pressed twice. It is the very screen where the
+//   entry in front names the same view of the same item and session; the
+//   pane of another item of the pass, or of another session, is another
+//   screen, and an entry;
+// - the row of the item the route names, opened while the pass shows another
+//   item or has ended: no entry, since the path is that item's already, and a
+//   new pass at it, or the row would open nothing;
+// - the item already in front: nothing.
+//
+// A push to any other path is a new entry, and the screen it names makes its
+// own pass.
+export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag: string | null } | null, entry: HistoryState): { entry: boolean; newPass: boolean } {
+  if (routePath(to) !== routePath(shown)) return { entry: true, newPass: false };
+  const movedOn = to.name === "item" && front !== null && front.tag !== to.tag;
+  const over = cleanHistoryState(state);
+  const inFront = over.view === entry.view && over.item_id === entry.item_id && over.session_id === entry.session_id;
+  return { entry: over.view !== undefined && !inFront, newPass: movedOn };
+}
+
+// The way back from an item's screen, by what its entry's state holds
+// (`state`, as cleanHistoryState gave it).
+//
+// - back: the page pushed the entry, so the list's entry, or the item's own
+//   under a screen pushed over it, lies before it, and the browser's own Back
+//   is the way.
+// - stream: the entry is the page's first. An item opened by its link, a
+//   second tab's, a pasted address or a notification's (D14), has nothing of
+//   the page before it: the browser's Back would do nothing, or leave the
+//   inbox. The way back is the stream, put in the entry's place by the
+//   writer a link that names no item already uses (replaceWithPath).
+//
+// The two are told apart by the state alone, with no count kept beside the
+// history, which a reload would lose: every push of a screen on an item's
+// route writes the id of its item or the word of the screen pushed over it
+// (`item_id`, `view`), and an entry the browser made by loading the address
+// holds neither. A pushed entry keeps its state through a reload, and its
+// entries before it, so it still goes back.
+export function wayBack(state: HistoryState): "back" | "stream" {
+  return state.item_id !== undefined || state.view !== undefined ? "back" : "stream";
 }
 
 // The entry in place at `pathname` alone: a query or a fragment, the page's

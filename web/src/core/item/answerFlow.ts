@@ -55,10 +55,18 @@
 // lines the device composed with it while it held the item's text
 // (`withholdPositronTitles`).
 //
-// What a failed call means: only one that got no answer may have reached
-// hera. One that was never sent, its target refused or its request never
-// built or signed, is refused at once: nothing is queued and nothing is
-// marked uncertain.
+// What a failed call means: only one that got no answer of hera's may have
+// reached hera. One that was never sent, its target refused or its request
+// never built or signed, is refused at once: nothing is queued and nothing is
+// marked uncertain. And only hera's own word is a refusal (the design, 7.5
+// and section 4): two proxies stand between the page and hera, and what one
+// of them answers outside 2xx brings no body of C0.6's, so no code
+// (`isHerasOwn`). Such an answer of 500 or more is the proxy's word that the
+// call got no answer of hera's, which may have taken it all the same: it is
+// read as a call that got no answer (`call`). One under 500 came from a proxy
+// that did not pass the request on: the write is refused, with the device's
+// own line, but nothing is concluded from it about the item or the hold, so
+// no entry leaves the outbox for it and no Undo is said done or too late.
 //
 // The outbox is a database, so what it holds is read after each write the
 // flow makes to it, and the flow's writes to it go one after another, in the
@@ -76,6 +84,25 @@
 // (`refreshQueued`); the flush, the review's send and its discard each end
 // by reading it again.
 //
+// Every tab of the browser is the one device, with the one outbox, and a
+// tab knows only its own writes. So what another tab may have done is never
+// guessed at in the answer's favour: a hold is an answer's only where its
+// item's answer names it under the answer's own id, never by the hold alone;
+// an answer queued at the tap is undone only where its entry was taken out
+// with no send of it tried, and is otherwise one hera may hold; and a write
+// whose entry has left the outbox another way is let go (`holdsChanged`,
+// `undo`, `letGoOfTheGone`). The outbox itself lists the entries of this
+// device alone (store/outbox.ts).
+//
+// Whether a send of an entry was tried is a mark on its record in the store,
+// which whoever sends the entry writes, holding the lock, before the POST,
+// and without which no POST is made (`send`). An Undo therefore decides at
+// the tap, in the one transaction that takes the entry out, and waits for no
+// lock: an entry taken unmarked was sent by no window, and none will send
+// it, since its mark can no longer be written; an entry gone or marked may
+// have reached hera. Waiting for the lock instead would leave the entry in
+// the store while another window's flush went on to send it.
+//
 // The flow belongs to one pairing. Once it is closed (`close`), it refuses
 // every write with C11.1's `device_revoked` line before anything is signed,
 // sends and keeps nothing, and drops every reply that comes back for a call
@@ -91,12 +118,14 @@ import { Cell } from "../observe";
 import { LOCK_OUTBOX } from "../ports";
 import type { LockPort } from "../ports";
 import type { DraftStore } from "../store/drafts";
-import type { Outbox, OutboxEntry } from "../store/outbox";
+import { OutboxRefused, goesByItself } from "../store/outbox";
+import type { Outbox, OutboxEntry, OutboxRefusal } from "../store/outbox";
 import type { Hold } from "../wire/events";
 import { newUuid, shortId } from "../wire/ids";
 import { hasUnknownValues, withheldForm } from "../wire/item";
 import type { Answer, Escape, Item, Receipt } from "../wire/item";
 import type { JsonValue } from "../wire/json";
+import { isHerasOwn } from "../wire/refusal";
 import type { Refusal } from "../wire/refusal";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
@@ -123,7 +152,7 @@ import type { Strip, StripTone } from "./strip";
 export type FlowResult = { type: "held"; holdId: string } | { type: "queued" } | { type: "refused"; line: string } | { type: "uncertain"; line: string };
 
 // What became of John's Undo.
-// - undone: hera dropped the write, or the answer left the outbox.
+// - undone: hera dropped the write, or the answer left the outbox with no window having sent it.
 // - waiting: it will be dropped once its 202 comes back or a sync shows its hold.
 // - refused: hera or the connection refused it, and `line` is the strip's, as `Too late to undo: already sent.`
 // - nothing: there was nothing to undo.
@@ -160,16 +189,21 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // What the flow is given. `holdMs` and `offline` are read at every tap; `now`
 // stamps `given_at` and times the strip; `timeZone` is the zone of the clock
 // times its lines show; `deviceId` is this device's, which a hold it placed
-// names, and with null the flow takes any device's hold on its item for an
-// answer's own and none for any other write's; `newId` makes an answer's id
+// names, and with null the flow takes no hold for the own of a write other
+// than an answer, a Reply or a held Chat, which never take one by the hold
+// alone, whatever the device; `newId` makes an answer's id
 // and a message's, a new UUID unless given; `drafts` keeps the text of a
 // personal item's sheet under the item's id; `onUndo` is told of each write
 // an Undo takes, at the tap and before anything waits: its answer's id, a
 // Reply's or a held Chat's message id, null for any other write, and what
-// the write is to, as the strip names it.
+// the write is to, as the strip names it; `onItemChanged` is told of each
+// item to which hera refused a write with 409 `item_changed`, an answer of
+// the outbox's among them, so that whoever shows the item reads it again;
+// `onFault` is handed what a listener of the flow's cells, or `onUndo`,
+// threw: a fault of the page's own, which never unwinds a write (`publish`).
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
   offline: () => boolean; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string;
-  onUndo?: (answerId: string | null, target: string) => void }
+  onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void; onFault?: (error: unknown) => void }
 
 // The receipt states an answer settles in (C1.2): every state after `sending`.
 const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent", "applied",
@@ -187,8 +221,8 @@ const LOST_BOUND_MS = 60_000;
 const OFFLINE_LINE = L.offline(null);
 
 // The statuses with which hera refuses an entry of the outbox for itself, its
-// item or its body, and for good: the entry leaves the outbox. Any other
-// refusal keeps it.
+// item or its body, and for good: the entry leaves the outbox, where the
+// refusal is hera's own, with its code. Any other refusal keeps it.
 const ITEM_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409, 413, 422]);
 
 // The receipt states that put a sent text back into its sheet (C3.3): a
@@ -317,8 +351,9 @@ class TrackedWrite {
   // could not be read, or it is a lost answer that may not wait.
   holdUnknown = false;
   // For a write waiting for the reply to its call: the hold hera has
-  // meanwhile reported for it, by the hold itself or by the item's answer. An
-  // Undo that then waits for a sync takes it at once.
+  // meanwhile reported for it, by the item's answer under its answer id for
+  // an answer, a Reply and a held Chat, and by the hold itself for any other
+  // write. An Undo that then waits for a sync takes it at once.
   heldBeforeReply: { holdId: string; dueAtMs: number | null } | null = null;
   // When its request began, by the device's clock; null for an answer queued
   // at the tap, which never left the device.
@@ -335,6 +370,13 @@ class TrackedWrite {
   // dropped, `Not sent \u00B7 Send` or the drop's reason, so that a 202 that
   // comes back after is not reported held; null while it may be.
   notPlaced: string | null = null;
+  // For a Reply or a held Chat: how many purges of Positron text the flow
+  // had made at its tap, and whether the text it sends is a Positron item's
+  // there, by its item or by the draft kept for it. A purge that comes
+  // before its call is over is a purge inside the tap: what the tap then
+  // keeps of Positron text, the purge did not take (C1.6; `purgedSince`).
+  purgesAtTap = 0;
+  positronText = false;
 
   // An answer unless `op` says otherwise, on the items it marks unless `opTargets` names others.
   constructor(marks: readonly string[], answerId: string | null, key: string | null, target: string, op: string = "answer", opTargets: readonly string[] = marks) {
@@ -372,15 +414,16 @@ class TrackedWrite {
   }
 
   // Whether `hold`, a held hold the flow has not learned is its own, can be
-  // this write's: of its op, and, for a write that settles by its receipt, on
-  // its item and placed by `deviceId`, this device, wherever the flow knows
-  // its id, so that a lost answer that sends no DELETE never takes another
-  // device's answer as its own; for any other write placed by this device,
-  // whose id the flow must know, on its item, or naming the same ids for a
-  // batch, in any order.
+  // this write's. Never for a write that settles by its receipt, an answer, a
+  // Reply or a held Chat: a hold names no answer id, and every window of the
+  // browser is this device (the design, 7.8), so a hold on its item placed
+  // by this device may be the hold of an answer John gave in another window.
+  // Such a write learns its hold from its item's answer, which names the
+  // answer id beside the hold (`itemsChanged`). For any other write: of its
+  // op, placed by `deviceId`, this device, whose id the flow must know, on
+  // its item, or naming the same ids for a batch, in any order.
   places(hold: Hold, deviceId: string | null): boolean {
-    if (hold.op !== this.op) return false;
-    if (this.byReceipt) return this.marks.includes(hold.target) && (deviceId === null || hold.device_id === deviceId);
+    if (this.byReceipt || hold.op !== this.op) return false;
     if (deviceId === null || hold.device_id !== deviceId) return false;
     if (this.op !== BATCH_OP) return this.opTargets.includes(hold.target);
     const named = new Set(hold.targets ?? [hold.target]);
@@ -390,9 +433,9 @@ class TrackedWrite {
 
 // What a call came to.
 // - accepted: hera's answer, read.
-// - refused: hera answered outside 2xx.
+// - refused: an answer outside 2xx: hera's own refusal, with its code, or one under 500 that brought no body of C0.6's, with none.
 // - unreadable: hera answered 2xx, and its body could not be read as the call's answer: hera took the write.
-// - lost: no answer came. The request may or may not have reached hera.
+// - lost: no answer of hera's came: none at all, or one of 500 or more that brought no body of C0.6's. The request may or may not have reached hera.
 // - unsent: nothing was sent: the target was refused, or the request could not be built or signed.
 // - dropped: the pairing ended, before the call or before its reply, which is then shown, kept and sent on nowhere.
 type CallResult<R> = { type: "accepted"; value: R } | { type: "refused"; status: number; refusal: Refusal } | { type: "unreadable" } | { type: "lost" }
@@ -499,8 +542,8 @@ export class AnswerFlow {
   // hold's end before the answer to the call that placed it.
   readonly #earlyEnds = new Map<string, Hold>();
   // The holds the flow has learned are its own, from a 202 or by taking one
-  // for an answer whose hold it did not know: a later answer never takes one
-  // of them for its own, as a lagging stream could have it do.
+  // for a write whose hold it did not know: a later write never takes one of
+  // them for its own, as a lagging stream could have it do.
   readonly #ownHolds = new Set<string>();
   // The answers of this device's that settled on the receipt `sent`, a
   // steward's letter typed and not yet applied (C1.2), by answer id, each
@@ -552,28 +595,41 @@ export class AnswerFlow {
   // meanwhile ends its looks, so that what the store held before never
   // replaces what John did since.
   readonly #looks = new Map<string, { itemId: string }>();
+  // How many purges of Positron text the flow has made
+  // (`forgetPositronDrafts`): the purge's epoch for what the flow itself
+  // reads and sets across a wait (C1.6), as the session's text cache has one.
+  #purges = 0;
   #closed = false;
 
   constructor(deps: FlowDeps) {
     this.#deps = deps;
   }
 
-  // Reads the outbox: the items queued and those waiting for review, an earlier visit's among them.
+  // Takes out of the outbox what is not this device's, as a window still on
+  // a pairing that another window replaced may have left there, then reads
+  // it: the items queued and those waiting for review, an earlier visit's
+  // among them. A store that cannot be written is read all the same; what is
+  // not this device's is never listed, so it is never sent either way.
   start(): Promise<void> {
-    return this.refreshQueued();
+    return this.#inOutbox(() => this.#deps.outbox.removeOthers(), () => undefined);
   }
 
   // The items whose snapshots the flow must be shown at each sync though no
-  // write marks them: each item with a sheet draft, so that a sync showing
-  // that hera took its text, or that the item is a Positron item now, reaches
-  // the draft; each Chat about this whose message id the flow keeps unbound,
-  // so that a sync showing hera took one binds it; each Positron item whose
-  // draft hera took on a lost call; and each steward's question whose answer
-  // of this device's is `sent` and not yet applied. Whoever feeds
-  // `itemsChanged` feeds their snapshots beside those of the items in
-  // `sending`.
+  // write marks them as `sending`: each item with a sheet draft, so that a
+  // sync showing that hera took its text, or that the item is a Positron item
+  // now, reaches the draft; each Chat about this whose message id the flow
+  // keeps unbound, so that a sync showing hera took one binds it; each
+  // Positron item whose draft hera took on a lost call; each steward's
+  // question whose answer of this device's is `sent` and not yet applied; and
+  // each item whose answer waits in the outbox, or under the Queued strip, so
+  // that the item's frame, which alone names a hold under its answer's id
+  // (`holdsChanged`), reaches a lost answer that hera holds all the same, and
+  // a sync showing that the item is a Positron item now reaches its entry.
+  // Whoever feeds `itemsChanged` feeds their snapshots beside those of the
+  // items in `sending`.
   get itemsToWatch(): ReadonlySet<string> {
-    return new Set([...this.#drafts.keys(), ...this.#unsentChats.keys(), ...this.#taken.keys(), ...this.#awaitingSteward.values()]);
+    return new Set([...this.#drafts.keys(), ...this.#unsentChats.keys(), ...this.#taken.keys(), ...this.#awaitingSteward.values(),
+      ...this.#waiting.answers.map((entry) => entry.target), ...this.#writes.flatMap((write) => (write.outboxId === null ? [] : write.marks))]);
   }
 
   // Answers the version `shown` with the option `key`, and `condition` for a
@@ -593,10 +649,12 @@ export class AnswerFlow {
   // While hera cannot be reached, a routine answer to an item that is not
   // Positron's goes to the outbox, with the same version, and the strip reads
   // `Queued: sends when hera answers` with Undo for 2 s; any other is refused
-  // with C11.1's `risky_outbox` line, and nothing is kept. Otherwise the
-  // strip reads `Answered {key} \u00B7 {title} \u00B7 Undo` at once, the item is
-  // `sending`, and the answer goes with `given_at` now, `hold_ms` and the
-  // digest of the version's document.
+  // with C11.1's `risky_outbox` line, and nothing is kept; and one the outbox
+  // does not take because an answer to its item waits there is refused with
+  // that answer's line (`queue`). Otherwise the strip reads `Answered {key}
+  // \u00B7 {title} \u00B7 Undo` at once, the item is `sending`, and the answer
+  // goes with `given_at` now, `hold_ms` and the digest of the version's
+  // document.
   //
   // hera's refusal shows its `error.reason` for 2 s, and the item leaves
   // `sending`. A call that gets no answer goes to the outbox under the same
@@ -628,10 +686,12 @@ export class AnswerFlow {
       }
       case "refused": {
         const line = reply.refusal.error.reason;
-        return this.#changing(() => {
+        const result = this.#changing(() => {
           this.#end(write);
           return write.undoRequested ? refused(line) : this.#refuse(line, item.id);
         });
+        this.#tellIfChanged(reply, item.id);
+        return result;
       }
       case "unreadable":
         return this.#changing(() => this.#unreadable(write));
@@ -688,6 +748,12 @@ export class AnswerFlow {
   // replay whose final receipt does not put it back, uncertain with the
   // receipt's text, on which the sheet closes without saying the Reply was
   // placed.
+  //
+  // A purge of Positron text that comes while the tap waits for its digest
+  // finds no draft of this Reply to forget. Where the text is a Positron
+  // item's, the Reply then goes under its message id and carries no draft,
+  // and none is set: a lost call, a refusal or an Undo puts nothing back, as
+  // after a purge that came once the call was out (C1.6).
   async reply(shown: Shown<Item>, text: string): Promise<FlowResult> {
     const item = shown.item;
     const kept = { text, form: "reply" } as const;
@@ -698,9 +764,10 @@ export class AnswerFlow {
     const digest = await this.#digest(covered);
     if (this.#closed) return refused(L.deviceRevoked);
     if (digest === null) return this.#changing(() => this.#undigested(write, item, kept));
-    const draft = this.#changing(() => this.#carry(write, this.#sendingDraft(text, item, "reply", digest)));
-    const body = replyBody({ message_id: draft.messageId, text, hold_ms: holdMs }, digest);
-    return (await this.#sendDialog(write, draft.messageId, () => replyCall(item.id, body, draft.messageId), draft)).result;
+    const going = this.#sendingDraft(text, item, "reply", digest);
+    const draft = this.#changing(() => this.#carry(write, going));
+    const body = replyBody({ message_id: going.messageId, text, hold_ms: holdMs }, digest);
+    return (await this.#sendDialog(write, going.messageId, () => replyCall(item.id, body, going.messageId), draft)).result;
   }
 
   // Places a held Chat on the version `shown` (C3.3): Chat about this, via
@@ -749,8 +816,9 @@ export class AnswerFlow {
     const digest = await this.#digest(covered);
     if (this.#closed) return notHeld(refused(L.deviceRevoked));
     if (digest === null) return notHeld(this.#changing(() => this.#undigested(write, item, kept)));
-    const draft = this.#changing(() => (noThenChat ? this.#carry(write, this.#sendingDraft(text ?? "", item, "noThenChat", digest)) : null));
-    const messageId = draft?.messageId ?? this.#unsentChatId(item.id, digest);
+    const going = noThenChat ? this.#sendingDraft(text ?? "", item, "noThenChat", digest) : null;
+    const draft = going === null ? null : this.#changing(() => this.#carry(write, going));
+    const messageId = going?.messageId ?? this.#unsentChatId(item.id, digest);
     write.answerId = messageId;
     const command = noThenChat && asCommand && text !== null && looksLikeCommand(text);
     const body = heldChatBody({ message_id: messageId, text: noThenChat ? text : null, as_command: command, hold_ms: holdMs }, digest);
@@ -851,9 +919,13 @@ export class AnswerFlow {
   // The purge of Positron text (C1.6): every Positron item's draft goes, the
   // draft hera took of one on a lost call, the copy of one read again
   // (`sheetItem`), and the text a write on a Positron item carries, so that
-  // an Undo or a refused receipt after it puts no Positron text back.
+  // an Undo or a refused receipt after it puts no Positron text back. It is
+  // counted, so that what a tap begun before it reads or sets after it is
+  // not kept either: the copy its read brings (`readItemAgain`) and the
+  // draft its call would carry (`carry`).
   forgetPositronDrafts(): void {
     this.#changing(() => {
+      this.#purges += 1;
       for (const write of [...this.#writes, ...this.#onTheirWay]) if (write.sheet?.positron === true) write.sheet = null;
       for (const [itemId, draft] of [...this.#drafts]) if (draft.positron) this.#drafts.delete(itemId);
       this.#taken.clear();
@@ -912,10 +984,13 @@ export class AnswerFlow {
       }
       case "refused": {
         const line = reply.refusal.error.reason;
-        return this.#changing(() => {
+        const result = this.#changing(() => {
           this.#end(write);
           return write.undoRequested ? refused(line) : this.#refuse(line, target);
         });
+        // A batch is a write to no one item.
+        if (shown !== null && op.type !== "readBatch") this.#tellIfChanged(reply, shown.item.id);
+        return result;
       }
       case "unreadable":
         return this.#changing(() => this.#unreadable(write));
@@ -941,11 +1016,13 @@ export class AnswerFlow {
   // Undoes the newest write that can still be undone: a hold before its
   // `due_at`, with `DELETE /v1/holds/{id}`, or, when its 202 has not come
   // back, as soon as it does; or an answer queued while hera could not be
-  // reached, which leaves the outbox. Once hera has dropped the hold, its
-  // items leave `sending`, and the text a Reply or a No, then chat carried is
-  // back in its sheet as an unsent draft, under a new message id. hera's
-  // refusal shows its `error.reason`, which for a hold already applied is
-  // `Too late to undo: already sent.`
+  // reached, which is taken out of the outbox. Once hera has dropped the
+  // hold, its items leave `sending`, and the text a Reply or a No, then chat
+  // carried is back in its sheet as an unsent draft, under a new message id.
+  // hera's refusal shows its `error.reason`, which for a hold already applied
+  // is `Too late to undo: already sent.` An Undo that did not reach hera, or
+  // that hera refused for itself, leaves the hold standing: the strip offers
+  // it again until the hold is due (`cancel`).
   //
   // The strip stops offering Undo at the tap. While a write's Undo is under
   // way, that write keeps Undo's place, so that a second tap before it is
@@ -953,6 +1030,17 @@ export class AnswerFlow {
   // keeps its write, its strip and Undo, so that John can take it back again.
   // A lost answer under the Queued strip may be held on hera: it leaves the
   // outbox, and its Undo waits for a sync, its item `sending` again.
+  //
+  // An answer queued at the tap is undone only when this window took its
+  // entry out of the outbox with no send of it tried. Every window of the
+  // browser sends the outbox's entries (the design, 7.5, 7.8): where the
+  // entry was gone, another window has sent it, and where it carried the
+  // mark of a send tried, a send of it is under way or was lost with the
+  // entry kept. Either way hera may hold the answer, so it is never said
+  // undone: its item is `sending`, and its Undo waits for the sync that names
+  // its hold, as a lost answer's does. The Undo waits for no lock: a flush of
+  // another entry that holds it neither delays the Undo nor is left to go on
+  // to this one.
   //
   // An answer John undoes is remembered as undone, and the entry of one sent
   // from the outbox leaves the outbox at the tap: no flush and no Send under
@@ -970,19 +1058,34 @@ export class AnswerFlow {
     if (write === null || write.undoRequested) return NOTHING;
     write.undoRequested = true;
     if (write.answerId !== null) this.#undone.add(write.answerId);
-    this.#deps.onUndo?.(write.answerId, write.target);
+    try {
+      this.#deps.onUndo?.(write.answerId, write.target);
+    } catch (error) {
+      // The Undo is asked, and goes on to hera whatever its listener threw.
+      this.#fault(error);
+    }
 
     const outboxId = write.outboxId;
     if (outboxId !== null && write.requestedAtMs === null) {
-      // Queued at the tap: it never left the device, and only leaves the outbox.
-      return this.#inOutbox(() => this.#deps.outbox.remove(outboxId), (removed) => {
+      // Queued at the tap: this window never sent it, but another may have,
+      // or may be sending it now. It is undone only when its entry was taken
+      // out with no send of it tried: nobody sent it, and nobody will.
+      let unsent = false;
+      return this.#inOutbox(async () => {
+        unsent = await this.#deps.outbox.take(outboxId);
+      }, (asked) => {
         if (this.#closed) return NOTHING;
-        if (!removed) {
+        if (!asked) {
           write.undoRequested = false;
           return refused(L.queued);
         }
-        this.#forget(write);
-        return UNDONE;
+        // A write the store refused at its tap is tracked no longer: nothing of it was ever kept, so hera holds nothing of it.
+        if (unsent || !this.#isTracked(write)) {
+          this.#forget(write);
+          return UNDONE;
+        }
+        this.#mayBeHeld(write);
+        return WAITING;
       });
     }
     if (outboxId !== null) {
@@ -1021,7 +1124,9 @@ export class AnswerFlow {
   // Undo strip is live.
   //
   // An answer whose hold the device does not know learns its fate from its
-  // item's `answer`. One whose Undo waits: held under a hold the item names,
+  // item's `answer`, and from nothing else: the item names the hold beside
+  // the answer id, where a hold alone could be another window's answer's
+  // (`holdsChanged`). One whose Undo waits: held under a hold the item names,
   // its DELETE goes at once; past its hold, it can no longer be undone, the
   // strip says `Too late to undo: already sent.`, and its receipt settles it.
   // A lost answer that may not wait, which John has not asked to undo: a hold
@@ -1036,6 +1141,11 @@ export class AnswerFlow {
   // puts the text back, comes back under a new id with the receipt's `text`
   // (C3.3). A draft whose item is a Positron item now becomes one, and leaves
   // the store (C1.6). The feed holds the items of `itemsToWatch` for that.
+  //
+  // An answer that waits in the outbox, whose item is a Positron item now,
+  // loses the asker's title its entry was kept under: the entry is titled by
+  // its item's id from then on (C1.6). The feed holds the items of
+  // `itemsToWatch` for that too.
   //
   // An answer to a steward's question that settled on `sent` settles a
   // second time when its receipt moves on: the strip shows that receipt's
@@ -1061,6 +1171,7 @@ export class AnswerFlow {
       for (const item of items) {
         this.#learnDraft(item);
         this.#stewardSettled(item);
+        this.#withholdQueuedTitle(item);
       }
     });
   }
@@ -1072,23 +1183,26 @@ export class AnswerFlow {
   // `reason.text` for 2 s, unless a newer write's Undo strip is live; either
   // way its item leaves `sending`. A settled write's Undo strip goes with it.
   //
-  // A held answer hold on the item of an answer whose hold the device does
-  // not know, placed by this device, is taken for that answer's, and its
-  // DELETE goes at once where its Undo waits; another device's is never
-  // taken. A held answer hold on the item of an answer still waiting for the
-  // reply to its call is kept for that answer, on the same terms, and a
-  // cancelled end of the hold kept lets go of it. A hold the flow has learned
-  // is its own is never taken again for a later answer. Other holds the flow
-  // did not place are passed over.
+  // A held hold the flow has not learned is its own is never taken for an
+  // answer, a Reply or a held Chat, nor kept for one whose call is out: the
+  // hold names no answer id, and every window of the browser is this device
+  // (the design, 7.8), so it may be the hold of an answer John gave to the
+  // item in another window, which a waiting Undo must not cancel and a lost
+  // answer must not adopt. Such a write learns its hold from its item's
+  // answer, under its own answer id (`itemsChanged`), whose frame hera sends
+  // next after the hold's. A cancelled end of a hold kept for a write whose
+  // call is out lets go of it.
   //
-  // Every other held write takes the same path: a held hold of the write's
+  // Every other held write learns its hold here: a held hold of the write's
   // op on its item, or naming the ids of its batch, placed by this device, is
   // the write's own, kept while its call is out and taken, its DELETE going
-  // at once, once its Undo waits for a sync. A sync served at least 60 s
-  // after the request of such a write whose Undo waits, `serverTime` as
-  // `itemsChanged` takes it, that has brought no such hold drops it, since no
-  // answer on an item says its fate. An answer, a Reply and a held Chat are
-  // dropped by what their item says, never by their holds.
+  // at once, once its Undo waits for a sync. A hold the flow has learned is
+  // its own is never taken again for a later write, and other holds the flow
+  // did not place are passed over. A sync served at least 60 s after the
+  // request of such a write whose Undo waits, `serverTime` as `itemsChanged`
+  // takes it, that has brought no such hold drops it, since no answer on an
+  // item says its fate. An answer, a Reply and a held Chat are dropped by
+  // what their item says, never by their holds.
   holdsChanged(holds: readonly Hold[], serverTime: string | null): void {
     const serverMs = serverTime === null ? null : parseWireTime(serverTime);
     const deviceId = this.#deps.deviceId;
@@ -1157,24 +1271,37 @@ export class AnswerFlow {
   // that two tabs flush one after the other and never together, and a tab
   // whose turn comes second sends what the first could not. Holding the lock
   // it reads what is due afresh, and before each entry reads the entry again
-  // and passes over one that has gone. An entry is signed when it is sent.
+  // and passes over one that has gone, and one that is no longer due, its
+  // 600 s over while an earlier entry's call was out: the window is judged
+  // for each entry as its turn comes, since hera judges no answer's age and
+  // each call may take seconds. An entry is signed when it is sent.
   //
   // While an entry is on its way its item is `sending`, and the strip reads
   // `Sending {key}, given {HH:MM} offline`, with Undo, unless a newer write's
   // Undo strip is live; hera's 202 is then taken as a tap's is. An entry
   // leaves the outbox on hera's 202, replayed or not, on a 2xx the device
-  // cannot read, and on a refusal of the item or the answer itself (400, 404,
-  // 409, 413, 422), whose line shows for 2 s; the flush goes on. A 503 that
+  // cannot read, and on hera's own refusal of the item or the answer itself
+  // (400, 404, 409, 413, 422, with hera's code), whose line shows for 2 s;
+  // the flush goes on. A 503 that
   // names a scope, `host_unreachable` its item's host, `target_paused` its
   // item's session and `router_drift` its path, keeps the entry, and the
   // flush passes over it and every later entry in that scope, and goes on;
   // the next flush tries them again. Any other refusal (401, 403, 429, a
-  // 5xx), and a call that gets no answer, keeps every entry and ends the
-  // flush, and no flush sends before `retry_after_s` is over when hera gives
-  // one. An entry whose request was never sent, because it could not be
+  // 5xx), a call that gets no answer, and an answer outside 2xx that is not
+  // hera's own, whatever its status, since a proxy's 404 says nothing of the
+  // item, keeps every entry and ends the flush, the strip saying, of the last
+  // two, that the answer still waits; and no flush sends before
+  // `retry_after_s` is over when hera gives one. An entry whose request was
+  // never sent, because it could not be
   // built or signed, is kept and passed over. An answer without its key, its
   // path or its digest cannot be sent: it leaves the outbox with nothing
   // shown, so that its item is not queued for ever.
+  //
+  // An entry is marked in the store as one a send of which was tried before
+  // its POST is made, and no POST is made of an entry that could not be
+  // marked: one that left the outbox since it was read, as by an Undo in
+  // another window, which then says undone, is not sent, and one whose mark
+  // the store could not write still waits, the flush ending there.
   //
   // An answer John undid is never sent: its entry leaves the outbox now, if
   // the store lets it. One he undid while it was on its way leaves the
@@ -1280,20 +1407,53 @@ export class AnswerFlow {
 
   // Keeps the answer in the outbox, hera being out of reach at the tap. The
   // strip says so at once, with Undo for 2 s, and the item is `queued` while
-  // the entry is on its way into the store; should the store refuse it, the
-  // strip says the answer was not kept, with C11.1's `risky_outbox` line.
+  // the entry is on its way into the store. Should the outbox not take it,
+  // the strip says why, with the refusal's own cause: where an answer to the
+  // item already waits there, as another window left one since this window
+  // last read the outbox, the line of that answer, `Queued: sends when hera
+  // answers` or its line under the review, as a second answer is refused at
+  // the tap; for any other cause, a store that cannot be written among them,
+  // C11.1's `risky_outbox` line, which says to answer when hera is heard.
   #queue(shown: Shown<Item>, parts: AnswerParts): Promise<FlowResult> {
     const item = shown.item;
     const write = this.#showQueued(parts.answer_id, parts.choice, item.id);
     this.#entering.add(item.id);
-    return this.#inOutbox(() => this.#enter(shown, parts), (entered) => {
+    let why: OutboxRefusal | null = null;
+    const entering = async (): Promise<void> => {
+      try {
+        await this.#enter(shown, parts);
+      } catch (error) {
+        if (error instanceof OutboxRefused) why = error.why;
+        throw error;
+      }
+    };
+    return this.#inOutbox(entering, (entered) => {
       this.#entering.delete(item.id);
       if (this.#closed) return refused(L.deviceRevoked);
       if (entered) return QUEUED;
       const undoing = write.undoRequested;
       this.#forget(write);
-      return undoing ? refused(L.riskyOutbox) : this.#refuse(L.riskyOutbox, item.id);
+      // The outbox was read again after the refusal, so the answer that waits is known here.
+      const line = (why === "cannotAnswer" ? this.#queuedLine(item.id) : null) ?? L.riskyOutbox;
+      return undoing ? refused(line) : this.#refuse(line, item.id);
     });
+  }
+
+  // `queued`, an answer queued at the tap whose Undo found its entry gone,
+  // or marked as one a send of which was tried: a window sent it, or may be
+  // sending it, and hera may hold it under its answer id. The write that
+  // stood for it under the Queued strip gives way to one on its way, with its
+  // request begun now, which no entry of the outbox stands behind: its item
+  // is `sending`, its Undo waits for a sync, and the strip says `Offline` for
+  // 2 s. The item's answer under that id then names the hold its DELETE goes
+  // to, and a sync served a minute on that shows no such answer lets it go
+  // (`learn`).
+  #mayBeHeld(queued: TrackedWrite): void {
+    const write = new TrackedWrite([queued.target], queued.answerId, queued.key, queued.target);
+    write.undoRequested = true;
+    this.#forget(queued);
+    this.#begin(write, L.sending(queued.key), false);
+    this.#awaitSync(write, OFFLINE_LINE, "neutral");
   }
 
   // Shows `Queued: sends when hera answers` for the outbox's answer
@@ -1452,12 +1612,16 @@ export class AnswerFlow {
 
   // Asks hera to drop `write`'s hold, and settles the device's side by its
   // answer. A 2xx says hera dropped it, whether or not its body can be read.
-  // 409 `hold_applied`: the hold took effect, and the write settles as an
-  // applied hold's does. 404 `hold_not_found`: hera holds nothing for it, so
-  // no end or receipt will come, and it ends, the text it carried back in
-  // its sheet. Any other refusal is of the request itself, and a DELETE that
-  // got no answer may not have reached hera: the hold stands, to be undone
-  // again while it can, or settled by its end.
+  // hera's own 409, `hold_applied`: the hold took effect, and the write
+  // settles as an applied hold's does. hera's own 404, `hold_not_found`: hera
+  // holds nothing for it, so no end or receipt will come, and it ends, the
+  // text it carried back in its sheet. Any other refusal of hera's is of the
+  // request itself, and a DELETE that got no answer of hera's may not have
+  // reached it, as one a proxy answered did not, whatever the status: the
+  // hold stands, and hera types the answer when it is due. So the strip
+  // offers the write's Undo again while the hold is in its window
+  // (`offerUndoAgain`), under hera's line, or `Offline` where hera said
+  // nothing; the hold's end settles it otherwise.
   async #cancel(write: TrackedWrite): Promise<UndoOutcome> {
     const holdId = write.holdId;
     if (holdId === null) return WAITING;
@@ -1470,15 +1634,18 @@ export class AnswerFlow {
           this.#cancelled(write);
           return UNDONE;
         case "refused": {
-          const line = reply.refusal.error.reason;
-          if (reply.status === 409) {
+          // A refusal that is not hera's own says nothing of the hold: `Offline`, as for a DELETE that got no answer.
+          const heras = isHerasOwn(reply.refusal), line = heras ? reply.refusal.error.reason : OFFLINE_LINE;
+          if (heras && reply.status === 409) {
             this.#settleApplied(write);
-          } else if (reply.status === 404) {
+          } else if (heras && reply.status === 404) {
             this.#end(write);
             this.#dropped(write, L.notSentSend);
             this.#putBackDraft(write, null);
           } else {
             write.undoRequested = false;
+            this.#offerUndoAgain(write, line);
+            return refused(line);
           }
           this.#showLate(line, "neutral", write.target, write);
           return reply.status === 404 ? UNDONE : refused(line);
@@ -1486,12 +1653,30 @@ export class AnswerFlow {
         case "lost":
         case "unsent":
           write.undoRequested = false;
-          this.#showLate(OFFLINE_LINE, "neutral", write.target, write);
+          this.#offerUndoAgain(write, OFFLINE_LINE);
           return refused(OFFLINE_LINE);
         case "dropped":
           return NOTHING;
       }
     });
+  }
+
+  // The Undo of `write` did not reach hera, or hera refused it for itself:
+  // the hold stands. While the write is tracked, its hold known and in its
+  // window, the strip offers its Undo again under `line`, which says why the
+  // first did not take, until the hold's `due_at`: a DELETE is safe to
+  // repeat, and without the button a phone has no way left to stop the
+  // answer. Past the window `line` shows for 2 s with no Undo. Neither
+  // replaces another write's live Undo strip. The line names no title, so
+  // nothing of it is withheld at a purge.
+  #offerUndoAgain(write: TrackedWrite, line: string): void {
+    if (this.#undoStripIsLive(write)) return;
+    const holdId = write.holdId;
+    if (holdId === null || !this.#isTracked(write) || !write.inWindow(this.#deps.now())) {
+      this.#showOutcome(line, "neutral", write.target);
+      return;
+    }
+    this.#show({ text: line, undoable: true, tone: "neutral", target: write.target, untilMs: write.dueAtMs, holdId }, write, null);
   }
 
   // What `item`, as of hera's `serverMs`, says of `write`, an answer whose
@@ -1628,6 +1813,17 @@ export class AnswerFlow {
     }
   }
 
+  // A sync showed `item`. Where it is a Positron item now and an answer to
+  // it waits in the outbox under another title than its id, the title its
+  // asker had while the item was a personal one, the store's entry is
+  // rewritten under the item's id, and the outbox read again: the store
+  // holds no text of a Positron item (C1.6; the design, 7.3). A store that
+  // cannot be written keeps the title, and the next sync asks again.
+  #withholdQueuedTitle(item: Item): void {
+    if (!item.positron || !this.#waiting.answers.some((entry) => entry.target === item.id && entry.title !== item.id)) return;
+    void this.#inOutbox(() => this.#deps.outbox.withholdTitle(item.id), () => undefined);
+  }
+
   // Reply and held Chat: the tap and the call
 
   // The tap of a Reply or a held Chat on `item`, up to its line on the strip:
@@ -1648,6 +1844,8 @@ export class AnswerFlow {
     }
     const write = new TrackedWrite([item.id], null, null, item.id, op);
     write.withheldLine = withheldLineOf(item, line);
+    write.purgesAtTap = this.#purges;
+    write.positronText = item.positron || this.#drafts.get(item.id)?.positron === true;
     this.#begin(write, line(item));
     return { type: "begun", write, covered, holdMs: this.#deps.holdMs() };
   }
@@ -1677,15 +1875,29 @@ export class AnswerFlow {
   #undigested(write: TrackedWrite, item: Item, kept: { text: string; form: SheetForm } | null): FlowResult {
     this.#end(write);
     if (!write.undoRequested) this.#showLate(L.answerInThePane, "neutral", item.id, write);
-    return kept === null ? refused(L.answerInThePane) : this.#keepRefused(kept.text, item, kept.form, L.answerInThePane);
+    // A Positron item's text is not kept after a purge that came inside the tap (C1.6).
+    if (kept === null || this.#purgedSince(write)) return refused(L.answerInThePane);
+    return this.#keepRefused(kept.text, item, kept.form, L.answerInThePane);
   }
 
-  // `write` goes as `draft`: under its message id, carrying it, the draft kept in its item's sheet while the call is out.
-  #carry(write: TrackedWrite, draft: SheetDraft): SheetDraft {
-    this.#setDraft(draft, write.target);
+  // `write` goes as `draft`: under its message id, carrying it, the draft
+  // kept in its item's sheet while the call is out; and gives the draft it
+  // carries. After a purge that came inside the tap of a write whose text is
+  // a Positron item's, it goes under the id all the same, but carries
+  // nothing, and no draft is set: null (C1.6).
+  #carry(write: TrackedWrite, draft: SheetDraft): SheetDraft | null {
     write.answerId = draft.messageId;
+    if (this.#purgedSince(write)) return null;
+    this.#setDraft(draft, write.target);
     write.sheet = draft;
     return draft;
+  }
+
+  // Whether a purge of Positron text came since the tap of `write`, a Reply
+  // or a held Chat whose text is a Positron item's: the purge found nothing
+  // of this write to forget, so nothing of it is set after it.
+  #purgedSince(write: TrackedWrite): boolean {
+    return write.positronText && this.#purges !== write.purgesAtTap;
   }
 
   // Sends `write`, a Reply or a held Chat under `messageId`, by the call
@@ -1748,7 +1960,8 @@ export class AnswerFlow {
           this.#showUnsent(write, code === "confirm_command" ? L.notSentSend : reason);
         });
         // hera's `item_changed`: the item is read again, so that the next Send goes against it as it stands (C3.3).
-        if (code === "item_changed") await this.#readItemAgain(itemId);
+        if (code === "item_changed") await this.#readItemAgain(itemId, write.purgesAtTap);
+        this.#tellIfChanged(reply, itemId);
         return came(refused(reason), null, code);
       }
       case "unreadable":
@@ -1794,18 +2007,45 @@ export class AnswerFlow {
     if (write.sheet !== null) this.#showLate(line, "neutral", write.target, write);
   }
 
+  // hera refused a write to the item `itemId`: where it did so because the
+  // item changed (409 `item_changed`), whoever shows the item is told, once
+  // the refusal has been taken, so that the item is read again and what is
+  // on screen is no longer taken for what hera holds. A closed flow tells no
+  // one. What a listener throws is not the flow's.
+  #tellIfChanged(reply: { status: number; refusal: Refusal }, itemId: string): void {
+    if (this.#closed || reply.status !== 409 || reply.refusal.error.code !== "item_changed") return;
+    try {
+      this.#deps.onItemChanged?.(itemId);
+    } catch {
+      // The write's outcome stands.
+    }
+  }
+
   // Reads the item `itemId` again after hera's 409 `item_changed` on a Reply
   // or a held Chat (C3.3), and keeps the copy for the sheet (`sheetItem`): a
   // copy with its text, since a withheld one could not be answered, and a
   // Positron item's as a Positron draft is kept, in memory until the purge.
   // A read that brings nothing leaves what the flow held; a pairing that
   // ended meanwhile keeps nothing.
-  async #readItemAgain(itemId: string): Promise<void> {
+  //
+  // The read belongs to the tap that led to it, whose count of purges is
+  // `purgesAtTap`: a Positron item's copy is kept only while no purge has
+  // come since that tap, during its POST or during this read, since a read
+  // begun before a purge keeps nothing when it returns after it (C1.6). A
+  // count taken as the read begins would let through the purge of a page
+  // hidden while the POST was out. The item's draft, which that purge did
+  // not know for a Positron item's, then goes too, from the sheet and from
+  // the store, as the purge would have taken it.
+  async #readItemAgain(itemId: string, purgesAtTap: number): Promise<void> {
     const reply = await this.#call(() => readItem(itemId));
     if (reply.type !== "accepted") return;
     const item = reply.value.item;
     if (item.id !== itemId || item.withheld) return;
     this.#changing(() => {
+      if (item.positron && this.#purges !== purgesAtTap) {
+        this.#dropDraft(itemId);
+        return;
+      }
       this.#reread.set(itemId, item);
       if (item.positron) this.#turnPositron(itemId);
     });
@@ -2183,16 +2423,37 @@ export class AnswerFlow {
     }
   }
 
+  // Sets each cell that differs. A cell takes its value and tells every
+  // listener before it throws what one of them threw (observe.ts); that is
+  // caught here and handed to `onFault`, so that a listener's throw never
+  // unwinds the write whose change is being told: a tap whose line is on the
+  // strip goes on to its call, and an Undo to its DELETE.
   #publish(): void {
-    try {
-      if (!sameStrip(this.strip.get(), this.#shown)) this.strip.set(this.#shown);
-    } finally {
+    const told = (set: () => void): void => {
       try {
-        const marks = this.#marksNow();
-        if (!sameMarks(this.marks.get(), marks)) this.marks.set(marks);
-      } finally {
-        if (!sameDrafts(this.sheetDrafts.get(), this.#drafts)) this.sheetDrafts.set(new Map(this.#drafts));
+        set();
+      } catch (error) {
+        this.#fault(error);
       }
+    };
+    told(() => {
+      if (!sameStrip(this.strip.get(), this.#shown)) this.strip.set(this.#shown);
+    });
+    told(() => {
+      const marks = this.#marksNow();
+      if (!sameMarks(this.marks.get(), marks)) this.marks.set(marks);
+    });
+    told(() => {
+      if (!sameDrafts(this.sheetDrafts.get(), this.#drafts)) this.sheetDrafts.set(new Map(this.#drafts));
+    });
+  }
+
+  // Hands `error`, which a listener threw, to `onFault`. What that throws in turn has nowhere further to go.
+  #fault(error: unknown): void {
+    try {
+      this.#deps.onFault?.(error);
+    } catch {
+      // The write goes on.
     }
   }
 
@@ -2272,6 +2533,9 @@ export class AnswerFlow {
         await this.#leave(entry.id);
         continue;
       }
+      // Judged again as it is read again: an earlier entry's call may have
+      // taken what was left of its 600 s, and it then waits for John's review.
+      if (!goesByItself(entry, this.#deps.now())) continue;
       if (this.#isOnItsWay(entry) || this.#scopesOf(entry).some((scope) => passedOver.has(scope))) continue;
       const sent = await this.#send(entry);
       if (sent.passOver !== null) passedOver.add(sent.passOver);
@@ -2350,6 +2614,24 @@ export class AnswerFlow {
     const parts: AnswerParts = { answer_id: entry.id, choice: key, condition: entry.condition, given_at: entry.given_at, hold_ms: entry.hold_ms,
       outbox: true, path };
     const write = this.#changing(() => this.#beginFromOutbox(entry, key));
+    // The mark that a send of the entry was tried, in the store before the
+    // POST: an Undo in any window that then takes the entry out reads it, and
+    // says undone only of an entry without it (`undo`).
+    const marked = await this.#markTried(entry.id);
+    if (this.#closed) return { result: refused(L.deviceRevoked), goOn: false, passOver: null };
+    if (marked !== true || write.undoRequested) {
+      // No POST is made: the entry left the outbox since it was read, the
+      // store could not write its mark, or John took the answer back while
+      // the mark was written.
+      const undoing = write.undoRequested;
+      this.#changing(() => {
+        this.#end(write);
+        // The entry is kept without its mark: the answer still waits.
+        if (marked === null && !undoing) this.#showLate(L.queued, "neutral", entry.target, write);
+      });
+      if (marked === false || (undoing && (await this.#takeBack(entry, key)))) return { result: refused(L.nothingToSend), goOn: true, passOver: null };
+      return { result: QUEUED, goOn: marked === true, passOver: null };
+    }
     const reply = await this.#call(() => answerCall(entry.target, answerBody(parts, digest), entry.id));
     switch (reply.type) {
       case "accepted": {
@@ -2361,19 +2643,25 @@ export class AnswerFlow {
         return { result: { type: "held", holdId: reply.value.hold_id }, goOn: true, passOver: null };
       }
       case "refused": {
-        const line = reply.refusal.error.reason, forGood = ITEM_REFUSALS.has(reply.status);
-        const scope = forGood ? null : this.#scopeNamed(reply.status, reply.refusal, entry);
+        // Only hera's own word on the item or the answer removes the entry. A
+        // refusal with no code of hera's, a proxy's, says nothing of either:
+        // the entry is kept, the flush ends, and the answer still waits,
+        // which the strip says in place of the device's `Not sent` line.
+        const heras = isHerasOwn(reply.refusal), forGood = heras && ITEM_REFUSALS.has(reply.status);
+        const line = reply.refusal.error.reason;
+        const scope = forGood || !heras ? null : this.#scopeNamed(reply.status, reply.refusal, entry);
         const waitS = reply.refusal.error.retry_after_s;
         if (!forGood && scope === null && waitS !== null) this.#retryNotBeforeMs = this.#deps.now() + waitS * 1000;
         const undoing = write.undoRequested;
         this.#changing(() => {
           this.#end(write);
-          if (!undoing) this.#showLate(line, "neutral", entry.target, write);
+          if (!undoing) this.#showLate(heras ? line : L.queued, "neutral", entry.target, write);
         });
+        this.#tellIfChanged(reply, entry.target);
         // An entry the store keeps meets the same refusal at the next flush, and leaves then.
         if (forGood) await this.#leave(entry.id);
         else if (undoing && !(await this.#takeBack(entry, key))) return { result: QUEUED, goOn: scope !== null, passOver: scope };
-        return { result: refused(line), goOn: forGood || scope !== null, passOver: scope };
+        return { result: heras || undoing ? refused(line) : QUEUED, goOn: forGood || scope !== null, passOver: scope };
       }
       case "unreadable": {
         // hera has bound the id, as on a 202: the entry leaves the outbox.
@@ -2430,6 +2718,17 @@ export class AnswerFlow {
     return write;
   }
 
+  // Marks the outbox's entry `id` as one a send of which was tried: true once
+  // the store holds the mark, false where it holds the entry no longer, and
+  // null where it could not write.
+  async #markTried(id: string): Promise<boolean | null> {
+    try {
+      return await this.#deps.outbox.markTried(id);
+    } catch {
+      return null;
+    }
+  }
+
   // John took back the outbox's answer `entry` while it was on its way, and
   // hera's reply did not say it held it. It leaves the outbox, so that it
   // does not go again. When the store keeps it, it still waits, and the strip
@@ -2453,8 +2752,9 @@ export class AnswerFlow {
 
   // One write to the outbox, after those asked before it, and the read of
   // what the outbox then holds; `after` is told whether the write was made,
-  // and runs with the marks' update, as one change. A read that fails leaves
-  // the marks as they were.
+  // and runs with the marks' update, as one change. The writes that stood
+  // for entries the outbox no longer holds are let go with the same reading
+  // (`letGoOfTheGone`). A read that fails leaves the marks as they were.
   #inOutbox<T>(write: () => Promise<void>, after: (made: boolean) => T): Promise<T> {
     const run = async (): Promise<T> => {
       let made = true;
@@ -2465,13 +2765,33 @@ export class AnswerFlow {
       }
       const held = await this.#readOutbox();
       return this.#changing(() => {
-        if (held !== null && !this.#closed) this.#waiting = held;
+        if (held !== null && !this.#closed) {
+          this.#waiting = held;
+          this.#letGoOfTheGone();
+        }
         return after(made);
       });
     };
     const result = this.#outboxTail.then(run);
     this.#outboxTail = result.then(() => undefined, () => undefined);
     return result;
+  }
+
+  // Lets go of each write that stands for an answer in the outbox whose
+  // entry the outbox, as just read, no longer holds: John discarded it under
+  // the review, or another window sent it. Nothing would ever settle such a
+  // write, and while it is tracked it marks its item, so that the item's
+  // sheet looks for no draft of an earlier visit. A write is kept while its
+  // Queued strip still offers Undo, which then finds the entry gone and
+  // treats the answer as one hera may hold (`undo`); while its Undo is under
+  // way; and while its entry is still on its way into the store.
+  #letGoOfTheGone(): void {
+    const nowMs = this.#deps.now();
+    for (const write of [...this.#writes]) {
+      const id = write.outboxId;
+      if (id === null || write.undoRequested || write.inWindow(nowMs) || this.#entering.has(write.target)) continue;
+      if (!this.#waiting.answers.some((entry) => entry.id === id)) this.#end(write);
+    }
   }
 
   // What the outbox holds now; null when it cannot be read.
@@ -2502,10 +2822,15 @@ export class AnswerFlow {
   }
 
   // Makes the call `endpoint` builds, and says what it came to. Only a call
-  // that got no answer may have reached hera unseen: one whose target was
-  // refused, and one that failed before it was signed, or as it was built,
-  // was never sent. The flow gives a call no signal, so none is aborted; one
-  // that were would be read as lost, since its request may have gone.
+  // that got no answer of hera's may have reached hera unseen: one whose
+  // target was refused, and one that failed before it was signed, or as it
+  // was built, was never sent. An answer of 500 or more with no body of
+  // C0.6's is no answer of hera's: something between the page and hera
+  // composed it, as a proxy does for a gateway it cannot reach or whose reply
+  // it lost, and the request may have gone through (the design, 7.5), so it
+  // is read as lost. hera's own 500 carries its code, and is its refusal.
+  // The flow gives a call no signal, so none is aborted; one that were would
+  // be read as lost, since its request may have gone.
   async #call<R>(endpoint: () => Endpoint<R>): Promise<CallResult<R>> {
     if (this.#closed) return { type: "dropped" };
     let reply: CallResult<R>;
@@ -2514,7 +2839,8 @@ export class AnswerFlow {
     } catch (error) {
       if (!(error instanceof GatewayError)) reply = { type: "unsent" };
       else if (error.kind === "notPaired") return { type: "dropped" };
-      else if (error.kind === "refused" && error.status !== null && error.refusal !== null) reply = { type: "refused", status: error.status, refusal: error.refusal };
+      else if (error.kind === "refused" && error.status !== null && error.refusal !== null)
+        reply = error.status >= 500 && !isHerasOwn(error.refusal) ? { type: "lost" } : { type: "refused", status: error.status, refusal: error.refusal };
       else if (error.kind === "decoding") reply = { type: "unreadable" };
       else if (error.kind === "target") reply = { type: "unsent" };
       else reply = { type: "lost" };

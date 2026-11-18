@@ -14,8 +14,11 @@
 // `item`; and a Swift test changes an item in place where here the item is
 // copied with the change. The last group is this client's own.
 import { describe, expect, it } from "vitest";
+import { answerBar } from "../../../src/core/item/answerBar";
+import { deviceCanAct } from "../../../src/core/item/canAct";
 import { ItemCopies } from "../../../src/core/item/copies";
 import { mergeDisplay } from "../../../src/core/positron/merge";
+import { NO_MARKS } from "../../../src/core/stream/local";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -273,6 +276,83 @@ describe("the copies, beyond the Swift's tests", () => {
     const older = wholePoll(1), same = wholePoll(2), ahead = wholePoll(3);
     expect([mergeDisplay(stored, older), mergeDisplay(stored, same), mergeDisplay(stored, ahead)]).toEqual([stored, same, ahead]);
     expect(mergeDisplay(stored, same)).toBe(same);
+  });
+
+  // The fix wave's ruling R2 (the review's S5; pre-flight ruling 3). The
+  // session marks its snapshot as superseded at the `rev` it has: hera sent a
+  // later version that could not be read. A whole copy of that `rev` is then
+  // no longer what hera holds, though no `rev` says so, and must not be shown
+  // in the marked snapshot's place: what the copies show for a superseded
+  // snapshot takes no answer, whoever asks them, and is asked for whole again.
+  it("aSupersededSnapshotIsShownMarkedOverACopyOfItsRevAndIsLoadedAgain", () => {
+    const copies = new ItemCopies(), stored = sample(POLL), marked = { ...stored, superseded: true };
+    copies.took(wholePoll(), POLL, true);
+    expect([copies.shown(POLL, stored), copies.needsWhole(POLL, stored)]).toEqual([wholePoll(), false]);
+    const shown = copies.shown(POLL, marked);
+    expect(shown).toBe(marked);
+    expect([shown?.superseded, shown === null || deviceCanAct(shown)]).toEqual([true, false]);
+    expect(shown === null ? null : answerBar(shown, null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(copies.needsWhole(POLL, marked), "a whole read is asked for under the mark").toBe(true);
+    // The read brought the same `rev` again: it is not taken for the later version.
+    copies.took(wholePoll(), POLL, true);
+    expect([copies.shown(POLL, marked), copies.needsWhole(POLL, marked)]).toEqual([marked, true]);
+    // A copy below the marked snapshot is no better.
+    const later = { ...marked, rev: 3 };
+    copies.took(wholePoll(2), POLL, true);
+    expect([copies.shown(POLL, later), copies.needsWhole(POLL, later)]).toEqual([later, true]);
+    // A copy above it was read after it: it is the item as hera holds it, shown and answerable.
+    copies.took(wholePoll(2), POLL, true);
+    const above = copies.shown(POLL, marked);
+    expect([above, copies.needsWhole(POLL, marked)]).toEqual([wholePoll(2), false]);
+    expect(above !== null && deviceCanAct(above)).toBe(true);
+    // The next snapshot that can be read is unmarked, and the copy of its `rev` shows again.
+    expect(copies.shown(POLL, sample(POLL, { rev: 2 }))).toEqual(wholePoll(2));
+  });
+
+  // The residual round's C5. A copy above a marked snapshot is the item as
+  // hera holds it only while it was read after the mark, and the mark may be
+  // set again on a snapshot already marked: whoever holds the copies then
+  // lets the copy go (`outdated`), and the marked snapshot is shown again,
+  // taking no answer, until a read made after that mark brings a copy.
+  it("aCopyReadBeforeAMarkIsLetGoWhateverItsRev", () => {
+    const copies = new ItemCopies(), marked = { ...sample(POLL), superseded: true };
+    copies.took(wholePoll(2), POLL, true);
+    copies.took(sample(YESNO), YESNO, true);
+    expect([copies.shown(POLL, marked), copies.needsWhole(POLL, marked)]).toEqual([wholePoll(2), false]);
+    const version = copies.show(wholePoll(2));
+    copies.outdated(POLL);
+    const shown = copies.shown(POLL, marked);
+    expect(shown).toBe(marked);
+    expect(shown === null ? null : answerBar(shown, null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(copies.needsWhole(POLL, marked), "it is asked for whole again").toBe(true);
+    // The version John read stays, and another item's copy is not touched.
+    expect([copies.versionOf(POLL), copies.needsWhole(YESNO, sample(YESNO))]).toEqual([version, false]);
+    // The read made after the mark brings the item as hera holds it.
+    copies.took(wholePoll(3), POLL, true);
+    expect([copies.shown(POLL, marked), copies.needsWhole(POLL, marked)]).toEqual([wholePoll(3), false]);
+    // An item of which no copy is held has none to let go.
+    copies.outdated(POSITRON);
+    expect(copies.shown(POSITRON, null)).toBeNull();
+  });
+
+  // The same of a Positron item, whose marked snapshot is its withheld form: its text is not shown under the mark.
+  it("aSupersededPositronSnapshotIsShownWithheldOverItsTextOfThatRev", () => {
+    const copies = new ItemCopies(), marked = { ...sample(POSITRON), superseded: true };
+    copies.took(wholePositron(), POSITRON, true);
+    expect(copies.shown(POSITRON, sample(POSITRON))?.withheld).toBe(false);
+    expect(copies.shown(POSITRON, marked)).toBe(marked);
+    expect([marked.withheld, copies.needsWhole(POSITRON, marked)]).toEqual([true, true]);
+    copies.took(wholePositron(2), POSITRON, true);
+    expect([copies.shown(POSITRON, marked)?.rev, copies.shown(POSITRON, marked)?.withheld, copies.needsWhole(POSITRON, marked)]).toEqual([2, false, false]);
+  });
+
+  it("the merge keeps a superseded snapshot over a copy of its rev or below, and gives a copy above it", () => {
+    const marked = sample(POLL, { rev: 2, superseded: true });
+    const older = wholePoll(1), same = wholePoll(2), ahead = wholePoll(3);
+    expect(mergeDisplay(marked, null)).toBe(marked);
+    expect([mergeDisplay(marked, older), mergeDisplay(marked, same)]).toEqual([marked, marked]);
+    expect(mergeDisplay(marked, same)).toBe(marked);
+    expect(mergeDisplay(marked, ahead)).toBe(ahead);
   });
 
   it("a version is frozen at every level, and so is the box that holds it", () => {

@@ -11,7 +11,7 @@
 // offered for an item whose answer is already on its way, sending or queued:
 // a second answer for it is refused; nor for an item in an unreachable host's
 // group, which hera would refuse with `host_unreachable`.
-import { deviceCanAct, isRefusing, paneSession } from "../item/canAct";
+import { deviceCanAct, isRefusing, optionAtDigit, paneSession } from "../item/canAct";
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
 import { isChatId } from "../wire/item";
@@ -46,6 +46,12 @@ export function rowActionName(action: RowAction): string {
   }
 }
 
+// Whether the action starts a write to hera, whose control then waits while
+// a write of the row's is under way; the others open something or copy.
+export function startsWrite(action: RowAction): boolean {
+  return action.type === "answer" || action.type === "read" || action.type === "chat" || action.type === "notAQuestion";
+}
+
 export interface RowActions {
   // The swipe from the leading edge: the item's answers, or only Open.
   leading: RowAction[];
@@ -54,7 +60,8 @@ export interface RowActions {
   // Chat where it opens a chat without a hold (`openChat`, `ownChat`).
   trailing: RowAction[];
   trailingFullSwipe: boolean;
-  // The menu: both swipes' actions, then Open pane, Not a question and Copy id, where they apply.
+  // The menu: both swipes' actions, then Open pane, Not a question and Copy
+  // id, where they apply: Not a question on anything but a notice and a chat.
   menu: RowAction[];
 }
 
@@ -121,14 +128,57 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
 
   const menu = [...leading, ...trailing];
   if (paneSession(item) !== null) menu.push({ type: "openPane" });
-  if (item.kind !== "notice") menu.push({ type: "notAQuestion" });
+  // Not a question is a Mark read with the reason `noise`: not for a notice,
+  // which asks nothing, nor for a chat, of which hera refuses every read
+  // (`use_done`: a chat leaves with Done for now).
+  if (item.kind !== "notice" && !chatItem) menu.push({ type: "notAQuestion" });
   menu.push({ type: "copyId" });
 
   return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu };
 }
 
+// How many buttons a row draws at its end, at the most: three answers, the
+// two of its other edge, and the last.
+export const ROW_BUTTONS_MOST = 6;
+
+// The row's own buttons, which stand at the row's end over the end of its
+// first line, shown under a pointer that hovers and to the keyboard (S5.6;
+// the look's 4.3): the leading edge's answers, or its Open, then the
+// trailing edge's Mark read and Chat, and one last button.
+//
+// What is left of the row's first line before them is the row's own
+// control, which opens it, and so their number is bounded, and is the same
+// on a row of any number of options (the coordinator's ruling Q27). The
+// leading edge of a row of more than three options ends in More options,
+// and drawn as a button of its own beside the others, in its words, it ran
+// the buttons back across the whole first line: a press meant to open such
+// a row landed on an answer. So More options is no button among the
+// others. It is the row's last button, in the place where every other row
+// has the button of its menu, as the look's icon under its own name
+// (`last` is then `more`); and such a row draws no button for its menu,
+// which the context menu and a swipe's own More still open, and which
+// holds More options too. A row of four, six or seven options has the
+// buttons of a row of three, in number and in place. A chat's Done for now
+// is the chat's own screen's, and no button here.
+export interface RowButtons { actions: RowAction[]; last: "menu" | "more" }
+
+export function rowButtons(actions: RowActions): RowButtons {
+  const drawn = [...actions.leading, ...actions.trailing].filter((action) => action.type !== "more" && action.type !== "doneForNow");
+  return { actions: drawn, last: actions.leading.some((action) => action.type === "more") ? "more" : "menu" };
+}
+
+// The writes a row offers, by its buttons, its menu, a swipe or a key, each
+// by a word of its own: `answer:<key>` for an answer, and the action's type
+// for Mark read, Chat and Not a question. The menu holds both swipes'
+// actions, so it names them all. The list's stillness reads them at each
+// drawing, to hold a row whose writes have grown where it stands
+// (stillness.ts).
+export function offeredWrites(actions: RowActions): string[] {
+  return actions.menu.filter(startsWrite).map((action) => (action.type === "answer" ? "answer:" + action.key : action.type));
+}
+
 // A key pressed on the selected row of the stream (section 8): a digit, as
-// the place it names, from 0; Y; or N.
+// its number less one (the key map's `choose`); Y; or N.
 export type RowKey = { type: "choose"; index: number } | { type: "yes" } | { type: "no" };
 
 // The key of the option that `key` answers on `item`'s row, or null, where
@@ -137,24 +187,26 @@ export type RowKey = { type: "choose"; index: number } | { type: "yes" } | { typ
 // risky or protected item, one the device cannot act on, one whose answer is
 // on its way or queued, or one in an unreachable host's group.
 //
-// A digit is the option at that place among the item's options in the
-// producer's order, a router's number and a steward's letter alike, wherever
-// the swipe put it and whether or not the swipe shows it. Y is a yes/no's
-// affirming option and N its refusing one, the option whose label begins with
-// the word `no` or `cancel` (isRefusing), wherever they stand; and neither
-// answers unless the item is a yes/no of two options of which exactly one
-// refuses, as the native key map reads one (KeyMap.option). null for an
-// option that is disabled or not there.
+// A digit is the option that carries its number, and none where the item
+// numbers no option so; among a steward's or a declared poll's letters, the
+// option at that place in the producer's order (optionAtDigit, the screen's
+// rule too): wherever the swipe put it and whether or not the swipe shows
+// it. Y is a yes/no's affirming option and N its refusing one, the option
+// whose label begins with one of the gateway's four refusing words
+// (isRefusing), wherever they stand; and neither answers unless the item is
+// a yes/no of two options of which exactly one refuses, as the native key
+// map reads one (KeyMap.option). null for an option that is disabled or not
+// there.
 export function rowKeyAnswer(item: Item, local: LocalState, hostUnreachable: boolean, key: RowKey): string | null {
   if (!mayAct(item, local, hostUnreachable) || !hasAnswerableQuestion(item)) return null;
   const options = item.options ?? [];
-  let option: ItemOption | undefined;
+  let option: ItemOption | null | undefined;
   if (key.type === "choose") {
-    option = options[key.index];
+    option = optionAtDigit(options, key.index);
   } else {
     const refusing = options.filter(isRefusing);
     if (item.kind !== "yesno" || options.length !== 2 || refusing.length !== 1) return null;
     option = key.type === "no" ? refusing[0] : options.find((one) => !isRefusing(one));
   }
-  return option !== undefined && option.enabled ? option.key : null;
+  return option !== undefined && option !== null && option.enabled ? option.key : null;
 }

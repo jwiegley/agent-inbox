@@ -13,28 +13,82 @@
 // ended on an empty cache: a stream drawn empty would say what only a sync
 // can say (7.4).
 //
-// What cannot be read. An item a change names with no snapshot was updated
-// on hera in a form this build could not read: what the session holds of it
-// is marked `superseded`, as the cache marks its own copy, so that it reads
-// as needing the pane and takes no answer until a snapshot that can be read
+// What cannot be read. An item a change names as `unread` was updated on
+// hera in a form this build could not read, after any snapshot of it the
+// change brought: what the session holds of it, that snapshot included, is
+// marked `superseded`, as the cache marks its own copy, so that it reads as
+// needing the pane and takes no answer until a snapshot that can be read
 // takes its place. After a resync the stream's items are exactly the ones the
 // change brought; what the session held besides is kept among the items out
 // of the stream, marked the same way, since hera holds another state of it.
+//
+// A copy of an item read whole before such a mark is not the item as hera
+// holds it either, whatever its `rev`: the mark may come a second time, on a
+// snapshot already marked, after a whole read brought a copy above it. So
+// the session counts the marks of each item (`marksOf`): at each one it lets
+// go of the copy the text cache and the rows hold of the item, and tells the
+// screen that shows it; a read on its way that began before the mark gives
+// nothing; and only a read begun after it brings a copy that is kept.
 //
 // Positron text is held in memory only, in the text cache and the rows'
 // copies, and goes at every purge (C1.6): when the page is hidden, put away
 // or frozen, after ten idle minutes, and at the session's end. A snapshot is
 // kept in its withheld form whatever hera sent. No store written here holds
-// any text of a Positron item.
+// any text of a Positron item: as the session takes a snapshot that turns an
+// item Positron, it deletes the draft the store kept of it, whatever the
+// flow holds in memory (7.3).
 //
 // The session belongs to one pairing. Once closed it sends nothing, and its
 // four stores, the opened marks, the drafts, the outbox and the time log,
 // refuse every write before a transaction is opened, so that nothing begun
 // under the pairing that ended lands in the stores of the next.
+//
+// The other tabs. All tabs of a browser are one device on one database (the
+// design, 7.8), and nothing tells a tab of what another tab wrote to the
+// outbox. So each tick reads the outbox again into the flow's marks: a row
+// says that its answer waits, or waits no more, within a second of another
+// tab's making it so. It is a reading of the shared database and no
+// coordination: an answer is sent at a flush, under its lock.
+//
+// Two things follow from it, which the design does not state. The reading is
+// taken at the tick's own time, so 7.5's 600 s are judged at each tick as
+// they are at a flush: a waiting answer, this tab's own or another's, goes
+// under its run's review row within a second of the end of its 600 s, where
+// it would otherwise wait there for the next flush or the next write of this
+// tab to its outbox. And each reading is three read-only transactions on the
+// store `outbox`, once a second for as long as the tab is visible, with one
+// tab open or several, and whatever the outbox holds.
+//
+// Ruled by the coordinator on 2026-11-18 (ruling A5 of this phase's
+// pre-flight rulings, for its Task 33). The reading at every tick of a
+// visible tab stands as built: its cost is accepted for first use, and
+// folding the three reads into one transaction and slowing the beat, or a
+// notice between tabs, is parked for the parity plan (W7). And the 600 s
+// judged at a tick are wanted: a waiting answer goes under its run's review
+// row at the first tick 600 s after its tap, which agrees with the rule that
+// an answer older than 600 s is never sent without John's review.
+//
+// The reading is the flow's own (`refreshQueued`), made through this
+// device's outbox (store/outbox.ts): a record given under another device is
+// not listed, and an entry of which a send was tried, by this tab or by
+// another, is in the store still and reads as waiting. With each reading the
+// flow lets go of a write of this tab's whose entry left the outbox another
+// way, so that too is now seen within a second. And the 600 s are judged
+// twice, each for its own end: at the tick, for what John sees; and again
+// for each entry as it is read under the lock at a send, for what is sent
+// (item/answerFlow.ts).
+//
+// The development check of the served digests (C5.1; the design, 7.6 item
+// 5). The engine checks each item a sync brings. The items the session reads
+// from hera itself are checked here, under the same switch: the item read
+// whole, which is the version the item's screen shows, the rows' Positron
+// text, and the item a link's tag names.
+import { servedDigestDiffers } from "../digest";
 import { AnswerFlow } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import type { Shown } from "../item/copies";
 import { holdMs } from "../item/hold";
+import { KeptLetters } from "../item/sheets";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
 import { presence, readItem, readItemByTag, readItems } from "../net/endpoints";
@@ -67,9 +121,16 @@ import { formatWireTime } from "../wire/time";
 // What a session is given: the page's database, the client and the cache of
 // the pairing in force, the store of John's settings, the browser's locks and
 // its channel between tabs, the device the pairing made, the zone the page
-// shows its times in, and the clock.
+// shows its times in, and the clock; and `onFault`, which is handed what a
+// listener of the answer flow's cells threw, a fault of the page's own that
+// the flow keeps from unwinding a write (item/answerFlow.ts). And C5.1's
+// check, as the engine is given it (net/sync.ts): `checkDigests` says whether
+// it is on, asked before each item, and is off when left out;
+// `onDigestMismatch` is told the id of each item whose served digest is not
+// the one the page computes.
 export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "call">; cache: Cache; settings: SettingsStore; locks: LockPort;
-  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number }
+  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number; onFault?: (error: unknown) => void;
+  checkDigests?: () => boolean; onDigestMismatch?: (itemId: string) => void }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
 // of form and one hera does not hold; or hera could not be asked.
@@ -115,6 +176,8 @@ export class InboxSession {
   readonly line = new Cell<string | null>(null);
   // Counts the purges: a screen that holds Positron text drops it when this moves.
   readonly purges = new Cell<number>(0);
+  // What John chose and typed in a steward's letter sheet, by item id, while that sheet is away: memory only, and a Positron item's goes at the purge.
+  readonly letters = new KeptLetters();
   // Whether a sync has ended on what the stream shows: false before the first
   // sync on a cache no sync has confirmed, and from a resynced change until
   // the next change that reaches hera's head, so that `Stream clear` is never
@@ -125,6 +188,8 @@ export class InboxSession {
   readonly #cache: Cache;
   readonly #settingsStore: SettingsStore;
   readonly #now: () => number;
+  readonly #digestsChecked: () => boolean;
+  readonly #digestMismatch: (itemId: string) => void;
   readonly #marks: MarksStore;
   readonly #drafts: DraftStore;
   readonly #outbox: Outbox;
@@ -162,6 +227,12 @@ export class InboxSession {
   // Whether a flush is on its way, and whether another was asked for meanwhile.
   #flushing = false;
   #flushOwed = false;
+  // Whether a tick's reading of the outbox is on its way.
+  #rereading = false;
+  // How often each item was marked as superseded since the session began, by id (`marksOf`). Memory only, ids alone.
+  readonly #supersessions = new Map<string, number>();
+  // Who is told of each item to which hera refused a write because it changed, or whose latest word could not be read (`onItemChanged`).
+  readonly #changedListeners = new Set<(itemId: string) => void>();
   // Ends the session's own subscriptions.
   readonly #unsubscribe: (() => void)[];
   #closed = false;
@@ -172,9 +243,12 @@ export class InboxSession {
     this.#cache = deps.cache;
     this.#settingsStore = deps.settings;
     this.#now = () => now();
+    const { checkDigests, onDigestMismatch } = deps;
+    this.#digestsChecked = () => checkDigests !== undefined && checkDigests();
+    this.#digestMismatch = (itemId) => onDigestMismatch?.(itemId);
     this.#marks = new MarksStore(db, this.#now);
     this.#drafts = new DraftStore(db);
-    this.#outbox = new Outbox(db);
+    this.#outbox = new Outbox(db, deps.deviceId);
     this.timing = new TimingLog(db, this.#now);
     // The page is hidden until setVisible says otherwise, and the log counts no time meanwhile.
     this.timing.paused();
@@ -187,6 +261,8 @@ export class InboxSession {
       offline: () => this.#state !== "live",
       now: this.#now, timeZone: deps.timeZone, deviceId: deps.deviceId,
       onUndo: (answerId, target) => this.#undoTold(answerId, target),
+      onItemChanged: (itemId) => this.#tellChanged(itemId),
+      onFault: (error) => deps.onFault?.(error),
     });
     this.#idle = new IdlePurge(this.#now());
     this.#voice = new PresenceVoice({
@@ -235,8 +311,10 @@ export class InboxSession {
 
   // One change of the engine, after the cache has taken what it names. The
   // counts and the health it carries are kept; its snapshots take their
-  // places, in the stream or out of it; an item it names with no snapshot is
-  // marked as superseded; the stream is updated; the flow is shown the
+  // places, in the stream or out of it; then each item whose latest word in
+  // the change could not be read (`unread`) is marked as superseded, whether
+  // or not the change brought an earlier snapshot of it, as a page of a
+  // catch-up may; the stream is updated; the flow is shown the
   // snapshots it watches and the holds the change brought; and the outbox is
   // flushed while hera is heard and the page is visible.
   async changed(change: SyncChange): Promise<void> {
@@ -245,8 +323,7 @@ export class InboxSession {
     if (change.health !== null) this.#health = change.health;
     if (change.resynced) this.#replace(change.snapshots);
     else for (const snapshot of change.snapshots) this.#take(snapshot);
-    const read = new Set(change.snapshots.map((snapshot) => snapshot.id));
-    for (const id of change.items) if (!read.has(id)) this.#supersede(id);
+    for (const id of change.unread) this.#supersede(id);
     if (change.serverTime !== null) {
       this.#mayShow = true;
       this.synced.set(true);
@@ -257,6 +334,10 @@ export class InboxSession {
     this.flow.itemsChanged(this.#watched(), change.serverTime);
     this.flow.holdsChanged(change.holds, change.serverTime);
     if (this.#state === "live" && this.#visible) this.#flush();
+    // Last, so that a listener's throw keeps nothing above from the change:
+    // the screen that shows an item whose latest word could not be read looks
+    // again, though nothing of the stream may have changed for it.
+    for (const id of change.unread) this.#tellChanged(id);
   }
 
   // The engine's state, by its name, with its connection, at each change of
@@ -273,11 +354,51 @@ export class InboxSession {
     return this.#inStream.get(id) ?? this.#departed.get(id) ?? null;
   }
 
+  // How often the session has marked the item `id` as superseded: hera held
+  // a later version of it than any the page could read, at each of them. A
+  // copy of the item read whole is the item as hera holds it only if its
+  // read began after the latest of them: whoever keeps such a copy reads
+  // this as it looks at the copy, and lets go of one read under a lower
+  // count (ItemScreenModel; the session's own text cache and rows' copies).
+  marksOf(id: string): number {
+    return this.#supersessions.get(id) ?? 0;
+  }
+
+  // The counts hera last sent, or the cache held at the start; null before
+  // either. The item screen's place in the stream is of their `unread`, and
+  // its pass walks by their unreachable hosts (S5.7, S6.10).
+  get counts(): Counts | null {
+    return this.#counts;
+  }
+
+  // Whether the page may hold Positron text now (C1.6): while it is visible,
+  // and not from an idle purge until John's next input. A screen asks for no
+  // Positron item whole meanwhile, since what came would not be kept.
+  get holdsText(): boolean {
+    return this.#mayHoldText();
+  }
+
+  // Tells `listener` of each item to which hera refused a write with 409
+  // `item_changed`, by its id, once the flow has taken the refusal, and of
+  // each item a change names as one whose latest word could not be read,
+  // once the session has taken the change: either way the copy a screen
+  // holds of the item is not what hera holds, and the screen that shows the
+  // item reads it again. It gives back what ends the telling.
+  onItemChanged(listener: (itemId: string) => void): () => void {
+    this.#changedListeners.add(listener);
+    return () => {
+      this.#changedListeners.delete(listener);
+    };
+  }
+
   // The item `id` whole, read with `GET /v1/items/{id}` (C3.2). A personal
   // item's answer is given as it came. A Positron item's goes into the text
   // cache, under the epoch read before the call, and is given from there: so
   // null when a purge came between, and while the page may hold no Positron
-  // text. `live` says whether hera was heard when the answer came.
+  // text. `live` says whether hera was heard when the answer came. An answer
+  // to a read that began before the item was last marked as superseded
+  // (`marksOf`) may be of the version before the one that could not be read:
+  // it gives null, and nothing of it is kept.
   //
   // A 404 gives null. A 429 is tried again once its `retry_after_s` has
   // passed, at a tick, the caller waiting meanwhile. Any other failure, an
@@ -285,7 +406,7 @@ export class InboxSession {
   async whole(id: string): Promise<{ item: Item | null; live: boolean }> {
     for (;;) {
       if (this.#closed) return NOTHING_READ;
-      const epoch = this.#text.epoch;
+      const epoch = this.#text.epoch, marks = this.marksOf(id);
       let fetched: Item;
       try {
         fetched = (await this.#client.call(readItem(id))).item;
@@ -298,7 +419,9 @@ export class InboxSession {
         continue;
       }
       if (this.#closed || fetched.id !== id) return NOTHING_READ;
+      this.#checkDigests([fetched]);
       const live = this.#state === "live";
+      if (this.marksOf(id) !== marks) return { item: null, live };
       if (!fetched.positron) return { item: fetched, live };
       if (this.#mayHoldText()) this.#text.store([fetched], epoch);
       return { item: this.#text.item(id), live };
@@ -326,6 +449,7 @@ export class InboxSession {
     try {
       const item = (await this.#client.call(readItemByTag(tag))).item;
       if (this.#closed || item.tag !== tag) return { type: "offline" };
+      this.#checkDigests([item]);
       return this.#opens(item, tag);
     } catch (error) {
       return error instanceof GatewayError && error.kind === "refused" && error.status === 404 ? { type: "noItem" } : { type: "offline" };
@@ -448,12 +572,14 @@ export class InboxSession {
   }
 
   // Once a second while the page is visible: the strip's time and the
-  // filter's idle time, the passing line's 2 s, the reads that waited out a
-  // 429, the purge after ten idle minutes, and, while hera is heard and the
-  // page may hold Positron text, the fetch the rows on screen are due.
+  // filter's idle time, what another tab wrote to the outbox, the passing
+  // line's 2 s, the reads that waited out a 429, the purge after ten idle
+  // minutes, and, while hera is heard and the page may hold Positron text,
+  // the fetch the rows on screen are due.
   tick(nowMs: number): void {
     if (this.#closed) return;
     this.flow.tick(nowMs);
+    this.#reread();
     this.stream.expireFilter(nowMs);
     if (this.#lineUntilMs !== null && nowMs >= this.#lineUntilMs) this.line.set(null);
     const due = this.#waits.filter((wait) => nowMs >= wait.dueMs);
@@ -472,12 +598,13 @@ export class InboxSession {
   // is emptied, and begins a new epoch, so that no read on its way keeps
   // anything; the rows' fetch forgets its visit; the flow drops its Positron
   // drafts and withholds the titles in its lines, the strip's among them; the
-  // rows' copies go; and `purges` moves on, for the screens that hold text.
+  // words kept of a Positron item's letter sheet go; the rows' copies go; and `purges` moves on, for the screens that hold text.
   purge(): void {
     this.#text.purge();
     this.#rows.forget();
     this.flow.forgetPositronDrafts();
     this.flow.withholdPositronTitles();
+    this.letters.forgetPositron();
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     this.purges.set(this.purges.get() + 1);
   }
@@ -491,6 +618,7 @@ export class InboxSession {
     if (this.#closed) return Promise.resolve();
     this.#closed = true;
     for (const end of this.#unsubscribe) end();
+    this.#changedListeners.clear();
     this.#marks.end();
     this.#drafts.end();
     this.#outbox.end();
@@ -515,11 +643,24 @@ export class InboxSession {
   #take(item: Item): void {
     const held = this.stored(item.id);
     if (held !== null && item.seq < held.seq) return;
-    this.#place(kept(item));
+    this.#place(kept(item), held);
   }
 
-  // Puts `item` among the stream's items or among those out of it, by its own `stream`, in place of what was held of it.
-  #place(item: Item): void {
+  // Puts `item` among the stream's items or among those out of it, by its
+  // own `stream`, in place of `held`, what was held of it, null for an item
+  // not held. This is the one place a snapshot is kept: at the start, in a
+  // change, at a resync and where a link's tag opens an item.
+  //
+  // Where the snapshot is a Positron item's and what was held was not, the
+  // item has turned Positron, or is first seen as one: the draft the store
+  // keeps under its id is deleted, whether or not the flow holds a draft of
+  // it in memory, since the store never holds a Positron item's draft (the
+  // design, 7.3; P9) and the flow deletes only a draft it holds, which it
+  // does not after a reload or in another tab than the one John typed in.
+  // The write is the store's own, with nothing awaited here; one the store
+  // refuses, as once the pairing has ended, deletes nothing.
+  #place(item: Item, held: Item | null): void {
+    if (item.positron && held?.positron !== true) void this.#drafts.set(item.id, null, { positron: true }).catch(() => undefined);
     if (item.stream === null) {
       this.#inStream.delete(item.id);
       this.#leave(item);
@@ -545,9 +686,14 @@ export class InboxSession {
   // marked as superseded.
   #replace(snapshots: readonly Item[]): void {
     const brought = new Set(snapshots.map((snapshot) => snapshot.id));
-    for (const item of this.#inStream.values()) if (!brought.has(item.id)) this.#leave({ ...item, superseded: true });
+    const before = this.#inStream;
+    for (const item of before.values()) {
+      if (brought.has(item.id)) continue;
+      this.#leave({ ...item, superseded: true });
+      this.#outdate(item.id);
+    }
     this.#inStream = new Map();
-    for (const snapshot of snapshots) this.#place(kept(snapshot));
+    for (const snapshot of snapshots) this.#place(kept(snapshot), before.get(snapshot.id) ?? this.stored(snapshot.id));
   }
 
   // hera holds a later snapshot of the item `id` than the one held here, which could not be read.
@@ -556,6 +702,28 @@ export class InboxSession {
     if (inStream !== undefined && !inStream.superseded) this.#inStream.set(id, { ...inStream, superseded: true });
     const left = this.#departed.get(id);
     if (left !== undefined && !left.superseded) this.#departed.set(id, { ...left, superseded: true });
+    this.#outdate(id);
+  }
+
+  // The item `id` was marked as superseded, now or once more: hera holds a
+  // later version of it than any copy read before now. The mark is counted
+  // (`marksOf`), and the copy with its text that the text cache holds of the
+  // item, and the one its row shows, go, so that the row shows the marked
+  // snapshot and asks for its text again.
+  #outdate(id: string): void {
+    this.#supersessions.set(id, this.marksOf(id) + 1);
+    this.#text.drop(id);
+    this.#rows.unsettle(id);
+    const copies = this.rowCopies.get();
+    if (!copies.has(id)) return;
+    const left = new Map(copies);
+    left.delete(id);
+    this.rowCopies.set(left);
+  }
+
+  // Tells who asked (`onItemChanged`) that the copy a screen holds of the item `id` is not what hera holds.
+  #tellChanged(id: string): void {
+    for (const listener of [...this.#changedListeners]) listener(id);
   }
 
   // The item a tag was found to name is kept, and the stream shown with it.
@@ -619,6 +787,18 @@ export class InboxSession {
       if (!this.#flushOwed) return;
       this.#flushOwed = false;
       if (this.#state === "live" && this.#visible) this.#flush();
+    });
+  }
+
+  // Reads the outbox again into the flow's marks, as another tab of the
+  // browser may have left it (7.8), one reading at a time: a tick that comes
+  // while one is on its way asks for no second. A reading that fails leaves
+  // the marks as they were, and the next tick reads again.
+  #reread(): void {
+    if (this.#rereading) return;
+    this.#rereading = true;
+    void this.flow.refreshQueued().catch(() => undefined).then(() => {
+      this.#rereading = false;
     });
   }
 
@@ -696,6 +876,21 @@ export class InboxSession {
     await this.#settingsStore.write(record);
   }
 
+  // C5.1's check, while it is on, of `items`, which the session has just read
+  // from hera: each one's served digest against the one the page computes. A
+  // withheld item has none to compute. It holds up nothing: the read goes on
+  // at once, and what was read is kept and shown whatever the check finds. A
+  // digest that cannot be computed at all, of a text that has no canonical
+  // form (C5.2), ends the check and tells nothing.
+  #checkDigests(items: readonly Item[]): void {
+    void (async (): Promise<void> => {
+      for (const item of items) {
+        if (this.#closed || !this.#digestsChecked()) return;
+        if (await servedDigestDiffers(item)) this.#digestMismatch(item.id);
+      }
+    })().catch(() => undefined);
+  }
+
   // Resolves once `ms` have passed, at a tick, or when the session closes.
   #after(ms: number): Promise<void> {
     return new Promise((go) => {
@@ -707,13 +902,17 @@ export class InboxSession {
   // (positron/rowFetch.ts): `GET /v1/items?ids=` for the ids it gives, what
   // came kept under the text cache's epoch read before the call, and the
   // rows' copies set from what the cache then holds, unless the text was
-  // purged meanwhile.
+  // purged meanwhile. What came of an item that was marked as superseded
+  // while the fetch was out (`marksOf`) is not kept, and the item is not
+  // settled by this reply: it is asked for again.
   #fetchRows(nowMs: number): void {
     const visible = this.#rows.visible;
     if (visible.size === 0) return;
     const request = this.#rows.due(this.stream.rows.filter((item) => visible.has(item.id)), this.rowCopies.get(), nowMs);
     if (request === null) return;
     const epoch = this.#text.epoch;
+    const marks = new Map(request.ids.map((id) => [id, this.marksOf(id)]));
+    const markedSince = (id: string): boolean => this.marksOf(id) !== marks.get(id);
     void (async (): Promise<void> => {
       let items: (Item | null)[];
       try {
@@ -723,13 +922,17 @@ export class InboxSession {
         return;
       }
       if (this.#closed) return;
-      this.#text.store(items.filter((item) => item !== null), epoch);
+      // Each item read is checked (C5.1), whether or not it is kept.
+      const read = items.filter((item) => item !== null);
+      this.#checkDigests(read);
+      this.#text.store(read.filter((item) => !markedSince(item.id)), epoch);
       const held = new Map<string, Item>();
       for (const id of request.ids) {
         const copy = this.#text.item(id);
         if (copy !== null) held.set(id, copy);
       }
       const copies = this.#rows.received(request, held);
+      for (const id of request.ids) if (markedSince(id)) this.#rows.unsettle(id);
       if (copies.size > 0) this.rowCopies.set(new Map([...this.rowCopies.get(), ...copies]));
     })();
   }

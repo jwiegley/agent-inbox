@@ -1,0 +1,534 @@
+// What a row's press is made on, and where it goes (the design, 7.6 item 4;
+// the screens' review, U4, U5, U13 and U16): the version of the row as it is
+// drawn, made at the press by copies that are not kept, and handed to the
+// flow only where the list's stillness takes the press. The tests are this
+// plan's own: a real StreamModel, DrawnStream and streamScreen over the wire
+// samples, drawn as the stream's screen draws them, and a flow that notes
+// what it is handed and marks the item sending at once, as the session's does.
+import { describe, expect, it } from "vitest";
+import type { KeyAction } from "../../../src/core/app/keyMap";
+import { digestOfItem } from "../../../src/core/digest";
+import type { WriteOp } from "../../../src/core/item/answerFlow";
+import { ItemCopies } from "../../../src/core/item/copies";
+import type { Shown } from "../../../src/core/item/copies";
+import type { AnswerPath } from "../../../src/core/net/endpoints";
+import { DrawnStream } from "../../../src/core/stream/drawn";
+import { NO_MARKS } from "../../../src/core/stream/local";
+import type { LocalState } from "../../../src/core/stream/local";
+import { StreamModel } from "../../../src/core/stream/model";
+import type { RowAction } from "../../../src/core/stream/rowActions";
+import { RowWrites, rowVersion } from "../../../src/core/stream/rowWrites";
+import { streamScreen } from "../../../src/core/stream/screen";
+import { StreamSelection } from "../../../src/core/stream/selection";
+import type { StreamKeyEffect } from "../../../src/core/stream/selection";
+import { CHANGED_SETTLE_MS, LIST_SETTLE_MS } from "../../../src/core/stream/stillness";
+import type { RowPress } from "../../../src/core/stream/stillness";
+import { decodeHealth } from "../../../src/core/wire/health";
+import type { Health } from "../../../src/core/wire/health";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item, ItemOption } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { T0 } from "../../support/keys";
+import { fixture } from "../../support/node";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+const LA = "America/Los_Angeles";
+const POLL = "qna:2b3b5c56de32", SECOND = "qna:aaaaaaaaaaaa", POSITRON = "qna:7d0e4b1c9a2f", NOTICE = "page:0123456789abcdef0123456789abcdef", CLIO_MENU = "qna:c1c2c3c4c5c6";
+const counts = { unread: 3, blocking: 3, rest: 0, badge: 3, check: 0, unreachable: {} };
+// clio unreachable, as a sync serves it.
+const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":1,"blocking_items":1}]}'));
+
+// Two routine polls one after the other, the second another session's, each with the same three options.
+const first = item("c17-poll");
+const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" });
+// The first under a newer version: other words under the same keys, with the digest hera serves for them.
+const newer: Item = { ...first, rev: first.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) };
+
+const CLICK: RowPress = { by: "button", clicks: 1 }, MENU: RowPress = { by: "menu", clicks: 1 }, KEY: RowPress = { by: "key" };
+
+// What the flow was handed: the write, the item of the version it was made on, and the rest.
+interface Call { op: string; id: string; item: Item; key?: string; path?: AnswerPath; full?: boolean }
+
+// The stream's screen without its component: the model, what is drawn of it,
+// and the rows' writes, noted at each drawing. The flow marks an item sending
+// as it is handed a write of it, in the same task, as the session's does;
+// each write stays under way until the test ends it.
+class Screen {
+  readonly model = new StreamModel(() => T0);
+  readonly drawn = new DrawnStream();
+  readonly selection = new StreamSelection();
+  readonly calls: Call[] = [];
+  readonly rows: RowWrites;
+  items: Item[];
+  local: LocalState = NO_MARKS;
+  rowCopies = new Map<string, Item>();
+  open = new Set<string>();
+  now = T0;
+  // Ends each write under way.
+  #ends: (() => void)[] = [];
+  // Where the pointer was last put.
+  #x = 0;
+
+  constructor(items: Item[], readonly health: Health | null = null) {
+    this.items = items;
+    const took = (call: Call): Promise<void> => {
+      this.calls.push(call);
+      this.local = { ...this.local, sending: new Set([...this.local.sending, call.id]) };
+      this.model.update(this.items, counts, this.health, this.local);
+      return new Promise((resolve) => this.#ends.push(resolve));
+    };
+    this.rows = new RowWrites({
+      answer: (shown: Shown<Item>, key: string, path: AnswerPath) => took({ op: "answer", id: shown.item.id, item: shown.item, key, path }),
+      swipeAnswer: (shown: Shown<Item>, key: string, full: boolean) => took({ op: "swipe", id: shown.item.id, item: shown.item, key, full }),
+      write: (op: WriteOp, shown: Shown<Item>) => took({ op: op.type, id: shown.item.id, item: shown.item }),
+    }, () => this.now);
+    this.take(items);
+  }
+
+  // The model takes `items`, and the screen draws them.
+  take(items: Item[]): void {
+    this.items = items;
+    this.model.update(items, counts, this.health, this.local);
+    this.draw();
+  }
+
+  // One drawing, as the screen makes one after each change: the drawn stream is told, and then the rows' writes.
+  draw(): void {
+    this.drawn.update(this.model, false, () => null);
+    this.rows.drew(streamScreen({ view: this.model.view.get(), drawn: this.drawn, local: this.local, rowCopies: this.rowCopies, openGroups: this.open, synced: true, lastSyncedMs: T0,
+      nowMs: this.now, timeZone: LA }), (id) => this.drawn.digestMovesOf(id), { local: this.local, fullSwipe: true });
+  }
+
+  // Time passes, and the screen is drawn again.
+  pass(ms: number): void {
+    this.now += ms;
+    this.draw();
+  }
+
+  // The pointer really moves over the row of the item `id`, from beside the list.
+  hover(id: string): void {
+    if (this.#x === 0) this.rows.still.pointer(null, 0, 300);
+    this.#x += 1;
+    this.rows.still.pointer(id, this.#x, 300);
+  }
+
+  // Every write under way ends, and its row's controls with it.
+  async end(): Promise<void> {
+    for (const end of this.#ends.splice(0)) end();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  // A key on the stream, as the screen hands it on, the focus in the selected row and that row on screen.
+  key(action: KeyAction): StreamKeyEffect {
+    return this.rows.key(action, this.selection, { model: this.model, openGroups: this.open, local: this.local, focused: () => this.selection.selected.get(), inView: () => true });
+  }
+}
+
+// A screen of `items`, every wait over, the pointer having passed over each row.
+function settled(items: Item[], health: Health | null = null): Screen {
+  const screen = new Screen(items, health);
+  screen.pass(5_000);
+  for (const one of items) screen.hover(one.id);
+  return screen;
+}
+
+const ANSWER_1: RowAction = { type: "answer", key: "1", title: "1", label: "File (2) only", recommended: true };
+
+describe("the version a row's press is made on (U5, U16)", () => {
+  // The stream's screen kept one ItemCopies for as long as it stood, and let
+  // a version go only at the next press: a Positron row's fetched title, ask
+  // and options stayed in the page through the cover and the idle purge.
+  // Each press now has its own copies, which nothing keeps.
+  it("aRowsVersionIsMadeAnewAtEachPressAndFrozenOnNoneBeforeIt", async () => {
+    const v1 = item("c17-poll");
+    const v2: Item = { ...v1, rev: v1.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) };
+    const first = rowVersion(v1);
+    // It is the item as drawn: a copy of its own, whose digest is the words' own.
+    expect(first.item).toEqual(v1);
+    expect(first.item).not.toBe(v1);
+    expect(await digestOfItem(first.item)).toBe(v1.display_digest);
+    // The row was drawn anew from a newer version: the press is made on that, never on the one an earlier press was made on,
+    // which copies that are kept would hold to (the item screen's rule, S6.8).
+    expect(rowVersion(v2).item.ask).toBe("Drop the staging tables too?");
+    const kept = new ItemCopies();
+    kept.show(v1);
+    expect(kept.show(v2).item.ask).toBe(v1.ask);
+    // And each press has its own.
+    expect(rowVersion(v1)).not.toBe(first);
+  });
+
+  it("aPositronRowsVersionCarriesItsTextToTheFlowAndIsKeptByNothingHere", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = item("c17-positron");
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const shown = rowVersion(fetched);
+    expect([shown.item.ask, shown.item.asker.title]).toEqual(["Retry the shard on gpu-7?", "pos-train"]);
+    // The module holds no copies between two presses: the version of the withheld form, asked for next, is that form's own.
+    expect(rowVersion(withheld).item.ask).toBeNull();
+  });
+});
+
+// The screens' review, U4 (ruling Q13): the version a row's answer is made
+// on was derived a second time in the component and held by no test, so that
+// an answer made from the session's newest snapshot passed the suite. The
+// dispatch is plain code now, and these cases hold it.
+describe("a row's writes are made on the row as it is drawn (U4)", () => {
+  // Review Focus 1 on the stream: the model already holds the newer snapshot
+  // when the press is handled, and the screen has not drawn it. Each way to a
+  // write hands the flow the version of the row as drawn, whose digest is
+  // that of the words John saw.
+  it("everyWayToAWriteHandsTheFlowTheVersionDrawnWhileTheModelHoldsANewer", async () => {
+    const ways: [string, (screen: Screen) => void, Partial<Call>][] = [
+      ["a button", (screen) => screen.rows.act(POLL, ANSWER_1, CLICK), { op: "answer", key: "1", path: "screen" }],
+      ["the menu", (screen) => screen.rows.act(POLL, ANSWER_1, MENU), { op: "answer", key: "1", path: "screen" }],
+      ["a key", (screen) => {
+        screen.selection.selected.set(POLL);
+        screen.key({ type: "choose", index: 1 });
+      }, { op: "answer", key: "2", path: "keyboard" }],
+      ["a full swipe", (screen) => screen.rows.swipeAnswer(POLL, "1", true, 0), { op: "swipe", key: "1", full: true }],
+      ["a swipe's button", (screen) => screen.rows.swipeAnswer(POLL, "3", false, 1), { op: "swipe", key: "3", full: false }],
+      ["Mark read", (screen) => screen.rows.act(POLL, { type: "read" }, CLICK), { op: "read" }],
+      ["Mark read by E", (screen) => {
+        screen.selection.selected.set(POLL);
+        screen.key({ type: "markReadOrDone" });
+      }, { op: "read" }],
+      ["Not a question", (screen) => screen.rows.act(POLL, { type: "notAQuestion" }, MENU), { op: "noise" }],
+    ];
+    for (const [way, press, expected] of ways) {
+      const screen = settled([first, second]);
+      // hera's newer version reaches the model; the screen has yet to draw it.
+      screen.model.update([newer, second], counts, null, NO_MARKS);
+      press(screen);
+      expect(screen.calls, way).toHaveLength(1);
+      const [call] = screen.calls as [Call];
+      expect({ op: call.op, key: call.key, path: call.path, full: call.full }, way).toEqual({ op: expected.op, key: expected.key, path: expected.path, full: expected.full });
+      expect([call.item, call.item.ask, await digestOfItem(call.item)], way).toEqual([first, first.ask, first.display_digest]);
+      expect(call.item, way).not.toBe(first);
+    }
+  });
+
+  it("aPositronRowIsAnsweredOnTheCopyItWasDrawnFrom", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const screen = new Screen([withheld, second]);
+    screen.rowCopies = new Map([[POSITRON, fetched]]);
+    screen.pass(5_000);
+    expect(screen.rows.item(POSITRON)).toEqual(fetched);
+    // The text came with that drawing: the row's writes have grown where it stood, and wait their settle time (the residual round's D1).
+    screen.pass(LIST_SETTLE_MS);
+    screen.rows.act(POSITRON, { type: "read" }, MENU);
+    expect(screen.calls.map((call) => [call.op, call.item.ask, call.item.asker.title])).toEqual([["read", "Retry the shard on gpu-7?", "pos-train"]]);
+    // The purge empties the session's copies and the screen draws again: the rows' writes hold the withheld form from then on.
+    screen.rowCopies = new Map();
+    screen.local = NO_MARKS;
+    screen.take([withheld, second]);
+    expect([screen.rows.item(POSITRON)?.ask, screen.rows.item(POSITRON)?.withheld]).toEqual([null, true]);
+  });
+
+  // The screens' fix wave, slice T's finding (the residual round's D1). A
+  // routine Positron row is drawn withheld, with Open where its answers will
+  // stand, and a digit on it opens the item. Its text arrives: the answers
+  // take Open's place, under the same digest and at the same place. For the
+  // list's settle time the row's controls that start a write wait, and no
+  // button, no item of its menu, no swipe and no key writes anything: a digit
+  // only selects the row, since the words it would answer came that instant.
+  it("theAnswersOfARowWhoseTextHasJustComeAreHeldFromEveryWayToAWrite", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const retry: RowAction = { type: "answer", key: "1", title: "1", label: "Retry", recommended: true };
+    const screen = settled([withheld, second]);
+    screen.selection.selected.set(POSITRON);
+    expect([screen.rows.waits(POSITRON), screen.key({ type: "choose", index: 0 })]).toEqual([false, { type: "open", id: POSITRON }]);
+    // The text arrives, and the screen draws the row with its answers.
+    screen.rowCopies = new Map([[POSITRON, fetched]]);
+    screen.draw();
+    expect([screen.drawn.digestMovesOf(POSITRON), screen.rows.item(POSITRON)?.withheld, screen.rows.waits(POSITRON), screen.rows.waits(SECOND)]).toEqual([0, false, true, false]);
+    screen.hover(POSITRON);
+    screen.rows.act(POSITRON, retry, CLICK);
+    screen.rows.act(POSITRON, retry, MENU);
+    screen.rows.act(POSITRON, { type: "read" }, MENU);
+    screen.rows.swipeAnswer(POSITRON, "1", true, 0);
+    screen.rows.answer(POSITRON, "1", KEY);
+    expect([screen.key({ type: "choose", index: 0 }), screen.key({ type: "markReadOrDone" })]).toEqual([{ type: "select", id: POSITRON }, { type: "select", id: POSITRON }]);
+    screen.pass(LIST_SETTLE_MS - 1);
+    screen.rows.act(POSITRON, retry, MENU);
+    expect([screen.key({ type: "choose", index: 0 }), screen.rows.waits(POSITRON), screen.calls]).toEqual([{ type: "select", id: POSITRON }, true, []]);
+    // Once the time has passed the row answers, on the copy it is drawn from.
+    screen.pass(1);
+    expect([screen.rows.waits(POSITRON), screen.key({ type: "choose", index: 0 })]).toEqual([false, { type: "answer", id: POSITRON, key: "1" }]);
+    expect(screen.calls.map((call) => [call.op, call.key, call.path, call.item.ask])).toEqual([["answer", "1", "keyboard", "Retry the shard on gpu-7?"]]);
+  });
+
+  // A row in an unreachable host's group, open: hera would refuse an answer
+  // to it, so a key opens it and answers nothing, and a row that is not
+  // drawn, in a group that is shut, takes nothing at all.
+  it("aKeyOnARowInAnOpenUnreachableGroupOpensItAndAnswersNothing", () => {
+    const menu = item("clio-menu");
+    const screen = settled([first, menu], down);
+    expect([screen.rows.item(CLIO_MENU), screen.rows.grouped(CLIO_MENU)]).toEqual([null, false]);
+    screen.rows.act(CLIO_MENU, ANSWER_1, MENU);
+    screen.rows.swipeAnswer(CLIO_MENU, "1", true, 0);
+    expect(screen.calls).toEqual([]);
+    screen.open = new Set(["unreachable-blocking-clio"]);
+    screen.pass(5_000);
+    expect([screen.rows.item(CLIO_MENU), screen.rows.grouped(CLIO_MENU), screen.rows.grouped(POLL)]).toEqual([menu, true, false]);
+    screen.selection.selected.set(CLIO_MENU);
+    for (const action of [{ type: "choose", index: 0 }, { type: "choose", index: 1 }] as const) expect(screen.key(action), String(action.index)).toEqual({ type: "open", id: CLIO_MENU });
+    expect(screen.calls).toEqual([]);
+    // The same item on a host that is reached is answered by the same key.
+    const reached = settled([first, menu]);
+    reached.selection.selected.set(CLIO_MENU);
+    expect(reached.key({ type: "choose", index: 0 })).toEqual({ type: "answer", id: CLIO_MENU, key: "1" });
+    expect(reached.calls.map((call) => [call.op, call.id, call.key, call.path])).toEqual([["answer", CLIO_MENU, "1", "keyboard"]]);
+  });
+
+  it("theKeysEffectIsHandedBackAndOnlyAWriteIsDoneHere", () => {
+    const screen = settled([first, second]);
+    expect(screen.key({ type: "next" })).toEqual({ type: "select", id: POLL });
+    expect(screen.selection.selected.get()).toBeNull();                      // the screen sets the selection, and gives the row the focus
+    screen.selection.selected.set(POLL);
+    expect([screen.key({ type: "open" }), screen.key({ type: "undo" }), screen.key({ type: "reply" })]).toEqual([{ type: "open", id: POLL }, { type: "undo" }, null]);
+    expect(screen.calls).toEqual([]);
+    // A key whose focus is elsewhere only selects, and writes nothing.
+    const away = screen.rows.key({ type: "choose", index: 0 }, screen.selection, { model: screen.model, openGroups: screen.open, local: screen.local, focused: () => SECOND, inView: () => true });
+    expect([away, screen.calls]).toEqual([{ type: "select", id: POLL }, []]);
+  });
+
+  // The second review of slice P: the rows' key hands the screen's `inView`
+  // on to the selection. The selected row has the focus and lies outside the
+  // scroller's box, where John cannot read it (the screens' review, U14): a
+  // digit and E only select it, which brings it into view, and nothing is
+  // written; the row asked about is the selected one. In view, the same digit
+  // is one answer by the keyboard's path.
+  it("aKeyOnTheSelectedRowOutOfViewOnlySelectsItAndInViewAnswersOnce", () => {
+    const screen = settled([first, second]);
+    screen.selection.selected.set(POLL);
+    const asked: string[] = [];
+    const key = (action: KeyAction, inView: boolean): StreamKeyEffect => screen.rows.key(action, screen.selection, { model: screen.model, openGroups: screen.open, local: screen.local,
+      focused: () => POLL, inView: (id) => {
+        asked.push(id);
+        return inView;
+      } });
+    expect([key({ type: "choose", index: 0 }, false), key({ type: "markReadOrDone" }, false), screen.calls]).toEqual([{ type: "select", id: POLL }, { type: "select", id: POLL }, []]);
+    expect(asked).toEqual([POLL, POLL]);
+    expect(key({ type: "choose", index: 0 }, true)).toEqual({ type: "answer", id: POLL, key: "1" });
+    expect(screen.calls.map((call) => [call.op, call.id, call.key, call.path])).toEqual([["answer", POLL, "1", "keyboard"]]);
+  });
+
+  // The second review of slice T: the rows' writes hold the items of the
+  // last drawing and of no drawing before it. A Positron row was drawn with
+  // its fetched text and marked read; its row left, and the next drawing,
+  // made while the session's copies still hold the text, keeps nothing of it
+  // here: the text of a row that is gone does not stay in the page through
+  // the purges that follow (C1.6; the screens' review, U5 and U16), and a
+  // late press at it is made on nothing.
+  it("theRowsWritesLetGoOfARowThatIsNoLongerDrawn", async () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const screen = new Screen([withheld, second]);
+    screen.rowCopies = new Map([[POSITRON, fetched]]);
+    screen.pass(5_000);
+    screen.pass(LIST_SETTLE_MS);
+    expect(screen.rows.item(POSITRON)?.ask).toBe("Retry the shard on gpu-7?");
+    screen.rows.act(POSITRON, { type: "read" }, MENU);
+    expect(screen.calls.map((call) => [call.op, call.id])).toEqual([["read", POSITRON]]);
+    // The item is sending and its row leaves: the drawing that follows, the session's copies unchanged, holds the row no more.
+    screen.draw();
+    expect([screen.model.displayedIds, screen.rowCopies.get(POSITRON)?.ask, screen.rows.item(POSITRON), screen.rows.grouped(POSITRON)]).toEqual([[SECOND], "Retry the shard on gpu-7?", null, false]);
+    await screen.end();
+    screen.pass(5_000);
+    screen.rows.act(POSITRON, { type: "read" }, MENU);
+    screen.rows.answer(POSITRON, "1", KEY);
+    expect(screen.calls).toHaveLength(1);
+  });
+
+  it("anActionThatStartsNoWriteIsTheScreensOwn", () => {
+    const screen = settled([first, second]);
+    for (const action of [{ type: "open" }, { type: "more" }, { type: "chat" }, { type: "openPane" }, { type: "copyId" }, { type: "doneForNow" }] as const)
+      expect(screen.rows.act(POLL, action, CLICK), action.type).toBe(false);
+    expect(screen.calls).toEqual([]);
+    expect([screen.rows.act(POLL, ANSWER_1, CLICK), screen.rows.act(SECOND, { type: "read" }, CLICK), screen.rows.act(SECOND, { type: "notAQuestion" }, CLICK)]).toEqual([true, true, true]);
+    // A swipe's answer is the session's swipe answer, never the screen's: one that came as an action is not sent as a tap's.
+    const swiped = settled([first, second]);
+    expect(swiped.rows.act(POLL, ANSWER_1, { by: "swipe", clicks: 1 })).toBe(true);
+    expect(swiped.calls).toEqual([]);
+  });
+});
+
+// The review's probe of U13 (row-leaves-394), as the test: the first row's
+// `1` is pressed, its item is marked sending in the same task, the drawing
+// that follows holds the second row in its place, and a second press there
+// is aimed at the row that left.
+describe("a second press where a row stood (U13)", () => {
+  it("aSecondPressAtTheFirstRowsPlaceAnswersNoOtherItem", () => {
+    for (const action of [ANSWER_1, { type: "read" }] as const) {
+      const screen = settled([first, second]);
+      screen.rows.act(POLL, action, CLICK);
+      expect([screen.calls.map((call) => call.id), screen.model.displayedIds]).toEqual([[POLL], [SECOND]]);
+      // The drawing made by the click's own microtask: the second row stands where the first did, and waits.
+      screen.draw();
+      expect(screen.rows.waits(SECOND)).toBe(true);
+      // The second click of a double click, the bounce of a switch, a click because the list looks unchanged: nothing, by any way.
+      screen.rows.act(SECOND, action, { by: "button", clicks: 2 });
+      screen.rows.act(SECOND, action, CLICK);
+      screen.rows.act(SECOND, action, MENU);
+      screen.rows.swipeAnswer(SECOND, "1", false, 1);
+      screen.pass(LIST_SETTLE_MS - 1);
+      screen.hover(SECOND);
+      screen.rows.act(SECOND, action, CLICK);
+      expect(screen.calls.map((call) => call.id), action.type).toEqual([POLL]);
+      // Once the row has stood its time, under a pointer that moved over it, it is answered as any row.
+      screen.pass(1);
+      expect(screen.rows.waits(SECOND)).toBe(false);
+      screen.rows.act(SECOND, action, CLICK);
+      expect(screen.calls.map((call) => [call.op, call.id]), action.type).toEqual([[action.type === "read" ? "read" : "answer", POLL], [action.type === "read" ? "read" : "answer", SECOND]]);
+    }
+  });
+
+  // The coordinator's ruling Q8b, through the rows' writes: the last row
+  // leaves at John's own press, the row above it keeps its place in the list,
+  // and where the list was scrolled to its end stands under the pointer. It
+  // waits as a row that has just come to its place, and a pointer at rest
+  // answers nothing on it.
+  it("aSecondPressOnTheRowAboveTheOneThatLeftAnswersNoOtherItem", () => {
+    for (const action of [ANSWER_1, { type: "read" }] as const) {
+      const screen = settled([first, second]);
+      screen.rows.act(SECOND, action, CLICK);
+      screen.draw();
+      expect([screen.calls.map((call) => call.id), screen.model.displayedIds, screen.rows.waits(POLL)]).toEqual([[SECOND], [POLL], true]);
+      screen.rows.act(POLL, action, { by: "button", clicks: 2 });
+      screen.rows.act(POLL, action, CLICK);
+      screen.rows.act(POLL, action, MENU);
+      screen.rows.swipeAnswer(POLL, "1", false, 1);
+      expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND]);
+      // Once the row has stood its time it waits no more, and still takes no click from a pointer that has not moved over it since.
+      screen.pass(LIST_SETTLE_MS);
+      expect(screen.rows.waits(POLL)).toBe(false);
+      screen.rows.act(POLL, action, CLICK);
+      expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND]);
+      screen.hover(POLL);
+      screen.rows.act(POLL, action, CLICK);
+      expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND, POLL]);
+    }
+  });
+
+  // The rows' writes tell the stillness how many places the list has, by
+  // which it knows that a row that was no item's is gone: a row kept under a
+  // pointer after its item left, once it has faded.
+  it("aKeptRowsGoingHoldsTheRowAboveItThroughTheRowsWrites", () => {
+    const screen = settled([first, second]);
+    // hera resolves the last item while a pointer is down on the list: its row is kept, and the first row settles again.
+    screen.items = [first];
+    screen.model.update([first], counts, null, screen.local);
+    const tickets = screen.drawn.update(screen.model, true, () => second);
+    screen.draw();
+    expect([tickets.length, screen.drawn.isKeeping]).toEqual([1, true]);
+    screen.pass(5_000);
+    screen.hover(POLL);
+    expect(screen.rows.waits(POLL)).toBe(false);
+    // The kept row goes: the first row waits, and a press on it answers nothing.
+    for (const ticket of tickets) screen.drawn.expire(ticket, false);
+    screen.draw();
+    expect([screen.drawn.isKeeping, screen.rows.waits(POLL)]).toEqual([false, true]);
+    screen.rows.act(POLL, ANSWER_1, CLICK);
+    screen.rows.act(POLL, ANSWER_1, MENU);
+    expect(screen.calls).toEqual([]);
+    screen.pass(LIST_SETTLE_MS);
+    screen.hover(POLL);
+    screen.rows.act(POLL, ANSWER_1, CLICK);
+    expect(screen.calls.map((call) => call.id)).toEqual([POLL]);
+  });
+
+  // A row whose write is under way waits, and starts no other, by any way;
+  // once the write has its answer the row's controls are its own again.
+  it("aRowWhoseWriteIsUnderWayWaitsAndStartsNoOther", async () => {
+    const screen = settled([first, second]);
+    expect([screen.rows.waits(POLL), [...screen.rows.busy.get()]]).toEqual([false, []]);
+    screen.rows.act(POLL, { type: "notAQuestion" }, MENU);
+    expect([screen.rows.waits(POLL), [...screen.rows.busy.get()], screen.rows.waits(SECOND)]).toEqual([true, [POLL], false]);
+    // hera refuses, the sending mark is lifted and the row stands where it stood: it still waits, for its write.
+    screen.local = NO_MARKS;
+    screen.take([first, second]);
+    screen.pass(5_000);
+    screen.hover(POLL);
+    expect(screen.rows.waits(POLL)).toBe(true);
+    screen.rows.act(POLL, ANSWER_1, CLICK);
+    screen.rows.act(POLL, { type: "read" }, MENU);
+    screen.rows.swipeAnswer(POLL, "1", true, 0);
+    screen.selection.selected.set(POLL);
+    expect(screen.key({ type: "choose", index: 0 })).toEqual({ type: "answer", id: POLL, key: "1" });
+    let ran = 0;
+    screen.rows.run(POLL, MENU, async () => {
+      ran += 1;
+    });
+    expect([screen.calls.map((call) => call.op), ran]).toEqual([["noise"], 0]);
+    // The write has its answer.
+    await screen.end();
+    screen.local = NO_MARKS;
+    screen.take([first, second]);
+    expect([screen.rows.waits(POLL), [...screen.rows.busy.get()]]).toEqual([false, []]);
+    screen.rows.act(POLL, ANSWER_1, CLICK);
+    expect(screen.calls.map((call) => call.op)).toEqual(["noise", "answer"]);
+  });
+
+  // Any other write a row starts, as Chat's opening of a chat, is held to the same rule.
+  it("anyOtherWriteOfARowIsHeldToTheSameRule", async () => {
+    const screen = settled([first, second]);
+    let ran = 0;
+    const chat = async (): Promise<void> => {
+      ran += 1;
+    };
+    screen.rows.run(POLL, { by: "button", clicks: 2 }, chat);
+    expect([ran, screen.rows.waits(POLL)]).toEqual([0, false]);
+    screen.rows.run(POLL, CLICK, chat);
+    expect([ran, screen.rows.waits(POLL), [...screen.rows.busy.get()]]).toEqual([1, true, [POLL]]);
+    await screen.end();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([...screen.rows.busy.get()]).toEqual([]);
+    // A row that has just come to its place starts none.
+    screen.rows.act(POLL, ANSWER_1, CLICK);
+    screen.draw();
+    screen.rows.run(SECOND, MENU, chat);
+    expect(ran).toBe(1);
+  });
+});
+
+// U2 and U17 through the dispatch: the newer version drawn, every way to a
+// write of the row is withheld for its settle time, and then made on the new
+// words, which John has had the time to see.
+describe("a row drawn anew for a changed version, through its writes (U2, U17)", () => {
+  it("aChangedDigestThenAPressOrADigitGivesNoAnswer", () => {
+    const screen = settled([first, second]);
+    screen.selection.selected.set(POLL);
+    screen.selection.follow(screen.model, screen.open, (id) => screen.drawn.digestMovesOf(id));
+    screen.take([newer, second]);
+    screen.selection.follow(screen.model, screen.open, (id) => screen.drawn.digestMovesOf(id));
+    expect([screen.rows.waits(POLL), screen.selection.selected.get(), screen.rows.item(POLL)?.ask]).toEqual([true, null, "Drop the staging tables too?"]);
+    expect(screen.key({ type: "choose", index: 0 })).toBeNull();
+    // J selects it again, and the pointer is over it: within the time, nothing.
+    screen.selection.selected.set(POLL);
+    screen.hover(POLL);
+    for (const ms of [0, CHANGED_SETTLE_MS - 1]) {
+      screen.pass(ms);
+      expect(screen.key({ type: "choose", index: 0 }), String(ms)).toEqual({ type: "select", id: POLL });
+      expect(screen.key({ type: "markReadOrDone" }), String(ms)).toEqual({ type: "select", id: POLL });
+      screen.rows.act(POLL, ANSWER_1, CLICK);
+      screen.rows.act(POLL, { type: "notAQuestion" }, MENU);
+      screen.rows.swipeAnswer(POLL, "1", false, 1);
+      screen.rows.answer(POLL, "1", KEY);
+      screen.rows.write(POLL, { type: "read" }, KEY);
+    }
+    expect(screen.calls).toEqual([]);
+    screen.pass(1);
+    expect(screen.rows.waits(POLL)).toBe(false);
+    expect(screen.key({ type: "choose", index: 0 })).toEqual({ type: "answer", id: POLL, key: "1" });
+    expect(screen.calls.map((call) => [call.id, call.item.ask, call.path])).toEqual([[POLL, "Drop the staging tables too?", "keyboard"]]);
+  });
+});

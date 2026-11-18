@@ -27,6 +27,7 @@ import { PositronTextCache } from "../../../src/core/positron/textCache";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { presentRow } from "../../../src/core/stream/row";
 import type { RowPresentation } from "../../../src/core/stream/row";
+import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -416,6 +417,33 @@ describe("PositronContractTests.swift", () => {
     expect(digestDocument(current)).not.toBeNull();
   });
 
+  // The fix wave's ruling R2 (the review's S5). A snapshot the session marked
+  // as superseded keeps its `rev`, so the row's copy of that `rev` would hide
+  // the mark, and the row would be answered as the version before: the row
+  // shows the marked snapshot, which reads `Positron item` and takes no
+  // answer, until a copy above it or a snapshot that can be read comes. The
+  // copy held still counts as loaded, so the rows do not ask for it each
+  // second. This client's own test, here for the block's helpers.
+  it("aRowShowsASupersededSnapshotOverTheCopyOfItsRev", () => {
+    const marked = { ...withheld(1, 3), superseded: true };
+    expect(mergeDisplay(marked, fetched(1, 3))).toBe(marked);
+    expect(mergeDisplay(marked, fetched(1, 2))).toBe(marked);
+    expect(mergeDisplay(marked, fetched(1, 4))).toEqual(fetched(1, 4));
+    const shown = mergeDisplay(marked, fetched(1, 3));
+    expect([row(shown).title, row(shown).line, row(shown).marks.some((mark) => mark.kind === "needsPane")]).toEqual(["Positron item", null, true]);
+    // A routine copy of that `rev` answers from its row while the snapshot is unmarked, and not under the mark.
+    const routine: Item = { ...fetched(1, 3), risk: { ...fetched(1, 3).risk, level: "routine" } };
+    const digit = { type: "choose", index: 0 } as const;
+    expect(rowKeyAnswer(mergeDisplay(withheld(1, 3), routine), NO_MARKS, false, digit)).toBe("1");
+    expect(rowActions(mergeDisplay(withheld(1, 3), routine), NO_MARKS, true, false).leading[0]?.type).toBe("answer");
+    expect(rowKeyAnswer(mergeDisplay(marked, routine), NO_MARKS, false, digit)).toBeNull();
+    expect(rowActions(mergeDisplay(marked, routine), NO_MARKS, true, false).leading).toEqual([{ type: "open" }]);
+    const f = new PositronRowFetch();
+    f.appeared(idOf(1));
+    expect(f.due([marked], copiesOf(fetched(1, 3)), T0)).toBeNull();
+    expect(idsOf(f.due([marked], copiesOf(fetched(1, 2)), T0))).toEqual([idOf(1)]);
+  });
+
   // From hera to the row
 
   it("heraFillsTheCacheAndTheRowsReadTheirText", async () => {
@@ -472,6 +500,29 @@ describe("PositronContractTests.swift", () => {
 
 describe("Positron text in memory: this client's own", () => {
   const withheld = (n: number): Item => sample(POSITRON, { id: idOf(n) });
+
+  // The residual round's C5: hera holds a later version of one item, which
+  // could not be read. The cache lets go of that item's copy alone, in the
+  // epoch it is in, and the rows may ask for the item again though a reply
+  // had settled it at its `rev`.
+  it("oneItemsCopyIsDroppedAndItsRowAskedForAgain", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const copy = (n: number): Item => ({ ...withheld(n), withheld: false, ask: text.ask, options: text.options });
+    const cache = new PositronTextCache(), epoch = cache.epoch;
+    cache.store([copy(1), copy(2)], epoch);
+    cache.drop(idOf(1));
+    cache.drop(idOf(9));
+    expect([cache.item(idOf(1)), cache.item(idOf(2)), cache.count, cache.epoch]).toEqual([null, copy(2), 1, epoch]);
+    cache.store([copy(1)], epoch);
+    expect(cache.count).toBe(2);
+
+    const f = new PositronRowFetch(), none = new Map<string, Item>();
+    const rows = [withheld(1), withheld(2)];
+    expect(f.received(begun(f.due(rows, none, T0)), none).size).toBe(0);
+    expect(f.due(rows, none, T0 + 60_000), "both are settled at their rev").toBeNull();
+    f.unsettle(idOf(1));
+    expect(begun(f.due(rows, none, T0 + 60_000)).ids).toEqual([idOf(1)]);
+  });
   const refused = (status: number, retryAfter: number | null): GatewayError =>
     new GatewayError("refused", status, { error: { code: "rate_limited", reason: "Too many requests: wait 7 s.", args: {}, retry_after_s: retryAfter }, winner: null, receipt: null });
 

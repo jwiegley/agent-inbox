@@ -1,0 +1,211 @@
+// The writes a row of the stream starts without being opened (S5.6; the
+// design, section 8): an answer by one of its buttons, by its menu, by a key
+// or by a swipe, Mark read and Not a question. What each is made on, and
+// whether it is made at all, is decided here, in plain code that a test
+// drives with a flow of its own; the stream's screen draws, reads the page,
+// and hands each press on (the screens' review, U4).
+//
+// What a press is made on (the design, 7.6 item 4): the version of the row as
+// it is drawn, so that what is sent is the digest of the words John saw in
+// the row, whatever the session holds by then. The screen's value gives each
+// item's row the item it was drawn from (screen.ts), these rows are told of
+// each drawing (drew), and a press is made on the item of the last one. The
+// session's store is not asked: nothing here can reach it.
+//
+// The list draws each row from the newest version of its item, anew when
+// that changed (drawn.ts), so no version is kept from one press to the next:
+// each press has copies of its own, which nothing keeps once the flow has
+// the version. A screen that kept them would hold a Positron row's fetched
+// title, ask and options through the cover and the idle purge (C1.6; the
+// screens' review, U5 and U16). The items of the last drawing are held, as
+// the drawing itself is, until the next: the purge empties the session's
+// copies, the screen draws again, and the withheld forms take their place.
+//
+// Whether a press is taken: the list's stillness says (stillness.ts), asked
+// at the press whatever the drawing shows; and a row whose write is under
+// way starts no other.
+import type { KeyAction } from "../app/keyMap";
+import type { WriteOp } from "../item/answerFlow";
+import { ItemCopies } from "../item/copies";
+import type { Shown } from "../item/copies";
+import type { AnswerPath } from "../net/endpoints";
+import { Cell } from "../observe";
+import type { Item } from "../wire/item";
+import type { LocalState } from "./local";
+import { offeredWrites, rowActions } from "./rowActions";
+import type { RowAction } from "./rowActions";
+import type { ScreenRow, StreamScreenModel } from "./screen";
+import type { StreamKeyEffect, StreamKeyParams, StreamSelection } from "./selection";
+import { placesIn, placesOf, RowStillness } from "./stillness";
+import type { RowPress } from "./stillness";
+
+// The version of a row drawn from `item`, for one press: a copy of its own,
+// made by copies that are not kept.
+export function rowVersion(item: Item): Shown<Item> {
+  return new ItemCopies().show(item);
+}
+
+// Where a row's writes go: the flow of the pairing in force, each on the
+// version it is handed. An answer by a swipe is the session's own, which
+// logs it for the rule that turns the full swipe off.
+export interface RowFlow {
+  answer: (shown: Shown<Item>, key: string, path: AnswerPath) => Promise<unknown>;
+  swipeAnswer: (shown: Shown<Item>, key: string, full: boolean) => Promise<unknown>;
+  write: (op: WriteOp, shown: Shown<Item>) => Promise<unknown>;
+}
+
+// An item's row as last drawn: the item it was drawn from, and whether it stands in its unreachable host's group.
+interface DrawnRow { item: Item; grouped: boolean }
+
+export class RowWrites {
+  // Since when each row has stood at its place and shown its version, by which its writes wait.
+  readonly still = new RowStillness();
+  // The ids of the items a write of whose row is under way.
+  readonly busy = new Cell<ReadonlySet<string>>(new Set<string>());
+  readonly #flow: RowFlow;
+  readonly #now: () => number;
+  // The rows of the last drawing, by their items' ids.
+  #rows: ReadonlyMap<string, DrawnRow> = new Map<string, DrawnRow>();
+
+  // `now` is the page's clock, in milliseconds since 1970.
+  constructor(flow: RowFlow, now: () => number) {
+    this.#flow = flow;
+    this.#now = now;
+  }
+
+  // The screen drew `screen`: the item each row was drawn from is kept for
+  // the presses that follow, and the list's stillness is told which place
+  // each row stands at, how many places the list has in all, by `movesOf`
+  // (the drawn stream's digestMovesOf) which version it shows, and which
+  // writes it offers: what rowActions
+  // gives of the item it is drawn from under `offers`, the device's marks and
+  // the session's full-swipe rule, by which the screen makes the row's
+  // controls too (the row's `rowControls`). The screen calls it in the
+  // drawing itself, so that no drawing has a live control on a row these
+  // have not judged.
+  drew(screen: StreamScreenModel, movesOf: (id: string) => number, offers: { local: LocalState; fullSwipe: boolean }): void {
+    const rows = new Map<string, DrawnRow>();
+    const walk = (drawn: readonly ScreenRow[]): void => {
+      for (const row of drawn) {
+        if (row.type === "item") rows.set(row.itemId, { item: row.item, grouped: row.grouped });
+        else if (row.type === "group") walk(row.rows);
+      }
+    };
+    for (const run of screen.runs) walk(run.rows);
+    this.#rows = rows;
+    this.still.note(placesOf(screen, movesOf, (row) => offeredWrites(rowActions(row.item, offers.local, offers.fullSwipe, row.grouped))), this.#now(), placesIn(screen));
+  }
+
+  // The item the row of `id` was last drawn from; null for an item with no
+  // row in the last drawing, as one in a group that is shut, and one whose
+  // row is kept after it left.
+  item(id: string): Item | null {
+    return this.#rows.get(id)?.item ?? null;
+  }
+
+  // Whether the row of the item `id` was last drawn in its unreachable host's group.
+  grouped(id: string): boolean {
+    return this.#rows.get(id)?.grouped === true;
+  }
+
+  // Whether the controls of the row of the item `id` that start a write
+  // wait, and are drawn so: a write of the row's is under way, the row has
+  // just come to its place, its writes have just grown where it stands, or
+  // it was just drawn anew for a changed version.
+  waits(id: string): boolean {
+    return this.busy.get().has(id) || this.still.waiting(id, this.#now());
+  }
+
+  // An action of the row of the item `id`, by one of its buttons, by its
+  // menu or by a button a swipe left: an answer, Mark read and Not a
+  // question are done here, where `press` is taken. False for any other
+  // action, which starts no such write and is the screen's own to do. An
+  // answer is never sent as a tap's when it came from a swipe: that is the
+  // session's swipe answer (swipeAnswer).
+  act(id: string, action: RowAction, press: RowPress): boolean {
+    switch (action.type) {
+      case "answer":
+        if (press.by !== "swipe") this.answer(id, action.key, press);
+        return true;
+      case "read":
+        this.write(id, { type: "read" }, press);
+        return true;
+      case "notAQuestion":
+        this.write(id, { type: "noise" }, press);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  // An answer of the option `key` from the row of the item `id`, on the
+  // version drawn: by the keyboard's path for a key, and by the screen's for
+  // a button or the menu.
+  answer(id: string, key: string, press: RowPress): void {
+    const shown = this.#taken(id, press);
+    if (shown !== null) this.#during(id, () => this.#flow.answer(shown, key, press.by === "key" ? "keyboard" : "screen"));
+  }
+
+  // An answer by a swipe on the row (S5.6), on the version drawn: by a full
+  // swipe, whose release is no click, or by a tap on a button a swipe left,
+  // whose click's count is `clicks`.
+  swipeAnswer(id: string, key: string, full: boolean, clicks: number): void {
+    const shown = this.#taken(id, { by: "swipe", clicks });
+    if (shown !== null) this.#during(id, () => this.#flow.swipeAnswer(shown, key, full));
+  }
+
+  // Mark read, and Not a question, on the version drawn.
+  write(id: string, op: { type: "read" } | { type: "noise" }, press: RowPress): void {
+    const shown = this.#taken(id, press);
+    if (shown !== null) this.#during(id, () => this.#flow.write(op, shown));
+  }
+
+  // Any other write the row of the item `id` starts, as Chat's opening of a
+  // chat: `write` is run where `press` is taken, and the row's controls wait
+  // until it has ended.
+  run(id: string, press: RowPress, write: () => Promise<unknown>): void {
+    if (this.#taken(id, press) !== null) this.#during(id, write);
+  }
+
+  // What `action` of the key map comes to on the stream (selection.ts), with
+  // the rows as last drawn: an answer and a Mark read are done here, on the
+  // version drawn, and every effect is handed back, since selecting a row,
+  // opening an item and the undo are the screen's. `p` is what the screen
+  // reads for the key: the model, the groups that are open, the device's
+  // marks, and where the focus and the selected row are on the page. A row
+  // whose writes have just grown where it stands is to a key as one just
+  // drawn anew for a changed version: the key only selects it.
+  key(action: KeyAction, selection: StreamSelection, p: Omit<StreamKeyParams, "item" | "unreachable" | "changed">): StreamKeyEffect {
+    const now = this.#now();
+    const effect = selection.effect(action, {
+      model: p.model, openGroups: p.openGroups, local: p.local, focused: p.focused, inView: p.inView,
+      item: (id) => this.item(id), unreachable: (id) => this.grouped(id), changed: (id) => this.still.changed(id, now) || this.still.grew(id, now),
+    });
+    if (effect?.type === "answer") this.answer(effect.id, effect.key, { by: "key" });
+    else if (effect?.type === "read") this.write(effect.id, { type: "read" }, { by: "key" });
+    return effect;
+  }
+
+  // The version a write of the row of the item `id` is made on, where
+  // `press` may start one now: the row is drawn, no write of it is under
+  // way, and the list's stillness takes the press. null otherwise.
+  #taken(id: string, press: RowPress): Shown<Item> | null {
+    const row = this.#rows.get(id);
+    if (row === undefined || this.busy.get().has(id) || !this.still.takes(id, press, this.#now())) return null;
+    return rowVersion(row.item);
+  }
+
+  // A write the row of `id` starts: the row's controls wait from the press,
+  // before anything is asked of the flow, until the write has its answer.
+  #during(id: string, write: () => Promise<unknown>): void {
+    this.busy.set(new Set([...this.busy.get(), id]));
+    const ended = (): void => this.busy.set(new Set([...this.busy.get()].filter((one) => one !== id)));
+    void (async () => {
+      try {
+        await write();
+      } finally {
+        ended();
+      }
+    })();
+  }
+}

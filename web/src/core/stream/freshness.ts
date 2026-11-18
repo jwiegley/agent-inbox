@@ -31,10 +31,14 @@ function faultLine(kind: FaultKind): string {
 // the page's clock, with clock times in `timeZone`.
 //
 // While the device's clock is off, the clock line (7.4). Else, while hera's
-// last answer was a refusal, hera's own line as it stands (C11.0). Else, in
-// the state `live` and in no other, `Live`, with the whole seconds since hera
-// was last heard, rounded down and never negative, so that a clock set back
-// reads 0. Else, while a fault stands, the fault's line: the page is not
+// last answer was a refusal, hera's own line as it stands (C11.0). Else,
+// while the `internal` fault stands, its line, whatever the state: the page
+// itself stopped on an error, its session's among them, so what it shows may
+// no longer follow hera though the engine goes on syncing, and John reads
+// the line that says to reload where `Live` would stand. Else, in the state
+// `live` and in no other, `Live`, with the whole seconds since hera was last
+// heard, rounded down and never negative, so that a clock set back reads 0.
+// Else, while another fault stands, the fault's line: the page is not
 // offline, and the line says what is wrong instead. Else, in the state
 // `unpaired`, with no pairing in force, the pairing screens' own line that
 // the browser is not paired: nothing is wrong there, and nothing is offline.
@@ -44,6 +48,7 @@ function faultLine(kind: FaultKind): string {
 export function connectionSegment(state: SyncState["name"], connection: Connection, nowMs: number, timeZone: string): string {
   if (connection.clockOff) return clockDiffers;
   if (connection.refusalLine !== null) return connection.refusalLine;
+  if (connection.fault === "internal") return faultLine(connection.fault);
   if (state === "live") {
     const heard = connection.lastHeardMs;
     return live(heard === null ? 0 : Math.max(0, Math.floor((nowMs - heard) / 1000)));

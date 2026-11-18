@@ -255,14 +255,14 @@ describe("the pairing link (5.2)", () => {
     for (const pasted of [CODE, "  " + CODE + " \n", link, "  " + link + "\n", "\t" + link + "\r\n"])
       expect(codeFromPaste(pasted, ORIGIN), JSON.stringify(pasted)).toBe(CODE);
     // The page's own origin is whatever serves it: the design's name as well.
-    expect(codeFromPaste("https://inbox.vulcan.lan/pair#" + CODE, "https://inbox.vulcan.lan")).toBe(CODE);
+    expect(codeFromPaste("https://inbox.hera.lan/pair#" + CODE, "https://inbox.hera.lan")).toBe(CODE);
   });
 
   // MacPairingTests.aPastedLinkIsTrimmedAndOtherTextIsNoPairingLink, its four lines that give none.
   it("anotherOriginsLinkIsNoPairingLink", () => {
     const link = "http://127.0.0.1:7444/pair#" + CODE;
     const none = [
-      "https://inbox.vulcan.lan/pair#" + CODE,                          // another origin's link
+      "https://inbox.hera.lan/pair#" + CODE,                          // another origin's link
       "agentinbox://pair?code=" + CODE,                                 // the native app's
       "http://127.0.0.1:7444/pair",
       "http://127.0.0.1:7444/stream#" + CODE,
@@ -1791,7 +1791,7 @@ describe("a pasted link (5.2)", () => {
     expect(flow.step.get()).toEqual({ name: "failed", line: "Not a pairing link." });
     // Another origin's link is none, and takes the code that waited for its tap with it.
     await flow.offer(CODE);
-    await flow.paste("https://inbox.vulcan.lan/pair#" + CODE);
+    await flow.paste("https://inbox.hera.lan/pair#" + CODE);
     expect(flow.step.get()).toEqual(NOT_A_LINK);
     await flow.pair();
     expect([flow.step.get(), f.requests.length, persistCalls, await keys.pending()]).toEqual([NOT_A_LINK, 0, 0, null]);
@@ -1825,7 +1825,7 @@ describe("a pasted link (5.2)", () => {
     await toConfirm();
     const step = flow.step.get();
     await flow.paste("http://127.0.0.1:7444/pair#short");
-    await flow.paste("https://inbox.vulcan.lan/pair#" + OTHER);
+    await flow.paste("https://inbox.hera.lan/pair#" + OTHER);
     expect(flow.step.get()).toBe(step);
     expect([posts().length, (await keys.pending())?.deviceId]).toEqual([1, DEVICE]);
     f.on("GET", "/v1/sync", TAKEN);

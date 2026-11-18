@@ -1,0 +1,1337 @@
+// The item screen's model (S5.7, S6.5 to S6.8, C1.6; the design, 7.6 and
+// section 8): the pass, the whole copies, the version on screen and what
+// every write carries of it. The first group is the plan's own cases; the
+// second this client's own, on what the plan's cases leave unsaid.
+//
+// Each case stands on a real session over a scripted hera, whose sync brought
+// c17-poll, permission-r8 and notice-stall as a sync serves them, with no
+// context, under the counts of three unread. The session is told that hera is
+// heard, and is not made visible but where a case needs the page in front:
+// so no presence report is among the POSTs a case counts. `GET
+// /v1/items/<id>` answers each sample whole, with a context.
+//
+// The model takes no write for SETTLE_MS after what can be answered on its
+// screen changed, its first item among them: a case that writes moves the
+// clock past that first (`opened`, or an advance of the clock).
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7".
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import { InboxSession } from "../../../src/core/app/session";
+import { digestOfItem } from "../../../src/core/digest";
+import { ItemScreenModel, leavesSomethingToReview, sheetStands } from "../../../src/core/item/screenModel";
+import { ConditionSheet, TextSheet } from "../../../src/core/item/sheets";
+import { ItemOver } from "../../../src/core/item/over";
+import { GatewayClient } from "../../../src/core/net/client";
+import type { Connection, SyncChange } from "../../../src/core/net/sync";
+import { SETTLE_MS } from "../../../src/core/settle";
+import { Cache } from "../../../src/core/store/cache";
+import type { CacheSnapshot } from "../../../src/core/store/cache";
+import { openDb } from "../../../src/core/store/db";
+import { SettingsStore } from "../../../src/core/store/settings";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item, ItemOption } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { decodeCounts } from "../../../src/core/wire/sync";
+import { formatWireTime } from "../../../src/core/wire/time";
+import { TestClock, settle } from "../../support/clock";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { TestChannel, TestLocks } from "../../support/locks";
+import { fixture, webSample } from "../../support/node";
+import { refusal } from "../../support/pages";
+import { ScriptedFetch } from "../../support/scriptedFetch";
+import type { Answer as Scripted } from "../../support/scriptedFetch";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const DEVICE = "7c1e2b9a40d3";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The sample `name` as `GET /v1/items/<id>` serves it whole, with `context`, and the keys of `over` in place of its own.
+function whole(name: string, context: string, over: Record<string, unknown> = {}): Scripted {
+  return { status: 200, json: { item: { ...(JSON.parse(fixture(name)) as Record<string, unknown>), context, ...over } } };
+}
+
+// The three items of the cases, and the Positron poll.
+const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:4e7a1c9b0d2f", NOTICE = "page:0123456789abcdef0123456789abcdef", POSITRON = "qna:7d0e4b1c9a2f";
+const ANSWER = "/v1/items/qna:2b3b5c56de32/answer";
+const wholeOf = (id: string): string => "/v1/items/" + id;
+const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
+const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer", target: POLL, answer_id: null, message_id: null, replayed: false, receipt: null };
+const POLL_ASK = "Write the migration for file (2) only, or both?";
+
+const COUNTS = decodeCounts(parseJson(JSON.stringify({ unread: 3, blocking: 2, rest: 1, badge: 2, check: 0, unreachable: {} })));
+const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
+const CONNECTION: Connection = { lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null };
+
+// A change that carries `part` and nothing else, as the engine makes one (net/sync.ts).
+function change(part: Partial<SyncChange> = {}): SyncChange {
+  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
+    resynced: false, revoked: false, ...part };
+}
+
+// The change whose one snapshot is `it`.
+function changeWith(it: Item): SyncChange {
+  return change({ items: [it.id], snapshots: [it] });
+}
+
+// The change of the sync page that reaches hera's head with `items`, served at T0, under the cases' counts.
+function page(items: Item[]): SyncChange {
+  return change({ items: items.map((one) => one.id), snapshots: items, counts: COUNTS, roster: [], serverTime: formatWireTime(T0) });
+}
+
+let f: ScriptedFetch;
+let clock: TestClock;
+let session: InboxSession;
+let deps: ConstructorParameters<typeof ItemScreenModel>[2];
+let live: boolean;
+
+// The POSTs hera was sent, and the body of the last of them as its JSON spells it.
+const posts = () => f.requests.filter((r) => r.method === "POST");
+function sentBody(): Record<string, unknown> {
+  const last = posts().at(-1);
+  if (last === undefined) throw new Error("no POST was sent");
+  return JSON.parse(new TextDecoder().decode(last.body)) as Record<string, unknown>;
+}
+
+// How often the item `id` was read whole.
+const readsOf = (id: string): number => f.requests.filter((r) => r.method === "GET" && r.path === wholeOf(id)).length;
+
+// A session over a scripted hera that is heard, whose sync brought `items`.
+async function synced(items: Item[]): Promise<void> {
+  f = new ScriptedFetch();
+  clock = new TestClock(T0);
+  live = true;
+  f.on("POST", "/v1/presence", { status: 204 });
+  f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT"));
+  f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT"));
+  f.on("GET", wholeOf(NOTICE), whole("notice-stall", "THE NOTICE'S CONTEXT"));
+  const db = await openDb(new IDBFactory());
+  const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+  const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout });
+  session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(),
+    channel: new TestChannel().port(), deviceId: DEVICE, timeZone: "UTC", now: clock.now });
+  await session.start(NO_CACHE);
+  session.connectionChanged("live", CONNECTION);
+  await session.changed(page(items));
+  await settle();
+  deps = { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, lastHeardMs: () => T0, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
+}
+
+// A model on a new pass at `id`, read whole, whose first item has stood for the settle time: its controls wait no more.
+async function opened(id: string): Promise<ItemScreenModel> {
+  const m = new ItemScreenModel(session, id, deps);
+  m.refresh();
+  await clock.advance(SETTLE_MS);
+  return m;
+}
+
+beforeEach(async () => {
+  await synced([item("c17-poll", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+});
+
+describe("the item screen's model: the plan's own cases", () => {
+  it("anItemIsLoadedWholeAndItsVersionIsWhatEveryWriteCarries", async () => {
+    const m = await opened("qna:2b3b5c56de32");
+    const v = m.view.get();
+    expect([v.id, v.position, v.screen!.content.context, v.screen!.bar.type, v.shown!.item.id]).toEqual(["qna:2b3b5c56de32", "1 of 3", "THE POLL'S CONTEXT", "options", "qna:2b3b5c56de32"]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(sentBody().display_digest).toBe("3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a");
+    expect(m.view.get().id).toBe("qna:4e7a1c9b0d2f");                                 // the pass moved on while the hold runs
+  });
+
+  // Review Focus 1, where it can go wrong: the menu changes on hera while
+  // John's finger comes down, so the session already holds the newer
+  // snapshot, under another digest, when the tap is handled, and the screen
+  // has not been drawn again. The tap answers the version on screen: the
+  // digest sent is of the words John read, never the newer snapshot's, so
+  // hera's own recomputation refuses it (409 `item_changed`) where it would
+  // have taken an answer to words he never read.
+  it("aTapAnswersTheVersionOnScreenThoughTheSessionHoldsANewerSnapshot", async () => {
+    const D1 = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
+    const m = await opened(POLL);
+    expect(m.view.get().shown!.item.ask).toBe(POLL_ASK);
+    await session.changed(changeWith(item("c17-poll", { context: null, rev: 2, ask: "Write both migrations now?", display_digest: "1".repeat(64) })));
+    const newer = session.stored(POLL)!;
+    expect([newer.rev, newer.ask, await digestOfItem(newer) === D1]).toEqual([2, "Write both migrations now?", false]);   // the session's snapshot is the newer one, of another digest
+    f.on("POST", ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Item changed: look again." });
+    expect(posts()).toHaveLength(1);
+    expect(sentBody().display_digest).toBe(D1);                                        // what John read
+    expect(sentBody().display_digest).not.toBe(await digestOfItem(newer));
+    await settle();
+  });
+
+  // Review Focus 2.
+  it("aKeyArmsARiskyAnswerAndOnlyReturnSendsItFromTheScreen", async () => {
+    const m = await opened("qna:4e7a1c9b0d2f");
+    expect(await m.key({ type: "yes" })).toBeNull();
+    expect([m.view.get().armedKey, f.requests.filter((r) => r.method === "POST").length]).toEqual(["1", 0]);
+    expect(await m.key({ type: "no" })).toBeNull();
+    expect(m.view.get().armedKey).toBe("3");                                          // a second key arms the other; still nothing sent
+    f.on("POST", "/v1/items/qna:4e7a1c9b0d2f/answer", { status: 202, json: { ...ACCEPTED, target: "qna:4e7a1c9b0d2f" } });
+    expect((await m.key({ type: "confirm" }))!.type).toBe("held");
+    expect(sentBody()).toMatchObject({ choice: "3", path: "keyboard" });
+  });
+
+  // The screens' review, N13 (ruling Q5): an armed answer can be let go, as
+  // Escape does before it leaves the item (the native pager's Escape). The
+  // item stays on screen, nothing is sent, and Return then confirms nothing.
+  it("anArmedAnswerIsLetGoAndReturnThenSendsNothing", async () => {
+    const m = await opened("qna:4e7a1c9b0d2f");
+    expect(m.disarm()).toBe(false);                                                   // nothing is armed: nothing to let go
+    await m.key({ type: "yes" });
+    expect(m.view.get().armedKey).toBe("1");
+    expect(m.disarm()).toBe(true);
+    expect([m.view.get().id, m.view.get().armedKey, m.view.get().screen!.bar.type]).toEqual(["qna:4e7a1c9b0d2f", null, "options"]);
+    expect(m.disarm()).toBe(false);                                                   // once: a second Escape is the way back
+    expect(await m.key({ type: "confirm" })).toBeNull();
+    expect(posts()).toEqual([]);
+    // The item is armed again as before, and a routine item, on which no key arms, has nothing to let go.
+    await m.key({ type: "no" });
+    expect([m.view.get().armedKey, m.disarm(), m.view.get().armedKey]).toEqual(["3", true, null]);
+    const routine = new ItemScreenModel(session, POLL, deps); routine.refresh(); await settle();
+    expect(routine.disarm()).toBe(false);
+    // A model whose screen has gone lets nothing go.
+    await m.key({ type: "yes" });
+    m.close();
+    expect(m.disarm()).toBe(false);
+    routine.close();
+  });
+
+  // Review Focus 2.
+  it("anArmedAnswerIsNotSentOnceTheItemChangedOnScreen", async () => {
+    const m = await opened("qna:4e7a1c9b0d2f");
+    await m.key({ type: "yes" });
+    expect(m.view.get().armedKey).toBe("1");
+    await session.changed(changeWith(item("permission-r8", { rev: 2, display_digest: "1".repeat(64) }))); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().armedKey]).toEqual(["changed", null]);
+    await clock.advance(SETTLE_MS);
+    expect(await m.key({ type: "confirm" })).toBeNull();
+    expect(f.requests.filter((r) => r.method === "POST")).toEqual([]);
+    // Nor once John has taken the new version: the arming went with the screen it was made on.
+    m.takeNewVersion();
+    expect([m.view.get().screen!.bar.type, m.view.get().armedKey]).toEqual(["options", null]);
+    await clock.advance(SETTLE_MS);
+    expect(await m.key({ type: "confirm" })).toBeNull();
+    expect(posts()).toEqual([]);
+    await settle();
+  });
+
+  it("aDigitOnARoutineItemAnswersByTheKeyboardPath", async () => {
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.key({ type: "choose", index: 1 })).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choice: "2", path: "keyboard" });
+    expect(posts()).toHaveLength(1);                                                  // at once: no key armed it first
+    expect(m.view.get().armedKey).toBeNull();
+  });
+
+  it("after409ItemChangedTheItemIsReadAgainAndTheBarReadsChanged", async () => {
+    const m = await opened(POLL);
+    expect(readsOf(POLL)).toBe(1);
+    f.on("POST", ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { rev: 2, ask: "Write both migrations now?", display_digest: "1".repeat(64) }));
+    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Item changed: look again." });
+    await settle();
+    const v = m.view.get();
+    expect(readsOf(POLL)).toBe(2);                                                    // the whole read went again
+    expect([v.id, v.screen!.bar.type, v.screen!.content.question]).toEqual([POLL, "changed", POLL_ASK]);   // still the question John read
+    expect(v.shown!.item.ask).toBe(POLL_ASK);
+    m.takeNewVersion();
+    expect([m.view.get().screen!.content.question, m.view.get().screen!.bar.type, m.view.get().shown!.item.ask]).toEqual(["Write both migrations now?", "options", "Write both migrations now?"]);
+  });
+
+  it("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    // hera's every change of an item raises its `rev` (C1.1), and the whole read then brings that version, its context with it.
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { rev: 2, stream: null, state: "answered", reason }));
+    await session.changed(changeWith(item("c17-poll", { context: null, rev: 2, stream: null, state: "answered", reason }))); m.refresh();
+    expect(m.view.get().screen!.bar).toEqual({ type: "resolved", line: "Answered in the pane: 2" });
+    await settle();
+    const v = m.view.get();
+    expect([v.id, v.position, v.screen!.bar, v.screen!.content.question, v.screen!.content.context]).toEqual([POLL, null,
+      { type: "resolved", line: "Answered in the pane: 2" }, POLL_ASK, "THE POLL'S CONTEXT"]);
+    m.next();
+    expect(m.view.get().id).toBe(PERMISSION);                                         // the next item of the pass
+  });
+
+  it("anUndoBringsThePassBackToTheItem", async () => {
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await m.tapOption("1");
+    expect([m.view.get().id, session.stream.orderedIds]).toEqual([PERMISSION, [PERMISSION, NOTICE]]);
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect(session.stream.orderedIds).toEqual([POLL, PERMISSION, NOTICE]);            // the stream has the item again
+    expect([m.view.get().id, m.view.get().position, m.view.get().screen!.bar.type]).toEqual([POLL, "1 of 3", "options"]);
+  });
+
+  it("thePassEndsOnTheLineThatAccountsForEverything", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect(m.view.get().endLine).toBeNull();
+    m.skip();
+    expect([m.view.get().id, m.view.get().position, m.view.get().ahead]).toEqual([PERMISSION, "2 of 3", NOTICE]);
+    m.skip(); m.skip();
+    expect([m.view.get().id, m.view.get().screen, m.view.get().endLine]).toEqual([null, null, "End of stream \u00B7 3 skipped"]);
+    expect(leavesSomethingToReview(m.view.get().endLine)).toBe(true);
+    // The up chevron comes back from the end, to the order's last.
+    m.previous();
+    expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
+  });
+
+  // Review Focus 4.
+  it("aPurgeTakesThePositronTextOffTheScreen", async () => {
+    await synced([item("c17-positron")]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options,
+      asker: { ...sample.asker, title: text.title } }));
+    // The page is in front: only then may it hold a Positron item's text.
+    session.setVisible(true);
+    const m = new ItemScreenModel(session, POSITRON, deps); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().shown, m.view.get().positron, m.view.get().title]).toEqual(["loading", null, true, "Positron item"]);
+    await settle();
+    const v = m.view.get();
+    expect([v.screen!.bar.type, v.screen!.content.question, v.screen!.content.context, v.shown!.item.ask, v.positron, v.title]).toEqual(
+      ["options", "Retry the shard on gpu-7?", "SHARD CONTEXT WORDS", "Retry the shard on gpu-7?", true, "Positron item"]);
+    session.purge(); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().shown, m.view.get().screen!.content.question, m.view.get().screen!.content.context]).toEqual(["loading", null, null, null]);
+    await settle();
+    m.close();
+  });
+});
+
+describe("the item screen's model: John's input after an idle purge", () => {
+  // The screens' review, N16 (ruling Q23). After ten idle minutes the
+  // Positron text goes, and the page may hold it again from John's next key
+  // or press (section 8). The session hears of the input by itself; the
+  // screen tells the model, which looks again where it shows a Positron item
+  // whose text is not there, by a key as by a pointer.
+  it("johnsInputBringsAPositronItemsTextBackAfterAnIdlePurge", async () => {
+    await synced([item("c17-positron")]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options,
+      asker: { ...sample.asker, title: text.title } }));
+    session.setVisible(true);
+    const m = await opened(POSITRON);
+    expect([m.view.get().screen!.bar.type, readsOf(POSITRON)]).toEqual(["options", 1]);
+    // An input on a screen that waits for no text asks for nothing, and draws nothing anew.
+    const drawn = m.view.get();
+    m.touched();
+    expect([m.view.get() === drawn, readsOf(POSITRON)]).toEqual([true, 1]);
+    // Ten idle minutes: the purge, as the session's tick finds it due.
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    expect([session.holdsText, m.view.get().screen!.bar.type, m.view.get().shown]).toEqual([false, "loading", null]);
+    await settle();
+    expect(readsOf(POSITRON)).toBe(1);                                                // nothing is asked for while the page may hold no text
+    // John's next input: the session hears it, and the screen's word to the model brings the text back at once, not at the minute's tick.
+    session.inputNoted();
+    expect([session.holdsText, m.view.get().screen!.bar.type]).toEqual([true, "loading"]);
+    m.touched();
+    await settle();
+    expect([readsOf(POSITRON), m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([2, "options", "Retry the shard on gpu-7?"]);
+    m.close();
+  });
+});
+
+describe("the item screen's model: this client's own", () => {
+  // A read that brings nothing is not asked again by the drawing that
+  // follows it: only a newer version, a purge, hera heard anew or hera's own
+  // word that the item changed asks again.
+  it("aReadThatBringsNothingIsAskedOnceUntilHeraIsHeardAnew", async () => {
+    f.on("GET", wholeOf(POLL), { status: 404, json: refusal("unknown_item", "No such item.") });
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    m.refresh(); m.refresh(); await settle();
+    expect([readsOf(POLL), m.view.get().screen!.content.context, m.view.get().screen!.bar.type]).toEqual([1, null, "options"]);
+    // Offline nothing is read; heard again, the item is asked for once more.
+    live = false; m.refresh(); await settle();
+    expect(readsOf(POLL)).toBe(1);
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT"));
+    live = true; m.refresh(); await settle();
+    expect([readsOf(POLL), m.view.get().screen!.content.context]).toEqual([2, "THE POLL'S CONTEXT"]);
+  });
+
+  // The item drawn ahead is read whole ahead of time, and a copy is let go once its item is drawn no more.
+  it("theItemAheadIsReadWholeBeforeItShows", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect([m.view.get().ahead, readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([PERMISSION, 1, 1, 0]);
+    m.skip();
+    expect(m.view.get().screen!.content.context).toBe("THE DIALOG'S CONTEXT");        // at once, with no read between
+    await settle();
+    expect([readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([1, 1]);
+  });
+
+  // Mark read goes on as an answer does, and the pass counts the asker that still waits (S4.7, S5.7).
+  it("markReadGoesOnAndTheTimeLogClosesEachItemWithWhatJohnDid", async () => {
+    const m = await opened(POLL);
+    f.on("POST", wholeOf(POLL) + "/read", { status: 202, json: { ...ACCEPTED, op: "read" } });
+    expect(await m.markRead(false)).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ read: true, reason: "read" });
+    expect(m.view.get().id).toBe(PERMISSION);
+    m.skip();
+    await clock.advance(SETTLE_MS);
+    f.on("POST", wholeOf(NOTICE) + "/read", { status: 409, json: refusal("already_read", "Already read.") });
+    // hera's refusal brings the item back on screen, and its record says he left it.
+    expect(await m.markRead(true)).toEqual({ type: "refused", line: "Already read." });
+    expect(m.view.get().id).toBe(NOTICE);
+    m.close();
+    await settle();
+    expect((await session.timing.records(0)).map((record) => [record.item_id, record.outcome, record.key, record.path])).toEqual([
+      [POLL, "read", null, null], [PERMISSION, "skipped", null, null], [NOTICE, "left", null, null], [NOTICE, "left", null, null]]);
+  });
+
+  // A tap answers a risky item under its hold, with no arming (S6.7); a key not on the bar, and a bar with no options, answer nothing.
+  it("aTapAnswersARiskyItemAndNothingAnswersWhatTheBarDoesNotOffer", async () => {
+    const m = await opened(PERMISSION);
+    expect(await m.tapOption("2")).toBeNull();
+    expect(await m.key({ type: "choose", index: 5 })).toBeNull();
+    f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    expect((await m.tapOption("1"))!.type).toBe("held");
+    expect(sentBody()).toMatchObject({ choice: "1", path: "screen" });
+    expect(m.view.get().id).toBe(POLL);
+    // The notice's bar offers no option.
+    m.skip();
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().waits]).toEqual([NOTICE, "notice", false]);
+    expect([await m.tapOption("1"), await m.key({ type: "yes" }), await m.more(), await m.drop()]).toEqual([null, null, null, null]);
+    expect(posts()).toHaveLength(1);
+  });
+});
+
+describe("the item screen's model: the coordinator's rulings", () => {
+  // Pre-flight ruling 3 (S5, SR2). hera sent an update of the item that could
+  // not be read: the session marks its snapshot, at the `rev` the whole copy
+  // has, and the screen shows the marked snapshot, which takes no answer,
+  // whatever copy it holds.
+  it("anUpdateThatCouldNotBeReadLeavesTheItemOnScreenUnanswerableUntilOneThatCan", async () => {
+    const m = await opened(POLL);
+    expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.context, readsOf(POLL)]).toEqual(["options", "THE POLL'S CONTEXT", 1]);
+    // The change names the item, brings no snapshot of it, and says that its latest word could not be read.
+    await session.changed(change({ items: [POLL], unread: [POLL] })); m.refresh();
+    expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev]).toEqual([true, 1]);
+    expect(m.view.get().screen!.bar).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect([m.view.get().id, m.view.get().screen!.content.question, m.view.get().shown!.item.superseded]).toEqual([POLL, POLL_ASK, true]);
+    // Nothing answers it, the wait over or not: no tap, no key, and not the flow, given the version on screen.
+    await clock.advance(SETTLE_MS);
+    expect(m.view.get().waits).toBe(false);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" })]).toEqual([null, null, null, null]);
+    expect(await session.flow.answer(m.view.get().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    // The item is asked for again, once; hera's answer of the same `rev` is not taken for the later one.
+    await settle(); m.refresh(); m.refresh(); await settle();
+    expect([readsOf(POLL), m.view.get().screen!.bar.type, m.view.get().shown!.item.superseded]).toEqual([2, "needsPane", true]);
+    expect(await m.tapOption("1")).toBeNull();
+    expect(posts()).toEqual([]);
+    // The next snapshot that can be read clears it, and its whole copy is read.
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { rev: 2 }));
+    await session.changed(changeWith(item("c17-poll", { context: null, rev: 2 }))); m.refresh(); await settle();
+    const v = m.view.get();
+    expect([readsOf(POLL), v.screen!.bar.type, v.screen!.content.context, v.shown!.item.superseded, v.shown!.item.rev]).toEqual([3, "options", "THE POLL'S CONTEXT", false, 2]);
+    // The options have just come back in the place of the pane's line: they wait as any that have just come.
+    expect([v.waits, await m.tapOption("1")]).toEqual([true, null]);
+    await clock.advance(SETTLE_MS);
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(posts()).toHaveLength(1);
+  });
+
+  // The read the mark asks for may bring the later version itself: a whole copy above the marked snapshot is what hera holds, and is shown.
+  it("aWholeCopyAboveTheMarkedSnapshotIsShownAndAnswered", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
+    await session.changed(change({ items: [POLL], unread: [POLL] })); m.refresh();
+    expect(m.view.get().screen!.bar.type).toBe("needsPane");
+    await settle();
+    const v = m.view.get();
+    expect([session.stored(POLL)!.superseded, readsOf(POLL), v.screen!.bar.type, v.screen!.content.context, v.shown!.item.rev, v.shown!.item.superseded]).toEqual(
+      [true, 2, "options", "THE POLL'S LATER CONTEXT", 2, false]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await clock.advance(SETTLE_MS);
+    expect(await m.key({ type: "choose", index: 1 })).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choice: "2", path: "keyboard" });
+  });
+});
+
+describe("the item screen's model: the fix wave's rulings", () => {
+  // R1 (the review's S2). Pi's goal draft, a routine yes/no keyed 1 and 3,
+  // is answered at once by a key. 2 is `Continue chatting` in the pane and no
+  // option of the item: it sends nothing. 3 sends the option numbered 3.
+  it("aDigitSendsTheOptionThatCarriesItsNumberAndNothingAtAGap", async () => {
+    const draft = decodeItem(parseJson(webSample("pi-goal-draft")));
+    await synced([{ ...draft, context: null }]);
+    f.on("GET", wholeOf(draft.id), { status: 200, json: { item: JSON.parse(webSample("pi-goal-draft")) as Record<string, unknown> } });
+    const m = await opened(draft.id);
+    const bar = m.view.get().screen!.bar;
+    expect(bar.type === "options" && !bar.armed && bar.buttons.map((b) => b.key).sort().join()).toBe("1,3");
+    f.on("POST", wholeOf(draft.id) + "/answer", { status: 202, json: { ...ACCEPTED, target: draft.id } });
+    expect(await m.key({ type: "choose", index: 1 })).toBeNull();
+    expect([posts(), m.view.get().id]).toEqual([[], draft.id]);
+    expect(await m.key({ type: "choose", index: 2 })).toEqual({ type: "held", holdId: H });
+    expect(posts()).toHaveLength(1);
+    expect(sentBody()).toMatchObject({ choice: "3", path: "keyboard", display_digest: draft.display_digest });
+  });
+});
+
+describe("the item screen's model: the superseded mark after a resync", () => {
+  // R2 (the review's S5), the mark's other way in: a resync that did not
+  // bring the item leaves the session's snapshot of it marked, at the `rev`
+  // of the whole copy the screen holds. The item on screen then takes no
+  // answer, by a tap or by a key.
+  it("anItemAResyncDidNotBringTakesNoAnswerOnScreen", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect([m.view.get().id, m.view.get().screen!.bar.type]).toEqual([POLL, "options"]);
+    const rest = [item("permission-r8", { context: null }), item("notice-stall", { context: null })];
+    await session.changed(change({ resynced: true, items: rest.map((one) => one.id), snapshots: rest })); m.refresh();
+    expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev]).toEqual([true, 1]);
+    const v = m.view.get();
+    expect([v.id, v.screen!.bar, v.shown!.item.superseded]).toEqual([POLL, { type: "needsPane", reason: "Answer in the pane." }, true]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "confirm" })]).toEqual([false, null, null, null]);
+    await settle();
+    expect(posts()).toEqual([]);
+  });
+});
+
+describe("the item screen's model: the residual round's rulings", () => {
+  // C5 (R2's residue). A whole copy above the marked snapshot was read after
+  // the update that could not be read, and is shown and answered. A SECOND
+  // update that cannot be read then leaves that copy behind as well: the
+  // session marks the item again, and tells the screen, which lets the copy
+  // go and shows the marked snapshot, on which no tap and no key answers. The
+  // item is asked for whole once more, and only that read, made after the
+  // mark, brings an answerable version back.
+  it("anUpdateThatCannotBeReadAfterAWholeCopyClearedTheMarkLeavesNoAnswerableVersion", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
+    await session.changed(change({ items: [POLL], unread: [POLL] })); m.refresh();
+    await settle();
+    await clock.advance(SETTLE_MS);
+    const v = m.view.get();
+    expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev, readsOf(POLL), v.screen!.bar.type, v.shown!.item.rev, v.waits]).toEqual([true, 1, 2, "options", 2, false]);
+    // hera now holds a third version, which cannot be read either. Its whole read stands at a gate.
+    let open: () => void = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    f.on("GET", wholeOf(POLL), () => opened.then(() => whole("c17-poll", "THE POLL'S LAST CONTEXT", { rev: 3 })));
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    // No refresh is asked of the model here: the session tells it of the mark.
+    await session.changed(change({ items: [POLL], unread: [POLL] }));
+    const marked = m.view.get();
+    expect([marked.screen!.bar, marked.shown!.item.superseded, marked.shown!.item.rev]).toEqual([{ type: "needsPane", reason: "Answer in the pane." }, true, 1]);
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "confirm" })]).toEqual([false, null, null, null]);
+    expect(await session.flow.answer(m.view.get().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    await settle(); m.refresh(); m.refresh(); await settle();
+    expect([posts(), readsOf(POLL), m.view.get().screen!.bar.type], "asked whole again, once").toEqual([[], 3, "needsPane"]);
+    // The read made after the mark decodes: its copy is the item as hera holds it.
+    open();
+    await settle();
+    const w = m.view.get();
+    expect([readsOf(POLL), w.screen!.bar.type, w.screen!.content.context, w.shown!.item.rev, w.shown!.item.superseded]).toEqual([3, "options", "THE POLL'S LAST CONTEXT", 3, false]);
+    await clock.advance(SETTLE_MS);
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(posts()).toHaveLength(1);
+  });
+
+  // The same rule for a read on its way: a whole read begun before the mark
+  // may have been answered before hera held the version that could not be
+  // read, so what it brings is not taken, whatever its `rev`, and the item
+  // is asked for again.
+  it("aWholeReadBegunBeforeTheMarkIsNotTakenForTheItemAfterIt", async () => {
+    let open: () => void = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let asked = 0;
+    f.on("GET", wholeOf(POLL), () => {
+      asked += 1;
+      const reply = whole("c17-poll", "CONTEXT OF READ " + String(asked), { rev: 2 });
+      return asked === 1 ? opened.then(() => reply) : reply;
+    });
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect([readsOf(POLL), m.view.get().loading]).toEqual([1, true]);
+    await session.changed(change({ items: [POLL], unread: [POLL] }));
+    expect(m.view.get().screen!.bar.type).toBe("needsPane");
+    open();
+    await settle();
+    const v = m.view.get();
+    expect([readsOf(POLL), v.screen!.bar.type, v.screen!.content.context, v.shown!.item.rev]).toEqual([2, "options", "CONTEXT OF READ 2", 2]);
+  });
+});
+
+describe("the item screen's model: the residual round's rulings, at a resync", () => {
+  // The mark's other way in: a resync that did not bring the item marks what
+  // the session holds of it, and a whole copy read before that, though above
+  // the snapshot, is let go the same way. The item is on screen under the
+  // marked snapshot, takes no answer, and is asked for whole again, though
+  // its snapshot was marked already and its `rev` has not moved.
+  it("aWholeCopyReadBeforeAResyncThatDidNotBringTheItemIsLetGo", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
+    await session.changed(change({ items: [POLL], unread: [POLL] }));
+    await settle();
+    expect([session.marksOf(POLL), readsOf(POLL), m.view.get().screen!.bar.type, m.view.get().shown!.item.rev]).toEqual([1, 2, "options", 2]);
+    let open: () => void = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    f.on("GET", wholeOf(POLL), () => opened.then(() => whole("c17-poll", "THE POLL'S LAST CONTEXT", { rev: 3 })));
+    const rest = [item("permission-r8", { context: null }), item("notice-stall", { context: null })];
+    await session.changed(change({ resynced: true, items: rest.map((one) => one.id), snapshots: rest })); m.refresh();
+    const v = m.view.get();
+    expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev, session.marksOf(POLL)]).toEqual([true, 1, 2]);
+    expect([v.id, v.screen!.bar, v.shown!.item.superseded]).toEqual([POLL, { type: "needsPane", reason: "Answer in the pane." }, true]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await clock.advance(SETTLE_MS);
+    expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 })]).toEqual([null, null]);
+    await settle();
+    expect([posts(), readsOf(POLL)]).toEqual([[], 3]);
+    open();
+    await settle();
+    expect([m.view.get().screen!.bar.type, m.view.get().shown!.item.rev]).toEqual(["options", 3]);
+  });
+});
+
+describe("the item screen's model: Chat about this", () => {
+  const CHAT = wholeOf(POLL) + "/chat", POLL_CHAT = "chat:0a1b2c3d-1794000000";
+  const UNCERTAIN = "Uncertain: check the session", NOT_SENT = "Not sent \u00B7 Send";
+  // hera's 202 for a held Chat, under the message id the request carried, naming the session's chat.
+  const taken = (request: { body: Uint8Array | null }): Scripted => ({ status: 202, json: { ...ACCEPTED, op: "chat", chat_id: POLL_CHAT,
+    message_id: (JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as { message_id: string }).message_id } });
+
+  // The poll as ares-pipeline's router card serves it, whose Chat is Chat about this (via `router-chat`).
+  beforeEach(async () => {
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+  });
+
+  it("aHeldChatNamesItsChatAndShowsNoLine", async () => {
+    const m = await opened(POLL);
+    f.on("POST", CHAT, taken);
+    expect(await m.chatAboutThis()).toEqual({ result: { type: "held", holdId: H }, chatId: POLL_CHAT, asksCommand: false });
+    expect(sentBody()).toMatchObject({ text: null, as_command: false, display_digest: "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a" });
+    expect([session.line.get(), m.view.get().id]).toEqual([null, POLL]);              // the item stays: the chat is pushed over it
+  });
+
+  // The flow leaves the line of a Chat about this that was not sent to the
+  // screen that asked (answerFlow.ts, `#showUnsent`): hera's refusal, and a
+  // tap while hera is not heard, show on the session's passing line.
+  it("aRefusedChatAboutThisSaysWhyOnTheSessionsLine", async () => {
+    const m = await opened(POLL);
+    f.on("POST", CHAT, { status: 409, json: refusal("already_answered", "Already answered.") });
+    expect(await m.chatAboutThis()).toEqual({ result: { type: "refused", line: "Already answered." }, chatId: null, asksCommand: false });
+    expect([session.line.get(), session.flow.strip.get()?.text ?? null, posts().length]).toEqual(["Already answered.", null, 1]);
+    session.line.set(null);
+    // Not heard: nothing is sent, and the line says so.
+    session.connectionChanged("backoff", CONNECTION);
+    expect((await m.chatAboutThis())!.result).toEqual({ type: "refused", line: NOT_SENT });
+    expect([session.line.get(), posts().length]).toEqual([NOT_SENT, 1]);
+  });
+
+  // A line the flow's strip reads already is not said twice; one the strip
+  // does not take, under a newer write's live Undo, is the session's line's.
+  it("anUncertainChatAboutThisShowsOnceOnTheStripOrOnTheSessionsLine", async () => {
+    const m = await opened(POLL);
+    f.on("POST", CHAT, { status: 202, json: {} });
+    expect((await m.chatAboutThis())!.result).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([session.flow.strip.get()?.text, session.line.get()]).toEqual([UNCERTAIN, null]);
+    // Again, on a session of its own: while the chat's call is out, John answers the dialog, whose strip offers Undo.
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    const again = await opened(POLL);
+    let answers: (answer: Scripted) => void = () => undefined;
+    f.on("POST", CHAT, () => new Promise<Scripted>((resolve) => { answers = resolve; }));
+    const asked = again.chatAboutThis();
+    await settle();
+    expect(posts().map((r) => r.path)).toEqual([CHAT]);
+    again.skip();
+    await clock.advance(SETTLE_MS);
+    f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    expect((await again.tapOption("1"))!.type).toBe("held");
+    expect([session.flow.strip.get()?.target, session.flow.strip.get()?.undoable]).toEqual([PERMISSION, true]);
+    answers({ status: 202, json: {} });
+    expect((await asked)!.result).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([session.flow.strip.get()?.target, session.flow.strip.get()?.undoable, session.line.get()]).toEqual([PERMISSION, true, UNCERTAIN]);
+  });
+
+  // Nothing is sent for an item whose Chat is not Chat about this, nor while the screen shows no version.
+  it("noChatIsHeldWhereTheItemOffersNone", async () => {
+    const m = new ItemScreenModel(session, PERMISSION, deps); m.refresh(); await settle();
+    expect(await m.chatAboutThis()).toBeNull();
+    m.skip(); m.skip(); m.skip();
+    expect([m.view.get().id, await m.chatAboutThis()]).toEqual([null, null]);
+    expect([posts(), session.line.get()]).toEqual([[], null]);
+  });
+});
+
+// The screens' review, U8 (ruling Q16): the wait that keeps a second tap,
+// meant for what was on screen a moment ago, from answering what took its
+// place. It is a fact of the model, stamped by the page's clock whenever what
+// can be answered changes, the screen's first item among them, and the model
+// itself refuses inside it: a tap, a key, Mark read, Not a question, More and
+// Chat about this send nothing until the item has stood for SETTLE_MS.
+describe("the item screen's model: the wait once what can be answered has changed", () => {
+  const READ = wholeOf(POLL) + "/read";
+
+  // Hole (a): under 700 the item takes the list's place, and the second tap of a double tap on its row lands on an option.
+  it("theFirstItemTakesNoAnswerUntilItHasStoodForTheSettleTime", async () => {
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    f.on("POST", READ, { status: 202, json: { ...ACCEPTED, op: "read" } });
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh();
+    expect([m.view.get().id, m.view.get().waits]).toEqual([POLL, true]);              // from its first drawing
+    const nothing = async (): Promise<unknown[]> => [await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }),
+      await m.markRead(false), await m.markRead(true)];
+    expect(await nothing()).toEqual([null, null, null, null, null]);                  // at +0
+    await clock.advance(SETTLE_MS - 1);
+    expect(m.view.get().waits).toBe(true);
+    expect(await nothing()).toEqual([null, null, null, null, null]);                  // at +299
+    expect([posts(), m.view.get().id]).toEqual([[], POLL]);
+    // The wait ends by the model's own timer: no one asks it to look again.
+    await clock.advance(1);
+    expect(m.view.get().waits).toBe(false);
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });              // at +300
+    expect(posts().map((r) => r.path)).toEqual([ANSWER]);
+  });
+
+  it("theItemThatFollowsAnAnswerTakesNoneUntilItHasStood", async () => {
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    expect(await m.key({ type: "choose", index: 0 })).toEqual({ type: "held", holdId: H });
+    expect([m.view.get().id, m.view.get().waits]).toEqual([PERMISSION, true]);        // the dialog took the poll's place
+    // The second press of the same key, and the second tap where the dialog's Yes now stands: nothing, and nothing armed.
+    expect([await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.tapOption("1"), m.view.get().armedKey]).toEqual([null, null, null, null]);
+    await clock.advance(SETTLE_MS - 1);
+    expect([await m.tapOption("1"), await m.key({ type: "confirm" }), m.view.get().waits]).toEqual([null, null, true]);
+    expect(posts()).toHaveLength(1);
+    await clock.advance(1);
+    expect(m.view.get().waits).toBe(false);
+    expect((await m.tapOption("1"))!.type).toBe("held");
+    expect(posts().map((r) => r.path)).toEqual([ANSWER, wholeOf(PERMISSION) + "/answer"]);
+  });
+
+  // Hole (b): `Changed, show new version` is replaced in place by the new version's options.
+  it("theVersionJohnTakesIsNotAnsweredUntilItHasStood", async () => {
+    const m = await opened(POLL);
+    await session.changed(changeWith(item("c17-poll", { context: null, rev: 2, ask: "Write both migrations now?", display_digest: "1".repeat(64) }))); m.refresh();
+    expect(m.view.get().screen!.bar.type).toBe("changed");
+    await clock.advance(SETTLE_MS);
+    m.takeNewVersion();
+    expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.question, m.view.get().waits]).toEqual(["options", "Write both migrations now?", true]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.tapOption("1")).toBeNull();
+    await clock.advance(SETTLE_MS - 1);
+    expect([await m.tapOption("1"), await m.key({ type: "choose", index: 1 }), posts()]).toEqual([null, null, []]);
+    await clock.advance(1);
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+  });
+
+  // A loading bar that turns into options: a Positron item's text has just come.
+  it("aPositronItemsOptionsWaitFromTheMomentItsTextComes", async () => {
+    await synced([item("c17-positron")]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    let comes: (answer: Scripted) => void = () => undefined;
+    f.on("GET", wholeOf(POSITRON), () => new Promise<Scripted>((resolve) => { comes = resolve; }));
+    session.setVisible(true);
+    const m = new ItemScreenModel(session, POSITRON, deps); m.refresh();
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().screen!.bar.type, m.view.get().waits]).toEqual(["loading", false]);
+    comes(whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } }));
+    await settle();
+    expect([m.view.get().screen!.bar.type, m.view.get().waits]).toEqual(["options", true]);
+    f.on("POST", wholeOf(POSITRON) + "/answer", { status: 202, json: { ...ACCEPTED, target: POSITRON } });
+    expect([await m.tapOption("1"), posts().filter((r) => r.path.endsWith("/answer"))]).toEqual([null, []]);
+    await clock.advance(SETTLE_MS);
+    expect((await m.tapOption("1"))!.type).toBe("held");
+    m.close();
+  });
+
+  // The stream's refreshes and the minute's, and a newer snapshot hera serves under the same digest, change nothing that can be answered: the wait is not begun anew.
+  it("aDrawingThatChangesNothingAnswerableDoesNotBeginTheWaitAnew", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh();
+    await clock.advance(200);
+    m.refresh();
+    await session.changed(changeWith(item("c17-poll", { context: null, rev: 2 }))); m.refresh();
+    expect(m.view.get().waits).toBe(true);
+    await clock.advance(SETTLE_MS - 200);
+    expect(m.view.get().waits).toBe(false);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+  });
+
+  // The bar's other writes wait as an answer does: a steward question's More, and Chat about this.
+  it("moreAndChatAboutThisWaitAsAnAnswerDoes", async () => {
+    const STEWARD = "stq:ingest-steward:ingest-2";
+    await synced([item("steward-ready", { context: null }), item("c17-poll-r6", { context: null })]);
+    f.on("GET", wholeOf(STEWARD), whole("steward-ready", "THE STEWARD'S CONTEXT"));
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    f.on("POST", wholeOf(STEWARD) + "/more", { status: 202, json: { ...ACCEPTED, op: "more", target: STEWARD } });
+    const m = new ItemScreenModel(session, STEWARD, deps); m.refresh(); await settle();
+    expect([m.view.get().waits, await m.more(), posts()]).toEqual([true, null, []]);
+    await clock.advance(SETTLE_MS);
+    expect((await m.more())!.type).toBe("held");
+    expect(posts().map((r) => r.path)).toEqual([wholeOf(STEWARD) + "/more"]);
+    m.close();
+    const poll = new ItemScreenModel(session, POLL, deps); poll.refresh(); await settle();
+    expect([await poll.chatAboutThis(), posts().length, session.line.get()]).toEqual([null, 1, null]);
+    poll.close();
+  });
+
+  // A clock set back does not leave the controls waiting for as long as it
+  // was set back: the wait begins anew at the first reading of the clock that
+  // is behind the change, a press's or the timer's, and ends after its time.
+  it("aClockSetBackBeginsTheWaitAnewAndNoLonger", async () => {
+    let back = 0;
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    const m = new ItemScreenModel(session, POLL, { ...deps, now: () => clock.now() - back }); m.refresh();
+    back = 10_000;
+    expect(await m.tapOption("1")).toBeNull();                                        // read here: the wait begins anew
+    await clock.advance(SETTLE_MS - 1);
+    expect([m.view.get().waits, await m.tapOption("1"), posts()]).toEqual([true, null, []]);
+    await clock.advance(1);
+    expect(m.view.get().waits).toBe(false);
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    m.close();
+    // With no press between, the timer's own reading begins it anew, once.
+    back = 0;
+    const other = new ItemScreenModel(session, PERMISSION, { ...deps, now: () => clock.now() - back }); other.refresh(); await settle();
+    back = 10_000;
+    await clock.advance(SETTLE_MS);
+    expect(other.view.get().waits).toBe(true);
+    await clock.advance(SETTLE_MS);
+    expect(other.view.get().waits).toBe(false);
+    other.close();
+  });
+
+  // A change that comes while the controls already wait begins the wait anew: they wait their whole time from the later one.
+  it("aSecondChangeInsideTheWaitIsWaitedOutInFull", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh();
+    await clock.advance(200);
+    m.skip();                                                                         // at +200: the dialog takes the poll's place
+    expect([m.view.get().id, m.view.get().waits]).toEqual([PERMISSION, true]);
+    f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    await clock.advance(100);                                                         // at +300: the first wait's time, not the second's
+    expect([m.view.get().waits, await m.tapOption("1")]).toEqual([true, null]);
+    await clock.advance(199);
+    expect([m.view.get().waits, await m.tapOption("1"), posts()]).toEqual([true, null, []]);
+    await clock.advance(1);                                                           // at +500
+    expect(m.view.get().waits).toBe(false);
+    expect((await m.tapOption("1"))!.type).toBe("held");
+    m.close();
+  });
+
+  // A model whose screen has gone leaves no timer.
+  it("aModelThatHasGoneLeavesNoTimer", async () => {
+    const before = clock.pending;
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh();
+    expect(clock.pending).toBe(before + 1);
+    m.close();
+    expect(clock.pending).toBe(before);
+  });
+});
+
+// The screens' review, U18: a guard that keeps a write from starting where
+// it must not. A screen pushed over the item, the pane of the session that
+// asks it or that session itself, covers the item: none of its controls is
+// drawn, and John sees another screen. A key pressed there answers nothing,
+// arms nothing and marks nothing read, and neither does any control of the
+// item's: the model takes no such write while it is covered, whatever a
+// screen hands it. The Undo of a write made before stays his.
+describe("the item screen's model: under a screen pushed over the item", () => {
+  it("aCoveredItemTakesNoKeyAndNoWriteOfItsControls", async () => {
+    const m = await opened(POLL);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    f.on("POST", wholeOf(POLL) + "/read", { status: 202, json: { ...ACCEPTED, op: "read" } });
+    m.setCovered(true);
+    expect([await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" }), await m.tapOption("1"), await m.markRead(false),
+      await m.markRead(true)]).toEqual([null, null, null, null, null, null]);
+    // Long after any wait has had its time, still.
+    await clock.advance(10 * SETTLE_MS);
+    expect([await m.key({ type: "choose", index: 1 }), await m.tapOption("2"), posts(), m.view.get().id]).toEqual([null, null, [], POLL]);
+    // The screen is popped, and the item is John's to answer again.
+    m.setCovered(false);
+    expect(await m.key({ type: "choose", index: 0 })).toEqual({ type: "held", holdId: H });
+    expect(posts().map((r) => r.path)).toEqual([ANSWER]);
+    m.close();
+  });
+
+  // On a risky item a key under the cover arms nothing, so that Return, once the item is back, confirms nothing John did not arm on what he saw.
+  it("aKeyUnderTheCoverArmsNothing", async () => {
+    const m = await opened(PERMISSION);
+    m.setCovered(true);
+    expect([await m.key({ type: "yes" }), m.view.get().armedKey]).toEqual([null, null]);
+    m.setCovered(false);
+    expect([m.view.get().armedKey, await m.key({ type: "confirm" }), posts()]).toEqual([null, null, []]);
+    expect([await m.key({ type: "yes" }), m.view.get().armedKey]).toEqual([null, "1"]);
+    m.close();
+  });
+
+  // A steward question's More, and Chat about this, are the bar's writes too.
+  it("moreAndChatAboutThisAreNotTakenUnderTheCover", async () => {
+    const STEWARD = "stq:ingest-steward:ingest-2";
+    await synced([item("steward-ready", { context: null }), item("c17-poll-r6", { context: null })]);
+    f.on("GET", wholeOf(STEWARD), whole("steward-ready", "THE STEWARD'S CONTEXT"));
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    f.on("POST", wholeOf(STEWARD) + "/more", { status: 202, json: { ...ACCEPTED, op: "more", target: STEWARD } });
+    const m = await opened(STEWARD);
+    m.setCovered(true);
+    expect([await m.more(), posts()]).toEqual([null, []]);
+    m.setCovered(false);
+    expect((await m.more())!.type).toBe("held");
+    m.close();
+    const poll = await opened(POLL);
+    const before = posts().length;
+    poll.setCovered(true);
+    expect([await poll.chatAboutThis(), posts().length, session.line.get()]).toEqual([null, before, null]);
+    poll.close();
+  });
+});
+
+// The screens' review, N10 (ruling Q16): a sheet is its item's. It keeps the
+// id of the item it opened on, and the drawing that shows another item draws
+// no sheet: no frame offers More options' buttons, or Drop's confirmation,
+// for an item other than the one John opened it on.
+describe("a sheet stands only over the item it opened on", () => {
+  it("aSheetIsNotDrawnForAnotherItemThanTheOneItOpenedOn", async () => {
+    const OTHER = "qna:0123456789ab", STEWARD = "stq:ingest-steward:ingest-2";
+    const poll = item("c17-poll", { context: null });
+    const five = [1, 2, 3, 4, 5].map((n) => ({ ...poll.options![0]!, key: String(n), label: "Option " + String(n), recommended: false }));
+    await synced([{ ...poll, options: five }, { ...poll, id: OTHER, tag: "fedcba9876543210", options: five }, item("steward-ready", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), { status: 404, json: refusal("unknown_item", "No such item.") });
+    f.on("GET", wholeOf(OTHER), { status: 404, json: refusal("unknown_item", "No such item.") });
+    f.on("GET", wholeOf(STEWARD), whole("steward-ready", "THE STEWARD'S CONTEXT"));
+    const m = await opened(POLL);
+    const first = m.view.get();
+    expect(first.screen!.bar.type === "options" && first.screen!.bar.moreSheet !== null).toBe(true);
+    const kinds = ["reply", "no-then-chat", "condition", "more-options", "drop"] as const;
+    for (const kind of kinds) expect(sheetStands({ kind, itemId: POLL }, first, false), kind).toBe(true);
+    // Under a screen pushed over the item, and with no view, none stands.
+    for (const kind of kinds) expect([sheetStands({ kind, itemId: POLL }, first, true), sheetStands({ kind, itemId: POLL }, null, false)], kind).toEqual([false, false]);
+    // The pass moves on to an item that offers the same sheet: none of the first item's sheets is drawn over it.
+    m.skip();
+    const second = m.view.get();
+    expect([second.id, second.screen!.bar.type === "options" && second.screen!.bar.moreSheet !== null, second.shown !== null]).toEqual([OTHER, true, true]);
+    for (const kind of kinds) expect([sheetStands({ kind, itemId: POLL }, second, false), sheetStands({ kind, itemId: OTHER }, second, false)], kind).toEqual([false, true]);
+    // What the item on screen does not offer does not stand over it: the options past four on a steward's three, and any sheet once the pass has ended.
+    m.skip();
+    const steward = m.view.get();
+    expect(steward.id).toBe(STEWARD);
+    expect([sheetStands({ kind: "more-options", itemId: STEWARD }, steward, false), sheetStands({ kind: "drop", itemId: STEWARD }, steward, false),
+      sheetStands({ kind: "condition", itemId: STEWARD }, steward, false)]).toEqual([false, true, true]);
+    m.skip(); m.skip();
+    expect(m.view.get().id).toBeNull();
+    for (const kind of kinds) expect(sheetStands({ kind, itemId: STEWARD }, m.view.get(), false), kind).toBe(false);
+    m.close();
+  });
+});
+
+// The screens' review, U12 and U18 (ruling Q24): what stands over the item's
+// screen, its one sheet and its menu, is core's own record (item/over.ts),
+// which the screen opens, closes and draws from, and keeps no copy of. Each
+// case stands on a real model over the session, and asks the record what a
+// drawing of the model's view shows, as the screen does in each drawing. The
+// opener is whatever the screen names a control by; here a word.
+describe("what stands over the item's screen", () => {
+  const OTHER = "qna:0123456789ab";
+  // Two polls of five options each, so that each offers the sheet of every option, and a notice.
+  async function twoPolls(): Promise<ItemScreenModel> {
+    const poll = item("c17-poll", { context: null });
+    const five = [1, 2, 3, 4, 5].map((n) => ({ ...poll.options![0]!, key: String(n), label: "Option " + String(n), recommended: false }));
+    await synced([{ ...poll, options: five }, { ...poll, id: OTHER, tag: "fedcba9876543210", options: five }, item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), { status: 404, json: refusal("unknown_item", "No such item.") });
+    f.on("GET", wholeOf(OTHER), { status: 404, json: refusal("unknown_item", "No such item.") });
+    return opened(POLL);
+  }
+  // A Reply's sheet on the item `m` shows, as the screen makes one, and how often it was told that it has gone.
+  function replyOf(m: ItemScreenModel): { text: TextSheet; ended: () => number } {
+    const text = new TextSheet(session.flow, "reply", () => m.view.get().shown);
+    let ended = 0;
+    const end = text.end.bind(text);
+    text.end = () => {
+      ended += 1;
+      end();
+    };
+    return { text, ended: () => ended };
+  }
+
+  // The lens seat's mutant M8: a sheet kept when another item shows. The
+  // drawing that shows another item draws no sheet, though that item offers
+  // the very same one; the sheet is let go of for good, so that it is not
+  // there again when its item comes back; and a text sheet is told it went.
+  it("aSheetGoesWithItsItemAndDoesNotComeBackWithIt", async () => {
+    const m = await twoPolls();
+    const over = new ItemOver<string>(session.purges);
+    let moved = 0;
+    over.changes.subscribe(() => { moved += 1; });
+    expect([over.covers(), over.drawn(m.view.get(), false)]).toEqual([false, { sheet: null, menu: false }]);
+    expect(over.open(m.view.get(), { kind: "more-options" }, "more-options")).toBe(true);
+    expect([moved, over.covers()]).toEqual([1, true]);
+    expect(over.drawn(m.view.get(), false)).toEqual({ sheet: { kind: "more-options", itemId: POLL, positron: false, opener: "more-options" }, menu: false });
+    // A drawing that changes nothing of the item keeps the sheet, the very one.
+    m.refresh();
+    const first = over.drawn(m.view.get(), false).sheet!;
+    expect([over.isOpen(first), over.standing === first]).toEqual([true, true]);
+    // The screen shows another item, the one before, which offers the same sheet.
+    m.previous();
+    expect([m.view.get().id, sheetStands({ kind: "more-options", itemId: OTHER }, m.view.get(), false)]).toEqual([OTHER, true]);
+    expect(over.drawn(m.view.get(), false)).toEqual({ sheet: null, menu: false });
+    expect([over.covers(), over.standing, over.isOpen(first)]).toEqual([false, null, false]);
+    // At the first item again: no sheet opens by itself.
+    m.skip();
+    expect([m.view.get().id, over.drawn(m.view.get(), false), over.covers()]).toEqual([POLL, { sheet: null, menu: false }, false]);
+    // A text sheet goes the same way, and awaits no draft any more; so does one whose pass has ended, and one whose model has gone.
+    const reply = replyOf(m);
+    expect(over.open(m.view.get(), { kind: "reply", text: reply.text }, null)).toBe(true);
+    expect([over.drawn(m.view.get(), false).sheet?.kind, reply.ended()]).toEqual(["reply", 0]);
+    m.skip();
+    expect([over.drawn(m.view.get(), false).sheet, reply.ended(), over.covers()]).toEqual([null, 1, false]);
+    const drop = over.open(m.view.get(), { kind: "drop" }, null);
+    expect([drop, over.drawn(null, false).sheet, over.covers()]).toEqual([true, null, false]);
+    m.close();
+  });
+
+  // The lens seat's mutant M5: a purge that no longer drops a Positron item's
+  // sheet. At a purge of Positron text (C1.6) the sheet open over a Positron
+  // item goes at once, with no drawing between, since the words John typed
+  // in it are the page's memory of the item; a sheet over any other item
+  // stays.
+  it("aPurgeLetsGoOfAPositronItemsSheetAndOfNoOther", async () => {
+    await synced([item("c17-positron"), item("c17-poll", { context: null })]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } }));
+    session.setVisible(true);
+    const m = await opened(POSITRON);
+    expect([m.view.get().id, m.view.get().positron, m.view.get().shown !== null]).toEqual([POSITRON, true, true]);
+    const over = new ItemOver<string>(session.purges);
+    let moved = 0;
+    over.changes.subscribe(() => { moved += 1; });
+    const reply = replyOf(m);
+    expect(over.open(m.view.get(), { kind: "reply", text: reply.text }, "escape-reply")).toBe(true);
+    reply.text.type("retry it, the shard is the one from gpu-7");
+    expect([over.drawn(m.view.get(), false).sheet?.positron, over.standing?.kind, moved]).toEqual([true, "reply", 1]);
+    session.purge();
+    // Before anything is drawn again: nothing stands over the item, the sheet was told it went, and the screen is asked to draw.
+    expect([over.covers(), over.standing, reply.ended(), moved]).toEqual([false, null, 1, 2]);
+    m.refresh();
+    expect([m.view.get().id, over.drawn(m.view.get(), false)]).toEqual([POSITRON, { sheet: null, menu: false }]);
+    // The item's text went at the purge, and no version of it is shown: a Drop's confirmation is not opened over it, by the record's own check at the open.
+    expect([m.view.get().shown, sheetStands({ kind: "drop", itemId: POSITRON }, m.view.get(), false), over.open(m.view.get(), { kind: "drop" }, "menu"), over.covers(), moved]).toEqual([
+      null, false, false, false, 2]);
+    // A sheet over an item that is no Positron item stays through a purge.
+    m.skip();
+    expect([m.view.get().id, m.view.get().positron]).toEqual([POLL, false]);
+    const plain = replyOf(m);
+    expect(over.open(m.view.get(), { kind: "reply", text: plain.text }, null)).toBe(true);
+    session.purge(); m.refresh();
+    expect([over.covers(), over.drawn(m.view.get(), false).sheet?.itemId, plain.ended()]).toEqual([true, POLL, 0]);
+    // A record whose screen has gone hears no purge, and holds nothing.
+    over.gone();
+    expect([over.covers(), plain.ended()]).toEqual([false, 1]);
+    const late = new ItemOver<string>(session.purges);
+    late.gone();
+    session.purge();
+    await settle();
+    // It ends its hearing of the purges itself, once, when its screen goes: over purges that note each end.
+    let hearing = 0, ends = 0;
+    const heard = new ItemOver<string>({ subscribe: () => {
+      hearing += 1;
+      return () => { ends += 1; };
+    } });
+    expect([hearing, ends]).toEqual([1, 0]);
+    heard.gone();
+    expect([hearing, ends]).toEqual([1, 1]);
+    m.close();
+  });
+
+  // The screens' review, N9: the drawing that covers the root, a screen
+  // pushed over the item or the cover of a hidden page, draws no sheet, and
+  // the sheet does not open again when the cover goes.
+  it("aSheetIsLetGoOfUnderACoverAndDoesNotOpenAgainWhenItGoes", async () => {
+    const m = await twoPolls();
+    const over = new ItemOver<string>(session.purges);
+    over.open(m.view.get(), { kind: "more-options" }, null);
+    expect(over.drawn(m.view.get(), false).sheet?.kind).toBe("more-options");
+    expect([over.drawn(m.view.get(), true).sheet, over.covers()]).toEqual([null, false]);
+    expect(over.drawn(m.view.get(), false).sheet).toBeNull();
+    // The menu goes the same way: it is let go of under the cover, keeps no key from the item there, and is not open when the cover goes.
+    expect([over.toggleMenu(m.view.get()), over.drawn(m.view.get(), true), over.covers(), over.drawn(m.view.get(), false)]).toEqual([
+      true, { sheet: null, menu: false }, false, { sheet: null, menu: false }]);
+    m.close();
+  });
+
+  // A sheet is opened only where the view offers it, in place of any that is
+  // open; and the one a send key sends is the one a drawing has shown.
+  it("aSheetIsOpenedOnlyWhereTheViewOffersItAndIsSentOnlyOnceDrawn", async () => {
+    const m = await twoPolls();
+    const over = new ItemOver<string>(session.purges);
+    const reply = replyOf(m);
+    expect(over.open(m.view.get(), { kind: "reply", text: reply.text }, null)).toBe(true);
+    // Opened, and not drawn yet: it keeps the keys from the item already, and no send key sends it.
+    expect([over.covers(), over.standing]).toEqual([true, null]);
+    expect(over.drawn(m.view.get(), false).sheet === over.standing).toBe(true);
+    // Another sheet takes its place: the first is told it went.
+    expect(over.open(m.view.get(), { kind: "more-options" }, null)).toBe(true);
+    expect([reply.ended(), over.standing, over.drawn(m.view.get(), false).sheet?.kind]).toEqual([1, null, "more-options"]);
+    over.close();
+    expect([over.covers(), over.drawn(m.view.get(), false).sheet]).toEqual([false, null]);
+    // No view, and no item on screen: nothing opens, and a text sheet that was not opened awaits no draft.
+    const none = replyOf(m);
+    expect([over.open(null, { kind: "reply", text: none.text }, null), none.ended(), over.covers()]).toEqual([false, 1, false]);
+    // The notice offers no sheet of every option.
+    m.skip(); m.skip();
+    expect([m.view.get().id, over.open(m.view.get(), { kind: "more-options" }, null), over.covers()]).toEqual([NOTICE, false, false]);
+    m.skip();
+    expect([m.view.get().id, over.open(m.view.get(), { kind: "drop" }, null), over.covers()]).toEqual([null, false, false]);
+    m.close();
+  });
+
+  // The menu is its item's too, and Escape shuts whatever is open.
+  it("theMenuIsItsItemsAndEscapeShutsWhatIsOpen", async () => {
+    const m = await twoPolls();
+    const over = new ItemOver<string>(session.purges);
+    let moved = 0;
+    over.changes.subscribe(() => { moved += 1; });
+    // The menu's button opens it, and shuts it; each draws the screen again, or the menu would cover the item's keys and not be shown.
+    expect([over.shut(), over.toggleMenu(m.view.get()), over.covers(), over.drawn(m.view.get(), false).menu, moved]).toEqual([false, true, true, true, 1]);
+    expect([over.toggleMenu(m.view.get()), over.covers(), moved]).toEqual([false, false, 2]);
+    over.toggleMenu(m.view.get());
+    m.skip();
+    expect([over.drawn(m.view.get(), false).menu, over.covers()]).toEqual([false, false]);
+    // With no item on screen there is no menu to open.
+    expect([over.toggleMenu(null), over.covers()]).toEqual([false, false]);
+    over.toggleMenu(m.view.get());
+    over.open(m.view.get(), { kind: "more-options" }, null);
+    expect([over.drawn(m.view.get(), false).menu, over.drawn(m.view.get(), false).sheet?.kind, over.shut()]).toEqual([true, "more-options", true]);
+    expect([over.covers(), over.drawn(m.view.get(), false), over.shut()]).toEqual([false, { sheet: null, menu: false }, false]);
+    // An entry of the menu shuts it, and the screen is drawn again; with no menu open, nothing is.
+    const before = moved;
+    expect([over.toggleMenu(m.view.get()), moved]).toEqual([true, before + 1]);
+    over.shutMenu();
+    expect([over.covers(), moved]).toEqual([false, before + 2]);
+    over.shutMenu();
+    expect(moved).toBe(before + 2);
+    m.close();
+  });
+});
+
+// The screens' review, U10 (ruling Q17): an answer given through a sheet is
+// an answer. The model has the native pager's two entries for them
+// (ItemPagerView.swift's `answer` with a condition, and `sent`): the letter
+// sheet's Send is made by the model on the version on screen, and a text
+// sheet that hera holds is told to it. Once the write is taken the time log
+// closes the item as answered and the pass goes on, as after an option's
+// button; a refused Send leaves the item, the sheet and John's words where
+// they are. Each sheet is made as the screen makes it, over the model's view.
+describe("the item screen's model: an answer given through a sheet", () => {
+  const STEWARD = "stq:ingest-steward:ingest-2", STEWARD_ANSWER = wholeOf(STEWARD) + "/answer";
+  const records = async (): Promise<unknown[][]> => (await session.timing.records(0)).map((record) => [record.item_id, record.outcome, record.key, record.path]);
+  // The letter sheet of the item on `m`'s screen, as the screen makes it: its Send is the model's.
+  const letters = (m: ItemScreenModel): ConditionSheet => new ConditionSheet({ answer: (shown, key, condition) => m.answerWithCondition(shown, key, condition) }, () => m.view.get().shown);
+  // hera's 202 for the Reply or the held Chat `request`, under the message id it carried.
+  const taken = (op: string, more: Record<string, unknown> = {}) => (request: { body: Uint8Array | null }): Scripted => ({ status: 202, json: { ...ACCEPTED, op, ...more,
+    message_id: (JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as { message_id: string }).message_id } });
+
+  async function stewardFirst(): Promise<ItemScreenModel> {
+    await synced([item("steward-ready", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(STEWARD), whole("steward-ready", "THE STEWARD'S CONTEXT"));
+    return opened(STEWARD);
+  }
+
+  it("aStewardsLetterWithItsConditionMovesThePassOnAndIsLoggedAnswered", async () => {
+    const m = await stewardFirst();
+    let answers: (answer: Scripted) => void = () => undefined;
+    f.on("POST", STEWARD_ANSWER, () => new Promise<Scripted>((resolve) => { answers = resolve; }));
+    const sheet = letters(m);
+    sheet.choose("A"); sheet.type("only on the staging lock");
+    const sending = sheet.send();
+    await settle();
+    // While the Send is out the item stays on screen, under the sheet: a refusal must find both.
+    expect([m.view.get().id, sheet.state.get().sending, posts().map((r) => r.path)]).toEqual([STEWARD, true, [STEWARD_ANSWER]]);
+    expect(sentBody()).toMatchObject({ choice: "A", condition: "only on the staging lock", path: "screen" });
+    answers({ status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    await sending; await settle();
+    expect([sheet.state.get().closed, m.view.get().id]).toEqual([true, PERMISSION]);   // taken: the pass goes on, as after an option's button
+    expect(await records()).toEqual([[STEWARD, "answered", "A", "screen"]]);
+    m.close(); await settle();
+    expect(await records()).toEqual([[STEWARD, "answered", "A", "screen"], [PERMISSION, "left", null, null]]);
+  });
+
+  it("aRefusedLetterSendLeavesTheItemTheSheetAndNoRecord", async () => {
+    const m = await stewardFirst();
+    f.on("POST", STEWARD_ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    const sheet = letters(m);
+    sheet.choose("B"); sheet.type("only on the staging lock");
+    await sheet.send(); await settle();
+    expect(sheet.state.get()).toEqual({ letter: "B", text: "only on the staging lock", line: "Item changed: look again.", sending: false, closed: false });
+    expect([m.view.get().id, await records()]).toEqual([STEWARD, []]);
+    // hera's refusal of the condition (C3.3's 422): the same.
+    f.on("POST", STEWARD_ANSWER, { status: 422, json: refusal("malformed", "Condition refused.") });
+    await sheet.send(); await settle();
+    expect(sheet.state.get()).toEqual({ letter: "B", text: "only on the staging lock", line: "Condition refused.", sending: false, closed: false });
+    expect([posts().length, m.view.get().id, await records()]).toEqual([2, STEWARD, []]);
+    // Not heard, a routine answer waits in the outbox: the flow took it, so the sheet closes, the item is logged answered and the pass goes on.
+    session.connectionChanged("backoff", CONNECTION);
+    await sheet.send(); await settle();
+    expect([sheet.state.get().closed, posts().length, m.view.get().id]).toEqual([true, 2, PERMISSION]);
+    expect(await records()).toEqual([[STEWARD, "answered", "B", "screen"]]);
+    m.close(); await settle();
+  });
+
+  // A refused Send leaves the item open in the time log, its clock running on: its one record is the one its leaving writes.
+  it("aRefusedLetterSendLeavesTheItemsRecordOpen", async () => {
+    const m = await stewardFirst();
+    f.on("POST", STEWARD_ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    const sheet = letters(m);
+    sheet.choose("A");
+    await sheet.send(); await settle();
+    expect(await records()).toEqual([]);
+    m.close(); await settle();
+    expect(await records()).toEqual([[STEWARD, "left", null, null]]);
+  });
+
+  // A Send that is out while John moves on, or while the screen goes, is
+  // still his answer: the item's record waits for what the Send comes to, and
+  // is closed as answered once it is taken, and as left when it is refused.
+  it("aLetterSendThatOutlivesItsScreenStillClosesTheItemWithWhatItCameTo", async () => {
+    for (const [status, leaves, expected] of [[202, "skip", "answered"], [202, "close", "answered"], [409, "skip", "left"], [409, "close", "left"]] as const) {
+      const m = await stewardFirst();
+      let answers: (answer: Scripted) => void = () => undefined;
+      f.on("POST", STEWARD_ANSWER, () => new Promise<Scripted>((resolve) => { answers = resolve; }));
+      const sheet = letters(m);
+      sheet.choose("A");
+      const sending = sheet.send();
+      await settle();
+      if (leaves === "skip") m.skip();
+      else m.close();
+      await settle();
+      expect(await records(), status + " " + leaves).toEqual([]);                     // the record waits for the Send
+      answers(status === 202 ? { status, json: { ...ACCEPTED, target: STEWARD } } : { status, json: refusal("item_changed", "Item changed: look again.") });
+      await sending; await settle();
+      expect(await records(), status + " " + leaves).toEqual([expected === "answered" ? [STEWARD, "answered", "A", "screen"] : [STEWARD, "left", null, null]]);
+      if (leaves === "skip") expect(m.view.get().id, String(status)).toBe(PERMISSION);   // where John went: the Send's end moves nothing
+      m.close(); await settle();
+    }
+  });
+
+  // The version the sheet read at its Send is the one on screen, or nothing is sent.
+  it("theLetterEntryAnswersOnlyTheVersionOnScreen", async () => {
+    const m = await stewardFirst();
+    const stale = m.view.get().shown!;
+    m.skip();
+    expect(m.view.get().id).toBe(PERMISSION);
+    expect(await m.answerWithCondition(stale, "A", null)).toBeNull();
+    const sheet = new ConditionSheet({ answer: (shown, key, condition) => m.answerWithCondition(shown, key, condition) }, () => stale);
+    sheet.choose("A");
+    await sheet.send();
+    expect([sheet.state.get(), posts()]).toEqual([{ letter: "A", text: "", line: null, sending: false, closed: false }, []]);
+    m.close(); await settle();
+  });
+
+  it("anUndoAfterASheetsAnswerBringsThePassBackToTheItem", async () => {
+    const m = await stewardFirst();
+    f.on("POST", STEWARD_ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    const sheet = letters(m);
+    sheet.choose("A");
+    await sheet.send(); await settle();
+    expect(m.view.get().id).toBe(PERMISSION);
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: STEWARD } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect([m.view.get().id, m.view.get().screen!.bar.type]).toEqual([STEWARD, "options"]);
+    m.close(); await settle();
+  });
+
+  it("aHeldReplyClosesTheItemAsAnsweredAndThePassGoesOn", async () => {
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    const m = await opened(POLL);
+    f.on("POST", wholeOf(POLL) + "/reply", taken("reply"));
+    const sheet = new TextSheet(session.flow, "reply", () => m.view.get().shown);
+    sheet.type("Rename the columns only.");
+    await sheet.send(); await settle();
+    expect([sheet.state.get().closed, sheet.chatId, m.view.get().id]).toEqual(["sent", null, POLL]);
+    // The screen tells the model what the sheet came to, with the item it was opened on.
+    m.sheetEnded(POLL, "sent", null);
+    await settle();
+    expect([m.view.get().id, await records()]).toEqual([PERMISSION, [[POLL, "answered", null, null]]]);
+    // Undo comes back to the item the Reply was made on.
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "reply", target: POLL } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect(m.view.get().id).toBe(POLL);
+    m.close(); await settle();
+  });
+
+  // A sheet that closed without the device knowing what hera holds is no answer the log can count, and one of an item no longer on screen moves nothing.
+  it("anUncertainSheetAndOneOfAnotherItemLeaveThePassAndTheLogAsTheyAre", async () => {
+    const m = await opened(POLL);
+    m.sheetEnded(POLL, "uncertain", null);
+    m.sheetEnded(PERMISSION, "sent", null);
+    await settle();
+    expect([m.view.get().id, await records()]).toEqual([POLL, []]);
+    m.close(); await settle();
+    expect(await records()).toEqual([[POLL, "left", null, null]]);
+  });
+
+  // A No, then chat that hera holds names the session's chat, which the screen pushes: the item is logged answered, once, and the pass stays where it is.
+  it("aHeldNoThenChatIsLoggedAnsweredOnceAndThePassStays", async () => {
+    const CHAT = wholeOf(PERMISSION) + "/chat", PERMISSION_CHAT = "chat:c3d4e5f6-1794010000";
+    const m = await opened(PERMISSION);
+    f.on("POST", CHAT, taken("chat", { target: PERMISSION, chat_id: PERMISSION_CHAT }));
+    const sheet = new TextSheet(session.flow, "noThenChat", () => m.view.get().shown);
+    sheet.type("Not in this repository.");
+    await sheet.send(); await settle();
+    expect([sheet.state.get().closed, sheet.chatId]).toEqual(["sent", PERMISSION_CHAT]);
+    m.sheetEnded(PERMISSION, "sent", sheet.chatId);
+    await settle(); m.refresh(); m.refresh();
+    expect([m.view.get().id, await records()]).toEqual([PERMISSION, [[PERMISSION, "answered", null, null]]]);
+    // The chat's screen takes this one's place: the item, closed already, leaves no second record.
+    m.close(); await settle();
+    expect(await records()).toEqual([[PERMISSION, "answered", null, null]]);
+  });
+
+  // Chat about this, held: the native pager closes the item as answered (ItemPagerView.swift, openChat).
+  it("aHeldChatAboutThisIsLoggedAnsweredAndARefusedOneIsNot", async () => {
+    const CHAT = wholeOf(POLL) + "/chat", POLL_CHAT = "chat:0a1b2c3d-1794000000";
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    const m = await opened(POLL);
+    f.on("POST", CHAT, { status: 409, json: refusal("already_answered", "Already answered.") });
+    expect((await m.chatAboutThis())!.result.type).toBe("refused");
+    await settle();
+    expect(await records()).toEqual([]);
+    f.on("POST", CHAT, taken("chat", { chat_id: POLL_CHAT }));
+    expect((await m.chatAboutThis())!.chatId).toBe(POLL_CHAT);
+    await settle(); m.refresh();
+    expect([m.view.get().id, await records()]).toEqual([POLL, [[POLL, "answered", null, null]]]);
+    m.close(); await settle();
+    expect(await records()).toEqual([[POLL, "answered", null, null]]);
+  });
+
+  // The screens' review, N12 (ruling Q20): the words of a letter sheet are the session's to keep, for its life, and a Positron item's go at its purge.
+  it("theSessionKeepsALetterSheetsWordsAndForgetsAPositronItemsAtThePurge", async () => {
+    const m = await stewardFirst();
+    const sheet = new ConditionSheet({ answer: (shown, key, condition) => m.answerWithCondition(shown, key, condition) }, () => m.view.get().shown, session.letters);
+    sheet.choose("A"); sheet.type("only on the staging lock");
+    // The screen goes, at the browser's Back, and the item is opened again: a new model, a new sheet, the same words.
+    m.close();
+    const again = await opened(STEWARD);
+    const reopened = new ConditionSheet({ answer: (shown, key, condition) => again.answerWithCondition(shown, key, condition) }, () => again.view.get().shown, session.letters);
+    expect(reopened.state.get()).toMatchObject({ letter: "A", text: "only on the staging lock" });
+    session.letters.keep(item("steward-nix-ready", { positron: true }), null, "after the cache is warm", null);
+    session.purge();
+    expect([session.letters.of(STEWARD)?.text, session.letters.of(item("steward-nix-ready").id)]).toEqual(["only on the staging lock", null]);
+    again.close(); await settle();
+  });
+});

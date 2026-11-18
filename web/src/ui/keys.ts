@@ -1,0 +1,292 @@
+// What the page's one key listener reads of the browser (the design, section
+// 8): a key event as the key map's press, whether a field has the focus,
+// whether a press is the focused control's own, what the listener does with
+// a press (keyStep, and keyDown for the whole of it), what a screen in front
+// gives the listener to hand its actions to (KeyTaker, takerOf), and which
+// screen is in front (frontOf). What a press does on a screen is core's
+// (core/app/keyMap.ts); here it is only said whether the press is the
+// screen's or the focused control's. And which hand of an item's screen each
+// action of the key map goes to (itemKey), and what that screen takes of
+// them while it is covered, shows a chat, has no model yet, or has a write of
+// its own under way (itemScreenKey).
+import { keyAction } from "../core/app/keyMap";
+import type { KeyAction, KeyPress } from "../core/app/keyMap";
+
+// The press a `keydown` event is, under the key map's names: its key, the
+// four modifiers, the keyboard's automatic repeat, and whether the key is a
+// part of a text being composed.
+export function pressOf(event: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean; isComposing: boolean }): KeyPress {
+  return { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, repeat: event.repeat, composing: event.isComposing };
+}
+
+// Whether what has the focus takes keys as its own text or choice: an input,
+// a text area, a select, or content that can be edited. `active` is the
+// document's active element.
+export function fieldHasFocus(active: { tagName: string; isContentEditable?: boolean } | null): boolean {
+  if (active === null) return false;
+  return active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable === true;
+}
+
+// The elements Return and Space press where they have the focus.
+const PRESSED_BY_RETURN: readonly string[] = ["BUTTON", "A", "SUMMARY"];
+
+// Whether `press` is Return or Space made on a button, a link or a summary,
+// whatever is held with it: the keys a browser presses such a control by.
+function onControl(active: { tagName: string } | null, press: KeyPress): boolean {
+  return active !== null && (press.key === "Enter" || press.key === " ") && PRESSED_BY_RETURN.includes(active.tagName);
+}
+
+// Whether `press` is the focused control's own: Return or Space on a button,
+// a link or a summary presses that control, and is not the screen's key.
+// Without this, Return on a button that Tab reached would open the stream's
+// selected row and never press the button. Return with Cmd or with Ctrl is
+// not the control's own: it is a sheet's send key (section 8), which the key
+// map judges wherever in the sheet the focus is, on a letter's button or on
+// Cancel as in the field. The listener's one other exception is keyStep's:
+// Return while an answer is armed.
+export function pressesControl(active: { tagName: string } | null, press: KeyPress): boolean {
+  if (press.key === "Enter" && (press.meta || press.ctrl)) return false;
+  return onControl(active, press);
+}
+
+// The screen in front as the listener reads it at a press: its name under the
+// key map, whether a sheet or a menu of its own is open over it, and whether
+// an answer is armed on it.
+export interface KeyFront { screen: "stream" | "item"; sheetOpen: boolean; armed: boolean }
+
+// What the page's listener does with a press.
+//
+// - leave: the press is the browser's, the field's, or the focused control's own.
+// - stop: the press is kept from the browser, and no one acts on it.
+// - hand: the screen in front is handed `action`, and the press is kept from
+//   the browser where the screen says it took it.
+export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; action: KeyAction };
+
+// What the listener does with `press`, made while `active` has the focus and
+// `front` is the screen in front, null where no screen takes keys.
+//
+// First, on every route, with a screen in front or none: a key never acts on
+// an automatic repeat, and that holds for the browser's own press of a
+// focused control too. A repeated Return or Space on a button, a link or a
+// summary is stopped, whatever is held with it. A browser presses a focused
+// button anew at each repeat of Return, so a Return held a moment too long
+// on a control that opens a menu or a sheet would go on to press whatever
+// took the focus there.
+//
+// The key map is then asked, with its guards (a repeat, a text being
+// composed, a modifier, an open sheet, a focused field). Return and Space on
+// a button, a link or a summary are then left to that control, with one
+// exception: while an answer is armed, Return confirms the armed option
+// whatever has the focus (S6.7), since the screen says `Return to confirm` of
+// that option and of no other. Left to the control, Return on another
+// option's button would answer that option, and on a row of the list beside
+// the item it would confirm nothing. The screen takes a confirmation, so the
+// press is kept from the focused control. Space stays the control's. Return
+// with Cmd or with Ctrl is never the control's own (pressesControl): under an
+// open sheet it is `send`, which the item's screen takes for the sheet's
+// Send, so that the press is kept from the focused letter or Cancel.
+export function keyStep(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFront | null): KeyStep {
+  if (press.repeat && onControl(active, press)) return { type: "stop" };
+  if (front === null) return { type: "leave" };
+  const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed });
+  if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
+  return action === null ? { type: "leave" } : { type: "hand", action };
+}
+
+// What the screen in front gives the page's key listener: whether a sheet or
+// a menu of its own is open over it, under which only Escape reaches it;
+// whether an answer is armed on it, which Return then confirms (S6.7), as
+// only an item's screen has; and what it does with an action of the key map,
+// of which it says whether it took it, so that the listener keeps the browser
+// from acting on the key too.
+export interface KeyTaker { sheetOpen: () => boolean; armed: () => boolean; act: (action: KeyAction) => boolean }
+
+// The taker a screen gives the listener. `over` is the screen's own record of
+// what stands over it (core's ItemOver, StreamOver), read at each press, and
+// `screen` what the screen itself says and does: whether an answer is armed
+// on it, and its act. A screen spells no `sheetOpen` of its own, so that what
+// keeps a key from a screen under its sheet or its menu is one fact, core's,
+// with no second copy in a component to fall out of step with it.
+export function takerOf(over: { covers: () => boolean }, screen: { armed: () => boolean; act: (action: KeyAction) => boolean }): KeyTaker {
+  return { sheetOpen: () => over.covers(), armed: () => screen.armed(), act: (action) => screen.act(action) };
+}
+
+// A screen that takes the keys, under the key map's name for it.
+export interface KeyFronted { screen: "stream" | "item"; taker: KeyTaker }
+
+// The screen in front, which takes the keys (section 8), on the route named
+// `route`; null where none does. `list` is the taker of the stream's screen
+// and `detail` that of an item's, each null while its screen does not stand.
+// On the stream's route the list is in front. From 700 the list stands beside
+// an item's screen: a sheet or a menu of the list's that is open there is in
+// front, and Escape is its own, while the item's screen has no sheet and no
+// menu of its own open; otherwise the item's screen is in front. A sheet or
+// a menu of the item's own stands in front of the list's: a panel of the
+// list's, its filter beside the detail or a row's menu, may be left open
+// while a sheet of the item's is opened by the keyboard, and that sheet's
+// send key is then the item's screen's and not the list's, which takes
+// none; Escape closes the item's sheet first and the list's panel next. On
+// every other route no screen takes a key.
+export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null): KeyFronted | null {
+  if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
+  if (route !== "item") return null;
+  if (list !== null && list.sheetOpen() && (detail === null || !detail.sheetOpen())) return { screen: "stream", taker: list };
+  return detail === null ? null : { screen: "item", taker: detail };
+}
+
+// The listener's whole step for `press`, made while `active` has the focus
+// and `front` is the screen in front: what the press comes to there
+// (keyStep), read with what that screen's taker says at this press, and the
+// action handed to the taker where there is one. It says whether the press is
+// to be kept from the browser: a press that is stopped, and one the screen
+// took.
+export function keyDown(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFronted | null): boolean {
+  const step = keyStep(active, press, front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });
+  return step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action));
+}
+
+// The screen the strip's Undo goes to (S6.6): the item's screen whenever one
+// stands, `item`, whose undo brings the pass back to the item of the write;
+// otherwise the screen in front, `front`. From 700 the list stands beside an
+// item, and while a menu or the filter of the list is open the list is in
+// front for the keys: the strip's button is no key, and stays the item's
+// screen's. Null where neither stands, and the Undo is the flow's own.
+export function undoTaker(item: KeyTaker | null, front: KeyTaker | null): KeyTaker | null {
+  return item ?? front;
+}
+
+// What an item's screen does for its keys, each hand one thing the screen
+// already does for a press on a control of its own.
+export interface ItemHands {
+  // A key is John's input, as a press on the screen is: after an idle purge the screen then looks again for a Positron item's text.
+  input: () => void;
+  // A digit, Y or N, and Return on an armed answer: the model's key, which answers a routine item and arms or confirms on a risky or protected one (S6.7).
+  answer: (action: KeyAction) => void;
+  // The down chevron's skip, and the up chevron's way back.
+  skip: () => void;
+  previous: () => void;
+  // Presses the bar's Reply, its Chat or the Pane button, and says whether it did: false where that control is absent or disabled.
+  press: (control: "reply" | "chat" | "pane") => boolean;
+  // Mark read.
+  markRead: () => void;
+  // Scrolls the context by `pages` of its own height, back where `pages` is below zero.
+  page: (pages: number) => void;
+  // The strip's Undo.
+  undo: () => void;
+  // Closes the sheet or the menu that is open over the item, and says whether one was.
+  shut: () => boolean;
+  // Lets the answer a key armed go, and says whether one was armed.
+  disarm: () => boolean;
+  // The way back to the list.
+  back: () => void;
+  // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open.
+  send: () => boolean;
+}
+
+// How much of the context's height Space pages it by.
+const PAGE = 0.9;
+
+// The action `action` of the key map on an item's screen (section 8), done by
+// the screen's `hands`; it says whether the key was taken. Whatever the
+// action, and taken or not, the key is John's input, and the screen is told
+// so first (`input`).
+//
+// - choose, yes, no, confirm: the model's key.
+// - next, previous: the item is skipped, or the one before it shown.
+// - reply, chat, pane: what the bar's Reply, its Chat and the Pane button
+//   open, and nothing, the key not taken, where that control is absent or
+//   disabled.
+// - markReadOrDone: Mark read.
+// - pageDown, pageUp: the context, by nine tenths of its height.
+// - undo: the strip's Undo.
+// - escape: the open sheet or menu is closed; with none open, an armed
+//   answer is let go (S6.7), the item staying on screen; and only with
+//   nothing open and nothing armed, back.
+// - send: the open sheet's Send, as its button's press, wherever in the
+//   sheet the focus is; the key is taken where a sheet with a Send is open,
+//   and is the browser's otherwise.
+//
+// `open` is the stream's, and is not taken here.
+export function itemKey(action: KeyAction, hands: ItemHands): boolean {
+  hands.input();
+  switch (action.type) {
+    case "choose":
+    case "yes":
+    case "no":
+    case "confirm":
+      hands.answer(action);
+      return true;
+    case "next":
+      hands.skip();
+      return true;
+    case "previous":
+      hands.previous();
+      return true;
+    case "reply":
+    case "chat":
+    case "pane":
+      return hands.press(action.type);
+    case "markReadOrDone":
+      hands.markRead();
+      return true;
+    case "pageDown":
+      hands.page(PAGE);
+      return true;
+    case "pageUp":
+      hands.page(-PAGE);
+      return true;
+    case "undo":
+      hands.undo();
+      return true;
+    case "escape":
+      if (!hands.shut() && !hands.disarm()) hands.back();
+      return true;
+    case "send":
+      return hands.send();
+    case "open":
+      return false;
+  }
+}
+
+// What stands between an item's screen and its keys, as the screen reads it
+// in a drawing.
+export interface ItemScreenState {
+  // The screen has its model: none before the item is known.
+  model: boolean;
+  // A screen pushed over the item covers it.
+  covered: boolean;
+  // The item shown is a chat, whose screen is a later plan's: this one draws no control of the item's.
+  chat: boolean;
+  // A write of the screen's own that leaves its item on screen is under way.
+  busy: boolean;
+}
+
+// Whether an item's screen takes the keys of its row at all: it has its
+// model, no screen is pushed over the item, and the item is no chat.
+// Otherwise it takes Escape alone, and says of no answer that it is armed.
+export function takesItsKeys(state: ItemScreenState): boolean {
+  return state.model && !state.covered && !state.chat;
+}
+
+// What an item's screen does with the action `action` of the key map, while
+// it is in front and `state` is as its drawing has it; it says whether the
+// key was taken.
+//
+// Under a screen pushed over the item, on a chat, and before the item is
+// known, only Escape is taken, and goes back: no key answers, marks read or
+// moves a pass that John does not see, and no hand but `back` is asked. The
+// model refuses its own screen's writes under a pushed screen, but none of a
+// chat's, so on a chat this is what keeps E, J and K from one.
+//
+// Otherwise the action goes to its hand (itemKey). While a write of the
+// screen's own is under way, a key that answers or marks read is still taken,
+// and is John's input, but no hand acts on it: the model is handed no second
+// write beside the one that is out.
+export function itemScreenKey(action: KeyAction, state: ItemScreenState, hands: ItemHands): boolean {
+  if (!takesItsKeys(state)) {
+    if (action.type !== "escape") return false;
+    hands.back();
+    return true;
+  }
+  return itemKey(action, state.busy ? { ...hands, answer: () => undefined, markRead: () => undefined } : hands);
+}
