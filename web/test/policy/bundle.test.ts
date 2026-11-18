@@ -11,13 +11,19 @@ const PREACT_VERSION = "10.29.1";
 const PREACT_INNER_HTML = 3;   // Preact's own unused dangerouslySetInnerHTML branch; measured in Step 2
 const PREACT_CSS_TEXT = 2;     // Preact's own branch for a style prop that is a string, which no source here gives it
 
-// An address of another origin in the built text (P5): a scheme with a host
-// after it, the host beginning with a letter, a digit or the `[` of an IPv6
-// literal. The one address the bundle may hold is the SVG namespace that
-// Preact names. The scheme alone is no address: the link rule tests a text
-// for its eight characters (core/markdown), and a text that only begins a
-// comparison names no place to ask.
-const FOREIGN_ADDRESS = /https?:\/\/(?!www\.w3\.org\/)[A-Za-z0-9[]/;
+// An address of another origin in the built text (P5): a scheme with
+// anything after it in its string, since whatever follows the two slashes is
+// the host or will be: a name, a number, the `[` of an IPv6 literal, a host
+// written in percent escapes or in an escape of the string, the `${` of a
+// template. The one address the bundle may hold is the SVG namespace that
+// Preact names. The scheme alone is no address, and it is alone where a
+// quote ends its string at once, or where white space, a comma or a closing
+// parenthesis follows it, none of which begins a host: the link rule tests a
+// text for its eight characters (core/markdown), and a text that only begins
+// a comparison names no place to ask. The rule is a tripwire and not the
+// fence, which is the policy's connect-src: an address joined from the
+// scheme's own string and another (`"https://" + host`) passes it.
+const FOREIGN_ADDRESS = /https?:\/\/(?!www\.w3\.org\/)[^"'`\s,)]/;
 
 // How many times a word stands in a text.
 const count = (text: string, word: string): number => text.split(word).length - 1;
@@ -102,7 +108,9 @@ describe("the built bundle (P1, 6.1)", () => {
   // The rule of the test above on an address, on planted text of each side.
   it("aForeignAddressIsASchemeWithAHostAndTheSchemeAloneIsNone", () => {
     for (const planted of ['fetch("https://example.org/x")', 'u="http://example.org"', "import'https://cdn.example/a.js'", 'a="https://127.0.0.1:7443/"',
-                           'a="https://[::1]/"', 'createElementNS("http://www.w3.org.example/2000/svg","svg")'])
+                           'a="https://[::1]/"', 'createElementNS("http://www.w3.org.example/2000/svg","svg")',
+                           // An address built in a template, one whose host is written in percent escapes, and one in an escape of the string.
+                           "fetch(`https://${host}/v1`)", 'a="https://%65xample.org/"', 'a="https://\\u0065xample.org/"'])
       expect(planted, planted).toMatch(FOREIGN_ADDRESS);
     for (const clean of ['t.startsWith("https://")', "t.startsWith('https://',1)", 'e="<https://"', "p===`https://`", 'u.protocol!=="https:"',
                          'createElementNS("http://www.w3.org/2000/svg","svg")'])
