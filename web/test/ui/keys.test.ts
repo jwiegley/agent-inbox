@@ -346,8 +346,9 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
 
   // The stream's screen is in front on its own route. Beside an item's
   // screen, from 700, it is in front only while a sheet or a menu of its own
-  // is open, and Escape is then its own; otherwise the item's screen is. On
-  // any other route no screen takes a key.
+  // is open and the item's screen has none of its own open, and Escape is
+  // then its own; otherwise the item's screen is. On any other route no
+  // screen takes a key.
   it("theListIsInFrontOnItsRouteAndBesideAnItemOnlyWhileSomethingOfItsOwnIsOpen", () => {
     const done: string[] = [];
     const list = noting("list", done), open = noting("list", done, { open: true }), detail = noting("item", done);
@@ -360,6 +361,39 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
     expect(frontOf("item", null, detail)).toEqual({ screen: "item", taker: detail });
     expect(frontOf("item", list, null)).toBeNull();
     for (const route of ["settings", "fleet", "alarms", "pair"]) expect(frontOf(route, open, detail), route).toBeNull();
+    // Both open at once: a sheet or a menu of the item's own stands in front of the list's. On its own route the list is in front all the same.
+    const sheet = noting("item", done, { open: true });
+    expect(frontOf("item", open, sheet)).toEqual({ screen: "item", taker: sheet });
+    expect(frontOf("item", list, sheet)).toEqual({ screen: "item", taker: sheet });
+    expect(frontOf("stream", open, sheet)).toEqual({ screen: "stream", taker: open });
+    expect(done).toEqual([]);
+  });
+
+  // The second review's probe of slice P: the list's filter, or a row's
+  // menu, was left open beside the item, and a sheet of the item's was then
+  // opened by the keyboard. The sheet's send key, made in its field, is the
+  // item's screen's and not the list's, which takes no send; Escape closes
+  // the item's sheet first and the list's panel next, and only then leaves
+  // the item.
+  it("withAPanelOfTheListsAndASheetOfTheItemsBothOpenTheSendKeyAndTheFirstEscapeAreTheItems", () => {
+    const done: string[] = [];
+    const over = { list: true, item: true };
+    const shutting = (name: "list" | "item"): KeyTaker => takerOf({ covers: () => over[name] }, { armed: () => false, act: (action) => {
+      done.push(name + ":" + action.type);
+      if (action.type === "send") return name === "item";
+      if (action.type === "escape") over[name] = false;
+      return true;
+    } });
+    const list = shutting("list"), detail = shutting("item");
+    const key = (active: { tagName: string }, name: string, more: Partial<Parameters<typeof pressOf>[0]> = {}): boolean =>
+      keyDown(active, pressOf(event(name, more)), frontOf("item", list, detail));
+    expect([key({ tagName: "TEXTAREA" }, "Enter", { metaKey: true }), key(BUTTON, "Enter", { ctrlKey: true }), done.splice(0)]).toEqual([true, true, ["item:send", "item:send"]]);
+    // No other key reaches either screen under the two.
+    for (const name of ["1", "y", "e", "j", "Enter"]) expect(key(BODY, name), name).toBe(false);
+    expect(done).toEqual([]);
+    expect([key(BUTTON, "Escape"), over, done.splice(0)]).toEqual([true, { list: true, item: false }, ["item:escape"]]);
+    expect([key(BUTTON, "Escape"), over, done.splice(0)]).toEqual([true, { list: false, item: false }, ["list:escape"]]);
+    expect([key(BUTTON, "Escape"), done.splice(0)]).toEqual([true, ["item:escape"]]);
   });
 
   // A taker says what its screen's own record of what stands over it says, and nothing of its own.

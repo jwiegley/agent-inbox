@@ -117,12 +117,18 @@ export interface KeyFronted { screen: "stream" | "item"; taker: KeyTaker }
 // and `detail` that of an item's, each null while its screen does not stand.
 // On the stream's route the list is in front. From 700 the list stands beside
 // an item's screen: a sheet or a menu of the list's that is open there is in
-// front of both, and Escape is its own; otherwise the item's screen is in
-// front. On every other route no screen takes a key.
+// front, and Escape is its own, while the item's screen has no sheet and no
+// menu of its own open; otherwise the item's screen is in front. A sheet or
+// a menu of the item's own stands in front of the list's: a panel of the
+// list's, its filter beside the detail or a row's menu, may be left open
+// while a sheet of the item's is opened by the keyboard, and that sheet's
+// send key is then the item's screen's and not the list's, which takes
+// none; Escape closes the item's sheet first and the list's panel next. On
+// every other route no screen takes a key.
 export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null): KeyFronted | null {
   if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
   if (route !== "item") return null;
-  if (list !== null && list.sheetOpen()) return { screen: "stream", taker: list };
+  if (list !== null && list.sheetOpen() && (detail === null || !detail.sheetOpen())) return { screen: "stream", taker: list };
   return detail === null ? null : { screen: "item", taker: detail };
 }
 
