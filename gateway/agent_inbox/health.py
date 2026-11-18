@@ -522,7 +522,7 @@ def _web(ctx: Context) -> dict | None:
 
 def _proxy(ctx: Context) -> str | None:
     """C10.1's `proxy`: None in `addresses` mode, which reads no forwarded header; in `loopback` mode
-    `no_forwarded_address` once a production request has come without the header that the proxies always send (C0.7,
+    `no_forwarded_address` once a production request has come without the header that hera's nginx always sends (C0.7,
     CC-77; `Context.unforwarded`), until the next start, and `ok` otherwise."""
     if ctx.cfg.listen != "loopback":
         return None

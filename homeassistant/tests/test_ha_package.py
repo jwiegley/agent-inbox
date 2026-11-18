@@ -62,12 +62,13 @@ ACTION_VECTORS = (  # C7.5: (identifier, valid for the script, valid for the ans
     ("AINBOX:2805c8d5d9dfcc11:0:IQ1fYFGJ1gIYLRsnaQhxhg", False, False),
     ("AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxh", False, False),
     ("AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxhg:x", False, False))
-LINK_VECTORS = (("https://inbox.vulcan.lan/item/2805c8d5d9dfcc11", True), ("https://inbox.vulcan.lan/stream", True),
-                ("https://inbox.vulcan.lan/item/2805c8d5d9dfcc1", False),
-                ("https://inbox.vulcan.lan/item/2805c8d5d9dfcc11?x=1", False), ("https://example.com/", False),
-                ("http://inbox.vulcan.lan/item/2805c8d5d9dfcc11", False),          # an http link
-                ("https://inbox.vulcan.lan.example.com/stream", False),            # another host
-                ("https://inboxxvulcan.lan/stream", False),                        # the dots are dots
+LINK_VECTORS = (("https://inbox.hera.lan/item/2805c8d5d9dfcc11", True), ("https://inbox.hera.lan/stream", True),
+                ("https://inbox.hera.lan/item/2805c8d5d9dfcc1", False),
+                ("https://inbox.hera.lan/item/2805c8d5d9dfcc11?x=1", False), ("https://example.com/", False),
+                ("http://inbox.hera.lan/item/2805c8d5d9dfcc11", False),            # an http link
+                ("https://inbox.hera.lan.example.com/stream", False),              # another host
+                ("https://inboxxhera.lan/stream", False),                          # the dots are dots
+                ("https://inbox.vulcan.lan/stream", False),                        # the origin until 2026-11-18
                 ("agentinbox://stream", False))                                    # the native app's link
 
 
@@ -85,7 +86,7 @@ class PatternTests(unittest.TestCase):
 
     def test_patterns_refuse_a_final_newline(self):
         # Review Focus 5
-        for name, value in (("tag_re", "2805c8d5d9dfcc11"), ("group_re", "health"), ("link_re", "https://inbox.vulcan.lan/stream"),
+        for name, value in (("tag_re", "2805c8d5d9dfcc11"), ("group_re", "health"), ("link_re", "https://inbox.hera.lan/stream"),
                             ("level_re", "active"), ("kind_re", "open"), ("button_id_re", ACTION_VECTORS[0][0])):
             with self.subTest(name=name):
                 self.assertTrue(matches(PATTERNS[name], value))
@@ -207,7 +208,7 @@ class StructureTests(unittest.TestCase):
         text = PACKAGE_FILE.read_text()
         self.assertNotIn("verify_ssl: false", text)
         # the one address in the package is the link pattern's own origin; every other lives in secrets.yaml
-        self.assertEqual(re.findall(r"https?://\S+", text), [r"https://inbox\.vulcan\.lan/(?:item/[0-9a-f]{16}|stream)\Z'"])
+        self.assertEqual(re.findall(r"https?://\S+", text), [r"https://inbox\.hera\.lan/(?:item/[0-9a-f]{16}|stream)\Z'"])
 
 
 _IS_NUMERIC = re.compile(r"^[+-]?(?!0\d)\d*(?:\.\d*)?$")
@@ -291,12 +292,12 @@ class RenderTests(unittest.TestCase):
             for title in (text, ""):
                 with self.subTest(text=text, title=title):
                     call = {"v": 1, "op": "notify", "title": title, "body": text, "level": "passive", "tag": TAG,
-                            "group": GROUP, "url": f"https://inbox.vulcan.lan/item/{TAG}", "action_data": {"tag": TAG}, "buttons": []}
+                            "group": GROUP, "url": f"https://inbox.hera.lan/item/{TAG}", "action_data": {"tag": TAG}, "buttons": []}
                     scope = self.variables(sequence[2]["variables"], {"call": call})
                     branch = sequence[3]["then" if title else "else"][0]
                     data = self.render(branch["data"], scope)
                     expected = {"message": text, "data": {"push": {"interruption-level": "passive", "sound": "none"},
-                                                          "tag": TAG, "group": GROUP, "url": f"https://inbox.vulcan.lan/item/{TAG}",
+                                                          "tag": TAG, "group": GROUP, "url": f"https://inbox.hera.lan/item/{TAG}",
                                                           "action_data": {"tag": TAG}, "actions": []}}
                     self.assertEqual(data, {"title": title, **expected} if title else expected)
 

@@ -789,7 +789,7 @@ def test_a_loopback_listener_whose_port_is_held_is_logged_by_its_name_and_serves
             await listeners.retry()
             assert (listeners.missing, listeners.addresses) == ([], [("127.0.0.1", port)])
             async with aiohttp.ClientSession() as session:
-                # The request as the proxies hand it on (C0.7, CC-77): one with no forwarded address would be logged
+                # The request as hera's nginx hands it on (C0.7, CC-77): one with no forwarded address would be logged
                 # too, as `proxy.no_forwarded_address`, this gateway being production's.
                 async with session.post(f"http://127.0.0.1:{port}/v1/breaker/reset", data=b"{}",
                                         headers=forwarded("192.168.1.50")) as r:

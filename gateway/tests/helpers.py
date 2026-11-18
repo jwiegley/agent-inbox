@@ -612,9 +612,10 @@ def enrol(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -
     return device
 
 
-# The web mode (C0.7) as the tests have it: the origin that production's pages come by, Vulcan's address as hera sees
-# it, and the fixture bundle's id and its one script.
-WEB_ORIGIN = "https://inbox.vulcan.lan"
+# The web mode (C0.7) as the tests have it: the origin that production's pages come by; the address, as hera sees it,
+# of a further proxy in front of hera's own nginx, which production has none of (John's decision of 2026-11-18) and
+# which a test names in `forwarders` itself; and the fixture bundle's id and its one script.
+WEB_ORIGIN = "https://inbox.hera.lan"
 FORWARDER = "192.168.1.2"
 BUNDLE_ID = "ab" * 32
 ASSET = "app-0a1b2c3d.js"
@@ -646,18 +647,15 @@ def web_bundle(root: Path) -> Path:
 def as_loopback(ctx: Context, **over: object) -> Context:
     """Turn the context `ctx` to the web mode in place, and return it: its configuration with `listen = "loopback"`,
     `lan` and `wg` 127.0.0.1 and `web_root` the fixture bundle, made under the state directory's `dist`
-    (`web_bundle`); in production `origin` WEB_ORIGIN, the one origin a pairing may name, and `forwarders` FORWARDER
-    alone; in development `origin` the loopback origin of the context's port, the one origin likewise, and no
-    forwarder; then `over` applied to the configuration. The context's pin is None, a loopback gateway having no TLS
-    identity."""
+    (`web_bundle`); in production `origin` WEB_ORIGIN, the one origin a pairing may name; in development `origin` the
+    loopback origin of the context's port, the one origin likewise; in both no forwarder, hera's own nginx being the
+    one proxy, so that a test of a further proxy in front passes `forwarders=(FORWARDER,)`; then `over` applied to
+    the configuration. The context's pin is None, a loopback gateway having no TLS identity."""
     cfg = ctx.cfg
-    if cfg.env == "prod":
-        origin, forwarders = WEB_ORIGIN, (FORWARDER,)
-    else:
-        origin, forwarders = loopback_origin(cfg.port), ()
+    origin = WEB_ORIGIN if cfg.env == "prod" else loopback_origin(cfg.port)
     cfg = dataclasses.replace(cfg, listen="loopback", lan=LOOPBACK, wg=LOOPBACK,
                               web_root=web_bundle(cfg.state_dir / "dist"), origin=origin, origins=(origin,),
-                              forwarders=forwarders)
+                              forwarders=())
     ctx.cfg = dataclasses.replace(cfg, **over)
     ctx.pin = None
     return ctx
@@ -682,9 +680,21 @@ def enrol_web(ctx: Context, sig: int = 1, name: str = "Phone Safari", *, confirm
 
 
 def forwarded(client: str) -> dict[str, str]:
-    """The `X-Forwarded-For` header as hera's nginx hands it on for a request of `client`'s that came through Vulcan:
-    the client's address, as Vulcan set it, and then Vulcan's own, FORWARDER, which hera's nginx appended."""
+    """The `X-Forwarded-For` header as hera's nginx, the one proxy, hands it on for a request of `client`'s that
+    sent none of its own: `client`'s address, which is that nginx's peer's, and nothing else."""
+    return {"X-Forwarded-For": client}
+
+
+def fronted(client: str) -> dict[str, str]:
+    """The header as hera's nginx hands it on for a request of `client`'s that came through a further proxy in
+    front, one that `forwarders` names: the client's address, as that proxy set it, and then the proxy's own,
+    FORWARDER, which hera's nginx appended."""
     return {"X-Forwarded-For": f"{client}, {FORWARDER}"}
+
+
+# The two set-ups of the web mode (C0.7), each as its `forwarders` and the header that a client's request arrives with
+# in it: hera's nginx alone, which is production's, and a further proxy in front of it.
+SET_UPS = (((), forwarded), ((FORWARDER,), fronted))
 
 
 PUSH_CONTACT = "mailto:push@example.invalid"  # a `push_contact` for tests: the VAPID `sub` (C7.10)

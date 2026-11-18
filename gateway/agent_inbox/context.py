@@ -82,7 +82,7 @@ class Context:
     ha_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
     ha_unsettled: dict[str, str] = field(default_factory=dict)
     # True once a production gateway in `loopback` mode took a request that carried no forwarded address (C0.7,
-    # CC-77), which the proxies before it never send: logged once, as `proxy.no_forwarded_address`, when it turns,
+    # CC-77), which hera's nginx before it never sends: logged once, as `proxy.no_forwarded_address`, when it turns,
     # and it stays so until the next start. A browser's own request, which carries `Sec-Fetch-Site` and no `Origin`
     # that is gateway.toml's `origin`, and a call of `/v1/ha/*` never turn it (`api.app._client`): a dropped header
     # shows at the client's first POST, and a GET alone shows nothing.

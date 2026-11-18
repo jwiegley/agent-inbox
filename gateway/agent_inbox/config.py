@@ -56,13 +56,13 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _PRIVATE_LAN = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
 # The listener mode (C0.1, C0.7): `addresses`, the default, is the two TLS listeners on `lan` and `wg`; `loopback` is
-# one plain HTTP listener on LOOPBACK at `port`, behind the two proxies, and the only mode that takes WEB_KEYS.
+# one plain HTTP listener on LOOPBACK at `port`, behind hera's own nginx, and the only mode that takes WEB_KEYS.
 LISTEN_MODES = ("addresses", "loopback")
 # The web mode's three keys, in the order in which a missing one is named: each stands only with `listen = "loopback"`.
 WEB_KEYS = ("origin", "web_root", "forwarders")
 LOOPBACK = "127.0.0.1"
 HTTPS_PORT, HTTP_PORT = 443, 80  # each scheme's own port, which a browser's origin never spells (`origin`)
-FORWARDERS_MOST = 4  # how many proxies' addresses `forwarders` may name
+FORWARDERS_MOST = 4  # how many proxies' addresses `forwarders` may name; none where hera's nginx is the one proxy
 # The development gateway's bundle where gateway.toml names none: the checkout's own build of the web client.
 DEV_WEB_ROOT = Path(__file__).resolve().parents[2] / "web" / "dist"
 # `origin`'s form, whole (C0.7): `https://`, a host and an optional port. The host is lowercase labels of 1 to 63
@@ -216,7 +216,7 @@ class Config(StatePaths):
     origin: str | None  # where printed links point (C0.7); None in `addresses` mode
     origins: tuple[str, ...]  # the origins a pairing may name, `origin` first; () in `addresses` mode
     web_root: Path | None  # the directory that holds the web client's bundle; None in `addresses` mode
-    forwarders: tuple[str, ...]  # the proxies whose word on a client's address is taken; () in `addresses` mode
+    forwarders: tuple[str, ...]  # the proxies before hera's nginx whose word on a client is taken; () with none
     push_contact: str | None  # the VAPID `sub` (C7.10); None while web push is off
 
 
@@ -367,7 +367,9 @@ def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Pat
     ValueError says the form: an https origin, which in development may also be the gateway's own loopback origin,
     and which never spells its scheme's own port, refused by a line of its own (`_spells_its_schemes_port`); an
     absolute path once `~` is expanded, of which nothing is read here; and a list of unicast IPv4 addresses in their
-    canonical spelling, each once, 1 to FORWARDERS_MOST of them in production and none to that many in development.
+    canonical spelling, each once, none to FORWARDERS_MOST of them in production and in development alike. The empty
+    list is production's own where hera's nginx is the one proxy (John's decision of 2026-11-18), and production
+    still requires the key, so that `forwarders = []` is written on purpose and never the result of a line left out.
     `origins` is `origin`, and in development the loopback origin after it unless that is `origin` itself."""
     dev = env == "dev"
     if not dev:
@@ -385,11 +387,10 @@ def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Pat
     if web_root is None:
         raise ValueError("gateway.toml: web_root must be an absolute path")
     forwarders = raw.get("forwarders", [])
-    fewest = 0 if dev else 1
-    if not (isinstance(forwarders, list) and fewest <= len(forwarders) <= FORWARDERS_MOST
+    if not (isinstance(forwarders, list) and len(forwarders) <= FORWARDERS_MOST
             and all(_forwarder(entry) for entry in forwarders) and len(set(forwarders)) == len(forwarders)):
-        raise ValueError(f"gateway.toml: forwarders must be a list of {fewest} to {FORWARDERS_MOST} IPv4 addresses, "
-                         "each once")
+        raise ValueError(f"gateway.toml: forwarders must be a list of none to {FORWARDERS_MOST} IPv4 addresses, each "
+                         "once")
     origins = (origin, own) if dev and origin != own else (origin,)
     return origin, origins, web_root, tuple(forwarders)
 

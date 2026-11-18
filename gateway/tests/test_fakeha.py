@@ -515,7 +515,7 @@ def test_the_packages_payloads_are_rendered_as_home_assistant_hands_them_over(tm
 
 
 def test_the_packages_literal_is_the_production_link_and_the_fake_supplies_every_other_origins(tmp_path):
-    literal = r"^https://inbox\.vulcan\.lan/(?:item/[0-9a-f]{16}|stream)\Z"
+    literal = r"^https://inbox\.hera\.lan/(?:item/[0-9a-f]{16}|stream)\Z"
     assert f"link_re: '{literal}'" in hapackage.PACKAGE.read_text(encoding="utf-8")
     assert hapackage.link_re_for(WEB_ORIGIN) == literal
     assert hapackage.link_re_for(None) == hapackage.NATIVE_LINK_RE == r"^agentinbox://(?:item/[0-9a-f]{16}|stream)\Z"
@@ -525,11 +525,12 @@ def test_the_packages_literal_is_the_production_link_and_the_fake_supplies_every
         return hapackage.problems({**EXAMPLE, "url": url, "buttons": [{**EXAMPLE["buttons"][-1], "uri": url}]}, **kw)
 
     assert taken(WEB_ORIGIN + "/item/2805c8d5d9dfcc11") == [] and taken(WEB_ORIGIN + "/stream") == []
-    for url in ("http://inbox.vulcan.lan/stream", "https://inbox.vulcan.lan.example.com/stream",
-                "https://inboxxvulcan.lan/stream", "https://inbox-dev.vulcan.lan/stream", "agentinbox://stream",
-                "https://inbox.vulcan.lan/stream\n", "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11?x=1",
-                "https://john@inbox.vulcan.lan/stream", "https://inbox.vulcan.lan:8443/stream",
-                "https://INBOX.vulcan.lan/stream"):
+    for url in ("http://inbox.hera.lan/stream", "https://inbox.hera.lan.example.com/stream",
+                "https://inboxxhera.lan/stream", "https://inbox-dev.hera.lan/stream", "agentinbox://stream",
+                "https://inbox.vulcan.lan/stream",                          # production's origin until 2026-11-18
+                "https://inbox.hera.lan/stream\n", "https://inbox.hera.lan/item/2805c8d5d9dfcc11?x=1",
+                "https://john@inbox.hera.lan/stream", "https://inbox.hera.lan:8443/stream",
+                "https://INBOX.hera.lan/stream"):
         assert taken(url) == ["url", "button 1"], url
     dev = hapackage.link_re_for("http://127.0.0.1:7444")
     assert taken("http://127.0.0.1:7444/stream", link_re=dev) == []
@@ -890,7 +891,7 @@ def test_the_tap_command_lists_what_stands_and_runs_the_buttons_that_post_nothin
                     {"button": "open", "title": "Open", "auth": False}]}]
     assert LATER["id"] not in said.out                                      # the list shows no nonce
     assert main([*command, TAG, "open"]) == 0
-    assert capsys.readouterr().out == "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11\n"
+    assert capsys.readouterr().out == "https://inbox.hera.lan/item/2805c8d5d9dfcc11\n"
     assert main([*command, TAG, "1"]) == 1                                  # the first step of a risky answer
     said = capsys.readouterr()
     assert (said.out, said.err) == ("", "needs unlock\n")

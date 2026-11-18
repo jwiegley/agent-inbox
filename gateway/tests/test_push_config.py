@@ -10,7 +10,7 @@ from agent_inbox.config import (KEYS, VAPID_FILE, VAPID_KEYCHAIN_ARGV, load_conf
                                 vapid_key_of)
 
 DEV = 'listen = "loopback"\n'
-PROD = ('listen = "loopback"\norigin = "https://inbox.vulcan.lan"\nweb_root = "/srv/inbox-web"\n'
+PROD = ('listen = "loopback"\norigin = "https://inbox.hera.lan"\nweb_root = "/srv/inbox-web"\n'
         'forwarders = ["192.168.1.2"]\n')
 CONTACT = 'push_contact = "mailto:push@example.invalid"\n'
 ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551     # P-256's: no scalar reaches it

@@ -40,7 +40,7 @@ REFUSED = [
     "https://notify.windows.com/x", "https://xfcm.googleapis.com/x", "https://sub.fcm.googleapis.com/x",
     "https://updates.push.services.mozilla.com.example.org/x", "https://mozilla.com/x",
     "https://17.0.0.1/x", "https://127.0.0.1/x", "https://localhost/x", "https://xn--fcm-googleapis-com.example/x",
-    "https://inbox.vulcan.lan/v1/ha/answer", "https://hera.lan/x"]
+    "https://inbox.hera.lan/v1/ha/answer", "https://hera.lan/x"]
 ALLOWED = [
     (FCM, "fcm.googleapis.com"),
     ("https://updates.push.services.mozilla.com/wpush/v2/gAAAAA", "updates.push.services.mozilla.com"),
