@@ -46,6 +46,12 @@ export function rowActionName(action: RowAction): string {
   }
 }
 
+// Whether the action starts a write to hera, whose control then waits while
+// a write of the row's is under way; the others open something or copy.
+export function startsWrite(action: RowAction): boolean {
+  return action.type === "answer" || action.type === "read" || action.type === "chat" || action.type === "notAQuestion";
+}
+
 export interface RowActions {
   // The swipe from the leading edge: the item's answers, or only Open.
   leading: RowAction[];
@@ -129,6 +135,16 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   menu.push({ type: "copyId" });
 
   return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu };
+}
+
+// The writes a row offers, by its buttons, its menu, a swipe or a key, each
+// by a word of its own: `answer:<key>` for an answer, and the action's type
+// for Mark read, Chat and Not a question. The menu holds both swipes'
+// actions, so it names them all. The list's stillness reads them at each
+// drawing, to hold a row whose writes have grown where it stands
+// (stillness.ts).
+export function offeredWrites(actions: RowActions): string[] {
+  return actions.menu.filter(startsWrite).map((action) => (action.type === "answer" ? "answer:" + action.key : action.type));
 }
 
 // A key pressed on the selected row of the stream (section 8): a digit, as

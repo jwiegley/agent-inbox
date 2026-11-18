@@ -100,7 +100,7 @@ class Screen {
   draw(): void {
     this.drawn.update(this.model, false, () => null);
     this.rows.drew(streamScreen({ view: this.model.view.get(), drawn: this.drawn, local: this.local, rowCopies: this.rowCopies, openGroups: this.open, synced: true, lastSyncedMs: T0,
-      nowMs: this.now, timeZone: LA }), (id) => this.drawn.digestMovesOf(id));
+      nowMs: this.now, timeZone: LA }), (id) => this.drawn.digestMovesOf(id), { local: this.local, fullSwipe: true });
   }
 
   // Time passes, and the screen is drawn again.
@@ -219,6 +219,8 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
     screen.rowCopies = new Map([[POSITRON, fetched]]);
     screen.pass(5_000);
     expect(screen.rows.item(POSITRON)).toEqual(fetched);
+    // The text came with that drawing: the row's writes have grown where it stood, and wait their settle time (the residual round's D1).
+    screen.pass(LIST_SETTLE_MS);
     screen.rows.act(POSITRON, { type: "read" }, MENU);
     expect(screen.calls.map((call) => [call.op, call.item.ask, call.item.asker.title])).toEqual([["read", "Retry the shard on gpu-7?", "pos-train"]]);
     // The purge empties the session's copies and the screen draws again: the rows' writes hold the withheld form from then on.
@@ -226,6 +228,41 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
     screen.local = NO_MARKS;
     screen.take([withheld, second]);
     expect([screen.rows.item(POSITRON)?.ask, screen.rows.item(POSITRON)?.withheld]).toEqual([null, true]);
+  });
+
+  // The screens' fix wave, slice T's finding (the residual round's D1). A
+  // routine Positron row is drawn withheld, with Open where its answers will
+  // stand, and a digit on it opens the item. Its text arrives: the answers
+  // take Open's place, under the same digest and at the same place. For the
+  // list's settle time the row's controls that start a write wait, and no
+  // button, no item of its menu, no swipe and no key writes anything: a digit
+  // only selects the row, since the words it would answer came that instant.
+  it("theAnswersOfARowWhoseTextHasJustComeAreHeldFromEveryWayToAWrite", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const retry: RowAction = { type: "answer", key: "1", title: "1", label: "Retry", recommended: true };
+    const screen = settled([withheld, second]);
+    screen.selection.selected.set(POSITRON);
+    expect([screen.rows.waits(POSITRON), screen.key({ type: "choose", index: 0 })]).toEqual([false, { type: "open", id: POSITRON }]);
+    // The text arrives, and the screen draws the row with its answers.
+    screen.rowCopies = new Map([[POSITRON, fetched]]);
+    screen.draw();
+    expect([screen.drawn.digestMovesOf(POSITRON), screen.rows.item(POSITRON)?.withheld, screen.rows.waits(POSITRON), screen.rows.waits(SECOND)]).toEqual([0, false, true, false]);
+    screen.hover(POSITRON);
+    screen.rows.act(POSITRON, retry, CLICK);
+    screen.rows.act(POSITRON, retry, MENU);
+    screen.rows.act(POSITRON, { type: "read" }, MENU);
+    screen.rows.swipeAnswer(POSITRON, "1", true, 0);
+    screen.rows.answer(POSITRON, "1", KEY);
+    expect([screen.key({ type: "choose", index: 0 }), screen.key({ type: "markReadOrDone" })]).toEqual([{ type: "select", id: POSITRON }, { type: "select", id: POSITRON }]);
+    screen.pass(LIST_SETTLE_MS - 1);
+    screen.rows.act(POSITRON, retry, MENU);
+    expect([screen.key({ type: "choose", index: 0 }), screen.rows.waits(POSITRON), screen.calls]).toEqual([{ type: "select", id: POSITRON }, true, []]);
+    // Once the time has passed the row answers, on the copy it is drawn from.
+    screen.pass(1);
+    expect([screen.rows.waits(POSITRON), screen.key({ type: "choose", index: 0 })]).toEqual([false, { type: "answer", id: POSITRON, key: "1" }]);
+    expect(screen.calls.map((call) => [call.op, call.key, call.path, call.item.ask])).toEqual([["answer", "1", "keyboard", "Retry the shard on gpu-7?"]]);
   });
 
   // A row in an unreachable host's group, open: hera would refuse an answer

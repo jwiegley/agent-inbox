@@ -321,7 +321,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const draw = (): El[] => {
       drawn.update(model, false, () => null);
       const screen = streamScreen({ view: model.view.get(), drawn, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
-      writes.drew(screen, (id) => drawn.digestMovesOf(id));
+      writes.drew(screen, (id) => drawn.digestMovesOf(id), { local, fullSwipe: true });
       return screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type !== "item" ? [] : expand(Row({ ...PLAIN, row, controls: rowControls(row,
         { writes, local, fullSwipe: true, menuId: null, picked: null },
         { onAct: (id, action, press) => void writes.act(id, action, press), onMenu: () => undefined, onPick: () => undefined }) })) as El[]));
@@ -388,7 +388,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     model.update([poll], counts, null, NO_MARKS);
     drawn.update(model, false, () => null);
     writes.drew(streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
-      timeZone: LA }), (id) => drawn.digestMovesOf(id));
+      timeZone: LA }), (id) => drawn.digestMovesOf(id), { local: NO_MARKS, fullSwipe: true });
     now += 5_000;
     const selection = new StreamSelection();
     selection.selected.set(POLL);
@@ -443,7 +443,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       drawn.update(model, false, () => null);
       const screen = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
         timeZone: LA });
-      writes.drew(screen, (id) => drawn.digestMovesOf(id));
+      writes.drew(screen, (id) => drawn.digestMovesOf(id), { local: NO_MARKS, fullSwipe: true });
       const rows = screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type === "item" ? [row] : []));
       const of = (id: string): RowControls => rowControls(rows.find((row) => row.itemId === id)!, { writes, local: NO_MARKS, fullSwipe: true, menuId, picked }, hands);
       const controls = of(POLL);
@@ -1281,7 +1281,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The rows' writes go through the session's flow, a swipe's answer through the session, and are timed by the page's clock.
     expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
     // They are told of each drawing in the drawing itself, with the one value core gives, whose rows carry the items they were drawn from.
-    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*writes\.drew\(screen, \(id\) => drawn\.digestMovesOf\(id\)\);/);
+    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*writes\.drew\(screen, \(id\) => drawn\.digestMovesOf\(id\), \{ local, fullSwipe \}\);/);
     // The screen derives no item of its own and makes no version: it keeps none (the screens' review, U4, U5 and U16), and asks the
     // session's store for a kept row's item, the tag a row opens at, and a row's kind and age alone.
     expect(text).not.toMatch(/ItemCopies|mergeDisplay|rowVersion|Shown<|asDrawn|copies\.show/);

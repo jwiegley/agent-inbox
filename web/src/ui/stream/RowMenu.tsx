@@ -11,7 +11,7 @@
 // here: neither as an item of the menu nor as a button of the row.
 import type { VNode } from "preact";
 import { more } from "../../core/lines";
-import { rowActionName } from "../../core/stream/rowActions";
+import { rowActionName, startsWrite } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
 import type { IconName } from "../icons";
 import { Button } from "../look/Button";
@@ -37,11 +37,9 @@ export function drawnActions(actions: readonly RowAction[]): RowAction[] {
   return actions.filter((action) => action.type !== "doneForNow");
 }
 
-// Whether the action starts a write to hera, whose control then waits while
-// a write of the row's is under way; the others open something or copy.
-export function startsWrite(action: RowAction): boolean {
-  return action.type === "answer" || action.type === "read" || action.type === "chat" || action.type === "notAQuestion";
-}
+// Whether an action starts a write to hera is core's to say (rowActions.ts),
+// since the list's stillness reads it too; the rows' drawings take it here.
+export { startsWrite };
 
 // The item of the menu of `actions` that takes the focus as the menu opens,
 // by its code: the first that starts no write, so that a key which reaches

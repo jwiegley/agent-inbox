@@ -625,7 +625,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // to its place or to a newer version. And the screen is drawn again once
   // the first wait that runs has had its time, by a timer that an earlier
   // end brings forward.
-  writes.drew(screen, (id) => drawn.digestMovesOf(id));
+  writes.drew(screen, (id) => drawn.digestMovesOf(id), { local, fullSwipe });
   // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
   void signalOf(writes.busy).value;
   void settled.value;

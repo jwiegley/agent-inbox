@@ -31,6 +31,8 @@ import type { Shown } from "../item/copies";
 import type { AnswerPath } from "../net/endpoints";
 import { Cell } from "../observe";
 import type { Item } from "../wire/item";
+import type { LocalState } from "./local";
+import { offeredWrites, rowActions } from "./rowActions";
 import type { RowAction } from "./rowActions";
 import type { ScreenRow, StreamScreenModel } from "./screen";
 import type { StreamKeyEffect, StreamKeyParams, StreamSelection } from "./selection";
@@ -73,10 +75,14 @@ export class RowWrites {
 
   // The screen drew `screen`: the item each row was drawn from is kept for
   // the presses that follow, and the list's stillness is told which place
-  // each row stands at and, by `movesOf` (the drawn stream's digestMovesOf),
-  // which version it shows. The screen calls it in the drawing itself, so
-  // that no drawing has a live control on a row these have not judged.
-  drew(screen: StreamScreenModel, movesOf: (id: string) => number): void {
+  // each row stands at, by `movesOf` (the drawn stream's digestMovesOf)
+  // which version it shows, and which writes it offers: what rowActions
+  // gives of the item it is drawn from under `offers`, the device's marks and
+  // the session's full-swipe rule, by which the screen makes the row's
+  // controls too (the row's `rowControls`). The screen calls it in the
+  // drawing itself, so that no drawing has a live control on a row these
+  // have not judged.
+  drew(screen: StreamScreenModel, movesOf: (id: string) => number, offers: { local: LocalState; fullSwipe: boolean }): void {
     const rows = new Map<string, DrawnRow>();
     const walk = (drawn: readonly ScreenRow[]): void => {
       for (const row of drawn) {
@@ -86,7 +92,7 @@ export class RowWrites {
     };
     for (const run of screen.runs) walk(run.rows);
     this.#rows = rows;
-    this.still.note(placesOf(screen, movesOf), this.#now());
+    this.still.note(placesOf(screen, movesOf, (row) => offeredWrites(rowActions(row.item, offers.local, offers.fullSwipe, row.grouped))), this.#now());
   }
 
   // The item the row of `id` was last drawn from; null for an item with no
@@ -103,7 +109,8 @@ export class RowWrites {
 
   // Whether the controls of the row of the item `id` that start a write
   // wait, and are drawn so: a write of the row's is under way, the row has
-  // just come to its place, or it was just drawn anew for a changed version.
+  // just come to its place, its writes have just grown where it stands, or
+  // it was just drawn anew for a changed version.
   waits(id: string): boolean {
     return this.busy.get().has(id) || this.still.waiting(id, this.#now());
   }
@@ -164,11 +171,14 @@ export class RowWrites {
   // version drawn, and every effect is handed back, since selecting a row,
   // opening an item and the undo are the screen's. `p` is what the screen
   // reads for the key: the model, the groups that are open, the device's
-  // marks, and where the focus and the selected row are on the page.
+  // marks, and where the focus and the selected row are on the page. A row
+  // whose writes have just grown where it stands is to a key as one just
+  // drawn anew for a changed version: the key only selects it.
   key(action: KeyAction, selection: StreamSelection, p: Omit<StreamKeyParams, "item" | "unreachable" | "changed">): StreamKeyEffect {
+    const now = this.#now();
     const effect = selection.effect(action, {
       model: p.model, openGroups: p.openGroups, local: p.local, focused: p.focused, inView: p.inView,
-      item: (id) => this.item(id), unreachable: (id) => this.grouped(id), changed: (id) => this.still.changed(id, this.#now()),
+      item: (id) => this.item(id), unreachable: (id) => this.grouped(id), changed: (id) => this.still.changed(id, now) || this.still.grew(id, now),
     });
     if (effect?.type === "answer") this.answer(effect.id, effect.key, { by: "key" });
     else if (effect?.type === "read") this.write(effect.id, { type: "read" }, { by: "key" });
