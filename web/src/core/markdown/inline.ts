@@ -34,8 +34,13 @@
 //    and emphasis either. An address in angle brackets there is text of the
 //    label, brackets and all, and what it holds is read as any text of the
 //    label is: were it a link, the words of one link would open another. A
-//    `!` directly before such a link is dropped: an image is a link, and is
-//    never fetched. Anything else leaves the `[`, and the `!`, as text.
+//    label with nothing to read, whose spans hold no character or none but
+//    white space, makes no link: an anchor needs words to be tapped, and a
+//    link that the link rule refuses is drawn as its label alone, which
+//    would be nothing. A `!` directly before a link is dropped: an image is
+//    a link, and is never fetched. Anything else leaves the `[`, and the
+//    `!`, as text, so an image written with no words for it stands as it
+//    was written.
 // 5. Strong and emphasis. A run of `*`, or of `_`, of length 2 is the strong
 //    delimiter and of length 1 the emphasis delimiter; a longer run is text.
 //    A run opens when a character that is not white space follows it and,
@@ -79,7 +84,8 @@
 // - code: what stood between the backticks, verbatim.
 // - strong, em: their content's spans.
 // - link: `dest` is the destination as the text wrote it, unjudged, and the
-//   children are the label's spans, none of them a link at any depth; an
+//   children are the label's spans, none of them a link at any depth and
+//   one of them at least with a character that is not white space; an
 //   address in angle brackets has itself for its one text child.
 export type InlineSpan =
   | { type: "text"; text: string }
@@ -110,6 +116,8 @@ const ESCAPABLE = "\\`*_[]()<>!";
 // What an address in angle brackets begins with.
 const ADDRESS_OPENS = "<https://";
 const WHITE_SPACE = /\p{White_Space}/u;
+// A character to read: any that is not white space.
+const TO_READ = /\P{White_Space}/u;
 const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 
 // The character that begins at `at`, a pair of surrogates being one; none at the text's end.
@@ -231,7 +239,11 @@ class Reader {
     if (close >= text.length) return null;
     const end = this.#destinationEnd(close);
     if (end < 0) return null;
-    this.#add({ type: "link", dest: text.slice(close + 2, end), children: new Reader(text.slice(open + 1, close), this.#depth + 1, false).read() });
+    const children = new Reader(text.slice(open + 1, close), this.#depth + 1, false).read();
+    // A label with nothing to read holds no bracket, so it is read here for this `[` alone: twice where a `!`
+    // stands before it, at the `!` and at the `[`.
+    if (!TO_READ.test(inlineText(children))) return null;
+    this.#add({ type: "link", dest: text.slice(close + 2, end), children });
     return end + 1;
   }
 

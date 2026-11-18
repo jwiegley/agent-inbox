@@ -98,6 +98,7 @@ function seen(spans: readonly InlineSpan[], around: number, into: Seen): Seen {
       if (around > INLINE_DEPTH || (around === INLINE_DEPTH && !address)) into.wrong.push("too deep: " + span.type);
       if (span.type === "link") {
         if (typeof span.dest !== "string" || span.dest === "" || WHITE_SPACE.test(span.dest)) into.wrong.push("a destination with white space or none: " + JSON.stringify(span.dest));
+        if (Array.isArray(span.children) && !/\P{White_Space}/u.test(inlineText(span.children))) into.wrong.push("a link with nothing to read: " + JSON.stringify(span.dest));
         if (address) into.maybe += kept(span.dest).length;
         else into.gone += kept(span.dest).length;
       }
@@ -187,7 +188,10 @@ function model(text: string, depth = 0, links = true): InlineSpan[] {
     let end = close + 2;
     while (end < text.length && text[end] !== "(" && text[end] !== ")" && !WHITE_SPACE.test(text[end] ?? "")) end++;
     if (end === close + 2 || text[end] !== ")") return null;
-    return { span: { type: "link", dest: text.slice(close + 2, end), children: model(text.slice(open + 1, close), depth + 1, false) }, end: end + 1 };
+    const children = model(text.slice(open + 1, close), depth + 1, false);
+    // A label with nothing to read makes no link.
+    if (!/\P{White_Space}/u.test(inlineText(children))) return null;
+    return { span: { type: "link", dest: text.slice(close + 2, end), children }, end: end + 1 };
   };
   let at = 0;
   while (at < text.length) {
@@ -363,6 +367,33 @@ describe("inline Markdown's small subset (P3, E14)", () => {
     expect([addressInALabel > 1_000, addressOutside > 1_000]).toEqual([true, true]);
   });
 
+  // R23: a link with nothing to read is no link. An anchor with no words is
+  // one John cannot tap, and a link the link rule refuses is drawn as its
+  // label alone, which would be nothing: so the text stands as it was
+  // written, and no character of it is lost.
+  it("aLinkWithNothingToReadIsItsSourceText", () => {
+    for (const text of ["[](https://example.com)", "![](https://example.com/x.png)", "![](http://example.com/x.png)", "[](javascript:alert)", "[ ](https://example.com)",
+                        "![\t\n](https://example.com/x.png)", "see ![](https://example.com/a.png) and [](https://example.com/b)"]) {
+      expect(parseInline(text).map(written), JSON.stringify(text)).toEqual([T(text)]);
+      expect(inlineText(parseInline(text)), JSON.stringify(text)).toBe(text);
+    }
+    // And over texts drawn from marks and from labels with nothing in them: every link has words.
+    const next = seeded(4);
+    const failed: string[] = [];
+    let emptyLabel = 0;
+    let withLink = 0;
+    for (let count = 0; count < 20_000; count++) {
+      const text = drawn(next, 60, [...WORDS, ...PHRASES, "[]", "![](c)", "[ ](d)", "[` `]", "](https://b)"]);
+      const spans = parseInline(text);
+      if (labels(spans).some((label) => !/\P{White_Space}/u.test(label))) failed.push(JSON.stringify(text));
+      if (/\[(?:\s*|` `)\]\([^\s()]+\)/.test(text)) emptyLabel++;
+      if (labels(spans).length > 0) withLink++;
+    }
+    expect(failed).toEqual([]);
+    // The texts drawn do hold what the test is about, and links with words beside them.
+    expect([emptyLabel > 1_000, withLink > 1_000]).toEqual([true, true]);
+  });
+
   it("the text a reader sees is each text's and each code span's, a link's children's among them", () => {
     expect(inlineText([])).toBe("");
     expect(inlineText(parseInline("use `ls -la` now"))).toBe("use ls -la now");
@@ -424,7 +455,18 @@ describe("inline Markdown's small subset (P3, E14)", () => {
       ["[a [b c](https://example.com)", [T("[a "), L("https://example.com", T("b c"))]],
       ["[a \\] b](https://example.com)", [L("https://example.com", T("a ] b"))]],
       ["[a `]` b](https://example.com)", [L("https://example.com", T("a "), C("]"), T(" b"))]],
-      ["[](https://example.com)", [L("https://example.com")]],
+      // A label with nothing to read makes no link (R23): the text stands as written, the `!` of an image too.
+      ["[](https://example.com)", [T("[](https://example.com)")]],
+      ["![](https://example.com/x.png)", [T("![](https://example.com/x.png)")]],
+      ["![](http://example.com/x.png)", [T("![](http://example.com/x.png)")]],
+      ["[ ](https://example.com)", [T("[ ](https://example.com)")]],
+      ["[\u00a0\n](https://example.com)", [T("[\u00a0\n](https://example.com)")]],
+      ["[` `](https://example.com)", [T("["), C(" "), T("](https://example.com)")]],
+      ["a [](b) [c](d) ![](e)", [T("a [](b) "), L("d", T("c")), T(" ![](e)")]],
+      ["[[](a)](b)", [L("b", T("[](a)"))]],
+      ["*[](a)*", [E(T("[](a)"))]],
+      ["[.](https://example.com)", [L("https://example.com", T("."))]],
+      ["[\\ ](https://example.com)", [L("https://example.com", T("\\ "))]],
       ["[a](b)c)", [L("b", T("a")), T("c)")]],
       // Rule 4 is off in the whole of a label, in its strong and its emphasis too.
       ["[**[a](https://a.example)**](https://b.example)", [L("https://b.example", S(T("[a](https://a.example)")))]],
@@ -503,12 +545,18 @@ describe("inline Markdown's small subset (P3, E14)", () => {
   });
 
   it("searches that fail are remembered, whatever the marks and however they lie", () => {
-    const units = ["[a ", "]a ", "[a](", "[a](b ", "*a **b _c __d ", "![", "<https://a ", "<https://a`> [ ", "`a ``b ```c ", "[[[[", "]]]]", "\\[\\*", "_a* *b_ "];
+    const units = ["[a ", "]a ", "[a](", "[a](b ", "*a **b _c __d ", "![", "<https://a ", "<https://a`> [ ", "`a ``b ```c ", "[[[[", "]]]]", "\\[\\*", "_a* *b_ ",
+                   "[](b) ", "![ ](b)", "![` `](b", "[<https://a>](b) "];
     for (const unit of units) {
       const text = unit.repeat(20_000), started = performance.now();
       expect(inlineText(parseInline(text)).length, unit).toBeLessThanOrEqual(text.length);
       expect(performance.now() - started, unit).toBeLessThan(1_000);
     }
+    // A label with nothing to read is read for its one `[` and then as the text it is, however long it is: here
+    // each of three is 20,000 code spans of one space, and what is shown is the text less their backticks.
+    const blank = "![" + " ` ` ".repeat(20_000) + "](b)", began = performance.now();
+    expect(inlineText(parseInline(blank.repeat(3))).length).toBe((blank.length - 40_000) * 3);
+    expect(performance.now() - began).toBeLessThan(1_000);
     // What one search found is told to another only from a place both stand on. Here the first star's search reads
     // the backticks as code and finds no closer; the second's begins inside that code, once the address has taken
     // the backtick that opened it, and comes to the first's places only at the `d`; and the third's begins on the
