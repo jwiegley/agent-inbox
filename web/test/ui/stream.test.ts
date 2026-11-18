@@ -944,7 +944,7 @@ describe("the review of the answers not sent (S9.5)", () => {
     let done = 0;
     const entries = [entry(FIRST), entry(SECOND, { target: PERMISSION, key: "1", title: "nix-switch" })];
     const lines = new Map([[POLL, "Answer 2, given 14:02 offline"], [PERMISSION, "Answer 1, given 13:40 offline"]]);
-    const [el] = expand(ReviewList({ entries, lines, acting: new Set(), line: null, onSend: (id) => sent.push(id), onDiscard: (id) => dropped.push(id), onDone: () => { done += 1; } })) as [El];
+    const [el] = expand(ReviewList({ entries, lines, waiting: false, line: null, onSend: (id) => sent.push(id), onDiscard: (id) => dropped.push(id), onDone: () => { done += 1; } })) as [El];
     expect([el.tag, el.props["data-testid"]]).toEqual(["div", "review-sheet"]);
     const listed = all([el], (one) => one.props["data-testid"] === "review-entry");
     expect(listed.map((one) => [one.tag, one.props["data-answer"]])).toEqual([["li", FIRST], ["li", SECOND]]);
@@ -963,12 +963,16 @@ describe("the review of the answers not sent (S9.5)", () => {
     expect(done).toBe(1);
   });
 
-  it("anAnswerBeingSentWaitsAndWhatASendCameToStandsUnderTheList", () => {
+  // The screens' review, U15: while the sheet waits, from a press until the
+  // settle after its list was drawn anew (core's Review, held by
+  // review.test.ts), every entry's Send and Discard wait, the neighbour's
+  // that moves into the place of the answer acted on among them. Done does not.
+  it("whileTheSheetWaitsEveryEntrysButtonsWaitAndWhatASendCameToStandsUnderTheList", () => {
     const entries = [entry(FIRST), entry(SECOND, { target: PERMISSION })];
-    const [el] = expand(ReviewList({ entries, lines: new Map(), acting: new Set([FIRST]), line: "Item changed: look again.", onSend: () => undefined, onDiscard: () => undefined,
+    const [el] = expand(ReviewList({ entries, lines: new Map(), waiting: true, line: "Item changed: look again.", onSend: () => undefined, onDiscard: () => undefined,
       onDone: () => undefined })) as [El];
     const state = (id: string): unknown[][] => all([el], (one) => one.props["data-testid"] === id).map((button) => [button.props.disabled, button.props["aria-busy"]]);
-    expect([state("review-send"), state("review-discard")]).toEqual([[[true, "true"], [undefined, undefined]], [[true, "true"], [undefined, undefined]]]);
+    expect([state("review-send"), state("review-discard"), state("review-done")]).toEqual([[[true, "true"], [true, "true"]], [[true, "true"], [true, "true"]], [[undefined, undefined]]]);
     // An answer the flow gave no line for is listed under its title alone.
     expect(all([el], (one) => one.props["data-testid"] === "review-entry").map((one) => (one.children as El[]).map((part) => part.tag))).toEqual([["p", "div"], ["p", "div"]]);
     const [status] = all([el], (one) => one.props.role === "status");
@@ -1110,10 +1114,16 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(sheet).toMatch(/if \(!el\.open\) el\.showModal\(\);/);
     expect(sheet).toContain('el.addEventListener("cancel", cancelled);');
     expect(sheet + reviewed).not.toMatch(/<dialog|style=|\.style\./);
-    // The review lists what the flow gives, and sends and discards through it.
-    expect(reviewed).toContain("const waiting = await flow.review();");
-    expect(reviewed).toContain("const result = await flow.sendReviewed(id);");
-    expect(reviewed).toContain("void during(id, () => flow.discardReviewed(id));");
+    // The review is core's (stream/review.ts, held by review.test.ts): the sheet makes one over the flow and the browser's timers, opens it,
+    // tells it when it goes, draws its state, and hands it each Send and Discard. Its close is the latest drawing's.
+    expect(reviewed).toMatch(/const review = useMemo\(\(\) => new Review\(\{\n\s+flow, setTimeout: \(fn, ms\) => window\.setTimeout\(fn, ms\), clearTimeout: \(id\) => \{\n\s+if \(typeof id === "number"\) window\.clearTimeout\(id\);\n\s+\}, onEmpty: \(\) => close\.current\(\),\n\s+\}\), \[flow\]\);/);
+    expect(reviewed).toMatch(/useEffect\(\(\) => \{\n\s+void review\.open\(\);\n\s+return \(\) => review\.gone\(\);\n\s+\}, \[review\]\);/);
+    expect(reviewed).toContain("<ReviewList entries={state.entries} lines={lines} waiting={state.waiting} line={state.line} onSend={(id) => void review.send(id)} onDiscard={(id) => void review.discard(id)} onDone={onClose} />");
+    expect(reviewed).not.toMatch(/flow\.(review|sendReviewed|discardReviewed)\(/);
+    const core = readText("src/core/stream/review.ts");
+    expect(core).toContain("entries = await this.#deps.flow.review();");
+    expect(core).toContain("this.#deps.flow.sendReviewed(id)");
+    expect(core).toContain("await this.#deps.flow.discardReviewed(id);");
     expect(reviewed).toContain('<SheetShell kind="review" title={L.notSent} onClose={onClose} dialogRef={dialog}>');
   });
 

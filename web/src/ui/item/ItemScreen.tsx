@@ -66,6 +66,7 @@ import { ItemScreenModel, leavesSomethingToReview } from "../../core/item/screen
 import type { ItemView } from "../../core/item/screenModel";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
+import { SETTLE_MS } from "../../core/settle";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
@@ -86,9 +87,6 @@ import { ReplySheet } from "./ReplySheet";
 
 // How often the ages on the screen are read again: an age is in whole minutes at its finest.
 const AGE_TICK_MS = 60_000;
-
-// How long an item's controls wait once it has taken another's place on the screen.
-const SETTLE_MS = 300;
 
 // The height of a window, in CSS pixels, under which the context stands behind the Context button (S6.2).
 const SHORT_WINDOW = 480;
