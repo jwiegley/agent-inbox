@@ -582,7 +582,8 @@ export class AnswerFlow {
   // question whose answer of this device's is `sent` and not yet applied; and
   // each item whose answer waits in the outbox, or under the Queued strip, so
   // that the item's frame, which alone names a hold under its answer's id
-  // (`holdsChanged`), reaches a lost answer that hera holds all the same.
+  // (`holdsChanged`), reaches a lost answer that hera holds all the same, and
+  // a sync showing that the item is a Positron item now reaches its entry.
   // Whoever feeds `itemsChanged` feeds their snapshots beside those of the
   // items in `sending`.
   get itemsToWatch(): ReadonlySet<string> {
@@ -1076,6 +1077,11 @@ export class AnswerFlow {
   // (C3.3). A draft whose item is a Positron item now becomes one, and leaves
   // the store (C1.6). The feed holds the items of `itemsToWatch` for that.
   //
+  // An answer that waits in the outbox, whose item is a Positron item now,
+  // loses the asker's title its entry was kept under: the entry is titled by
+  // its item's id from then on (C1.6). The feed holds the items of
+  // `itemsToWatch` for that too.
+  //
   // An answer to a steward's question that settled on `sent` settles a
   // second time when its receipt moves on: the strip shows that receipt's
   // text for 2 s, unless a newer write's Undo strip is live.
@@ -1100,6 +1106,7 @@ export class AnswerFlow {
       for (const item of items) {
         this.#learnDraft(item);
         this.#stewardSettled(item);
+        this.#withholdQueuedTitle(item);
       }
     });
   }
@@ -1703,6 +1710,17 @@ export class AnswerFlow {
       this.#awaitingSteward.delete(answerId);
       if (receipt.text !== null && !this.#undoStripIsLive(null)) this.#showOutcome(receipt.text, toneOf(receipt.state), item.id);
     }
+  }
+
+  // A sync showed `item`. Where it is a Positron item now and an answer to
+  // it waits in the outbox under another title than its id, the title its
+  // asker had while the item was a personal one, the store's entry is
+  // rewritten under the item's id, and the outbox read again: the store
+  // holds no text of a Positron item (C1.6; the design, 7.3). A store that
+  // cannot be written keeps the title, and the next sync asks again.
+  #withholdQueuedTitle(item: Item): void {
+    if (!item.positron || !this.#waiting.answers.some((entry) => entry.target === item.id && entry.title !== item.id)) return;
+    void this.#inOutbox(() => this.#deps.outbox.withholdTitle(item.id), () => undefined);
   }
 
   // Reply and held Chat: the tap and the call

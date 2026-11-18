@@ -69,7 +69,8 @@ export interface OutboxEntry {
   digest: string | null;
   // A message's text; null for an answer.
   text: string | null;
-  // The asker's title as the item gave it, or the item's id when it gave none.
+  // The asker's title as the item gave it, or the item's id when it gave
+  // none, and once the item has turned Positron (`withholdTitle`).
   title: string;
   // The run the item was in when the entry was given; null for an item in none.
   run: Run | null;
@@ -145,6 +146,14 @@ function isOf(stored: unknown, deviceId: string): boolean {
   if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return false;
   const kept: { device_id?: unknown } = stored;
   return kept.device_id === deviceId;
+}
+
+// Whether a record of the store names the item `itemId` as its target under
+// a title other than that id.
+function titledFor(stored: unknown, itemId: string): stored is object {
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return false;
+  const kept: { target?: unknown; title?: unknown } = stored;
+  return kept.target === itemId && kept.title !== itemId;
 }
 
 // The entries of the device `deviceId` among the store's records, oldest
@@ -285,6 +294,28 @@ export class Outbox {
     store.delete(id);
     await committed(store.transaction);
     return held.result !== undefined;
+  }
+
+  // The item `itemId` is a Positron item now: the title of every record
+  // that names it as its target, kept while it was a personal item's, is
+  // rewritten to the item's id, which is what an entry is titled by when its
+  // item gives no title, in one transaction. A Positron item's title is text
+  // the store may not hold (C1.6; the design, 7.3), whatever device the
+  // record is of. Every other key of the record stands, so the answer still
+  // waits and goes as it was given.
+  async withholdTitle(itemId: string): Promise<void> {
+    const store = this.#write();
+    const keys = store.getAllKeys();
+    const values = store.getAll();
+    // Both lists are in the keys' order, and the second read's event comes after the first's.
+    values.addEventListener("success", () => {
+      const records: unknown[] = values.result;
+      keys.result.forEach((key, index) => {
+        const record = records[index];
+        if (titledFor(record, itemId)) store.put({ ...record, title: itemId }, key);
+      });
+    });
+    await committed(store.transaction);
   }
 
   // Removes every record that was not given under this device: another

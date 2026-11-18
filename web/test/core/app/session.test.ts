@@ -1236,6 +1236,22 @@ describe("InboxAppContractTests.swift", () => {
     expect(deletes(b.f)).toEqual([holdOf(H)]);
   });
 
+  // An answer queued while hera could not be reached keeps its asker's
+  // title in the outbox. When a change then shows the item as a Positron
+  // item, the session shows the flow that snapshot, the item being one whose
+  // answer waits, and the title leaves the store: the entry is titled by its
+  // item's id (C1.6; the design, 7.3).
+  it("aQueuedAnswersTitleLeavesTheStoreWhenItsItemTurnsPositron", async () => {
+    const b = await following();
+    b.session.connectionChanged("backoff", CONNECTION);
+    expect(await b.session.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(await recordsOf(b.db, "outbox")).toMatchObject([{ target: POLL, title: "ares-pipeline" }]);
+    await b.session.changed(frame(withheldForm(sample(POLL, { seq: 1013, rev: 2, positron: true }))));
+    await b.session.flow.refreshQueued();
+    expect(await recordsOf(b.db, "outbox")).toMatchObject([{ target: POLL, key: "1", title: POLL }]);
+    expect(JSON.stringify(await recordsOf(b.db, "outbox"))).not.toContain("ares-pipeline");
+  });
+
   it("aRowResolvedElsewhereReachesTheScreenThoughTheFlushUpdatesTheStreamFirst", async () => {
     const b = await following();
     const read = generation(b);

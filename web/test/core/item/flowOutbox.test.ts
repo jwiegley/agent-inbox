@@ -51,7 +51,7 @@ import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
 import { newUuid } from "../../../src/core/wire/ids";
-import { decodeItem } from "../../../src/core/wire/item";
+import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Answer, Item, Receipt } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
@@ -1119,6 +1119,27 @@ describe("the outbox's flush: this client's own", () => {
     expect(deletes(w.f)).toEqual([holdOf(H)]);
     await w.flow.discardReviewed((await onlyId(w)));
     expect([...w.flow.itemsToWatch]).toEqual([]);
+  });
+
+  // An answer waits in the outbox under the title its asker had when John
+  // gave it. A sync then shows the item as a Positron item: the title is
+  // text the store may not hold (C1.6; the design, 7.3), so the entry's
+  // title is rewritten to the item's id, in the store and in what the review
+  // lists. The answer itself still waits, and a personal item's entry is
+  // left as it is.
+  it("anOutboxEntrysTitleGoesWhenItsItemTurnsPositron", async () => {
+    const w = await world({ newId: () => A });
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect((await recordsIn(w.db)).map((record) => (record as { title: string }).title)).toEqual(["ares-pipeline"]);
+    w.flow.itemsChanged([sample(POLL)], null);
+    await w.flow.refreshQueued();
+    expect((await w.outbox.all()).map((entry) => entry.title), "a personal item's title stays").toEqual(["ares-pipeline"]);
+    w.flow.itemsChanged([withheldForm(sample(POLL, { positron: true }))], null);
+    await w.flow.refreshQueued();
+    expect(JSON.stringify(await recordsIn(w.db))).not.toContain("ares-pipeline");
+    await w.clock.advance(OUTBOX_WINDOW_MS);
+    expect([(await w.flow.review()).map((entry) => [entry.id, entry.title]), queued(w)]).toEqual([[[A, POLL]], [POLL]]);
   });
 
   // A tab whose turn comes second sends what the first could not, under the same answer id.

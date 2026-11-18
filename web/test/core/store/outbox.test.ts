@@ -605,6 +605,32 @@ describe("the outbox, beside what the Swift holds", () => {
     expect(await outbox.all()).toEqual([]);
   });
 
+  // An answer was kept while its item was a personal one, under the asker's
+  // title; the item is a Positron item now, and its title is text the store
+  // may not hold (C1.6; the design, 7.3). `withholdTitle` rewrites the title
+  // of every record that names the item to the item's id, in one
+  // transaction, whatever device the record is of, and leaves every other
+  // key and every other record as it was.
+  it("theTitleOfAnItemTurnedPositronLeavesTheStore", async () => {
+    const poll = await answer(sample(POLL), { at: ago(60_000) });
+    const menu = await answer(sample(MENU), { at: ago(30_000) });
+    const theirs = await answer(sample(POLL), { at: ago(10_000) }, new Outbox(db, OTHER));
+    const before = await records();
+    expect(before.map(([, value]) => (value as { title: string }).title)).toEqual(expect.arrayContaining(["ares-pipeline", sample(MENU).asker.title]));
+    await outbox.withholdTitle(POLL);
+    const after = new Map(await records());
+    for (const [key, value] of before) {
+      const was = value as Record<string, unknown>;
+      expect(after.get(key), String(key)).toEqual(key === menu ? was : { ...was, title: POLL });
+    }
+    expect([after.size, (await outbox.all()).find((entry) => entry.id === poll)?.title]).toEqual([3, POLL]);
+    expect(JSON.stringify([...after.values()].filter((value) => (value as { target: string }).target === POLL))).not.toContain("ares-pipeline");
+    expect([poll, theirs].every((id) => (after.get(id) as { title: string }).title === POLL)).toBe(true);
+    // Once the pairing has ended it writes nothing, as every write.
+    outbox.end();
+    await expect(outbox.withholdTitle(MENU)).rejects.toThrow("ended");
+  });
+
   // An entry whose time cannot be read was given the device cannot tell
   // when, so it never goes by itself: an answer waits for review, a message
   // goes back to its composer, at whatever `now`.
