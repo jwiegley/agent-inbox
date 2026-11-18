@@ -116,6 +116,8 @@ export interface ItemHands {
   undo: () => void;
   // Closes the sheet or the menu that is open over the item, and says whether one was.
   shut: () => boolean;
+  // Lets the answer a key armed go, and says whether one was armed.
+  disarm: () => boolean;
   // The way back to the list.
   back: () => void;
   // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open.
@@ -136,7 +138,9 @@ const PAGE = 0.9;
 // - markReadOrDone: Mark read.
 // - pageDown, pageUp: the context, by nine tenths of its height.
 // - undo: the strip's Undo.
-// - escape: the open sheet or menu is closed; with none open, back.
+// - escape: the open sheet or menu is closed; with none open, an armed
+//   answer is let go (S6.7), the item staying on screen; and only with
+//   nothing open and nothing armed, back.
 // - send: the open sheet's Send, as its button's press, wherever in the
 //   sheet the focus is; the key is taken where a sheet with a Send is open,
 //   and is the browser's otherwise.
@@ -173,7 +177,7 @@ export function itemKey(action: KeyAction, hands: ItemHands): boolean {
       hands.undo();
       return true;
     case "escape":
-      if (!hands.shut()) hands.back();
+      if (!hands.shut() && !hands.disarm()) hands.back();
       return true;
     case "send":
       return hands.send();

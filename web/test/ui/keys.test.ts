@@ -143,7 +143,7 @@ describe("what the page's listener does with a press (section 8)", () => {
     const none = (): void => undefined;
     const step = keyStep({ tagName: "BUTTON" }, enter, ARMED);
     const taken = step.type === "hand" && itemKey(step.action, { answer: (action) => done.push(JSON.stringify(action)), skip: none, previous: none, press: () => false,
-      markRead: none, page: none, undo: none, shut: () => false, back: none, send: () => false });
+      markRead: none, page: none, undo: none, shut: () => false, disarm: () => false, back: none, send: () => false });
     expect([taken, done]).toEqual([true, ['{"type":"confirm"}']]);
   });
 
@@ -211,7 +211,7 @@ describe("what the page's listener does with a press (section 8)", () => {
 describe("the item's keys (section 8)", () => {
   // The hands of an item's screen, each noting what it was asked; `over` says
   // which control can be pressed, and whether a sheet or a menu is open.
-  function hands(over: { controls?: readonly string[]; open?: boolean; sheet?: boolean } = {}): { done: string[]; hands: ItemHands } {
+  function hands(over: { controls?: readonly string[]; open?: boolean; sheet?: boolean; armed?: boolean } = {}): { done: string[]; hands: ItemHands } {
     const done: string[] = [];
     const note = (word: string) => (): void => {
       done.push(word);
@@ -226,6 +226,10 @@ describe("the item's keys (section 8)", () => {
       shut: () => {
         done.push("shut");
         return over.open === true;
+      },
+      disarm: () => {
+        done.push("disarm");
+        return over.armed === true;
       },
       back: note("back"),
       send: () => {
@@ -251,14 +255,19 @@ describe("the item's keys (section 8)", () => {
     expect(done).toEqual(["press:reply", "press:chat", "press:pane"]);
   });
 
-  // Escape closes the open sheet or menu, and goes back only where none was open.
-  it("escapeClosesWhatIsOpenAndElseGoesBack", () => {
-    const open = hands({ open: true });
+  // Escape closes the open sheet or menu; with none open it lets an armed
+  // answer go (S6.7; the screens' review, N13); and it goes back only where
+  // nothing was open and nothing armed. One press does one of the three.
+  it("escapeClosesWhatIsOpenThenLetsAnArmedAnswerGoAndElseGoesBack", () => {
+    const open = hands({ open: true, armed: true });
     expect(itemKey({ type: "escape" }, open.hands)).toBe(true);
     expect(open.done).toEqual(["shut"]);
+    const armed = hands({ armed: true });
+    expect(itemKey({ type: "escape" }, armed.hands)).toBe(true);
+    expect(armed.done).toEqual(["shut", "disarm"]);
     const none = hands();
     expect(itemKey({ type: "escape" }, none.hands)).toBe(true);
-    expect(none.done).toEqual(["shut", "back"]);
+    expect(none.done).toEqual(["shut", "disarm", "back"]);
   });
 
   // Send goes to the screen's hand for the open sheet's Send, and is taken
@@ -293,7 +302,7 @@ describe("the item's keys (section 8)", () => {
       if (action !== null) expect(itemKey(action, given), key).toBe(true);
     }
     expect(done).toEqual(['answer:{"type":"choose","index":0}', 'answer:{"type":"choose","index":8}', 'answer:{"type":"yes"}', 'answer:{"type":"no"}', 'answer:{"type":"confirm"}',
-      "press:reply", "press:chat", "press:pane", "markRead", "skip", "skip", "previous", "previous", "page:0.9", "page:-0.9", "undo", "shut", "back"]);
+      "press:reply", "press:chat", "press:pane", "markRead", "skip", "skip", "previous", "previous", "page:0.9", "page:-0.9", "undo", "shut", "disarm", "back"]);
     // With nothing armed Return is no key of the item's, and under an open sheet only Escape and the sending Return are.
     expect(keyAction(pressOf(event("Enter")), { ...on, armed: false })).toBeNull();
     expect(["1", "y", "r", "j", " ", "z", "e"].map((key) => keyAction(pressOf(event(key)), { ...on, sheetOpen: true }))).toEqual([null, null, null, null, null, null, null]);

@@ -589,6 +589,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("answer: (key) => void (waits ? undefined : current.key(key)),");
     expect(text).toContain("markRead: () => void (waits ? undefined : current.markRead(false)),");
     expect(text).toContain("undo: () => void current.undo(),");
+    // Escape lets the model's armed answer go before it goes back.
+    expect(text).toContain("disarm: () => current.disarm(),");
     // A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
     expect(text).toContain("send: () => open !== null && standing && send(open),");
     expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);

@@ -165,6 +165,31 @@ describe("the item screen's model: the plan's own cases", () => {
     expect(sentBody()).toMatchObject({ choice: "3", path: "keyboard" });
   });
 
+  // The screens' review, N13 (ruling Q5): an armed answer can be let go, as
+  // Escape does before it leaves the item (the native pager's Escape). The
+  // item stays on screen, nothing is sent, and Return then confirms nothing.
+  it("anArmedAnswerIsLetGoAndReturnThenSendsNothing", async () => {
+    const m = new ItemScreenModel(session, "qna:4e7a1c9b0d2f", deps); m.refresh(); await settle();
+    expect(m.disarm()).toBe(false);                                                   // nothing is armed: nothing to let go
+    await m.key({ type: "yes" });
+    expect(m.view.get().armedKey).toBe("1");
+    expect(m.disarm()).toBe(true);
+    expect([m.view.get().id, m.view.get().armedKey, m.view.get().screen!.bar.type]).toEqual(["qna:4e7a1c9b0d2f", null, "options"]);
+    expect(m.disarm()).toBe(false);                                                   // once: a second Escape is the way back
+    expect(await m.key({ type: "confirm" })).toBeNull();
+    expect(posts()).toEqual([]);
+    // The item is armed again as before, and a routine item, on which no key arms, has nothing to let go.
+    await m.key({ type: "no" });
+    expect([m.view.get().armedKey, m.disarm(), m.view.get().armedKey]).toEqual(["3", true, null]);
+    const routine = new ItemScreenModel(session, POLL, deps); routine.refresh(); await settle();
+    expect(routine.disarm()).toBe(false);
+    // A model whose screen has gone lets nothing go.
+    await m.key({ type: "yes" });
+    m.close();
+    expect(m.disarm()).toBe(false);
+    routine.close();
+  });
+
   // Review Focus 2.
   it("anArmedAnswerIsNotSentOnceTheItemChangedOnScreen", async () => {
     const m = new ItemScreenModel(session, "qna:4e7a1c9b0d2f", deps); m.refresh(); await settle();

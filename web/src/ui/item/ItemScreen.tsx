@@ -40,11 +40,11 @@
 //   key map's actions while it is in front, and each goes to the hand that
 //   the control of the same name has (ui/keys.ts): a key that answers or
 //   marks read waits while the controls wait, Reply, Chat and Pane press
-//   their own control, Escape closes the sheet or the menu that is open
-//   and otherwise goes back, and a sheet's send key, Cmd-Return or
-//   Ctrl-Return, is the open sheet's Send wherever in the sheet the focus
-//   is. Under a screen pushed over the item, and on a chat, Escape alone is
-//   taken, and goes back;
+//   their own control, Escape closes the sheet or the menu that is open,
+//   then lets an armed answer go, and only then goes back, and a sheet's
+//   send key, Cmd-Return or Ctrl-Return, is the open sheet's Send wherever
+//   in the sheet the focus is. Under a screen pushed over the item, and on a
+//   chat, Escape alone is taken, and goes back;
 // - the focus, once the pass has moved on (section 8): it goes to the new
 //   item's question, unless John has put it somewhere outside this screen.
 //
@@ -429,6 +429,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         menuOpen.value = false;
         return true;
       },
+      disarm: () => current.disarm(),
       back,
       send: () => open !== null && standing && send(open),
     });

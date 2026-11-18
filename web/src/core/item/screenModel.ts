@@ -262,6 +262,17 @@ export class ItemScreenModel {
     return this.#answer(option.key, "keyboard");
   }
 
+  // Lets the armed answer go (S6.7), as Escape does before it leaves the
+  // item: the screen then shows no option armed, nothing was sent, and
+  // Return confirms nothing. It says whether an answer was armed on the
+  // screen as drawn; false for a model whose screen has gone.
+  disarm(): boolean {
+    if (this.#closed || this.view.get().armedKey === null) return false;
+    this.#armed = null;
+    this.refresh();
+    return true;
+  }
+
   // John took the version the item changed to, under the bar's changed line
   // (S6.8): it is the version on screen from now on. An answer armed on the
   // one before it is let go.
