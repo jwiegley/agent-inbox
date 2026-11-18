@@ -13,6 +13,14 @@
 // press on one is not taken (takes). Opening a row, its menu and Copy id
 // start no write and are never held.
 //
+// One of the row's own buttons stands at the same spot on every row, and
+// shows under a pointer that hovers (the screens' review, U1). So a click by
+// a pointer on one acts only if, besides, the pointer has really moved over
+// that row since the row came to its place (pointer): a row that slid under a
+// pointer at rest takes no click, however long it stands there. A press by
+// the keyboard on the button that has the focus needs no such move, nor does
+// the row's menu, which John opened on that row, nor a swipe.
+//
 // A key on the selected row is not held by a row's place: the selection is
 // its item's, wherever the row stands, and is cleared when the row leaves
 // (selection.ts).
@@ -60,24 +68,43 @@ export function placesOf(screen: StreamScreenModel): PlacedRow[] {
   return placed;
 }
 
-// A row as last noted: its place, and since when it holds it.
-interface Still { place: number; since: number }
+// A row as last noted: its place, since when it holds it, and whether a
+// pointer has moved over it since.
+interface Still { place: number; since: number; moved: boolean }
 
 export class RowStillness {
   // Each item's row as last noted, by the item's id.
   #rows: ReadonlyMap<string, Still> = new Map<string, Still>();
+  // Where a pointer was last seen over the list; null before the first.
+  #pointer: { x: number; y: number } | null = null;
 
   // Notes the rows of a drawing made at `nowMs`. A row at the place it held
   // in the drawing before keeps its time; any other, one drawn for the first
-  // time among them, holds its place from now. A clock that went back starts
-  // the row's time again, so that no wait outlasts its length.
+  // time among them, holds its place from now, with no pointer yet moved
+  // over it. A clock that went back starts the time of a row that stays
+  // again, so that no wait outlasts its length.
   note(rows: readonly PlacedRow[], nowMs: number): void {
     const next = new Map<string, Still>();
     for (const { id, place } of rows) {
       const before = this.#rows.get(id);
-      next.set(id, before !== undefined && before.place === place && before.since <= nowMs ? before : { place, since: nowMs });
+      const stays = before !== undefined && before.place === place;
+      next.set(id, stays && before.since <= nowMs ? before : { place, since: nowMs, moved: stays && before.moved });
     }
     this.#rows = next;
+  }
+
+  // A pointer was seen over the list, moving or coming down, at the point
+  // `x`, `y` of the window, over the row of the item `id` or over none. It
+  // has really moved when the point is another than the last it was seen at:
+  // the move an engine makes up after the layout changed, to say what now
+  // lies under a pointer at rest, is at the same point, and so is the second
+  // press of a double click. The first sight of a pointer is no move.
+  pointer(id: string | null, x: number, y: number): void {
+    const last = this.#pointer;
+    this.#pointer = { x, y };
+    if (id === null || last === null || (last.x === x && last.y === y)) return;
+    const row = this.#rows.get(id);
+    if (row !== undefined) row.moved = true;
   }
 
   // Whether the controls of the row of the item `id` that start a write wait
@@ -92,11 +119,14 @@ export class RowStillness {
   // never on a row that was not in the last drawing; a key, wherever the row
   // stands; any other only once the row has stood at its place for the
   // settle time, and never as a later click of a double click, nor with a
-  // count that is no number.
+  // count that is no number; and a pointer's click on one of the row's own
+  // buttons only once the pointer has moved over the row at that place.
   takes(id: string, press: RowPress, nowMs: number): boolean {
-    if (!this.#rows.has(id)) return false;
+    const row = this.#rows.get(id);
+    if (row === undefined) return false;
     if (press.by === "key") return true;
-    return !this.waiting(id, nowMs) && press.clicks <= 1;
+    if (this.waiting(id, nowMs) || !(press.clicks <= 1)) return false;
+    return press.by !== "button" || press.clicks === 0 || row.moved;
   }
 
   // How long from `nowMs` until the first of the waits that run has had its

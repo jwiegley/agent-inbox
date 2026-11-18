@@ -1070,6 +1070,9 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain('case "chat": return takes(itemId, press) ? void during(itemId, () => chat(itemId)) : undefined;');
     expect(text).toContain("busy: busy.value.has(row.itemId) || still.waiting(row.itemId, drawnAt),");
     expect(text).toContain("const left = still.waitsFor(now());");
+    // It is told where a pointer is seen over the list, moving or coming down, and over which row.
+    expect(text).toMatch(/const seen = \(event: PointerEvent\): void => \{\n\s+const id = event\.target instanceof Element \? event\.target\.closest\("li\[data-item\]"\)\?\.getAttribute\("data-item"\) \?\? null : null;\n\s+still\.pointer\(id, event\.clientX, event\.clientY\);/);
+    expect(text).toMatch(/hold\(true, "touch"\);\n\s+seen\(event\);/);
     // A control that starts a write waits from the press, before the flow is asked.
     expect(text).toMatch(/busy\.value = new Set\(\[\.\.\.busy\.value, itemId\]\);\n\s+try \{\n\s+await write\(\);/);
     // Chat opens the chat hera names and pushes its item; a refusal's line is the stream's passing line.
@@ -1150,7 +1153,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/row\?\.querySelector\("button"\)\?\.focus\(\);\n\s+row\?\.scrollIntoView\(\{ block: "nearest" \}\);/);
     // A row that takes the focus takes the selection.
     expect(text).toContain("if (id !== null) selection.focused(id, stream, openGroups.value);");
-    expect(text).toContain("onPointerDown={pressed} onFocusIn={focusTaken}>");
+    expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onFocusIn={focusTaken}>");
     expect(text).toContain("selection.follow(stream, openGroups.value);");
     expect(text).toContain("void session.flow.undo();");
     // One row reads as selected: the row the detail shows while it shows one, and otherwise the keys' row (selection.ts's selectedRow).
@@ -1161,7 +1164,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {
     expect(text).toContain("const screen = streamScreen({");
-    expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onFocusIn={focusTaken}>');
+    expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onFocusIn={focusTaken}>');
     expect(text).toContain('<h2 class="run-head label" data-run={run} data-testid={"run-" + run}>');
     expect(text).toContain("if (rows.length === 0) return null;");
     expect(text).toContain("{screen.clear !== null && <EndLine line={screen.clear} />}");

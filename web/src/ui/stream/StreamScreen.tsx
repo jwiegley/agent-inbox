@@ -33,6 +33,9 @@
 //   row came to its place its controls that start a write are drawn waiting
 //   and a press on one starts none, so that a second press where a row stood
 //   answers no other. The screen is drawn again when a wait has had its time.
+//   It is told, too, where a pointer is seen over the list: one of a row's
+//   own buttons takes a pointer's click only once the pointer has really
+//   moved over that row at its place.
 //
 // An answer from a row is made on the version of the row as it is drawn (7.6
 // item 4): the items the list's rows were last drawn from are kept, and the
@@ -219,6 +222,14 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     holding.value = stream.isHolding;
   };
 
+  // A pointer seen over the list, moving or coming down: the list's
+  // stillness is told over which row and where, by which it knows that the
+  // pointer has really moved over a row since the row came to its place.
+  const seen = (event: PointerEvent): void => {
+    const id = event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;
+    still.pointer(id, event.clientX, event.clientY);
+  };
+
   // A pointer down on the list holds the arrivals until it is lifted or
   // cancelled, wherever that happens; and a screen that goes holds nothing.
   // It is a touch of the list, by which the filter's idle time is counted.
@@ -226,6 +237,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     fingers.current.add(event.pointerId);
     stream.touched(now());
     hold(true, "touch");
+    seen(event);
   };
   useEffect(() => {
     const down = fingers.current;
@@ -698,7 +710,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   };
 
   return (
-    <div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onFocusIn={focusTaken}>
+    <div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onFocusIn={focusTaken}>
       <Pill line={screen.pill} onShow={showHeld} />
       <div class="stream-tools">
         <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>
