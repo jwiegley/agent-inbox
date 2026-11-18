@@ -29,7 +29,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
 import { InboxSession } from "../../../src/core/app/session";
 import { answerBar } from "../../../src/core/item/answerBar";
@@ -41,6 +41,7 @@ import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
+import { DraftStore } from "../../../src/core/store/drafts";
 import { Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
 import type { TimingRecord } from "../../../src/core/store/timing";
@@ -50,7 +51,7 @@ import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { newUuid } from "../../../src/core/wire/ids";
-import { decodeItem } from "../../../src/core/wire/item";
+import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Answer, Item, ItemOption, Receipt } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
@@ -305,6 +306,71 @@ describe("one session for a pairing: the plan's own cases", () => {
     // The text cache counts 0: a page that is hidden stores nothing, and what a read gives it is the cache's copy.
     b.session.setVisible(false);
     expect((await b.session.whole(POSITRON)).item).toBeNull();
+  });
+
+  // The fix wave's ruling R4 (the review's S9; the design, 7.3 and P9): the
+  // store `drafts` never holds a Positron item's draft. A personal item's
+  // sheet draft is mirrored to the store; the flow deletes it when the item
+  // turns Positron only while it holds that draft in memory, which it does
+  // not after a reload, in a tab opened since, or in another tab than the one
+  // John typed in. So the session deletes the store's draft itself as it
+  // takes a snapshot that turns the item Positron, whatever memory holds: in
+  // a change, at the start, at a resync and where a link's tag opens the item.
+  it("aStoredDraftLeavesTheStoreWhenItsItemTurnsPositronWhateverMemoryHolds", async () => {
+    const WORDS = "Rename only the staging columns";
+    // The poll as hera serves it once its session is Positron's: withheld, a `rev` on.
+    const turned = (id: string): Item => withheldForm(sample(id, { positron: true, seq: sample(id).seq + 100, rev: sample(id).rev + 1 }));
+    // A page where John typed a draft on each of the personal items `ids`, and left: the drafts are in the store.
+    const typed = async (...ids: string[]): Promise<IDBDatabase> => {
+      const a = await bench();
+      await live(a);
+      await a.session.changed(page(ids.map((id) => sample(id))));
+      for (const id of ids) a.session.flow.keepTyping(WORDS, sample(id), "reply");
+      await settle();
+      expect(await recordsOf(a.db, "drafts")).toEqual(ids.map(() => WORDS));
+      return a.db;
+    };
+
+    // In a change, after a reload: a second session over the same database, whose flow holds no draft.
+    let db = await typed(POLL, MENU);
+    let b = await bench({ db });
+    await live(b);
+    expect([[...b.session.flow.itemsToWatch], await recordsOf(db, "drafts")]).toEqual([[], [WORDS, WORDS]]);
+    await b.session.changed(page([turned(POLL), sample(MENU)]));
+    await settle();
+    expect([b.session.stored(POLL)?.positron, b.session.stored(POLL)?.withheld, b.session.flow.sheetDraft(b.session.stored(POLL)!, "reply")]).toEqual([true, true, null]);
+    // The Positron item's draft is gone; the personal item's stays, and is the sheet's.
+    expect(await new DraftStore(db).get(POLL)).toBeNull();
+    expect([await new DraftStore(db).get(MENU), await recordsOf(db, "drafts")]).toEqual([WORDS, [WORDS]]);
+    // It is deleted as the item turns, not again at each later snapshot of the Positron item.
+    const sets = vi.spyOn(DraftStore.prototype, "set");
+    await b.session.changed(frame({ ...turned(POLL), seq: turned(POLL).seq + 1, rev: turned(POLL).rev + 1 }));
+    await settle();
+    expect(sets).not.toHaveBeenCalled();
+    sets.mockRestore();
+
+    // At the start, from a cache that already holds the item as a Positron one.
+    db = await typed(POLL);
+    b = await bench({ db, snapshot: { ...NO_CACHE, items: [turned(POLL)], syncedAt: T0 } });
+    await settle();
+    expect([b.session.stored(POLL)?.positron, await recordsOf(db, "drafts")]).toEqual([true, []]);
+
+    // At a resync.
+    db = await typed(POLL);
+    b = await bench({ db });
+    await live(b);
+    await b.session.changed(change({ items: [POLL], snapshots: [turned(POLL)], resynced: true }));
+    await settle();
+    expect(await recordsOf(db, "drafts")).toEqual([]);
+
+    // Where a link's tag opens the item, read from hera.
+    db = await typed(POLL);
+    b = await bench({ db });
+    await live(b);
+    b.f.on("GET", ITEMS, { status: 200, json: { item: turned(POLL) } });
+    expect(await b.session.resolveTag(POLL_TAG)).toEqual({ type: "item", id: POLL, tag: POLL_TAG });
+    await settle();
+    expect(await recordsOf(db, "drafts")).toEqual([]);
   });
 
   it("aTagThePageDoesNotHoldIsReadFromHera", async () => {

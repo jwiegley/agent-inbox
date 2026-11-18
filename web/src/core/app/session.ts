@@ -26,7 +26,9 @@
 // copies, and goes at every purge (C1.6): when the page is hidden, put away
 // or frozen, after ten idle minutes, and at the session's end. A snapshot is
 // kept in its withheld form whatever hera sent. No store written here holds
-// any text of a Positron item.
+// any text of a Positron item: as the session takes a snapshot that turns an
+// item Positron, it deletes the draft the store kept of it, whatever the
+// flow holds in memory (7.3).
 //
 // The session belongs to one pairing. Once closed it sends nothing, and its
 // four stores, the opened marks, the drafts, the outbox and the time log,
@@ -548,11 +550,24 @@ export class InboxSession {
   #take(item: Item): void {
     const held = this.stored(item.id);
     if (held !== null && item.seq < held.seq) return;
-    this.#place(kept(item));
+    this.#place(kept(item), held);
   }
 
-  // Puts `item` among the stream's items or among those out of it, by its own `stream`, in place of what was held of it.
-  #place(item: Item): void {
+  // Puts `item` among the stream's items or among those out of it, by its
+  // own `stream`, in place of `held`, what was held of it, null for an item
+  // not held. This is the one place a snapshot is kept: at the start, in a
+  // change, at a resync and where a link's tag opens an item.
+  //
+  // Where the snapshot is a Positron item's and what was held was not, the
+  // item has turned Positron, or is first seen as one: the draft the store
+  // keeps under its id is deleted, whether or not the flow holds a draft of
+  // it in memory, since the store never holds a Positron item's draft (the
+  // design, 7.3; P9) and the flow deletes only a draft it holds, which it
+  // does not after a reload or in another tab than the one John typed in.
+  // The write is the store's own, with nothing awaited here; one the store
+  // refuses, as once the pairing has ended, deletes nothing.
+  #place(item: Item, held: Item | null): void {
+    if (item.positron && held?.positron !== true) void this.#drafts.set(item.id, null, { positron: true }).catch(() => undefined);
     if (item.stream === null) {
       this.#inStream.delete(item.id);
       this.#leave(item);
@@ -578,9 +593,10 @@ export class InboxSession {
   // marked as superseded.
   #replace(snapshots: readonly Item[]): void {
     const brought = new Set(snapshots.map((snapshot) => snapshot.id));
-    for (const item of this.#inStream.values()) if (!brought.has(item.id)) this.#leave({ ...item, superseded: true });
+    const before = this.#inStream;
+    for (const item of before.values()) if (!brought.has(item.id)) this.#leave({ ...item, superseded: true });
     this.#inStream = new Map();
-    for (const snapshot of snapshots) this.#place(kept(snapshot));
+    for (const snapshot of snapshots) this.#place(kept(snapshot), before.get(snapshot.id) ?? this.stored(snapshot.id));
   }
 
   // hera holds a later snapshot of the item `id` than the one held here, which could not be read.
