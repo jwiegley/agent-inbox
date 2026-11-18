@@ -1119,6 +1119,12 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toContain("const place = useMemo(() => new ReturnPlace(), []);");
     expect(shell).toContain('if (framed && inFront.value !== null) place.inFront(layout.value === "one", inFront.value.tag);');
     expect(shell).toContain("place={place}");
+    // And the screen is told that the root is covered, under which it draws no sheet (standsAsSheet, held by screen.test.ts) and lets go of the one that was open.
+    expect(shell).toContain("push={push} hidden={covered.value} layout={layout.value}");
+    const list = readText("src/ui/stream/StreamScreen.tsx");
+    expect(list).toContain('const filtering = filterOpen.value && !(hidden && standsAsSheet("filter", layout));');
+    expect(list).toContain('const reviewing = reviewOpen.value && !(hidden && standsAsSheet("review", layout));');
+    expect(list).toMatch(/if \(!hidden\) return;\n\s+if \(standsAsSheet\("filter", layout\)\) filterOpen\.value = false;\n\s+if \(standsAsSheet\("review", layout\)\) reviewOpen\.value = false;/);
     expect(shell.match(/new ReturnPlace\(/g)).toHaveLength(1);
     expect(shell).not.toContain("openedAt");
     expect(shell).toContain('end = line === null ? null : notices.showWhile(line, "warning");');

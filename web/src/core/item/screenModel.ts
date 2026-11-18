@@ -160,9 +160,10 @@ function faceChanged(before: Face | null, now: Face): boolean {
 
 // Whether the screen still offers the sheet that was opened over the item
 // `itemId` (S6.4, S6.9), by the word of its kind: that very item is the one
-// on screen, drawn, and no chat; no screen pushed over the item covers it
-// (`covered`); and for the options past four the bar has them, for Drop's
-// confirmation a version is shown. A sheet is its item's: the drawing that
+// on screen, drawn, and no chat; nothing covers it (`covered`), neither a
+// screen pushed over the item nor the cover of a hidden page, above which the
+// browser would draw a sheet; and for the options past four the bar has them,
+// for Drop's confirmation a version is shown. A sheet is its item's: the drawing that
 // shows another item draws no sheet, so that no tap in it answers, or drops,
 // an item other than the one John opened it on. A text sheet and a letter
 // sheet stand with their item.

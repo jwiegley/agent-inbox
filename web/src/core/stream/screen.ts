@@ -11,6 +11,7 @@
 // That choice is made once, here: an item's row carries the item it was
 // drawn from, and the stream's screen makes a row's answer on that item and
 // on no other (7.6 item 4), whatever the session holds by the press.
+import type { Layout } from "../app/layout";
 import { hm, hms, inbox, notSentReview, rowState, streamClear, unreachableSince } from "../lines";
 import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
@@ -82,6 +83,17 @@ export class LinkArrival {
   made(): void {
     this.#tag = null;
   }
+}
+
+// Whether what stands over the list, `what`, is a sheet in the layout
+// `layout`: a modal dialog, which the browser draws in its top layer, above
+// everything the page itself draws, the cover of a hidden page among it (the
+// look-and-feel addendum, 4.15). The review of the answers not sent is one
+// in every layout, and the filter is one in one column; beside a detail the
+// filter is a panel of the list's own, which the cover is drawn over. So a
+// sheet is closed when the root is covered, and a panel stays as it is.
+export function standsAsSheet(what: "filter" | "review", layout: Layout): boolean {
+  return what === "review" || layout === "one";
 }
 
 // The place John comes back to (the look-and-feel addendum, section 6: `Back

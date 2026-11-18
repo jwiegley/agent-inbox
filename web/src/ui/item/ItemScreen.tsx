@@ -33,7 +33,9 @@
 //   purge, since a sheet's text is the page's own memory. What John typed is
 //   kept past the sheet either way: a text sheet's as the flow's draft, and a
 //   letter sheet's letter and condition in the session's store of them, on
-//   which the next sheet of that item opens;
+//   which the next sheet of that item opens. A sheet is closed, too, when
+//   the root is covered, since the browser draws a modal dialog above the
+//   cover;
 // - the Context button's state (S6.2): in large type, and in a window under
 //   480 CSS pixels tall, the panel takes the pane and the context stands
 //   behind that button, which brings it in front and puts it back;
@@ -109,6 +111,8 @@ export interface ItemScreenProps {
   pass: number;
   // What the entry's state holds: the screen pushed over the item, if any, by its word.
   state: HistoryState;
+  // Whether the page is hidden, and the root covered (the addendum, 4.15): no sheet is drawn over the item meanwhile.
+  hidden: boolean;
   // The page's clock, in milliseconds since 1970.
   now: () => number;
   // The zone the screen shows its times in.
@@ -266,9 +270,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       if (current.view.get().positron) closeSheet();
     });
   }, [current, session]);
-  // A sheet the screen no longer offers is let go of, so that none is open unseen.
+  // A sheet the screen no longer offers is let go of, so that none is open
+  // unseen. And none stands while the root is covered: a sheet is a modal
+  // dialog, which the browser draws above the cover, so the drawing that
+  // covers the root draws no sheet, which closes its dialog, and the sheet is
+  // let go of; what John typed in it is kept as at any other close.
   const open = sheet.value;
-  const standing = open !== null && sheetStands(open, view, covering !== undefined);
+  const standing = open !== null && sheetStands(open, view, covering !== undefined || props.hidden);
   useEffect(() => {
     if (open !== null && !standing) closeSheet();
   }, [open, standing]);

@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { DrawnStream } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { headerParts, LinkArrival, returnStep, ReturnPlace, rowOfTag, streamScreen, titleRest } from "../../../src/core/stream/screen";
+import { headerParts, LinkArrival, returnStep, ReturnPlace, rowOfTag, standsAsSheet, streamScreen, titleRest } from "../../../src/core/stream/screen";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -277,6 +277,16 @@ describe("what the screen's parts take of it", () => {
     expect(plain.tag).toBeNull();
     plain.shows(false, POLL_TAG);
     expect(plain.tag).toBeNull();
+  });
+
+  // The screens' review, N9 (ruling Q21): a sheet is a modal dialog, which the
+  // browser draws above everything the page draws, the cover among it; so a
+  // sheet is closed when the root is covered. Of what stands over the list,
+  // the review of the answers not sent is always one, and the filter is one in
+  // one column; beside a detail the filter is a panel of the list's own, which
+  // the cover covers, and it stays.
+  it("theReviewIsASheetAndTheFilterIsOneInOneColumn", () => {
+    expect((["one", "two", "three"] as const).map((layout) => [standsAsSheet("review", layout), standsAsSheet("filter", layout)])).toEqual([[true, true], [true, false], [true, false]]);
   });
 
   // The screens' review, U6 (ruling Q19). Under 700 the item's screen stands

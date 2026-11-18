@@ -675,6 +675,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("undo: () => void current.undo(),");
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current.disarm(),");
+    // A sheet stands only while core says so (sheetStands, held by screenModel.test.ts), and never under a screen pushed over the item or the cover of a hidden page; one that stands no more is let go of.
+    expect(text).toContain("const standing = open !== null && sheetStands(open, view, covering !== undefined || props.hidden);");
+    expect(text).toContain("if (open !== null && !standing) closeSheet();");
+    expect(text).toContain("if (open === null || !standing || current === null || screen === null) return null;");
+    expect(shell).toContain("state={entry.value} hidden={covered.value}");
     // A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
     expect(text).toContain("send: () => open !== null && standing && send(open),");
     expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);

@@ -105,7 +105,9 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // text (C1.6); the page's own listener tells the app the same, whichever of
   // the two runs first, and the session takes it once. When the page is
   // shown again the cover goes, the app begins a sync, and the screens read
-  // again what they show.
+  // again what they show. A sheet is a modal dialog, which the browser draws
+  // above the cover: each screen is told that the root is covered, and closes
+  // the sheet that is open over it.
   const covered = useSignal(document.visibilityState === "hidden");
   useEffect(() => {
     const seen = (): void => {
@@ -314,12 +316,12 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The stream of the session in force, which the frame places in the list.
   // Its selected row is the item in front, where an item's screen says which.
   const stream = framed && session !== null && (
-    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} layout={layout.value} keys={streamKeys} />
+    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} hidden={covered.value} layout={layout.value} keys={streamKeys} />
   );
   // The screen of the item the route names, which the frame gives the detail
   // to, around what it pins there.
   const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
-    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} now={now} timeZone={timeZone} push={push} over={pushOver} onGone={toStream}
+    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} onGone={toStream}
       onShows={(shown) => {
         inFront.value = shown;
       }} pinned={pinned} keys={itemKeys} size={type.value} />

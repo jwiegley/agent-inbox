@@ -28,7 +28,11 @@
 //   bar while one is on; what each row offers without being opened, its own
 //   buttons and its menu; the review of the answers not sent; and Select,
 //   which marks the notices picked read together; and, on touch, the swipe
-//   on a row (SwipeRow.tsx), whose answer is the session's swipe answer;
+//   on a row (SwipeRow.tsx), whose answer is the session's swipe answer. A
+//   sheet among them, the review and in one column the filter, is closed
+//   when the root is covered: the browser draws a modal dialog above the
+//   cover, and the picture the system takes of a hidden page must hold
+//   nothing of an item;
 // - the selected row, which the keys act on (section 8): the page's one key
 //   listener hands this screen the key map's actions while it is in front.
 //   A row that takes the focus takes the selection, and the screen reads off
@@ -69,7 +73,7 @@ import { PointersDown } from "../../core/stream/pointers";
 import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
-import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, streamScreen } from "../../core/stream/screen";
+import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
 import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
 import { menuStands } from "../../core/stream/stillness";
@@ -128,12 +132,14 @@ export interface StreamScreenProps {
   push: (route: Route, state: JsonValue) => void;
   // The layout: in one column the filter is a sheet, and beside a detail a panel under its button.
   layout: Layout;
+  // Whether the page is hidden, and the root covered (the addendum, 4.15): no sheet stands over the list meanwhile.
+  hidden: boolean;
   // Where the page's key listener finds the screen that takes the stream's
   // keys: this screen puts itself there while it stands.
   keys: { current: KeyTaker | null };
 }
 
-export function StreamScreen({ app, session, shownTag, link, place, now, timeZone, push, layout, keys }: StreamScreenProps): VNode {
+export function StreamScreen({ app, session, shownTag, link, place, now, timeZone, push, layout, hidden, keys }: StreamScreenProps): VNode {
   const stream = session.stream;
   // What this screen draws of the model's rows. A session's own: another pairing's stream is another's.
   const drawn = useMemo(() => new DrawnStream(), [session]);
@@ -653,8 +659,17 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const marked = selectedRow(shownId, selectedId);
   const menuId = menuNow();
   const picked = picking.value;
-  const filtering = filterOpen.value;
-  const reviewing = reviewOpen.value;
+  // What stands over the list, but a sheet while the root is covered: the
+  // drawing that covers the root draws none, which closes its dialog, and
+  // the effect that follows lets go of it, so that none opens again by
+  // itself when the page is shown.
+  const filtering = filterOpen.value && !(hidden && standsAsSheet("filter", layout));
+  const reviewing = reviewOpen.value && !(hidden && standsAsSheet("review", layout));
+  useEffect(() => {
+    if (!hidden) return;
+    if (standsAsSheet("filter", layout)) filterOpen.value = false;
+    if (standsAsSheet("review", layout)) reviewOpen.value = false;
+  }, [hidden, layout]);
 
   // The selection follows its row: it is cleared once that row takes no
   // key, and when the row was drawn anew for another version. And a menu
@@ -675,7 +690,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // whose own press shuts it; a sheet is a modal dialog, which keeps the
   // focus and hears its scrim itself. Once nothing stands there, the control
   // that opened it has the focus again.
-  const over = menuId !== null ? "menu:" + menuId : filtering ? (layout === "one" ? "sheet" : "panel") : reviewing ? "sheet" : null;
+  const over = menuId !== null ? "menu:" + menuId : filtering ? (standsAsSheet("filter", layout) ? "sheet" : "panel") : reviewing ? "sheet" : null;
   useEffect(() => {
     if (over === null) {
       opener.current?.focus();
