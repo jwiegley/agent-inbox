@@ -15,7 +15,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
-import type { FlowDeps } from "../../../src/core/item/answerFlow";
+import type { FlowDeps, FlowResult } from "../../../src/core/item/answerFlow";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
 import { ConditionSheet, KeptLetters, TextSheet, withoutLoneSurrogates } from "../../../src/core/item/sheets";
@@ -397,10 +397,88 @@ describe("a letter sheet's words are kept while the sheet is away", () => {
     expect(new ConditionSheet(flow, () => narrowed, kept).state.get()).toMatchObject({ letter: null, text: "only on the staging lock" });
     // Emptied again, nothing is kept.
     sheet.type("");
-    expect(kept.of(STEWARD)).toEqual({ letter: "A", text: "", line: null, positron: false });
+    expect(kept.of(STEWARD)).toEqual({ letter: "A", chosenOn: steward.item, text: "", line: null, positron: false });
     const bare = new KeptLetters(), empty = new ConditionSheet(flow, () => steward, bare);
     empty.type("x"); empty.type("");
     expect(bare.of(STEWARD)).toBeNull();
+  });
+
+  // The second review of slice I: a kept letter is a letter chosen for the
+  // words of one version. John chose B and typed a condition, left, and came
+  // back after the steward's question changed under the same letters: the
+  // sheet opens with no letter, so that Send, and its key, wait for a choice
+  // made on the words now shown; the condition is his own text and comes
+  // back. A version served under the same digest is the same question.
+  it("aKeptLetterIsNotChosenAgainOnAVersionServedUnderAnotherDigest", async () => {
+    const { f, flow } = await world();
+    const kept = new KeptLetters();
+    const sheet = new ConditionSheet(flow, () => steward, kept);
+    sheet.choose("B"); sheet.type("only on the staging lock");
+    const ready = item("steward-ready");
+    const changed = show({ ...ready, rev: ready.rev + 1, ask: "drop the idle workers or keep them?", display_digest: "0".repeat(64),
+      options: ready.options!.map((option) => ({ ...option, label: option.key === "A" ? "keep" : "drop both" })) });
+    const again = new ConditionSheet(flow, () => changed, kept);
+    expect(again.state.get()).toEqual({ letter: null, text: "only on the staging lock", line: null, sending: false, closed: false });
+    await again.send();
+    expect([f.requests, again.state.get().closed]).toEqual([[], false]);
+    // The letter is kept with the version it was chosen on; a condition with no letter is kept with none.
+    expect(kept.of(STEWARD)).toEqual({ letter: "B", chosenOn: steward.item, text: "only on the staging lock", line: null, positron: false });
+    const bare = new KeptLetters();
+    new ConditionSheet(flow, () => steward, bare).type("x");
+    expect(bare.of(STEWARD)).toEqual({ letter: null, chosenOn: null, text: "x", line: null, positron: false });
+    // The version it was chosen on, served again under the same digest at a later rev: the letter is there.
+    expect(new ConditionSheet(flow, () => show({ ...ready, rev: ready.rev + 1 }), kept).state.get()).toMatchObject({ letter: "B", text: "only on the staging lock" });
+    // Chosen anew on the words now shown, it is kept as a letter of that version, and of no other.
+    again.choose("B");
+    expect(new ConditionSheet(flow, () => changed, kept).state.get()).toMatchObject({ letter: "B", text: "only on the staging lock" });
+    expect(new ConditionSheet(flow, () => steward, kept).state.get()).toMatchObject({ letter: null, text: "only on the staging lock" });
+  });
+
+  // The second review of slice I: the letters' store knows the purge. A
+  // Positron item's Send was out when the purge ran (the page hidden, the
+  // idle purge), and came back refused, or having sent nothing: the sheet's
+  // words are not written back into the store the purge emptied (C1.6), then
+  // or by anything that sheet does later. An item that is not Positron's
+  // keeps its words through the same, and so does a Positron item's Send
+  // that no purge crossed.
+  it("aPositronItemsWordsAreNotKeptAgainByASendThatWasOutDuringAPurge", async () => {
+    const kept = new KeptLetters();
+    const work = show(item("steward-nix-ready", { positron: true }));
+    const WORK = work.item.id;
+    // An answer that waits until the test says what it came to.
+    let come: (result: FlowResult | null) => void = () => undefined;
+    const out = { answer: (): Promise<FlowResult | null> => new Promise((resolve) => { come = resolve; }) };
+    const outcomes: (FlowResult | null)[] = [{ type: "refused", line: "Item changed: look again." }, null];
+    for (const outcome of outcomes) {
+      const sheet = new ConditionSheet(out, () => work, kept);
+      sheet.choose("A"); sheet.type("after the cache is warm");
+      const sent = sheet.send();
+      expect(kept.of(WORK)).toMatchObject({ letter: "A", text: "after the cache is warm", positron: true });
+      kept.forgetPositron();
+      expect(kept.of(WORK)).toBeNull();
+      come(outcome);
+      await sent;
+      expect([kept.of(WORK), sheet.state.get().sending, sheet.state.get().closed]).toEqual([null, false, false]);
+      // Nothing that sheet does afterwards is kept either.
+      sheet.type("after the cache is warm, and the lock is free");
+      sheet.choose("B");
+      expect(kept.of(WORK)).toBeNull();
+    }
+    // A sheet made after the purge keeps its words as before, through a refusal that no purge crossed.
+    const later = new ConditionSheet(out, () => work, kept);
+    later.choose("A"); later.type("after the cache is warm");
+    const again = later.send();
+    come({ type: "refused", line: "Item changed: look again." });
+    await again;
+    expect(kept.of(WORK)).toMatchObject({ letter: "A", text: "after the cache is warm", line: "Item changed: look again.", positron: true });
+    // An item that is not Positron's keeps its words through a purge that crossed its Send.
+    const mine = new ConditionSheet(out, () => steward, kept);
+    mine.choose("B"); mine.type("only on the staging lock");
+    const own = mine.send();
+    kept.forgetPositron();
+    come({ type: "refused", line: "Item changed: look again." });
+    await own;
+    expect([kept.of(STEWARD), kept.of(WORK)]).toMatchObject([{ letter: "B", text: "only on the staging lock", line: "Item changed: look again.", positron: false }, null]);
   });
 
   // A Positron item's words are the page's memory of Positron text, and go at the purge (C1.6); the others stay.
