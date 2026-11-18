@@ -1237,6 +1237,33 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     expect(faults).toEqual(["internal"]);
   });
 
+  // The fix wave's ruling R19 (the review's M2). A listener of one of the
+  // answer flow's cells that throws, as a tap sets the cell, does not unwind
+  // the tap: the answer goes. What it threw is a fault of the page's own,
+  // told as the `internal` fault and shown as one, as a change the session
+  // rejects is.
+  it("aListenerOfTheFlowsCellsThatThrowsIsToldAsTheInternalFaultAndTheAnswerGoes", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    f.on("POST", "/v1/items/" + POLL + "/answer", { status: 202, json: { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: "2026-11-07T22:20:08.000Z",
+      op: "answer", target: POLL, answer_id: null, message_id: null, replayed: false, receipt: null } });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    expect([app.syncState.get().name, faults, app.connection.get().fault]).toEqual(["live", [], null]);
+    let thrown = 0;
+    session.flow.strip.subscribe(() => {
+      thrown += 1;
+      if (thrown === 1) throw new Error("a listener's own");
+    });
+    const poll = new ItemCopies().show(session.stored(POLL)!);
+    expect((await session.flow.answer(poll, "1", null, "screen")).type).toBe("held");
+    expect(f.requests.filter((sent) => sent.method === "POST" && sent.path.endsWith("/answer")).length).toBe(1);
+    expect([thrown > 0, faults, app.connection.get().fault]).toEqual([true, ["internal"], "internal"]);
+    expect([...session.flow.marks.get().sending]).toEqual([POLL]);
+  });
+
   // The fix wave's ruling R3 (the review's S3), through the whole app, with
   // the real engine and the real cache: one page of a catch-up brings a
   // snapshot of the poll that can be read and then an update of it that

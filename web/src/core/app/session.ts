@@ -70,9 +70,11 @@ import { formatWireTime } from "../wire/time";
 // What a session is given: the page's database, the client and the cache of
 // the pairing in force, the store of John's settings, the browser's locks and
 // its channel between tabs, the device the pairing made, the zone the page
-// shows its times in, and the clock.
+// shows its times in, and the clock; and `onFault`, which is handed what a
+// listener of the answer flow's cells threw, a fault of the page's own that
+// the flow keeps from unwinding a write (item/answerFlow.ts).
 export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "call">; cache: Cache; settings: SettingsStore; locks: LockPort;
-  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number }
+  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number; onFault?: (error: unknown) => void }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
 // of form and one hera does not hold; or hera could not be asked.
@@ -195,6 +197,7 @@ export class InboxSession {
       onItemChanged: (itemId) => {
         for (const listener of [...this.#changedListeners]) listener(itemId);
       },
+      onFault: (error) => deps.onFault?.(error),
     });
     this.#idle = new IdlePurge(this.#now());
     this.#voice = new PresenceVoice({

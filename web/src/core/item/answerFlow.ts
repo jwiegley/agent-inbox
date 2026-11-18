@@ -189,10 +189,12 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // Reply's or a held Chat's message id, null for any other write, and what
 // the write is to, as the strip names it; `onItemChanged` is told of each
 // item to which hera refused a write with 409 `item_changed`, an answer of
-// the outbox's among them, so that whoever shows the item reads it again.
+// the outbox's among them, so that whoever shows the item reads it again;
+// `onFault` is handed what a listener of the flow's cells, or `onUndo`,
+// threw: a fault of the page's own, which never unwinds a write (`publish`).
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
   offline: () => boolean; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string;
-  onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void }
+  onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void; onFault?: (error: unknown) => void }
 
 // The receipt states an answer settles in (C1.2): every state after `sending`.
 const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent", "applied",
@@ -1042,7 +1044,12 @@ export class AnswerFlow {
     if (write === null || write.undoRequested) return NOTHING;
     write.undoRequested = true;
     if (write.answerId !== null) this.#undone.add(write.answerId);
-    this.#deps.onUndo?.(write.answerId, write.target);
+    try {
+      this.#deps.onUndo?.(write.answerId, write.target);
+    } catch (error) {
+      // The Undo is asked, and goes on to hera whatever its listener threw.
+      this.#fault(error);
+    }
 
     const outboxId = write.outboxId;
     if (outboxId !== null && write.requestedAtMs === null) {
@@ -2411,16 +2418,37 @@ export class AnswerFlow {
     }
   }
 
+  // Sets each cell that differs. A cell takes its value and tells every
+  // listener before it throws what one of them threw (observe.ts); that is
+  // caught here and handed to `onFault`, so that a listener's throw never
+  // unwinds the write whose change is being told: a tap whose line is on the
+  // strip goes on to its call, and an Undo to its DELETE.
   #publish(): void {
-    try {
-      if (!sameStrip(this.strip.get(), this.#shown)) this.strip.set(this.#shown);
-    } finally {
+    const told = (set: () => void): void => {
       try {
-        const marks = this.#marksNow();
-        if (!sameMarks(this.marks.get(), marks)) this.marks.set(marks);
-      } finally {
-        if (!sameDrafts(this.sheetDrafts.get(), this.#drafts)) this.sheetDrafts.set(new Map(this.#drafts));
+        set();
+      } catch (error) {
+        this.#fault(error);
       }
+    };
+    told(() => {
+      if (!sameStrip(this.strip.get(), this.#shown)) this.strip.set(this.#shown);
+    });
+    told(() => {
+      const marks = this.#marksNow();
+      if (!sameMarks(this.marks.get(), marks)) this.marks.set(marks);
+    });
+    told(() => {
+      if (!sameDrafts(this.sheetDrafts.get(), this.#drafts)) this.sheetDrafts.set(new Map(this.#drafts));
+    });
+  }
+
+  // Hands `error`, which a listener threw, to `onFault`. What that throws in turn has nowhere further to go.
+  #fault(error: unknown): void {
+    try {
+      this.#deps.onFault?.(error);
+    } catch {
+      // The write goes on.
     }
   }
 

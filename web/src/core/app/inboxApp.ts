@@ -393,19 +393,28 @@ export class InboxApp {
       if (error instanceof DecodeError) await cache.empty().catch(() => undefined);
     }
     const client = this.#clientFor({ deviceId: key.deviceId, privateKey: key.privateKey, point: key.point });
-    const session = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks, channel: this.#channel,
-      deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now });
+    // Whether this session has rejected a change, or a listener of its
+    // answer flow's cells has thrown. What the change brought is then missing
+    // from its memory until a reload, though the cache holds it, and what
+    // the listener was to draw is not drawn, so from then on the app's
+    // connection carries the `internal` fault, whose line tells John to
+    // reload, whatever the engine's own connection says: the engine knows
+    // nothing of the session's fault, and its next word would clear it. It
+    // stands while this pairing is in force.
+    let faulted = false;
+    const told = (connection: Connection): Connection => (faulted && connection.fault !== "internal" ? { ...connection, fault: "internal" } : connection);
+    // A fault of the session's: told, and shown on the app's connection while the session is the one in force.
+    const sessionFault = (error: unknown): void => {
+      faulted = true;
+      this.#sessionFault(error, () => {
+        if (this.#inForce?.session === session) this.connection.set(told(this.connection.get()));
+      });
+    };
+    const session: InboxSession = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks,
+      channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, onFault: sessionFault });
     await session.start(kept ?? NO_CACHE);
     // The session's changes, each after the one before it has been taken.
     let taken: Promise<void> = Promise.resolve();
-    // Whether this session has rejected a change. What the change brought is
-    // then missing from its memory until a reload, though the cache holds it,
-    // so from then on the app's connection carries the `internal` fault,
-    // whose line tells John to reload, whatever the engine's own connection
-    // says: the engine knows nothing of the session's fault, and its next
-    // word would clear it. It stands while this pairing is in force.
-    let faulted = false;
-    const told = (connection: Connection): Connection => (faulted && connection.fault !== "internal" ? { ...connection, fault: "internal" } : connection);
     const engine = new SyncEngine({
       client,
       cache,
@@ -426,12 +435,7 @@ export class InboxApp {
           // session's memory must not lag it. The session's taking is
           // outside the engine's guard: what it rejects with is told as the
           // engine's own fault would be, and shown as one (`told`).
-          taken = taken.then(() => session.changed(change)).catch((error: unknown) => {
-            faulted = true;
-            this.#sessionFault(error, () => {
-              if (this.#inForce?.session === session) this.connection.set(told(this.connection.get()));
-            });
-          });
+          taken = taken.then(() => session.changed(change)).catch(sessionFault);
         }
       },
       onRevoked: () => this.#revoked(inForce),
@@ -461,7 +465,7 @@ export class InboxApp {
     this.roster.set(kept?.roster ?? null);
     this.device.set(summary);
     this.syncState.set(engine.state.get());
-    this.connection.set(engine.connection.get());
+    this.connection.set(told(engine.connection.get()));
     this.unreadable.set(engine.unreadable.get());
     this.phase.set("paired");
     session.connectionChanged(engine.state.get().name, engine.connection.get());
@@ -506,9 +510,10 @@ export class InboxApp {
     if (change.roster !== null) this.roster.set(change.roster);
   }
 
-  // The session rejected a change: told as an `internal` fault, once for
-  // each, and then shown by `show`, which sets the app's connection to that
-  // fault. It never throws, so that the changes after it are still taken.
+  // The session rejected a change, or a listener of its answer flow's cells
+  // threw: told as an `internal` fault, once for each, and then shown by
+  // `show`, which sets the app's connection to that fault. It never throws,
+  // so that the changes after it are still taken, and the write goes on.
   #sessionFault(error: unknown, show: () => void): void {
     try {
       this.#fn.onFault("internal", error);

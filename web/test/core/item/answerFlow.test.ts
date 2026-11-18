@@ -2301,6 +2301,46 @@ describe("the answer flow: this client's own", () => {
     expect(seen, "sending, then queued, never both and never neither").toEqual([[POLL, ""], ["", POLL]]);
   });
 
+  // A listener of one of the flow's cells that throws, or the flow's own
+  // listener of an Undo's tap, does not unwind a write (the fix wave's R19):
+  // the tap's change is made by then, so a throw that left the tap there
+  // would leave the strip reading `Answered` for an answer that never went,
+  // or an Undo asked that sent no DELETE. What it threw is handed to the
+  // flow's `onFault`, each cell is still set, and the call goes.
+  it("aSubscriberThatThrowsDoesNotUnwindAWrite", async () => {
+    const faults: unknown[] = [];
+    const w = await world({ onFault: (error) => { faults.push(error); } });
+    const boom = new Error("a listener's own");
+    let told = 0;
+    w.flow.marks.subscribe(() => {
+      told += 1;
+      if (told === 1) throw boom;                                                       // at the tap, as the item turns `sending`
+    });
+    w.f.on("POST", ANSWER, accepted(H, { receipt: heldReceipt(POLL_LINE) }));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect([posts(w.f).length, sending(w), faults]).toEqual([1, [POLL], [boom]]);
+    expect(w.flow.strip.get()).toEqual({ text: POLL_LINE, undoable: true, tone: "neutral", target: POLL, untilMs: T0 + 3000, holdId: H });
+
+    // Every listener throws at every change, the Undo's own among them: the Undo's DELETE goes, and the strip and the marks say what is so.
+    const every = new Error("every time");
+    const g = await world({ onFault: (error) => { faults.push(error); }, onUndo: () => { throw every; } });
+    for (const cell of [g.flow.strip, g.flow.marks, g.flow.sheetDrafts]) cell.subscribe(() => { throw every; });
+    g.f.on("POST", ANSWER, accepted(H));
+    g.f.on("DELETE", holdOf(H), cancelled(H));
+    faults.length = 0;
+    expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect([sending(g), g.flow.strip.get()?.holdId]).toEqual([[POLL], H]);
+    expect(await g.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(g.f), sending(g), g.flow.strip.get()]).toEqual([[holdOf(H)], [], null]);
+    expect(faults.length > 0 && faults.every((fault) => fault === every)).toBe(true);
+
+    // A fault's own listener that throws stops nothing either.
+    const h = await world({ onFault: () => { throw every; } });
+    h.flow.strip.subscribe(() => { throw boom; });
+    h.f.on("POST", ANSWER, accepted(H));
+    expect(await h.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+  });
+
   // The pairing ended: the reply to a call made before is taken for nothing,
   // what the flow tracked goes at once, and every later tap is refused.
   it("aClosedFlowTakesNoReplyAndKeepsNothing", async () => {
