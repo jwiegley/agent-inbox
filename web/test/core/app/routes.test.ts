@@ -8,7 +8,7 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, replaceWithPath, routePath } from "../../../src/core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath } from "../../../src/core/app/routes";
 import type { HistoryPort } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -138,6 +138,47 @@ describe("what the page writes to the browser's history", () => {
       replaceWithPath(fresh.history, given);
       expect(fresh.calls.at(-1), given).toStrictEqual(["replace", { v: 1 }, "", written]);
     }
+  });
+});
+
+// The screens' review, U9 (ruling Q18): what a push comes to on the page as
+// it stands. The route keeps the tag of the item a pass began at, while the
+// pass moves the screen on to other items; so a push to the path already
+// shown is not always a push to the item already shown.
+describe("what a push comes to", () => {
+  const A = { name: "item", tag: "4eb450bb3e22b520" } as const, B = { name: "item", tag: "2805c8d5d9dfcc11" } as const;
+  const OPEN = { v: 1, item_id: "qna:2b3b5c56de32" }, PANE = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" };
+
+  it("aPushToAnotherPathIsANewEntryAndNoNewPass", () => {
+    for (const front of [null, { tag: null }, { tag: A.tag }, { tag: B.tag }])
+      for (const state of [OPEN, PANE]) {
+        expect(pushStep({ name: "stream" }, A, state, front)).toEqual({ entry: true, newPass: false });
+        expect(pushStep(B, A, state, front)).toEqual({ entry: true, newPass: false });
+      }
+  });
+
+  it("aPushToThePathShownWritesNothingWhileItsItemIsTheOneInFront", () => {
+    expect(pushStep(A, A, OPEN, { tag: A.tag })).toEqual({ entry: false, newPass: false });
+    // Before the item's screen has said what it shows, nothing is known to have moved on.
+    expect(pushStep(A, A, OPEN, null)).toEqual({ entry: false, newPass: false });
+    // A root already shown gets no second entry either.
+    expect(pushStep({ name: "stream" }, { name: "stream" }, null, null)).toEqual({ entry: false, newPass: false });
+  });
+
+  // The dead row: John opened A, the pass moved on to B, and he clicks A's row in the list beside it.
+  it("aPushToThePathShownStartsANewPassWhereThePassHasMovedOn", () => {
+    expect(pushStep(A, A, OPEN, { tag: B.tag })).toEqual({ entry: false, newPass: true });
+    // The pass has ended: no item is in front, and the row opens its item again.
+    expect(pushStep(A, A, OPEN, { tag: null })).toEqual({ entry: false, newPass: true });
+  });
+
+  // Open pane from the menu of the row the route names: a screen pushed over the item is an entry at the same path.
+  it("aScreenPushedOverTheItemShownIsAnEntryAtTheSamePath", () => {
+    expect(pushStep(A, A, PANE, { tag: A.tag })).toEqual({ entry: true, newPass: false });
+    expect(pushStep(A, A, PANE, { tag: B.tag })).toEqual({ entry: true, newPass: true });
+    expect(pushStep(A, A, { v: 1, session_id: "48d63b54-1793914207", view: "session" }, { tag: A.tag })).toEqual({ entry: true, newPass: false });
+    // A view that is none of the client's two words is no screen pushed over the item.
+    expect(pushStep(A, A, { v: 1, item_id: "qna:2b3b5c56de32", view: "chat" }, { tag: A.tag })).toEqual({ entry: false, newPass: false });
   });
 });
 

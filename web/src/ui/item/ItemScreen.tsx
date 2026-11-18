@@ -9,7 +9,8 @@
 // - the item the route's tag names (D14): the session resolves it, and a tag
 //   that names no item, or none hera can be asked for, goes back to the
 //   stream with its line. Each item is then one model on a new pass, which
-//   ends when the route names another item or the screen goes;
+//   ends when the route names another item, when the page begins a new pass
+//   at the same item (`pass`), or when the screen goes;
 // - the model's signals: each change of the stream, of the device's marks,
 //   of the purges and of the connection, and once a minute for the ages;
 // - which item is on screen, for the page's title and the list's selected
@@ -101,6 +102,8 @@ export interface ItemScreenProps {
   session: InboxSession;
   // The tag the route names.
   tag: string;
+  // Counts the passes the page began anew at the item the tag names, as when its row is opened while the pass shows another item: the screen makes a new model each time it moves.
+  pass: number;
   // What the entry's state holds: the screen pushed over the item, if any, by its word.
   state: HistoryState;
   // The page's clock, in milliseconds since 1970.
@@ -147,7 +150,7 @@ function flag(on: boolean): "true" | undefined {
 }
 
 export function ItemScreen(props: ItemScreenProps): VNode {
-  const { app, session, tag, now, timeZone } = props;
+  const { app, session, tag, pass, now, timeZone } = props;
   const model = useSignal<ItemScreenModel | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -197,7 +200,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       made?.close();
       model.value = null;
     };
-  }, [app, session, tag, now, timeZone, model]);
+  }, [app, session, tag, pass, now, timeZone, model]);
 
   // The model's signals.
   const current = model.value;

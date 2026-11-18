@@ -114,6 +114,32 @@ export function pushScreen(history: HistoryPort, route: Route, state: JsonValue)
   history.pushState(cleanHistoryState(state), "", routePath(route));
 }
 
+// What a push of the screen `to` with `state` comes to, on a page whose route
+// is `shown`: whether a new entry is written, and whether the item's screen
+// begins a new pass at the route's item.
+//
+// An item's route keeps the tag of the item its pass began at, while the pass
+// moves the screen on to other items and tells the page which is in front
+// (`front`: its tag, null once the pass has ended; and null for the whole
+// while no item's screen has said). So a push to the path already shown is
+// one of three things:
+//
+// - a screen pushed over the item, where the state names one by the client's
+//   word (`view`): a new entry at the same path, as the item's own Pane
+//   button writes;
+// - the row of the item the route names, opened while the pass shows another
+//   item or has ended: no entry, since the path is that item's already, and a
+//   new pass at it, or the row would open nothing;
+// - the item already in front: nothing.
+//
+// A push to any other path is a new entry, and the screen it names makes its
+// own pass.
+export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag: string | null } | null): { entry: boolean; newPass: boolean } {
+  if (routePath(to) !== routePath(shown)) return { entry: true, newPass: false };
+  const movedOn = to.name === "item" && front !== null && front.tag !== to.tag;
+  return { entry: cleanHistoryState(state).view !== undefined, newPass: movedOn };
+}
+
 // The entry in place at `pathname` alone: a query or a fragment, the page's
 // own or one given with the path, is gone from the URL and so from the
 // browser's history, and the entry's state is what may be kept of the state

@@ -499,6 +499,10 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
     const shell = readText("src/ui/App.tsx");
     expect(shell.match(/<ItemScreen /g)).toHaveLength(1);
     expect(shell).toContain("pushScreen(history, route.value, state);");
+    // What a push comes to is core's to say (pushStep, held by routes.test.ts): the root writes the entry it names, and counts the new pass it names, on which the item's screen makes its model anew.
+    expect(shell).toContain("const step = pushStep(route.value, to, state, inFront.value);\n    if (step.entry) pushScreen(history, to, state);\n    if (step.newPass) pass.value += 1;");
+    expect(shell).toContain("tag={shownTag} pass={pass.value}");
+    expect(text).toContain("}, [app, session, tag, pass, now, timeZone, model]);");
     expect(shell).toContain('replaceWithPath(history, routePath({ name: "stream" }));');
     expect(shell).toContain("(inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));");
     expect(shell).toContain("entry.value = cleanHistoryState(history.state);");

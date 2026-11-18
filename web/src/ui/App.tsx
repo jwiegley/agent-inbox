@@ -25,7 +25,7 @@ import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, replaceWithPath, routePath } from "../core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath } from "../core/app/routes";
 import type { HistoryState, Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
 import { typeSizeFor } from "../core/item/answerBar";
@@ -129,11 +129,25 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     entry.value = cleanHistoryState(history.state);
   };
 
+  // What the item's screen shows, as it says: the tag of the item in front,
+  // which its pass moves on from the one the route names, and whether that
+  // item is a Positron item. Null while no such screen stands.
+  const inFront = useSignal<{ tag: string | null; positron: boolean } | null>(null);
+  // Counts the passes begun anew at the item the route already names: the
+  // item's screen makes a new model when it moves.
+  const pass = useSignal(0);
+
   // A screen pushed over the one shown, as a row's open does: a new entry at
   // the route's path, whose state is what may be kept of `state`, the
-  // identifiers the screen is of. The path already shown gets no second entry.
+  // identifiers the screen is of. What a push to the path already shown comes
+  // to is core's to say (pushStep of routes.ts): no second entry, but for a
+  // screen pushed over the item, and a new pass at the route's item where the
+  // item's screen has moved on from it, so that its row in the list beside
+  // the item opens it again.
   const push = (to: Route, state: JsonValue): void => {
-    if (routePath(to) !== routePath(route.value)) pushScreen(history, to, state);
+    const step = pushStep(route.value, to, state, inFront.value);
+    if (step.entry) pushScreen(history, to, state);
+    if (step.newPass) pass.value += 1;
     route.value = to;
     entry.value = cleanHistoryState(history.state);
   };
@@ -235,11 +249,6 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const shownTag = route.value.name === "item" ? route.value.tag : null;
   const link = useMemo(() => new LinkArrival(shownTag), []);
 
-  // What the item's screen shows, as it says: the tag of the item in front,
-  // which its pass moves on from the one the route names, and whether that
-  // item is a Positron item. Null while no such screen stands.
-  const inFront = useSignal<{ tag: string | null; positron: boolean } | null>(null);
-
   // The title carries the count the Inbox entry's badge carries, so that the
   // two agree; and while the item on screen is a Positron item, as its
   // screen says, and before that as far as the stream's rows say, it names
@@ -301,7 +310,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The screen of the item the route names, which the frame gives the detail
   // to, around what it pins there.
   const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
-    <ItemScreen app={app} session={session} tag={shownTag} state={entry.value} now={now} timeZone={timeZone} push={push} over={pushOver} onGone={toStream}
+    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} now={now} timeZone={timeZone} push={push} over={pushOver} onGone={toStream}
       onShows={(shown) => {
         inFront.value = shown;
       }} pinned={pinned} keys={itemKeys} size={type.value} />
