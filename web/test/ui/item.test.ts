@@ -17,6 +17,7 @@ import { InboxSession } from "../../src/core/app/session";
 import type { ThemeController } from "../../src/core/app/theme";
 import { shownScreen } from "../../src/core/item/itemScreen";
 import type { ShownScreen } from "../../src/core/item/itemScreen";
+import { ItemOver } from "../../src/core/item/over";
 import { headerParts, ItemScreenModel } from "../../src/core/item/screenModel";
 import { GatewayClient } from "../../src/core/net/client";
 import { NoticeBoard } from "../../src/core/notice";
@@ -41,6 +42,7 @@ import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
 import { Sheet } from "../../src/ui/item/Sheet";
 import { holdBar, StripRegion } from "../../src/ui/item/Strip";
+import { itemKey, keyDown, pressOf, takerOf } from "../../src/ui/keys";
 import { SheetShell } from "../../src/ui/look/SheetShell";
 import { Markdown } from "../../src/ui/markdown/Markdown";
 import { TestClock } from "../support/clock";
@@ -349,6 +351,52 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(text).toContain("const holds = busy.value || view?.waits === true;");
     expect(text.match(/busy=\{holds\}/g)).toHaveLength(3);
     expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
+  });
+
+  // The lens seat's mutant M7 (the screens' review, U18): the item's
+  // `sheetOpen` always false. Under the menu, and under a sheet, no key
+  // answers the item or marks it read, wherever the focus is; Escape shuts
+  // what is open and leaves the item. The taker is the one the screen makes,
+  // of core's record of what stands over the item; the listener's step is
+  // keyDown; and the key map's actions go to a real model through itemKey, so
+  // that what a key did is read off the model and the session.
+  it("underTheMenuOrASheetNoKeyAnswersTheItemAndEscapeShutsIt", async () => {
+    const sample = item("c17-poll", { context: null }), first = sample.options![0]!;
+    const poll = { ...sample, options: [1, 2, 3, 4, 5].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: false })) };
+    const clock = new TestClock(T0), f = new ScriptedFetch(), db = await openDb(new IDBFactory());
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const client = new GatewayClient({ fetch: f.fetch, origin: "http://127.0.0.1:7444", identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout });
+    const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
+      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now });
+    await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
+    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
+      setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+    model.refresh();
+    await clock.advance(SETTLE_MS);
+    const over = new ItemOver<string>(session.purges);
+    const done: string[] = [];
+    const none = (): void => undefined;
+    const taker = takerOf(over, { armed: () => model.view.get().armedKey !== null, act: (action) => itemKey(action, {
+      input: none, answer: (key) => { done.push("answer"); void model.key(key); }, skip: () => model.skip(), previous: () => model.previous(), press: () => false,
+      markRead: () => { done.push("read"); void model.markRead(false); }, page: none, undo: none, shut: () => over.shut(), disarm: () => model.disarm(),
+      back: () => done.push("back"), send: () => false }) });
+    const front = { screen: "item", taker } as const;
+    const key = (name: string, on: string): boolean => keyDown({ tagName: on }, pressOf({ key: name, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, isComposing: false }), front);
+    const state = (): unknown[] => [model.view.get().id, over.covers(), done];
+    // The menu is open.
+    over.toggleMenu(model.view.get());
+    for (const on of ["BUTTON", "BODY", "P"]) for (const name of ["1", "2", "5", "y", "n", "e", "j", "Enter"]) expect(key(name, on), name + " " + on).toBe(false);
+    expect(state()).toEqual([poll.id, true, []]);
+    expect([key("Escape", "BUTTON"), state()]).toEqual([true, [poll.id, false, []]]);
+    // The sheet of every option is open.
+    expect(over.open(model.view.get(), { kind: "more-options" }, "more-options")).toBe(true);
+    for (const on of ["BUTTON", "BODY", "P"]) for (const name of ["1", "2", "5", "y", "n", "e", "j", "Enter"]) expect(key(name, on), name + " " + on).toBe(false);
+    expect(state()).toEqual([poll.id, true, []]);
+    expect([key("Escape", "BODY"), state()]).toEqual([true, [poll.id, false, []]]);
+    // With nothing over the item the same digit answers it: the pass goes on from its one item.
+    expect([key("2", "BUTTON"), model.view.get().id, done]).toEqual([true, null, ["answer"]]);
+    model.close();
   });
 
   // Review Focus 2: the armed look is the keyboard's, and a tap on a labelled button answers.
@@ -681,13 +729,22 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("onPointerDown={touched}");
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current.disarm(),");
-    // A sheet stands only while core says so (sheetStands, held by screenModel.test.ts), and never under a screen pushed over the item or the cover of a hidden page; one that stands no more is let go of.
-    expect(text).toContain("const standing = open !== null && sheetStands(open, view, covering !== undefined || props.hidden);");
-    expect(text).toContain("if (open !== null && !standing) closeSheet();");
-    expect(text).toContain("if (open === null || !standing || current === null || screen === null) return null;");
+    // What stands over the item, its sheet and its menu, is core's record (item/over.ts, held by screenModel.test.ts): the screen makes one over the session's purges, asks it in
+    // each drawing what stands over the view drawn, under a screen pushed over the item or the cover of a hidden page too, and draws that. It keeps no sheet and no menu of its
+    // own, judges none, and hears no purge for them.
+    expect(text).toContain("const over = useMemo(() => new ItemOver<HTMLElement>(session.purges), [session]);");
+    expect(text).toContain("useEffect(() => () => over.gone(), [over]);");
+    expect(text).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(view, covering !== undefined || props.hidden);");
+    expect(text).toContain("const open = stood.sheet;\n    if (open === null || current === null || screen === null) return null;");
+    expect(text).toContain("const menuShown = stood.menu;");
+    expect(text).not.toMatch(/sheetStands|useSignal<OpenSheet|menuOpen\.value|sheet\.value|purges\.subscribe\(\(\)/);
     expect(shell).toContain("state={entry.value} hidden={covered.value}");
-    // A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
-    expect(text).toContain("send: () => open !== null && standing && send(open),");
+    // The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by the case above): the screen spells no sheetOpen.
+    expect(text).toContain("const taker = takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) });");
+    expect(text).not.toContain("sheetOpen");
+    // Escape shuts what the record holds. A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
+    expect(text).toContain("shut: () => over.shut(),");
+    expect(text).toMatch(/send: \(\) => \{\n\s+const standing = over\.standing;\n\s+return standing !== null && send\(standing\);\n\s+\},/);
     expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);
     expect(text.match(/void afterText\(which, which\.text\.send\(\)\);|void sendLetter\(which\);/g)).toHaveLength(2);
     // An answer given through a sheet is the model's: the letter sheet's Send is its answer with a condition, and it is told how a text sheet ended, with the item the sheet was opened on (screenModel.test.ts holds what each does).

@@ -21,21 +21,22 @@
 //   (Later.tsx), as it draws a chat, whose item opens at this route too;
 // - how far the context was scrolled, for the time log, and the context's
 //   own top at each new item;
-// - the menu, open or shut, and the focus's way into it and back;
-// - the sheet that is open over the item, if any, and the control that
-//   opened it: a Reply's or a No, then chat's text, a steward's letter and
-//   condition, every option of an item with more than four, and the
-//   confirmation of a steward question's Drop. What a sheet holds and what
-//   its Send does is core's (item/sheets.ts); the screen opens the one that
-//   Reply and Chat name (item/escapeAction.ts), closes it once its write is
-//   taken, opens the chat hera names for a No, then chat it holds, and lets
-//   go of any sheet when another item shows and of a Positron item's at a
-//   purge, since a sheet's text is the page's own memory. What John typed is
-//   kept past the sheet either way: a text sheet's as the flow's draft, and a
+// - the focus's way into the menu and back, and the control that opened
+//   the menu or a sheet. Which sheet is open over the item, and whether the
+//   menu is, is core's own record (item/over.ts), which the screen opens and
+//   closes and reads in each drawing: a Reply's or a No, then chat's text, a
+//   steward's letter and condition, every option of an item with more than
+//   four, and the confirmation of a steward question's Drop. That record
+//   lets go of a sheet when another item shows, when the root is covered,
+//   since the browser draws a modal dialog above the cover, and of a
+//   Positron item's at a purge, since a sheet's text is the page's own
+//   memory. What a sheet holds and what its Send does is core's too
+//   (item/sheets.ts); the screen opens the one that Reply and Chat name
+//   (item/escapeAction.ts), closes it once its write is taken, and opens the
+//   chat hera names for a No, then chat it holds. What John typed is kept
+//   past the sheet either way: a text sheet's as the flow's draft, and a
 //   letter sheet's letter and condition in the session's store of them, on
-//   which the next sheet of that item opens. A sheet is closed, too, when
-//   the root is covered, since the browser draws a modal dialog above the
-//   cover;
+//   which the next sheet of that item opens;
 // - the Context button's state (S6.2): in large type, and in a window under
 //   480 CSS pixels tall, the panel takes the pane and the context stands
 //   behind that button, which brings it in front and puts it back;
@@ -44,8 +45,7 @@
 //   wait is the model's own fact (`view.waits`), set in the change that makes
 //   the new view, and the model itself takes no write meanwhile, so that a
 //   second tap that was meant for what stood there before never answers what
-//   took its place; and that a sheet is drawn only over the item it was
-//   opened on (core's sheetStands);
+//   took its place;
 // - the keys (section 8): the page's one key listener hands this screen the
 //   key map's actions while it is in front, and each goes to the hand that
 //   the control of the same name has (ui/keys.ts): a key that answers or
@@ -63,7 +63,7 @@
 // Undo comes back here as the key map's `undo`.
 import { useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { HistoryState, Route } from "../../core/app/routes";
@@ -73,14 +73,16 @@ import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
 import { chatAction, replyAction } from "../../core/item/escapeAction";
-import { ItemScreenModel, leavesSomethingToReview, sheetStands } from "../../core/item/screenModel";
+import { ItemOver } from "../../core/item/over";
+import type { OpenSheet as Open } from "../../core/item/over";
+import { ItemScreenModel, leavesSomethingToReview } from "../../core/item/screenModel";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
-import { itemKey } from "../keys";
+import { itemKey, takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import type { BarActions } from "./AnswerBar";
@@ -139,14 +141,13 @@ export interface ItemScreenProps {
 // The controls R, C and P press, each by its test id: the bar's Reply, its Chat, and the Pane button of the screen's bar.
 const PRESSED: Readonly<Record<"reply" | "chat" | "pane", string>> = { reply: "escape-reply", chat: "escape-chat", pane: "item-pane" };
 
-// The sheet open over the item, with the id of the item it was opened on,
-// over which alone it is drawn (core's sheetStands), and the control that
-// opened it, which takes the focus back: a text sheet, a Reply's or a No,
-// then chat's, and a steward's letter sheet, each with its value; every
-// option; Drop's confirmation.
-type OpenText = { kind: "reply" | "no-then-chat"; itemId: string; text: TextSheet; opener: HTMLElement | null };
-type OpenLetters = { kind: "condition"; itemId: string; condition: Condition; opener: HTMLElement | null };
-type OpenSheet = OpenText | OpenLetters | { kind: "more-options" | "drop"; itemId: string; opener: HTMLElement | null };
+// The sheet open over the item as core's record holds it (item/over.ts),
+// whose opener, the control that takes the focus back, is an element of the
+// page: a text sheet, a Reply's or a No, then chat's, and a steward's letter
+// sheet, each with its value; every option; Drop's confirmation.
+type OpenSheet = Open<HTMLElement>;
+type OpenText = Extract<OpenSheet, { kind: "reply" | "no-then-chat" }>;
+type OpenLetters = Extract<OpenSheet, { kind: "condition" }>;
 
 // The control a press was made on.
 function pressed(event: MouseEvent): HTMLElement | null {
@@ -165,9 +166,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const scroller = useRef<HTMLDivElement>(null);
   // The control that opened the menu, which takes the focus back when the menu shuts.
   const opener = useRef<HTMLElement | null>(null);
-  const menuOpen = useSignal(false);
-  // The sheet open over the item; null while none is.
-  const sheet = useSignal<OpenSheet | null>(null);
+  // What stands over the item, its one sheet and its menu: core's record, a
+  // session's own, which hears the session's purges until the screen goes.
+  const over = useMemo(() => new ItemOver<HTMLElement>(session.purges), [session]);
+  useEffect(() => () => over.gone(), [over]);
   const contextFront = useSignal(false);
   const short = useSignal(window.innerHeight < SHORT_WINDOW);
   // A write of this screen's that leaves its item on screen is under way.
@@ -252,53 +254,32 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     current?.setCovered(covering !== undefined);
   }, [current, covering]);
 
-  // Closes the sheet that is open, if any. A text sheet's text stays the
-  // flow's draft, and a letter sheet's letter and condition stay in the
-  // session's store of them, each for the next sheet of its item.
-  const closeSheet = (): void => {
-    const open = sheet.value;
-    if (open !== null && (open.kind === "reply" || open.kind === "no-then-chat")) open.text.end();
-    sheet.value = null;
-  };
-
-  // Another item shows, or none: a sheet is its item's, and goes with it.
-  useEffect(() => closeSheet, [shownId]);
-  // A purge of Positron text (C1.6): a sheet on a Positron item holds its
-  // text in the page's memory, and goes; what the session kept of it has
-  // gone at the purge itself.
-  useEffect(() => {
-    if (current === null) return undefined;
-    return session.purges.subscribe(() => {
-      if (current.view.get().positron) closeSheet();
-    });
-  }, [current, session]);
-  // A sheet the screen no longer offers is let go of, so that none is open
-  // unseen. And none stands while the root is covered: a sheet is a modal
-  // dialog, which the browser draws above the cover, so the drawing that
-  // covers the root draws no sheet, which closes its dialog, and the sheet is
-  // let go of; what John typed in it is kept as at any other close.
-  const open = sheet.value;
-  const standing = open !== null && sheetStands(open, view, covering !== undefined || props.hidden);
-  useEffect(() => {
-    if (open !== null && !standing) closeSheet();
-  }, [open, standing]);
+  // What stands over the item in this drawing, as core's record says of the
+  // view drawn: the sheet, while this very item offers it and nothing covers
+  // it, neither a screen pushed over the item nor the cover of a hidden page;
+  // and the menu, while the item it was opened on shows. The record lets go
+  // here of what stands no more, so that the drawing that shows another item
+  // or covers the root draws no sheet, and none opens again by itself. An
+  // open, a close and a purge draw the screen again.
+  void signalOf(over.changes).value;
+  const stood = over.drawn(view, covering !== undefined || props.hidden);
 
   // Each item that shows: it is opened, on this device alone; its context
-  // opens at its top; and the menu and the context's button are as at first.
-  // That its controls wait a moment is the model's, in the view itself.
+  // opens at its top; and the context's button is as at first. That its
+  // controls wait a moment is the model's, in the view itself, and that the
+  // menu is shut is the record's.
   useEffect(() => {
     if (shownId === null) return;
     void session.markOpened(shownId);
     scroller.current?.scrollTo({ top: 0 });
-    menuOpen.value = false;
     contextFront.value = false;
-  }, [shownId, session, menuOpen, contextFront]);
+  }, [shownId, session, contextFront]);
 
   // The menu takes the focus as it opens, on the entry its bar marks for it,
   // one that starts no write (ItemBar's menuFocus), and is shut by a press
   // anywhere but in it and on the control that opened it; once it has shut,
   // that control has the focus again.
-  const menuShown = menuOpen.value;
+  const menuShown = stood.menu;
   useEffect(() => {
     if (!menuShown) {
       opener.current?.focus();
@@ -309,11 +290,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     const away = (event: PointerEvent): void => {
       const target = event.target;
       if (!(target instanceof Element) || target.closest(".menu") !== null || opener.current?.contains(target) === true) return;
-      menuOpen.value = false;
+      over.shutMenu();
     };
     document.addEventListener("pointerdown", away, true);
     return () => document.removeEventListener("pointerdown", away, true);
-  }, [menuShown, menuOpen]);
+  }, [menuShown, over]);
 
   // The way back is the page's to say: the browser's own Back where the page
   // pushed this entry, and the stream in its place where the item was opened
@@ -353,8 +334,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     await sent;
     const ended = open.text.state.get().closed;
     if (ended === null) return;
-    const stillOpen = sheet.value === open;
-    if (stillOpen) closeSheet();
+    const stillOpen = over.isOpen(open);
+    if (stillOpen) over.close();
     current?.sheetEnded(open.itemId, ended, open.text.chatId);
     if (stillOpen && ended === "sent" && open.text.chatId !== null) await showChat(open.text.chatId);
   };
@@ -363,7 +344,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // on from the item. A refused Send leaves the sheet open on its line.
   const sendLetter = async (open: OpenLetters): Promise<void> => {
     await open.condition.send();
-    if (open.condition.state.get().closed && sheet.value === open) closeSheet();
+    if (open.condition.state.get().closed && over.isOpen(open)) over.close();
   };
 
   // The Send of the sheet `which` (S6.4, S6.9), as its Send button's press and
@@ -391,9 +372,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // none while its controls wait, and none is handed it while a write of
   // this screen's is under way; Reply, Chat and Pane press the control
   // itself, so that the key opens what the press opens, with that control as
-  // the opener, and nothing where the control is absent or disabled. A
-  // sheet's send key sends the sheet that is open and drawn, wherever in it
-  // the focus is, and is not taken where none with a Send is.
+  // the opener, and nothing where the control is absent or disabled. Escape
+  // shuts what the record says stands over the item, and a sheet's send key
+  // sends the sheet that is open and drawn (the record's `standing`),
+  // wherever in it the focus is, and is not taken where none with a Send is.
   //
   // The controls that start a write are drawn waiting while such a write is
   // under way, and while the model says they wait.
@@ -423,31 +405,30 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         box?.scrollBy({ top: pages * box.clientHeight });
       },
       undo: () => void current.undo(),
-      shut: () => {
-        if (sheet.value === null && !menuOpen.value) return false;
-        closeSheet();
-        menuOpen.value = false;
-        return true;
-      },
+      shut: () => over.shut(),
       disarm: () => current.disarm(),
       back,
-      send: () => open !== null && standing && send(open),
+      send: () => {
+        const standing = over.standing;
+        return standing !== null && send(standing);
+      },
     });
   };
   // The page's key listener finds this screen for as long as it stands, and
   // always its latest drawing's handlers. A sheet or the menu, open over the
-  // item, lets only Escape through; and an answer is armed while the screen
-  // says which.
+  // item, lets only Escape and a sheet's send key through: the taker reads
+  // that off core's record at each press (takerOf), and this screen says
+  // nothing of it. An answer is armed while the screen says which.
   const taking = useRef({ onKey, armed: false });
   taking.current = { onKey, armed: !beneath && view?.armedKey !== null && view?.armedKey !== undefined };
   const keys = props.keys;
   useEffect(() => {
-    const taker: KeyTaker = { sheetOpen: () => sheet.value !== null || menuOpen.value, armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) };
+    const taker = takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) });
     keys.current = taker;
     return () => {
       if (keys.current === taker) keys.current = null;
     };
-  }, [keys, sheet, menuOpen]);
+  }, [keys, over]);
 
   // A screen pushed over the item, by its word. Until a later plan draws it, its heading and the way back.
   if (covering !== undefined) return <Later view={covering} heading={covering === "pane" ? L.pane : view?.title ?? ""} back={L.close} onBack={back} pinned={props.pinned} />;
@@ -479,11 +460,9 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const chat = (event: MouseEvent): void => {
     if (screen === null || current === null) return;
     switch (chatAction(screen.item)) {
-      case "noThenChatSheet": {
-        const shown = versionNow();
-        if (shown !== null) sheet.value = { kind: "no-then-chat", itemId: shown.item.id, text: new TextSheet(session.flow, "noThenChat", versionNow), opener: pressed(event) };
+      case "noThenChatSheet":
+        if (versionNow() !== null) over.open(view, { kind: "no-then-chat", text: new TextSheet(session.flow, "noThenChat", versionNow) }, pressed(event));
         return;
-      }
       case "openChat":
       case "ownChat":
         void during(() => openChat(screen.item));
@@ -513,11 +492,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     switch (replyAction(shown.item)) {
       case "letterSheet": {
         const condition = new Condition({ answer: (version, key, letterCondition) => current.answerWithCondition(version, key, letterCondition) }, versionNow, session.letters);
-        sheet.value = { kind: "condition", itemId: shown.item.id, condition, opener: pressed(event) };
+        over.open(view, { kind: "condition", condition }, pressed(event));
         return;
       }
       case "textSheet":
-        sheet.value = { kind: "reply", itemId: shown.item.id, text: new TextSheet(session.flow, "reply", versionNow), opener: pressed(event) };
+        over.open(view, { kind: "reply", text: new TextSheet(session.flow, "reply", versionNow) }, pressed(event));
         return;
       default:
         return;
@@ -525,23 +504,21 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   };
   // More opens the menu, and shuts it.
   const toggleMenu = (event: MouseEvent): void => {
-    if (!menuOpen.value) opener.current = pressed(event);
-    menuOpen.value = !menuOpen.value;
+    if (!stood.menu) opener.current = pressed(event);
+    over.toggleMenu(view);
   };
   // An entry of the menu, which then shuts. Drop is sent only once John has
   // confirmed it: the entry opens its confirmation, whose way back is the
   // control that opened the menu.
   const act = (which: MenuAct): void => {
     const from = opener.current;
-    menuOpen.value = false;
+    over.shutMenu();
     switch (which) {
       case "read": return void current?.markRead(false);
       case "noise": return void current?.markRead(true);
       case "copy": return void (shownId === null ? undefined : copyText(shownId));
       case "chat": return void (screen === null ? undefined : during(() => openChat(screen.item)));
-      case "drop":
-        if (shownId !== null) sheet.value = { kind: "drop", itemId: shownId, opener: from };
-        return;
+      case "drop": return void over.open(view, { kind: "drop" }, from);
     }
   };
 
@@ -556,9 +533,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     reply,
     chat,
     more: () => void during(async () => current?.more()),
-    moreOptions: (event) => {
-      if (shownId !== null) sheet.value = { kind: "more-options", itemId: shownId, opener: pressed(event) };
-    },
+    moreOptions: (event) => void over.open(view, { kind: "more-options" }, pressed(event)),
     context: () => {
       contextFront.value = !contextFront.value;
     },
@@ -579,9 +554,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // the model looks once more where that text is not there.
   const touched = (): void => current?.touched();
 
-  // The sheet that is open, drawn, while the screen offers it (sheetStands).
+  // The sheet that stands over the item in this drawing, drawn.
+  const closeSheet = (): void => over.close();
   const drawSheet = (): VNode | null => {
-    if (open === null || !standing || current === null || screen === null) return null;
+    const open = stood.sheet;
+    if (open === null || current === null || screen === null) return null;
     const question = screen.content.question;
     switch (open.kind) {
       case "reply":

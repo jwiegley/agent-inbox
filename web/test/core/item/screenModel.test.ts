@@ -22,6 +22,7 @@ import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
 import { ItemScreenModel, leavesSomethingToReview, sheetStands } from "../../../src/core/item/screenModel";
 import { ConditionSheet, TextSheet } from "../../../src/core/item/sheets";
+import { ItemOver } from "../../../src/core/item/over";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
@@ -774,6 +775,173 @@ describe("a sheet stands only over the item it opened on", () => {
     m.skip(); m.skip();
     expect(m.view.get().id).toBeNull();
     for (const kind of kinds) expect(sheetStands({ kind, itemId: STEWARD }, m.view.get(), false), kind).toBe(false);
+    m.close();
+  });
+});
+
+// The screens' review, U12 and U18 (ruling Q24): what stands over the item's
+// screen, its one sheet and its menu, is core's own record (item/over.ts),
+// which the screen opens, closes and draws from, and keeps no copy of. Each
+// case stands on a real model over the session, and asks the record what a
+// drawing of the model's view shows, as the screen does in each drawing. The
+// opener is whatever the screen names a control by; here a word.
+describe("what stands over the item's screen", () => {
+  const OTHER = "qna:0123456789ab";
+  // Two polls of five options each, so that each offers the sheet of every option, and a notice.
+  async function twoPolls(): Promise<ItemScreenModel> {
+    const poll = item("c17-poll", { context: null });
+    const five = [1, 2, 3, 4, 5].map((n) => ({ ...poll.options![0]!, key: String(n), label: "Option " + String(n), recommended: false }));
+    await synced([{ ...poll, options: five }, { ...poll, id: OTHER, tag: "fedcba9876543210", options: five }, item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), { status: 404, json: refusal("unknown_item", "No such item.") });
+    f.on("GET", wholeOf(OTHER), { status: 404, json: refusal("unknown_item", "No such item.") });
+    return opened(POLL);
+  }
+  // A Reply's sheet on the item `m` shows, as the screen makes one, and how often it was told that it has gone.
+  function replyOf(m: ItemScreenModel): { text: TextSheet; ended: () => number } {
+    const text = new TextSheet(session.flow, "reply", () => m.view.get().shown);
+    let ended = 0;
+    const end = text.end.bind(text);
+    text.end = () => {
+      ended += 1;
+      end();
+    };
+    return { text, ended: () => ended };
+  }
+
+  // The lens seat's mutant M8: a sheet kept when another item shows. The
+  // drawing that shows another item draws no sheet, though that item offers
+  // the very same one; the sheet is let go of for good, so that it is not
+  // there again when its item comes back; and a text sheet is told it went.
+  it("aSheetGoesWithItsItemAndDoesNotComeBackWithIt", async () => {
+    const m = await twoPolls();
+    const over = new ItemOver<string>(session.purges);
+    let moved = 0;
+    over.changes.subscribe(() => { moved += 1; });
+    expect([over.covers(), over.drawn(m.view.get(), false)]).toEqual([false, { sheet: null, menu: false }]);
+    expect(over.open(m.view.get(), { kind: "more-options" }, "more-options")).toBe(true);
+    expect([moved, over.covers()]).toEqual([1, true]);
+    expect(over.drawn(m.view.get(), false)).toEqual({ sheet: { kind: "more-options", itemId: POLL, positron: false, opener: "more-options" }, menu: false });
+    // A drawing that changes nothing of the item keeps the sheet, the very one.
+    m.refresh();
+    const first = over.drawn(m.view.get(), false).sheet!;
+    expect([over.isOpen(first), over.standing === first]).toEqual([true, true]);
+    // The screen shows another item, the one before, which offers the same sheet.
+    m.previous();
+    expect([m.view.get().id, sheetStands({ kind: "more-options", itemId: OTHER }, m.view.get(), false)]).toEqual([OTHER, true]);
+    expect(over.drawn(m.view.get(), false)).toEqual({ sheet: null, menu: false });
+    expect([over.covers(), over.standing, over.isOpen(first)]).toEqual([false, null, false]);
+    // At the first item again: no sheet opens by itself.
+    m.skip();
+    expect([m.view.get().id, over.drawn(m.view.get(), false), over.covers()]).toEqual([POLL, { sheet: null, menu: false }, false]);
+    // A text sheet goes the same way, and awaits no draft any more; so does one whose pass has ended, and one whose model has gone.
+    const reply = replyOf(m);
+    expect(over.open(m.view.get(), { kind: "reply", text: reply.text }, null)).toBe(true);
+    expect([over.drawn(m.view.get(), false).sheet?.kind, reply.ended()]).toEqual(["reply", 0]);
+    m.skip();
+    expect([over.drawn(m.view.get(), false).sheet, reply.ended(), over.covers()]).toEqual([null, 1, false]);
+    const drop = over.open(m.view.get(), { kind: "drop" }, null);
+    expect([drop, over.drawn(null, false).sheet, over.covers()]).toEqual([true, null, false]);
+    m.close();
+  });
+
+  // The lens seat's mutant M5: a purge that no longer drops a Positron item's
+  // sheet. At a purge of Positron text (C1.6) the sheet open over a Positron
+  // item goes at once, with no drawing between, since the words John typed
+  // in it are the page's memory of the item; a sheet over any other item
+  // stays.
+  it("aPurgeLetsGoOfAPositronItemsSheetAndOfNoOther", async () => {
+    await synced([item("c17-positron"), item("c17-poll", { context: null })]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } }));
+    session.setVisible(true);
+    const m = await opened(POSITRON);
+    expect([m.view.get().id, m.view.get().positron, m.view.get().shown !== null]).toEqual([POSITRON, true, true]);
+    const over = new ItemOver<string>(session.purges);
+    let moved = 0;
+    over.changes.subscribe(() => { moved += 1; });
+    const reply = replyOf(m);
+    expect(over.open(m.view.get(), { kind: "reply", text: reply.text }, "escape-reply")).toBe(true);
+    reply.text.type("retry it, the shard is the one from gpu-7");
+    expect([over.drawn(m.view.get(), false).sheet?.positron, over.standing?.kind, moved]).toEqual([true, "reply", 1]);
+    session.purge();
+    // Before anything is drawn again: nothing stands over the item, the sheet was told it went, and the screen is asked to draw.
+    expect([over.covers(), over.standing, reply.ended(), moved]).toEqual([false, null, 1, 2]);
+    m.refresh();
+    expect([m.view.get().id, over.drawn(m.view.get(), false)]).toEqual([POSITRON, { sheet: null, menu: false }]);
+    // A sheet over an item that is no Positron item stays through a purge.
+    m.skip();
+    expect([m.view.get().id, m.view.get().positron]).toEqual([POLL, false]);
+    const plain = replyOf(m);
+    expect(over.open(m.view.get(), { kind: "reply", text: plain.text }, null)).toBe(true);
+    session.purge(); m.refresh();
+    expect([over.covers(), over.drawn(m.view.get(), false).sheet?.itemId, plain.ended()]).toEqual([true, POLL, 0]);
+    // A record whose screen has gone hears no purge, and holds nothing.
+    over.gone();
+    expect([over.covers(), plain.ended()]).toEqual([false, 1]);
+    const late = new ItemOver<string>(session.purges);
+    late.gone();
+    session.purge();
+    await settle();
+    m.close();
+  });
+
+  // The screens' review, N9: the drawing that covers the root, a screen
+  // pushed over the item or the cover of a hidden page, draws no sheet, and
+  // the sheet does not open again when the cover goes.
+  it("aSheetIsLetGoOfUnderACoverAndDoesNotOpenAgainWhenItGoes", async () => {
+    const m = await twoPolls();
+    const over = new ItemOver<string>(session.purges);
+    over.open(m.view.get(), { kind: "more-options" }, null);
+    expect(over.drawn(m.view.get(), false).sheet?.kind).toBe("more-options");
+    expect([over.drawn(m.view.get(), true).sheet, over.covers()]).toEqual([null, false]);
+    expect(over.drawn(m.view.get(), false).sheet).toBeNull();
+    m.close();
+  });
+
+  // A sheet is opened only where the view offers it, in place of any that is
+  // open; and the one a send key sends is the one a drawing has shown.
+  it("aSheetIsOpenedOnlyWhereTheViewOffersItAndIsSentOnlyOnceDrawn", async () => {
+    const m = await twoPolls();
+    const over = new ItemOver<string>(session.purges);
+    const reply = replyOf(m);
+    expect(over.open(m.view.get(), { kind: "reply", text: reply.text }, null)).toBe(true);
+    // Opened, and not drawn yet: it keeps the keys from the item already, and no send key sends it.
+    expect([over.covers(), over.standing]).toEqual([true, null]);
+    expect(over.drawn(m.view.get(), false).sheet === over.standing).toBe(true);
+    // Another sheet takes its place: the first is told it went.
+    expect(over.open(m.view.get(), { kind: "more-options" }, null)).toBe(true);
+    expect([reply.ended(), over.standing, over.drawn(m.view.get(), false).sheet?.kind]).toEqual([1, null, "more-options"]);
+    over.close();
+    expect([over.covers(), over.drawn(m.view.get(), false).sheet]).toEqual([false, null]);
+    // No view, and no item on screen: nothing opens, and a text sheet that was not opened awaits no draft.
+    const none = replyOf(m);
+    expect([over.open(null, { kind: "reply", text: none.text }, null), none.ended(), over.covers()]).toEqual([false, 1, false]);
+    // The notice offers no sheet of every option.
+    m.skip(); m.skip();
+    expect([m.view.get().id, over.open(m.view.get(), { kind: "more-options" }, null), over.covers()]).toEqual([NOTICE, false, false]);
+    m.skip();
+    expect([m.view.get().id, over.open(m.view.get(), { kind: "drop" }, null), over.covers()]).toEqual([null, false, false]);
+    m.close();
+  });
+
+  // The menu is its item's too, and Escape shuts whatever is open.
+  it("theMenuIsItsItemsAndEscapeShutsWhatIsOpen", async () => {
+    const m = await twoPolls();
+    const over = new ItemOver<string>(session.purges);
+    expect([over.shut(), over.toggleMenu(m.view.get()), over.covers(), over.drawn(m.view.get(), false).menu]).toEqual([false, true, true, true]);
+    expect([over.toggleMenu(m.view.get()), over.covers()]).toEqual([false, false]);
+    over.toggleMenu(m.view.get());
+    m.skip();
+    expect([over.drawn(m.view.get(), false).menu, over.covers()]).toEqual([false, false]);
+    // With no item on screen there is no menu to open.
+    expect([over.toggleMenu(null), over.covers()]).toEqual([false, false]);
+    over.toggleMenu(m.view.get());
+    over.open(m.view.get(), { kind: "more-options" }, null);
+    expect([over.drawn(m.view.get(), false).menu, over.drawn(m.view.get(), false).sheet?.kind, over.shut()]).toEqual([true, "more-options", true]);
+    expect([over.covers(), over.drawn(m.view.get(), false), over.shut()]).toEqual([false, { sheet: null, menu: false }, false]);
+    over.toggleMenu(m.view.get()); over.shutMenu();
+    expect(over.covers()).toBe(false);
     m.close();
   });
 });
