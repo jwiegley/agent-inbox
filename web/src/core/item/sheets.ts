@@ -33,7 +33,11 @@
 // a Reply's (C3.3): the letter sheet answers the version on screen with the
 // letter chosen and the condition, null for none. The condition is judged
 // here as hera judges it, before anything is sent, with every character
-// kept. Its text is the sheet's own and is kept nowhere else.
+// kept. Its text is the sheet's own and is kept nowhere else. On an item's
+// screen the answer is the screen's model's to make (`answerWithCondition`),
+// which goes on from the item once it is taken, and which sends nothing,
+// null, where the version handed it is not the one on screen: the sheet then
+// stays as it is.
 import { Cell } from "../observe";
 import type { Item } from "../wire/item";
 import type { AnswerFlow, FlowResult } from "./answerFlow";
@@ -196,16 +200,20 @@ export class TextSheet {
 export interface ConditionState { letter: string | null; text: string; line: string | null; sending: boolean; closed: boolean }
 
 // A steward's Reply (S6.4, C3.3): one of the question's letters, and a condition that may only narrow it.
+// What a letter sheet asks of whoever makes its answer: the flow's own
+// `answer`, or the item screen's model's, which may send nothing (null).
+export interface LetterAnswer { answer: (shown: Shown<Item>, key: string, condition: string | null, path: "screen") => Promise<FlowResult | null> }
+
 export class ConditionSheet {
   readonly state = new Cell<ConditionState>({ letter: null, text: "", line: null, sending: false, closed: false });
 
-  readonly #flow: Pick<AnswerFlow, "answer">;
+  readonly #flow: LetterAnswer;
   readonly #version: () => Shown<Item> | null;
   // The item the sheet opened on; null when the screen showed no version then.
   readonly #itemId: string | null;
 
   // A sheet on the version `version` gives now. `version` is asked again at each choice and at each Send.
-  constructor(flow: Pick<AnswerFlow, "answer">, version: () => Shown<Item> | null) {
+  constructor(flow: LetterAnswer, version: () => Shown<Item> | null) {
     this.#flow = flow;
     this.#version = version;
     this.#itemId = version()?.item.id ?? null;
@@ -230,7 +238,8 @@ export class ConditionSheet {
   // Send: the version on screen now is answered with the letter and the
   // condition, null when the field is empty, as an option's button answers
   // it. It waits for a letter. A condition hera would refuse is refused
-  // here, with the line that says why, and nothing is sent.
+  // here, with the line that says why, and nothing is sent. Where the answer
+  // is not made at all, the sheet stays open as it was.
   async send(): Promise<void> {
     const state = this.state.get(), shown = this.#shown();
     if (state.letter === null || state.sending || state.closed || shown === null) return;
@@ -241,6 +250,7 @@ export class ConditionSheet {
     const sending: ConditionState = { ...state, sending: true, line: null };
     this.state.set(sending);
     const result = await this.#flow.answer(shown, state.letter, condition, "screen");
+    if (result === null) return this.state.set({ ...sending, sending: false });
     if (result.type === "refused") return this.state.set({ ...sending, sending: false, line: result.line });
     this.state.set({ ...sending, sending: false, closed: true });
   }

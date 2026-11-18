@@ -35,6 +35,13 @@
 // passes over it while the flow makes the write, and the screen shows the
 // next item at once (S6.5). hera's refusal brings the pass back to the item,
 // where the strip says why; any other outcome leaves the pass where John is.
+// An answer given through a sheet is an answer too, and has the native
+// pager's two entries. A steward's letter with its condition
+// (`answerWithCondition`) is made while the item stays on screen under its
+// sheet, since a refused Send must find the sheet, the letter and the
+// condition where they were; only once the flow has taken it does the pass go
+// on. And a Reply's or a No, then chat's text that hera holds (`sheetEnded`)
+// goes on from the item where no chat is to be opened.
 // A move the stream calls for is taken at each `refresh`: back to the item
 // whose write he undid, once the stream has it again (S6.6), and on to an
 // item that comes after the pass had ended (S5.7). The page draws no slide
@@ -66,8 +73,11 @@
 // The time log (S6.12) is the model's: an item is opened as it shows, its
 // clock stops as John leaves it with a write or under a screen pushed over
 // it (`setCovered`), and it is closed with what he did, `answered`, `read`,
-// `skipped` or `left`, a refused write as `left`. A chat is no item of this
-// screen's and is not timed here.
+// `skipped` or `left`, a refused write as `left`. An answer given through a
+// sheet, and a held Chat about this, close it as answered once hera holds the
+// write; where the item then stays on screen, under the chat that is pushed
+// over it, it is not opened a second time. A chat is no item of this screen's
+// and is not timed here.
 import { armedKey, optionFor } from "../app/keyMap";
 import type { Armed, KeyAction } from "../app/keyMap";
 import type { InboxSession } from "../app/session";
@@ -219,6 +229,8 @@ export class ItemScreenModel {
   #wasHolding = false;
   // Whether a screen pushed over this one covers it: the item shown keeps its clock stopped.
   #covered = false;
+  // The item on screen whose record is closed as answered while it stays there, a chat held on it: it is not opened again while it shows.
+  #answered: string | null = null;
   // What could be answered at the last drawing, and when that last changed, by the page's clock.
   #face: Face | null = null;
   #changedAt = 0;
@@ -282,8 +294,9 @@ export class ItemScreenModel {
         local: this.#session.local.get(), offline: !live });
       shown = version.item.withheld ? null : version;
       face = { id, version: version.item, bar: screen.bar.type };
-      if (!this.#covered && item.kind !== "chat") this.#session.timing.opened(item);
+      if (!this.#covered && item.kind !== "chat" && id !== this.#answered) this.#session.timing.opened(item);
     }
+    if (id !== this.#answered) this.#answered = null;
     // What can be answered changed with this drawing: its controls wait from now.
     if (faceChanged(this.#face, face)) this.#changedAt = this.#deps.now();
     this.#face = face;
@@ -453,7 +466,52 @@ export class ItemScreenModel {
     const held = await this.#session.flow.heldChat(shown, null, false);
     const result = held.result;
     if ((result.type === "refused" || result.type === "uncertain") && this.#session.flow.strip.get()?.text !== result.line) this.#session.line.set(result.line);
+    if (result.type === "held" && !this.#closed) await this.#closeAnswered(shown.item.id, null, null);
     return held;
+  }
+
+  // The Send of a steward's letter sheet (S6.4, C3.3): `shown`, the version
+  // the sheet read at the tap, is answered with the letter `key` and
+  // `condition`, null for none, by the path `screen`, as an option's button
+  // answers. Unlike that button's answer it is made while the item stays on
+  // screen, its clock stopped: hera's refusal, and the device's own, leave
+  // the item, the sheet over it and its record as they are, for the sheet to
+  // show the line. Once the flow has taken the answer, held, queued or
+  // uncertain, the time log closes the item as answered with the letter, and
+  // the pass goes on. Null, with nothing sent, unless `shown` is the very
+  // version on screen.
+  async answerWithCondition(shown: Shown<Item>, key: string, condition: string | null): Promise<FlowResult | null> {
+    const id = this.#pager.current;
+    if (this.#closed || id === null || this.view.get().shown !== shown || shown.item.id !== id) return null;
+    this.#armed = null;
+    this.#session.timing.leftScreen(id);
+    this.#writing.add(id);
+    const result = await this.#session.flow.answer(shown, key, condition, "screen");
+    this.#writing.delete(id);
+    if (result.type !== "refused") {
+      this.#written = id;
+      await this.#session.timing.closed(id, "answered", key, "screen").catch(() => undefined);
+      this.#goOnFrom(id);
+    }
+    this.refresh();
+    return result;
+  }
+
+  // A text sheet opened on the item `itemId` has ended (S6.9): `sent` once
+  // hera holds its Reply or its No, then chat, whose chat is `chatId`, null
+  // for a Reply; `uncertain` where the device cannot tell what hera holds.
+  // A held write on the item shown closes it in the time log as answered,
+  // with neither key nor path. A Reply, with no chat to open, goes on from
+  // the item, as after an answer; a No, then chat's chat is the screen's to
+  // push over the item, and the pass stays. An uncertain end is no answer
+  // the log can count, and the item stays; so does everything for an item
+  // that is no longer the one shown.
+  sheetEnded(itemId: string, ended: "sent" | "uncertain", chatId: string | null): void {
+    if (this.#closed || ended !== "sent" || itemId !== this.#pager.current) return;
+    this.#written = itemId;
+    void this.#closeAnswered(itemId, null, null);
+    if (chatId === null) this.#goOnFrom(itemId);
+    this.refresh();
   }
 
   // Undo, the strip's or Z (S6.6). An Undo that took effect, or that waits
@@ -466,6 +524,8 @@ export class ItemScreenModel {
     const target = strip !== null && strip.undoable ? strip.target : this.#written;
     const outcome = await this.#session.flow.undo();
     if (this.#closed || target === null || (outcome.type !== "undone" && outcome.type !== "waiting")) return outcome;
+    // The item whose held chat is undone is on screen to be answered again: it is timed again.
+    if (target === this.#answered) this.#answered = null;
     const item = this.#session.stored(target);
     if (item !== null && item.kind !== "chat") this.#pager.returnTo(target);
     this.refresh();
@@ -541,6 +601,27 @@ export class ItemScreenModel {
   // Ends the timing of `id` with what John did. A log that cannot be written, as once the pairing has ended, leaves no record.
   #close(id: string | null, outcome: TimingOutcome): void {
     if (id !== null) void this.#session.timing.closed(id, outcome, null, null).catch(() => undefined);
+  }
+
+  // Ends the timing of `id` as answered, with `key` and `path` where an
+  // option was chosen, once hera holds a write John made on it without
+  // leaving it. While the item stays on screen it is not opened again, so
+  // that it leaves one record.
+  async #closeAnswered(id: string, key: string | null, path: AnswerPath | null): Promise<void> {
+    if (id === this.#pager.current) this.#answered = id;
+    await this.#session.timing.closed(id, "answered", key, path).catch(() => undefined);
+  }
+
+  // The pass goes on from `id`, the item shown, whose write the flow has
+  // taken: to the item it comes to next, as after an answer made at the tap
+  // (S6.5). The walk passes over the item for the move, and then takes it as
+  // the flow's marks and the stream give it. Nothing moves where another
+  // item is shown by now.
+  #goOnFrom(id: string): void {
+    if (this.#pager.current !== id) return;
+    this.#pager.leave(id);
+    this.#go(this.#pager.next(this.#walk()), true, true);
+    this.#pager.settled(id);
   }
 
   // Reads the item `id` whole where the copies need it, or its snapshot is

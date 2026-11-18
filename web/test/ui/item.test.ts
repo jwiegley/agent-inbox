@@ -641,6 +641,10 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("send: () => open !== null && standing && send(open),");
     expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);
     expect(text.match(/void afterText\(which, which\.text\.send\(\)\);|void sendLetter\(which\);/g)).toHaveLength(2);
+    // An answer given through a sheet is the model's: the letter sheet's Send is its answer with a condition, and it is told how a text sheet ended, with the item the sheet was opened on (screenModel.test.ts holds what each does).
+    expect(text).toContain("new Condition({ answer: (version, key, condition) => current.answerWithCondition(version, key, condition) }, versionNow);");
+    expect(text).toContain("current?.sheetEnded(open.itemId, ended, open.text.chatId);");
+    expect(text).not.toMatch(/new Condition\(session\.flow/);
     for (const file of ["Sheet.tsx", "ReplySheet.tsx", "ConditionSheet.tsx", "MoreOptionsSheet.tsx", "DropConfirm.tsx"])
       expect(readText("src/ui/item/" + file), file).not.toMatch(/onKeyDown|onKeyUp|onKeyPress|"keydown"|"keyup"/);
     // Reply, Chat and Pane press the control itself, which does nothing while it is disabled.

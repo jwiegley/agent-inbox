@@ -2746,6 +2746,7 @@ The design is built; each of these is noted in the ledger where a test changed f
 - **No haptics and no shake** (section 8). The long-press menu is the row's `More` button and the `contextmenu` event.
 - **Keys.** `Z` undoes and Cmd-Z is left to text fields; Ctrl-Return sends as Cmd-Return does; a digit, Y and N act on the stream's selected row (section 8), where the native stream took only J, K, Return and O.
 - **After 409 `item_changed`** the page reads the item again for an answer too, where C3.3 and Swift say so for a Reply and a held Chat only: with no stored history to fall back on, a version hera no longer holds would otherwise stay on screen.
+- **A steward's letter sheet stays open on a refusal.** The native sheet dismisses at its Send and answers as an option's button does, so a refused answer returns John to the item without his letter or his condition. The web sheet makes the answer while the item stays on screen under it (`ItemScreenModel.answerWithCondition`), and a refused Send, the device's own or hera's, leaves the sheet open with the letter, the condition and the line under the field, as Task 27 requires; only once the answer is taken does the pass go on and the time log close the item as answered. A Reply or a No, then chat that hera holds is told to the model (`sheetEnded`), which closes the item as answered and, with no chat to open, goes on, as the native `sent` does; a held Chat about this closes it as answered too.
 
 ## Readings this plan made where the design is silent
 

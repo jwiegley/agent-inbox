@@ -330,18 +330,24 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     if (chatTag === null) return session.line.set(L.offlineThatItemOpens);
     props.push({ name: "item", tag: chatTag }, { v: 1, item_id: chatId });
   };
-  // What a text sheet's Send, or its Yes to hera's question, came to, while
-  // that sheet is still the one open: a sheet that has ended closes, and the
-  // chat hera named for a No, then chat it holds is pushed. A sheet John
-  // closed meanwhile is left to the strip.
+  // What a text sheet's Send, or its Yes to hera's question, came to: a
+  // sheet that has ended closes, where it is still the one open; the model is
+  // told how it ended, with the item it was opened on, and closes that item
+  // as answered and goes on from it where hera holds the write (S6.5, S6.9);
+  // and the chat hera named for a No, then chat it holds is pushed. A sheet
+  // John closed meanwhile pushes nothing, and is left to the strip.
   const afterText = async (open: OpenText, sent: Promise<void>): Promise<void> => {
     await sent;
     const ended = open.text.state.get().closed;
-    if (ended === null || sheet.value !== open) return;
-    closeSheet();
-    if (ended === "sent" && open.text.chatId !== null) await showChat(open.text.chatId);
+    if (ended === null) return;
+    const stillOpen = sheet.value === open;
+    if (stillOpen) closeSheet();
+    current?.sheetEnded(open.itemId, ended, open.text.chatId);
+    if (stillOpen && ended === "sent" && open.text.chatId !== null) await showChat(open.text.chatId);
   };
-  // The letter sheet's Send: once the flow has taken the answer, the sheet closes.
+  // The letter sheet's Send, which is the model's answer on the version on
+  // screen: once the flow has taken it the sheet closes, and the model goes
+  // on from the item. A refused Send leaves the sheet open on its line.
   const sendLetter = async (open: OpenLetters): Promise<void> => {
     await open.condition.send();
     if (!open.condition.state.get().closed) return;
@@ -486,14 +492,16 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const versionNow = (): Shown<Item> | null => current?.view.get().shown ?? null;
 
   // The bar's Reply, as escapeAction decides it: a steward's letter sheet,
-  // the one kept for the item while it has not ended, or the text sheet.
+  // the one kept for the item while it has not ended, whose Send is the
+  // model's answer with a condition, or the text sheet.
   const reply = (event: MouseEvent): void => {
     const shown = versionNow();
-    if (shown === null) return;
+    if (shown === null || current === null) return;
     switch (replyAction(shown.item)) {
       case "letterSheet": {
         const kept = letters.current;
-        const condition = kept !== null && kept.id === shown.item.id && !kept.sheet.state.get().closed ? kept.sheet : new Condition(session.flow, versionNow);
+        const condition = kept !== null && kept.id === shown.item.id && !kept.sheet.state.get().closed ? kept.sheet
+          : new Condition({ answer: (version, key, condition) => current.answerWithCondition(version, key, condition) }, versionNow);
         letters.current = { id: shown.item.id, sheet: condition };
         sheet.value = { kind: "condition", itemId: shown.item.id, condition, opener: pressed(event) };
         return;

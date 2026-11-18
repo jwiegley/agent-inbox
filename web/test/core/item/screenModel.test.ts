@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
 import { ItemScreenModel, leavesSomethingToReview, sheetStands } from "../../../src/core/item/screenModel";
+import { ConditionSheet, TextSheet } from "../../../src/core/item/sheets";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
@@ -722,5 +723,174 @@ describe("a sheet stands only over the item it opened on", () => {
     expect(m.view.get().id).toBeNull();
     for (const kind of kinds) expect(sheetStands({ kind, itemId: STEWARD }, m.view.get(), false), kind).toBe(false);
     m.close();
+  });
+});
+
+// The screens' review, U10 (ruling Q17): an answer given through a sheet is
+// an answer. The model has the native pager's two entries for them
+// (ItemPagerView.swift's `answer` with a condition, and `sent`): the letter
+// sheet's Send is made by the model on the version on screen, and a text
+// sheet that hera holds is told to it. Once the write is taken the time log
+// closes the item as answered and the pass goes on, as after an option's
+// button; a refused Send leaves the item, the sheet and John's words where
+// they are. Each sheet is made as the screen makes it, over the model's view.
+describe("the item screen's model: an answer given through a sheet", () => {
+  const STEWARD = "stq:ingest-steward:ingest-2", STEWARD_ANSWER = wholeOf(STEWARD) + "/answer";
+  const records = async (): Promise<unknown[][]> => (await session.timing.records(0)).map((record) => [record.item_id, record.outcome, record.key, record.path]);
+  // The letter sheet of the item on `m`'s screen, as the screen makes it: its Send is the model's.
+  const letters = (m: ItemScreenModel): ConditionSheet => new ConditionSheet({ answer: (shown, key, condition) => m.answerWithCondition(shown, key, condition) }, () => m.view.get().shown);
+  // hera's 202 for the Reply or the held Chat `request`, under the message id it carried.
+  const taken = (op: string, more: Record<string, unknown> = {}) => (request: { body: Uint8Array | null }): Scripted => ({ status: 202, json: { ...ACCEPTED, op, ...more,
+    message_id: (JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as { message_id: string }).message_id } });
+
+  async function stewardFirst(): Promise<ItemScreenModel> {
+    await synced([item("steward-ready", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(STEWARD), whole("steward-ready", "THE STEWARD'S CONTEXT"));
+    return opened(STEWARD);
+  }
+
+  it("aStewardsLetterWithItsConditionMovesThePassOnAndIsLoggedAnswered", async () => {
+    const m = await stewardFirst();
+    let answers: (answer: Scripted) => void = () => undefined;
+    f.on("POST", STEWARD_ANSWER, () => new Promise<Scripted>((resolve) => { answers = resolve; }));
+    const sheet = letters(m);
+    sheet.choose("A"); sheet.type("only on the staging lock");
+    const sending = sheet.send();
+    await settle();
+    // While the Send is out the item stays on screen, under the sheet: a refusal must find both.
+    expect([m.view.get().id, sheet.state.get().sending, posts().map((r) => r.path)]).toEqual([STEWARD, true, [STEWARD_ANSWER]]);
+    expect(sentBody()).toMatchObject({ choice: "A", condition: "only on the staging lock", path: "screen" });
+    answers({ status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    await sending; await settle();
+    expect([sheet.state.get().closed, m.view.get().id]).toEqual([true, PERMISSION]);   // taken: the pass goes on, as after an option's button
+    expect(await records()).toEqual([[STEWARD, "answered", "A", "screen"]]);
+    m.close(); await settle();
+    expect(await records()).toEqual([[STEWARD, "answered", "A", "screen"], [PERMISSION, "left", null, null]]);
+  });
+
+  it("aRefusedLetterSendLeavesTheItemTheSheetAndNoRecord", async () => {
+    const m = await stewardFirst();
+    f.on("POST", STEWARD_ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    const sheet = letters(m);
+    sheet.choose("B"); sheet.type("only on the staging lock");
+    await sheet.send(); await settle();
+    expect(sheet.state.get()).toEqual({ letter: "B", text: "only on the staging lock", line: "Item changed: look again.", sending: false, closed: false });
+    expect([m.view.get().id, await records()]).toEqual([STEWARD, []]);
+    // hera's refusal of the condition (C3.3's 422): the same.
+    f.on("POST", STEWARD_ANSWER, { status: 422, json: refusal("malformed", "Condition refused.") });
+    await sheet.send(); await settle();
+    expect(sheet.state.get()).toEqual({ letter: "B", text: "only on the staging lock", line: "Condition refused.", sending: false, closed: false });
+    expect([posts().length, m.view.get().id, await records()]).toEqual([2, STEWARD, []]);
+    // Not heard, a routine answer waits in the outbox: the flow took it, so the sheet closes, the item is logged answered and the pass goes on.
+    session.connectionChanged("backoff", CONNECTION);
+    await sheet.send(); await settle();
+    expect([sheet.state.get().closed, posts().length, m.view.get().id]).toEqual([true, 2, PERMISSION]);
+    expect(await records()).toEqual([[STEWARD, "answered", "B", "screen"]]);
+    m.close(); await settle();
+  });
+
+  // A refused Send leaves the item open in the time log, its clock running on: its one record is the one its leaving writes.
+  it("aRefusedLetterSendLeavesTheItemsRecordOpen", async () => {
+    const m = await stewardFirst();
+    f.on("POST", STEWARD_ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    const sheet = letters(m);
+    sheet.choose("A");
+    await sheet.send(); await settle();
+    expect(await records()).toEqual([]);
+    m.close(); await settle();
+    expect(await records()).toEqual([[STEWARD, "left", null, null]]);
+  });
+
+  // The version the sheet read at its Send is the one on screen, or nothing is sent.
+  it("theLetterEntryAnswersOnlyTheVersionOnScreen", async () => {
+    const m = await stewardFirst();
+    const stale = m.view.get().shown!;
+    m.skip();
+    expect(m.view.get().id).toBe(PERMISSION);
+    expect(await m.answerWithCondition(stale, "A", null)).toBeNull();
+    const sheet = new ConditionSheet({ answer: (shown, key, condition) => m.answerWithCondition(shown, key, condition) }, () => stale);
+    sheet.choose("A");
+    await sheet.send();
+    expect([sheet.state.get(), posts()]).toEqual([{ letter: "A", text: "", line: null, sending: false, closed: false }, []]);
+    m.close(); await settle();
+  });
+
+  it("anUndoAfterASheetsAnswerBringsThePassBackToTheItem", async () => {
+    const m = await stewardFirst();
+    f.on("POST", STEWARD_ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    const sheet = letters(m);
+    sheet.choose("A");
+    await sheet.send(); await settle();
+    expect(m.view.get().id).toBe(PERMISSION);
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: STEWARD } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect([m.view.get().id, m.view.get().screen!.bar.type]).toEqual([STEWARD, "options"]);
+    m.close(); await settle();
+  });
+
+  it("aHeldReplyClosesTheItemAsAnsweredAndThePassGoesOn", async () => {
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    const m = await opened(POLL);
+    f.on("POST", wholeOf(POLL) + "/reply", taken("reply"));
+    const sheet = new TextSheet(session.flow, "reply", () => m.view.get().shown);
+    sheet.type("Rename the columns only.");
+    await sheet.send(); await settle();
+    expect([sheet.state.get().closed, sheet.chatId, m.view.get().id]).toEqual(["sent", null, POLL]);
+    // The screen tells the model what the sheet came to, with the item it was opened on.
+    m.sheetEnded(POLL, "sent", null);
+    await settle();
+    expect([m.view.get().id, await records()]).toEqual([PERMISSION, [[POLL, "answered", null, null]]]);
+    // Undo comes back to the item the Reply was made on.
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "reply", target: POLL } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect(m.view.get().id).toBe(POLL);
+    m.close(); await settle();
+  });
+
+  // A sheet that closed without the device knowing what hera holds is no answer the log can count, and one of an item no longer on screen moves nothing.
+  it("anUncertainSheetAndOneOfAnotherItemLeaveThePassAndTheLogAsTheyAre", async () => {
+    const m = await opened(POLL);
+    m.sheetEnded(POLL, "uncertain", null);
+    m.sheetEnded(PERMISSION, "sent", null);
+    await settle();
+    expect([m.view.get().id, await records()]).toEqual([POLL, []]);
+    m.close(); await settle();
+    expect(await records()).toEqual([[POLL, "left", null, null]]);
+  });
+
+  // A No, then chat that hera holds names the session's chat, which the screen pushes: the item is logged answered, once, and the pass stays where it is.
+  it("aHeldNoThenChatIsLoggedAnsweredOnceAndThePassStays", async () => {
+    const CHAT = wholeOf(PERMISSION) + "/chat", PERMISSION_CHAT = "chat:c3d4e5f6-1794010000";
+    const m = await opened(PERMISSION);
+    f.on("POST", CHAT, taken("chat", { target: PERMISSION, chat_id: PERMISSION_CHAT }));
+    const sheet = new TextSheet(session.flow, "noThenChat", () => m.view.get().shown);
+    sheet.type("Not in this repository.");
+    await sheet.send(); await settle();
+    expect([sheet.state.get().closed, sheet.chatId]).toEqual(["sent", PERMISSION_CHAT]);
+    m.sheetEnded(PERMISSION, "sent", sheet.chatId);
+    await settle(); m.refresh(); m.refresh();
+    expect([m.view.get().id, await records()]).toEqual([PERMISSION, [[PERMISSION, "answered", null, null]]]);
+    // The chat's screen takes this one's place: the item, closed already, leaves no second record.
+    m.close(); await settle();
+    expect(await records()).toEqual([[PERMISSION, "answered", null, null]]);
+  });
+
+  // Chat about this, held: the native pager closes the item as answered (ItemPagerView.swift, openChat).
+  it("aHeldChatAboutThisIsLoggedAnsweredAndARefusedOneIsNot", async () => {
+    const CHAT = wholeOf(POLL) + "/chat", POLL_CHAT = "chat:0a1b2c3d-1794000000";
+    await synced([item("c17-poll-r6", { context: null }), item("permission-r8", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    const m = await opened(POLL);
+    f.on("POST", CHAT, { status: 409, json: refusal("already_answered", "Already answered.") });
+    expect((await m.chatAboutThis())!.result.type).toBe("refused");
+    await settle();
+    expect(await records()).toEqual([]);
+    f.on("POST", CHAT, taken("chat", { chat_id: POLL_CHAT }));
+    expect((await m.chatAboutThis())!.chatId).toBe(POLL_CHAT);
+    await settle(); m.refresh();
+    expect([m.view.get().id, await records()]).toEqual([POLL, [[POLL, "answered", null, null]]]);
+    m.close(); await settle();
+    expect(await records()).toEqual([[POLL, "answered", null, null]]);
   });
 });
