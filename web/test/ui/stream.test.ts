@@ -1247,15 +1247,12 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell.match(/addEventListener\("keydown"/g)).toHaveLength(1);
     expect(shell).toContain('document.addEventListener("keydown", down);');
     expect(shell).toContain('return () => document.removeEventListener("keydown", down);');
-    // What a press comes to is plain code (keyStep of ui/keys.ts, held by keys.test.ts): the listener reads the page for it and does what it says.
-    expect(shell).toContain("const step = keyStep(document.activeElement, pressOf(event), front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");
-    expect(shell).toContain('if (step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action))) event.preventDefault();');
-    expect(shell).not.toMatch(/pressesControl|keyAction|fieldHasFocus/);
+    // What a press comes to, whole, is plain code (keyDown of ui/keys.ts, held by keys.test.ts): the listener reads the event and the focus for it, and keeps from the browser
+    // what it says. Which screen is in front is plain code too (frontOf): the root reads the route and the two screens' takers for it, and judges no key itself.
+    expect(shell).toContain("if (keyDown(document.activeElement, pressOf(event), inFrontNow())) event.preventDefault();");
+    expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current);");
+    expect(shell).not.toMatch(/pressesControl|keyAction|keyStep\(|fieldHasFocus|sheetOpen/);
     expect(shell.match(/preventDefault\(\)/g)).toHaveLength(2);                  // the key taken or stopped, and the navigation's own click
-    // The stream's screen is in front on its own route; beside an item's screen it is only while a sheet or a menu of its own is open.
-    expect(shell).toContain("const front = inFrontNow();");
-    expect(shell).toContain('if (name === "stream") return list === null ? null : { screen: "stream", taker: list };');
-    expect(shell).toContain('if (list !== null && list.sheetOpen()) return { screen: "stream", taker: list };');
     expect(shell).toContain("layout={layout.value} keys={streamKeys}");
     // No other file under src/ui listens for a key going down.
     expect(text).not.toContain("keydown");

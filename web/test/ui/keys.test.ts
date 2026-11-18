@@ -11,7 +11,7 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
-import { fieldHasFocus, itemKey, keyStep, pressOf, pressesControl, undoTaker } from "../../src/ui/keys";
+import { fieldHasFocus, frontOf, itemKey, keyDown, keyStep, pressOf, pressesControl, takerOf, undoTaker } from "../../src/ui/keys";
 import type { ItemHands, KeyFront, KeyTaker } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
@@ -325,6 +325,97 @@ describe("the item's keys (section 8)", () => {
     // With nothing armed Return is no key of the item's, and under an open sheet only Escape and the sending Return are.
     expect(keyAction(pressOf(event("Enter")), { ...on, armed: false })).toBeNull();
     expect(["1", "y", "r", "j", " ", "z", "e"].map((key) => keyAction(pressOf(event(key)), { ...on, sheetOpen: true }))).toEqual([null, null, null, null, null, null, null]);
+  });
+});
+
+// Who takes a key, and whether the browser keeps it (section 8; the screens'
+// review, U12 and U18): the root's choice of the screen in front, what a
+// screen hands the listener, and the listener's whole step are plain code,
+// since no test here can press a key on a page. The guards against a key
+// reaching a screen under what stands over it are held here by their effect:
+// what the screen is handed.
+describe("who takes a key, and whether the browser keeps it (section 8)", () => {
+  // A screen's taker that notes what it is handed; `state` says what stands over it, whether an answer is armed, and whether it takes a key.
+  function noting(name: string, done: string[], state: { open?: boolean; armed?: boolean; takes?: boolean } = {}): KeyTaker {
+    return takerOf({ covers: () => state.open === true }, { armed: () => state.armed === true, act: (action) => {
+      done.push(name + ":" + action.type);
+      return state.takes !== false;
+    } });
+  }
+  const BODY = { tagName: "BODY" }, BUTTON = { tagName: "BUTTON" };
+
+  // The stream's screen is in front on its own route. Beside an item's
+  // screen, from 700, it is in front only while a sheet or a menu of its own
+  // is open, and Escape is then its own; otherwise the item's screen is. On
+  // any other route no screen takes a key.
+  it("theListIsInFrontOnItsRouteAndBesideAnItemOnlyWhileSomethingOfItsOwnIsOpen", () => {
+    const done: string[] = [];
+    const list = noting("list", done), open = noting("list", done, { open: true }), detail = noting("item", done);
+    expect(frontOf("stream", list, detail)).toEqual({ screen: "stream", taker: list });
+    expect(frontOf("stream", list, null)).toEqual({ screen: "stream", taker: list });
+    expect(frontOf("stream", null, detail)).toBeNull();
+    expect(frontOf("item", list, detail)).toEqual({ screen: "item", taker: detail });
+    expect(frontOf("item", open, detail)).toEqual({ screen: "stream", taker: open });
+    expect(frontOf("item", open, null)).toEqual({ screen: "stream", taker: open });
+    expect(frontOf("item", null, detail)).toEqual({ screen: "item", taker: detail });
+    expect(frontOf("item", list, null)).toBeNull();
+    for (const route of ["settings", "fleet", "alarms", "pair"]) expect(frontOf(route, open, detail), route).toBeNull();
+  });
+
+  // A taker says what its screen's own record of what stands over it says, and nothing of its own.
+  it("aTakerReadsWhatStandsOverItsScreenAtEachPress", () => {
+    let open = false, armed = false;
+    const taker = takerOf({ covers: () => open }, { armed: () => armed, act: () => true });
+    expect([taker.sheetOpen(), taker.armed()]).toEqual([false, false]);
+    open = true;
+    expect([taker.sheetOpen(), taker.armed()]).toEqual([true, false]);
+    open = false; armed = true;
+    expect([taker.sheetOpen(), taker.armed()]).toEqual([false, true]);
+  });
+
+  // The listener's whole step: the press is kept from the browser when it is
+  // stopped, and when the screen in front was handed its action and took it.
+  it("aPressIsKeptFromTheBrowserWhenItIsStoppedOrTheScreenInFrontTookIt", () => {
+    const done: string[] = [];
+    const list = noting("list", done), detail = noting("item", done), refusing = noting("item", done, { takes: false });
+    expect([keyDown(BODY, pressOf(event("j")), frontOf("stream", list, null)), done]).toEqual([true, ["list:next"]]);
+    expect([keyDown(BUTTON, pressOf(event("2")), frontOf("item", list, detail)), done]).toEqual([true, ["list:next", "item:choose"]]);
+    // Handed and not taken: the press stays the browser's.
+    expect([keyDown(BODY, pressOf(event("r")), frontOf("item", null, refusing)), done.at(-1)]).toEqual([false, "item:reply"]);
+    done.length = 0;
+    // A key that is the focused control's, the field's or no key of the map's is handed to no one.
+    expect(keyDown(BUTTON, pressOf(event("Enter")), frontOf("stream", list, null))).toBe(false);
+    expect(keyDown({ tagName: "TEXTAREA" }, pressOf(event("j")), frontOf("stream", list, null))).toBe(false);
+    expect(keyDown(BODY, pressOf(event("q")), frontOf("item", null, detail))).toBe(false);
+    // A repeat on a control is stopped, with no screen in front too; and no screen is handed it.
+    expect(keyDown(BUTTON, pressOf(event("Enter", { repeat: true })), null)).toBe(true);
+    expect(keyDown(BUTTON, pressOf(event(" ", { repeat: true })), frontOf("stream", list, null))).toBe(true);
+    expect(keyDown(BODY, pressOf(event("j")), null)).toBe(false);
+    expect(done).toEqual([]);
+    // With an answer armed, Return on another control is the item's screen's confirmation.
+    const armed = noting("item", done, { armed: true });
+    expect([keyDown(BUTTON, pressOf(event("Enter")), frontOf("item", list, armed)), done]).toEqual([true, ["item:confirm"]]);
+  });
+
+  // Under a sheet or a menu that stands over a screen, only Escape reaches
+  // that screen, and a sheet's send key: no digit, Y, N, E or Return, on a
+  // button, on the page or anywhere else, is handed to it.
+  it("underWhatStandsOverAScreenOnlyEscapeAndTheSendKeyAreHandedToIt", () => {
+    for (const route of ["stream", "item"] as const) {
+      const done: string[] = [];
+      const state = { open: true, armed: route === "item" };
+      const taker = noting(route, done, state);
+      const front = (): ReturnType<typeof frontOf> => (route === "stream" ? frontOf("stream", taker, null) : frontOf("item", null, taker));
+      for (const active of [BODY, BUTTON, { tagName: "P" }, null])
+        for (const key of ["1", "2", "9", "y", "n", "e", "j", "k", "o", "r", "c", "p", "z", " ", "Enter"])
+          expect(keyDown(active, pressOf(event(key)), front()), route + " " + key + " " + (active?.tagName ?? "null")).toBe(false);
+      expect(done, route).toEqual([]);
+      expect([keyDown(BUTTON, pressOf(event("Escape")), front()), keyDown(BUTTON, pressOf(event("Enter", { metaKey: true })), front()), done]).toEqual([
+        true, true, [route + ":escape", route + ":send"]]);
+      // With nothing over it, the same digit is the screen's.
+      state.open = false;
+      expect([keyDown(BUTTON, pressOf(event("1")), front()), done.at(-1)]).toEqual([true, route + ":choose"]);
+    }
   });
 });
 

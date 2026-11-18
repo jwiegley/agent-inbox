@@ -1,8 +1,9 @@
 // What the page's one key listener reads of the browser (the design, section
 // 8): a key event as the key map's press, whether a field has the focus,
 // whether a press is the focused control's own, what the listener does with
-// a press (keyStep), and what a screen in front gives the listener to hand
-// its actions to. What a press does on a screen is core's
+// a press (keyStep, and keyDown for the whole of it), what a screen in front
+// gives the listener to hand its actions to (KeyTaker, takerOf), and which
+// screen is in front (frontOf). What a press does on a screen is core's
 // (core/app/keyMap.ts); here it is only said whether the press is the
 // screen's or the focused control's. And which hand of an item's screen each
 // action of the key map goes to (itemKey).
@@ -97,6 +98,44 @@ export function keyStep(active: { tagName: string; isContentEditable?: boolean }
 // of which it says whether it took it, so that the listener keeps the browser
 // from acting on the key too.
 export interface KeyTaker { sheetOpen: () => boolean; armed: () => boolean; act: (action: KeyAction) => boolean }
+
+// The taker a screen gives the listener. `over` is the screen's own record of
+// what stands over it (core's ItemOver, StreamOver), read at each press, and
+// `screen` what the screen itself says and does: whether an answer is armed
+// on it, and its act. A screen spells no `sheetOpen` of its own, so that what
+// keeps a key from a screen under its sheet or its menu is one fact, core's,
+// with no second copy in a component to fall out of step with it.
+export function takerOf(over: { covers: () => boolean }, screen: { armed: () => boolean; act: (action: KeyAction) => boolean }): KeyTaker {
+  return { sheetOpen: () => over.covers(), armed: () => screen.armed(), act: (action) => screen.act(action) };
+}
+
+// A screen that takes the keys, under the key map's name for it.
+export interface KeyFronted { screen: "stream" | "item"; taker: KeyTaker }
+
+// The screen in front, which takes the keys (section 8), on the route named
+// `route`; null where none does. `list` is the taker of the stream's screen
+// and `detail` that of an item's, each null while its screen does not stand.
+// On the stream's route the list is in front. From 700 the list stands beside
+// an item's screen: a sheet or a menu of the list's that is open there is in
+// front of both, and Escape is its own; otherwise the item's screen is in
+// front. On every other route no screen takes a key.
+export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null): KeyFronted | null {
+  if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
+  if (route !== "item") return null;
+  if (list !== null && list.sheetOpen()) return { screen: "stream", taker: list };
+  return detail === null ? null : { screen: "item", taker: detail };
+}
+
+// The listener's whole step for `press`, made while `active` has the focus
+// and `front` is the screen in front: what the press comes to there
+// (keyStep), read with what that screen's taker says at this press, and the
+// action handed to the taker where there is one. It says whether the press is
+// to be kept from the browser: a press that is stopped, and one the screen
+// took.
+export function keyDown(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFronted | null): boolean {
+  const step = keyStep(active, press, front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });
+  return step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action));
+}
 
 // The screen the strip's Undo goes to (S6.6): the item's screen whenever one
 // stands, `item`, whose undo brings the pass back to the item of the write;

@@ -40,8 +40,8 @@ import { Nav } from "./Nav";
 import { signalOf } from "./cells";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
-import { keyStep, pressOf, undoTaker } from "./keys";
-import type { KeyTaker } from "./keys";
+import { frontOf, keyDown, pressOf, undoTaker } from "./keys";
+import type { KeyFronted, KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { StreamScreen } from "./stream/StreamScreen";
 import { watchViewport } from "./viewport";
@@ -181,11 +181,12 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   };
 
   // The keys (section 8). One listener for the page: it reads the press off
-  // the event, the screen in front off the route, what has the focus and
-  // whether a sheet lies over that screen or an answer is armed on it, takes
-  // what the press comes to there (keyStep of ui/keys.ts, which asks the key
-  // map), and hands the action to the screen, which says whether it took it;
-  // a key that was taken is kept from the browser. The key map holds the
+  // the event and what has the focus off the document, and the rest is plain
+  // code (keyDown of ui/keys.ts): which screen is in front on the route
+  // (frontOf), whether a sheet lies over that screen or an answer is armed on
+  // it, what the press comes to there (keyStep, which asks the key map), and
+  // the action handed to the screen, which says whether it took it; a key
+  // that was taken is kept from the browser. The key map holds the
   // guards (the look's addendum, 12.1 row 12): nothing with Cmd, Ctrl or
   // Alt, nothing of a text being composed, nothing on an automatic repeat,
   // and under a sheet only Escape. Return and Space on a button or a link
@@ -199,21 +200,11 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const streamKeys = useRef<KeyTaker | null>(null);
   const itemKeys = useRef<KeyTaker | null>(null);
   // The screen in front, which takes the keys, under the key map's name for
-  // it; null where none does. From 700 the list stands beside an item's
-  // screen: a sheet or a menu of the list's that is open there is in front
-  // of both, and Escape is its own.
-  const inFrontNow = (): { screen: "stream" | "item"; taker: KeyTaker } | null => {
-    const name = route.value.name, list = streamKeys.current, detail = itemKeys.current;
-    if (name === "stream") return list === null ? null : { screen: "stream", taker: list };
-    if (name !== "item") return null;
-    if (list !== null && list.sheetOpen()) return { screen: "stream", taker: list };
-    return detail === null ? null : { screen: "item", taker: detail };
-  };
+  // it; null where none does (frontOf).
+  const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current);
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
-      const front = inFrontNow();
-      const step = keyStep(document.activeElement, pressOf(event), front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });
-      if (step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action))) event.preventDefault();
+      if (keyDown(document.activeElement, pressOf(event), inFrontNow())) event.preventDefault();
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
