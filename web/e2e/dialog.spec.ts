@@ -2,18 +2,20 @@
 // "Phase 2A's dialog run", rows 2 to 6, 12 and 13), against the fixture
 // fleet, in both engines: a Reply on the menu's card, sent and undone; Chat
 // about this; the permission dialog's Yes, and its No, then chat; the same
-// paths with hera unreachable; the keys; and a protected poll, which a digit
-// arms and only Return sends. web/README.md, "The W2 runbook rows", names
-// the row each test stands for.
+// paths with hera unreachable; the keys; a protected poll, which a digit
+// arms and only Return sends; and Return, which confirms the armed answer
+// and no other, wherever the focus is. web/README.md, "The W2 runbook rows",
+// names the row each test stands for.
 //
 // The run has one fleet, which the four projects use one after another, and
 // a question that one test answered stays answered. So each test asks for
 // its question first (`openForm`, `declare`), and ends with its own write
 // settled: undone inside its hold, or applied and seen in the pane.
 import type { Locator } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { declare, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, times } from "./support/fleet";
+import { uniqueName } from "./support/gateway";
 import {
   dump, goOffline, goOnline, HAND_MS, HOLD_S, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
   takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
@@ -23,6 +25,10 @@ import {
 const AFTER_UNDO_MS = 6_000;
 // How long a protected poll stays armed before the test looks for a request that must not have gone.
 const ARMED_FOR_MS = 3_000;
+// What dev-permission's pane shows while its dialog is open.
+const DIALOG_OPEN = "Do you want to proceed?";
+// A test that pairs a device of its own, waits for two questions, and answers and undoes three times on it.
+const OWN_DEVICE_MS = 240_000;
 
 // The Reply of rows 2 and 3, and the text of row 6's No, then chat.
 const REPLY = "Strict, with the audit log on";
@@ -204,6 +210,104 @@ test("row13TheKeys", async ({ page, profile }, info) => {
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
+  // The sheet's send key sent the Reply once, and nothing else was written.
+  expect(seen.bodies("POST", "/reply")).toHaveLength(1);
+});
+
+test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  test.setTimeout(OWN_DEVICE_MS);
+  openForm("dev-permission");
+  const typed = times(paneText("dev-prose"), "> Keep");
+  const declared = declare("dev-prose", ["--ask", "Keep the fixture answer armed?", "--option", "A|Keep", "--option", "B|Let go", "--protected", "--blocking"]);
+  scan();
+  // A device of the test's own: hera gives one device two risky answers a minute and five typed operations at
+  // once, which the tests before this one have drawn on.
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("armed"));
+  await openStream(page, HOLD_S);
+  const item = page.getByTestId("item"), line = page.getByTestId("strip-line"), selected = page.locator('[data-testid="row"][data-selected="true"]');
+  const option = (key: string): Locator => page.getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
+  const permission = question(page, "dev-permission"), poll = page.locator('[data-testid="row"][data-item="ask:' + declared + '"]'), control = poll.getByTestId("row-open");
+  await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  const asked = "ask:" + declared, risky = (await permission.getAttribute("data-item")) ?? "";
+  const answers = (): unknown[] => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")]);
+  // An answer to the item `id` undone inside its hold: back on that item, whose options take a press again.
+  const undo = async (id: string, key: string): Promise<void> => {
+    await page.getByTestId("strip-undo").click();
+    await expect(item).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+    await expect(option(key)).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  };
+
+  // The protected poll, opened by J and Return: its row keeps the focus in the list beside it. A digit arms an
+  // option, and Return, on that row's control, confirms the armed option: it does not press the control.
+  const rows = await page.getByTestId("row").count();
+  for (let presses = 0; presses < rows; presses += 1) {
+    if ((await selected.count()) === 1 && (await selected.getAttribute("data-item")) === asked) break;
+    await page.keyboard.press("j");
+  }
+  await expect(poll).toHaveAttribute("data-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(item).toHaveAttribute("data-item", asked);
+  await page.waitForTimeout(HAND_MS);
+  await page.keyboard.press("1");
+  await expect(option("A")).toHaveAttribute("data-armed", "true");
+  await expect(control).toBeFocused();
+  expect(answers()).toEqual([]);
+  await page.keyboard.press("Enter");
+  await expect(line).toHaveText("Answered A \u00B7 dev-prose");
+  await expect.poll(answers).toEqual([["A", "keyboard"]]);
+  await undo(asked, "A");
+
+  // Opened by a click on its row, with the focus on the row's control, where a click leaves it in Chromium: the same.
+  await page.waitForTimeout(HAND_MS);
+  await page.keyboard.press("Escape");
+  await expect(item).toHaveCount(0);
+  await open(page, poll);
+  await control.focus();
+  await page.waitForTimeout(HAND_MS);
+  await page.keyboard.press("2");
+  await expect(option("B")).toHaveAttribute("data-armed", "true");
+  await expect(control).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(line).toHaveText("Answered B \u00B7 dev-prose");
+  await expect.poll(answers).toEqual([["A", "keyboard"], ["B", "keyboard"]]);
+  await undo(asked, "B");
+
+  // On the permission dialog the focus is moved by Tab from the refusing option's button onto the affirming one's,
+  // and N arms the refusing option: Return sends the armed one, by the keyboard's path, and does not press the
+  // button that has the focus.
+  await page.waitForTimeout(HAND_MS);
+  await page.keyboard.press("Escape");
+  await expect(item).toHaveCount(0);
+  await open(page, permission);
+  await page.waitForTimeout(HAND_MS);
+  await option("3").focus();
+  await page.keyboard.press("Tab");
+  await expect(option("1")).toBeFocused();
+  await page.keyboard.press("n");
+  await expect(option("3")).toHaveAttribute("data-armed", "true");
+  await expect(option("1")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(line).toHaveText("Answered 3 \u00B7 dev-permission");
+  await expect.poll(answers).toEqual([["A", "keyboard"], ["B", "keyboard"], ["3", "keyboard"]]);
+  await undo(risky, "3");
+
+  // Nothing of the three undone answers reaches a pane: the dialog stands, and the poll's session was typed nothing.
+  await page.waitForTimeout(AFTER_UNDO_MS);
+  expect(paneText("dev-permission")).toContain(DIALOG_OPEN);
+  expect(times(paneText("dev-prose"), "> Keep"), "nothing was typed for the poll").toBe(typed);
+  expect(answers()).toHaveLength(3);
+  expect(seen.responses("POST", "/answer").map((answer) => answer.status), "hera took each of the three, and held it").toEqual([202, 202, 202]);
+  expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
+  // The poll is answered for good, so that the session's next question finds no other of its own standing.
+  await page.keyboard.press("Escape");
+  await expect(item).toHaveCount(0);
+  await open(page, poll);
+  await option("A").click();
+  await expect.poll(() => times(paneText("dev-prose"), "> Keep"), { message: "dev-prose's pane holds the answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
 });
 
 test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, guard, browserName }, info) => {
