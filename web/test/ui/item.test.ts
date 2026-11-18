@@ -578,4 +578,16 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("root.current?.querySelector<HTMLElement>('[data-testid=\"panel-question\"]')?.focus({ preventScroll: true });");
     expect(readText("src/ui/item/Panel.tsx")).toContain('<p class="panel-question" data-testid="panel-question" tabindex={-1}>');
   });
+
+  // Return on a focused button is that button's own press (ui/keys.ts), and the row an item was opened by keeps
+  // the focus in the list beside it: so an answer that a key arms takes the focus to the item's question, in the
+  // drawing that shows it armed, and Return then confirms it (S6.7). Read from the screen's text.
+  it("anAnswerArmedByAKeyTakesTheFocusToTheQuestion", () => {
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain('import { useEffect, useLayoutEffect, useRef } from "preact/hooks";');
+    expect(text).toContain("const armedNow = view?.armedKey ?? null;");
+    expect(text).toContain("useLayoutEffect(() => {\n    if (armedNow !== null) root.current?.querySelector<HTMLElement>('[data-testid=\"panel-question\"]')?.focus({ preventScroll: true });\n  }, [armedNow, shownId]);");
+    // It is the one place besides the pass's move that puts the focus on the question.
+    expect(text.match(/'\[data-testid="panel-question"\]'\)\?\.focus\(\{ preventScroll: true \}\)/g)).toHaveLength(2);
+  });
 });

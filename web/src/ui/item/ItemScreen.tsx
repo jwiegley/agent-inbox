@@ -44,13 +44,15 @@
 //   and otherwise goes back. Under a screen pushed over the item, and on a
 //   chat, Escape alone is taken, and goes back;
 // - the focus, once the pass has moved on (section 8): it goes to the new
-//   item's question, unless John has put it somewhere outside this screen.
+//   item's question, unless John has put it somewhere outside this screen;
+//   and to the question as a key arms an answer, so that Return confirms it
+//   and presses no button that happened to have the focus.
 //
 // The strip is the page's: the frame hands it in with what it pins, and its
 // Undo comes back here as the key map's `undo`.
 import { useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { HistoryState, Route } from "../../core/app/routes";
@@ -340,6 +342,18 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
     root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
   }, [current, shownId]);
+
+  // An answer that a key armed (S6.7) waits for Return, and Return on a
+  // focused button is that button's own press (ui/keys.ts): the row John
+  // opened the item by keeps the focus in the list beside it, and so does
+  // the control whose sheet he closed. So the focus goes to the item's
+  // question as an answer is armed, without scrolling, as it does when the
+  // pass moves on, and Return then confirms. It goes in the drawing that
+  // shows the answer armed, before another key is taken.
+  const armedNow = view?.armedKey ?? null;
+  useLayoutEffect(() => {
+    if (armedNow !== null) root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
+  }, [armedNow, shownId]);
 
   // The keys (section 8). An action of the key map, while this screen is in
   // front; it says whether the key was taken. Under a screen pushed over the
