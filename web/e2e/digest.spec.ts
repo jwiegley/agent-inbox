@@ -27,53 +27,20 @@
 // system's design, 13.9): the test that has one refused resets a tripped
 // breaker at the terminal, as John would, before it writes again.
 import type { Locator, Page } from "@playwright/test";
-import { digestOfItem } from "../src/core/digest";
-import { decodeItem } from "../src/core/wire/item";
-import type { Item } from "../src/core/wire/item";
-import { parseJson } from "../src/core/wire/json";
 import { expect, takeLines, test } from "./fixtures";
+import { CONFLICT_LINE, digestOf, HEX64, objectOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, MENU_OPEN, openForm, paneText, scan } from "./support/fleet";
 import { resetBreaker } from "./support/gateway";
 import { alter, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
-// A digest as an answer carries it: 64 lowercase hex digits (C5.1).
-const HEX64 = /^[0-9a-f]{64}$/;
-// A digest in form that is no item's.
-const ZEROS = "0".repeat(64);
 // The title of dev-menu's asker in the version that hera does not hold.
 const EARLIER = "dev-menu (earlier)";
 // How long the bar has to say that the item changed, once hera has refused an answer to it.
 const CHANGED_WAIT_MS = 10_000;
-// The browser's own line in the console for hera's 409, which an answer to a version it does not hold is refused with.
-const CONFLICT_LINE = "Failed to load resource: the server responded with a status of 409 (Conflict)";
 // Every read of one of the router's cards, whole: the path ends with the item's id, so no write to the item is named.
 const CARD_READS = "**/v1/items/qna:*";
-
-// A JSON object's members; what is no object is no answer of hera's that a test changes.
-function objectOf(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("hera's answer holds no object where a test reads one");
-  return Object.fromEntries(Object.entries(value));
-}
-
-// The item of an answer to a read of one item (C3.2), as the client decodes it.
-function itemOf(answer: unknown): Item {
-  return decodeItem(parseJson(JSON.stringify(objectOf(answer)["item"])));
-}
-
-// The client's digest of the item of such an answer.
-async function digestOf(answer: unknown): Promise<string> {
-  const digest = await digestOfItem(itemOf(answer));
-  if (digest === null) throw new Error("the item that hera served has no digest: it is withheld, or has no options");
-  return digest;
-}
-
-// An answer to a read of one item with `over` in place of those members of its item.
-function withItem(answer: unknown, over: Record<string, unknown>): Record<string, unknown> {
-  const whole = objectOf(answer);
-  return { ...whole, item: { ...objectOf(whole["item"]), ...over } };
-}
 
 // The header's first line for a poll that `title` asks on hera, as far as its host.
 function headerOf(title: string): RegExp {
