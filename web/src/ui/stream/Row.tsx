@@ -19,7 +19,8 @@
 // their end More, which opens the row's menu, as the browser's context menu
 // on the row does; the menu itself while it is open; and, while notices are
 // picked to be marked read together, a notice's checkbox before its control.
-// The actions and their names are core's (stream/rowActions.ts), and what
+// The actions and their names are core's (stream/rowActions.ts); what a row
+// is handed of them in a drawing is made here (rowControls); and what
 // each does is the screen's: the row hands it each press with the way it came,
 // by a button of the row's own, by the menu or by a swipe's button, and with
 // its click's own count, by which the screen judges whether the press may
@@ -36,10 +37,10 @@
 // the way to the menu.
 import type { VNode } from "preact";
 import { more, rowHost } from "../../core/lines";
-import type { Run } from "../../core/stream/local";
+import type { LocalState, Run } from "../../core/stream/local";
 import { markText } from "../../core/stream/row";
 import type { RowMark } from "../../core/stream/row";
-import { rowActionName } from "../../core/stream/rowActions";
+import { rowActionName, rowActions } from "../../core/stream/rowActions";
 import type { RowAction, RowActions } from "../../core/stream/rowActions";
 import type { ScreenRow } from "../../core/stream/screen";
 import type { RowPress } from "../../core/stream/stillness";
@@ -67,6 +68,37 @@ export interface RowControls {
   onMenu: (itemId: string, opener: EventTarget | null) => void;
   // The row's notice is picked, or let go.
   onPick: (itemId: string, picked: boolean) => void;
+}
+
+// What the stream's screen knows, in a drawing, that a row's controls are
+// made of: core's rows, which say whether a row's writes wait
+// (stream/rowWrites.ts); the device's marks and the session's full-swipe
+// rule, by which core says what the row offers; the id of the item whose
+// row's menu stands open, null for none; and the notices picked, null while
+// none are picked.
+export interface RowsDrawn {
+  writes: { waits: (itemId: string) => boolean };
+  local: LocalState;
+  fullSwipe: boolean;
+  menuId: string | null;
+  picked: ReadonlySet<string> | null;
+}
+
+// What the row of an item is handed of its controls in a drawing (S5.6):
+// what it offers without being opened, of the item it is drawn from, a
+// grouped row's as its unreachable host's; whether its menu is the one open;
+// whether its writes wait, which core's rows say and nothing else does, so
+// that a row's buttons are never drawn live while a write of the row is
+// under way or the row has just come to its place or to a new version; a
+// notice's pick; and the screen's three hands. Plain code, so that a test
+// draws a row with the very controls the screen gives it (the screens'
+// review, U18).
+export function rowControls(row: Extract<ScreenRow, { type: "item" }>, drawn: RowsDrawn, hands: Pick<RowControls, "onAct" | "onMenu" | "onPick">): RowControls {
+  return {
+    actions: rowActions(row.item, drawn.local, drawn.fullSwipe, row.grouped), menuOpen: row.itemId === drawn.menuId, busy: drawn.writes.waits(row.itemId),
+    picked: drawn.picked !== null && row.item.kind === "notice" ? drawn.picked.has(row.itemId) : null,
+    onAct: hands.onAct, onMenu: hands.onMenu, onPick: hands.onPick,
+  };
 }
 
 // What a row draws of a swipe on it, and the touch's own events, which its

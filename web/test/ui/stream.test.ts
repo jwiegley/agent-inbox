@@ -39,7 +39,7 @@ import { Group } from "../../src/ui/stream/Group";
 import { Pill } from "../../src/ui/stream/Pill";
 import { ReviewRow } from "../../src/ui/stream/ReviewRow";
 import { ReviewList } from "../../src/ui/stream/ReviewSheet";
-import { Row } from "../../src/ui/stream/Row";
+import { Row, rowControls } from "../../src/ui/stream/Row";
 import type { RowControls, RowSwipe } from "../../src/ui/stream/Row";
 import { actionCode, menuFocus, RowMenu } from "../../src/ui/stream/RowMenu";
 import { NO_SWIPE, SwipeHolder, swipeOffer } from "../../src/ui/stream/SwipeRow";
@@ -312,14 +312,14 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       return new Promise(() => undefined);
     };
     const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown.item.id) }, () => now);
-    // One drawing: the rows of the screen's value, each with what its row is handed.
+    // One drawing: the rows of the screen's value, each with what its row is handed, made as the screen makes it (rowControls).
     const draw = (): El[] => {
       drawn.update(model, false, () => null);
       const screen = streamScreen({ view: model.view.get(), drawn, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
       writes.drew(screen, (id) => drawn.digestMovesOf(id));
-      return screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type !== "item" ? [] : expand(Row({ ...PLAIN, row, controls: {
-        actions: rowActions(row.item, local, true, row.grouped), menuOpen: false, busy: writes.waits(row.itemId), picked: null,
-        onAct: (id, action, press) => void writes.act(id, action, press), onMenu: () => undefined, onPick: () => undefined } })) as El[]));
+      return screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type !== "item" ? [] : expand(Row({ ...PLAIN, row, controls: rowControls(row,
+        { writes, local, fullSwipe: true, menuId: null, picked: null },
+        { onAct: (id, action, press) => void writes.act(id, action, press), onMenu: () => undefined, onPick: () => undefined }) })) as El[]));
     };
     // A click as a browser gives one: none on a button that is disabled.
     const click = (li: El, code: string, detail: number): void => {
@@ -410,6 +410,69 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     }
     // With nothing over the list the same digit answers the selected row.
     expect([key("1", "BUTTON"), handed, made]).toEqual([true, ["choose"], [POLL + " answer 1"]]);
+  });
+
+  // The lens seat's mutant M4 (the screens' review, U18): a row's `busy`
+  // always false. What a row is handed of its controls is made in plain code
+  // (rowControls), from core's rows: its writes are drawn waiting while those
+  // rows say they wait, as a row just come to its place does and one whose
+  // write is under way, and live otherwise. Counting what is sent cannot show
+  // this, since the rows refuse a second write themselves: it is read off the
+  // buttons as drawn. The menu that is open and the notice that is picked are
+  // each the row's own.
+  it("aRowsControlsAreDrawnWaitingWhileCoresRowsSayItsWritesWait", () => {
+    const poll = item("c17-poll"), notice = item("notice-stall");
+    const model = new StreamModel(() => T0), drawn = new DrawnStream();
+    let now = T0;
+    const made: string[] = [];
+    const sent = (what: string): Promise<void> => {
+      made.push(what);
+      return new Promise(() => undefined);
+    };
+    const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key),
+      write: (op, shown) => sent(shown.item.id + " " + op.type) }, () => now);
+    const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
+    model.update([poll, notice], counts, null, NO_MARKS);
+    // One drawing, as the screen makes it: the rows are told of it, and each row is handed its controls. The row of the poll, drawn.
+    const draw = (menuId: string | null = null, picked: ReadonlySet<string> | null = null): { li: El; controls: RowControls; other: RowControls } => {
+      drawn.update(model, false, () => null);
+      const screen = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
+        timeZone: LA });
+      writes.drew(screen, (id) => drawn.digestMovesOf(id));
+      const rows = screen.runs.flatMap((run) => run.rows).flatMap((row) => (row.type === "item" ? [row] : []));
+      const of = (id: string): RowControls => rowControls(rows.find((row) => row.itemId === id)!, { writes, local: NO_MARKS, fullSwipe: true, menuId, picked }, hands);
+      const controls = of(POLL);
+      const [li] = expand(Row({ ...PLAIN, row: rows.find((row) => row.itemId === POLL)!, controls })) as [El];
+      return { li, controls, other: of(NOTICE) };
+    };
+    const state = (el: El): unknown[] => [el.props["data-action"], el.props.disabled, el.props["aria-busy"]];
+    const WAITING = [["answer:1", true, "true"], ["answer:2", true, "true"], ["answer:3", true, "true"], ["read", true, "true"]];
+    const LIVE = [["answer:1", undefined, undefined], ["answer:2", undefined, undefined], ["answer:3", undefined, undefined], ["read", undefined, undefined]];
+    // The list's first drawing: every row has just come to its place, and its writes wait. More, which starts none, does not.
+    let row = draw();
+    expect([row.controls.busy, row.other.busy, buttons(row.li).map(state), byTestId([row.li], "row-more").props.disabled]).toEqual([true, true, WAITING, undefined]);
+    now += 499;
+    expect([draw().controls.busy, buttons(draw().li).map(state)]).toEqual([true, WAITING]);
+    // Once the row has stood for its time they are live.
+    now += 1;
+    row = draw();
+    expect([row.controls.busy, row.other.busy, buttons(row.li).map(state)]).toEqual([false, false, LIVE]);
+    // A write of the row's is under way: its writes wait again, in the menu too, and the other row's do not.
+    writes.still.pointer(null, 600, 100);
+    writes.still.pointer(POLL, 640, 120);
+    (buttons(row.li)[0]!.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(made).toEqual([POLL + " answer 1"]);
+    row = draw(POLL);
+    expect([row.controls.busy, row.other.busy, buttons(row.li).map(state)]).toEqual([true, false, WAITING]);
+    expect(all([row.li], (el) => el.props["data-testid"] === "menu-item").map(state)).toEqual([["answer:1", true, "true"], ["answer:2", true, "true"], ["answer:3", true, "true"],
+      ["read", true, "true"], ["pane", undefined, undefined], ["noise", true, "true"], ["copy", undefined, undefined]]);
+    // The rest of what a row is handed: its actions are core's, under the full-swipe rule it is given; the menu that is open is the one of its own item; a notice's
+    // pick is its own while notices are picked, and no other kind of row has one.
+    expect([row.controls.menuOpen, row.other.menuOpen, row.controls.picked, row.other.picked]).toEqual([true, false, null, null]);
+    expect(row.controls.actions).toEqual(rowActions(poll, NO_MARKS, true, false));
+    const picking = draw(null, new Set([NOTICE]));
+    expect([picking.controls.menuOpen, picking.controls.picked, picking.other.picked, draw(null, new Set<string>()).other.picked]).toEqual([false, null, true, false]);
+    expect([picking.controls.onAct, picking.controls.onMenu, picking.controls.onPick]).toEqual([hands.onAct, hands.onMenu, hands.onPick]);
   });
 
   it("aRiskyRowOffersOpenAndAStewardsItsChat", () => {
@@ -1230,8 +1293,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // An action that starts a write is the rows' to judge and make, with how the press came; Chat's opening of a chat is held to the same rule.
     expect(text).toMatch(/shut\(\);\n\s+if \(writes\.act\(itemId, action, press\)\) return;/);
     expect(text).toContain('case "chat": return writes.run(itemId, press, () => chat(itemId));');
-    // A row draws its writes waiting where the rows say so, and the screen is drawn again when a write begins or ends and when a wait has had its time.
-    expect(text).toContain("busy: writes.waits(row.itemId),");
+    // What an item's row is handed of its controls is plain code (Row.tsx's rowControls, held by aRowsControlsAreDrawnWaitingWhileCoresRowsSayItsWritesWait above): its
+    // writes wait where core's rows say so. The screen hands that function the rows, the marks, the full-swipe rule, the menu that stands and the notices picked, and
+    // its three hands; and it is drawn again when a write begins or ends and when a wait has had its time.
+    expect(text).toContain("const controls = row.type !== \"item\" ? undefined : rowControls(row, { writes, local, fullSwipe, menuId, picked }, { onAct: act, onMenu: toggleMenu, onPick: pick });");
+    expect(text).not.toMatch(/busy:|rowActions\(/);
     expect(text).toContain("void signalOf(writes.busy).value;");
     expect(text).toContain("const left = writes.still.waitsFor(now());");
     // The list's stillness is told where a pointer is seen over the list, moving or coming down, and over which row.
@@ -1248,8 +1314,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // Open pane pushes the item's screen with the session's id and the word of its view; Copy id copies the id.
     expect(text).toContain('push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });');
     expect(text).toContain('case "copyId": return void copyText(itemId);');
-    // The row's actions are core's, under the session's full-swipe rule, a grouped row's as its unreachable host's.
-    expect(text).toContain("actions: rowActions(row.item, local, fullSwipe, row.grouped), menuOpen: row.itemId === menuId");
+    // The row's actions are core's, under the session's full-swipe rule, which the screen reads.
     expect(text).toContain("const fullSwipe = signalOf(session.fullSwipe).value;");
   });
 
@@ -1263,7 +1328,6 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const BATCH_MOST = 200;");
     expect(text).toContain('stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).map((item) => item.id).slice(0, BATCH_MOST);');
     expect(text).toContain('void session.flow.write({ type: "readBatch", ids }, null);');
-    expect(text).toContain('picked: picked !== null && row.item.kind === "notice" ? picked.has(row.itemId) : null');
     // A touch of the list, by a pointer or by a key, is one for the filter's idle clock.
     expect(text.match(/stream\.touched\(now\(\)\);/g)).toHaveLength(2);
     // The test ids of the screen's own controls.

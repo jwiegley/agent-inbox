@@ -73,7 +73,6 @@ import type { Run } from "../../core/stream/local";
 import type { StreamView } from "../../core/stream/model";
 import { StreamOver } from "../../core/stream/over";
 import { PointersDown } from "../../core/stream/pointers";
-import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
 import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, stillWhere, streamScreen } from "../../core/stream/screen";
@@ -93,8 +92,7 @@ import { Group } from "./Group";
 import { Pill } from "./Pill";
 import { ReviewRow } from "./ReviewRow";
 import { ReviewSheet } from "./ReviewSheet";
-import { Row } from "./Row";
-import type { RowControls } from "./Row";
+import { Row, rowControls } from "./Row";
 import { SwipeRow } from "./SwipeRow";
 import type { SwipeSlot } from "./SwipeRow";
 
@@ -704,12 +702,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       case "departing": {
         const stored = session.stored(row.itemId);
         // What the row offers without being opened, of the item it is drawn
-        // from, a grouped row's as its unreachable host's: of a row kept
-        // after its item left, nothing. Its writes wait where the rows say so.
-        const controls: RowControls | undefined = row.type !== "item" ? undefined : {
-          actions: rowActions(row.item, local, fullSwipe, row.grouped), menuOpen: row.itemId === menuId, busy: writes.waits(row.itemId),
-          picked: picked !== null && row.item.kind === "notice" ? picked.has(row.itemId) : null, onAct: act, onMenu: toggleMenu, onPick: pick,
-        };
+        // from: of a row kept after its item left, nothing. What an item's
+        // row is handed is made in plain code (Row.tsx's rowControls), its
+        // writes waiting where core's rows say so.
+        const controls = row.type !== "item" ? undefined : rowControls(row, { writes, local, fullSwipe, menuId, picked }, { onAct: act, onMenu: toggleMenu, onPick: pick });
         const isFading = row.type === "departing" && fading.value.has(row.itemId);
         // A row that offers nothing, as one kept after its item left, is a plain row: nothing swipes it.
         if (controls === undefined) return <Row key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null}
