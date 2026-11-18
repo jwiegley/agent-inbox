@@ -1115,13 +1115,29 @@ time {
 
 /* The hold's countdown: a native progress, on a line of its own under the
    others, whose value the component moves as a property. It is never the
-   only sign of the hold: the Undo button stands over it. */
+   only sign of the hold: the Undo button stands over it. The page draws its
+   two parts itself, since an engine's own bar differs by engine and by
+   theme, and Chromium's in dark showed no value at all: the element gives up
+   the engine's look and is the track, in the line colour; the engine's bar
+   inside it adds nothing to that; and the value is the accent. The two
+   parts are the engines' own pseudo-elements, which WebKit and Chromium
+   name alike, each in a rule of its own. */
 .strip progress {
   flex: none;
   display: block;
   width: 100%;
   height: 0.25rem;
-  accent-color: var(--accent);
+  appearance: none;
+  border: 0;
+  background-color: var(--line);
+}
+
+.strip progress::-webkit-progress-bar {
+  background-color: transparent;
+}
+
+.strip progress::-webkit-progress-value {
+  background-color: var(--accent);
 }
 
 /* The pinned answer panel (4.12): the question and its answers, fixed at the

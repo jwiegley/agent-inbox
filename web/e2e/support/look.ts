@@ -50,9 +50,10 @@ export interface Contrast { measured: number; failures: { what: string; ratio: n
 export interface Ring { visible: boolean; style: string; width: string; ratio: number }
 
 // What `measure` is asked: the selectors of the page's texts and boundaries
-// with their floors, the one element whose focus ring is read, and the one
-// element whose background's alpha is read. An empty list selects nothing,
-// and null is no element.
+// with their floors, the one element whose focus ring is read, the one
+// element whose background's alpha is read, and two colours, each as text,
+// whose ratio is asked. An empty list selects nothing, and null is no
+// element and no pair.
 interface Asked {
   text: readonly string[];
   boundary: readonly string[];
@@ -60,10 +61,11 @@ interface Asked {
   boundaryFloor: number;
   ringed: Element | null;
   filled: Element | null;
+  pair: readonly [string, string] | null;
 }
 
-// What `measure` gives: the page's contrast, and what it read of each of the two elements, null where none was named.
-interface Measured { contrast: Contrast; ring: Ring | null; alpha: number | null }
+// What `measure` gives: the page's contrast, what it read of each of the two elements, and the ratio of the two colours; null where none was named.
+interface Measured { contrast: Contrast; ring: Ring | null; alpha: number | null; pair: number | null }
 
 // In the page: every measurement of colour that this file makes, in the one
 // function that holds its arithmetic: how a computed colour is read, how one
@@ -95,7 +97,8 @@ interface Measured { contrast: Contrast; ring: Ring | null; alpha: number | null
 // element's own edge, so what it is drawn on is the backgrounds from the root
 // down to the element, its own among them; the outline's colour, laid over
 // them, is held against them. The alpha of `filled` is that of its own
-// background colour, as it is computed.
+// background colour, as it is computed. The ratio of `pair` is that of its
+// two colours as they are given, opaque, with nothing of the page read.
 function measure(p: Asked): Measured {
   type Rgba = readonly [number, number, number, number];
   const COLOUR = /rgba?\([^)]*\)|color\(srgb [^)]*\)/g;
@@ -219,6 +222,7 @@ function measure(p: Asked): Measured {
     contrast: result,
     ring: p.ringed === null ? null : ringOf(p.ringed),
     alpha: p.filled === null ? null : parse(getComputedStyle(p.filled).backgroundColor)[3],
+    pair: p.pair === null ? null : ratio(parse(p.pair[0]), parse(p.pair[1])),
   };
 }
 
@@ -228,7 +232,7 @@ function measure(p: Asked): Measured {
 // or its class and the first 40 characters of its text.
 export async function contrast(page: Page): Promise<Contrast> {
   const found = await page.evaluate(measure, {
-    text: TEXT_SELECTORS, boundary: BOUNDARY_SELECTORS, textFloor: TEXT_FLOOR, boundaryFloor: BOUNDARY_FLOOR, ringed: null, filled: null,
+    text: TEXT_SELECTORS, boundary: BOUNDARY_SELECTORS, textFloor: TEXT_FLOOR, boundaryFloor: BOUNDARY_FLOOR, ringed: null, filled: null, pair: null,
   });
   return found.contrast;
 }
@@ -240,7 +244,7 @@ async function measuredOf(page: Page, target: Locator, what: "ring" | "fill"): P
   try {
     return await page.evaluate(measure, {
       text: [], boundary: [], textFloor: TEXT_FLOOR, boundaryFloor: BOUNDARY_FLOOR,
-      ringed: what === "ring" ? element : null, filled: what === "fill" ? element : null,
+      ringed: what === "ring" ? element : null, filled: what === "fill" ? element : null, pair: null,
     });
   } finally {
     await element.dispose();
@@ -263,6 +267,19 @@ export async function ring(page: Page, target: Locator): Promise<Ring> {
 export async function backgroundAlpha(page: Page, target: Locator): Promise<number> {
   const found = (await measuredOf(page, target, "fill")).alpha;
   if (found === null) throw new Error("no background was read");
+  return found;
+}
+
+// WCAG's ratio of two opaque colours, each given as text in a form `measure`
+// reads (`rgb(122 74 5)`), by `measure` above, so that the arithmetic stays
+// the one copy: for a colour that no computed style gives, as a pixel of a
+// picture is (pixels.ts). No text and no boundary of the page is measured
+// with it. A caller holds the ratio to its floor.
+export async function ratioOf(page: Page, one: string, other: string): Promise<number> {
+  const found = (await page.evaluate(measure, {
+    text: [], boundary: [], textFloor: TEXT_FLOOR, boundaryFloor: BOUNDARY_FLOOR, ringed: null, filled: null, pair: [one, other] as const,
+  })).pair;
+  if (found === null) throw new Error("no ratio was read");
   return found;
 }
 
