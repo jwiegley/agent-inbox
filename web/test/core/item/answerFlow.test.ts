@@ -280,6 +280,17 @@ function hold(w: World, id: string, target: string, state: string, over: Partial
   return { hold_id: id, device_id: DEVICE, op: "answer", target, targets: null, state, due_at: formatWireTime(w.clock.now() + 3000), reason: null, ...over };
 }
 
+// hera holds the answer `answerId` to `id` under `holdId`: its two frames as
+// hera sends them, each a change of its own, the hold's and then the item's,
+// which names the answer id beside the hold. A hold alone is never taken for
+// an answer, since every window of the browser is this device and the hold
+// names no answer id (the design, 7.8); the Swift's flow, one process for a
+// device, takes it from the hold's frame.
+function heraHolds(w: World, id: string, answerId: string, holdId: string): void {
+  w.flow.holdsChanged([hold(w, holdId, id, "held")], null);
+  w.flow.itemsChanged([heldAnswer(w, id, answerId, holdId)], null);
+}
+
 // Why hera dropped a hold: `text`, as the gateway's restart leaves it.
 function because(w: World, text: string): Pick<Hold, "reason"> {
   return { reason: { code: "not_sent_restart", text, at: formatWireTime(w.clock.now()) } };
@@ -580,9 +591,10 @@ describe("AnswerFlowContractTests.swift", () => {
   // refused, and the strip says `Uncertain: check the session`, in warning. A
   // sync settles it: one served at least 60 s after the request that shows
   // the item without the answer drops it with `Offline: answer it when hera
-  // is reachable.`, an earlier one keeps it; a hold of it is taken as its
-  // own, with no DELETE, and its receipt settles it; and an Undo John asks
-  // for meanwhile waits for that hold, whose DELETE then goes.
+  // is reachable.`, an earlier one keeps it; a hold of it, which its item's
+  // answer names, is taken as its own, with no DELETE, and its receipt
+  // settles it; and an Undo John asks for meanwhile waits for that hold,
+  // whose DELETE then goes.
   it("aLostAnswerThatMayNotWaitIsUncertain", async () => {
     async function lost(target: Item): Promise<World> {
       const w = await world();
@@ -607,7 +619,7 @@ describe("AnswerFlowContractTests.swift", () => {
 
     // hera holds it: the hold is taken with no DELETE, and its receipt settles it.
     const g = await lost(sample(YESNO));
-    g.flow.holdsChanged([hold(g, H, YESNO, "held")], null);
+    heraHolds(g, YESNO, firstAnswerId(g.f), H);
     g.flow.holdsChanged([hold(g, H, YESNO, "applied")], null);
     expect([sending(g), deletes(g.f)]).toEqual([[YESNO], []]);
     g.flow.itemsChanged([settled(YESNO, firstAnswerId(g.f), "recorded", RECORDED)], null);
@@ -623,7 +635,7 @@ describe("AnswerFlowContractTests.swift", () => {
     const k = await lost(sample(YESNO));
     expect(await k.flow.undo()).toEqual({ type: "waiting" });
     expect(deletes(k.f)).toEqual([]);
-    k.flow.holdsChanged([hold(k, H, YESNO, "held")], null);
+    heraHolds(k, YESNO, firstAnswerId(k.f), H);
     await until(() => sending(k).length === 0);
     expect(deletes(k.f)).toEqual([holdOf(H)]);
   });
@@ -653,8 +665,8 @@ describe("AnswerFlowContractTests.swift", () => {
   // its item `queued` and no longer `sending`. Its Undo takes it out of the
   // outbox and waits for a sync, its item `sending` again, so that a hold
   // hera placed for the lost request is undone once a sync shows it, by the
-  // hold or by the item's answer, or at once when it was reported while the
-  // call was out. An answer queued offline at the tap never left the device:
+  // item's answer, with the hold's frame before it or without, or at once
+  // when it was reported while the call was out. An answer queued offline at the tap never left the device:
   // its Undo only takes it out of the outbox.
   it("aLostLiveAnswerKeepsItsWriteUnderTheQueuedStrip", async () => {
     async function undone(): Promise<World> {
@@ -668,7 +680,7 @@ describe("AnswerFlowContractTests.swift", () => {
       return w;
     }
     const f = await undone();
-    f.flow.holdsChanged([hold(f, H, POLL, "held")], null);
+    heraHolds(f, POLL, firstAnswerId(f.f), H);
     await until(() => sending(f).length === 0);
     expect(deletes(f.f)).toEqual([holdOf(H)]);
 
@@ -688,7 +700,7 @@ describe("AnswerFlowContractTests.swift", () => {
     k.f.on("DELETE", holdOf(H), cancelled(H));
     const answering = k.flow.answer(show(sample(POLL)), "1", null, "screen");
     await arrived(k.f, 1);
-    k.flow.holdsChanged([hold(k, H, POLL, "held")], null);
+    heraHolds(k, POLL, firstAnswerId(k.f), H);
     posted.open();
     expect(await answering).toEqual({ type: "queued" });
     expect(deletes(k.f)).toEqual([]);
@@ -1078,26 +1090,26 @@ describe("AnswerFlowContractTests.swift", () => {
   // An Undo before a 202 whose request is then lost: hera may have taken the
   // answer, so the Undo stays pending. The strip says the device is offline,
   // the write is kept, its item stays `sending` and nothing is queued, and a
-  // second answer is refused. When a sync shows hera holds it, by the
-  // answer's hold in `holdsChanged` or the item's answer in `itemsChanged`,
-  // the DELETE goes at once, as it would on the 202; past its hold, it can no
+  // second answer is refused. When a sync shows hera holds it, by the item's
+  // answer in `itemsChanged`, after the hold's frame in `holdsChanged` or
+  // without it, the DELETE goes at once, as it would on the 202; past its hold, it can no
   // longer be undone, and the strip says so while its receipt settles it; a
   // sync served at least 60 s after the request began that shows the item
   // without that answer drops the write.
   it("anUndoBeforeA202WhoseRequestIsLostWaitsForASync", async () => {
-    const { w: f } = await lostAfterUndo();
+    const { w: f, answerId: first } = await lostAfterUndo();
     expect(f.flow.strip.get()).toEqual(outcome(f, OFFLINE, POLL));
     expect([sending(f), await f.outbox.all(), queued(f), deletes(f.f)]).toEqual([[POLL], [], [], []]);
     expect(await f.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: POLL_LINE });
     await f.flow.undo();
     expect(deletes(f.f), "an Undo already asked is not asked again, and reaches nothing older").toEqual([]);
-    f.flow.holdsChanged([hold(f, H, POLL, "held")], null);
+    heraHolds(f, POLL, first, H);
     await until(() => !sending(f).includes(POLL));
     expect(deletes(f.f)).toEqual([holdOf(H)]);
     f.flow.holdsChanged([hold(f, H, POLL, "cancelled")], null);
     expect([deletes(f.f).length, sending(f)]).toEqual([1, []]);
 
-    // The item's answer shows it held: the same.
+    // The item's answer alone shows it held: the same.
     const { w: g, answerId } = await lostAfterUndo();
     g.flow.itemsChanged([heldAnswer(g, POLL, answerId, H)], null);
     await until(() => !sending(g).includes(POLL));
@@ -1199,7 +1211,8 @@ describe("AnswerFlowContractTests.swift", () => {
   });
 
   // hera may report an answer's hold while the call that placed it is still
-  // out, by the hold or by the item's answer, and reports it next at its end.
+  // out, by the item's answer, after the hold's frame or without it, and
+  // reports it next at its end.
   // The answer keeps that hold, so that an Undo that then waits for a sync,
   // after a lost request or a 2xx that cannot be read, takes it at once and
   // its DELETE goes, whether John asked to undo before the hold was reported
@@ -1209,7 +1222,7 @@ describe("AnswerFlowContractTests.swift", () => {
     for (const [reply, scripted, line] of replies) {
       for (const byItem of [false, true]) {
         for (const undoFirst of [true, false]) {
-          const label = reply + ", " + (byItem ? "the item" : "the hold") + " reported " + (undoFirst ? "after" : "before") + " the Undo";
+          const label = reply + ", " + (byItem ? "the item" : "the hold, then the item") + " reported " + (undoFirst ? "after" : "before") + " the Undo";
           const w = await world();
           const posted = gate(w.f, "POST", ANSWER, scripted);
           w.f.on("DELETE", holdOf(H), cancelled(H));
@@ -1218,7 +1231,7 @@ describe("AnswerFlowContractTests.swift", () => {
           const answerId = firstAnswerId(w.f);
           const reportHeld = (): void => {
             if (byItem) w.flow.itemsChanged([heldAnswer(w, POLL, answerId, H)], null);
-            else w.flow.holdsChanged([hold(w, H, POLL, "held")], null);
+            else heraHolds(w, POLL, answerId, H);
           };
           if (undoFirst) {
             await w.flow.undo();
@@ -1297,9 +1310,10 @@ describe("AnswerFlowContractTests.swift", () => {
   // answer. John answers (hera holds it as H1), undoes it (H1 cancelled) and
   // answers again, and undoes that before its reply, which is lost or cannot
   // be read; a lagging stream brings H1's placement and its cancellation
-  // while the second call is out, or after its reply. The flow remembers H1
-  // as its own, so H1's DELETE goes once, and the second answer's own hold,
-  // H2, is the one undone when the stream brings it.
+  // while the second call is out, or after its reply. H1 is the first
+  // answer's, by the id its item names, so H1's DELETE goes once, and the
+  // second answer's own hold, H2, is the one undone when the stream brings
+  // it under the second answer's id.
   it("theDevicesOwnEarlierHoldIsNeverTakenForALaterAnswer", async () => {
     const replies: [string, Scripted][] = [["unreadable", { status: 202, text: "[]" }], ["lost", { fail: true }]];
     for (const [reply, scripted] of replies) {
@@ -1318,14 +1332,19 @@ describe("AnswerFlowContractTests.swift", () => {
         const answering = w.flow.answer(show(sample(POLL)), "2", null, "screen");
         await arrived(w.f, 3);
         await w.flow.undo();
-        const lagging = [hold(w, H, POLL, "held"), hold(w, H, POLL, "cancelled")];
-        if (whileOut) w.flow.holdsChanged(lagging, null);
+        // The lagging stream: H1 held, with the item that names it under the first answer's id, then H1 cancelled.
+        const firstId = firstAnswerId(w.f), secondId = String(bodyOf(w.f, posts(w.f)[1]!).answer_id);
+        const lagging = (): void => {
+          heraHolds(w, POLL, firstId, H);
+          w.flow.holdsChanged([hold(w, H, POLL, "cancelled")], null);
+        };
+        if (whileOut) lagging();
         posted.open();
         await answering;
-        if (!whileOut) w.flow.holdsChanged(lagging, null);
+        if (!whileOut) lagging();
         await settle();
         expect(sending(w), label + ": the second answer still waits for a sync").toEqual([POLL]);
-        w.flow.holdsChanged([hold(w, H2, POLL, "held")], null);
+        heraHolds(w, POLL, secondId, H2);
         await until(() => sending(w).length === 0);
         expect(deletes(w.f), label).toEqual([holdOf(H), holdOf(H2)]);
         expect(w.flow.strip.get()?.text, label).not.toBe("Nothing to undo.");
@@ -1333,11 +1352,12 @@ describe("AnswerFlowContractTests.swift", () => {
     }
   });
 
-  // A held answer hold kept for an answer while its call is out, when it is
-  // not the device's own, is let go once its cancellation is reported: a
-  // write with no hold id has sent no DELETE, so a cancelled hold is not its
-  // own. The Undo that then waits for a sync takes the answer's own hold when
-  // it comes.
+  // A held answer hold kept for an answer while its call is out is let go
+  // once its cancellation is reported: a write with no hold id has sent no
+  // DELETE, so a cancelled hold is not one to undo. The Undo that then waits
+  // for a sync takes the hold the item next names for the answer. Here the
+  // hold kept is the one the item's answer named under the answer's id,
+  // since a hold's frame alone is kept for no answer (the design, 7.8).
   it("aCancelledEndLetsGoOfTheHoldKeptForAnAnswerWhileItsCallIsOut", async () => {
     const w = await world();
     const posted = gate(w.f, "POST", ANSWER, { status: 202, text: "[]" });
@@ -1346,13 +1366,13 @@ describe("AnswerFlowContractTests.swift", () => {
     const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
     await arrived(w.f, 1);
     await w.flow.undo();
-    w.flow.holdsChanged([hold(w, H3, POLL, "held")], null);
+    heraHolds(w, POLL, firstAnswerId(w.f), H3);
     w.flow.holdsChanged([hold(w, H3, POLL, "cancelled")], null);
     posted.open();
     expect(await answering).toEqual({ type: "uncertain", line: UNCERTAIN });
     await settle();
     expect(sending(w)).toEqual([POLL]);
-    w.flow.holdsChanged([hold(w, H2, POLL, "held")], null);
+    heraHolds(w, POLL, firstAnswerId(w.f), H2);
     await until(() => sending(w).length === 0);
     expect(deletes(w.f)).toEqual([holdOf(H2)]);
   });
@@ -1938,7 +1958,7 @@ describe("the answer flow: this client's own", () => {
     w.f.on("DELETE", holdOf(H), cancelled(H, YESNO));
     const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
     await arrived(w.f, 1);
-    w.flow.holdsChanged([hold(w, H, YESNO, "held")], null);
+    heraHolds(w, YESNO, firstAnswerId(w.f), H);
     posted.open();
     expect(await answering).toEqual({ type: "uncertain", line: UNCERTAIN });
     await settle();
@@ -2098,16 +2118,28 @@ describe("the answer flow: this client's own", () => {
     expect(w.f.requests).toEqual([]);
   });
 
-  // With no device id the flow takes any device's hold on its item for its
-  // own; with one, only that device's.
-  it("aFlowWithoutADeviceIdTakesAnyDevicesHoldOnItsItem", async () => {
-    for (const [deviceId, kept] of [[null, [YESNO]], [DEVICE, []]] as const) {
-      const w = await world({ deviceId });
-      w.f.on("POST", answerOf(YESNO), { fail: true });
-      await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
-      w.flow.holdsChanged([hold(w, H, YESNO, "held", { device_id: "0a1b2c3d4e5f" })], null);
-      w.flow.itemsChanged([sample(YESNO)], syncedAfter(w, 60));
-      expect(sending(w), String(deviceId)).toEqual(kept);
+  // A hold alone is never taken for an answer, this device's or another's,
+  // with a device id or without one: it names no answer id. The item's
+  // answer under the answer's own id is what the flow takes a hold from.
+  it("aHoldAloneIsNeverTakenForAnAnswerWhateverTheDeviceId", async () => {
+    for (const deviceId of [null, DEVICE]) {
+      for (const placedBy of [DEVICE, "0a1b2c3d4e5f"]) {
+        const label = String(deviceId) + ", a hold placed by " + placedBy;
+        const w = await world({ deviceId });
+        w.f.on("POST", answerOf(YESNO), { fail: true });
+        await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+        w.flow.holdsChanged([hold(w, H, YESNO, "held", { device_id: placedBy })], null);
+        w.flow.itemsChanged([sample(YESNO)], syncedAfter(w, 60));
+        expect(sending(w), label + ": not taken, so the sync a minute on drops the answer").toEqual([]);
+
+        const g = await world({ deviceId });
+        g.f.on("POST", answerOf(YESNO), { fail: true });
+        await g.flow.answer(show(sample(YESNO)), "1", null, "screen");
+        g.flow.holdsChanged([hold(g, H, YESNO, "held", { device_id: placedBy })], null);
+        g.flow.itemsChanged([heldAnswer(g, YESNO, firstAnswerId(g.f), H)], null);
+        g.flow.itemsChanged([sample(YESNO)], syncedAfter(g, 60));
+        expect(sending(g), label + ": taken from the item's answer under its id").toEqual([YESNO]);
+      }
     }
   });
 

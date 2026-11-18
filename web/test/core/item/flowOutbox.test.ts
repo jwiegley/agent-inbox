@@ -107,6 +107,8 @@ function askedBy(id: string, asker: Partial<Item["asker"]>): Item {
 // card, ares-pipeline's; the steward's question that is ready; clio's menu,
 // routine; and the chat a message of the outbox goes to, ingest-worker-3's.
 const POLL = "qna:2b3b5c56de32", STQ = "stq:ingest-steward:ingest-2", MENU = "qna:c1c2c3c4c5c6", CHAT = "chat:48d63b54-1793914207";
+// The risky yes or no of stream-basic, whose answer never waits in the outbox.
+const YESNO = "qna:4a5b6c7d8e9f";
 // The session ares-pipeline asks in.
 const POLL_SESSION = "0a1b2c3d-1794000000";
 
@@ -298,9 +300,25 @@ function settled(id: string, answerId: string | null, state: string, text: strin
   return { ...sample(id, { stream: null }), answer };
 }
 
+// The item `id` of stream-basic holding the app's answer `answerId` in its hold `holdId`, due 3 s from `w`'s now, as a sync shows it.
+function heldAnswer(w: World, id: string, answerId: string, holdId: string): Item {
+  const held = settled(id, answerId, "held", POLL_LINE);
+  return { ...held, state: "held", answer: held.answer === null ? null : { ...held.answer, hold_id: holdId, due_at: formatWireTime(w.clock.now() + 3000) } };
+}
+
 // The answer hold `id` on `target`, placed by this device, in `state`, due 3 s from `w`'s now.
 function hold(w: World, id: string, target: string, state: string): Hold {
   return { hold_id: id, device_id: DEVICE, op: "answer", target, targets: null, state, due_at: formatWireTime(w.clock.now() + 3000), reason: null };
+}
+
+// hera holds the answer `answerId` to `id` under `holdId`: its two frames as
+// hera sends them, each a change of its own, the hold's and then the item's,
+// which names the answer id beside the hold. A hold alone is never taken for
+// an answer (the design, 7.8), where the Swift's flow takes it from the
+// hold's frame.
+function heraHolds(w: World, id: string, answerId: string, holdId: string): void {
+  w.flow.holdsChanged([hold(w, holdId, id, "held")], null);
+  w.flow.itemsChanged([heldAnswer(w, id, answerId, holdId)], null);
 }
 
 // hera's `server_time` `seconds` after `w`'s now, when the requests of a test began.
@@ -509,7 +527,7 @@ describe("AnswerFlowContractTests.swift", () => {
     await flushing;
     expect([await w.outbox.all(), queued(w), sending(w)]).toEqual([[], [], [POLL]]);
     expect(w.flow.strip.get()).toMatchObject({ text: OFFLINE, undoable: false });
-    w.flow.holdsChanged([hold(w, H, POLL, "held")], null);
+    heraHolds(w, POLL, String(bodyOf(w.f, 0).answer_id), H);
     await until(() => sending(w).length === 0);
     expect(deletes(w.f)).toEqual([holdOf(H)]);
   });
@@ -873,7 +891,7 @@ describe("AnswerFlowContractTests.swift", () => {
     const flushing = w.flow.flush();
     await arrived(w.f, 2);
     await w.flow.undo();
-    w.flow.holdsChanged([hold(w, H, POLL, "held")], null);
+    heraHolds(w, POLL, String(bodyOf(w.f, 0).answer_id), H);
     sent.open();
     await flushing;
     await until(() => sending(w).length === 0);
@@ -1016,7 +1034,7 @@ describe("the outbox's flush: this client's own", () => {
     w.f.on("DELETE", holdOf(H), cancelled(H));
     const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
     await arrived(w.f, 1);
-    w.flow.holdsChanged([hold(w, H, POLL, "held")], null);
+    heraHolds(w, POLL, String(bodyOf(w.f, 0).answer_id), H);
     first.open();
     expect(await answering).toEqual({ type: "queued" });
     const again = gate(w.f, "POST", ANSWER, { fail: true });
@@ -1139,6 +1157,68 @@ describe("the outbox's flush: this client's own", () => {
     expect(await w.flow.sendReviewed(id)).toEqual({ type: "refused", line: "This device was revoked." });
     await w.flow.discardReviewed(id);
     expect([posts(w.f).length, await idsIn(w.outbox), await w.flow.review(), w.locks.held(LOCK_OUTBOX)]).toEqual([2, [id], [], { exclusive: 0, shared: 0 }]);
+  });
+
+  // Every window of the browser is this device, and a hold names no answer
+  // id (the design, 7.8; C2.3): a hold alone is never taken for an answer.
+  // Window A's answer is lost and its Undo waits for a sync; John then
+  // answers the item again in window B, which hera holds. The frames reach
+  // both windows as hera sends them, the hold's and then the item's, each a
+  // change of its own: A's waiting Undo sends no DELETE for B's hold, at
+  // once or ten minutes on, and A lets its own answer go once a sync served a
+  // minute after its request shows the item under B's answer.
+  it("aWaitingUndoNeverCancelsAnotherWindowsAnswerToTheItem", async () => {
+    const on = await browser();
+    const a = await world({}, on), b = await world({}, on);
+    on.f.on("POST", ANSWER, { fail: true });
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(await a.flow.undo()).toEqual({ type: "waiting" });
+    on.f.on("POST", ANSWER, accepted(H2));
+    on.f.on("DELETE", holdOf(H2), cancelled(H2));
+    expect(await b.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "held", holdId: H2 });
+    const [first, second] = posts(on.f).map((i) => String(bodyOf(on.f, i).answer_id));
+    expect(second).not.toBe(first);
+    const frames = (): void => {
+      for (const w of [b, a]) {
+        w.flow.holdsChanged([hold(w, H2, POLL, "held")], null);
+        w.flow.itemsChanged([heldAnswer(w, POLL, second!, H2)], null);
+      }
+    };
+    frames();
+    await settle();
+    expect([deletes(on.f), sending(a), sending(b), b.flow.strip.get()?.holdId]).toEqual([[], [POLL], [POLL], H2]);
+    await on.clock.advance(600_000);
+    frames();
+    await settle();
+    expect([deletes(on.f), sending(a)], "no head sync has come on the live stream, and the stale Undo is still not the other answer's").toEqual([[], [POLL]]);
+    a.flow.itemsChanged([settled(POLL, second!, "recorded", RECORDED)], syncedAfter(a, 0));
+    a.flow.holdsChanged([], syncedAfter(a, 0));
+    expect([deletes(on.f), sending(a)]).toEqual([[], []]);
+  });
+
+  // The same with no Undo waiting: a lost answer that may not wait does not
+  // adopt the hold of the answer John then gave in another window. An Undo in
+  // the first window therefore has no hold to name, and the first answer is
+  // let go, its item no longer `sending`, once a sync a minute on shows the
+  // item under the other answer.
+  it("aLostAnswerNeverAdoptsAnotherWindowsHold", async () => {
+    const on = await browser();
+    const a = await world({}, on), b = await world({}, on);
+    on.f.on("POST", answerOf(YESNO), { fail: true });
+    expect(await a.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
+    on.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+    on.f.on("DELETE", holdOf(H2), cancelled(H2, YESNO));
+    expect(await b.flow.answer(show(sample(YESNO)), "2", null, "screen")).toEqual({ type: "held", holdId: H2 });
+    const second = String(bodyOf(on.f, posts(on.f)[1]!).answer_id);
+    a.flow.holdsChanged([hold(a, H2, YESNO, "held")], null);
+    expect(await a.flow.undo(), "the hold is not its own: its Undo waits for a sync").toEqual({ type: "waiting" });
+    a.flow.itemsChanged([heldAnswer(a, YESNO, second, H2)], null);
+    a.flow.holdsChanged([hold(a, H2, YESNO, "applied")], null);
+    await settle();
+    expect([deletes(on.f), sending(a)]).toEqual([[], [YESNO]]);
+    a.flow.itemsChanged([settled(YESNO, second, "recorded", RECORDED)], syncedAfter(a, 60));
+    a.flow.holdsChanged([], syncedAfter(a, 60));
+    expect([deletes(on.f), sending(a)]).toEqual([[], []]);
   });
 
   // The flush's 202 names the hold its strip's Undo undoes, as a tap's does.

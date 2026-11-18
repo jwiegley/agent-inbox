@@ -1208,7 +1208,11 @@ describe("HeldChatFlowContractTests.swift", () => {
     await w.flow.undo();
     posted.open();
     await chatting;
+    // hera's two frames, the hold's and then the item's: the item names the message id beside the hold, and the hold alone is taken for no held Chat.
     w.flow.holdsChanged([hold(w, H, "chat", POLL, "held")], null);
+    await settle();
+    expect(deletes(w.f)).toEqual([]);
+    w.flow.itemsChanged([answered(idsTo(w.f, chatOf(POLL))[0]!, null, "held", { holdId: H, path: "chat" })], null);
     await until(() => deletes(w.f).length === 1);
     await until(() => sending(w).length === 0);
     w.flow.holdsChanged([hold(w, H, "chat", POLL, "cancelled")], null);
@@ -1234,8 +1238,10 @@ describe("HeldChatFlowContractTests.swift", () => {
   });
 
   // An Undo tapped while a Chat about this was out, whose 202 is then lost,
-  // takes the hold of op `chat` that a sync's holds show as its own, and
-  // undoes it.
+  // takes the hold that a sync's item names under its message id, and undoes
+  // it. The Swift's flow takes it from the hold of op `chat` alone; here a
+  // hold alone is never a held Chat's, since every window of the browser is
+  // this device (the design, 7.8).
   it("anUndoDuringALostHeldChatCancelsTheHoldASyncShows", async () => {
     const w = await world();
     const posted = gate(w.f, "POST", chatOf(POLL), { fail: true });
@@ -1246,11 +1252,12 @@ describe("HeldChatFlowContractTests.swift", () => {
     posted.open();
     expect(await chatting).toEqual(notHeld({ type: "uncertain", line: OFFLINE }));
     expect([sending(w), deletes(w.f)]).toEqual([[POLL], []]);
-    // A hold of another op on the poll, and another device's, is not its own.
+    // A hold of another op on the poll, another device's, and this device's own of op `chat` with no item to name its message id, is not its own.
     w.flow.holdsChanged([hold(w, H2, "reply", POLL, "held"), hold(w, H3, "chat", POLL, "held", { device_id: "0a1b2c3d4e5f" })], null);
+    w.flow.holdsChanged([hold(w, H, "chat", POLL, "held")], null);
     await settle();
     expect(deletes(w.f)).toEqual([]);
-    w.flow.holdsChanged([hold(w, H, "chat", POLL, "held")], null);
+    w.flow.itemsChanged([answered(idsTo(w.f, chatOf(POLL))[0]!, null, "held", { holdId: H, path: "chat" })], null);
     await until(() => deletes(w.f).length === 1);
     expect(deletes(w.f)).toEqual([holdOf(H)]);
     await until(() => sending(w).length === 0);

@@ -160,8 +160,9 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // What the flow is given. `holdMs` and `offline` are read at every tap; `now`
 // stamps `given_at` and times the strip; `timeZone` is the zone of the clock
 // times its lines show; `deviceId` is this device's, which a hold it placed
-// names, and with null the flow takes any device's hold on its item for an
-// answer's own and none for any other write's; `newId` makes an answer's id
+// names, and with null the flow takes no hold for the own of a write other
+// than an answer, a Reply or a held Chat, which never take one by the hold
+// alone, whatever the device; `newId` makes an answer's id
 // and a message's, a new UUID unless given; `drafts` keeps the text of a
 // personal item's sheet under the item's id; `onUndo` is told of each write
 // an Undo takes, at the tap and before anything waits: its answer's id, a
@@ -319,8 +320,9 @@ class TrackedWrite {
   // could not be read, or it is a lost answer that may not wait.
   holdUnknown = false;
   // For a write waiting for the reply to its call: the hold hera has
-  // meanwhile reported for it, by the hold itself or by the item's answer. An
-  // Undo that then waits for a sync takes it at once.
+  // meanwhile reported for it, by the item's answer under its answer id for
+  // an answer, a Reply and a held Chat, and by the hold itself for any other
+  // write. An Undo that then waits for a sync takes it at once.
   heldBeforeReply: { holdId: string; dueAtMs: number | null } | null = null;
   // When its request began, by the device's clock; null for an answer queued
   // at the tap, which never left the device.
@@ -374,15 +376,16 @@ class TrackedWrite {
   }
 
   // Whether `hold`, a held hold the flow has not learned is its own, can be
-  // this write's: of its op, and, for a write that settles by its receipt, on
-  // its item and placed by `deviceId`, this device, wherever the flow knows
-  // its id, so that a lost answer that sends no DELETE never takes another
-  // device's answer as its own; for any other write placed by this device,
-  // whose id the flow must know, on its item, or naming the same ids for a
-  // batch, in any order.
+  // this write's. Never for a write that settles by its receipt, an answer, a
+  // Reply or a held Chat: a hold names no answer id, and every window of the
+  // browser is this device (the design, 7.8), so a hold on its item placed
+  // by this device may be the hold of an answer John gave in another window.
+  // Such a write learns its hold from its item's answer, which names the
+  // answer id beside the hold (`itemsChanged`). For any other write: of its
+  // op, placed by `deviceId`, this device, whose id the flow must know, on
+  // its item, or naming the same ids for a batch, in any order.
   places(hold: Hold, deviceId: string | null): boolean {
-    if (hold.op !== this.op) return false;
-    if (this.byReceipt) return this.marks.includes(hold.target) && (deviceId === null || hold.device_id === deviceId);
+    if (this.byReceipt || hold.op !== this.op) return false;
     if (deviceId === null || hold.device_id !== deviceId) return false;
     if (this.op !== BATCH_OP) return this.opTargets.includes(hold.target);
     const named = new Set(hold.targets ?? [hold.target]);
@@ -501,8 +504,8 @@ export class AnswerFlow {
   // hold's end before the answer to the call that placed it.
   readonly #earlyEnds = new Map<string, Hold>();
   // The holds the flow has learned are its own, from a 202 or by taking one
-  // for an answer whose hold it did not know: a later answer never takes one
-  // of them for its own, as a lagging stream could have it do.
+  // for a write whose hold it did not know: a later write never takes one of
+  // them for its own, as a lagging stream could have it do.
   readonly #ownHolds = new Set<string>();
   // The answers of this device's that settled on the receipt `sent`, a
   // steward's letter typed and not yet applied (C1.2), by answer id, each
@@ -1028,7 +1031,9 @@ export class AnswerFlow {
   // Undo strip is live.
   //
   // An answer whose hold the device does not know learns its fate from its
-  // item's `answer`. One whose Undo waits: held under a hold the item names,
+  // item's `answer`, and from nothing else: the item names the hold beside
+  // the answer id, where a hold alone could be another window's answer's
+  // (`holdsChanged`). One whose Undo waits: held under a hold the item names,
   // its DELETE goes at once; past its hold, it can no longer be undone, the
   // strip says `Too late to undo: already sent.`, and its receipt settles it.
   // A lost answer that may not wait, which John has not asked to undo: a hold
@@ -1079,19 +1084,22 @@ export class AnswerFlow {
   // `reason.text` for 2 s, unless a newer write's Undo strip is live; either
   // way its item leaves `sending`. A settled write's Undo strip goes with it.
   //
-  // A held answer hold on the item of an answer whose hold the device does
-  // not know, placed by this device, is taken for that answer's, and its
-  // DELETE goes at once where its Undo waits; another device's is never
-  // taken. A held answer hold on the item of an answer still waiting for the
-  // reply to its call is kept for that answer, on the same terms, and a
-  // cancelled end of the hold kept lets go of it. A hold the flow has learned
-  // is its own is never taken again for a later answer. Other holds the flow
-  // did not place are passed over.
+  // A held hold the flow has not learned is its own is never taken for an
+  // answer, a Reply or a held Chat, nor kept for one whose call is out: the
+  // hold names no answer id, and every window of the browser is this device
+  // (the design, 7.8), so it may be the hold of an answer John gave to the
+  // item in another window, which a waiting Undo must not cancel and a lost
+  // answer must not adopt. Such a write learns its hold from its item's
+  // answer, under its own answer id (`itemsChanged`), whose frame hera sends
+  // next after the hold's. A cancelled end of a hold kept for a write whose
+  // call is out lets go of it.
   //
-  // Every other held write takes the same path: a held hold of the write's
+  // Every other held write learns its hold here: a held hold of the write's
   // op on its item, or naming the ids of its batch, placed by this device, is
   // the write's own, kept while its call is out and taken, its DELETE going
-  // at once, once its Undo waits for a sync. A sync served at least 60 s
+  // at once, once its Undo waits for a sync. A hold the flow has learned is
+  // its own is never taken again for a later write, and other holds the flow
+  // did not place are passed over. A sync served at least 60 s
   // after the request of such a write whose Undo waits, `serverTime` as
   // `itemsChanged` takes it, that has brought no such hold drops it, since no
   // answer on an item says its fate. An answer, a Reply and a held Chat are
