@@ -25,7 +25,7 @@ import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath } from "../core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../core/app/routes";
 import type { HistoryState, Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
 import { typeSizeFor } from "../core/item/answerBar";
@@ -168,6 +168,16 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     replaceWithPath(history, routePath({ name: "stream" }));
     route.value = { name: "stream" };
     entry.value = cleanHistoryState(history.state);
+  };
+
+  // The way back from an item's screen, its Back, Escape and Review: the
+  // browser's own Back where the page pushed the entry, and the stream in the
+  // entry's place where the item's entry is the page's first, as one opened
+  // by its link is, with nothing of the page before it (wayBack of
+  // routes.ts, by what the entry's state holds).
+  const back = (): void => {
+    if (wayBack(entry.value) === "stream") toStream();
+    else history.back();
   };
 
   // The keys (section 8). One listener for the page: it reads the press off
@@ -321,7 +331,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The screen of the item the route names, which the frame gives the detail
   // to, around what it pins there.
   const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
-    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} onGone={toStream}
+    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} onBack={back} onGone={toStream}
       onShows={(shown) => {
         inFront.value = shown;
       }} pinned={pinned} keys={itemKeys} size={type.value} />

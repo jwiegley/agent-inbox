@@ -8,7 +8,7 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath } from "../../../src/core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -179,6 +179,33 @@ describe("what a push comes to", () => {
     expect(pushStep(A, A, { v: 1, session_id: "48d63b54-1793914207", view: "session" }, { tag: A.tag })).toEqual({ entry: true, newPass: false });
     // A view that is none of the client's two words is no screen pushed over the item.
     expect(pushStep(A, A, { v: 1, item_id: "qna:2b3b5c56de32", view: "chat" }, { tag: A.tag })).toEqual({ entry: false, newPass: false });
+  });
+});
+
+// The screens' review, N11 (ruling Q22): the way back from an item's screen.
+// An entry the page pushed has the list's entry, or the item's, under it, and
+// the browser's own Back is the way. An item opened by its link, a second
+// tab's, a pasted address or a notification's (D14), is the page's first
+// entry: nothing of the page lies before it, so the way back is the stream,
+// put in that entry's place. The page tells the two apart by what the entry's
+// state holds: every push of a screen on an item's route writes the id of its
+// item or the word of the screen pushed over it, and an entry the browser
+// made by loading the address holds neither.
+describe("the way back from an item's screen", () => {
+  it("anEntryThePagePushedGoesBackAndThePagesFirstGoesToTheStream", () => {
+    const { history, calls } = recordedHistory(null);
+    const item = { name: "item", tag: "4eb450bb3e22b520" } as const;
+    // What each push of a screen on an item's route writes, read back as the root reads an entry's state.
+    pushScreen(history, item, { v: 1, item_id: "qna:2b3b5c56de32" });                                               // a row's open, and a chat's
+    pushScreen(history, item, { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" });   // the pane, pushed over the item
+    pushScreen(history, item, { v: 1, session_id: "48d63b54-1793914207", view: "session" });                         // the session that asks
+    expect(calls.map((call) => wayBack(cleanHistoryState(call[1])))).toEqual(["back", "back", "back"]);
+    // An address loaded: no state, or the state that holds nothing which the load's own replace leaves.
+    expect([wayBack(cleanHistoryState(null)), wayBack(cleanHistoryState(undefined)), wayBack({ v: 1 })]).toEqual(["stream", "stream", "stream"]);
+    replaceWithPath(history, "/item/4eb450bb3e22b520#x");
+    expect(wayBack(cleanHistoryState(calls.at(-1)![1]))).toBe("stream");
+    // A number of a screen's own, and an identifier no push on an item's route writes alone, are no sign of a push.
+    expect([wayBack({ v: 1, scroll: 120 }), wayBack({ v: 1, session_id: "48d63b54-1793914207" }), wayBack({ v: 1, topic: "nix" })]).toEqual(["stream", "stream", "stream"]);
   });
 });
 

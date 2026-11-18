@@ -140,6 +140,28 @@ export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag
   return { entry: cleanHistoryState(state).view !== undefined, newPass: movedOn };
 }
 
+// The way back from an item's screen, by what its entry's state holds
+// (`state`, as cleanHistoryState gave it).
+//
+// - back: the page pushed the entry, so the list's entry, or the item's own
+//   under a screen pushed over it, lies before it, and the browser's own Back
+//   is the way.
+// - stream: the entry is the page's first. An item opened by its link, a
+//   second tab's, a pasted address or a notification's (D14), has nothing of
+//   the page before it: the browser's Back would do nothing, or leave the
+//   inbox. The way back is the stream, put in the entry's place by the
+//   writer a link that names no item already uses (replaceWithPath).
+//
+// The two are told apart by the state alone, with no count kept beside the
+// history, which a reload would lose: every push of a screen on an item's
+// route writes the id of its item or the word of the screen pushed over it
+// (`item_id`, `view`), and an entry the browser made by loading the address
+// holds neither. A pushed entry keeps its state through a reload, and its
+// entries before it, so it still goes back.
+export function wayBack(state: HistoryState): "back" | "stream" {
+  return state.item_id !== undefined || state.view !== undefined ? "back" : "stream";
+}
+
 // The entry in place at `pathname` alone: a query or a fragment, the page's
 // own or one given with the path, is gone from the URL and so from the
 // browser's history, and the entry's state is what may be kept of the state

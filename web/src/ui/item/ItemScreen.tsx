@@ -121,6 +121,8 @@ export interface ItemScreenProps {
   push: (route: Route, state: JsonValue) => void;
   // Pushes a screen over this one, at this route's own path, whose state is what may be kept of `state`.
   over: (state: JsonValue) => void;
+  // The way back to the list, the bar's Inbox, Escape and Review: the browser's own Back, or, where this entry is the page's first, the stream in its place.
+  onBack: () => void;
   // The route's tag names no item this page can show: the stream is shown in its place.
   onGone: () => void;
   // Tells the page what the screen shows: the tag of the item in front, null once the pass has ended, and whether it is a Positron item; null once the screen has gone.
@@ -313,8 +315,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     return () => document.removeEventListener("pointerdown", away, true);
   }, [menuShown, menuOpen]);
 
-  // Back is the browser's own: every screen pushed is an entry of its history.
-  const back = (): void => history.back();
+  // The way back is the page's to say: the browser's own Back where the page
+  // pushed this entry, and the stream in its place where the item was opened
+  // by its link, with no entry of the page before it.
+  const back = (): void => page.current.onBack();
 
   // After the pass has moved on, to the next item or back to one, the focus
   // goes to the new item's question, without scrolling: the control that had
