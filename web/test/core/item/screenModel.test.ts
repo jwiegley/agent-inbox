@@ -713,6 +713,23 @@ describe("the item screen's model: the wait once what can be answered has change
     other.close();
   });
 
+  // A change that comes while the controls already wait begins the wait anew: they wait their whole time from the later one.
+  it("aSecondChangeInsideTheWaitIsWaitedOutInFull", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh();
+    await clock.advance(200);
+    m.skip();                                                                         // at +200: the dialog takes the poll's place
+    expect([m.view.get().id, m.view.get().waits]).toEqual([PERMISSION, true]);
+    f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    await clock.advance(100);                                                         // at +300: the first wait's time, not the second's
+    expect([m.view.get().waits, await m.tapOption("1")]).toEqual([true, null]);
+    await clock.advance(199);
+    expect([m.view.get().waits, await m.tapOption("1"), posts()]).toEqual([true, null, []]);
+    await clock.advance(1);                                                           // at +500
+    expect(m.view.get().waits).toBe(false);
+    expect((await m.tapOption("1"))!.type).toBe("held");
+    m.close();
+  });
+
   // A model whose screen has gone leaves no timer.
   it("aModelThatHasGoneLeavesNoTimer", async () => {
     const before = clock.pending;
@@ -834,6 +851,30 @@ describe("the item screen's model: an answer given through a sheet", () => {
     expect(await records()).toEqual([]);
     m.close(); await settle();
     expect(await records()).toEqual([[STEWARD, "left", null, null]]);
+  });
+
+  // A Send that is out while John moves on, or while the screen goes, is
+  // still his answer: the item's record waits for what the Send comes to, and
+  // is closed as answered once it is taken, and as left when it is refused.
+  it("aLetterSendThatOutlivesItsScreenStillClosesTheItemWithWhatItCameTo", async () => {
+    for (const [status, leaves, expected] of [[202, "skip", "answered"], [202, "close", "answered"], [409, "skip", "left"], [409, "close", "left"]] as const) {
+      const m = await stewardFirst();
+      let answers: (answer: Scripted) => void = () => undefined;
+      f.on("POST", STEWARD_ANSWER, () => new Promise<Scripted>((resolve) => { answers = resolve; }));
+      const sheet = letters(m);
+      sheet.choose("A");
+      const sending = sheet.send();
+      await settle();
+      if (leaves === "skip") m.skip();
+      else m.close();
+      await settle();
+      expect(await records(), status + " " + leaves).toEqual([]);                     // the record waits for the Send
+      answers(status === 202 ? { status, json: { ...ACCEPTED, target: STEWARD } } : { status, json: refusal("item_changed", "Item changed: look again.") });
+      await sending; await settle();
+      expect(await records(), status + " " + leaves).toEqual([expected === "answered" ? [STEWARD, "answered", "A", "screen"] : [STEWARD, "left", null, null]]);
+      if (leaves === "skip") expect(m.view.get().id, String(status)).toBe(PERMISSION);   // where John went: the Send's end moves nothing
+      m.close(); await settle();
+    }
   });
 
   // The version the sheet read at its Send is the one on screen, or nothing is sent.

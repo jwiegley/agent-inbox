@@ -163,10 +163,10 @@ function faceChanged(before: Face | null, now: Face): boolean {
 // on screen, drawn, and no chat; nothing covers it (`covered`), neither a
 // screen pushed over the item nor the cover of a hidden page, above which the
 // browser would draw a sheet; and for the options past four the bar has them,
-// for Drop's confirmation a version is shown. A sheet is its item's: the drawing that
-// shows another item draws no sheet, so that no tap in it answers, or drops,
-// an item other than the one John opened it on. A text sheet and a letter
-// sheet stand with their item.
+// for Drop's confirmation a version is shown. A sheet is its item's: the
+// drawing that shows another item draws no sheet, so that no tap in it
+// answers, or drops, an item other than the one John opened it on. A text
+// sheet and a letter sheet stand with their item.
 export function sheetStands(open: { kind: "reply" | "no-then-chat" | "condition" | "more-options" | "drop"; itemId: string }, view: ItemView | null, covered: boolean): boolean {
   const screen = view?.screen ?? null;
   if (covered || view === null || screen === null || view.id !== open.itemId || screen.item.kind === "chat") return false;
@@ -479,7 +479,10 @@ export class ItemScreenModel {
   // the item, the sheet over it and its record as they are, for the sheet to
   // show the line. Once the flow has taken the answer, held, queued or
   // uncertain, the time log closes the item as answered with the letter, and
-  // the pass goes on. Null, with nothing sent, unless `shown` is the very
+  // the pass goes on. Where John moved on, or the screen went, while the Send
+  // was out, the item's record waited for it (`#close`): it is closed then
+  // with what the Send came to, as answered, or as left for a refusal, and
+  // nothing moves. Null, with nothing sent, unless `shown` is the very
   // version on screen.
   async answerWithCondition(shown: Shown<Item>, key: string, condition: string | null): Promise<FlowResult | null> {
     const id = this.#pager.current;
@@ -489,9 +492,11 @@ export class ItemScreenModel {
     this.#writing.add(id);
     const result = await this.#session.flow.answer(shown, key, condition, "screen");
     this.#writing.delete(id);
-    if (result.type !== "refused") {
+    const refused = result.type === "refused", stayed = !this.#closed && this.#pager.current === id;
+    // A refused Send that finds the item still on screen leaves its record open, and its clock runs on with the next drawing.
+    if (!refused || !stayed) await this.#session.timing.closed(id, "answered", key, "screen", refused).catch(() => undefined);
+    if (!refused) {
       this.#written = id;
-      await this.#session.timing.closed(id, "answered", key, "screen").catch(() => undefined);
       this.#goOnFrom(id);
     }
     this.refresh();
@@ -608,9 +613,13 @@ export class ItemScreenModel {
     else if (step.type === "waits") this.#pager.show(this.#pager.takeWaiting()?.to ?? null);
   }
 
-  // Ends the timing of `id` with what John did. A log that cannot be written, as once the pairing has ended, leaves no record.
+  // Ends the timing of `id` with what John did. A log that cannot be
+  // written, as once the pairing has ended, leaves no record. An item he
+  // leaves while a write he made on it without leaving it is still out, a
+  // letter sheet's Send, is not closed here: its record waits for what that
+  // write comes to (`answerWithCondition`).
   #close(id: string | null, outcome: TimingOutcome): void {
-    if (id !== null) void this.#session.timing.closed(id, outcome, null, null).catch(() => undefined);
+    if (id !== null && !this.#writing.has(id)) void this.#session.timing.closed(id, outcome, null, null).catch(() => undefined);
   }
 
   // Ends the timing of `id` as answered, with `key` and `path` where an
