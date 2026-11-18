@@ -36,11 +36,12 @@ export interface HoldBar { left: number; whole: number }
 
 // The bar of `strip` at `nowMs`, for a hold `wholeMs` long, the setting's
 // length: what is left until the strip's time, never below nothing and never
-// above the whole. Null where there is no hold to count: no strip, one that
-// offers no Undo, one whose time hera has not said yet, and a hold of no
-// length.
+// above the whole. Null where there is no hold of hera's to count: no strip,
+// one that offers no Undo, one whose hold hera has not named yet, an answer
+// queued while hera cannot be reached, whose strip offers its Undo for its
+// own two seconds, and a hold of no length.
 export function holdBar(strip: StripValue | null, wholeMs: number, nowMs: number): HoldBar | null {
-  if (strip === null || !strip.undoable || strip.untilMs === null || wholeMs <= 0) return null;
+  if (strip === null || !strip.undoable || strip.holdId === null || strip.untilMs === null || wholeMs <= 0) return null;
   return { left: Math.min(Math.max(strip.untilMs - nowMs, 0), wholeMs), whole: wholeMs };
 }
 
@@ -84,7 +85,7 @@ export function Strip({ session, now, onUndo }: StripProps): VNode {
   const settings = session === null ? null : signalOf(session.settings).value;
   const whole = settings === null ? 0 : holdMs(settings.hold_seconds, settings.double_hold);
   const at = useSignal(now());
-  const until = strip !== null && strip.undoable ? strip.untilMs : null;
+  const until = strip !== null && strip.undoable && strip.holdId !== null ? strip.untilMs : null;
   useEffect(() => {
     if (until === null) return undefined;
     at.value = now();

@@ -1,7 +1,8 @@
 // What the page's one key listener reads of the browser (the design, section
 // 8; the look-and-feel addendum, 12.1 row 12): a key event as the key map's
 // press, whether a field has the focus, and whether a press is the focused
-// control's own. And what the stream's items offer a filter (S5.5), over the
+// control's own; and which hand of an item's screen each action of the key
+// map goes to. And what the stream's items offer a filter (S5.5), over the
 // five samples of the stream screen's test.
 import { describe, expect, it } from "vitest";
 import { keyAction } from "../../src/core/app/keyMap";

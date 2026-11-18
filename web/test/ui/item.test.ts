@@ -1,7 +1,8 @@
 // The item screen's parts (S6.1 to S6.4, S6.7 to S6.9; the look-and-feel
 // addendum, 3.2, 4.1, 4.4, 4.7 and 4.12): the bar and its menu, what scrolls,
 // Markdown as elements, the pinned panel and each answer bar, the screens a
-// later plan fills, and the frame's place for the item. Each is a function of
+// later plan fills, the frame's place for the item, and the undo strip with
+// the frame's place for it (4.11). Each is a function of
 // its props that calls no hook, read through `expand`; the screen itself
 // keeps listeners and refs, so what it does is read from its text. How they
 // are laid out is the sheet's.
@@ -506,7 +507,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(holdBar(HELD, 3_000, T0 + 9_000)).toEqual({ left: 0, whole: 3_000 });
     // A hold that ends later than the setting's length away, as under a clock that is off, is a whole bar and no more.
     expect(holdBar(HELD, 3_000, T0 - 5_000)).toEqual({ left: 3_000, whole: 3_000 });
-    for (const none of [holdBar(null, 3_000, T0), holdBar(OUTCOME, 3_000, T0), holdBar({ ...HELD, untilMs: null }, 3_000, T0), holdBar(HELD, 0, T0)]) expect(none).toBeNull();
+    for (const none of [holdBar(null, 3_000, T0), holdBar(OUTCOME, 3_000, T0), holdBar({ ...HELD, untilMs: null }, 3_000, T0), holdBar({ ...HELD, holdId: null }, 3_000, T0),
+      holdBar(HELD, 0, T0)]) expect(none).toBeNull();
+    // An answer queued while hera cannot be reached is no hold of hera's: its strip offers Undo for its own two seconds, and counts nothing down.
+    const queued: Strip = { text: "Queued: sends when hera answers", undoable: true, tone: "neutral", target: "itm_01", untilMs: T0 + 2_000, holdId: null };
+    expect(holdBar(queued, 3_000, T0)).toBeNull();
   });
 
   // The frame's place for it (3.2): under what is pinned in the one pane under 700, on every route; from 700 at the top of the detail column, and nowhere in the list.
