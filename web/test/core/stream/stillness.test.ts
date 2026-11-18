@@ -9,7 +9,7 @@ import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import { streamScreen } from "../../../src/core/stream/screen";
-import { LIST_SETTLE_MS, placesOf, RowStillness } from "../../../src/core/stream/stillness";
+import { CHANGED_SETTLE_MS, LIST_SETTLE_MS, menuStands, placesOf, RowStillness } from "../../../src/core/stream/stillness";
 import type { RowPress } from "../../../src/core/stream/stillness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
@@ -51,10 +51,10 @@ class List {
   // Where the pointer was last put: each move of it is to a point it was not at.
   #x = 0;
 
-  // The model takes `items`, and the screen draws them at the clock's time.
-  update(items: Item[], local: LocalState = NO_MARKS, health: Health | null = null): void {
+  // The model takes `items`, and the screen draws them at the clock's time, with a finger down on the list or with none.
+  update(items: Item[], local: LocalState = NO_MARKS, health: Health | null = null, fingerDown = false): void {
     this.model.update(items, counts, health, local);
-    this.drawn.update(this.model, false, () => null);
+    this.drawn.update(this.model, fingerDown, () => null);
     this.draw();
   }
 
@@ -62,7 +62,7 @@ class List {
   draw(): void {
     const screen = streamScreen({ view: this.model.view.get(), drawn: this.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: this.open, synced: true, lastSyncedMs: T0,
       nowMs: this.now, timeZone: LA });
-    this.still.note(placesOf(screen), this.now);
+    this.still.note(placesOf(screen, (id) => this.drawn.digestMovesOf(id)), this.now);
   }
 
   // The clock moves on by `ms`.
@@ -83,6 +83,10 @@ class List {
 
   waiting(id: string): boolean {
     return this.still.waiting(id, this.now);
+  }
+
+  changed(id: string): boolean {
+    return this.still.changed(id, this.now);
   }
 }
 
@@ -311,9 +315,124 @@ describe("the list's stillness after its own rows move (U13)", () => {
     const screen = (open: string[]) => streamScreen({ view: list.model.view.get(), drawn: list.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), synced: true,
       lastSyncedMs: T0, nowMs: T0, timeZone: LA });
     // The outbox's row, the poll, the group's row, and the notice of the other run.
-    expect(placesOf(screen([]))).toEqual([{ id: POLL, place: 1 }, { id: NOTICE, place: 3 }]);
-    // The group open: its row, and then the row inside it.
-    expect(placesOf(screen(["unreachable-blocking-clio"]))).toEqual([{ id: POLL, place: 1 }, { id: CLIO_MENU, place: 3 }, { id: NOTICE, place: 4 }]);
+    expect(placesOf(screen([]), () => 0)).toEqual([{ id: POLL, place: 1, moves: 0 }, { id: NOTICE, place: 3, moves: 0 }]);
+    // The group open: its row, and then the row inside it. Each row with the number of times its version has moved.
+    expect(placesOf(screen(["unreachable-blocking-clio"]), (id) => (id === CLIO_MENU ? 2 : 0))).toEqual([
+      { id: POLL, place: 1, moves: 0 }, { id: CLIO_MENU, place: 3, moves: 2 }, { id: NOTICE, place: 4, moves: 0 }]);
     expect(LIST_SETTLE_MS).toBe(500);
+  });
+});
+
+// The same item under a newer version: other words under the same keys, as a
+// form's next step comes, with the digest hera serves for them.
+const NEWER: Partial<Item> = { rev: first.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) };
+
+// The review's findings U2 and U17 (ruling Q10), the smaller course: a row
+// keeps drawing the newest words, and when its identity moves because the
+// served digest changed, its writes are withheld from every way to them for
+// CHANGED_SETTLE_MS, by time alone.
+describe("a row whose version changed under John (U2, U17)", () => {
+  it("aRowDrawnAnewForAChangedDigestTakesNoWriteByAnyWayForItsSettleTime", () => {
+    for (const ms of [0, 1, LIST_SETTLE_MS, CHANGED_SETTLE_MS - 1]) {
+      const list = settled([first, second]);
+      expect([list.changed(POLL), list.waiting(POLL)]).toEqual([false, false]);
+      list.update([{ ...first, ...NEWER }, second]);
+      expect(list.drawn.keyOf(POLL)).toBe(POLL + "#1");
+      list.pass(ms);
+      list.draw();
+      // The pointer moves over the row, and is over it still: no way to a write is released by that, nor by anything but time.
+      list.hover(POLL);
+      expect([list.changed(POLL), list.waiting(POLL)], String(ms)).toEqual([true, true]);
+      for (const press of [CLICK, { by: "button", clicks: 0 }, MENU, SWIPED, RELEASE, KEY] as const) expect(list.takes(POLL, press), ms + " " + press.by).toBe(false);
+      // The row beside it changed nothing, and takes what it took.
+      expect([list.changed(SECOND), list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(SECOND, KEY)], String(ms)).toEqual([false, false, true, true]);
+    }
+    const list = settled([first, second]);
+    list.update([{ ...first, ...NEWER }, second]);
+    list.pass(CHANGED_SETTLE_MS);
+    expect([list.changed(POLL), list.waiting(POLL)]).toEqual([false, false]);
+    expect([CLICK, MENU, SWIPED, RELEASE, KEY].map((press) => list.takes(POLL, press))).toEqual([true, true, true, true, true]);
+    expect(CHANGED_SETTLE_MS).toBe(1_000);
+  });
+
+  // A change with the same digest, a mark of the device's own, and a change
+  // of place alone hold nothing under this rule: the place has its own.
+  it("aChangeWithTheSameDigestOrOfPlaceAloneHoldsNothingUnderThisRule", () => {
+    const list = settled([first, second, third]);
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, opened: new Set([POLL]), queued: new Set([SECOND]) });
+    expect([POLL, SECOND].map((id) => [list.changed(id), list.waiting(id), list.takes(id, CLICK), list.takes(id, KEY)])).toEqual([[false, false, true, true], [false, false, true, true]]);
+    // The row above leaves: the place's rule holds the rows that moved, and a key is taken.
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    expect([list.changed(SECOND), list.waiting(SECOND), list.takes(SECOND, KEY)]).toEqual([false, true, true]);
+    // Moved under a finger, a row is drawn anew under a new identity, and that is no change of its version.
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], NO_MARKS, null, true);
+    expect([list.drawn.keyOf(SECOND), list.drawn.digestMovesOf(SECOND), list.changed(SECOND), list.takes(SECOND, KEY)]).toEqual([SECOND + "#1", 0, false, true]);
+    // A row drawn for the first time has changed from nothing.
+    const fresh = new List();
+    fresh.update([first]);
+    expect([fresh.changed(POLL), fresh.takes(POLL, KEY)]).toEqual([false, true]);
+  });
+
+  it("theDrawnStreamNotesEachMoveOfAnItemsServedDigest", () => {
+    const list = new List();
+    expect(list.drawn.digestMovesOf(POLL)).toBe(0);
+    list.update([first, second]);
+    expect([list.drawn.digestMovesOf(POLL), list.drawn.digestMovesOf(SECOND)]).toEqual([0, 0]);
+    list.update([{ ...first, ...NEWER }, second]);
+    list.update([{ ...first, ...NEWER, rev: first.rev + 2 }, second]);
+    expect([list.drawn.digestMovesOf(POLL), list.drawn.digestMovesOf(SECOND)]).toEqual([1, 0]);
+    list.update([{ ...first, ...NEWER, rev: first.rev + 3, display_digest: "b".repeat(64) }, second]);
+    expect(list.drawn.digestMovesOf(POLL)).toBe(2);
+    // An item that left and is drawn again begins anew, as its row's identity does.
+    list.update([second]);
+    list.update([{ ...first, ...NEWER }, second]);
+    expect([list.drawn.digestMovesOf(POLL), list.drawn.keyOf(POLL), list.changed(POLL)]).toEqual([0, POLL + "#0", false]);
+  });
+
+  it("eachChangeBeginsTheTimeAgainAndTheScreenIsDrawnAgainAtEachEnd", () => {
+    const list = settled([first, second, third]);
+    list.update([{ ...first, ...NEWER }, second, third]);
+    expect(list.still.waitsFor(list.now)).toBe(CHANGED_SETTLE_MS);
+    list.pass(700);
+    list.draw();
+    expect(list.changed(POLL)).toBe(true);
+    // A second change, 700 ms after the first: the time begins again.
+    list.update([{ ...first, ...NEWER, display_digest: "b".repeat(64) }, second, third]);
+    list.pass(700);
+    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, 300]);
+    // A row that moves meanwhile ends its own wait first, and the screen is drawn again then.
+    list.update([{ ...first, ...NEWER, display_digest: "b".repeat(64) }, second, third], { ...NO_MARKS, sending: new Set([SECOND]) });
+    list.pass(100);
+    expect(list.still.waitsFor(list.now)).toBe(200);
+    list.pass(200);
+    expect([list.changed(POLL), list.waiting(THIRD), list.still.waitsFor(list.now)]).toEqual([false, true, 200]);
+    list.pass(200);
+    expect([list.waiting(THIRD), list.still.waitsFor(list.now)]).toEqual([false, null]);
+    // A clock set back holds the changed row no longer than its settle time: both of its times begin again, and the place's ends first.
+    list.update([{ ...first, ...NEWER }, third], { ...NO_MARKS, sending: new Set([SECOND]) });
+    list.pass(-60_000);
+    list.draw();
+    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, LIST_SETTLE_MS]);
+    list.pass(LIST_SETTLE_MS);
+    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, CHANGED_SETTLE_MS - LIST_SETTLE_MS]);
+    list.pass(CHANGED_SETTLE_MS - LIST_SETTLE_MS);
+    expect([list.changed(POLL), list.waiting(POLL), list.still.waitsFor(list.now)]).toEqual([false, false, null]);
+  });
+
+  // The menu of a row is the menu of the version it was opened on: once the
+  // row is drawn for a newer one, it stands no more, and is shut.
+  it("aRowsOpenMenuStandsOnlyForTheVersionItWasOpenedOn", () => {
+    const list = settled([first, second]);
+    const menu = { id: POLL, moves: list.drawn.digestMovesOf(POLL) };
+    expect(menuStands(menu, list.still.movesOf(POLL))).toBe(true);
+    list.update([{ ...first, rev: first.rev + 1 }, second], { ...NO_MARKS, opened: new Set([POLL]) });
+    expect(menuStands(menu, list.still.movesOf(POLL))).toBe(true);
+    list.update([{ ...first, ...NEWER }, second]);
+    expect([list.still.movesOf(POLL), menuStands(menu, list.still.movesOf(POLL))]).toEqual([1, false]);
+    // Time brings it back for no one: the menu was shut.
+    list.pass(60_000);
+    list.draw();
+    expect(menuStands(menu, list.still.movesOf(POLL))).toBe(false);
+    expect(menuStands({ id: SECOND, moves: 0 }, list.still.movesOf(SECOND))).toBe(true);
   });
 });

@@ -20,6 +20,13 @@
 // which brings it into view with the focus, and the next press writes. So
 // that the two seldom part, a row that takes the focus takes the selection
 // (focused); and one row reads as selected (selectedRow).
+//
+// Nor does a key write to words John has not read (the screens' review, U2
+// and U17): when the selected row is drawn anew for a version with another
+// digest, the selection is dropped (follow), so that a digit does nothing
+// until J or K; and for the settle time after the change, which the list's
+// stillness keeps (stillness.ts), a key that writes only selects, whatever
+// selected the row again.
 import type { KeyAction } from "../app/keyMap";
 import { Cell } from "../observe";
 import { isChatId } from "../wire/item";
@@ -43,11 +50,13 @@ export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "o
 // the unreachable hosts' groups that are open; the item of an id as its row
 // is drawn, or null where the page holds none; the device's own marks;
 // whether an item's row stands in its unreachable host's group; the id of
-// the item whose row holds the focus, null while no row of the list does;
-// and whether the row of an item is within the scroller's box (rowInView).
-// The last two are the screen's to read off the page, at the press.
+// whether an item's row was just drawn anew for a changed version, its
+// settle time not yet passed (RowStillness's changed); the id of the item
+// whose row holds the focus, null while no row of the list does; and whether
+// the row of an item is within the scroller's box (rowInView). The last two
+// are the screen's to read off the page, at the press.
 export interface StreamKeyParams { model: StreamModel; openGroups: ReadonlySet<string>; item: (id: string) => Item | null; local: LocalState;
-  unreachable: (id: string) => boolean; focused: () => string | null; inView: (id: string) => boolean }
+  unreachable: (id: string) => boolean; changed: (id: string) => boolean; focused: () => string | null; inView: (id: string) => boolean }
 
 // The top and the bottom of a box, in CSS pixels down the window.
 export interface Span { top: number; bottom: number }
@@ -78,13 +87,23 @@ export function selectedRow(shown: string | null, keyed: string | null): string 
 export class StreamSelection {
   // The id of the item whose row is selected; null while none is.
   readonly selected = new Cell<string | null>(null);
+  // The selected row as it was last followed: its item's id, and how many times its version had moved by then.
+  #followed: { id: string; moves: number } | null = null;
 
-  // Keeps the selection while its row takes keys, and clears it otherwise:
-  // when its item has left the rows shown, and when its unreachable host's
-  // group is shut. The screen calls it after each change of either.
-  follow(model: StreamModel, openGroups: ReadonlySet<string>): void {
-    const selected = this.selected.get();
-    if (selected !== null && !model.keyedIds(openGroups).includes(selected)) this.selected.set(null);
+  // Keeps the selection while its row takes keys and shows the version it
+  // showed, and clears it otherwise: when its item has left the rows shown,
+  // when its unreachable host's group is shut, and when the row was drawn
+  // anew for a version with another digest since it was last followed.
+  // `movesOf` gives how many times an item's version has moved, as the drawn
+  // stream counts them (digestMovesOf). The screen calls it after each
+  // drawing.
+  follow(model: StreamModel, openGroups: ReadonlySet<string>, movesOf: (id: string) => number): void {
+    const selected = this.selected.get(), before = this.#followed;
+    this.#followed = null;
+    if (selected === null) return;
+    const moves = movesOf(selected);
+    if (!model.keyedIds(openGroups).includes(selected) || (before !== null && before.id === selected && before.moves !== moves)) return this.selected.set(null);
+    this.#followed = { id: selected, moves };
   }
 
   // The row of the item `id` took the focus, by Tab or by a press: it is the
@@ -112,7 +131,9 @@ export class StreamSelection {
   //
   // An answer and a read are writes, and are given only while the focus is
   // inside the selected row and that row is within the scroller's box
-  // (#seen); otherwise the key selects that row, and writes nothing.
+  // (#seen); otherwise the key selects that row, and writes nothing. And
+  // on a row just drawn anew for a changed version a digit, Y, N and E only
+  // select, whatever the row may answer, until its settle time has passed.
   //
   // A key that acts on the selected row does nothing while none is selected,
   // while the selected row takes no key, and for an item the page holds no
@@ -135,6 +156,7 @@ export class StreamSelection {
       case "no": {
         const item = this.#selectedItem(p);
         if (item === null) return null;
+        if (p.changed(item.id)) return { type: "select", id: item.id };
         const key = rowKeyAnswer(item, p.local, p.unreachable(item.id), action);
         if (key === null) return { type: "open", id: item.id };
         return this.#seen(item.id, p) ? { type: "answer", id: item.id, key } : { type: "select", id: item.id };
@@ -142,7 +164,7 @@ export class StreamSelection {
       case "markReadOrDone": {
         const item = this.#selectedItem(p);
         if (item === null || isChatId(item.id)) return null;
-        return this.#seen(item.id, p) ? { type: "read", id: item.id } : { type: "select", id: item.id };
+        return !p.changed(item.id) && this.#seen(item.id, p) ? { type: "read", id: item.id } : { type: "select", id: item.id };
       }
       case "undo":
         return { type: "undo" };

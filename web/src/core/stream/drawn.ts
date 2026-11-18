@@ -43,8 +43,10 @@ export interface DrawnRow { id: string; content: DrawnContent }
 // run's rows it was drawn at, and the ticket that `expire` takes.
 interface Kept { item: Item; run: Run; index: number; ticket: number }
 
-// An item as last noted: the snapshot drawn, its place, and the generation its row's identity carries.
-interface Noted { item: Item; place: number; generation: number }
+// An item as last noted: the snapshot drawn, its place, the generation its
+// row's identity carries, and how many times its served digest has moved
+// since its row was first drawn.
+interface Noted { item: Item; place: number; generation: number; moves: number }
 
 const RUNS: readonly Run[] = ["blocking", "rest"];
 
@@ -80,6 +82,15 @@ export class DrawnStream {
   // The identity of the row of the item `id`, at the top of its run or inside a group: `{id}#{generation}`.
   keyOf(id: string): string {
     return id + "#" + (this.#noted.get(id)?.generation ?? 0);
+  }
+
+  // How many times the served digest of the item `id` has moved since its
+  // row was first drawn: what tells a screen that the row now shows a newer
+  // version than John can have read (stillness.ts), which a move of the
+  // row's place under a finger, though it moves the row's identity on, is
+  // not. 0 for an item not drawn, and again for one that left and came back.
+  digestMovesOf(id: string): number {
+    return this.#noted.get(id)?.moves ?? 0;
   }
 
   // The place of the item `id` among the rows last noted, counted down both runs; null for an item not drawn.
@@ -188,7 +199,7 @@ export class DrawnStream {
           const before = this.#noted.get(item.id);
           const changed = before !== undefined && !sameServedDigest(before.item, item);
           const moved = fingerDown && before !== undefined && before.place !== place;
-          noted.set(item.id, { item, place, generation: (before?.generation ?? 0) + (changed || moved ? 1 : 0) });
+          noted.set(item.id, { item, place, generation: (before?.generation ?? 0) + (changed || moved ? 1 : 0), moves: (before?.moves ?? 0) + (changed ? 1 : 0) });
           place += 1;
         }
       }

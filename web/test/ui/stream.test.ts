@@ -1064,7 +1064,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain('case "notAQuestion": return write(itemId, { type: "noise" }, press);');
     // The list's stillness (stream/stillness.ts, held by stillness.test.ts) is told in the drawing which place each row stands at; every
     // write a row starts asks it at the press; and a row that waits is drawn so, as one whose write is under way.
-    expect(text).toMatch(/const drawnAt = now\(\);\n\s+still\.note\(placesOf\(screen\), drawnAt\);/);
+    expect(text).toMatch(/const drawnAt = now\(\);\n\s+still\.note\(placesOf\(screen, \(id\) => drawn\.digestMovesOf\(id\)\), drawnAt\);/);
     expect(text).toContain("const takes = (itemId: string, press: RowPress): boolean => still.takes(itemId, press, now());");
     expect(text.match(/if \(!takes\(itemId, /g)).toHaveLength(3);
     expect(text).toContain('case "chat": return takes(itemId, press) ? void during(itemId, () => chat(itemId)) : undefined;');
@@ -1145,7 +1145,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const effect = selection.effect(action, {");
     expect(text).toContain("item: (id) => asDrawn.current.items.get(id) ?? null, local: session.local.get(),");
     // A key that writes is judged on where the focus is and whether the selected row is in the scroller's box, each read off the page at the press (selection.ts holds the rule).
-    expect(text).toContain("unreachable: (id) => asDrawn.current.grouped.has(id), focused: focusedRow, inView,");
+    expect(text).toContain("unreachable: (id) => asDrawn.current.grouped.has(id), changed: (id) => still.changed(id, now()), focused: focusedRow, inView,");
     expect(text).toMatch(/if \(active === null \|\| list\.current\?\.contains\(active\) !== true\) return null;\n\s+return active\.closest\("li\[data-item\]"\)\?\.getAttribute\("data-item"\) \?\? null;/);
     expect(text).toContain('const row = rowOf(itemId)?.getBoundingClientRect(), box = list.current?.closest(".scroll")?.getBoundingClientRect();');
     expect(text).toContain("return row !== undefined && box !== undefined && rowInView(row, box);");
@@ -1154,7 +1154,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // A row that takes the focus takes the selection.
     expect(text).toContain("if (id !== null) selection.focused(id, stream, openGroups.value);");
     expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onFocusIn={focusTaken}>");
-    expect(text).toContain("selection.follow(stream, openGroups.value);");
+    expect(text).toContain("selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));");
+    // A row's menu is the menu of the version it was opened on (stillness.ts's menuStands): the drawing says whether it stands, and one that does not is shut.
+    expect(text).toContain("menuOf.value = { id: itemId, moves: drawn.digestMovesOf(itemId) };");
+    expect(text).toContain("return menu !== null && asDrawn.current.items.has(menu.id) && menuStands(menu, still.movesOf(menu.id)) ? menu.id : null;");
+    expect(text).toContain("if (menu !== null && !menuStands(menu, still.movesOf(menu.id))) menuOf.value = null;");
     expect(text).toContain("void session.flow.undo();");
     // One row reads as selected: the row the detail shows while it shows one, and otherwise the keys' row (selection.ts's selectedRow).
     expect(text).toContain("const marked = selectedRow(shownId, selectedId);");

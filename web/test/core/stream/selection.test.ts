@@ -6,6 +6,7 @@
 // d3-permission (risky, blocking) and notice-stall (the rest), in that order.
 import { describe, expect, it } from "vitest";
 import type { KeyAction } from "../../../src/core/app/keyMap";
+import { DrawnStream } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
 import { rowInView, selectedRow, StreamSelection } from "../../../src/core/stream/selection";
@@ -38,9 +39,12 @@ function modelOf(items: Item[], health: ReturnType<typeof decodeHealth> | null =
 // Where a key finds the focus in the cases that are not about it: in the
 // selected row of `sel`, whichever that is when the key is pressed, and that
 // row on screen.
-function onTheRow(sel: StreamSelection): { focused: () => string | null; inView: (id: string) => boolean } {
-  return { focused: () => sel.selected.get(), inView: () => true };
+function onTheRow(sel: StreamSelection): { focused: () => string | null; inView: (id: string) => boolean; changed: (id: string) => boolean } {
+  return { focused: () => sel.selected.get(), inView: () => true, changed: () => false };
 }
+
+// No row's version has moved, in the cases that are not about it.
+const still = (): number => 0;
 
 describe("the stream's selection and its keys (section 8)", () => {
   it("theKeysOfTheStream", () => {
@@ -65,27 +69,27 @@ describe("the stream's selection and its keys (section 8)", () => {
     const { model } = modelOf([poll, permission, notice]);
     const sel = new StreamSelection(), none = new Set<string>();
     expect(sel.selected.get()).toBeNull();
-    sel.follow(model, none);
+    sel.follow(model, none, still);
     expect(sel.selected.get()).toBeNull();
     // A row that still takes keys keeps the selection, through an update that keeps it.
     sel.selected.set(PERMISSION);
-    sel.follow(model, none);
+    sel.follow(model, none, still);
     expect(sel.selected.get()).toBe(PERMISSION);
     model.update([poll, { ...permission, rev: permission.rev + 1 }, notice], counts, null, NO_MARKS);
-    sel.follow(model, none);
+    sel.follow(model, none, still);
     expect(sel.selected.get()).toBe(PERMISSION);
     // An update without it: the selection is cleared.
     model.update([poll, notice], counts, null, NO_MARKS);
-    sel.follow(model, none);
+    sel.follow(model, none, still);
     expect(sel.selected.get()).toBeNull();
 
     // An item of an unreachable host's group is selected only while its group is open.
     const grouped = modelOf([poll, item("clio-menu"), notice], down).model;
     const open = new Set(["unreachable-blocking-clio"]);
     sel.selected.set(CLIO_MENU);
-    sel.follow(grouped, open);
+    sel.follow(grouped, open, still);
     expect(sel.selected.get()).toBe(CLIO_MENU);
-    sel.follow(grouped, none);
+    sel.follow(grouped, none, still);
     expect(sel.selected.get()).toBeNull();
   });
 
@@ -191,7 +195,7 @@ describe("the stream's selection and its keys (section 8)", () => {
     const sel = new StreamSelection();
     const asked: string[] = [];
     const at = (focused: string | null, seen: boolean) => ({ model, openGroups: new Set<string>(), item: (id: string) => byId.get(id) ?? null, local: NO_MARKS,
-      unreachable: () => false, focused: () => focused, inView: (id: string) => {
+      unreachable: () => false, changed: () => false, focused: () => focused, inView: (id: string) => {
         asked.push(id);
         return seen;
       } });
@@ -260,6 +264,57 @@ describe("the stream's selection and its keys (section 8)", () => {
     expect(sel.selected.get()).toBe(POLL);
     sel.focused(CLIO_MENU, grouped, new Set(["unreachable-blocking-clio"]));
     expect(sel.selected.get()).toBe(CLIO_MENU);
+  });
+
+  // The screens' review, U2 and U17 (ruling Q10): a row is drawn anew from a
+  // newer version of its item, and a digit pressed within John's reaction
+  // time would answer words he has not read, with their own digest. The
+  // selection is dropped when its row's version moves, so that a digit does
+  // nothing until J or K; and for the settle time after the change the keys
+  // that write only select, whatever selected the row again.
+  it("aChangedDigestThenADigitGivesNoAnswerAndNoSelection", () => {
+    const v1 = item("c17-poll"), notice = item("notice-stall");
+    const v2: Item = { ...v1, rev: v1.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) };
+    const model = new StreamModel(() => T0), drawn = new DrawnStream(), sel = new StreamSelection(), none = new Set<string>();
+    const moves = (id: string): number => drawn.digestMovesOf(id);
+    const take = (items: Item[]): void => {
+      model.update(items, counts, null, NO_MARKS);
+      drawn.update(model, false, () => null);
+      sel.follow(model, none, moves);
+    };
+    let asDrawn = v1;
+    const p = (changed: boolean) => ({ model, openGroups: none, item: (id: string) => (id === POLL ? asDrawn : id === NOTICE ? notice : null), local: NO_MARKS, unreachable: () => false,
+      changed: (id: string) => changed && id === POLL, focused: () => sel.selected.get(), inView: () => true });
+    take([v1, notice]);
+    sel.selected.set(POLL);
+    sel.follow(model, none, moves);
+    expect(sel.effect({ type: "choose", index: 0 }, p(false))).toEqual({ type: "answer", id: POLL, key: "1" });
+    // A change that leaves the digest as it is, and one of another row, leave the selection.
+    take([{ ...v1, rev: v1.rev + 1 }, { ...notice, rev: notice.rev + 1, display_digest: "c".repeat(64) }]);
+    expect(sel.selected.get()).toBe(POLL);
+    // The newer version comes: the selection is dropped, and a digit, Y, N and E do nothing.
+    asDrawn = v2;
+    take([v2, notice]);
+    expect(sel.selected.get()).toBeNull();
+    for (const action of [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }, { type: "markReadOrDone" }] as const) expect(sel.effect(action, p(true)), action.type).toBeNull();
+    // J selects the row again, within the settle time: the keys that write still write nothing, and only select.
+    expect(sel.effect({ type: "next" }, p(true))).toEqual({ type: "select", id: POLL });
+    sel.selected.set(POLL);
+    sel.follow(model, none, moves);
+    expect(sel.selected.get()).toBe(POLL);
+    for (const action of [{ type: "choose", index: 0 }, { type: "choose", index: 8 }, { type: "yes" }, { type: "markReadOrDone" }] as const)
+      expect(sel.effect(action, p(true)), action.type).toEqual({ type: "select", id: POLL });
+    // Return opens it all the same, and the row beside it is answered and read as ever.
+    expect(sel.effect({ type: "open" }, p(true))).toEqual({ type: "open", id: POLL });
+    sel.selected.set(NOTICE);
+    expect(sel.effect({ type: "markReadOrDone" }, p(true))).toEqual({ type: "read", id: NOTICE });
+    // The time passed, the row is answered on the words it shows.
+    sel.selected.set(POLL);
+    sel.follow(model, none, moves);
+    expect(sel.effect({ type: "choose", index: 0 }, p(false))).toEqual({ type: "answer", id: POLL, key: "1" });
+    // A second change drops the selection again.
+    take([{ ...v2, rev: v2.rev + 1, display_digest: "b".repeat(64) }, notice]);
+    expect(sel.selected.get()).toBeNull();
   });
 
   // Whether a row is within the scroller's box, by the two boxes' tops and

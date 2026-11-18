@@ -35,7 +35,10 @@
 //   answers no other. The screen is drawn again when a wait has had its time.
 //   It is told, too, where a pointer is seen over the list: one of a row's
 //   own buttons takes a pointer's click only once the pointer has really
-//   moved over that row at its place.
+//   moved over that row at its place. And a row drawn anew for a version of
+//   its item with another digest waits longer, for every way to a write, a
+//   key among them: its open menu is shut in that same drawing, and the key
+//   selection is dropped.
 //
 // An answer from a row is made on the version of the row as it is drawn (7.6
 // item 4): the items the list's rows were last drawn from are kept, and the
@@ -72,8 +75,8 @@ import type { RowAction } from "../../core/stream/rowActions";
 import { ARRIVED_FOR_MS, headerParts, rowOfTag, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ScreenRow } from "../../core/stream/screen";
 import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
-import { placesOf, RowStillness } from "../../core/stream/stillness";
-import type { RowPress } from "../../core/stream/stillness";
+import { menuStands, placesOf, RowStillness } from "../../core/stream/stillness";
+import type { OpenMenu, RowPress } from "../../core/stream/stillness";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
@@ -158,10 +161,11 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   // The items the list's rows were last drawn from, by id, and those of them
   // whose rows stand in an unreachable host's group.
   const asDrawn = useRef<{ items: ReadonlyMap<string, Item>; grouped: ReadonlySet<string> }>({ items: new Map(), grouped: new Set() });
-  // What stands over the list: the filter, the review, and the menu of the row of this item.
+  // What stands over the list: the filter, the review, and the menu of a
+  // row, which is the menu of the version of the row it was opened on.
   const filterOpen = useSignal(false);
   const reviewOpen = useSignal(false);
-  const menuOf = useSignal<string | null>(null);
+  const menuOf = useSignal<OpenMenu | null>(null);
   // The notices picked to be marked read together; null while Select is off.
   const picking = useSignal<ReadonlySet<string> | null>(null);
   // The items a write of whose row is under way, whose controls wait.
@@ -356,8 +360,13 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     if (tag !== undefined) push({ name: "item", tag }, { v: 1, item_id: itemId });
   };
 
-  // The menu that is open is its row's: one whose row is not drawn is none.
-  const menuNow = (): string | null => (menuOf.value !== null && asDrawn.current.items.has(menuOf.value) ? menuOf.value : null);
+  // The menu that is open is its row's: one whose row is not drawn is none,
+  // and neither is one whose row has been drawn anew for another version
+  // since it was opened (stream/stillness.ts), which the drawing itself says.
+  const menuNow = (): string | null => {
+    const menu = menuOf.value;
+    return menu !== null && asDrawn.current.items.has(menu.id) && menuStands(menu, still.movesOf(menu.id)) ? menu.id : null;
+  };
   // Whether anything stands over the list.
   const covered = (): boolean => filterOpen.value || reviewOpen.value || menuNow() !== null;
   // Shuts what stands over the list. The control that opened it takes the focus back once it has gone.
@@ -386,7 +395,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     if (menuNow() === itemId) return shut();
     shut();
     opener.current = by instanceof HTMLElement ? by : null;
-    menuOf.value = itemId;
+    menuOf.value = { id: itemId, moves: drawn.digestMovesOf(itemId) };
   };
 
   const review = (): void => {
@@ -562,7 +571,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     }
     const effect = selection.effect(action, {
       model: stream, openGroups: openGroups.value, item: (id) => asDrawn.current.items.get(id) ?? null, local: session.local.get(),
-      unreachable: (id) => asDrawn.current.grouped.has(id), focused: focusedRow, inView,
+      unreachable: (id) => asDrawn.current.grouped.has(id), changed: (id) => still.changed(id, now()), focused: focusedRow, inView,
     });
     if (effect === null) return false;
     switch (effect.type) {
@@ -620,7 +629,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   // come to its place; and the screen is drawn again once the first wait
   // that runs has had its time, by a timer that an earlier end brings forward.
   const drawnAt = now();
-  still.note(placesOf(screen), drawnAt);
+  still.note(placesOf(screen, (id) => drawn.digestMovesOf(id)), drawnAt);
   void settled.value;
   useEffect(() => {
     const left = still.waitsFor(now());
@@ -650,9 +659,14 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   const filtering = filterOpen.value;
   const reviewing = reviewOpen.value;
 
-  // The selection follows its row: it is cleared once that row takes no key.
+  // The selection follows its row: it is cleared once that row takes no
+  // key, and when the row was drawn anew for another version. And a menu
+  // that stands no more, its row drawn for another version than it was
+  // opened on, is shut for good.
   useEffect(() => {
-    selection.follow(stream, openGroups.value);
+    selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));
+    const menu = menuOf.value;
+    if (menu !== null && !menuStands(menu, still.movesOf(menu.id))) menuOf.value = null;
   });
 
   // What stands over the list, by name. A panel of the list's own, the

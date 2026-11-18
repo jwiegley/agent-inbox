@@ -25,6 +25,18 @@
 // its item's, wherever the row stands, and is cleared when the row leaves
 // (selection.ts).
 //
+// And a row is drawn from the newest version of its item, anew when hera
+// served it with another digest (drawn.ts): a form's next step comes under
+// the same id and the same keys (the screens' review, U2 and U17). For
+// CHANGED_SETTLE_MS after such a change every way to a write of that row is
+// withheld, a key among them, by time alone: no move of the pointer and no
+// new selection releases it, since either may be under way when the words
+// change. The row draws the new words and its controls waiting, in their
+// places, so that nothing moves under the pointer when the wait ends. Its
+// open menu is shut (menuStands) and the key selection dropped
+// (selection.ts). A change with the same digest, and a change of place
+// alone, hold nothing under this rule.
+//
 // Time is the page's clock, handed in. Nothing here is drawn or timed: the
 // screen draws again once a wait has had its time (waitsFor).
 import type { ScreenRow, StreamScreenModel } from "./screen";
@@ -33,6 +45,11 @@ import type { ScreenRow, StreamScreenModel } from "./screen";
 // its place in the list: above the interval of a double click, so that its
 // second click finds no live control on the row that moved up.
 export const LIST_SETTLE_MS = 500;
+
+// How long every way to a write of a row waits once the row was drawn anew
+// for a version of its item with another digest: time for John to see that
+// the words changed.
+export const CHANGED_SETTLE_MS = 1_000;
 
 // How a press that would start a write reached a row (S5.6; section 8).
 //
@@ -47,19 +64,34 @@ export const LIST_SETTLE_MS = 500;
 // clicks of a double click.
 export type RowPress = { by: "button" | "menu" | "swipe"; clicks: number } | { by: "key" };
 
-// An item's row and the place it is drawn at.
-export interface PlacedRow { id: string; place: number }
+// An item's row, the place it is drawn at, and how many times its version
+// has moved, as the drawn stream counts the moves of its item's served digest
+// (DrawnStream's digestMovesOf).
+export interface PlacedRow { id: string; place: number; moves: number }
+
+// A row's menu that stands open: its item's id, and how many times the row's
+// version had moved when the menu was opened.
+export interface OpenMenu { id: string; moves: number }
+
+// Whether the menu `menu` still stands, given how many times its row's
+// version has moved by now (RowStillness's movesOf): not once the row is
+// drawn for another version than the one the menu was opened on, whose
+// entries would be the new version's under John's pointer.
+export function menuStands(menu: OpenMenu, moves: number | null): boolean {
+  return moves === null || moves === menu.moves;
+}
 
 // The place of each item's row in `screen`, counted down the list as it is
 // drawn: the filter's bar where there is one, then each run's rows, a group's
 // row and, while it is open, each row inside it. A row kept after its item
-// left and the outbox's row hold a place and are no item's.
-export function placesOf(screen: StreamScreenModel): PlacedRow[] {
+// left and the outbox's row hold a place and are no item's. `movesOf` gives
+// how many times an item's version has moved.
+export function placesOf(screen: StreamScreenModel, movesOf: (id: string) => number): PlacedRow[] {
   const placed: PlacedRow[] = [];
   let place = screen.filterBar === null ? 0 : 1;
   const walk = (rows: readonly ScreenRow[]): void => {
     for (const row of rows) {
-      if (row.type === "item") placed.push({ id: row.itemId, place });
+      if (row.type === "item") placed.push({ id: row.itemId, place, moves: movesOf(row.itemId) });
       place += 1;
       if (row.type === "group") walk(row.rows);
     }
@@ -68,9 +100,10 @@ export function placesOf(screen: StreamScreenModel): PlacedRow[] {
   return placed;
 }
 
-// A row as last noted: its place, since when it holds it, and whether a
-// pointer has moved over it since.
-interface Still { place: number; since: number; moved: boolean }
+// A row as last noted: its place, since when it holds it, whether a pointer
+// has moved over it since, how many times its version has moved, and when it
+// last did; null for a row whose version has not moved while it was drawn.
+interface Still { place: number; since: number; moved: boolean; moves: number; changedAt: number | null }
 
 export class RowStillness {
   // Each item's row as last noted, by the item's id.
@@ -81,14 +114,18 @@ export class RowStillness {
   // Notes the rows of a drawing made at `nowMs`. A row at the place it held
   // in the drawing before keeps its time; any other, one drawn for the first
   // time among them, holds its place from now, with no pointer yet moved
-  // over it. A clock that went back starts the time of a row that stays
-  // again, so that no wait outlasts its length.
+  // over it; and a row whose version has moved since the drawing before
+  // changed now. A clock that went back starts the times of a row that
+  // stays again, so that no wait outlasts its length.
   note(rows: readonly PlacedRow[], nowMs: number): void {
     const next = new Map<string, Still>();
-    for (const { id, place } of rows) {
+    for (const { id, place, moves } of rows) {
       const before = this.#rows.get(id);
       const stays = before !== undefined && before.place === place;
-      next.set(id, stays && before.since <= nowMs ? before : { place, since: nowMs, moved: stays && before.moved });
+      let changedAt = before?.changedAt ?? null;
+      if (before !== undefined && before.moves !== moves) changedAt = nowMs;
+      else if (changedAt !== null && changedAt > nowMs) changedAt = nowMs;
+      next.set(id, { place, since: stays && before.since <= nowMs ? before.since : nowMs, moved: stays && before.moved, moves, changedAt });
     }
     this.#rows = next;
   }
@@ -108,22 +145,37 @@ export class RowStillness {
   }
 
   // Whether the controls of the row of the item `id` that start a write wait
-  // at `nowMs`, and are drawn so. A row that was not in the last drawing
-  // waits: what is not drawn takes nothing.
+  // at `nowMs`, and are drawn so: the row has just come to its place, or was
+  // just drawn anew for a changed version. A row that was not in the last
+  // drawing waits: what is not drawn takes nothing.
   waiting(id: string, nowMs: number): boolean {
     const row = this.#rows.get(id);
-    return row === undefined || !(nowMs - row.since >= LIST_SETTLE_MS);
+    return row === undefined || !(nowMs - row.since >= LIST_SETTLE_MS) || this.changed(id, nowMs);
+  }
+
+  // Whether the row of the item `id` was drawn anew for a changed version
+  // within the settle time before `nowMs`: its writes are then withheld from
+  // every way to them, the keys among them.
+  changed(id: string, nowMs: number): boolean {
+    const at = this.#rows.get(id)?.changedAt ?? null;
+    return at !== null && !(nowMs - at >= CHANGED_SETTLE_MS);
+  }
+
+  // How many times the version of the row of the item `id` had moved at the last drawing; null for a row that was not in it.
+  movesOf(id: string): number | null {
+    return this.#rows.get(id)?.moves ?? null;
   }
 
   // Whether `press` on the row of the item `id` may start a write at `nowMs`:
-  // never on a row that was not in the last drawing; a key, wherever the row
-  // stands; any other only once the row has stood at its place for the
+  // never on a row that was not in the last drawing, nor on one just drawn
+  // anew for a changed version; a key, wherever the row stands; any other
+  // only once the row has stood at its place for the
   // settle time, and never as a later click of a double click, nor with a
   // count that is no number; and a pointer's click on one of the row's own
   // buttons only once the pointer has moved over the row at that place.
   takes(id: string, press: RowPress, nowMs: number): boolean {
     const row = this.#rows.get(id);
-    if (row === undefined) return false;
+    if (row === undefined || this.changed(id, nowMs)) return false;
     if (press.by === "key") return true;
     if (this.waiting(id, nowMs) || !(press.clicks <= 1)) return false;
     return press.by !== "button" || press.clicks === 0 || row.moved;
@@ -134,8 +186,9 @@ export class RowStillness {
   waitsFor(nowMs: number): number | null {
     let least: number | null = null;
     for (const row of this.#rows.values()) {
-      const left = Math.min(LIST_SETTLE_MS - (nowMs - row.since), LIST_SETTLE_MS);
-      if (left > 0 && (least === null || left < least)) least = left;
+      const waits = [Math.min(LIST_SETTLE_MS - (nowMs - row.since), LIST_SETTLE_MS)];
+      if (row.changedAt !== null) waits.push(Math.min(CHANGED_SETTLE_MS - (nowMs - row.changedAt), CHANGED_SETTLE_MS));
+      for (const left of waits) if (left > 0 && (least === null || left < least)) least = left;
     }
     return least;
   }
