@@ -42,8 +42,10 @@
 import type { ScreenRow, StreamScreenModel } from "./screen";
 
 // How long a row's controls that start a write wait once the row has come to
-// its place in the list: above the interval of a double click, so that its
-// second click finds no live control on the row that moved up.
+// its place in the list: the interval of a double click as the systems set
+// it, so that the second click finds no live control on the row that moved
+// up; a later click of a double click is refused by its count besides, where
+// the system's interval is set longer.
 export const LIST_SETTLE_MS = 500;
 
 // How long every way to a write of a row waits once the row was drawn anew
