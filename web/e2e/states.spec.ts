@@ -278,14 +278,21 @@ test("aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart", async ({ 
   expect(seven.buttons.x - seven.row.x, "where the seven options' buttons begin, against the three options'").toBeGreaterThanOrEqual(plain.buttons.x - plain.row.x - SAME_PX);
   expect(Math.abs(seven.buttons.x + seven.buttons.width - (plain.buttons.x + plain.buttons.width)), "where the two rows' buttons end").toBeLessThanOrEqual(SAME_PX);
   expect(Math.abs(seven.buttons.height - plain.buttons.height), "the height of the two rows' buttons").toBeLessThanOrEqual(SAME_PX);
-  // What is left of the first line before them is the row's own control: just before the buttons, as at the row's start.
-  for (const x of [ROW_START.x, seven.buttons.x - seven.row.x - 8]) {
-    const hit = await wide.evaluate((row, at) => {
-      const frame = row.getBoundingClientRect(), found = document.elementFromPoint(frame.left + at.x, frame.top + at.y);
-      const control = found?.closest("button") ?? null;
-      return control !== null && row.contains(control) ? control.getAttribute("data-testid") : null;
-    }, { x, y: ROW_START.y });
-    expect(hit, "the control on the row's first line, " + String(x) + " px from its start").toBe("row-open");
+  // Under a pointer that hovers the row's buttons take the pointer, and what is left of the first line before them
+  // is the row's own control: at the row's start and just before the buttons it is the row's control that a press
+  // meets, and inside the buttons it is one of them. Without a pointer over the row the buttons take none, and a
+  // press anywhere on the row is the row's: that is the press at the row's start, below.
+  if (!info.project.name.endsWith("-phone")) {
+    await wide.hover();
+    const inside = seven.buttons.x - seven.row.x + 8;
+    for (const [x, met] of [[ROW_START.x, "row-open"], [inside - 16, "row-open"], [inside, "row-action"]] as const) {
+      const hit = await wide.evaluate((row, at) => {
+        const frame = row.getBoundingClientRect(), found = document.elementFromPoint(frame.left + at.x, frame.top + at.y);
+        const control = found?.closest("button") ?? null;
+        return control !== null && row.contains(control) ? control.getAttribute("data-testid") : null;
+      }, { x, y: ROW_START.y });
+      expect(hit, "the control on the hovered row's first line, " + String(x) + " px from its start").toBe(met);
+    }
   }
 
   // A press at the row's start opens it, in every project; and under a pointer that hovers, so does More options.

@@ -616,7 +616,7 @@ for each project.
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `1 of 3` over its options | all four |
 | `pastFourOptionsTheBarShowsFourAndTheSheetAll` | states | S6.4: `c17-poll` with six options, the fifth recommended: the bar shows 1, 2, 3 and 5, and More options the sheet of all six; and on a protected copy of the item the key 6 arms its option, which then stands fifth on the bar, and Escape lets it go | all four; the key in the desktop projects |
 | `moreOptionsOpensOnItsCloseControlAndReturnThereSendsNothing` | states | S6.4, case 14 of the reviews' list, its focus half: on `c17-poll` with six options, a routine poll, More options opened by Return opens with the focus on its close control, and Return there closes the sheet and answers nothing | desktop |
-| `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` | states | the ruling Q27, on `c17-poll` with seven options beside the same poll with three: the row of seven draws three answers, Mark read and More options, an icon named `More options` with no words, and no More of its menu's; its buttons begin no nearer the row's start than the other row's, end where they end and stand on one line; the row's own control stands on its first line at the row's start and just before the buttons; a press at the row's start opens it; and under a pointer that hovers More options opens it too | all four; More options' press in the desktop projects |
+| `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` | states | the ruling Q27, on `c17-poll` with seven options beside the same poll with three: the row of seven draws three answers, Mark read and More options, an icon named `More options` with no words, and no More of its menu's; its buttons begin no nearer the row's start than the other row's, end where they end and stand on one line; under a pointer that hovers, the row's own control is what a press meets at the row's start and just before the buttons, and a button inside them; a press at the row's start opens it; and under a pointer that hovers More options opens it too | all four; More options' press in the desktop projects |
 | `aStewardThatHasNotReadItsLabelsOffersMoreAndThePane` | states | S6.4: the sample `c17-steward`: both options disabled under hera's reason, More and the Pane enabled | all four |
 | `anItemThatNeedsThePaneOffersNoAnswer` | states | S6.4: `c17-poll` with `marks.needs_pane`: the row's mark `needs the pane` and no answer on the row, and the bar reading hera's line with no option | all four |
 | `anUnreachableHostsItemsGatherAndTakeNoAnswer` | states | S4.8: the samples `clio-menu` and `clio-notice` under a host out of reach for an hour: one shut group in each run, reading `clio unreachable since` its time and `1 item`, the heading ending `2 on clio`, and the opened group's row offering Open and no answer | all four |
@@ -679,9 +679,11 @@ leave:
   `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` holds
   it in the four projects, at 390 and at 1,440: the buttons of a row of
   seven options begin no nearer the row's start than those of the same
-  row with three, end where they end and stand on one line; the row's own
-  control is what stands on its first line at `ROW_START` and just before
-  the buttons; and a press at `ROW_START` opens the row. The case of six
+  row with three, end where they end and stand on one line; under a
+  pointer that hovers, in the desktop projects, the row's own control is
+  what a press meets on its first line at `ROW_START` and just before the
+  buttons, and one of the buttons inside them; and a press at `ROW_START`
+  opens the row. The case of six
   options opens its row by the ordinary `open`.
 - **A question answered in its pane leaves by whichever of hera's rules sees
   the pane first** (above, "The W2 runbook rows"): the case of an item
@@ -820,8 +822,10 @@ number of its own:
   (`.col--list` of `src/styles/base.css`). So no step of either, its
   coming, its changes or its going, moves a row, and none is a reason for
   a wait; a spec that reads where a row stands may read it across an
-  answer's strip. A press on the strip or on the notice where it stands
-  over a row is the strip's or the notice's, and reaches no row.
+  answer's strip. A press on the strip where it stands over a row is the
+  strip's, and reaches no row, which the strip's case holds. The notice
+  takes the pointer too, by its sheet; no case stages a row under it, which
+  is the parity pass's.
 
 A test that acts only after a wait lets real time pass for it
 (`waitedOut(page, LIST_SETTLE_MS)`), and a click that Playwright makes on
@@ -1384,7 +1388,7 @@ the plan's text wherever the two differ:
 The waits among them, with their constants, are under "The waits a spec
 respects" (above).
 
-**How it is held.** `npm test` runs 2,056 tests in 90 files, the Swift
+**How it is held.** `npm test` runs 2,067 tests in 91 files, the Swift
 tests that W2 translated among them, each under its Swift name:
 `test/PORT-LEDGER.md` has a row for each Swift test file, and is closed for
 this phase, which is to say that every row still `part` names each test it

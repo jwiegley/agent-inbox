@@ -1215,9 +1215,9 @@ test("theNoticeLineMovesNoRowAsItComesAndGoes", async ({ page, guard }) => {
   expect(drawn.at(-1)?.notice, "the notice went, " + said).toBe("");
   drawn.forEach((state, turn) => {
     const about = said + ": state " + String(turn) + " (" + (state.notice === "" ? "no notice" : "the notice") + ")";
-    // Each row stands where it stands in the stream with no notice.
+    // Each row stands where it stands in the stream with no notice. The notice stands over no row here, the list
+    // being at its top, where the Filter's row is under it: what a press under the notice reaches is held by no case.
     expect(moved(plain.rows, state.rows), about + ", its rows").toEqual([]);
-    expect(state.reached, about + ", what a press reaches under the notice").toEqual([]);
   });
 });
 
@@ -1460,17 +1460,21 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ pag
   const notice = page.getByRole("status").and(page.getByTestId("list").getByTestId("stream-line"));
   await expect(notice).toHaveCount(1);
   expect(await notice.boundingBox(), "the empty notice's box").toEqual(expect.objectContaining({ height: 0 }));
-  // How tall the heading and the line are drawn, and whether either is cut at its end.
-  const drawn = (): Promise<{ title: number; line: number; cut: boolean }> => page.evaluate(() => {
+  // How tall the heading and the line are drawn; whether the heading is cut at its end, which is its rest's to
+  // say, the part after its name that gives way; and whether a segment of the line is.
+  const drawn = (): Promise<{ title: number; line: number; titleCut: boolean; lineCut: boolean }> => page.evaluate(() => {
     const heading = document.querySelector('[data-testid="stream-title"]'), fresh = document.querySelector('[data-testid="freshness"]');
     if (heading === null || fresh === null) throw new Error("the list's head is not drawn");
-    const cut = [heading, ...fresh.querySelectorAll(".freshness-seg")].some((one) => one.scrollWidth > one.clientWidth);
-    return { title: heading.getBoundingClientRect().height, line: fresh.getBoundingClientRect().height, cut };
+    const cut = (one: Element): boolean => one.scrollWidth > one.clientWidth;
+    return {
+      title: heading.getBoundingClientRect().height, line: fresh.getBoundingClientRect().height,
+      titleCut: [...heading.querySelectorAll(".root-title-rest")].some(cut), lineCut: [...fresh.querySelectorAll(".freshness-seg")].some(cut),
+    };
   });
   await live(page);
   const stood = await watchWhatStands(page);
   const short = await drawn();
-  expect(short.cut, "the heading and the line at their shortest are whole").toBe(false);
+  expect([short.titleCut, short.lineCut], "the heading and the line at their shortest are whole").toEqual([false, false]);
 
   // The longest: the page, hidden and shown, syncs anew, and its stream's opening waits unanswered.
   const end = await alter(page, SYNCS, (answer) => {
@@ -1509,7 +1513,8 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ pag
   expect(states.filter((state) => state.made !== first.made).map((state) => state.made), "the list was made up of the same rows throughout, " + said).toEqual([]);
   states.forEach((state, turn) => expect(moved(first.rows, state.rows), said + ": the rows at state " + String(turn)).toEqual([]));
   // The longest words were longer than the list is wide, and were cut; and the heading and the line are as tall under them as under the shortest.
-  expect(long.cut, "the longest words are cut at their end, " + said).toBe(true);
+  expect(long.titleCut, "the heading's longest words are cut at their end, " + said).toBe(true);
+  expect(long.lineCut, "the line's longest words are cut at their end, " + said).toBe(true);
   expect([long.title, long.line], "the heading's height and the line's under the longest words, " + said).toEqual([short.title, short.line]);
 
   // A failed pairing's line stands over the list, and takes no room from it: a link that is no pairing link, opened
