@@ -1065,10 +1065,10 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell.match(/addEventListener\("keydown"/g)).toHaveLength(1);
     expect(shell).toContain('document.addEventListener("keydown", down);');
     expect(shell).toContain('return () => document.removeEventListener("keydown", down);');
-    expect(shell).toContain("const press = pressOf(event);");
-    expect(shell).toContain("if (pressesControl(active, press)) return;");
-    expect(shell).toContain("const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");
-    expect(shell).toContain("if (action !== null && front.taker.act(action)) event.preventDefault();");
+    // What a press comes to is plain code (keyStep of ui/keys.ts, held by keys.test.ts): the listener reads the page for it and does what it says.
+    expect(shell).toContain("const step = keyStep(document.activeElement, pressOf(event), front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");
+    expect(shell).toContain('if (step.type === "hand" && front !== null && front.taker.act(step.action)) event.preventDefault();');
+    expect(shell).not.toMatch(/pressesControl|keyAction|fieldHasFocus/);
     expect(shell.match(/preventDefault\(\)/g)).toHaveLength(2);                  // the key taken, and the navigation's own click
     // The stream's screen is in front on its own route; beside an item's screen it is only while a sheet or a menu of its own is open.
     expect(shell).toContain("const front = inFrontNow();");

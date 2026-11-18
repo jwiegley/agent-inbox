@@ -21,7 +21,6 @@ import { useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
-import { keyAction } from "../core/app/keyMap";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
@@ -41,7 +40,7 @@ import { Nav } from "./Nav";
 import { signalOf } from "./cells";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
-import { fieldHasFocus, pressOf, pressesControl } from "./keys";
+import { keyStep, pressOf } from "./keys";
 import type { KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { StreamScreen } from "./stream/StreamScreen";
@@ -156,14 +155,16 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   };
 
   // The keys (section 8). One listener for the page: it reads the press off
-  // the event, the screen in front off the route, whether a field has the
-  // focus and whether a sheet lies over that screen, asks the key map what
-  // the press does there, and hands the action to the screen, which says
-  // whether it took it; a key that was taken is kept from the browser. The
-  // key map holds the guards (the look's addendum, 12.1 row 12): nothing
-  // with Cmd, Ctrl or Alt, nothing of a text being composed, nothing on an
-  // automatic repeat, and under a sheet only Escape. Return and Space on a
-  // button or a link are that control's own press, and are left to it. The
+  // the event, the screen in front off the route, what has the focus and
+  // whether a sheet lies over that screen or an answer is armed on it, takes
+  // what the press comes to there (keyStep of ui/keys.ts, which asks the key
+  // map), and hands the action to the screen, which says whether it took it;
+  // a key that was taken is kept from the browser. The key map holds the
+  // guards (the look's addendum, 12.1 row 12): nothing with Cmd, Ctrl or
+  // Alt, nothing of a text being composed, nothing on an automatic repeat,
+  // and under a sheet only Escape. Return and Space on a button or a link
+  // are that control's own press, and are left to it, but Return while an
+  // answer is armed, which confirms that answer whatever has the focus. The
   // stream's screen takes the keys of the stream's route and an item's
   // screen those of the item's, each where it puts itself while it stands;
   // on every other route a key is the browser's.
@@ -183,12 +184,8 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
       const front = inFrontNow();
-      if (front === null) return;
-      const press = pressOf(event);
-      const active = document.activeElement;
-      if (pressesControl(active, press)) return;
-      const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });
-      if (action !== null && front.taker.act(action)) event.preventDefault();
+      const step = keyStep(document.activeElement, pressOf(event), front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });
+      if (step.type === "hand" && front !== null && front.taker.act(step.action)) event.preventDefault();
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);

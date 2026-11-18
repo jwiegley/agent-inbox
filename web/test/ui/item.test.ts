@@ -554,7 +554,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(shell).toContain('if (front === null || !front.taker.act({ type: "undo" })) void session?.flow.undo();');
     // The item's screen takes the keys of its route, unless a sheet or a menu of the list beside it is open.
     expect(shell).toContain("if (list !== null && list.sheetOpen()) return { screen: \"stream\", taker: list };");
-    expect(shell).toContain("const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");
+    expect(shell).toContain("front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");
     expect(shell).toContain("keys={itemKeys} size={type.value}");
     // The cover's moment is the purge's: the session is told the page is hidden in the listener that covers the root.
     expect(shell).toContain('covered.value = document.visibilityState === "hidden";\n      if (covered.value) app.session.get()?.setVisible(false);');

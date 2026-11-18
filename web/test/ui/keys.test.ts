@@ -12,8 +12,8 @@ import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { sendsFromField } from "../../src/ui/item/Sheet";
 import type { KeyAction } from "../../src/core/app/keyMap";
-import { fieldHasFocus, itemKey, pressOf, pressesControl } from "../../src/ui/keys";
-import type { ItemHands } from "../../src/ui/keys";
+import { fieldHasFocus, itemKey, keyStep, pressOf, pressesControl } from "../../src/ui/keys";
+import type { ItemHands, KeyFront } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
@@ -100,6 +100,71 @@ describe("a key event as the key map reads it (section 8)", () => {
       expect(pressesControl(active, bare), active?.tagName ?? "null").toBe(false);
       expect(pressesControl(active, pressOf(event(" "))), active?.tagName ?? "null").toBe(false);
     }
+  });
+});
+
+// What the page's one listener does with a press (section 8; S6.7): the
+// decision is plain code, since no test here can press a key on a page.
+describe("what the page's listener does with a press (section 8)", () => {
+  const ITEM: KeyFront = { screen: "item", sheetOpen: false, armed: false };
+  const ARMED: KeyFront = { ...ITEM, armed: true };
+  const STREAM: KeyFront = { screen: "stream", sheetOpen: false, armed: false };
+  const CONTROLS = [{ tagName: "BUTTON" }, { tagName: "A" }, { tagName: "SUMMARY" }];
+  const enter = pressOf(event("Enter"));
+
+  // With an answer armed, Return confirms the armed option whatever has the
+  // focus (S6.7): the row's control of the list beside the item, another
+  // option's button, a link. Without this the press was left to the focused
+  // control, which on another option's button answers that option while the
+  // screen says Return sends the armed one.
+  it("withAnAnswerArmedReturnConfirmsItWhateverHasTheFocus", () => {
+    for (const active of [...CONTROLS, { tagName: "BODY" }, { tagName: "P" }, null])
+      expect(keyStep(active, enter, ARMED), active?.tagName ?? "null").toEqual({ type: "hand", action: { type: "confirm" } });
+    // The item's screen takes the confirmation, as the model's key, and says so: the listener then keeps the press from the focused button.
+    const done: string[] = [];
+    const none = (): void => undefined;
+    const step = keyStep({ tagName: "BUTTON" }, enter, ARMED);
+    const taken = step.type === "hand" && itemKey(step.action, { answer: (action) => done.push(JSON.stringify(action)), skip: none, previous: none, press: () => false,
+      markRead: none, page: none, undo: none, shut: () => false, back: none });
+    expect([taken, done]).toEqual([true, ['{"type":"confirm"}']]);
+  });
+
+  // With nothing armed Return on a control is that control's own, on an item and on the stream; off a control it is the key map's.
+  it("withNothingArmedReturnIsTheFocusedControlsOwn", () => {
+    for (const active of CONTROLS) {
+      expect(keyStep(active, enter, ITEM), active.tagName).toEqual({ type: "leave" });
+      expect(keyStep(active, enter, STREAM), active.tagName).toEqual({ type: "leave" });
+    }
+    expect(keyStep({ tagName: "BODY" }, enter, ITEM)).toEqual({ type: "leave" });
+    expect(keyStep({ tagName: "BODY" }, enter, STREAM)).toEqual({ type: "hand", action: { type: "open" } });
+  });
+
+  // Space stays the control's, armed or not: it presses the focused button, and pages the context only off a control.
+  it("spaceStaysTheFocusedControlsOwnWhileAnAnswerIsArmed", () => {
+    const space = pressOf(event(" "));
+    for (const active of CONTROLS) for (const front of [ITEM, ARMED]) expect(keyStep(active, space, front), active.tagName).toEqual({ type: "leave" });
+    expect(keyStep({ tagName: "BODY" }, space, ARMED)).toEqual({ type: "hand", action: { type: "pageDown" } });
+  });
+
+  // The key map's guards stand before the confirmation: a repeat, a text being
+  // composed, a modifier, an open sheet and a focused field each keep Return
+  // from confirming, on a control and off one.
+  it("theKeyMapsGuardsStandBeforeTheConfirmation", () => {
+    for (const held of ["repeat", "isComposing", "metaKey", "ctrlKey", "altKey", "shiftKey"] as const)
+      for (const active of [{ tagName: "BUTTON" }, { tagName: "BODY" }])
+        expect(keyStep(active, pressOf(event("Enter", { [held]: true })), ARMED).type, held + " " + active.tagName).not.toBe("hand");
+    for (const active of [{ tagName: "BUTTON" }, { tagName: "BODY" }]) expect(keyStep(active, enter, { ...ARMED, sheetOpen: true }).type, active.tagName).toBe("leave");
+    for (const active of [{ tagName: "INPUT" }, { tagName: "TEXTAREA" }, { tagName: "SELECT" }, { tagName: "DIV", isContentEditable: true }])
+      expect(keyStep(active, enter, ARMED), active.tagName).toEqual({ type: "leave" });
+  });
+
+  // Any other key is the screen's wherever the focus is, and where no screen takes keys every press is the browser's.
+  it("anyOtherKeyIsTheScreensAndNoScreenTakesNone", () => {
+    expect(keyStep({ tagName: "BUTTON" }, pressOf(event("j")), STREAM)).toEqual({ type: "hand", action: { type: "next" } });
+    expect(keyStep({ tagName: "BUTTON" }, pressOf(event("2")), ITEM)).toEqual({ type: "hand", action: { type: "choose", index: 1 } });
+    expect(keyStep({ tagName: "A" }, pressOf(event("Escape")), ARMED)).toEqual({ type: "hand", action: { type: "escape" } });
+    expect(keyStep({ tagName: "BODY" }, pressOf(event("q")), ITEM)).toEqual({ type: "leave" });
+    for (const key of ["j", "1", "Enter", "Escape", "z"]) expect(keyStep({ tagName: "BODY" }, pressOf(event(key)), null), key).toEqual({ type: "leave" });
   });
 });
 

@@ -1,9 +1,12 @@
 // What the page's one key listener reads of the browser (the design, section
 // 8): a key event as the key map's press, whether a field has the focus,
-// whether a press is the focused control's own, and what a screen in front
-// gives the listener to hand its actions to. What a press does is core's
-// (core/app/keyMap.ts); nothing here decides it. And which hand of an item's
-// screen each action of the key map goes to (itemKey).
+// whether a press is the focused control's own, what the listener does with
+// a press (keyStep), and what a screen in front gives the listener to hand
+// its actions to. What a press does on a screen is core's
+// (core/app/keyMap.ts); here it is only said whether the press is the
+// screen's or the focused control's. And which hand of an item's screen each
+// action of the key map goes to (itemKey).
+import { keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyPress } from "../core/app/keyMap";
 
 // The press a `keydown` event is, under the key map's names: its key, the
@@ -27,9 +30,41 @@ const PRESSED_BY_RETURN: readonly string[] = ["BUTTON", "A", "SUMMARY"];
 // Whether `press` is the focused control's own: Return or Space on a button,
 // a link or a summary presses that control, and is not the screen's key.
 // Without this, Return on a button that Tab reached would open the stream's
-// selected row and never press the button.
+// selected row and never press the button. The listener's one exception is
+// keyStep's: Return while an answer is armed.
 export function pressesControl(active: { tagName: string } | null, press: KeyPress): boolean {
   return active !== null && (press.key === "Enter" || press.key === " ") && PRESSED_BY_RETURN.includes(active.tagName);
+}
+
+// The screen in front as the listener reads it at a press: its name under the
+// key map, whether a sheet or a menu of its own is open over it, and whether
+// an answer is armed on it.
+export interface KeyFront { screen: "stream" | "item"; sheetOpen: boolean; armed: boolean }
+
+// What the page's listener does with a press.
+//
+// - leave: the press is the browser's, the field's, or the focused control's own.
+// - hand: the screen in front is handed `action`, and the press is kept from
+//   the browser where the screen says it took it.
+export type KeyStep = { type: "leave" } | { type: "hand"; action: KeyAction };
+
+// What the listener does with `press`, made while `active` has the focus and
+// `front` is the screen in front, null where no screen takes keys.
+//
+// The key map is asked first, with its guards (a repeat, a text being
+// composed, a modifier, an open sheet, a focused field). Return and Space on
+// a button, a link or a summary are then left to that control, with one
+// exception: while an answer is armed, Return confirms the armed option
+// whatever has the focus (S6.7), since the screen says `Return to confirm` of
+// that option and of no other. Left to the control, Return on another
+// option's button would answer that option, and on a row of the list beside
+// the item it would confirm nothing. The screen takes a confirmation, so the
+// press is kept from the focused control. Space stays the control's.
+export function keyStep(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFront | null): KeyStep {
+  if (front === null) return { type: "leave" };
+  const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed });
+  if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
+  return action === null ? { type: "leave" } : { type: "hand", action };
 }
 
 // What the screen in front gives the page's key listener: whether a sheet or
