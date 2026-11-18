@@ -688,6 +688,55 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     // A swipe that is no full swipe counts in neither number, and the trip stands.
     expect(rowActions(sample(STQ), b.session.local.get(), b.session.fullSwipe.get(), false).leadingFullSwipe).toBe(false);
   });
+
+  // The design, 7.8: all tabs of a browser are one device on one database,
+  // and nothing tells a tab of what another tab wrote to the outbox. So the
+  // tick reads the outbox again, and a row says that its answer waits, or
+  // waits no more, a second after another tab made it so (found by
+  // e2e/tabs.spec.ts: a second tab offered a question's answers while the
+  // first tab's answer to it waited).
+  it("anAnswerAnotherTabKeptMarksItsRowAtTheNextTick", async () => {
+    const b = await following();
+    b.session.connectionChanged("backoff", CONNECTION);
+    // Another tab of the browser, offline as this one is, keeps an answer in the one database.
+    const others = new Outbox(b.db);
+    await waiting(sample(POLL), T0, "screen")(b.db);
+    await settle();
+    expect(queued(b), "nothing has told this tab").toEqual([]);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(queued(b)).toEqual([POLL]);
+    expect(rowActions(sample(POLL), b.session.local.get(), b.session.fullSwipe.get(), false).leading, "the row offers Open alone, and no second answer")
+      .toEqual([{ type: "open" }]);
+    // The other tab sends it, and it leaves the database: this tab's row waits no more.
+    for (const entry of await others.all()) await others.remove(entry.id);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(queued(b)).toEqual([]);
+    // The reading sends nothing: an answer goes at a flush, under its lock.
+    expect(b.f.requests).toEqual([]);
+  });
+
+  // One reading of the outbox at a time: a tick that comes while one is on its way asks for no second.
+  it("aTickWhileTheOutboxIsBeingReadAsksForNoSecondReading", async () => {
+    const b = await following();
+    let opened = 0;
+    const transaction = b.db.transaction.bind(b.db);
+    b.db.transaction = (...args: Parameters<IDBDatabase["transaction"]>) => {
+      if (args[0] === "outbox") opened += 1;
+      return transaction(...args);
+    };
+    const readsOf = async (ticks: number): Promise<number> => {
+      opened = 0;
+      for (let n = 0; n < ticks; n += 1) b.session.tick(b.clock.now());
+      await settle();
+      return opened;
+    };
+    const one = await readsOf(1);
+    expect(one, "a tick reads the outbox").toBeGreaterThan(0);
+    expect(await readsOf(3), "three ticks in one turn read it once").toBe(one);
+    expect(await readsOf(1), "and the tick after the reading has ended reads it again").toBe(one);
+  });
 });
 
 describe("one session for a pairing: the coordinator's rulings", () => {

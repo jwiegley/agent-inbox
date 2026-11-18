@@ -32,6 +32,13 @@
 // refuse every write before a transaction is opened, so that nothing begun
 // under the pairing that ended lands in the stores of the next.
 //
+// The other tabs. All tabs of a browser are one device on one database (the
+// design, 7.8), and nothing tells a tab of what another tab wrote to the
+// outbox. So each tick reads the outbox again into the flow's marks: a row
+// says that its answer waits, or waits no more, within a second of another
+// tab's making it so. It is a reading of the shared database and no
+// coordination: an answer is sent at a flush, under its lock.
+//
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
 // from hera itself are checked here, under the same switch: the item read
@@ -175,6 +182,8 @@ export class InboxSession {
   // Whether a flush is on its way, and whether another was asked for meanwhile.
   #flushing = false;
   #flushOwed = false;
+  // Whether a tick's reading of the outbox is on its way.
+  #rereading = false;
   // Who is told of each item to which hera refused a write because it changed (`onItemChanged`).
   readonly #changedListeners = new Set<(itemId: string) => void>();
   // Ends the session's own subscriptions.
@@ -496,12 +505,14 @@ export class InboxSession {
   }
 
   // Once a second while the page is visible: the strip's time and the
-  // filter's idle time, the passing line's 2 s, the reads that waited out a
-  // 429, the purge after ten idle minutes, and, while hera is heard and the
-  // page may hold Positron text, the fetch the rows on screen are due.
+  // filter's idle time, what another tab wrote to the outbox, the passing
+  // line's 2 s, the reads that waited out a 429, the purge after ten idle
+  // minutes, and, while hera is heard and the page may hold Positron text,
+  // the fetch the rows on screen are due.
   tick(nowMs: number): void {
     if (this.#closed) return;
     this.flow.tick(nowMs);
+    this.#reread();
     this.stream.expireFilter(nowMs);
     if (this.#lineUntilMs !== null && nowMs >= this.#lineUntilMs) this.line.set(null);
     const due = this.#waits.filter((wait) => nowMs >= wait.dueMs);
@@ -668,6 +679,18 @@ export class InboxSession {
       if (!this.#flushOwed) return;
       this.#flushOwed = false;
       if (this.#state === "live" && this.#visible) this.#flush();
+    });
+  }
+
+  // Reads the outbox again into the flow's marks, as another tab of the
+  // browser may have left it (7.8), one reading at a time: a tick that comes
+  // while one is on its way asks for no second. A reading that fails leaves
+  // the marks as they were, and the next tick reads again.
+  #reread(): void {
+    if (this.#rereading) return;
+    this.#rereading = true;
+    void this.flow.refreshQueued().catch(() => undefined).then(() => {
+      this.#rereading = false;
     });
   }
 
