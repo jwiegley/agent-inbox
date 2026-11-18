@@ -89,10 +89,19 @@
 // guessed at in the answer's favour: a hold is an answer's only where its
 // item's answer names it under the answer's own id, never by the hold alone;
 // an answer queued at the tap is undone only where its entry was taken out
-// with the lock held, and is otherwise one hera may hold; and a write whose
-// entry has left the outbox another way is let go (`holdsChanged`, `undo`,
-// `letGoOfTheGone`). The outbox itself lists the entries of this device
-// alone (store/outbox.ts).
+// with no send of it tried, and is otherwise one hera may hold; and a write
+// whose entry has left the outbox another way is let go (`holdsChanged`,
+// `undo`, `letGoOfTheGone`). The outbox itself lists the entries of this
+// device alone (store/outbox.ts).
+//
+// Whether a send of an entry was tried is a mark on its record in the store,
+// which whoever sends the entry writes, holding the lock, before the POST,
+// and without which no POST is made (`send`). An Undo therefore decides at
+// the tap, in the one transaction that takes the entry out, and waits for no
+// lock: an entry taken unmarked was sent by no window, and none will send
+// it, since its mark can no longer be written; an entry gone or marked may
+// have reached hera. Waiting for the lock instead would leave the entry in
+// the store while another window's flush went on to send it.
 //
 // The flow belongs to one pairing. Once it is closed (`close`), it refuses
 // every write with C11.1's `device_revoked` line before anything is signed,
@@ -1023,12 +1032,15 @@ export class AnswerFlow {
   // outbox, and its Undo waits for a sync, its item `sending` again.
   //
   // An answer queued at the tap is undone only when this window took its
-  // entry out of the outbox while it held the lock `outbox`. Every window of
-  // the browser sends the outbox's entries (the design, 7.5, 7.8): where the
-  // entry was gone, another window has sent it, and where another window
-  // held the lock, its send of it may be under way. Either way hera may hold
-  // the answer, so it is never said undone: its item is `sending`, and its
-  // Undo waits for the sync that names its hold, as a lost answer's does.
+  // entry out of the outbox with no send of it tried. Every window of the
+  // browser sends the outbox's entries (the design, 7.5, 7.8): where the
+  // entry was gone, another window has sent it, and where it carried the
+  // mark of a send tried, a send of it is under way or was lost with the
+  // entry kept. Either way hera may hold the answer, so it is never said
+  // undone: its item is `sending`, and its Undo waits for the sync that names
+  // its hold, as a lost answer's does. The Undo waits for no lock: a flush of
+  // another entry that holds it neither delays the Undo nor is left to go on
+  // to this one.
   //
   // An answer John undoes is remembered as undone, and the entry of one sent
   // from the outbox leaves the outbox at the tap: no flush and no Send under
@@ -1057,10 +1069,10 @@ export class AnswerFlow {
     if (outboxId !== null && write.requestedAtMs === null) {
       // Queued at the tap: this window never sent it, but another may have,
       // or may be sending it now. It is undone only when its entry was taken
-      // out with the lock `outbox` held: nobody sent it, and nobody will.
+      // out with no send of it tried: nobody sent it, and nobody will.
       let unsent = false;
       return this.#inOutbox(async () => {
-        unsent = await this.#takeUnsent(outboxId);
+        unsent = await this.#deps.outbox.take(outboxId);
       }, (asked) => {
         if (this.#closed) return NOTHING;
         if (!asked) {
@@ -1285,6 +1297,12 @@ export class AnswerFlow {
   // path or its digest cannot be sent: it leaves the outbox with nothing
   // shown, so that its item is not queued for ever.
   //
+  // An entry is marked in the store as one a send of which was tried before
+  // its POST is made, and no POST is made of an entry that could not be
+  // marked: one that left the outbox since it was read, as by an Undo in
+  // another window, which then says undone, is not sent, and one whose mark
+  // the store could not write still waits, the flush ending there.
+  //
   // An answer John undid is never sent: its entry leaves the outbox now, if
   // the store lets it. One he undid while it was on its way leaves the
   // outbox whatever came back, or, when the store keeps it, the strip says it
@@ -1421,27 +1439,12 @@ export class AnswerFlow {
     });
   }
 
-  // Takes the entry `id` out of the outbox, and says whether that leaves the
-  // answer unsent for certain: the entry was there, and this window held the
-  // lock `outbox` as it took it, so that no other window was between reading
-  // the entry again and hera's reply to its send (`flushDue`, `send`). The
-  // lock is asked for only if it is free: where another holds it, a flush or
-  // a review's send is under way, of this entry for all this window can
-  // tell, so the entry is taken all the same, and the answer is not unsent
-  // for certain. It rejects when the store cannot remove the entry.
-  #takeUnsent(id: string): Promise<boolean> {
-    return this.#deps.locks.request(LOCK_OUTBOX, { mode: "exclusive", ifAvailable: true }, async (granted) => {
-      const held = await this.#deps.outbox.take(id);
-      return granted && held;
-    });
-  }
-
   // `queued`, an answer queued at the tap whose Undo found its entry gone,
-  // or another window at the outbox: that window sent it, or may be sending
-  // it, and hera may hold it under its answer id. The write that stood for
-  // it under the Queued strip gives way to one on its way, with its request
-  // begun now, which no entry of the outbox stands behind: its item is
-  // `sending`, its Undo waits for a sync, and the strip says `Offline` for
+  // or marked as one a send of which was tried: a window sent it, or may be
+  // sending it, and hera may hold it under its answer id. The write that
+  // stood for it under the Queued strip gives way to one on its way, with its
+  // request begun now, which no entry of the outbox stands behind: its item
+  // is `sending`, its Undo waits for a sync, and the strip says `Offline` for
   // 2 s. The item's answer under that id then names the hold its DELETE goes
   // to, and a sync served a minute on that shows no such answer lets it go
   // (`learn`).
@@ -2611,6 +2614,24 @@ export class AnswerFlow {
     const parts: AnswerParts = { answer_id: entry.id, choice: key, condition: entry.condition, given_at: entry.given_at, hold_ms: entry.hold_ms,
       outbox: true, path };
     const write = this.#changing(() => this.#beginFromOutbox(entry, key));
+    // The mark that a send of the entry was tried, in the store before the
+    // POST: an Undo in any window that then takes the entry out reads it, and
+    // says undone only of an entry without it (`undo`).
+    const marked = await this.#markTried(entry.id);
+    if (this.#closed) return { result: refused(L.deviceRevoked), goOn: false, passOver: null };
+    if (marked !== true || write.undoRequested) {
+      // No POST is made: the entry left the outbox since it was read, the
+      // store could not write its mark, or John took the answer back while
+      // the mark was written.
+      const undoing = write.undoRequested;
+      this.#changing(() => {
+        this.#end(write);
+        // The entry is kept without its mark: the answer still waits.
+        if (marked === null && !undoing) this.#showLate(L.queued, "neutral", entry.target, write);
+      });
+      if (marked === false || (undoing && (await this.#takeBack(entry, key)))) return { result: refused(L.nothingToSend), goOn: true, passOver: null };
+      return { result: QUEUED, goOn: marked === true, passOver: null };
+    }
     const reply = await this.#call(() => answerCall(entry.target, answerBody(parts, digest), entry.id));
     switch (reply.type) {
       case "accepted": {
@@ -2695,6 +2716,17 @@ export class AnswerFlow {
     const line = givenAt === null ? L.sending(key) : L.sendingOffline(key, L.hm(givenAt, this.#deps.timeZone));
     this.#begin(write, line, !this.#undoStripIsLive(null));
     return write;
+  }
+
+  // Marks the outbox's entry `id` as one a send of which was tried: true once
+  // the store holds the mark, false where it holds the entry no longer, and
+  // null where it could not write.
+  async #markTried(id: string): Promise<boolean | null> {
+    try {
+      return await this.#deps.outbox.markTried(id);
+    } catch {
+      return null;
+    }
   }
 
   // John took back the outbox's answer `entry` while it was on its way, and

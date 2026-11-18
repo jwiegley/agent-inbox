@@ -37,6 +37,15 @@
 // listed, counted or sent, it stands in no answer's way, and `removeOthers`,
 // which the start of a session calls, takes it out. A chat message's
 // entering (W3) keeps its record with the device's id likewise.
+//
+// A record also carries, once a send of its entry was tried, the mark
+// `tried` (`markTried`): whoever sends an entry writes it before the POST,
+// and sends only what it marked. So an entry taken out of the store with no
+// mark (`take`) was sent by no window and will be sent by none, the store's
+// own transactions deciding which came first, the mark or the taking; one
+// taken out with the mark may have reached hera. The mark is the record's
+// alone: an entry reads the same with it, and is due as before, since every
+// send of it is the same answer to hera (C3.1).
 import { digestOfItem } from "../digest";
 import { deviceCanAct } from "../item/canAct";
 import type { Shown } from "../item/copies";
@@ -142,10 +151,19 @@ function entryOf(stored: unknown): OutboxEntry | null {
 
 // Whether a record of the store was given under the device `deviceId`: it
 // names that device. A record that names none is no device's.
-function isOf(stored: unknown, deviceId: string): boolean {
+function isOf(stored: unknown, deviceId: string): stored is object {
   if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return false;
   const kept: { device_id?: unknown } = stored;
   return kept.device_id === deviceId;
+}
+
+// Whether a record of the store carries the mark that a send of it was
+// tried: anything under `tried` but false. Only `markTried` writes the key,
+// and what cannot be read under it is read as a send tried.
+function wasTried(stored: unknown): boolean {
+  if (typeof stored !== "object" || stored === null) return false;
+  const kept: { tried?: unknown } = stored;
+  return kept.tried !== undefined && kept.tried !== false;
 }
 
 // Whether a record of the store names the item `itemId` as its target under
@@ -284,16 +302,43 @@ export class Outbox {
     await committed(store.transaction);
   }
 
-  // Removes the entry `id`, and says whether the outbox held it: false when
-  // another write removed it first, so that what is taken out of the outbox
-  // is handed on by the one write that removed it.
+  // Removes the entry `id`, and says whether that leaves its answer unsent
+  // for certain: the outbox held it, and no send of it was tried
+  // (`markTried`). False when another write removed it first, so that what
+  // is taken out of the outbox is handed on by the one write that removed
+  // it, and false for an entry that carries the mark, whose answer may have
+  // reached hera; it is removed all the same.
   async take(id: string): Promise<boolean> {
     const store = this.#write();
-    // The requests of a transaction run in the order asked, so the key is read before it is deleted.
-    const held = store.getKey(id);
+    // The requests of a transaction run in the order asked, so the record is read before it is deleted.
+    const held = store.get(id);
     store.delete(id);
     await committed(store.transaction);
-    return held.result !== undefined;
+    const record: unknown = held.result;
+    return record !== undefined && !wasTried(record);
+  }
+
+  // Marks the entry `id` as one a send of which was tried, in one
+  // transaction, and says whether it did: false for an id under which the
+  // store holds no record of this device's, an entry that has gone since it
+  // was read among them, which is then not put back. Whoever sends an entry
+  // calls this first and makes the POST only on true, so that an entry
+  // `take` found unmarked is one no window sent (the head of this file). A
+  // second send of an entry marks it again.
+  async markTried(id: string): Promise<boolean> {
+    const store = this.#write();
+    const done = committed(store.transaction);
+    const read = store.get(id);
+    let marked = false;
+    // The write is asked for inside the read's own event, while the transaction is surely still active.
+    read.addEventListener("success", () => {
+      const record: unknown = read.result;
+      if (!isOf(record, this.#deviceId)) return;
+      store.put({ ...record, tried: true }, id);
+      marked = true;
+    });
+    await done;
+    return marked;
   }
 
   // The item `itemId` is a Positron item now: the title of every record

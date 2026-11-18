@@ -515,6 +515,42 @@ describe("the outbox, beside what the Swift holds", () => {
     expect(ids(await outbox.all())).toEqual([other]);
   });
 
+  // An entry carries a mark that a send of it was tried (`markTried`), which
+  // whoever sends it writes before its POST: only an entry that is there is
+  // marked, and the mark is the record's alone, so the entry reads as it did
+  // and is still due. `take` then removes a marked entry as any other, and
+  // says false of it: its answer may have reached hera, so it is not unsent
+  // for certain, as one whose entry has gone is not.
+  it("aSendTriedIsMarkedInTheStoreAndTakeSaysFalseOfIt", async () => {
+    const tried = await answer(sample(POLL), { at: ago(2000) });
+    const untried = await answer(sample(STEWARD), { key: "A", at: ago(1000) });
+    const before = await outbox.all();
+    expect(await outbox.markTried(tried)).toBe(true);
+    expect(await outbox.markTried(tried), "a second send of it marks it again").toBe(true);
+    expect(await outbox.markTried(newUuid()), "an entry that has gone is not marked, and nothing is put").toBe(false);
+    expect([await outbox.all(), ids(await outbox.due(NOW)), (await records()).length]).toEqual([before, [tried, untried], 2]);
+    expect(new Map((await records()).map(([key, value]) => [key, (value as { tried?: unknown }).tried]))).toEqual(new Map([[tried, true], [untried, undefined]]));
+    // The mark outlives the rewriting of a record's title.
+    await outbox.withholdTitle(POLL);
+    expect(await outbox.take(tried)).toBe(false);
+    expect(await outbox.take(untried)).toBe(true);
+    expect(await records()).toEqual([]);
+  });
+
+  // The mark is this device's to write on its own entries: another device's
+  // record, and one that is no record of the outbox's, is not marked, so that
+  // no send follows; and once the pairing has ended nothing is written.
+  it("onlyAnEntryOfThisDeviceIsMarked", async () => {
+    const theirs = await answer(sample(POLL), { at: ago(0) }, new Outbox(db, OTHER));
+    await plant("stray", "a text");
+    const before = await records();
+    expect([await outbox.markTried(theirs), await outbox.markTried("stray")]).toEqual([false, false]);
+    expect(await records()).toEqual(before);
+    const mine = await answer(sample(POLL), { at: ago(0) });
+    outbox.end();
+    await expect(outbox.markTried(mine)).rejects.toThrow("ended");
+  });
+
   // Only an answer waiting for an item stands in an answer's way: a message
   // that waits for a chat does not, whatever the item an answer names.
   it("aWaitingMessageIsNoWaitingAnswer", async () => {

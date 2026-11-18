@@ -215,6 +215,29 @@ class KeepingOutbox extends Outbox {
   }
 }
 
+// An outbox whose mark of a send tried a test can stop: each `markTried`
+// waits for `gate` when one is set, before it asks anything of the store, or
+// for `written`, once the store holds the mark, and rejects while `fail` is
+// set, as a store that cannot write.
+class MarkingOutbox extends Outbox {
+  gate: Promise<void> | null = null;
+  written: Promise<void> | null = null;
+  fail = false;
+  // How many marks were asked for, and how many the store has answered.
+  asked = 0;
+  answered = 0;
+
+  override async markTried(id: string): Promise<boolean> {
+    this.asked += 1;
+    if (this.gate !== null) await this.gate;
+    if (this.fail) throw new Error("kept");
+    const marked = await super.markTried(id);
+    this.answered += 1;
+    if (this.written !== null) await this.written;
+    return marked;
+  }
+}
+
 // A world whose outbox a test can stop.
 async function keeping(over: Partial<FlowDeps> = {}): Promise<World & { kept: KeepingOutbox }> {
   const on = await browser(), kept = new KeepingOutbox(on.db, DEVICE);
@@ -487,6 +510,10 @@ describe("AnswerFlowContractTests.swift", () => {
 
   // An answer John took back on its way that hera did not say it holds, and
   // that the store keeps: it still waits, and the strip says so, with Undo.
+  // A send of the entry was tried, which its record says (the residual
+  // round's C3), so the Undo that then takes it out is not said undone, as
+  // the Swift's is: the answer is one hera may hold, its item `sending` and
+  // the strip `Offline`, until a sync a minute on shows no such answer.
   it("anAnswerTakenBackOnItsWayThatTheStoreKeepsStillWaits", async () => {
     const w = await keeping();
     w.f.on("POST", ANSWER, { fail: true });
@@ -501,8 +528,10 @@ describe("AnswerFlowContractTests.swift", () => {
     expect([(await w.kept.all()).length, queued(w), sending(w)]).toEqual([1, [POLL], []]);
     expect(w.flow.strip.get()).toEqual(queuedStrip(w, POLL));
     w.kept.keep = false;
-    await w.flow.undo();
-    expect([await w.kept.all(), queued(w), w.flow.strip.get()]).toEqual([[], [], null]);
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    expect([await w.kept.all(), queued(w), sending(w), w.flow.strip.get()]).toEqual([[], [], [POLL], outcome(w, OFFLINE, POLL)]);
+    w.flow.itemsChanged([sample(POLL)], syncedAfter(w, 60));
+    expect([sending(w), deletes(w.f)]).toEqual([[], []]);
 
     // Lost on its way: the same.
     const on = await browser(), other = new KeepingOutbox(on.db, DEVICE);
@@ -519,8 +548,8 @@ describe("AnswerFlowContractTests.swift", () => {
     expect([await idsIn(other), queued(g), sending(g)]).toEqual([[A], [POLL], [POLL]]);
     expect(g.flow.strip.get()).toEqual(queuedStrip(g, POLL));
     other.keep = false;
-    await g.flow.undo();
-    expect([await other.all(), queued(g), g.flow.strip.get()]).toEqual([[], [], null]);
+    expect(await g.flow.undo()).toEqual({ type: "waiting" });
+    expect([await other.all(), queued(g), g.flow.strip.get()]).toEqual([[], [], outcome(g, OFFLINE, POLL)]);
     // Only a sync served a minute after the request began drops the write.
     g.flow.itemsChanged([sample(POLL)], syncedAfter(g, 60));
     expect(sending(g)).toEqual([]);
@@ -1079,8 +1108,9 @@ describe("the outbox's flush: this client's own", () => {
   });
 
   // The same while window B's send is still on its way: the entry is in the
-  // store, but B holds the lock `outbox`, so A cannot tell that nobody sends
-  // it. A takes the entry out and treats the answer as one hera may hold.
+  // store, with the mark B wrote before its POST, so A knows a send of it
+  // was tried. A takes the entry out and treats the answer as one hera may
+  // hold.
   it("anUndoOfAQueuedAnswerWhileAnotherWindowSendsItIsNeverSaidUndone", async () => {
     const on = await browser();
     const a = await world({ newId: () => A }, on), b = await world({}, on);
@@ -1101,8 +1131,141 @@ describe("the outbox's flush: this client's own", () => {
     expect(deletes(on.f)).toEqual([holdOf(H)]);
   });
 
-  // With the lock free and the entry there, nobody sent it and nobody will: undone.
-  it("anUndoOfAQueuedAnswerTakesItUnderTheLock", async () => {
+  // Window B's send of the entry was lost before John's Undo in window A: the
+  // entry is still in the store and the lock is free again, but hera may
+  // have taken the answer. The entry carries the mark B wrote before its
+  // POST, so A's Undo is never said undone: the entry leaves, the item is
+  // `sending`, and the DELETE goes once hera's frames name the hold under the
+  // answer's id. No window sends the answer again.
+  it("anUndoOfAQueuedAnswerWhoseSendAnotherWindowLostIsNeverSaidUndone", async () => {
+    const on = await browser();
+    const a = await world({ newId: () => A }, on), b = await world({}, on);
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    on.f.on("POST", ANSWER, { fail: true });
+    on.f.on("DELETE", holdOf(H), cancelled(H));
+    await on.clock.advance(500);
+    await b.flow.flush();
+    expect([postPaths(on.f), await idsIn(a.outbox), on.locks.held(LOCK_OUTBOX)]).toEqual([[ANSWER], [A], { exclusive: 0, shared: 0 }]);
+    expect(await a.flow.undo()).toEqual({ type: "waiting" });
+    expect([await idsIn(a.outbox), sending(a), queued(a), deletes(on.f), a.flow.strip.get()]).toEqual([[], [POLL], [], [], outcome(a, OFFLINE, POLL)]);
+    heraHolds(a, POLL, A, H);
+    await until(() => sending(a).length === 0);
+    expect(deletes(on.f)).toEqual([holdOf(H)]);
+    on.f.on("POST", ANSWER, accepted(H2));
+    await Promise.all([a.flow.flush(), b.flow.flush()]);
+    expect(postPaths(on.f)).toEqual([ANSWER]);
+  });
+
+  // The lock `outbox` is held by window B's flush of ANOTHER entry, the
+  // steward's question's, when John undoes the poll's answer in window A. No
+  // send of the poll's entry was tried, and none will be: the Undo takes it
+  // out at the tap and says undone, without waiting for the flush, which
+  // then finds it gone and sends nothing for it.
+  it("anUndoOfAQueuedAnswerIsUndoneWhileAFlushOfAnotherEntryHoldsTheLock", async () => {
+    const on = await browser();
+    const a = await world({}, on), b = await world({}, on);
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(STQ)), "A", null, "screen")).toEqual({ type: "queued" });
+    // The steward question's Queued strip, and its Undo, are over.
+    await on.clock.advance(3000);
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    const sent = gate(on.f, "POST", answerOf(STQ), accepted(H, { target: STQ }));
+    on.f.on("POST", ANSWER, accepted(H2));
+    const flushing = b.flow.flush();
+    await arrived(on.f, 1);
+    expect([postPaths(on.f), on.locks.held(LOCK_OUTBOX)]).toEqual([[answerOf(STQ)], { exclusive: 1, shared: 0 }]);
+    expect(await a.flow.undo()).toEqual({ type: "undone" });
+    expect([await targetsIn(a.outbox), sending(a), a.flow.strip.get(), on.locks.held(LOCK_OUTBOX)]).toEqual([[STQ], [], null, { exclusive: 1, shared: 0 }]);
+    sent.open();
+    await flushing;
+    await a.flow.refreshQueued();
+    expect([postPaths(on.f), deletes(on.f), await a.outbox.all(), queued(a), sending(a)]).toEqual([[answerOf(STQ)], [], [], [], []]);
+  });
+
+  // The mark and the taking are the store's own transactions, one after the
+  // other. Window B's flush has read the entry and is about to mark it when
+  // John's Undo in window A takes it out, unmarked: A says undone, so B must
+  // not send it. B's mark finds the entry gone, and no POST is made.
+  it("anEntryTakenBackBeforeItsSendIsMarkedIsNotSent", async () => {
+    const on = await browser(), marking = new MarkingOutbox(on.db, DEVICE);
+    const a = await world({ newId: () => A }, on), b = await world({ outbox: marking }, on);
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    let open: () => void = () => {};
+    marking.gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    on.f.on("POST", ANSWER, accepted(H, { answer_id: A }));
+    const flushing = b.flow.flush();
+    await until(() => marking.asked === 1);
+    expect([sending(b), b.flow.strip.get()?.text]).toEqual([[POLL], "Sending 1, given 22:20 offline"]);
+    expect(await a.flow.undo()).toEqual({ type: "undone" });
+    open();
+    await flushing;
+    expect([on.f.requests, await recordsIn(on.db), sending(b), queued(b), b.flow.strip.get(), sending(a), queued(a)]).toEqual([[], [], [], [], null, [], []]);
+  });
+
+  // A send whose mark the store cannot write is not made: without the mark,
+  // an Undo in another window would say undone of an answer on its way. The
+  // entry is kept and still waits, which the strip says, and the flush ends
+  // there; from the review, John's Send says the same. Once the store
+  // writes, the entry goes, under its id.
+  it("aSendWhoseMarkCannotBeWrittenIsNotMade", async () => {
+    const on = await browser(), marking = new MarkingOutbox(on.db, DEVICE);
+    const fresh = [A, B];
+    const w = await world({ outbox: marking, newId: () => fresh.shift() ?? newUuid() }, on);
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    await w.clock.advance(1000);
+    expect(await w.flow.answer(show(sample(STQ)), "A", null, "screen")).toEqual({ type: "queued" });
+    // The steward question's Queued strip, with its Undo, has gone, which the flush's line would not replace.
+    await w.clock.advance(2000);
+    w.knobs.offline = false;
+    w.f.on("POST", ANSWER, accepted(H, { answer_id: A }));
+    w.f.on("POST", answerOf(STQ), accepted(H2, { target: STQ }));
+    marking.fail = true;
+    await w.flow.flush();
+    expect([w.f.requests, await targetsIn(w.outbox), queued(w), sending(w), marking.asked]).toEqual([[], [POLL, STQ], [POLL, STQ], [], 1]);
+    expect(w.flow.strip.get()).toEqual(outcome(w, QUEUED, POLL));
+    expect(await w.flow.sendReviewed(A)).toEqual({ type: "queued" });
+    expect([w.f.requests, await targetsIn(w.outbox)]).toEqual([[], [POLL, STQ]]);
+    marking.fail = false;
+    await w.flow.flush();
+    expect([postPaths(w.f), bodyOf(w.f, 0).answer_id, await w.outbox.all()]).toEqual([[ANSWER, answerOf(STQ)], A, []]);
+  });
+
+  // John's Undo while the mark of an entry's send is being written, its
+  // strip already reading that it is on its way: the POST is not made, though
+  // the store holds the mark, the entry leaves the outbox, and the item is
+  // neither `sending` nor queued.
+  it("anUndoWhileTheMarkIsWrittenStopsTheSend", async () => {
+    const on = await browser(), marking = new MarkingOutbox(on.db, DEVICE);
+    const w = await world({ outbox: marking, newId: () => A }, on);
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    w.knobs.offline = false;
+    let open: () => void = () => {};
+    marking.written = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    w.f.on("POST", ANSWER, accepted(H, { answer_id: A }));
+    const flushing = w.flow.flush();
+    await until(() => marking.answered === 1);
+    expect((await recordsIn(w.db)).map((record) => (record as { tried?: unknown }).tried)).toEqual([true]);
+    expect(w.flow.strip.get()).toMatchObject({ text: "Sending 1, given 22:20 offline", undoable: true });
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    open();
+    await flushing;
+    expect([w.f.requests, await recordsIn(w.db), sending(w), queued(w), w.flow.strip.get()]).toEqual([[], [], [], [], null]);
+    marking.written = null;
+    await w.flow.flush();
+    expect(w.f.requests).toEqual([]);
+  });
+
+  // With the entry there and no send of it tried, nobody sent it and nobody
+  // will: undone. The Undo asks for no lock.
+  it("anUndoOfAQueuedAnswerNoSendWasTriedOfIsUndone", async () => {
     const on = await browser();
     const a = await world({ newId: () => A }, on), b = await world({}, on);
     a.knobs.offline = true;
