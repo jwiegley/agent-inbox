@@ -203,6 +203,8 @@ describe("what a push comes to", () => {
     // The session's own screen over its pane, and the pane over the session's screen: another screen, an entry.
     expect(pushStep(A, A, SESSION, { tag: A.tag }, PANED)).toEqual({ entry: true, newPass: false });
     expect(pushStep(A, A, PANE, { tag: A.tag }, SESSIONED)).toEqual({ entry: true, newPass: false });
+    // The entry in front is the same item's and the same session's under another view: the pane is not in front, and is an entry.
+    expect(pushStep(A, A, PANE, { tag: A.tag }, cleanHistoryState({ ...PANE, view: "session" }))).toEqual({ entry: true, newPass: false });
     // The pane of another item of the pass, or of another session, is in front: the pane asked for is not it.
     const OTHER_ITEM = cleanHistoryState({ ...PANE, item_id: "qna:9f3c0d1e2a4b" }), OTHER_SESSION = cleanHistoryState({ ...PANE, session_id: "c3d4e5f6-1794010000" });
     expect([OTHER_ITEM.item_id, OTHER_SESSION.session_id]).toEqual(["qna:9f3c0d1e2a4b", "c3d4e5f6-1794010000"]);
