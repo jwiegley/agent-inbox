@@ -224,9 +224,10 @@ id stands, and only then awaits the line's `live`, which a pairing that is
 being replaced still shows; the page is left on Settings.
 `e2e/support/gateway.ts` holds what a spec needs of the gateway's processes:
 the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
-`revoke`, the gateway stopped and continued (`pauseGateway`,
-`resumeGateway`), hera's own check of a raw signature (`verifyRaw`) and a
-device name used once (`uniqueName`). `readEnv()` (`e2e/support/env.ts`)
+`revoke`, a tripped breaker reset at the terminal (`resetBreaker`), the
+gateway stopped and continued (`pauseGateway`, `resumeGateway`), hera's own
+check of a raw signature (`verifyRaw`) and a device name used once
+(`uniqueName`). `readEnv()` (`e2e/support/env.ts`)
 gives what the setup wrote of the run: the origin and the port, the state
 directory, the bundle's id, the gallery's directory, whether the fleet is up
 (`fleet`), and the two directories of the fleet under the state directory,
@@ -322,9 +323,11 @@ taken what the page never hears of; its promise resolves, once that has
 happened, with the body the page sent, so a test calls it, has the page
 send, and then awaits it. `alter(page, urlGlob, change)` answers each call
 that the glob names with hera's own answer, its JSON changed by the
-function, the request still signed and still hera's to judge; it gives back
-the function that ends the route, and a glob is held against the whole URL,
-so the sync's is `**/v1/sync*`. `watch(context)` notes every request and
+function, the request still signed and still hera's to judge; the function
+gives the changed JSON or a promise of it, where what it puts in is computed
+first, as a digest is; it gives back the function that ends the route, and a
+glob is held against the whole URL, so the sync's is `**/v1/sync*`.
+`watch(context)` notes every request and
 answer of a context from then on: `bodies(method, pathEnds)` and
 `responses(method, pathEnds)`, the second filled a moment after each answer,
 so a test polls it, and reads a body or an answer by `member(value, key)`.
@@ -482,6 +485,58 @@ by running them:
 
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.
+
+**The digest, judged by the gateway** (`e2e/digest.spec.ts`,
+`e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
+an item as it stands and refuses an answer that carries another, so these
+tests leave the verdict to it: a 202 says that the page hashed what hera
+holds, and a 409 `item_changed` that it hashed what it showed. What a digest
+must be is said by the client's own `digestOfItem`, run in Node on the item
+as hera served it to the page (`watch`).
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/digest.spec.ts
+e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
+
+| Test | Spec | What it holds | Projects |
+|---|---|---|---|
+| `anAnswerIsAcceptedForEachKindTheFleetCanShow` | digest | an answer taken 202, its digest the client's own of the item hera served, for the menu's poll, the permission dialog (the fleet's one yes/no), a declared poll, and a declared poll of the Positron session, tapped once its text has come | all four |
+| `aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged` | digest | 7.6's change case: a tap on a version hera does not hold carries that version's digest and is refused 409 `item_changed`; the strip reads hera's line, the bar says that the item changed (`changedShowNewVersion`) over the version John read, and the new version takes an answer | all four |
+| `theDigestIsNeverTheServedValueSentBack` | digest | an item served with a digest that is not its own: the page says so (`C5.1: display digest differs`), and its answer carries the digest the page computed, which hera takes | all four |
+| `theStewardsQuestionFromMoreToApplied` | zz-steward | the steward's question: More, the letter sheet that sends nothing without a letter, Drop's confirmation cancelled, then a letter with its condition, which hera takes, and its two receipts on the strip: sent to the steward, then applied | chromium-desktop |
+
+What these tests found of the page and of hera, and what they leave:
+
+- **A form's step is answered in no end-to-end test.** The fleet has no
+  form of more than one step, so the gateway judges no answer to one here,
+  though 7.6 lists it. What stands for it is
+  `theQuestionIndexIsTheCurrentStepsAsItStands` of `test/core/digest.test.ts`,
+  which holds the step's index in the digest's document to the gateway's own
+  reading, and the form that Task 34 draws from a wire sample
+  (`e2e/states.spec.ts`).
+- **A read that a test changes arrives as a change of the item.** The page
+  draws an item from the stream's snapshot at once and reads it whole behind
+  that, and it keeps the version John read on screen while hera serves
+  another digest (S6.8). So the two tests that change the item read whole
+  (`alter` on `**/v1/items/qna:*`) see the bar say `Changed` first, and take
+  the new version, as John would, before they tap: the version then on
+  screen is the changed one.
+- **The development check covers the item read whole.** C5.1's check of the
+  served digest ran on the items of a sync alone, while the version the
+  item's screen shows is the item read whole. Since this task the session
+  checks what it reads from hera itself, under the same switch: the item
+  read whole, the rows' Positron text and the item a link's tag names
+  (`src/core/app/session.ts`).
+- **The third digest refused trips hera's breaker.** hera counts each answer
+  it refuses for its digest, and the third within 10 minutes trips the
+  breaker (the system's design, 13.9): every write of every device is then
+  answered 503 until the breaker is reset. The change case is refused once in
+  each project, on the run's one gateway, so it calls `resetBreaker()` after
+  its 409, which is `agent-inbox breaker reset` at the terminal and leaves a
+  breaker that is not tripped as it is. A later test that has an answer
+  refused for its digest does the same.
+- **The steward's question is answered for good once.** `zz-steward.spec.ts`
+  is named to sort last, and its test runs in the last project alone: the
+  fleet asks `dev-1` once, and the answer that the steward applies closes
+  it. Every other test of that question undoes what it sent.
 
 **The gateway's limit by address.** Every test of a run comes from one
 address, which the gateway gives 300 requests a minute with bursts of 60
