@@ -40,7 +40,11 @@
 //    would be nothing. A `!` directly before a link is dropped: an image is
 //    a link, and is never fetched. Anything else leaves the `[`, and the
 //    `!`, as text, so an image written with no words for it stands as it
-//    was written.
+//    was written. And the source of a link that is none for its label draws
+//    no link either: from its `[`, or the `!` before it, to the `)` that ends
+//    its destination, rule 3 is off, in a strong or an emphasis that opens
+//    there too, so that an address in angle brackets written as its
+//    destination is text.
 // 5. Strong and emphasis. A run of `*`, or of `_`, of length 2 is the strong
 //    delimiter and of length 1 the emphasis delimiter; a longer run is text.
 //    A run opens when a character that is not white space follows it and,
@@ -64,8 +68,9 @@
 // rule 3 has taken the backticks that opened that code.
 //
 // Strong, emphasis and labels nest at most INLINE_DEPTH deep; deeper, their
-// marks are text. An address of rule 3 is read at any depth outside a label:
-// it holds one text and nothing is read inside it.
+// marks are text. An address of rule 3 is read at any depth outside a label
+// and outside the source of a link that is none for its label: it holds one
+// text and nothing is read inside it.
 //
 // White space is Unicode's (White_Space), a letter is \p{L} and a digit
 // \p{Nd}. Every mark is a character of ASCII, and a string is read here by
@@ -99,7 +104,7 @@ export const INLINE_DEPTH = 8;
 
 // The spans of `text`, in order: `[]` for a text of no characters.
 export function parseInline(text: string): InlineSpan[] {
-  return new Reader(text, 0, true).read();
+  return new Reader(text, 0, true, 0).read();
 }
 
 // The text a reader sees: each text and code span's text, and those of the
@@ -163,6 +168,10 @@ class Reader {
   readonly #depth: number;
   // Whether rules 3 and 4 are on: off in a label, and in everything inside one.
   readonly #links: boolean;
+  // The place before which rule 3 is off: just past the source of the last
+  // link that rule 4 found to be none for its label, 0 while there is none.
+  // The text is read from left to right, so one place says it.
+  #addressesFrom: number;
   readonly #spans: InlineSpan[] = [];
   // The text read since the last span, which is one text span when the next begins.
   #pending = "";
@@ -177,10 +186,13 @@ class Reader {
   // By delimiter (`*`, `**`, `_`, `__`), from a place: the first place at or after it where a run of it closes.
   readonly #closers = new Map<string, Map<number, number>>();
 
-  constructor(text: string, depth: number, links: boolean) {
+  // `addressesFrom` is the place of this text before which rule 3 is off, for
+  // a content that begins inside the source of a link that is none.
+  constructor(text: string, depth: number, links: boolean, addressesFrom: number) {
     this.#text = text;
     this.#depth = depth;
     this.#links = links;
+    this.#addressesFrom = addressesFrom;
   }
 
   read(): InlineSpan[] {
@@ -216,10 +228,10 @@ class Reader {
     return close + (end - at);
   }
 
-  // Rule 3: a `<` that begins an address, outside a label.
+  // Rule 3: a `<` that begins an address, outside a label and outside the source of a link that is none.
   #address(at: number): number | null {
     const text = this.#text;
-    if (!this.#links || !text.startsWith(ADDRESS_OPENS, at)) return null;
+    if (!this.#links || at < this.#addressesFrom || !text.startsWith(ADDRESS_OPENS, at)) return null;
     const start = at + ADDRESS_OPENS.length;
     let end = start;
     while (end < text.length && text[end] !== "<" && text[end] !== ">" && !WHITE_SPACE.test(text.charAt(end))) end++;
@@ -239,10 +251,13 @@ class Reader {
     if (close >= text.length) return null;
     const end = this.#destinationEnd(close);
     if (end < 0) return null;
-    const children = new Reader(text.slice(open + 1, close), this.#depth + 1, false).read();
+    const children = new Reader(text.slice(open + 1, close), this.#depth + 1, false, 0).read();
     // A label with nothing to read holds no bracket, so it is read here for this `[` alone: twice where a `!`
-    // stands before it, at the `!` and at the `[`.
-    if (!TO_READ.test(inlineText(children))) return null;
+    // stands before it, at the `!` and at the `[`. Its source, up to the `)`, is read on as text is, with rule 3 off.
+    if (!TO_READ.test(inlineText(children))) {
+      this.#addressesFrom = Math.max(this.#addressesFrom, end + 1);
+      return null;
+    }
     this.#add({ type: "link", dest: text.slice(close + 2, end), children });
     return end + 1;
   }
@@ -257,7 +272,8 @@ class Reader {
     if (length <= 2 && this.#depth < INLINE_DEPTH && this.#opens(mark, at, end)) {
       const close = this.#closer(mark, length, end);
       if (close < text.length) {
-        this.#add({ type: length === 2 ? "strong" : "em", children: new Reader(text.slice(end, close), this.#depth + 1, this.#links).read() });
+        const inside = new Reader(text.slice(end, close), this.#depth + 1, this.#links, Math.max(0, this.#addressesFrom - end));
+        this.#add({ type: length === 2 ? "strong" : "em", children: inside.read() });
         return close + length;
       }
     }
