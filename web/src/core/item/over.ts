@@ -15,7 +15,8 @@
 // browser would draw a modal dialog; a bar that has its options no more. So
 // no drawing shows a sheet over another item, no tap in one answers or drops
 // an item John did not open it on, and a sheet that went does not come back
-// by itself when its item does. The menu is its item's in the same way.
+// by itself when its item does. The menu is its item's in the same way, and
+// goes under a cover as a sheet does.
 //
 // A sheet's text is the page's own memory. At a purge of Positron text
 // (C1.6) the sheet of a Positron item goes, whatever is drawn: what John
@@ -125,11 +126,11 @@ export class ItemOver<O> {
   // What stands over the item in the drawing of `view`, `covered` while a
   // screen pushed over the item or the cover of a hidden page lies over it.
   // A sheet the drawing no longer offers (sheetStands), and a menu of
-  // another item than the one shown, is let go of here, for good: the
-  // drawing draws without it, and so does every later one.
+  // another item than the one shown or under a cover, is let go of here, for
+  // good: the drawing draws without it, and so does every later one.
   drawn(view: ItemView | null, covered: boolean): OverDrawn<O> {
     if (this.#sheet !== null && !sheetStands(this.#sheet, view, covered)) this.#let();
-    if (this.#menu !== null && view?.id !== this.#menu) this.#menu = null;
+    if (this.#menu !== null && (covered || view?.id !== this.#menu)) this.#menu = null;
     this.#drawn = this.#sheet;
     return { sheet: this.#sheet, menu: this.#menu !== null };
   }

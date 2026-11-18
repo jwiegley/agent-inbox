@@ -1066,6 +1066,9 @@ describe("what stands over the item's screen", () => {
     expect(over.drawn(m.view.get(), false).sheet?.kind).toBe("more-options");
     expect([over.drawn(m.view.get(), true).sheet, over.covers()]).toEqual([null, false]);
     expect(over.drawn(m.view.get(), false).sheet).toBeNull();
+    // The menu goes the same way: it is let go of under the cover, keeps no key from the item there, and is not open when the cover goes.
+    expect([over.toggleMenu(m.view.get()), over.drawn(m.view.get(), true), over.covers(), over.drawn(m.view.get(), false)]).toEqual([
+      true, { sheet: null, menu: false }, false, { sheet: null, menu: false }]);
     m.close();
   });
 
