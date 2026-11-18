@@ -76,6 +76,16 @@
 // (`refreshQueued`); the flush, the review's send and its discard each end
 // by reading it again.
 //
+// Every tab of the browser is the one device, with the one outbox, and a
+// tab knows only its own writes. So what another tab may have done is never
+// guessed at in the answer's favour: a hold is an answer's only where its
+// item's answer names it under the answer's own id, never by the hold alone;
+// an answer queued at the tap is undone only where its entry was taken out
+// with the lock held, and is otherwise one hera may hold; and a write whose
+// entry has left the outbox another way is let go (`holdsChanged`, `undo`,
+// `letGoOfTheGone`). The outbox itself lists the entries of this device
+// alone (store/outbox.ts).
+//
 // The flow belongs to one pairing. Once it is closed (`close`), it refuses
 // every write with C11.1's `device_revoked` line before anything is signed,
 // sends and keeps nothing, and drops every reply that comes back for a call
@@ -1135,11 +1145,11 @@ export class AnswerFlow {
   // the write's own, kept while its call is out and taken, its DELETE going
   // at once, once its Undo waits for a sync. A hold the flow has learned is
   // its own is never taken again for a later write, and other holds the flow
-  // did not place are passed over. A sync served at least 60 s
-  // after the request of such a write whose Undo waits, `serverTime` as
-  // `itemsChanged` takes it, that has brought no such hold drops it, since no
-  // answer on an item says its fate. An answer, a Reply and a held Chat are
-  // dropped by what their item says, never by their holds.
+  // did not place are passed over. A sync served at least 60 s after the
+  // request of such a write whose Undo waits, `serverTime` as `itemsChanged`
+  // takes it, that has brought no such hold drops it, since no answer on an
+  // item says its fate. An answer, a Reply and a held Chat are dropped by
+  // what their item says, never by their holds.
   holdsChanged(holds: readonly Hold[], serverTime: string | null): void {
     const serverMs = serverTime === null ? null : parseWireTime(serverTime);
     const deviceId = this.#deps.deviceId;
