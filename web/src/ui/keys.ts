@@ -111,6 +111,8 @@ export function undoTaker(item: KeyTaker | null, front: KeyTaker | null): KeyTak
 // What an item's screen does for its keys, each hand one thing the screen
 // already does for a press on a control of its own.
 export interface ItemHands {
+  // A key is John's input, as a press on the screen is: after an idle purge the screen then looks again for a Positron item's text.
+  input: () => void;
   // A digit, Y or N, and Return on an armed answer: the model's key, which answers a routine item and arms or confirms on a risky or protected one (S6.7).
   answer: (action: KeyAction) => void;
   // The down chevron's skip, and the up chevron's way back.
@@ -138,7 +140,9 @@ export interface ItemHands {
 const PAGE = 0.9;
 
 // The action `action` of the key map on an item's screen (section 8), done by
-// the screen's `hands`; it says whether the key was taken.
+// the screen's `hands`; it says whether the key was taken. Whatever the
+// action, and taken or not, the key is John's input, and the screen is told
+// so first (`input`).
 //
 // - choose, yes, no, confirm: the model's key.
 // - next, previous: the item is skipped, or the one before it shown.
@@ -157,6 +161,7 @@ const PAGE = 0.9;
 //
 // `open` is the stream's, and is not taken here.
 export function itemKey(action: KeyAction, hands: ItemHands): boolean {
+  hands.input();
   switch (action.type) {
     case "choose":
     case "yes":

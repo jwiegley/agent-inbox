@@ -677,6 +677,10 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("answer: (key) => void (busy.value ? undefined : current.key(key)),");
     expect(text).toContain("markRead: () => void (busy.value ? undefined : current.markRead(false)),");
     expect(text).toContain("undo: () => void current.undo(),");
+    // A key and a press are John's input alike, which the model is told of (touched, held by screenModel.test.ts; itemKey's input, by keys.test.ts).
+    expect(text).toContain("input: () => current.touched(),");
+    expect(text).toContain("const touched = (): void => current?.touched();");
+    expect(text).toContain("onPointerDown={touched}");
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current.disarm(),");
     // A sheet stands only while core says so (sheetStands, held by screenModel.test.ts), and never under a screen pushed over the item or the cover of a hidden page; one that stands no more is let go of.

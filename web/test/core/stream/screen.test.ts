@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { DrawnStream } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { headerParts, LinkArrival, returnStep, ReturnPlace, rowOfTag, standsAsSheet, streamScreen, titleRest } from "../../../src/core/stream/screen";
+import { headerParts, LinkArrival, returnStep, ReturnPlace, rowOfTag, standsAsSheet, stillWhere, streamScreen, titleRest } from "../../../src/core/stream/screen";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -277,6 +277,19 @@ describe("what the screen's parts take of it", () => {
     expect(plain.tag).toBeNull();
     plain.shows(false, POLL_TAG);
     expect(plain.tag).toBeNull();
+  });
+
+  // The screens' review, N5 (ruling Q23): Chat from a row asks hera to open
+  // the chat, and for its tag, which may each take seconds; the chat's screen
+  // is pushed only if the page still stands where the act began: the stream's
+  // screen still drawn, and the detail showing the item it showed then, or
+  // none as then.
+  it("anActOfTheStreamsEndsOnlyWhereThePageStillStandsWhereItBegan", () => {
+    expect([stillWhere(null, { tag: null }), stillWhere(POLL_TAG, { tag: POLL_TAG })]).toEqual([true, true]);
+    // John opened an item meanwhile, or another one, or closed the one that was open.
+    expect([stillWhere(null, { tag: POLL_TAG }), stillWhere(POLL_TAG, { tag: CLIO_MENU_TAG }), stillWhere(POLL_TAG, { tag: null })]).toEqual([false, false, false]);
+    // The stream's screen has gone: he is on an item in one column, or on another root.
+    expect([stillWhere(null, null), stillWhere(POLL_TAG, null)]).toEqual([false, false]);
   });
 
   // The screens' review, N9 (ruling Q21): a sheet is a modal dialog, which the

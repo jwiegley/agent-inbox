@@ -1189,6 +1189,10 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const opened = await session.flow.openChat(item);");
     expect(text).toContain('if (opened.type === "refused") return session.line.set(opened.line);');
     expect(text).toContain('push({ name: "item", tag }, { v: 1, item_id: opened.chatId });');
+    // The chat's screen is pushed only where the page still stands where the press was made (stillWhere, held by screen.test.ts): the screen notes where it stands at each drawing, and that it has gone.
+    expect(text).toContain("const item = writes.item(itemId), began = shownTag;");
+    expect(text).toContain('if (stillWhere(began, standing.current)) push({ name: "item", tag }, { v: 1, item_id: opened.chatId });');
+    expect(text).toMatch(/standing\.current = \{ tag: shownTag \};\n\s+useEffect\(\(\) => \(\) => \{\n\s+standing\.current = null;\n\s+\}, \[\]\);/);
     // Open pane pushes the item's screen with the session's id and the word of its view; Copy id copies the id.
     expect(text).toContain('push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });');
     expect(text).toContain('case "copyId": return void copyText(itemId);');

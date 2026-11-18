@@ -73,7 +73,7 @@ import { PointersDown } from "../../core/stream/pointers";
 import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
-import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, streamScreen } from "../../core/stream/screen";
+import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, stillWhere, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
 import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
 import { menuStands } from "../../core/stream/stillness";
@@ -187,6 +187,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const opener = useRef<HTMLElement | null>(null);
   // The one swipe of the list: its rows share it, so that one finger swipes one row at a time.
   const swipes = useMemo<SwipeSlot>(() => ({ held: null }), [session]);
+
+  // Where the page stands, as this screen was last drawn: the tag of the
+  // item the detail shows, null for none; and null once the screen has gone.
+  // An act that ends after a wait reads it, and ends only where the page
+  // still stands where it began (core's stillWhere).
+  const standing = useRef<{ tag: string | null } | null>(null);
+  standing.current = { tag: shownTag };
+  useEffect(() => () => {
+    standing.current = null;
+  }, []);
 
   // Runs `fn` once `ms` have passed, unless the screen has gone by then.
   const later = (fn: () => void, ms: number): void => {
@@ -468,14 +478,17 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // Chat, where it types nothing (S6.9): hera opens the chat, and the chat's
   // item is pushed. A refusal's line is this screen's to show, for 2 s, and
   // so is the line of a chat whose path cannot be had while hera is not heard.
+  // Each of the two may wait on hera for seconds: the chat's screen is pushed
+  // only where the page still stands where the press was made, and never
+  // over an item John has opened meanwhile or a root he has gone to.
   const chat = async (itemId: string): Promise<void> => {
-    const item = writes.item(itemId);
+    const item = writes.item(itemId), began = shownTag;
     if (item === null) return;
     const opened = await session.flow.openChat(item);
     if (opened.type === "refused") return session.line.set(opened.line);
     const tag = await session.tagOf(opened.chatId);
     if (tag === null) return session.line.set(L.offlineThatItemOpens);
-    push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
+    if (stillWhere(began, standing.current)) push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
   };
 
   // Open pane: the pane of the session that asks the item, pushed over it.

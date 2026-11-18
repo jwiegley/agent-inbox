@@ -412,6 +412,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       return true;
     }
     return itemKey(action, {
+      input: () => current.touched(),
       answer: (key) => void (busy.value ? undefined : current.key(key)),
       skip: () => current.skip(),
       previous: () => current.previous(),
@@ -573,12 +574,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     const box = event.currentTarget;
     if (box instanceof HTMLElement && box.scrollHeight > 0) current?.scrolled(((box.scrollTop + box.clientHeight) / box.scrollHeight) * 100);
   };
-  // A press on the screen of a Positron item whose text is not there: it is
-  // John's input, after which the page may hold that text again, and the
-  // model is asked to look once more.
-  const touched = (): void => {
-    if (screen?.bar.type === "loading") current?.refresh();
-  };
+  // A press on the screen is John's input, as a key is (itemKey's `input`):
+  // after an idle purge the page may hold a Positron item's text again, and
+  // the model looks once more where that text is not there.
+  const touched = (): void => current?.touched();
 
   // The sheet that is open, drawn, while the screen offers it (sheetStands).
   const drawSheet = (): VNode | null => {

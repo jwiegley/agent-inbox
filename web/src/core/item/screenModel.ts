@@ -533,6 +533,15 @@ export class ItemScreenModel {
     return outcome;
   }
 
+  // John's input on the screen, a press or a key. After an idle purge the
+  // page may hold Positron text again from his next input (section 8), which
+  // the session hears by itself; where the screen shows a Positron item
+  // whose text is not there, the model looks again at once, and the text is
+  // asked for. On any other screen nothing is drawn anew.
+  touched(): void {
+    if (this.view.get().screen?.bar.type === "loading") this.refresh();
+  }
+
   // John scrolled the context of the item shown to `percent` of its length (S6.12).
   scrolled(percent: number): void {
     const id = this.#pager.current;

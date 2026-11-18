@@ -143,7 +143,7 @@ describe("what the page's listener does with a press (section 8)", () => {
     const none = (): void => undefined;
     const step = keyStep({ tagName: "BUTTON" }, enter, ARMED);
     const taken = step.type === "hand" && itemKey(step.action, { answer: (action) => done.push(JSON.stringify(action)), skip: none, previous: none, press: () => false,
-      markRead: none, page: none, undo: none, shut: () => false, disarm: () => false, back: none, send: () => false });
+      markRead: none, page: none, undo: none, shut: () => false, disarm: () => false, back: none, send: () => false, input: none });
     expect([taken, done]).toEqual([true, ['{"type":"confirm"}']]);
   });
 
@@ -211,12 +211,15 @@ describe("what the page's listener does with a press (section 8)", () => {
 describe("the item's keys (section 8)", () => {
   // The hands of an item's screen, each noting what it was asked; `over` says
   // which control can be pressed, and whether a sheet or a menu is open.
-  function hands(over: { controls?: readonly string[]; open?: boolean; sheet?: boolean; armed?: boolean } = {}): { done: string[]; hands: ItemHands } {
+  function hands(over: { controls?: readonly string[]; open?: boolean; sheet?: boolean; armed?: boolean } = {}): { done: string[]; inputs: string[][]; hands: ItemHands } {
     const done: string[] = [];
+    // What had been done at each word of John's input.
+    const inputs: string[][] = [];
     const note = (word: string) => (): void => {
       done.push(word);
     };
-    return { done, hands: {
+    return { done, inputs, hands: {
+      input: () => void inputs.push([...done]),
       answer: (action) => done.push("answer:" + JSON.stringify(action)), skip: note("skip"), previous: note("previous"), markRead: note("markRead"), undo: note("undo"),
       press: (control) => {
         done.push("press:" + control);
@@ -246,6 +249,22 @@ describe("the item's keys (section 8)", () => {
     expect(actions.map((action) => itemKey(action, given))).toEqual(actions.map(() => true));
     expect(done).toEqual(['answer:{"type":"choose","index":2}', 'answer:{"type":"yes"}', 'answer:{"type":"no"}', 'answer:{"type":"confirm"}', "skip", "previous",
       "press:reply", "press:chat", "press:pane", "markRead", "page:0.9", "page:-0.9", "undo"]);
+  });
+
+  // The screens' review, N16 (ruling Q23): a key is John's input as a press
+  // is. The screen is told of it before the key's own hand acts, whatever the
+  // key and whether or not it is then taken, so that after an idle purge a
+  // key brings a Positron item's text back as a pointer does.
+  it("everyKeyIsJohnsInputBeforeItsHandActs", () => {
+    const { done, inputs, hands: given } = hands({ controls: [] });
+    const actions: KeyAction[] = [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "next" }, { type: "previous" }, { type: "reply" },
+      { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }, { type: "escape" }, { type: "send" }, { type: "open" }];
+    for (const action of actions) {
+      const before = [...done];
+      itemKey(action, given);
+      expect(inputs.at(-1), action.type).toEqual(before);
+    }
+    expect(inputs).toHaveLength(actions.length);
   });
 
   // Reply, Chat and Pane do nothing where their control is absent or disabled, and the key is then not taken.

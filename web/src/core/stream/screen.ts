@@ -96,6 +96,17 @@ export function standsAsSheet(what: "filter" | "review", layout: Layout): boolea
   return what === "review" || layout === "one";
 }
 
+// Whether the page still stands where an act of the stream's began, one that
+// ends by pushing a screen after it has waited for hera, as Chat from a row
+// does: `began` is the tag of the item the detail showed at the press, null
+// for none, and `now` is the same of the stream's screen as it was last
+// drawn, null once that screen has gone. Where John has opened an item
+// meanwhile, or another one, or left the list, nothing is pushed over what
+// he is looking at.
+export function stillWhere(began: string | null, now: { tag: string | null } | null): boolean {
+  return now !== null && now.tag === began;
+}
+
 // The place John comes back to (the look-and-feel addendum, section 6: `Back
 // goes to the stream with that row selected`). Under 700 the item's screen
 // stands in the stream's place, so each open of a row takes the stream's

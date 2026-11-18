@@ -308,6 +308,41 @@ describe("the item screen's model: the plan's own cases", () => {
   });
 });
 
+describe("the item screen's model: John's input after an idle purge", () => {
+  // The screens' review, N16 (ruling Q23). After ten idle minutes the
+  // Positron text goes, and the page may hold it again from John's next key
+  // or press (section 8). The session hears of the input by itself; the
+  // screen tells the model, which looks again where it shows a Positron item
+  // whose text is not there, by a key as by a pointer.
+  it("johnsInputBringsAPositronItemsTextBackAfterAnIdlePurge", async () => {
+    await synced([item("c17-positron")]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options,
+      asker: { ...sample.asker, title: text.title } }));
+    session.setVisible(true);
+    const m = await opened(POSITRON);
+    expect([m.view.get().screen!.bar.type, readsOf(POSITRON)]).toEqual(["options", 1]);
+    // An input on a screen that waits for no text asks for nothing, and draws nothing anew.
+    const drawn = m.view.get();
+    m.touched();
+    expect([m.view.get() === drawn, readsOf(POSITRON)]).toEqual([true, 1]);
+    // Ten idle minutes: the purge, as the session's tick finds it due.
+    await clock.advance(10 * 60_000);
+    session.tick(clock.now()); m.refresh();
+    expect([session.holdsText, m.view.get().screen!.bar.type, m.view.get().shown]).toEqual([false, "loading", null]);
+    await settle();
+    expect(readsOf(POSITRON)).toBe(1);                                                // nothing is asked for while the page may hold no text
+    // John's next input: the session hears it, and the screen's word to the model brings the text back at once, not at the minute's tick.
+    session.inputNoted();
+    expect([session.holdsText, m.view.get().screen!.bar.type]).toEqual([true, "loading"]);
+    m.touched();
+    await settle();
+    expect([readsOf(POSITRON), m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([2, "options", "Retry the shard on gpu-7?"]);
+    m.close();
+  });
+});
+
 describe("the item screen's model: this client's own", () => {
   // A read that brings nothing is not asked again by the drawing that
   // follows it: only a newer version, a purge, hera heard anew or hera's own
