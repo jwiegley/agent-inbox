@@ -392,7 +392,14 @@ describe("RowContractTests.swift", () => {
     expect(swipes.menu).toHaveLength(7);
     expect(actions(item(YESNO)).menu).toEqual([OPEN, READ, OPEN_PANE, NOT_A_QUESTION, COPY_ID]);
     expect(actions(item(NOTICE)).menu, "a notice is not a question to report").toEqual([OPEN, READ, OPEN_PANE, COPY_ID]);
-    expect(actions(item(CHAT)).menu).toEqual([OPEN, DONE_FOR_NOW, CHAT_ACTION, OPEN_PANE, NOT_A_QUESTION, COPY_ID]);
+    // The Swift offers a chat's row Not a question too. It is a Mark read with the reason `noise`, and hera refuses
+    // every read of a `chat:` item (422 `use_done`: a chat leaves with Done for now), so here the row does not
+    // offer what can only be refused (the fix wave's ruling R6, the review's M8).
+    expect(actions(item(CHAT)).menu, "a chat leaves with Done for now").toEqual([OPEN, DONE_FOR_NOW, CHAT_ACTION, OPEN_PANE, COPY_ID]);
+    // Every chat among the samples, and beside them a question whose Chat opens one: that one is no chat, and keeps it.
+    for (const name of ["chat-discussion", "chat-dialogs", "chat-handover", "declared-chat", "prose-chat"])
+      expect(actions(item(name)).menu.some((action) => action.type === "notAQuestion"), name).toBe(false);
+    expect(actions(item("prose-yesno-chat")).menu.some((action) => action.type === "notAQuestion")).toBe(true);
     const gateway = item(NOTICE, { asker: { ...item(NOTICE).asker, session_id: null, title: null } });
     expect(actions(gateway).menu, "the gateway's own notice has no pane").toEqual([OPEN, READ, COPY_ID]);
     const sessionless = actions(unasked("c17-poll"));

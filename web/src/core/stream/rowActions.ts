@@ -54,7 +54,8 @@ export interface RowActions {
   // Chat where it opens a chat without a hold (`openChat`, `ownChat`).
   trailing: RowAction[];
   trailingFullSwipe: boolean;
-  // The menu: both swipes' actions, then Open pane, Not a question and Copy id, where they apply.
+  // The menu: both swipes' actions, then Open pane, Not a question and Copy
+  // id, where they apply: Not a question on anything but a notice and a chat.
   menu: RowAction[];
 }
 
@@ -121,7 +122,10 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
 
   const menu = [...leading, ...trailing];
   if (paneSession(item) !== null) menu.push({ type: "openPane" });
-  if (item.kind !== "notice") menu.push({ type: "notAQuestion" });
+  // Not a question is a Mark read with the reason `noise`: not for a notice,
+  // which asks nothing, nor for a chat, of which hera refuses every read
+  // (`use_done`: a chat leaves with Done for now).
+  if (item.kind !== "notice" && !chatItem) menu.push({ type: "notAQuestion" });
   menu.push({ type: "copyId" });
 
   return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu };
