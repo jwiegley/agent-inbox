@@ -28,11 +28,13 @@
 //   bar while one is on; what each row offers without being opened, its own
 //   buttons and its menu; the review of the answers not sent; and Select,
 //   which marks the notices picked read together; and, on touch, the swipe
-//   on a row (SwipeRow.tsx), whose answer is the session's swipe answer. A
-//   sheet among them, the review and in one column the filter, is closed
-//   when the root is covered: the browser draws a modal dialog above the
-//   cover, and the picture the system takes of a hidden page must hold
-//   nothing of an item;
+//   on a row (SwipeRow.tsx), whose answer is the session's swipe answer.
+//   Which of them stands over the list, the filter, the review or a row's
+//   menu, is core's own record (stream/over.ts), which the screen opens and
+//   shuts and reads in each drawing. A sheet among them, the review and in
+//   one column the filter, is let go of there when the root is covered: the
+//   browser draws a modal dialog above the cover, and the picture the system
+//   takes of a hidden page must hold nothing of an item;
 // - the selected row, which the keys act on (section 8): the page's one key
 //   listener hands this screen the key map's actions while it is in front.
 //   A row that takes the focus takes the selection, and the screen reads off
@@ -69,6 +71,7 @@ import { filterChoices } from "../../core/stream/choices";
 import { DrawnStream, KEPT_FOR_MS } from "../../core/stream/drawn";
 import type { Run } from "../../core/stream/local";
 import type { StreamView } from "../../core/stream/model";
+import { StreamOver } from "../../core/stream/over";
 import { PointersDown } from "../../core/stream/pointers";
 import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
@@ -76,11 +79,11 @@ import { RowWrites } from "../../core/stream/rowWrites";
 import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, stillWhere, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
 import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
-import { menuStands } from "../../core/stream/stillness";
-import type { OpenMenu, RowPress } from "../../core/stream/stillness";
+import type { RowPress } from "../../core/stream/stillness";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
+import { takerOf } from "../keys";
 import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import { EndLine } from "./EndLine";
@@ -175,9 +178,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   }, now), [session, now]);
   // What stands over the list: the filter, the review, and the menu of a
   // row, which is the menu of the version of the row it was opened on.
-  const filterOpen = useSignal(false);
-  const reviewOpen = useSignal(false);
-  const menuOf = useSignal<OpenMenu | null>(null);
+  // Core's record, which judges a menu by the rows as they were last drawn.
+  const over = useMemo(() => new StreamOver((id) => writes.still.movesOf(id)), [writes]);
   // The notices picked to be marked read together; null while Select is off.
   const picking = useSignal<ReadonlySet<string> | null>(null);
   // Moves on each time a wait may have had its time, which draws the screen again; and the timer that moves it, with when it is due.
@@ -429,22 +431,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     if (tag !== undefined) push({ name: "item", tag }, { v: 1, item_id: itemId });
   };
 
-  // The menu that is open is its row's: one whose row is not drawn is none,
-  // and neither is one whose row has been drawn anew for another version
-  // since it was opened (stream/stillness.ts's menuStands), which the
-  // drawing itself says.
-  const menuNow = (): string | null => {
-    const menu = menuOf.value;
-    return menu !== null && menuStands(menu, writes.still.movesOf(menu.id)) ? menu.id : null;
-  };
-  // Whether anything stands over the list.
-  const covered = (): boolean => filterOpen.value || reviewOpen.value || menuNow() !== null;
   // Shuts what stands over the list. The control that opened it takes the focus back once it has gone.
-  const shut = (): void => {
-    filterOpen.value = false;
-    reviewOpen.value = false;
-    menuOf.value = null;
-  };
+  const shut = (): void => over.shut();
 
   const toggle = (key: string): void => {
     const next = new Set(openGroups.value);
@@ -454,25 +442,18 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
 
   // The filter's button opens it, and shuts it.
   const toggleFilter = (event: MouseEvent): void => {
-    if (filterOpen.value) return shut();
-    shut();
-    opener.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-    filterOpen.value = true;
+    if (over.toggleFilter()) opener.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
   };
 
   // A row's More, or the context menu on it, opens the row's menu, and shuts the one that is open.
   const toggleMenu = (itemId: string, by: EventTarget | null): void => {
-    if (menuNow() === itemId) return shut();
-    shut();
-    opener.current = by instanceof HTMLElement ? by : null;
-    menuOf.value = { id: itemId, moves: drawn.digestMovesOf(itemId) };
+    if (over.toggleMenu(itemId, drawn.digestMovesOf(itemId))) opener.current = by instanceof HTMLElement ? by : null;
   };
 
   const review = (): void => {
-    shut();
     // The sheet is a modal dialog, which gives the focus back by itself.
     opener.current = null;
-    reviewOpen.value = true;
+    over.review();
   };
 
   // Chat, where it types nothing (S6.9): hera opens the chat, and the chat's
@@ -593,8 +574,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const onKey = (action: KeyAction): boolean => {
     stream.touched(now());
     if (action.type === "escape") {
-      if (!covered() && picking.value === null) return false;
-      if (covered()) shut();
+      if (!over.covers() && picking.value === null) return false;
+      if (over.covers()) shut();
       else picking.value = null;
       return true;
     }
@@ -618,16 +599,19 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     }
   };
   // The page's key listener finds this screen for as long as it stands, and
-  // always its latest drawing's handlers.
-  const taking = useRef({ covered, onKey });
-  taking.current = { covered, onKey };
+  // always its latest drawing's handlers. Whether anything stands over the
+  // list, under which only Escape reaches it, the taker reads off core's
+  // record at each press (takerOf), and this screen says nothing of it. No
+  // answer is armed on the stream.
+  const taking = useRef({ onKey });
+  taking.current = { onKey };
   useEffect(() => {
-    const taker: KeyTaker = { sheetOpen: () => taking.current.covered(), armed: () => false, act: (action) => taking.current.onKey(action) };
+    const taker = takerOf(over, { armed: () => false, act: (action) => taking.current.onKey(action) });
     keys.current = taker;
     return () => {
       if (keys.current === taker) keys.current = null;
     };
-  }, [keys]);
+  }, [keys, over]);
 
   const local = signalOf(session.local).value;
   const rowCopies = signalOf(session.rowCopies).value;
@@ -670,29 +654,22 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const selectedId = signalOf(selection.selected).value;
   // The one row that reads as selected.
   const marked = selectedRow(shownId, selectedId);
-  const menuId = menuNow();
   const picked = picking.value;
-  // What stands over the list, but a sheet while the root is covered: the
-  // drawing that covers the root draws none, which closes its dialog, and
-  // the effect that follows lets go of it, so that none opens again by
-  // itself when the page is shown.
-  const filtering = filterOpen.value && !(hidden && standsAsSheet("filter", layout));
-  const reviewing = reviewOpen.value && !(hidden && standsAsSheet("review", layout));
-  useEffect(() => {
-    if (!hidden) return;
-    if (standsAsSheet("filter", layout)) filterOpen.value = false;
-    if (standsAsSheet("review", layout)) reviewOpen.value = false;
-  }, [hidden, layout]);
+  // What stands over the list in this drawing, as core's record says, asked
+  // once the rows' writes are told of the drawing: a row's menu while its
+  // row is drawn for the version it was opened on, and the filter and the
+  // review, but a sheet while the root is covered. The record lets go here
+  // of what stands no more, so that the drawing that covers the root draws
+  // no sheet, which closes its dialog, and neither a sheet nor a menu opens
+  // again by itself. An open and a shut draw the screen again.
+  void signalOf(over.changes).value;
+  const stood = over.drawn(hidden, layout);
+  const menuId = stood.menu, filtering = stood.filter, reviewing = stood.review;
 
   // The selection follows its row: it is cleared once that row takes no
-  // key, and when the row was drawn anew for another version. And a menu
-  // that stands no more, its row no longer drawn or drawn for another
-  // version than it was opened on, is shut for good, so that it does not
-  // open again by itself when the row comes back.
+  // key, and when the row was drawn anew for another version.
   useEffect(() => {
     selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));
-    const menu = menuOf.value;
-    if (menu !== null && !menuStands(menu, writes.still.movesOf(menu.id))) menuOf.value = null;
   });
 
   // What stands over the list, by name. A panel of the list's own, the
@@ -703,15 +680,15 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // whose own press shuts it; a sheet is a modal dialog, which keeps the
   // focus and hears its scrim itself. Once nothing stands there, the control
   // that opened it has the focus again.
-  const over = menuId !== null ? "menu:" + menuId : filtering ? (standsAsSheet("filter", layout) ? "sheet" : "panel") : reviewing ? "sheet" : null;
+  const what = menuId !== null ? "menu:" + menuId : filtering ? (standsAsSheet("filter", layout) ? "sheet" : "panel") : reviewing ? "sheet" : null;
   useEffect(() => {
-    if (over === null) {
+    if (what === null) {
       opener.current?.focus();
       opener.current = null;
       return undefined;
     }
-    if (over === "sheet") return undefined;
-    list.current?.querySelector<HTMLElement>(over === "panel" ? ".menu button, .menu input, .menu select" : '.menu [data-focus="true"]')?.focus();
+    if (what === "sheet") return undefined;
+    list.current?.querySelector<HTMLElement>(what === "panel" ? ".menu button, .menu input, .menu select" : '.menu [data-focus="true"]')?.focus();
     const away = (event: PointerEvent): void => {
       const target = event.target;
       if (!(target instanceof Element) || target.closest(".menu") !== null || opener.current?.contains(target) === true) return;
@@ -719,7 +696,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     };
     document.addEventListener("pointerdown", away, true);
     return () => document.removeEventListener("pointerdown", away, true);
-  }, [over]);
+  }, [what]);
 
   const draw = (row: ScreenRow, run: Run): VNode => {
     switch (row.type) {

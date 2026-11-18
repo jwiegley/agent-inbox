@@ -18,17 +18,20 @@ import type { StreamFilter } from "../../src/core/stream/filter";
 import { NO_MARKS } from "../../src/core/stream/local";
 import type { LocalState } from "../../src/core/stream/local";
 import { StreamModel } from "../../src/core/stream/model";
+import { StreamOver } from "../../src/core/stream/over";
 import { rowActions } from "../../src/core/stream/rowActions";
 import type { RowAction, RowActions } from "../../src/core/stream/rowActions";
 import { RowWrites } from "../../src/core/stream/rowWrites";
 import { streamScreen } from "../../src/core/stream/screen";
 import type { ScreenRow } from "../../src/core/stream/screen";
+import { StreamSelection } from "../../src/core/stream/selection";
 import type { RowPress } from "../../src/core/stream/stillness";
 import { decodeHealth } from "../../src/core/wire/health";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { formatWireTime } from "../../src/core/wire/time";
+import { frontOf, keyDown, pressOf, takerOf } from "../../src/ui/keys";
 import { EndLine } from "../../src/ui/stream/EndLine";
 import { FilterBar } from "../../src/ui/stream/FilterBar";
 import { FilterForm } from "../../src/ui/stream/FilterSheet";
@@ -358,6 +361,57 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(answered).toEqual([POLL, SECOND]);
   });
 
+  // The lens seat's mutant M3 (the screens' review, U18): the stream's
+  // `sheetOpen` always false. Under a row's menu, the filter or the review,
+  // no key answers the selected row or marks it read, though the row is
+  // selected, has the focus and is on screen; Escape shuts what is open. The
+  // taker is the one the screen makes, of core's record of what stands over
+  // the list; the listener's step is keyDown; and a key that reaches the
+  // screen goes, as the screen sends it, to core's rows over a flow that
+  // notes what it is handed.
+  it("underWhatStandsOverTheListNoKeyAnswersARowAndEscapeShutsIt", () => {
+    const poll = item("c17-poll");
+    const model = new StreamModel(() => T0), drawn = new DrawnStream();
+    let now = T0;
+    const made: string[] = [];
+    const sent = (what: string): Promise<void> => {
+      made.push(what);
+      return new Promise(() => undefined);
+    };
+    const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key),
+      write: (op, shown) => sent(shown.item.id + " " + op.type) }, () => now);
+    model.update([poll], counts, null, NO_MARKS);
+    drawn.update(model, false, () => null);
+    writes.drew(streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
+      timeZone: LA }), (id) => drawn.digestMovesOf(id));
+    now += 5_000;
+    const selection = new StreamSelection();
+    selection.selected.set(POLL);
+    const over = new StreamOver((id) => writes.still.movesOf(id));
+    const handed: string[] = [];
+    const taker = takerOf(over, { armed: () => false, act: (action) => {
+      handed.push(action.type);
+      if (action.type === "escape") {
+        if (!over.covers()) return false;
+        over.shut();
+        return true;
+      }
+      return writes.key(action, selection, { model, openGroups: new Set<string>(), local: NO_MARKS, focused: () => POLL, inView: () => true }) !== null;
+    } });
+    const key = (name: string, on: string): boolean => keyDown({ tagName: on }, pressOf({ key: name, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false,
+      isComposing: false }), frontOf("stream", taker, null));
+    const opens: [string, () => void][] = [["menu", () => void over.toggleMenu(POLL, drawn.digestMovesOf(POLL))], ["filter", () => void over.toggleFilter()], ["review", () => over.review()]];
+    for (const [name, open] of opens) {
+      open();
+      expect(over.covers(), name).toBe(true);
+      for (const on of ["BUTTON", "BODY"]) for (const pressed of ["1", "2", "3", "y", "n", "e", "j", "o", "Enter"]) expect(key(pressed, on), name + " " + pressed + " " + on).toBe(false);
+      expect([handed, made], name).toEqual([[], []]);
+      expect([key("Escape", "BUTTON"), over.covers(), handed.splice(0), made], name).toEqual([true, false, ["escape"], []]);
+    }
+    // With nothing over the list the same digit answers the selected row.
+    expect([key("1", "BUTTON"), handed, made]).toEqual([true, ["choose"], [POLL + " answer 1"]]);
+  });
+
   it("aRiskyRowOffersOpenAndAStewardsItsChat", () => {
     const risky = item("d3-permission");
     const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], PERMISSION), controls: controlsOf(risky) })) as [El];
@@ -459,7 +513,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     for (const quiet of [{ type: "more" }, { type: "open" }, { type: "openPane" }, { type: "copyId" }] as const) expect(menuFocus([...writes, quiet]), quiet.type).toBe(actionCode(quiet));
     // The screen puts the focus there, and for the filter's panel on its first control.
     const screen = readText("src/ui/stream/StreamScreen.tsx");
-    expect(screen).toContain("list.current?.querySelector<HTMLElement>(over === \"panel\" ? \".menu button, .menu input, .menu select\" : '.menu [data-focus=\"true\"]')?.focus();");
+    expect(screen).toContain("list.current?.querySelector<HTMLElement>(what === \"panel\" ? \".menu button, .menu input, .menu select\" : '.menu [data-focus=\"true\"]')?.focus();");
   });
 
   it("everyActionHasItsCode", () => {
@@ -1119,12 +1173,10 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toContain("const place = useMemo(() => new ReturnPlace(), []);");
     expect(shell).toContain('if (framed && inFront.value !== null) place.inFront(layout.value === "one", inFront.value.tag);');
     expect(shell).toContain("place={place}");
-    // And the screen is told that the root is covered, under which it draws no sheet (standsAsSheet, held by screen.test.ts) and lets go of the one that was open.
+    // And the screen is told that the root is covered, which it hands to core's record of what stands over the list (stream/over.ts, held by over.test.ts): that record then
+    // gives the drawing no sheet, and lets go of the one that was open.
     expect(shell).toContain("push={push} hidden={covered.value} layout={layout.value}");
-    const list = readText("src/ui/stream/StreamScreen.tsx");
-    expect(list).toContain('const filtering = filterOpen.value && !(hidden && standsAsSheet("filter", layout));');
-    expect(list).toContain('const reviewing = reviewOpen.value && !(hidden && standsAsSheet("review", layout));');
-    expect(list).toMatch(/if \(!hidden\) return;\n\s+if \(standsAsSheet\("filter", layout\)\) filterOpen\.value = false;\n\s+if \(standsAsSheet\("review", layout\)\) reviewOpen\.value = false;/);
+    expect(readText("src/ui/stream/StreamScreen.tsx")).toContain("const stood = over.drawn(hidden, layout);");
     expect(shell.match(/new ReturnPlace\(/g)).toHaveLength(1);
     expect(shell).not.toContain("openedAt");
     expect(shell).toContain('end = line === null ? null : notices.showWhile(line, "warning");');
@@ -1273,10 +1325,17 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("if (id !== null) selection.focused(id, stream, openGroups.value);");
     expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>");
     expect(text).toContain("selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));");
-    // A row's menu is the menu of the version it was opened on (stillness.ts's menuStands): the drawing says whether it stands, and one that does not is shut.
-    expect(text).toContain("menuOf.value = { id: itemId, moves: drawn.digestMovesOf(itemId) };");
-    expect(text).toContain("return menu !== null && menuStands(menu, writes.still.movesOf(menu.id)) ? menu.id : null;");
-    expect(text).toContain("if (menu !== null && !menuStands(menu, writes.still.movesOf(menu.id))) menuOf.value = null;");
+    // What stands over the list, the filter, the review and a row's menu, is core's record (stream/over.ts, held by over.test.ts), made over the rows as they were last drawn:
+    // the screen opens and shuts them there, asks it what stands in each drawing once the rows are told of that drawing, and keeps no such state of its own. A row's menu is
+    // opened with the version of its row, on which alone it stands. The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by
+    // underWhatStandsOverTheListNoKeyAnswersARowAndEscapeShutsIt above): the screen spells no sheetOpen.
+    expect(text).toContain("const over = useMemo(() => new StreamOver((id) => writes.still.movesOf(id)), [writes]);");
+    expect(text).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(hidden, layout);\n  const menuId = stood.menu, filtering = stood.filter, reviewing = stood.review;");
+    expect(text.indexOf("writes.drew(screen, ")).toBeLessThan(text.indexOf("const stood = over.drawn(hidden, layout);"));
+    expect(text).toContain("if (over.toggleMenu(itemId, drawn.digestMovesOf(itemId))) opener.current = by instanceof HTMLElement ? by : null;");
+    expect(text).toContain("if (over.toggleFilter()) opener.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;");
+    expect(text).toContain("const taker = takerOf(over, { armed: () => false, act: (action) => taking.current.onKey(action) });");
+    expect(text).not.toMatch(/sheetOpen|menuStands|filterOpen|reviewOpen|menuOf/);
     expect(text).toContain("void session.flow.undo();");
     // One row reads as selected: the row the detail shows while it shows one, and otherwise the keys' row (selection.ts's selectedRow).
     expect(text).toContain("const marked = selectedRow(shownId, selectedId);");
