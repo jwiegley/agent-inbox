@@ -29,7 +29,7 @@ import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, 
 import { uniqueName } from "./support/gateway";
 import {
   answersOf, backToTheStream, goOffline, goOnline, loseAnswerOnce, member, open, openItem, openStream, option, outbox, question, queuedMark,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines, watch, WRITE_WAIT_MS,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, setVisibility, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // The lines of C11.7 and C11.1 that the offline paths show.
@@ -124,10 +124,20 @@ async function refusedAtTheTap(page: Page, strip: () => Promise<string[]>, id: s
 // clock is set to now again, so that the answer was given more than ten
 // minutes ago by the time the page signs anything. The answer as the outbox
 // keeps it.
+//
+// The item's wait (SETTLE_MS) begins anew when the clock reads earlier than
+// its last change, and a tap inside it is refused with nothing said. So,
+// once the clock is set back, the page is told that it is hidden and shown,
+// which draws the item again under the clock as it now reads: its options
+// are drawn waiting until that wait is over, and the click, which waits for
+// an enabled option, lands after it. The page is offline throughout, so it
+// signs nothing that reaches hera under the clock that is 700 s back.
 async function answerLongAgo(page: Page): Promise<unknown> {
   await goOffline(page);
   const back = Date.now() - SET_BACK_MS;
   await page.clock.setSystemTime(back);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
   await option(page, "1").click();
   const entry = await waiting(page);
   await page.clock.setSystemTime(Date.now());
