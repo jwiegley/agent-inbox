@@ -20,7 +20,10 @@
 // on the row does; the menu itself while it is open; and, while notices are
 // picked to be marked read together, a notice's checkbox before its control.
 // The actions and their names are core's (stream/rowActions.ts), and what
-// each does is the screen's.
+// each does is the screen's: the row hands it each press with the way it came,
+// by a button of the row's own, by the menu or by a swipe's button, and with
+// its click's own count, by which the screen judges whether the press may
+// start a write (stream/stillness.ts).
 //
 // On touch a row is swiped (S5.6), and what holds the touch is the row's
 // holder (SwipeRow.tsx): this draws what it is handed of the swipe. The row
@@ -39,6 +42,7 @@ import type { RowMark } from "../../core/stream/row";
 import { rowActionName } from "../../core/stream/rowActions";
 import type { RowAction, RowActions } from "../../core/stream/rowActions";
 import type { ScreenRow } from "../../core/stream/screen";
+import type { RowPress } from "../../core/stream/stillness";
 import { Icon } from "../Icon";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
@@ -50,12 +54,14 @@ export interface RowControls {
   actions: RowActions;
   // The row's menu is open.
   menuOpen: boolean;
-  // A write the row started is under way: its controls that start one wait.
+  // The row's writes wait: one it started is under way, or the row has just
+  // come to its place in the list (stream/stillness.ts). Its controls that
+  // start one are drawn waiting.
   busy: boolean;
   // Whether the row's notice is picked, while notices are picked and the row is one's; null otherwise.
   picked: boolean | null;
-  // An action of the row, by a button or by the menu.
-  onAct: (itemId: string, action: RowAction) => void;
+  // An action of the row, by a button, by the menu or by a swipe, and how the press came.
+  onAct: (itemId: string, action: RowAction, press: RowPress) => void;
   // The row's menu is asked for, or asked to shut: by More, with the button
   // pressed, or by the context menu on the row, with none.
   onMenu: (itemId: string, opener: EventTarget | null) => void;
@@ -77,8 +83,8 @@ export interface RowSwipe {
   onPointerMove: (event: PointerEvent) => void;
   onPointerUp: (event: PointerEvent) => void;
   onPointerCancel: (event: PointerEvent) => void;
-  // A tap on one of the edge's buttons.
-  onAct: (action: RowAction) => void;
+  // A tap on one of the edge's buttons, with the count of its click.
+  onAct: (action: RowAction, clicks: number) => void;
 }
 
 export interface RowProps {
@@ -130,10 +136,11 @@ function Mark({ mark }: { mark: RowMark }): VNode {
 // commits; it is the look's primary button where hera recommends it. Any
 // other act stands back, as an icon of the look's alone where it has one,
 // and under its words where it has none. Each is named by core's name for
-// its action, which for an answer says the option whole.
-function ActionButton({ action, busy, swiped, onAct }: { action: RowAction; busy: boolean; swiped?: boolean; onAct: (action: RowAction) => void }): VNode {
+// its action, which for an answer says the option whole. A press is handed
+// on with the count of its click, the event's `detail`.
+function ActionButton({ action, busy, swiped, onAct }: { action: RowAction; busy: boolean; swiped?: boolean; onAct: (action: RowAction, clicks: number) => void }): VNode {
   const icon = actionIcon(action);
-  const act = (): void => onAct(action);
+  const act = (event: MouseEvent): void => onAct(action, event.detail);
   const waits = busy && startsWrite(action);
   const data = { action: actionCode(action) };
   const testid = swiped === true ? "swipe-action" : "row-action";
@@ -163,7 +170,9 @@ export function Row(props: RowProps): VNode {
   const controls = props.controls;
   const swipe = controls === undefined ? undefined : props.swipe;
   const picked = controls?.picked ?? null;
-  const act = (action: RowAction): void => controls?.onAct(row.itemId, action);
+  // A press on one of the row's own buttons, and one on an item of its menu.
+  const act = (action: RowAction, clicks: number): void => controls?.onAct(row.itemId, action, { by: "button", clicks });
+  const menuAct = (action: RowAction, clicks: number): void => controls?.onAct(row.itemId, action, { by: "menu", clicks });
   // The browser's own menu gives way to the row's.
   const menuAsked = (event: MouseEvent): void => {
     event.preventDefault();
@@ -247,7 +256,7 @@ export function Row(props: RowProps): VNode {
           )}
         </div>
       )}
-      {controls !== undefined && controls.menuOpen && <RowMenu actions={controls.actions.menu} busy={controls.busy} onAct={act} />}
+      {controls !== undefined && controls.menuOpen && <RowMenu actions={controls.actions.menu} busy={controls.busy} onAct={menuAct} />}
     </li>
   );
 }

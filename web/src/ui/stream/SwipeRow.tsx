@@ -76,16 +76,18 @@ export interface SwipeSlot { held: SwipeHolder | null }
 export interface SwipeHost {
   // The row's actions as they are drawn now.
   actions: () => RowActions;
-  // A write the row started is under way.
+  // The row's writes wait (Row's `busy`).
   busy: () => boolean;
   // What the row is to draw of the swipe; called when that changes.
   draw: (drawn: SwipeDrawn) => void;
   // The row's offset under the finger, in pixels, a swipe from the trailing edge with a minus; null takes it back.
   setOffset: (px: number | null) => void;
-  // An answer by a swipe: by a full one, or by a tap on a button a swipe left.
-  onAnswer: (key: string, full: boolean) => void;
-  // Any other action of the row.
-  onAct: (action: RowAction) => void;
+  // An answer by a swipe: by a full one, or by a tap on a button a swipe
+  // left, with the count of the tap's click; a release is no click, and its
+  // count is 0.
+  onAnswer: (key: string, full: boolean, clicks: number) => void;
+  // Any other action of the row, with the same count.
+  onAct: (action: RowAction, clicks: number) => void;
 }
 
 // One row's touch. A finger that comes down on the row begins a swipe's
@@ -148,7 +150,7 @@ export class SwipeHolder {
     if (touch === null) return;
     const outcome = touch.session.up();
     this.#finish(outcome.type === "revealed" ? { swiping: false, edge: outcome.edge, label: null } : NO_SWIPE);
-    if (outcome.type === "committed") this.#act(outcome.action, true);
+    if (outcome.type === "committed") this.#act(outcome.action, true, 0);
   }
 
   // The browser took the finger's touch, as for a vertical pan.
@@ -161,11 +163,12 @@ export class SwipeHolder {
     if (this.#touch !== null) this.#finish(NO_SWIPE);
   }
 
-  // A tap on one of the buttons a release left: they go, and the action is
-  // done, an answer as a swipe's that was not full.
-  tap(action: RowAction): void {
+  // A tap on one of the buttons a release left, with the count of its
+  // click: they go, and the action is done, an answer as a swipe's that was
+  // not full.
+  tap(action: RowAction, clicks: number): void {
     this.shut();
-    this.#act(action, false);
+    this.#act(action, false, clicks);
   }
 
   // Shuts the buttons a release left. A swipe under way is not touched.
@@ -201,14 +204,14 @@ export class SwipeHolder {
     if (!this.#gone) this.#host.draw(next);
   }
 
-  // Does `action`. One that starts a write waits while a write of the row's
-  // is under way, as the row's own buttons do. A full swipe commits an answer
-  // or a Read and nothing else: no other action stands first on an edge that
+  // Does `action`. One that starts a write waits while the row's writes
+  // wait, as the row's own buttons do. A full swipe commits an answer or a
+  // Read and nothing else: no other action stands first on an edge that
   // offers one.
-  #act(action: RowAction, full: boolean): void {
+  #act(action: RowAction, full: boolean, clicks: number): void {
     if (this.#host.busy() && startsWrite(action)) return;
-    if (action.type === "answer") this.#host.onAnswer(action.key, full);
-    else if (!full || action.type === "read") this.#host.onAct(action);
+    if (action.type === "answer") this.#host.onAnswer(action.key, full, clicks);
+    else if (!full || action.type === "read") this.#host.onAct(action, clicks);
   }
 }
 
@@ -220,8 +223,9 @@ export interface SwipeRowProps extends Omit<RowProps, "controls" | "swipe"> {
   controls: RowControls;
   // The one swipe of the row's list.
   slot: SwipeSlot;
-  // An answer of the row's item by a swipe: by a full one, or by a tap on a button a swipe left.
-  onSwipeAnswer: (itemId: string, key: string, full: boolean) => void;
+  // An answer of the row's item by a swipe: by a full one, or by a tap on a
+  // button a swipe left, with the count of the tap's click, and 0 for a release.
+  onSwipeAnswer: (itemId: string, key: string, full: boolean, clicks: number) => void;
 }
 
 export function SwipeRow(props: SwipeRowProps): VNode {
@@ -236,8 +240,8 @@ export function SwipeRow(props: SwipeRowProps): VNode {
     busy: () => latest.current.controls.busy,
     draw: (next) => setDrawn(next),
     setOffset: (px) => setSwipe(px),
-    onAnswer: (key, full) => latest.current.onSwipeAnswer(latest.current.row.itemId, key, full),
-    onAct: (action) => latest.current.controls.onAct(latest.current.row.itemId, action),
+    onAnswer: (key, full, clicks) => latest.current.onSwipeAnswer(latest.current.row.itemId, key, full, clicks),
+    onAct: (action, clicks) => latest.current.controls.onAct(latest.current.row.itemId, action, { by: "swipe", clicks }),
   }, props.slot), [props.slot]);
 
   // The row goes: its touch ends with nothing done.
@@ -272,7 +276,7 @@ export function SwipeRow(props: SwipeRowProps): VNode {
   const swipe: RowSwipe = {
     swiping: drawn.swiping, edge: drawn.edge, label: drawn.label, onPointerDown: down,
     onPointerMove: (event) => holder.move(event), onPointerUp: (event) => holder.up(event), onPointerCancel: (event) => holder.cancel(event),
-    onAct: (action) => holder.tap(action),
+    onAct: (action, clicks) => holder.tap(action, clicks),
   };
   return (
     <Row row={props.row} run={props.run} kind={props.kind} since={props.since} selected={props.selected} arrived={props.arrived} fading={props.fading}
