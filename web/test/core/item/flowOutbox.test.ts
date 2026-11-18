@@ -126,6 +126,8 @@ const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer",
 const UNCERTAIN = "Uncertain: check the session", OFFLINE = "Offline", QUEUED = "Queued: sends when hera answers";
 const RECORDED = "\u2713 Recorded", POLL_LINE = "Answered 1 \u00B7 ares-pipeline \u00B7 Undo", NOTHING_TO_SEND = "Nothing to send.";
 const PAUSED_ON_HERA = "Answers paused on hera.", CLIO_UNREACHABLE = "clio unreachable: answer when it is back.";
+// What a proxy between the page and hera answers for a gateway it cannot reach: a page of its own, and no body of C0.6's.
+const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>";
 
 // The path of the answer call of the item `id`, and of the Undo of the hold `id`.
 const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
@@ -968,6 +970,54 @@ describe("DeclaredPollContractTests.swift", () => {
 });
 
 describe("the outbox's flush: this client's own", () => {
+  // An entry leaves the outbox on hera's own refusal of its item or its
+  // answer, and on no other's (the design, 7.5 and section 4): what a proxy
+  // answers outside 2xx brings no body of C0.6's, so no code, and says
+  // nothing of the item. The entry is kept, the flush ends, and the strip
+  // says the answer still waits, `Queued: sends when hera answers`, never
+  // `Not sent`. hera's own 404 `not_found` removes its entry, and the flush
+  // goes on.
+  it("aProxysAnswerNeverRemovesAnEntryFromTheOutbox", async () => {
+    const twoQueued = async (): Promise<World> => {
+      const w = await world();
+      w.f.on("POST", ANSWER, { fail: true });
+      w.f.on("POST", answerOf(STQ), { fail: true });
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+      await w.clock.advance(1000);
+      expect(await w.flow.answer(show(sample(STQ)), "A", null, "screen")).toEqual({ type: "queued" });
+      // The steward question's Queued strip, with its Undo, has gone, which the flush's line would not replace.
+      await w.clock.advance(2000);
+      return w;
+    };
+    for (const status of [400, 404, 409, 413, 422, 502, 504]) {
+      const w = await twoQueued();
+      w.f.on("POST", ANSWER, { status, text: BAD_GATEWAY });
+      w.f.on("POST", answerOf(STQ), accepted(H, { target: STQ }));
+      await w.flow.flush();
+      expect([await targetsIn(w.outbox), queued(w), sending(w), posts(w.f).length], String(status)).toEqual([[POLL, STQ], [POLL, STQ], [], 3]);
+      expect(w.flow.strip.get(), String(status)).toEqual(outcome(w, QUEUED, POLL));
+      // The next flush sends it again, under its id.
+      w.f.on("POST", ANSWER, accepted(H2));
+      await w.flow.flush();
+      expect([await targetsIn(w.outbox), bodyOf(w.f, 3).answer_id], String(status)).toEqual([[], bodyOf(w.f, 0).answer_id]);
+    }
+
+    // hera's own word on the item: the entry goes, its line shows, and the flush goes on to the next.
+    const w = await twoQueued();
+    w.f.on("POST", ANSWER, refuses(404, "not_found", "Item not found."));
+    w.f.on("POST", answerOf(STQ), accepted(H, { target: STQ }));
+    await w.flow.flush();
+    expect([await targetsIn(w.outbox), queued(w), sending(w), posts(w.f).length]).toEqual([[], [], [STQ], 4]);
+
+    // From the review, John's Send of an entry a proxy answers: it still waits.
+    const old = await twoQueued();
+    await old.clock.advance(OUTBOX_WINDOW_MS);
+    const [first] = await old.flow.review();
+    old.f.on("POST", ANSWER, { status: 404, text: BAD_GATEWAY });
+    expect(await old.flow.sendReviewed(first!.id)).toEqual({ type: "queued" });
+    expect(await targetsIn(old.outbox)).toEqual([POLL, STQ]);
+  });
+
   // While one tab's flush has an entry on its way it holds the lock, and a
   // second tab's flush waits, sends nothing, and reads the outbox again when
   // its turn comes.

@@ -55,10 +55,18 @@
 // lines the device composed with it while it held the item's text
 // (`withholdPositronTitles`).
 //
-// What a failed call means: only one that got no answer may have reached
-// hera. One that was never sent, its target refused or its request never
-// built or signed, is refused at once: nothing is queued and nothing is
-// marked uncertain.
+// What a failed call means: only one that got no answer of hera's may have
+// reached hera. One that was never sent, its target refused or its request
+// never built or signed, is refused at once: nothing is queued and nothing is
+// marked uncertain. And only hera's own word is a refusal (the design, 7.5
+// and section 4): two proxies stand between the page and hera, and what one
+// of them answers outside 2xx brings no body of C0.6's, so no code
+// (`isHerasOwn`). Such an answer of 500 or more is the proxy's word that the
+// call got no answer of hera's, which may have taken it all the same: it is
+// read as a call that got no answer (`call`). One under 500 came from a proxy
+// that did not pass the request on: the write is refused, with the device's
+// own line, but nothing is concluded from it about the item or the hold, so
+// no entry leaves the outbox for it and no Undo is said done or too late.
 //
 // The outbox is a database, so what it holds is read after each write the
 // flow makes to it, and the flow's writes to it go one after another, in the
@@ -108,6 +116,7 @@ import { newUuid, shortId } from "../wire/ids";
 import { hasUnknownValues, withheldForm } from "../wire/item";
 import type { Answer, Escape, Item, Receipt } from "../wire/item";
 import type { JsonValue } from "../wire/json";
+import { isHerasOwn } from "../wire/refusal";
 import type { Refusal } from "../wire/refusal";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
@@ -201,8 +210,8 @@ const LOST_BOUND_MS = 60_000;
 const OFFLINE_LINE = L.offline(null);
 
 // The statuses with which hera refuses an entry of the outbox for itself, its
-// item or its body, and for good: the entry leaves the outbox. Any other
-// refusal keeps it.
+// item or its body, and for good: the entry leaves the outbox, where the
+// refusal is hera's own, with its code. Any other refusal keeps it.
 const ITEM_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409, 413, 422]);
 
 // The receipt states that put a sent text back into its sheet (C3.3): a
@@ -406,9 +415,9 @@ class TrackedWrite {
 
 // What a call came to.
 // - accepted: hera's answer, read.
-// - refused: hera answered outside 2xx.
+// - refused: an answer outside 2xx: hera's own refusal, with its code, or one under 500 that brought no body of C0.6's, with none.
 // - unreadable: hera answered 2xx, and its body could not be read as the call's answer: hera took the write.
-// - lost: no answer came. The request may or may not have reached hera.
+// - lost: no answer of hera's came: none at all, or one of 500 or more that brought no body of C0.6's. The request may or may not have reached hera.
 // - unsent: nothing was sent: the target was refused, or the request could not be built or signed.
 // - dropped: the pairing ended, before the call or before its reply, which is then shown, kept and sent on nowhere.
 type CallResult<R> = { type: "accepted"; value: R } | { type: "refused"; status: number; refusal: Refusal } | { type: "unreadable" } | { type: "lost" }
@@ -1227,15 +1236,19 @@ export class AnswerFlow {
   // `Sending {key}, given {HH:MM} offline`, with Undo, unless a newer write's
   // Undo strip is live; hera's 202 is then taken as a tap's is. An entry
   // leaves the outbox on hera's 202, replayed or not, on a 2xx the device
-  // cannot read, and on a refusal of the item or the answer itself (400, 404,
-  // 409, 413, 422), whose line shows for 2 s; the flush goes on. A 503 that
+  // cannot read, and on hera's own refusal of the item or the answer itself
+  // (400, 404, 409, 413, 422, with hera's code), whose line shows for 2 s;
+  // the flush goes on. A 503 that
   // names a scope, `host_unreachable` its item's host, `target_paused` its
   // item's session and `router_drift` its path, keeps the entry, and the
   // flush passes over it and every later entry in that scope, and goes on;
   // the next flush tries them again. Any other refusal (401, 403, 429, a
-  // 5xx), and a call that gets no answer, keeps every entry and ends the
-  // flush, and no flush sends before `retry_after_s` is over when hera gives
-  // one. An entry whose request was never sent, because it could not be
+  // 5xx), a call that gets no answer, and an answer outside 2xx that is not
+  // hera's own, whatever its status, since a proxy's 404 says nothing of the
+  // item, keeps every entry and ends the flush, the strip saying, of the last
+  // two, that the answer still waits; and no flush sends before
+  // `retry_after_s` is over when hera gives one. An entry whose request was
+  // never sent, because it could not be
   // built or signed, is kept and passed over. An answer without its key, its
   // path or its digest cannot be sent: it leaves the outbox with nothing
   // shown, so that its item is not queued for ever.
@@ -1564,12 +1577,16 @@ export class AnswerFlow {
 
   // Asks hera to drop `write`'s hold, and settles the device's side by its
   // answer. A 2xx says hera dropped it, whether or not its body can be read.
-  // 409 `hold_applied`: the hold took effect, and the write settles as an
-  // applied hold's does. 404 `hold_not_found`: hera holds nothing for it, so
-  // no end or receipt will come, and it ends, the text it carried back in
-  // its sheet. Any other refusal is of the request itself, and a DELETE that
-  // got no answer may not have reached hera: the hold stands, to be undone
-  // again while it can, or settled by its end.
+  // hera's own 409, `hold_applied`: the hold took effect, and the write
+  // settles as an applied hold's does. hera's own 404, `hold_not_found`: hera
+  // holds nothing for it, so no end or receipt will come, and it ends, the
+  // text it carried back in its sheet. Any other refusal of hera's is of the
+  // request itself, and a DELETE that got no answer of hera's may not have
+  // reached it, as one a proxy answered did not, whatever the status: the
+  // hold stands, and hera types the answer when it is due. So the strip
+  // offers the write's Undo again while the hold is in its window
+  // (`offerUndoAgain`), under hera's line, or `Offline` where hera said
+  // nothing; the hold's end settles it otherwise.
   async #cancel(write: TrackedWrite): Promise<UndoOutcome> {
     const holdId = write.holdId;
     if (holdId === null) return WAITING;
@@ -1582,15 +1599,18 @@ export class AnswerFlow {
           this.#cancelled(write);
           return UNDONE;
         case "refused": {
-          const line = reply.refusal.error.reason;
-          if (reply.status === 409) {
+          // A refusal that is not hera's own says nothing of the hold: `Offline`, as for a DELETE that got no answer.
+          const heras = isHerasOwn(reply.refusal), line = heras ? reply.refusal.error.reason : OFFLINE_LINE;
+          if (heras && reply.status === 409) {
             this.#settleApplied(write);
-          } else if (reply.status === 404) {
+          } else if (heras && reply.status === 404) {
             this.#end(write);
             this.#dropped(write, L.notSentSend);
             this.#putBackDraft(write, null);
           } else {
             write.undoRequested = false;
+            this.#offerUndoAgain(write, line);
+            return refused(line);
           }
           this.#showLate(line, "neutral", write.target, write);
           return reply.status === 404 ? UNDONE : refused(line);
@@ -1598,12 +1618,30 @@ export class AnswerFlow {
         case "lost":
         case "unsent":
           write.undoRequested = false;
-          this.#showLate(OFFLINE_LINE, "neutral", write.target, write);
+          this.#offerUndoAgain(write, OFFLINE_LINE);
           return refused(OFFLINE_LINE);
         case "dropped":
           return NOTHING;
       }
     });
+  }
+
+  // The Undo of `write` did not reach hera, or hera refused it for itself:
+  // the hold stands. While the write is tracked, its hold known and in its
+  // window, the strip offers its Undo again under `line`, which says why the
+  // first did not take, until the hold's `due_at`: a DELETE is safe to
+  // repeat, and without the button a phone has no way left to stop the
+  // answer. Past the window `line` shows for 2 s with no Undo. Neither
+  // replaces another write's live Undo strip. The line names no title, so
+  // nothing of it is withheld at a purge.
+  #offerUndoAgain(write: TrackedWrite, line: string): void {
+    if (this.#undoStripIsLive(write)) return;
+    const holdId = write.holdId;
+    if (holdId === null || !this.#isTracked(write) || !write.inWindow(this.#deps.now())) {
+      this.#showOutcome(line, "neutral", write.target);
+      return;
+    }
+    this.#show({ text: line, undoable: true, tone: "neutral", target: write.target, untilMs: write.dueAtMs, holdId }, write, null);
   }
 
   // What `item`, as of hera's `serverMs`, says of `write`, an answer whose
@@ -2502,20 +2540,25 @@ export class AnswerFlow {
         return { result: { type: "held", holdId: reply.value.hold_id }, goOn: true, passOver: null };
       }
       case "refused": {
-        const line = reply.refusal.error.reason, forGood = ITEM_REFUSALS.has(reply.status);
-        const scope = forGood ? null : this.#scopeNamed(reply.status, reply.refusal, entry);
+        // Only hera's own word on the item or the answer removes the entry. A
+        // refusal with no code of hera's, a proxy's, says nothing of either:
+        // the entry is kept, the flush ends, and the answer still waits,
+        // which the strip says in place of the device's `Not sent` line.
+        const heras = isHerasOwn(reply.refusal), forGood = heras && ITEM_REFUSALS.has(reply.status);
+        const line = reply.refusal.error.reason;
+        const scope = forGood || !heras ? null : this.#scopeNamed(reply.status, reply.refusal, entry);
         const waitS = reply.refusal.error.retry_after_s;
         if (!forGood && scope === null && waitS !== null) this.#retryNotBeforeMs = this.#deps.now() + waitS * 1000;
         const undoing = write.undoRequested;
         this.#changing(() => {
           this.#end(write);
-          if (!undoing) this.#showLate(line, "neutral", entry.target, write);
+          if (!undoing) this.#showLate(heras ? line : L.queued, "neutral", entry.target, write);
         });
         this.#tellIfChanged(reply, entry.target);
         // An entry the store keeps meets the same refusal at the next flush, and leaves then.
         if (forGood) await this.#leave(entry.id);
         else if (undoing && !(await this.#takeBack(entry, key))) return { result: QUEUED, goOn: scope !== null, passOver: scope };
-        return { result: refused(line), goOn: forGood || scope !== null, passOver: scope };
+        return { result: heras || undoing ? refused(line) : QUEUED, goOn: forGood || scope !== null, passOver: scope };
       }
       case "unreadable": {
         // hera has bound the id, as on a 202: the entry leaves the outbox.
@@ -2665,10 +2708,15 @@ export class AnswerFlow {
   }
 
   // Makes the call `endpoint` builds, and says what it came to. Only a call
-  // that got no answer may have reached hera unseen: one whose target was
-  // refused, and one that failed before it was signed, or as it was built,
-  // was never sent. The flow gives a call no signal, so none is aborted; one
-  // that were would be read as lost, since its request may have gone.
+  // that got no answer of hera's may have reached hera unseen: one whose
+  // target was refused, and one that failed before it was signed, or as it
+  // was built, was never sent. An answer of 500 or more with no body of
+  // C0.6's is no answer of hera's: something between the page and hera
+  // composed it, as a proxy does for a gateway it cannot reach or whose reply
+  // it lost, and the request may have gone through (the design, 7.5), so it
+  // is read as lost. hera's own 500 carries its code, and is its refusal.
+  // The flow gives a call no signal, so none is aborted; one that were would
+  // be read as lost, since its request may have gone.
   async #call<R>(endpoint: () => Endpoint<R>): Promise<CallResult<R>> {
     if (this.#closed) return { type: "dropped" };
     let reply: CallResult<R>;
@@ -2677,7 +2725,8 @@ export class AnswerFlow {
     } catch (error) {
       if (!(error instanceof GatewayError)) reply = { type: "unsent" };
       else if (error.kind === "notPaired") return { type: "dropped" };
-      else if (error.kind === "refused" && error.status !== null && error.refusal !== null) reply = { type: "refused", status: error.status, refusal: error.refusal };
+      else if (error.kind === "refused" && error.status !== null && error.refusal !== null)
+        reply = error.status >= 500 && !isHerasOwn(error.refusal) ? { type: "lost" } : { type: "refused", status: error.status, refusal: error.refusal };
       else if (error.kind === "decoding") reply = { type: "unreadable" };
       else if (error.kind === "target") reply = { type: "unsent" };
       else reply = { type: "lost" };

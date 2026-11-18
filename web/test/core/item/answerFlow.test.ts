@@ -125,6 +125,8 @@ const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer",
 // The lines the cases name more than once.
 const UNCERTAIN = "Uncertain: check the session", OFFLINE = "Offline", QUEUED = "Queued: sends when hera answers";
 const TOO_LATE = "Too late to undo: already sent.", RECORDED = "\u2713 Recorded", POLL_LINE = "Answered 1 \u00B7 ares-pipeline \u00B7 Undo";
+// What a proxy between the page and hera answers for a gateway it cannot reach: a page of its own, and no body of C0.6's.
+const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>";
 
 // The path of the answer call of the item `id`, and of the Undo of the hold `id`.
 const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
@@ -1827,6 +1829,104 @@ describe("the answer flow: this client's own", () => {
     expect([sending(ended), ended.flow.strip.get(), await ended.outbox.all()]).toEqual([[], null, []]);
   });
 
+  // Only hera's own word is a refusal (the design, 7.5 and section 4). Two
+  // proxies stand between the page and hera, and what one of them answers
+  // outside 2xx brings no body of C0.6's, so no code. Such an answer of 500 or
+  // more says only that the call got no answer of hera's, which may hold it
+  // all the same: a routine answer waits under its own id and `given_at`, and
+  // any other is uncertain, its item `sending`, until a sync settles it. One
+  // under 500 came from a proxy that did not pass the request on, and hera's
+  // own 500 carries its code: both are refusals, as they were.
+  it("aProxysAnswerOfFiveHundredOrMoreIsNoRefusalOfAnAnswer", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, { status: 502, text: BAD_GATEWAY });
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    const first = bodyOf(w.f, 0);
+    expect((await w.outbox.all()).map((entry) => [entry.id, entry.given_at])).toEqual([[first.answer_id, first.given_at]]);
+    expect([sending(w), queued(w), w.flow.strip.get()]).toEqual([[], [POLL], queuedStrip(w, POLL)]);
+    // It goes again under the same id, so that hera replays what it took.
+    w.f.on("POST", ANSWER, accepted(H));
+    await w.flow.flush();
+    expect([bodyOf(w.f, 1).answer_id, bodyOf(w.f, 1).given_at, bodyOf(w.f, 1).outbox]).toEqual([first.answer_id, first.given_at, true]);
+
+    // A risky answer never waits: it is uncertain, and hera's hold of it, named under its answer id, can be undone.
+    const risky = await world(), dialog = actable(item("d3-permission"));
+    risky.f.on("POST", answerOf(DIALOG), { status: 502, text: BAD_GATEWAY });
+    risky.f.on("DELETE", holdOf(H), cancelled(H, DIALOG));
+    expect(await risky.flow.answer(show(dialog), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([await risky.outbox.all(), sending(risky), queued(risky)]).toEqual([[], [DIALOG], []]);
+    expect(risky.flow.strip.get()).toEqual(outcome(risky, UNCERTAIN, DIALOG, "warning"));
+    risky.flow.itemsChanged([withAnswer({ ...dialog, state: "held" }, heldReceipt(POLL_LINE), firstAnswerId(risky.f),
+      { hold_id: H, due_at: formatWireTime(risky.clock.now() + 3000) })], null);
+    expect(await risky.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(risky.f), sending(risky)]).toEqual([[holdOf(H)], []]);
+
+    // A proxy's answer under 500, and hera's own 500, are refusals: nothing waits and nothing is uncertain.
+    const refusals: [Scripted, string][] = [[{ status: 404, text: BAD_GATEWAY }, "Not sent: hera refused (404)"],
+      [refuses(500, "internal", "Gateway error: nothing sent."), "Gateway error: nothing sent."]];
+    for (const [answer, line] of refusals) {
+      const g = await world();
+      g.f.on("POST", ANSWER, answer);
+      expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen"), line).toEqual({ type: "refused", line });
+      expect([await g.outbox.all(), sending(g), queued(g), g.flow.strip.get()], line).toEqual([[], [], [], outcome(g, line, POLL)]);
+    }
+  });
+
+  // An Undo that did not reach hera, or that hera refused for itself, leaves
+  // the hold as it stands, and hera types the answer when the hold is due.
+  // So the strip offers Undo again, under the line that says why, until the
+  // hold's `due_at`: on a phone the strip's button is the one way to it. A
+  // proxy's answer to the DELETE is no word of hera's, whatever its status:
+  // it reads `Offline`, and a proxy's 404 or 409 is never taken for hera's
+  // `hold_not_found` or `hold_applied`, which would say undone, or too late,
+  // of a hold that still stands.
+  it("anUndoThatDidNotReachHeraIsOfferedAgainWhileItsHoldStands", async () => {
+    const offered = (w: World, text: string): Strip => ({ text, undoable: true, tone: "neutral", target: POLL, untilMs: T0 + 3000, holdId: H });
+    const rateLimited: Scripted = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 1 s.", args: {}, retry_after_s: 1 } } };
+    const cases: [string, Scripted, string][] = [["a proxy's 502", { status: 502, text: BAD_GATEWAY }, OFFLINE], ["no answer", { fail: true }, OFFLINE],
+      ["a proxy's 404", { status: 404, text: BAD_GATEWAY }, OFFLINE], ["a proxy's 409", { status: 409, text: BAD_GATEWAY }, OFFLINE],
+      ["hera's own refusal of the request", rateLimited, "Too many requests: wait 1 s."]];
+    for (const [label, answer, line] of cases) {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H));
+      w.f.on("DELETE", holdOf(H), answer);
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      await w.clock.advance(1000);
+      expect(await w.flow.undo(), label).toEqual({ type: "refused", line });
+      expect([sending(w), w.flow.strip.get()], label).toEqual([[POLL], offered(w, line)]);
+      expect(offersUndoOfHold(w.flow.strip.get(), H), label).toBe(true);
+      // The strip's Undo sends the DELETE again, and hera's 200 undoes the hold.
+      w.f.on("DELETE", holdOf(H), cancelled(H));
+      expect(await w.flow.undo(), label).toEqual({ type: "undone" });
+      expect([sending(w), deletes(w.f), w.flow.strip.get()], label).toEqual([[], [holdOf(H), holdOf(H)], null]);
+    }
+
+    // Past the hold's `due_at` nothing is left to offer: the line shows for 2 s, with no Undo.
+    const late = await world();
+    late.f.on("POST", ANSWER, accepted(H));
+    const undoing = gate(late.f, "DELETE", holdOf(H), { status: 502, text: BAD_GATEWAY });
+    await late.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const undone = late.flow.undo();
+    await arrived(late.f, 2);
+    await late.clock.advance(3000);
+    undoing.open();
+    expect(await undone).toEqual({ type: "refused", line: OFFLINE });
+    expect(late.flow.strip.get()).toEqual(outcome(late, OFFLINE, POLL));
+
+    // Another write's live Undo strip is never replaced by it.
+    const two = await world();
+    two.f.on("POST", ANSWER, accepted(H));
+    const first = gate(two.f, "DELETE", holdOf(H), { status: 502, text: BAD_GATEWAY });
+    await two.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const firstUndo = two.flow.undo();
+    await arrived(two.f, 2);
+    two.f.on("POST", answerOf(MENU), accepted(H2, { target: MENU }));
+    await two.flow.answer(show(sample(MENU)), "1", null, "screen");
+    first.open();
+    expect(await firstUndo).toEqual({ type: "refused", line: OFFLINE });
+    expect(two.flow.strip.get()).toMatchObject({ undoable: true, target: MENU, holdId: H2 });
+  });
+
   // The flow itself keeps a risky, a protected and a Positron item's answer
   // from the outbox, offline at the tap and after a lost call: the outbox,
   // which would refuse each, is never asked, and the item is never `queued`,
@@ -2014,14 +2114,15 @@ describe("the answer flow: this client's own", () => {
     expect([w.flow.strip.get(), [...w.flow.itemsToWatch]]).toEqual([null, []]);
   });
 
-  // An Undo that could not be sent leaves the hold as it stands, as one that got no answer does.
+  // An Undo that could not be sent leaves the hold as it stands, as one that
+  // got no answer does, and the strip offers it again until the hold is due.
   it("anUndoThatWasNeverSentLeavesTheHoldToBeUndoneAgain", async () => {
     const w = await world();
     w.f.on("POST", ANSWER, accepted(H));
     w.f.on("DELETE", holdOf(H), { fail: true });
     await w.flow.answer(show(sample(POLL)), "1", null, "screen");
     expect(await w.flow.undo()).toEqual({ type: "refused", line: OFFLINE });
-    expect([sending(w), w.flow.strip.get()]).toEqual([[POLL], outcome(w, OFFLINE, POLL)]);
+    expect([sending(w), w.flow.strip.get()]).toEqual([[POLL], { text: OFFLINE, undoable: true, tone: "neutral", target: POLL, untilMs: T0 + 3000, holdId: H }]);
     w.f.on("DELETE", holdOf(H), cancelled(H));
     expect(await w.flow.undo()).toEqual({ type: "undone" });
     expect([sending(w), deletes(w.f).length]).toEqual([[], 2]);

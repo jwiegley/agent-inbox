@@ -134,6 +134,8 @@ const REPLIED = "Replied \u00B7 ares-pipeline \u00B7 Undo", CHAT_HELD = "Chat \u
 const NO_THEN_CHAT = "No, then chat \u00B7 ingest-worker-2 \u00B7 Undo";
 const FAST_TESTS = "Run only the fast tests: pytest -q -m 'not slow'.";
 const POLL_DIGEST = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
+// What a proxy between the page and hera answers for a gateway it cannot reach: a page of its own, and no body of C0.6's.
+const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>";
 
 // The paths of the calls of the item `id`, and of the Undo of the hold `id`.
 const replyOf = (id: string): string => "/v1/items/" + id + "/reply";
@@ -1904,6 +1906,40 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(PANE));
     expect([keptDraft(w, POLL).text, keptDraft(w, POLL).line, sending(w)]).toEqual(["Both.", PANE, []]);
     expect(w.flow.strip.get()).toEqual(outcome(w, PANE, POLL));
+  });
+
+  // A proxy's answer of 500 or more, which brings no body of C0.6's, is no
+  // refusal of hera's (the design, 7.5 and section 4): hera may have taken
+  // the text, so it is kept under its message id with `Not sent \u00B7 Send`,
+  // as after a call that got no answer, and goes again under that id, which
+  // hera replays. hera's own refusal keeps its line.
+  it("aProxysAnswerOfFiveHundredOrMoreKeepsTheTextUnderItsId", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { status: 502, text: BAD_GATEWAY });
+    expect(await w.flow.reply(show(dialog(POLL)), "Both, one migration.")).toEqual(refusedWith(NOT_SENT));
+    const kept = keptDraft(w, POLL);
+    expect([kept.text, kept.line, sending(w), await w.outbox.all()]).toEqual(["Both, one migration.", NOT_SENT, [], []]);
+    expect(w.flow.strip.get()).toEqual(outcome(w, NOT_SENT, POLL));
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED, { replayed: true }));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both, one migration."))).toBe(H);
+    expect(idsTo(w.f, replyOf(POLL))).toEqual([kept.messageId, kept.messageId]);
+
+    // A No, then chat's text likewise.
+    const c = await world();
+    c.f.on("POST", chatOf(PERMISSION), { status: 502, text: BAD_GATEWAY });
+    expect(await c.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false)).toEqual(notHeld(refusedWith(NOT_SENT)));
+    expect([keptDraft(c, PERMISSION).line, keptDraft(c, PERMISSION).form, sending(c)]).toEqual([NOT_SENT, "noThenChat", []]);
+
+    // Any other write is told `Offline`, as one whose call got no answer.
+    const r = await world();
+    r.f.on("POST", readOf(NOTICE), { status: 502, text: BAD_GATEWAY });
+    expect(await r.flow.write({ type: "read" }, show(sample(NOTICE)))).toEqual(refusedWith(OFFLINE));
+
+    // hera's own 500 is its word: the line is hera's.
+    const g = await world();
+    g.f.on("POST", replyOf(POLL), refuses(500, "internal", "Gateway error: nothing sent."));
+    expect(await g.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith("Gateway error: nothing sent."));
+    expect(keptDraft(g, POLL).line).toBe("Gateway error: nothing sent.");
   });
 
   // After hera's 409 `item_changed` the flow reads the item again, and the

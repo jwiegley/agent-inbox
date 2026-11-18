@@ -66,6 +66,7 @@ import { commitPairing } from "../store/db";
 import type { Commit } from "../store/db";
 import { toHex, utf8 } from "../wire/hex";
 import { newUuid } from "../wire/ids";
+import { isHerasOwn } from "../wire/refusal";
 import { codeFromPaste } from "./pairLink";
 
 // Where a pairing is.
@@ -189,7 +190,7 @@ async function linkOf(code: string): Promise<string> {
 // an answer outside 2xx that brought no body of C0.6's. That last one came
 // from something between the page and hera, and is no word of hera's.
 function refusalOf(error: unknown): { status: number | null; code: string; reason: string } | null {
-  if (!(error instanceof GatewayError) || error.refusal === null || error.refusal.error.code === "") return null;
+  if (!(error instanceof GatewayError) || error.refusal === null || !isHerasOwn(error.refusal)) return null;
   return { status: error.status, code: error.refusal.error.code, reason: error.refusal.error.reason };
 }
 
