@@ -452,7 +452,7 @@ time {
    row that is brought into view is brought clear of it. */
 .col--list > .scroll--last {
   padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
-  scroll-padding-bottom: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+  scroll-padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
 }
 
 /* A bar: Back where the screen was pushed, the heading or the title, then
@@ -594,10 +594,14 @@ time {
   }
 
   /* Beside a detail the strip is the detail's: the list keeps no room for
-     one, and its notice stands on the list's ground. */
+     one, and its notice stands on the list's ground. What the scroller
+     keeps at its foot is the bottom inset alone, and a row that is brought
+     into view is brought clear of that too: the two measures are one in
+     each rule, since the keys count a row as seen only above the scroller's
+     padding (the stream's inView). */
   .col--list > .scroll--last {
     padding-bottom: var(--inset-b);
-    scroll-padding-bottom: 0;
+    scroll-padding-bottom: var(--inset-b);
   }
 
   .col--list > .notice {

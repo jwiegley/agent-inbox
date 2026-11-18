@@ -542,8 +542,12 @@ describe("base.css", () => {
     expectDecls(base, ".col--list > .strip", { "align-self": "end", "z-index": "var(--z-bar)" });
     // The room at the scroller's foot is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold.
     const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
-    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "calc(var(--inset-b) + " + room + ")", "scroll-padding-bottom": "calc(" + room + ")" });
-    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "var(--inset-b)", "scroll-padding-bottom": "0" }, TWO);
+    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "calc(var(--inset-b) + " + room + ")", "scroll-padding-bottom": "calc(var(--inset-b) + " + room + ")" });
+    expectDecls(base, ".col--list > .scroll--last", { "padding-bottom": "var(--inset-b)", "scroll-padding-bottom": "var(--inset-b)" }, TWO);
+    // In each rule the room a row is brought clear of is the room the scroller keeps: the keys count a row as seen only above the scroller's padding
+    // (clearOfItsFoot), and a row that J brought into view flush with the foot, on a device with a bottom inset, would never count as seen.
+    for (const media of [undefined, TWO])
+      expect(decl(base, ".col--list > .scroll--last", "scroll-padding-bottom", media), media ?? "under 700").toBe(decl(base, ".col--list > .scroll--last", "padding-bottom", media));
     expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
       .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
     // No rule of the list's pane gives the notice or the strip a height, a margin or a place of its own outside the scroller's cell, by which it would take room again.
