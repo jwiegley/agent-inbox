@@ -1056,13 +1056,29 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenHoldsArrivalsByTouchAndByScrollAndTellsTheDrawnStreamOfEachChange", () => {
     expect(text).toContain('hold(true, "touch");');
-    expect(text).toContain('hold(false, "touch");');
+    expect(text.match(/hold\(false, "touch"\);/g)).toHaveLength(1);
     expect(text).toContain('hold(scroller.scrollTop > 0, "scroll");');
     expect(text).toContain('window.addEventListener("pointerup", lifted);');
     expect(text).toContain('window.addEventListener("pointercancel", lifted);');
     expect(text).toContain("onPointerDown={pressed}");
-    expect(text).toContain("drawn.update(stream, fingers.current.size > 0, (id) => session.stored(id));");
-    expect(text).toContain("drawn.expire(ticket, fingers.current.size > 0);");
+    expect(text).toContain("drawn.update(stream, fingers.current.any, (id) => session.stored(id));");
+    expect(text).toContain("drawn.expire(ticket, fingers.current.any);");
+    // The pointers down are core's record (stream/pointers.ts, held by pointers.test.ts), told of each that comes down with its type and
+    // whether it is the first of it, and the list lets go once none is down. A lift the page never hears does not leave it holding (N7):
+    // a capture lost at its element is a lift, the browser's own menu lets a mouse go, and a window that loses the focus or a page that
+    // is hidden lets every pointer go. A capture lost at the document, as when a row is drawn anew under a finger, is no lift.
+    expect(text).toContain("const fingers = useRef(new PointersDown());");
+    expect(text).toContain("fingers.current.down(event.pointerId, event.pointerType, event.isPrimary);");
+    expect(text).toMatch(/const released = \(\): void => \{\n\s+if \(!fingers\.current\.any\) hold\(false, "touch"\);\n\s+\};/);
+    expect(text).toContain("if (down.up(event.pointerId)) released();");
+    expect(text).toMatch(/const uncaptured = \(event: PointerEvent\): void => \{\n\s+if \(event\.target instanceof Element\) lifted\(event\);\n\s+\};/);
+    expect(text).toMatch(/const lost = \(\): void => \{\n\s+down\.lost\(\);\n\s+released\(\);\n\s+\};/);
+    expect(text).toMatch(/const menuAsked = \(\): void => \{\n\s+fingers\.current\.menuAsked\(\);\n\s+released\(\);\n\s+\};/);
+    for (const [target, type, listener] of [["window", "lostpointercapture", "uncaptured"], ["window", "blur", "lost"], ["document", "visibilitychange", "hidden"]] as const) {
+      expect(text, type).toContain(target + '.addEventListener("' + type + '", ' + listener + ");");
+      expect(text, type).toContain(target + '.removeEventListener("' + type + '", ' + listener + ");");
+    }
+    expect(text).toContain('if (document.visibilityState === "hidden") lost();');
     expect(text).toContain("}, KEPT_FOR_MS);");
     // The pill shows the held arrivals and takes the list to its top.
     expect(text).toMatch(/stream\.releaseHeld\(\);\n\s+list\.current\?\.closest\("\.scroll"\)\?\.scrollTo\(\{ top: 0 \}\);/);
@@ -1134,7 +1150,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // session's store for a kept row's item, the tag a row opens at, and a row's kind and age alone.
     expect(text).not.toMatch(/ItemCopies|mergeDisplay|rowVersion|Shown<|asDrawn|copies\.show/);
     expect(text.match(/session\.stored\(/g)).toHaveLength(3);
-    expect(text).toContain("drawn.update(stream, fingers.current.size > 0, (id) => session.stored(id));");
+    expect(text).toContain("drawn.update(stream, fingers.current.any, (id) => session.stored(id));");
     expect(text).toContain("const tag = session.stored(itemId)?.tag;");
     expect(text).toContain("const stored = session.stored(row.itemId);");
     expect(readText("src/core/stream/rowWrites.ts")).toMatch(/export function rowVersion\(item: Item\): Shown<Item> \{\n\s+return new ItemCopies\(\)\.show\(item\);\n\}/);
@@ -1233,7 +1249,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/row\?\.querySelector\("button"\)\?\.focus\(\);\n\s+row\?\.scrollIntoView\(\{ block: "nearest" \}\);/);
     // A row that takes the focus takes the selection.
     expect(text).toContain("if (id !== null) selection.focused(id, stream, openGroups.value);");
-    expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onFocusIn={focusTaken}>");
+    expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>");
     expect(text).toContain("selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));");
     // A row's menu is the menu of the version it was opened on (stillness.ts's menuStands): the drawing says whether it stands, and one that does not is shut.
     expect(text).toContain("menuOf.value = { id: itemId, moves: drawn.digestMovesOf(itemId) };");
@@ -1248,7 +1264,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
 
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {
     expect(text).toContain("const screen = streamScreen({");
-    expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onFocusIn={focusTaken}>');
+    expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>');
     expect(text).toContain('<h2 class="run-head label" data-run={run} data-testid={"run-" + run}>');
     expect(text).toContain("if (rows.length === 0) return null;");
     expect(text).toContain("{screen.clear !== null && <EndLine line={screen.clear} />}");

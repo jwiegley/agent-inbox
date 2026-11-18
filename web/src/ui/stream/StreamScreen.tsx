@@ -11,7 +11,9 @@
 // - which unreachable hosts' groups John has opened, each shut at first;
 // - the holding of arrivals (S5.7): while a pointer is down on the list, and
 //   while the list is scrolled away from its top; the pill shows what waits,
-//   and a press on it shows them at the top;
+//   and a press on it shows them at the top. Which pointers are down is
+//   core's record (stream/pointers.ts), which a lift the page never hears
+//   does not leave holding;
 // - which rows are on screen, whose Positron text the session then fetches;
 // - the row a link brought the page to, centred once and ringed for 4 s. The
 //   once is the page's (LinkArrival), since this screen is drawn anew at each
@@ -58,6 +60,7 @@ import { filterChoices } from "../../core/stream/choices";
 import { DrawnStream, KEPT_FOR_MS } from "../../core/stream/drawn";
 import type { Run } from "../../core/stream/local";
 import type { StreamView } from "../../core/stream/model";
+import { PointersDown } from "../../core/stream/pointers";
 import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
@@ -127,7 +130,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   const drawn = useMemo(() => new DrawnStream(), [session]);
   const list = useRef<HTMLDivElement>(null);
   // The pointers that are down on the list.
-  const fingers = useRef(new Set<number>());
+  const fingers = useRef(new PointersDown());
   // The timers that run: a kept row's two, and the ring's.
   const timers = useRef(new Set<number>());
   // The view the drawn stream was last told of, and which drawn stream that was.
@@ -193,14 +196,14 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   if (taken.current?.drawn !== drawn || taken.current.view !== view) {
     taken.current = { drawn, view };
     const before = keptIds();
-    const tickets = drawn.update(stream, fingers.current.size > 0, (id) => session.stored(id));
+    const tickets = drawn.update(stream, fingers.current.any, (id) => session.stored(id));
     if (tickets.length > 0) {
       const fresh = keptIds().filter((id) => !before.includes(id));
       later(() => {
         fading.value = new Set([...fading.value, ...fresh]);
       }, KEPT_FOR_MS);
       later(() => {
-        for (const ticket of tickets) drawn.expire(ticket, fingers.current.size > 0);
+        for (const ticket of tickets) drawn.expire(ticket, fingers.current.any);
         fading.value = new Set([...fading.value].filter((id) => !fresh.includes(id)));
       }, KEPT_FOR_MS + FADE_MS);
     }
@@ -224,23 +227,54 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   // cancelled, wherever that happens; and a screen that goes holds nothing.
   // It is a touch of the list, by which the filter's idle time is counted.
   const pressed = (event: PointerEvent): void => {
-    fingers.current.add(event.pointerId);
+    fingers.current.down(event.pointerId, event.pointerType, event.isPrimary);
     stream.touched(now());
     hold(true, "touch");
     seen(event);
   };
+  // The list lets its arrivals go once no pointer is down on it.
+  const released = (): void => {
+    if (!fingers.current.any) hold(false, "touch");
+  };
+  // The browser's own menu, asked for on the list, swallows a mouse's lift: the mouse is let go (stream/pointers.ts).
+  const menuAsked = (): void => {
+    fingers.current.menuAsked();
+    released();
+  };
+  // A lift the page never hears must not leave the list holding: besides a
+  // lift and a cancel, a capture that is lost, a window that loses the
+  // focus and a page that is hidden let the list go.
   useEffect(() => {
     const down = fingers.current;
     const lifted = (event: PointerEvent): void => {
-      if (!down.delete(event.pointerId) || down.size > 0) return;
-      hold(false, "touch");
+      if (down.up(event.pointerId)) released();
+    };
+    // A capture lost at its element is its pointer's lift. One lost at the
+    // document is that of an element taken out of the page, as a row drawn
+    // anew under a finger is: the finger may be down still, and the list
+    // goes on holding until its lift is heard.
+    const uncaptured = (event: PointerEvent): void => {
+      if (event.target instanceof Element) lifted(event);
+    };
+    const lost = (): void => {
+      down.lost();
+      released();
+    };
+    const hidden = (): void => {
+      if (document.visibilityState === "hidden") lost();
     };
     window.addEventListener("pointerup", lifted);
     window.addEventListener("pointercancel", lifted);
+    window.addEventListener("lostpointercapture", uncaptured);
+    window.addEventListener("blur", lost);
+    document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("pointerup", lifted);
       window.removeEventListener("pointercancel", lifted);
-      down.clear();
+      window.removeEventListener("lostpointercapture", uncaptured);
+      window.removeEventListener("blur", lost);
+      document.removeEventListener("visibilitychange", hidden);
+      down.lost();
       stream.setHolding(false, "touch");
       stream.setHolding(false, "scroll");
     };
@@ -656,7 +690,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   };
 
   return (
-    <div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onFocusIn={focusTaken}>
+    <div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>
       <Pill line={screen.pill} onShow={showHeld} />
       <div class="stream-tools">
         <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>
