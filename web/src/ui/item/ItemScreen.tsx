@@ -82,8 +82,8 @@ import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
-import { itemKey, takerOf } from "../keys";
-import type { KeyTaker } from "../keys";
+import { itemScreenKey, takerOf, takesItsKeys } from "../keys";
+import type { ItemScreenState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -366,61 +366,57 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   };
 
   // The keys (section 8). An action of the key map, while this screen is in
-  // front; it says whether the key was taken. Under a screen pushed over the
-  // item, on a chat, and before the item is known, only Escape is taken, and
-  // goes back. A key that answers or marks read is the model's, which takes
-  // none while its controls wait, and none is handed it while a write of
-  // this screen's is under way; Reply, Chat and Pane press the control
-  // itself, so that the key opens what the press opens, with that control as
-  // the opener, and nothing where the control is absent or disabled. Escape
-  // shuts what the record says stands over the item, and a sheet's send key
-  // sends the sheet that is open and drawn (the record's `standing`),
-  // wherever in it the focus is, and is not taken where none with a Send is.
+  // front; it says whether the key was taken. What the screen takes is plain
+  // code's to say (itemScreenKey of keys.ts), of what this drawing knows:
+  // under a screen pushed over the item, on a chat, and before the item is
+  // known, only Escape is taken, and goes back; and while a write of this
+  // screen's is under way no key answers or marks read. A key that answers
+  // or marks read is the model's, which takes none while its controls wait;
+  // Reply, Chat and Pane press the control itself, so that the key opens
+  // what the press opens, with that control as the opener, and nothing where
+  // the control is absent or disabled. Escape shuts what the record says
+  // stands over the item, and a sheet's send key sends the sheet that is
+  // open and drawn (the record's `standing`), wherever in it the focus is,
+  // and is not taken where none with a Send is.
   //
   // The controls that start a write are drawn waiting while such a write is
   // under way, and while the model says they wait.
   const holds = busy.value || view?.waits === true;
-  const beneath = covering !== undefined || view?.screen?.item.kind === "chat";
   const press = (which: "reply" | "chat" | "pane"): boolean => {
     const control = root.current?.querySelector<HTMLButtonElement>('button[data-testid="' + PRESSED[which] + '"]') ?? null;
     if (control === null || control.disabled) return false;
     control.click();
     return true;
   };
-  const onKey = (action: KeyAction): boolean => {
-    if (current === null || beneath) {
-      if (action.type !== "escape") return false;
-      back();
-      return true;
-    }
-    return itemKey(action, {
-      input: () => current.touched(),
-      answer: (key) => void (busy.value ? undefined : current.key(key)),
-      skip: () => current.skip(),
-      previous: () => current.previous(),
-      press,
-      markRead: () => void (busy.value ? undefined : current.markRead(false)),
-      page: (pages) => {
-        const box = scroller.current;
-        box?.scrollBy({ top: pages * box.clientHeight });
-      },
-      undo: () => void current.undo(),
-      shut: () => over.shut(),
-      disarm: () => current.disarm(),
-      back,
-      send: () => {
-        const standing = over.standing;
-        return standing !== null && send(standing);
-      },
-    });
-  };
+  const stands = (): ItemScreenState => ({ model: current !== null, covered: covering !== undefined, chat: view?.screen?.item.kind === "chat", busy: busy.value });
+  const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {
+    input: () => current?.touched(),
+    answer: (key) => void current?.key(key),
+    skip: () => current?.skip(),
+    previous: () => current?.previous(),
+    press,
+    markRead: () => void current?.markRead(false),
+    page: (pages) => {
+      const box = scroller.current;
+      box?.scrollBy({ top: pages * box.clientHeight });
+    },
+    undo: () => void current?.undo(),
+    shut: () => over.shut(),
+    disarm: () => current?.disarm() === true,
+    back,
+    send: () => {
+      const standing = over.standing;
+      return standing !== null && send(standing);
+    },
+  });
   // The page's key listener finds this screen for as long as it stands, and
   // always its latest drawing's handlers. A sheet or the menu, open over the
   // item, lets only Escape and a sheet's send key through: the taker reads
   // that off core's record at each press (takerOf), and this screen says
-  // nothing of it. An answer is armed while the screen says which.
+  // nothing of it. An answer is armed while the screen says which, and none
+  // while it takes no key of its row.
   const taking = useRef({ onKey, armed: false });
-  taking.current = { onKey, armed: !beneath && view?.armedKey !== null && view?.armedKey !== undefined };
+  taking.current = { onKey, armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };
   const keys = props.keys;
   useEffect(() => {
     const taker = takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) });

@@ -752,26 +752,28 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(shell).toContain("type.value = typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize));");
     expect(shell).toContain("data-type={type.value}");
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("return itemKey(action, {");
+    // What the screen takes of its keys is plain code (itemScreenKey, held by keys.test.ts: under a screen pushed over the item, on a chat and with no model only Escape, which goes
+    // back; while a write of the screen's own is under way no key that answers or marks read): the screen hands it what its drawing knows, and its hands.
+    expect(text).toContain("const stands = (): ItemScreenState => ({ model: current !== null, covered: covering !== undefined, chat: view?.screen?.item.kind === \"chat\", busy: busy.value });");
+    expect(text).toContain("const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {");
+    expect(text).not.toMatch(/itemKey\(|busy\.value \? undefined/);
     expect(text).toContain("keys.current = taker;");
     expect(text).toContain("if (keys.current === taker) keys.current = null;");
     expect(text).toContain("size: () => page.current.size,");
-    // A key that answers, or marks read, is the model's, which refuses while its controls wait (screenModel.test.ts); the screen hands it none while a write of its own is under way.
-    expect(text).toContain("answer: (key) => void (busy.value ? undefined : current.key(key)),");
-    expect(text).toContain("markRead: () => void (busy.value ? undefined : current.markRead(false)),");
-    expect(text).toContain("undo: () => void current.undo(),");
+    // A key that answers, or marks read, is the model's, which refuses while its controls wait (screenModel.test.ts).
+    expect(text).toContain("answer: (key) => void current?.key(key),");
+    expect(text).toContain("markRead: () => void current?.markRead(false),");
+    expect(text).toContain("undo: () => void current?.undo(),");
     // A key and a press are John's input alike, which the model is told of (touched, held by screenModel.test.ts; itemKey's input, by keys.test.ts).
-    expect(text).toContain("input: () => current.touched(),");
+    expect(text).toContain("input: () => current?.touched(),");
     expect(text).toContain("const touched = (): void => current?.touched();");
     expect(text).toContain("onPointerDown={touched}");
     // A screen pushed over the item covers it: the model is told, and takes no key and no write of its own screen's meanwhile (screenModel.test.ts, under a screen pushed
-    // over the item). The screen hands it none either: under such a screen, on a chat and before the item is known, Escape alone is taken, and goes back, so that J and K
-    // move no pass that John does not see. That gate is the screen's own, and these two lines are all that holds it here.
+    // over the item). The screen hands it none either, by itemScreenKey above, and says of no answer that it is armed while it takes no key of its row.
     expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covering !== undefined\);\n\s+\}, \[current, covering\]\);/);
-    expect(text).toContain('const beneath = covering !== undefined || view?.screen?.item.kind === "chat";');
-    expect(text).toMatch(/if \(current === null \|\| beneath\) \{\n\s+if \(action\.type !== "escape"\) return false;\n\s+back\(\);\n\s+return true;\n\s+\}/);
+    expect(text).toContain("armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };");
     // Escape lets the model's armed answer go before it goes back.
-    expect(text).toContain("disarm: () => current.disarm(),");
+    expect(text).toContain("disarm: () => current?.disarm() === true,");
     // What stands over the item, its sheet and its menu, is core's record (item/over.ts, held by screenModel.test.ts): the screen makes one over the session's purges, asks it in
     // each drawing what stands over the view drawn, under a screen pushed over the item or the cover of a hidden page too, and draws that. It keeps no sheet and no menu of its
     // own, judges none, and hears no purge for them.

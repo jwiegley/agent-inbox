@@ -11,8 +11,8 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
-import { fieldHasFocus, frontOf, itemKey, keyDown, keyStep, pressOf, pressesControl, takerOf, undoTaker } from "../../src/ui/keys";
-import type { ItemHands, KeyFront, KeyTaker } from "../../src/ui/keys";
+import { fieldHasFocus, frontOf, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, takerOf, takesItsKeys, undoTaker } from "../../src/ui/keys";
+import type { ItemHands, ItemScreenState, KeyFront, KeyTaker } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
@@ -325,6 +325,85 @@ describe("the item's keys (section 8)", () => {
     // With nothing armed Return is no key of the item's, and under an open sheet only Escape and the sending Return are.
     expect(keyAction(pressOf(event("Enter")), { ...on, armed: false })).toBeNull();
     expect(["1", "y", "r", "j", " ", "z", "e"].map((key) => keyAction(pressOf(event(key)), { ...on, sheetOpen: true }))).toEqual([null, null, null, null, null, null, null]);
+  });
+});
+
+// What stands between a key and an item's screen (section 8; the second
+// review of slice V): under a screen pushed over the item, on a chat, whose
+// screen draws no control of the item's, and before the item is known, the
+// screen takes Escape alone, which goes back; and while a write of the
+// screen's own is under way, no key answers or marks read. A chat's model
+// would take E, J and K (it refuses none of a chat's writes), so on a chat
+// this is all that keeps a key from a write and from a pass John does not
+// see. It is plain code, which these cases run; the screen calls it.
+describe("what an item's screen takes of its keys (section 8)", () => {
+  // The hands of an item's screen, each noting what it was asked.
+  function noted(): { done: string[]; hands: ItemHands } {
+    const done: string[] = [];
+    const note = (word: string) => (): void => {
+      done.push(word);
+    };
+    return { done, hands: { input: note("input"), answer: (action) => done.push("answer:" + action.type), skip: note("skip"), previous: note("previous"), markRead: note("markRead"),
+      undo: note("undo"), page: (pages) => done.push("page:" + String(pages)), back: note("back"),
+      press: (control) => {
+        done.push("press:" + control);
+        return true;
+      },
+      shut: () => {
+        done.push("shut");
+        return false;
+      },
+      disarm: () => {
+        done.push("disarm");
+        return false;
+      },
+      send: () => {
+        done.push("send");
+        return true;
+      } } };
+  }
+  const ACTIONS: KeyAction[] = [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "next" }, { type: "previous" }, { type: "reply" },
+    { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }, { type: "send" }, { type: "open" }];
+  const STANDS: ItemScreenState = { model: true, covered: false, chat: false, busy: false };
+  const BENEATH: [string, ItemScreenState][] = [["no model", { ...STANDS, model: false }], ["covered", { ...STANDS, covered: true }], ["chat", { ...STANDS, chat: true }],
+    ["chat, busy", { ...STANDS, chat: true, busy: true }], ["all", { model: false, covered: true, chat: true, busy: true }]];
+
+  it("underAPushedScreenOnAChatAndWithNoModelOnlyEscapeIsTakenAndGoesBack", () => {
+    for (const [name, state] of BENEATH) {
+      const { done, hands } = noted();
+      // No key answers, marks read, moves the pass, opens a sheet, undoes or sends; none is taken, and none is John's input to a model.
+      expect(ACTIONS.map((action) => itemScreenKey(action, state, hands)), name).toEqual(ACTIONS.map(() => false));
+      expect(done, name).toEqual([]);
+      // Escape goes back, and does nothing else: no sheet is shut and no answer let go, of a screen that shows none.
+      expect([itemScreenKey({ type: "escape" }, state, hands), done], name).toEqual([true, ["back"]]);
+      expect(takesItsKeys(state), name).toBe(false);
+    }
+  });
+
+  it("whileAWriteOfTheScreensOwnIsUnderWayNoKeyAnswersOrMarksRead", () => {
+    const busy = { ...STANDS, busy: true };
+    const { done, hands } = noted();
+    // The key is taken, so that the browser does nothing with it, and is John's input; no hand answers or marks read.
+    const writes: KeyAction[] = [{ type: "choose", index: 0 }, { type: "choose", index: 8 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "markReadOrDone" }];
+    expect(writes.map((action) => itemScreenKey(action, busy, hands))).toEqual(writes.map(() => true));
+    expect(done).toEqual(writes.map(() => "input"));
+    // Every other key is the screen's as ever: the pass, the controls pressed, the context, Undo, Escape and a sheet's send key.
+    done.length = 0;
+    const others: KeyAction[] = [{ type: "next" }, { type: "previous" }, { type: "reply" }, { type: "chat" }, { type: "pane" }, { type: "pageDown" }, { type: "undo" }, { type: "escape" },
+      { type: "send" }];
+    expect(others.map((action) => itemScreenKey(action, busy, hands))).toEqual(others.map(() => true));
+    expect(done.filter((word) => word !== "input")).toEqual(["skip", "previous", "press:reply", "press:chat", "press:pane", "page:0.9", "undo", "shut", "disarm", "back", "send"]);
+    expect(takesItsKeys(busy)).toBe(true);
+  });
+
+  it("anItemsScreenThatStandsTakesEveryKeyOfItsRowByItsHands", () => {
+    const { done, hands } = noted();
+    const all: KeyAction[] = [...ACTIONS, { type: "escape" }];
+    expect(all.map((action) => itemScreenKey(action, STANDS, hands))).toEqual(all.map((action) => itemKey(action, noted().hands)));
+    expect(done.filter((word) => word !== "input")).toEqual(["answer:choose", "answer:yes", "answer:no", "answer:confirm", "skip", "previous", "press:reply", "press:chat", "press:pane",
+      "markRead", "page:0.9", "page:-0.9", "undo", "send", "shut", "disarm", "back"]);
+    expect(done.filter((word) => word === "input")).toHaveLength(all.length);
+    expect(takesItsKeys(STANDS)).toBe(true);
   });
 });
 

@@ -6,7 +6,9 @@
 // screen is in front (frontOf). What a press does on a screen is core's
 // (core/app/keyMap.ts); here it is only said whether the press is the
 // screen's or the focused control's. And which hand of an item's screen each
-// action of the key map goes to (itemKey).
+// action of the key map goes to (itemKey), and what that screen takes of
+// them while it is covered, shows a chat, has no model yet, or has a write of
+// its own under way (itemScreenKey).
 import { keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyPress } from "../core/app/keyMap";
 
@@ -244,4 +246,47 @@ export function itemKey(action: KeyAction, hands: ItemHands): boolean {
     case "open":
       return false;
   }
+}
+
+// What stands between an item's screen and its keys, as the screen reads it
+// in a drawing.
+export interface ItemScreenState {
+  // The screen has its model: none before the item is known.
+  model: boolean;
+  // A screen pushed over the item covers it.
+  covered: boolean;
+  // The item shown is a chat, whose screen is a later plan's: this one draws no control of the item's.
+  chat: boolean;
+  // A write of the screen's own that leaves its item on screen is under way.
+  busy: boolean;
+}
+
+// Whether an item's screen takes the keys of its row at all: it has its
+// model, no screen is pushed over the item, and the item is no chat.
+// Otherwise it takes Escape alone, and says of no answer that it is armed.
+export function takesItsKeys(state: ItemScreenState): boolean {
+  return state.model && !state.covered && !state.chat;
+}
+
+// What an item's screen does with the action `action` of the key map, while
+// it is in front and `state` is as its drawing has it; it says whether the
+// key was taken.
+//
+// Under a screen pushed over the item, on a chat, and before the item is
+// known, only Escape is taken, and goes back: no key answers, marks read or
+// moves a pass that John does not see, and no hand but `back` is asked. The
+// model refuses its own screen's writes under a pushed screen, but none of a
+// chat's, so on a chat this is what keeps E, J and K from one.
+//
+// Otherwise the action goes to its hand (itemKey). While a write of the
+// screen's own is under way, a key that answers or marks read is still taken,
+// and is John's input, but no hand acts on it: the model is handed no second
+// write beside the one that is out.
+export function itemScreenKey(action: KeyAction, state: ItemScreenState, hands: ItemHands): boolean {
+  if (!takesItsKeys(state)) {
+    if (action.type !== "escape") return false;
+    hands.back();
+    return true;
+  }
+  return itemKey(action, state.busy ? { ...hands, answer: () => undefined, markRead: () => undefined } : hands);
 }
