@@ -448,6 +448,58 @@ describe("a letter sheet's words are kept while the sheet is away", () => {
     expect(new ConditionSheet(flow, () => changed, stamped).state.get().letter).toBeNull();
   });
 
+  // The second residual round's note on E4: a letter sheet that stays open
+  // while the version on screen changes, as when John takes `Changed, show
+  // new version` under it, sends no letter chosen on other words. At Send,
+  // where the version on screen was served under another digest than the one
+  // the letter was chosen on, the letter is dropped and nothing is sent: the
+  // sheet shows no letter chosen, with the condition as he typed it, and
+  // waits for a choice made on the words now shown. No line says so: the
+  // letter reads as unchosen. A version served under the same digest is the
+  // same question, and its Send goes.
+  it("aLetterChosenOnOtherWordsIsNotSentByASheetThatStayedOpen", async () => {
+    const { f, flow } = await world();
+    const kept = new KeptLetters();
+    const ready = item("steward-ready");
+    const changed = show({ ...ready, rev: ready.rev + 1, ask: "drop the idle workers or keep them?", display_digest: "0".repeat(64),
+      options: ready.options!.map((option) => ({ ...option, label: option.key === "A" ? "keep" : "drop both" })) });
+    let onScreen = steward;
+    const sheet = new ConditionSheet(flow, () => onScreen, kept);
+    sheet.choose("B"); sheet.type("only on the staging lock");
+    // The question changes under the same letters, and the sheet stays open over the new words, which still offer B.
+    onScreen = changed;
+    f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    await sheet.send();
+    expect(f.requests).toEqual([]);
+    expect(sheet.state.get()).toEqual({ letter: null, text: "only on the staging lock", line: null, sending: false, closed: false });
+    expect(kept.of(STEWARD)).toEqual({ letter: null, chosenOn: null, text: "only on the staging lock", line: null, positron: false });
+    // Send waits for a letter, and a second Send is none.
+    await sheet.send();
+    expect(f.requests).toEqual([]);
+    // Chosen again on the words now shown, the letter goes, with the condition, as an answer to that version.
+    sheet.choose("B");
+    await sheet.send();
+    expect(f.requests.map((request) => [request.method, request.path])).toEqual([["POST", ANSWER]]);
+    expect(bodyOfRequest(f.requests[0]!)).toMatchObject({ choice: "B", condition: "only on the staging lock", display_digest: await digestOfItem(changed.item) });
+    expect([sheet.state.get().closed, kept.of(STEWARD)]).toEqual([true, null]);
+
+    // A sheet that keeps its words in itself alone drops the letter the same way.
+    const alone = await world();
+    alone.f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    let shown = steward;
+    const own = new ConditionSheet(alone.flow, () => shown);
+    own.choose("A");
+    shown = changed;
+    await own.send();
+    expect([alone.f.requests, own.state.get().letter, own.state.get().closed]).toEqual([[], null, false]);
+    // The version the letter was chosen on, served again under the same digest at a later rev, is the same question: Send goes.
+    own.choose("A");
+    shown = show({ ...changed.item, rev: changed.item.rev + 1 });
+    await own.send();
+    expect(alone.f.requests.map((request) => bodyOfRequest(request).choice)).toEqual(["A"]);
+    expect(own.state.get().closed).toBe(true);
+  });
+
   // The second review of slice I: the letters' store knows the purge. A
   // Positron item's Send was out when the purge ran (the page hidden, the
   // idle purge), and came back refused, or having sent nothing: the sheet's

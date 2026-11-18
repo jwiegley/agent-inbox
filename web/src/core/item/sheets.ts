@@ -41,7 +41,10 @@
 // more. A letter is kept with the version it was chosen on, and comes back
 // only on a version hera served under the same digest: on any other the
 // words it was chosen for may have changed under the same key, and the sheet
-// opens with no letter. A Positron item's go at the purge (C1.6), and a
+// opens with no letter. The same holds of a sheet that stays open while the
+// version on screen changes: its Send drops a letter chosen on a version
+// served under another digest, and sends nothing until one is chosen on the
+// words shown. A Positron item's go at the purge (C1.6), and a
 // sheet whose Send was out across a purge writes none back. On an item's
 // screen the answer is the screen's model's to make (`answerWithCondition`),
 // which goes on from the item once it is taken, and which sends nothing,
@@ -318,13 +321,19 @@ export class ConditionSheet {
 
   // Send: the version on screen now is answered with the letter and the
   // condition, null when the field is empty, as an option's button answers
-  // it. It waits for a letter. A condition hera would refuse is refused
-  // here, with the line that says why, and nothing is sent. Where the answer
-  // is not made at all, the sheet stays open as it was.
+  // it. It waits for a letter. A letter the version on screen no longer
+  // offers, and one chosen on a version served under another digest than the
+  // one on screen now, as when the sheet stayed open while the question
+  // changed under it, is dropped: nothing is sent, the sheet shows no letter
+  // chosen, with the condition as it is, and waits for a choice made on the
+  // words now shown. A condition hera would refuse is refused here, with the
+  // line that says why, and nothing is sent. Where the answer is not made at
+  // all, the sheet stays open as it was.
   async send(): Promise<void> {
     const state = this.state.get(), shown = this.#shown();
     if (state.letter === null || state.sending || state.closed || shown === null) return;
-    if (!offers(shown.item, state.letter)) return this.#set({ ...state, letter: null });
+    const chosenOn = this.#chosenOn;
+    if (!offers(shown.item, state.letter) || chosenOn === null || !sameServedDigest(chosenOn, shown.item)) return this.#set({ ...state, letter: null });
     const condition = state.text === "" ? null : state.text;
     const unfit = condition === null ? null : conditionRefusal(condition);
     if (unfit !== null) return this.#set({ ...state, line: unfit });
