@@ -143,8 +143,10 @@ function entriesOf(records: readonly unknown[]): OutboxEntry[] {
 }
 
 // Whether the entry goes by itself at `nowMs`: it was given less than 600 s
-// before, and no more than 600 s after, to the millisecond.
-function goesByItself(entry: OutboxEntry, nowMs: number): boolean {
+// before, and no more than 600 s after, to the millisecond. `due` lists by
+// it, and whoever sends the entries one after another judges each by it
+// again as its turn comes.
+export function goesByItself(entry: OutboxEntry, nowMs: number): boolean {
   const given = parseWireTime(entry.given_at);
   return given !== null && given > nowMs - OUTBOX_WINDOW_MS && given <= nowMs + OUTBOX_WINDOW_MS;
 }

@@ -91,6 +91,7 @@ import { Cell } from "../observe";
 import { LOCK_OUTBOX } from "../ports";
 import type { LockPort } from "../ports";
 import type { DraftStore } from "../store/drafts";
+import { goesByItself } from "../store/outbox";
 import type { Outbox, OutboxEntry } from "../store/outbox";
 import type { Hold } from "../wire/events";
 import { newUuid, shortId } from "../wire/ids";
@@ -1190,7 +1191,10 @@ export class AnswerFlow {
   // that two tabs flush one after the other and never together, and a tab
   // whose turn comes second sends what the first could not. Holding the lock
   // it reads what is due afresh, and before each entry reads the entry again
-  // and passes over one that has gone. An entry is signed when it is sent.
+  // and passes over one that has gone, and one that is no longer due, its
+  // 600 s over while an earlier entry's call was out: the window is judged
+  // for each entry as its turn comes, since hera judges no answer's age and
+  // each call may take seconds. An entry is signed when it is sent.
   //
   // While an entry is on its way its item is `sending`, and the strip reads
   // `Sending {key}, given {HH:MM} offline`, with Undo, unless a newer write's
@@ -2352,6 +2356,9 @@ export class AnswerFlow {
         await this.#leave(entry.id);
         continue;
       }
+      // Judged again as it is read again: an earlier entry's call may have
+      // taken what was left of its 600 s, and it then waits for John's review.
+      if (!goesByItself(entry, this.#deps.now())) continue;
       if (this.#isOnItsWay(entry) || this.#scopesOf(entry).some((scope) => passedOver.has(scope))) continue;
       const sent = await this.#send(entry);
       if (sent.passOver !== null) passedOver.add(sent.passOver);

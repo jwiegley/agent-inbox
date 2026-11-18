@@ -1101,6 +1101,29 @@ describe("the outbox's flush: this client's own", () => {
     expect([postPaths(w.f), await w.outbox.all(), sending(w), queued(w)]).toEqual([[ANSWER], [], [POLL], []]);
   });
 
+  // The 600 s are judged again for each entry as the flush reads it again,
+  // not once for the flush: an entry that was due when the flush began, and
+  // is 600 s old once an earlier entry's slow call is back, does not go by
+  // itself. It is left in the outbox for John's review.
+  it("anEntryNoLongerDueWhenItsTurnComesWaitsForTheReview", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    await w.clock.advance(5_000);
+    expect(await w.flow.answer(show(sample(MENU)), "1", null, "screen")).toEqual({ type: "queued" });
+    w.knobs.offline = false;
+    await w.clock.advance(594_000);                                                     // the poll's answer is 599 s old, the menu's 594 s
+    expect((await w.outbox.due(w.clock.now())).map((entry) => entry.target)).toEqual([POLL, MENU]);
+    w.f.on("POST", ANSWER, async () => {
+      await w.clock.advance(10_000);                                                    // hera takes 10 s over the first
+      return accepted(H);
+    });
+    w.f.on("POST", answerOf(MENU), accepted(H2, { target: MENU }));
+    await w.flow.flush();
+    expect([postPaths(w.f), await targetsIn(w.outbox)], "the menu's answer, 604 s old at its turn, is not sent").toEqual([[ANSWER], [MENU]]);
+    expect([(await w.flow.review()).map((entry) => entry.target), w.flow.marks.get().notSent, queued(w)]).toEqual([[MENU], { blocking: 1, rest: 0 }, [MENU]]);
+  });
+
   // A lost answer under the Queued strip keeps the hold hera reported while
   // its call was out, and the write a flush sends it again by takes that hold
   // over: when John undoes the replay and its call is lost too, the Undo's
