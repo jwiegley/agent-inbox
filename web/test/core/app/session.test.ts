@@ -1211,6 +1211,31 @@ describe("InboxAppContractTests.swift", () => {
     expect([...b.session.stream.departedSince(read)]).toEqual([STQ]);
   });
 
+  // A live answer whose call was lost waits in the outbox, its item no
+  // longer `sending`. hera took it all the same, and its frames come after:
+  // the hold's, which names no answer id and is no answer's by itself, and
+  // the item's, which names the hold under the answer's id. The session
+  // shows the flow the item of every answer in the outbox, so the answer
+  // learns its hold, and John's Undo under the Queued strip sends its DELETE
+  // at once, with no further change. The page is hidden, so that no flush
+  // sends the entry again meanwhile.
+  it("theFlowIsShownTheItemOfALostAnswerThatWaitsInTheOutbox", async () => {
+    const b = await following();
+    b.f.on("POST", answerOf(POLL), { fail: true });
+    b.f.on("DELETE", holdOf(H), cancelled(H, "answer", POLL));
+    expect(await b.session.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    const answerId = String(bodiesTo(b.f, answerOf(POLL))[0]?.answer_id);
+    expect([sending(b), queued(b)]).toEqual([[], [POLL]]);
+    b.session.setVisible(false);
+    await b.session.changed(change({ holds: [hold(H, "answer", POLL, "held")] }));
+    await b.session.changed(frame(sample(POLL, { seq: 1013, rev: 2, state: "held", stream: null,
+      answer: answerOfDevice(answerId, { state: "held", code: null, text: null, at: null }, { path: "screen", hold_id: H, due_at: "2026-11-07T22:20:08.000Z" }) })));
+    expect(sentTo(b.f, "POST", answerOf(POLL))).toHaveLength(1);
+    expect(await b.session.flow.undo()).toEqual({ type: "waiting" });
+    await until(() => deletes(b.f).length === 1);
+    expect(deletes(b.f)).toEqual([holdOf(H)]);
+  });
+
   it("aRowResolvedElsewhereReachesTheScreenThoughTheFlushUpdatesTheStreamFirst", async () => {
     const b = await following();
     const read = generation(b);

@@ -574,16 +574,20 @@ export class AnswerFlow {
   }
 
   // The items whose snapshots the flow must be shown at each sync though no
-  // write marks them: each item with a sheet draft, so that a sync showing
-  // that hera took its text, or that the item is a Positron item now, reaches
-  // the draft; each Chat about this whose message id the flow keeps unbound,
-  // so that a sync showing hera took one binds it; each Positron item whose
-  // draft hera took on a lost call; and each steward's question whose answer
-  // of this device's is `sent` and not yet applied. Whoever feeds
-  // `itemsChanged` feeds their snapshots beside those of the items in
-  // `sending`.
+  // write marks them as `sending`: each item with a sheet draft, so that a
+  // sync showing that hera took its text, or that the item is a Positron item
+  // now, reaches the draft; each Chat about this whose message id the flow
+  // keeps unbound, so that a sync showing hera took one binds it; each
+  // Positron item whose draft hera took on a lost call; each steward's
+  // question whose answer of this device's is `sent` and not yet applied; and
+  // each item whose answer waits in the outbox, or under the Queued strip, so
+  // that the item's frame, which alone names a hold under its answer's id
+  // (`holdsChanged`), reaches a lost answer that hera holds all the same.
+  // Whoever feeds `itemsChanged` feeds their snapshots beside those of the
+  // items in `sending`.
   get itemsToWatch(): ReadonlySet<string> {
-    return new Set([...this.#drafts.keys(), ...this.#unsentChats.keys(), ...this.#taken.keys(), ...this.#awaitingSteward.values()]);
+    return new Set([...this.#drafts.keys(), ...this.#unsentChats.keys(), ...this.#taken.keys(), ...this.#awaitingSteward.values(),
+      ...this.#waiting.answers.map((entry) => entry.target), ...this.#writes.flatMap((write) => (write.outboxId === null ? [] : write.marks))]);
   }
 
   // Answers the version `shown` with the option `key`, and `condition` for a

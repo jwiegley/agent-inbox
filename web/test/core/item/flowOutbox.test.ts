@@ -1096,6 +1096,31 @@ describe("the outbox's flush: this client's own", () => {
     expect([await recordsIn(on.db), queued(c), on.f.requests]).toEqual([[], [], []]);
   });
 
+  // The item of each answer that waits in the outbox is one the flow must be
+  // shown at each sync (`itemsToWatch`), though no write makes it `sending`:
+  // a hold alone is no answer's, so the item's frame, which names the hold
+  // under the answer's id, is what tells a lost answer under the Queued strip
+  // that hera holds it. Shown that frame, the answer keeps the hold, and its
+  // Undo's DELETE goes at once.
+  it("theItemOfAnAnswerInTheOutboxIsShownToTheFlow", async () => {
+    const w = await world();
+    expect([...w.flow.itemsToWatch]).toEqual([]);
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(sample(STQ)), "A", null, "screen")).toEqual({ type: "queued" });
+    expect([...w.flow.itemsToWatch]).toEqual([STQ]);
+    w.knobs.offline = false;
+    w.f.on("POST", ANSWER, { fail: true });
+    w.f.on("DELETE", holdOf(H), cancelled(H));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect([sending(w), [...w.flow.itemsToWatch].sort()]).toEqual([[], [POLL, STQ].sort()]);
+    heraHolds(w, POLL, String(bodyOf(w.f, 0).answer_id), H);
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    await until(() => sending(w).length === 0);
+    expect(deletes(w.f)).toEqual([holdOf(H)]);
+    await w.flow.discardReviewed((await onlyId(w)));
+    expect([...w.flow.itemsToWatch]).toEqual([]);
+  });
+
   // A tab whose turn comes second sends what the first could not, under the same answer id.
   it("theTabWhoseTurnComesSecondSendsWhatTheFirstCouldNot", async () => {
     const on = await browser();
