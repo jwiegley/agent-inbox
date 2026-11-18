@@ -1,3 +1,6 @@
+import dataclasses
+import json
+
 import pytest
 from pathlib import Path
 
@@ -5,8 +8,9 @@ from agent_inbox import config
 from agent_inbox.config import DEV_WEB_ROOT, KEYS, WEB_KEYS, load_config
 
 NATIVE = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+# Production's file as John's decision of 2026-11-18 has it: one proxy, hera's own nginx, and so no forwarder (C0.7).
 PROD = ('listen = "loopback"\norigin = "https://inbox.vulcan.lan"\nweb_root = "/srv/inbox-web"\n'
-        'forwarders = ["192.168.1.2"]\n')
+        'forwarders = []\n')
 
 
 def cfg_of(tmp_path, text, env="prod"):
@@ -32,12 +36,26 @@ def test_production_loopback_requires_its_three_keys_and_reads_neither_lan_nor_w
     cfg = cfg_of(tmp_path, PROD)
     assert (cfg.listen, cfg.lan, cfg.wg, cfg.port) == ("loopback", "127.0.0.1", "127.0.0.1", 7443)
     assert (cfg.origin, cfg.origins, cfg.web_root, cfg.forwarders) == (
-        "https://inbox.vulcan.lan", ("https://inbox.vulcan.lan",), Path("/srv/inbox-web"), ("192.168.1.2",))
+        "https://inbox.vulcan.lan", ("https://inbox.vulcan.lan",), Path("/srv/inbox-web"), ())
     assert cfg_of(tmp_path, PROD + 'lan = "not an address"\nwg = 7\n') == cfg          # neither required nor read
     for key in WEB_KEYS:
         with pytest.raises(ValueError) as refused:
             cfg_of(tmp_path, without(key))
         assert str(refused.value) == f'gateway.toml: {key} is required with listen = "loopback"'
+
+
+def test_production_takes_an_empty_forwarders_which_it_still_requires_to_be_written(tmp_path):
+    # One proxy, hera's own nginx (John's decision of 2026-11-18): there is no forwarder, and `forwarders = []` says
+    # so on purpose. A file that leaves the key out is refused by the key's name, as before.
+    assert "forwarders = []\n" in PROD and cfg_of(tmp_path, PROD).forwarders == ()
+    assert "forwarders" not in without("forwarders")
+    with pytest.raises(ValueError) as refused:
+        cfg_of(tmp_path, without("forwarders"))
+    assert str(refused.value) == 'gateway.toml: forwarders is required with listen = "loopback"'
+    for named in (["192.168.1.2"], ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"]):   # a further proxy in front
+        fronted = cfg_of(tmp_path, without("forwarders") + f"forwarders = {json.dumps(named)}\n")
+        assert fronted.forwarders == tuple(named)
+        assert dataclasses.replace(fronted, forwarders=()) == cfg_of(tmp_path, PROD)
 
 
 @pytest.mark.parametrize("line", [
@@ -46,7 +64,7 @@ def test_production_loopback_requires_its_three_keys_and_reads_neither_lan_nor_w
     'origin = "https://inbox.vulcan.lan:70000"', 'origin = "https://john@inbox.vulcan.lan"',
     'origin = "https://inbox.vulcan.lan/pair"', 'origin = "https://inbox..lan"', "origin = 7",
     'web_root = "dist"', "web_root = 7",
-    "forwarders = []", 'forwarders = "192.168.1.2"', 'forwarders = ["vulcan.lan"]', 'forwarders = ["0.0.0.0"]',
+    'forwarders = "192.168.1.2"', "forwarders = [[]]", 'forwarders = ["vulcan.lan"]', 'forwarders = ["0.0.0.0"]',
     'forwarders = ["192.168.1.2", "192.168.1.2"]',
     'forwarders = ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"]'])
 def test_production_loopback_refuses_a_value_out_of_its_form_by_its_keys_name(tmp_path, line):
@@ -83,14 +101,15 @@ def test_each_refusal_of_a_value_out_of_its_form_says_its_rule_whole(tmp_path):
         'listen = "both"': 'listen must be "addresses" or "loopback"',
         'origin = "https://inbox.vulcan.lan/"': "origin must be of the form https://host[:port]",
         'web_root = "~no-such-user-of-this-machine/dist"': "web_root must be an absolute path",
-        "forwarders = []": "forwarders must be a list of 1 to 4 IPv4 addresses, each once"}
+        'forwarders = ["192.168.1.2", "192.168.1.2"]':
+            "forwarders must be a list of none to 4 IPv4 addresses, each once"}
     for line, sentence in said.items():
         with pytest.raises(ValueError) as refused:
             cfg_of(tmp_path, without(line.split(" = ")[0]) + line + "\n")
         assert str(refused.value) == "gateway.toml: " + sentence
     with pytest.raises(ValueError) as refused:
         cfg_of(tmp_path, 'listen = "loopback"\nforwarders = ["192.168.1.2", "192.168.1.2"]\n', "dev")
-    assert str(refused.value) == "gateway.toml: forwarders must be a list of 0 to 4 IPv4 addresses, each once"
+    assert str(refused.value) == "gateway.toml: forwarders must be a list of none to 4 IPv4 addresses, each once"
 
 
 # The whole-branch review of the web gateway: a browser's `location.origin` never spells its scheme's own port, and a

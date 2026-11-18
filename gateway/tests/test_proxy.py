@@ -1,6 +1,6 @@
-"""The client's address behind the two proxies (C0.7, CC-77; the web app's design, 5.6 row 6): `proxy.client_address`
-by its five rules, and the caps before authentication, which limit by that address in `loopback` mode and by the peer's
-in `addresses` mode, as before."""
+"""The client's address behind hera's nginx, alone as in production or with a further proxy in front of it (C0.7,
+CC-77; the web app's design, 5.6 row 6): `proxy.client_address` by its five rules, and the caps before authentication,
+which limit by that address in `loopback` mode and by the peer's in `addresses` mode, as before."""
 import asyncio
 import json
 import logging
@@ -13,23 +13,50 @@ from agent_inbox.health import Health
 from agent_inbox.limits import AddressLimiter
 from agent_inbox.logrule import log_event
 from agent_inbox.proxy import FORWARDED, client_address, limit_key, own_authority
-from tests.helpers import (ASSET, CTX_NOW, FORWARDER, WEB_ORIGIN, as_loopback, client_for, enrol, forwarded, make_ctx,
-                           run, sign_headers)
+from tests.helpers import (ASSET, CTX_NOW, FORWARDER, SET_UPS, WEB_ORIGIN, as_loopback, client_for, enrol, forwarded,
+                           make_ctx, run, sign_headers)
 
-V = FORWARDER
+V = FORWARDER  # a further proxy in front of hera's nginx, as hera sees it: the one address that `forwarders` names
 
 
 async def refused(r):
     return r.status, (await r.json())["error"]["code"]
 
 
+# One proxy, hera's own nginx, which is production (John's decision of 2026-11-18): `forwarders` is empty, and the
+# last entry, hera's nginx's word on its own peer, is the client whatever stands before it.
+@pytest.mark.parametrize("peer,lines,expected", [
+    ("127.0.0.1", ["192.168.1.50"], ("192.168.1.50", True)),                   # as nginx sets it: its peer, alone
+    ("127.0.0.1", ["192.168.1.9, 192.168.1.50"], ("192.168.1.50", True)),      # the client's own list, appended to
+    ("127.0.0.1", ["192.168.1.9,192.168.1.50"], ("192.168.1.50", True)),
+    ("127.0.0.1", [f"192.168.1.9, {V}, 192.168.1.50"], ("192.168.1.50", True)),   # however the client shaped it
+    ("127.0.0.1", ["10.9.9.9, 192.168.1.9", "192.168.1.50"], ("192.168.1.50", True)),   # two lines are one list
+    ("127.0.0.1", ["not-an-address, 192.168.1.50"], ("192.168.1.50", True)),   # the client's text is never read
+    ("127.0.0.1", ["192.168.1.50, 192.168.1.50"], ("192.168.1.50", True)),
+    ("127.0.0.1", ["192.168.1.9, 127.0.0.1"], ("127.0.0.1", True)),            # a client on hera, through its nginx
+    ("127.0.0.1", ["2001:DB8::1"], ("2001:db8::1", True)),                     # the canonical text
+    ("127.0.0.1", ["192.168.1.9, ::ffff:192.168.1.50"], ("192.168.1.50", True)),   # a dual-stack nginx's IPv4 peer
+    ("127.0.0.1", ["192.168.1.50, not-an-address"], ("127.0.0.1", True)),      # no address at the end: the peer
+    ("127.0.0.1", ["192.168.1.50, "], ("127.0.0.1", True)),
+    ("127.0.0.1", ["192.168.1.50, 192.168.1.9x"], ("127.0.0.1", True)),
+    ("127.0.0.1", ["192.168.1.50, fe80::1%en0"], ("127.0.0.1", True)),         # a zone: no address either
+    ("127.0.0.1", [""], ("127.0.0.1", True)),
+    ("127.0.0.1", [], ("127.0.0.1", False)),                                   # no header: the peer, nothing carried
+    ("192.168.1.9", ["10.0.0.1"], ("192.168.1.9", False)),                     # no loopback peer: header not read
+])
+def test_behind_heras_nginx_alone_the_last_entry_is_the_client_and_never_the_clients_own_text(peer, lines, expected):
+    assert client_address(peer, lines, ()) == expected
+
+
+# A further proxy in front of hera's nginx, one that `forwarders` names: it sets the header to its own peer's address,
+# and hera's nginx appends the proxy's. The entry before the proxy's is then the proxy's word on the client.
 @pytest.mark.parametrize("peer,lines,expected", [
     ("127.0.0.1", [f"192.168.1.50, {V}"], ("192.168.1.50", True)),             # through both hops
     ("127.0.0.1", [f"192.168.1.50,{V}"], ("192.168.1.50", True)),
-    ("127.0.0.1", ["192.168.1.77"], ("192.168.1.77", True)),                   # a peer of hera's route, without Vulcan
+    ("127.0.0.1", ["192.168.1.77"], ("192.168.1.77", True)),                   # a peer of hera's nginx, not the proxy
     ("127.0.0.1", [f"192.168.1.9, {V}, 192.168.1.77"], ("192.168.1.77", True)),   # its forged list: the end decides
-    ("127.0.0.1", [V], (V, True)),                                             # Vulcan's own, none before it
-    ("127.0.0.1", [f"{V}, {V}"], (V, True)),                                   # Home Assistant, which runs on Vulcan
+    ("127.0.0.1", [V], (V, True)),                                             # the proxy's own, none before it
+    ("127.0.0.1", [f"{V}, {V}"], (V, True)),                                   # a client on the proxy's own machine
     ("127.0.0.1", ["10.9.9.9", f"192.168.1.50, {V}"], ("192.168.1.50", True)),    # two lines are one list
     ("127.0.0.1", [f"2001:DB8::1, {V}"], ("2001:db8::1", True)),               # the canonical text
     ("127.0.0.1", [], ("127.0.0.1", False)),
@@ -40,7 +67,7 @@ async def refused(r):
     ("192.168.1.9", ["10.0.0.1"], ("192.168.1.9", False)),                     # no loopback peer: header not read
     # The whole-branch review: an IPv4-mapped entry, as a dual-stack nginx writes an IPv4 peer, is that IPv4 address,
     # for the client and against `forwarders`; and an entry with a zone is no address.
-    ("127.0.0.1", [f"192.168.1.50, ::ffff:{V}"], ("192.168.1.50", True)),      # Vulcan, seen as a mapped address
+    ("127.0.0.1", [f"192.168.1.50, ::ffff:{V}"], ("192.168.1.50", True)),      # the proxy, seen as a mapped address
     ("127.0.0.1", [f"::ffff:192.168.1.50, ::ffff:{V}"], ("192.168.1.50", True)),
     ("127.0.0.1", [f"::FFFF:192.168.1.50, {V}"], ("192.168.1.50", True)),
     ("127.0.0.1", [f"::ffff:c0a8:132, {V}"], ("192.168.1.50", True)),          # the same address, its hex spelling
@@ -53,25 +80,30 @@ async def refused(r):
     ("127.0.0.1", [f"192.168.1.50, ::ffff:{V}%1"], ("127.0.0.1", True)),
     ("::ffff:192.168.1.9", ["10.0.0.1"], ("::ffff:192.168.1.9", False)),       # no loopback peer, however spelt
 ])
-def test_the_clients_address_is_read_from_the_headers_end(peer, lines, expected):           # Review Focus 2
-    assert client_address(peer, lines, (V,)) == expected
+def test_with_a_further_proxy_in_front_the_clients_address_is_read_from_the_headers_end(peer, lines, expected):
+    assert client_address(peer, lines, (V,)) == expected                                    # Review Focus 2
 
 
 def test_with_no_forwarder_named_the_last_entry_is_the_client():
     assert client_address("127.0.0.1", [f"192.168.1.50, {V}"], ()) == (V, True)
 
 
-def test_the_unsigned_limit_is_by_the_clients_address_and_a_forged_list_moves_no_bucket(tmp_path):   # Review Focus 2
-    ctx = as_loopback(make_ctx(tmp_path))
+@pytest.mark.parametrize("forwarders,through", SET_UPS)
+def test_the_unsigned_limit_is_by_the_clients_address_and_a_forged_list_moves_no_bucket(tmp_path, forwarders, through):
+    # Review Focus 2, behind hera's nginx alone and with a further proxy in front: one peer of hera's nginx, each time
+    # under another forged list, is one client, the last entry, which hera's nginx appended.
+    ctx = as_loopback(make_ctx(tmp_path), forwarders=forwarders)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            for i in range(60):        # one peer of hera's route, each time under another forged list
+            for i in range(60):
                 r = await c.get("/v1/sync", headers={FORWARDED: f"10.0.0.{i}, {V}, 192.168.1.77"})
                 assert await refused(r) == (401, "signature_missing")
             r = await c.get("/v1/sync", headers={FORWARDED: f"10.0.0.99, {V}, 192.168.1.77"})
             assert await refused(r) == (429, "rate_limited")
-            r = await c.get("/v1/sync", headers=forwarded("192.168.1.50"))     # another client, through Vulcan
+            assert set(ctx.addresses._buckets) == {"192.168.1.77"}             # one bucket, the peer's, for them all
+            r = await c.get("/v1/sync", headers=through("192.168.1.50"))       # another client, by the set-up's way
             assert await refused(r) == (401, "signature_missing")
+            assert set(ctx.addresses._buckets) == {"192.168.1.77", "192.168.1.50"}
     run(go())
 
 
@@ -111,17 +143,28 @@ def test_an_ipv6_client_is_limited_by_its_64_whatever_address_of_it_each_request
     assert set(ctx.addresses._buckets) == {"2001:db8:1:2::/64", "2001:db8:1:3::/64", "192.168.1.50"}
 
 
-def test_a_production_request_with_no_forwarded_address_is_its_peers_and_is_logged_once(tmp_path, caplog):
+@pytest.mark.parametrize("forwarders,through", SET_UPS)
+def test_a_production_request_with_no_forwarded_address_is_its_peers_and_is_logged_once(tmp_path, caplog, forwarders,
+                                                                                        through):
+    # In either set-up hera's nginx writes the header on every request it hands on, so one without it says the same:
+    # something on hera reached the listener itself, or hera's nginx no longer sets the header.
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = as_loopback(make_ctx(tmp_path))
+    ctx = as_loopback(make_ctx(tmp_path), forwarders=forwarders)
+    assert ctx.cfg.env == "prod" and ctx.cfg.forwarders == forwarders
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert ctx.unforwarded is False
+            for _ in range(2):                                                 # as hera's nginx hands a request on
+                assert await refused(await c.get("/v1/sync", headers=through("192.168.1.50"))) == (
+                    401, "signature_missing")
+            assert ctx.unforwarded is False and set(ctx.addresses._buckets) == {"192.168.1.50"}
             for _ in range(2):
                 assert await refused(await c.get("/v1/sync")) == (401, "signature_missing")
+            assert set(ctx.addresses._buckets) == {"192.168.1.50", "127.0.0.1"}   # limited by its peer's address
+            assert await refused(await c.get("/v1/sync", headers=through("192.168.1.50"))) == (
+                401, "signature_missing")
     run(go())
     events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
-    assert ctx.unforwarded is True and events.count("proxy.no_forwarded_address") == 1
+    assert ctx.unforwarded is True and events.count("proxy.no_forwarded_address") == 1   # latched until the next start
 
 
 def test_development_takes_a_request_with_no_forwarded_address_as_the_direct_way_in(tmp_path, caplog):

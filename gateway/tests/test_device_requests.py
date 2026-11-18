@@ -16,8 +16,8 @@ async def refused(r):
 
 
 def call(c, i, keyid, scalar, path="/v1/nothing-here"):
-    """A signed GET of `path`, by default one no route takes, the i-th, each through Vulcan from another client's
-    address."""
+    """A signed GET of `path`, by default one no route takes, the i-th, each through hera's nginx from another
+    client's address."""
     headers = sign_headers("GET", path, "", b"", keyid, scalar, int(CTX_NOW), new_token())
     return c.get(path, headers={**headers, **forwarded(f"10.2.{i // 250}.{i % 250}")})
 

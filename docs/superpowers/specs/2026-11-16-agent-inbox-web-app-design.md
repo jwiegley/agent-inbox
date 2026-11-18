@@ -49,6 +49,8 @@
 
 ## 4. The system as it will run
 
+*Amended 2026-11-18.* **John** decided on 2026-11-18 that the service runs on hera and is reached by a virtual host there: "I want the agent-inbox service to run here on Hera, not on Vulcan, so it would be accessible using a virtual host here, such as https://inbox.hera.lan." So production is one proxy and not the two that this section draws: a virtual host `inbox.hera.lan` on hera's own nginx, which ends the browser's TLS, in front of the gateway on hera's loopback, and no proxy on Vulcan. The page's origin in production is `https://inbox.hera.lan`, staging's name is `inbox-dev.hera.lan`, and Home Assistant, which runs on Vulcan, calls `https://inbox.hera.lan/v1/ha/...` itself, so that hera's nginx sees Home Assistant's machine as its own peer. Wherever this section, section 5.6's rows 1 and 6, which hold `forwarders` and Vulcan's address, and Appendix A say what Vulcan's nginx does for the name, they now read of hera's nginx alone: `forwarders` is the empty list in production, the last entry of `X-Forwarded-For`, hera's nginx's word on its own peer, is the client, and `ha_host` is Home Assistant's address as hera's nginx sees it. A further proxy in front of hera's nginx remains possible and is what `forwarders` names, and for such a set-up the section reads as written. The contracts' C0.7, C7.3 and C7.6 state the rule as it now stands; nothing else below is rewritten.
+
 ```
  browser (Safari, Chrome; a tab or an installed app)
     |  HTTPS, TLS by John's root CA

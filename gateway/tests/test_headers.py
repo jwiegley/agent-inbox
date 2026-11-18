@@ -5,7 +5,8 @@ import re
 
 from agent_inbox.api.app import build_app
 from agent_inbox.limits import AddressLimiter
-from tests.helpers import ASSET, CTX_NOW, FORWARDER, as_loopback, client_for, enrol, forwarded, make_ctx, run, signed
+from tests.helpers import (ASSET, CTX_NOW, FORWARDER, as_loopback, client_for, enrol, forwarded, fronted, make_ctx, run,
+                           signed)
 from tests.test_app import with_routes
 
 EXPECTED = {
@@ -93,15 +94,17 @@ def test_the_stream_carries_them_before_its_first_byte_unbuffered_and_never_stor
 
 def test_hsts_goes_only_with_an_https_origin_on_a_request_that_carried_a_forwarded_address(tmp_path):
     staging = "https://inbox-dev.vulcan.lan"
-    prod = as_loopback(make_ctx(tmp_path / "prod"))
+    prod = as_loopback(make_ctx(tmp_path / "prod"))        # behind hera's nginx alone, as production is
+    further = as_loopback(make_ctx(tmp_path / "further"), forwarders=(FORWARDER,))   # a further proxy in front
     staged = as_loopback(make_ctx(tmp_path / "staged", "dev"), origin=staging,
-                         origins=(staging, "http://127.0.0.1:7444"), forwarders=(FORWARDER,))
+                         origins=(staging, "http://127.0.0.1:7444"))
     direct = as_loopback(make_ctx(tmp_path / "direct", "dev"))
     async def got(ctx, headers):
         async with client_for(build_app(ctx)) as c:
             return (await c.get("/pair", headers=headers)).headers.get("Strict-Transport-Security")
     through = forwarded("192.168.1.50")
     assert run(got(prod, through)) == "max-age=31536000" and run(got(prod, {})) is None
+    assert run(got(further, fronted("192.168.1.50"))) == "max-age=31536000" and run(got(further, {})) is None
     assert run(got(staged, through)) == "max-age=31536000"
     assert run(got(staged, {})) is None                    # the same gateway, reached on hera itself
     assert run(got(direct, through)) is None               # an http origin sends none
