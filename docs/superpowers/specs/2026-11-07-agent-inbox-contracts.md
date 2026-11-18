@@ -1546,7 +1546,7 @@ h     = SHA-256(input)
 code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000, as six digits with leading zeros
 ```
 
-`origin` is the pairing body's (C6.2), so that a page served under another name shows another code. Vector P2 in C12 has every input and the result, 170315.
+`origin` is the pairing body's (C6.2), so that a page served under another name shows another code. Vector P2 in C12 has every input and the result, 648943 under production's origin, `https://inbox.hera.lan`; it gives beside it the same vector under staging's origin, 996768, and under the origin production had until 2026-11-18, 170315.
 
 - The terminal shows the code and asks John to confirm the match, naming the device as the terminal named it (C6.2) and its platform, and saying that it has no roster key: `Confirm on Phone Safari (web, no roster key): 239 620 matches? [y/N]`. That confirmation takes hera's factor again (CC-31), as every pairing's does.
 - The page computes the code itself and compares it with `comparison_code`, as the app does, and then polls as the app does: `GET /v1/sync` every 2 s, which answers 403 `device_pending` with `args.awaiting` until the device is active. A pending web device not confirmed within 10 minutes of its POST is dropped.

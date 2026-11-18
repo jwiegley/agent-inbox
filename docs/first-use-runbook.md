@@ -8,6 +8,8 @@ Corrected on 2026-11-17 from the nix-config session's report after it prepared t
 
 Corrected on 2026-11-18 for your decision of that day: the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, a virtual host on hera's nginx, and not through a vhost on Vulcan. Production is one proxy where it was two. The legend and sections B, C, D, E, H and K follow it, and step C3 is removed. A commit whose `gateway/README.md` or `homeassistant/README.md` still describes two proxies or the name `inbox.vulcan.lan` is behind this runbook on that one matter: there the runbook is followed, and the difference reported.
 
+Corrected again on 2026-11-18, after the stream and answering (the phase W2) were merged into `work/web-first-use` at 5f45b98: "What is not in the app yet" and "What you give up for now" say what first use has, what it has not, and how the pages behave as they were built.
+
 Commands are for the packaged tool, `agent-inbox` on hera's `PATH`. The README spells the same commands `gateway/bin/agent-inbox`, from a checkout; that spelling is the development gateway's from now on. Never run the checkout's tool without `--env dev`: against the production state directory it may move the store to a version the packaged gateway refuses.
 
 ## Placeholders
@@ -20,7 +22,7 @@ No address, secret or token is written in this file. The table is a legend: wher
 | `<P_gw>` | the gateway's loopback port on hera, to which hera's vhost proxies | the nix-config session, in its answer to the route's request of 2026-11-17 | chosen on 2026-11-17: `7443`, which is also the gateway's default; it stays |
 | `<P_route>` | until 2026-11-18, the port of the route's own server on hera's listen addresses | nobody any more | no longer used since 2026-11-18: `8447` was chosen on 2026-11-17, and the vhost on port 443 takes the route's place |
 | `<Vulcan_addr>` | until 2026-11-18, Vulcan's address as hera sees it, for `forwarders` | nobody any more | no longer used since 2026-11-18: `forwarders` is the empty list (D4) |
-| `<HA_addr>` | Home Assistant's address as hera's nginx sees it; Home Assistant runs on Vulcan | the nix-config session reports what it knows, in its answer to the vhost's request, or you measure it at hera; you confirm it | not reported yet |
+| `<HA_addr>` | Home Assistant's address as hera's nginx sees it: Vulcan's address as hera sees it, since Home Assistant runs on Vulcan; an IPv4 address | the nix-config session reports what it knows, in its answer to the vhost's request, or you measure it at hera; you confirm it | not reported yet |
 | `<cert_file>`, `<key_file>` | the two files from which hera's nginx reads the certificate for `inbox.hera.lan` and its key | the nix-config session, in the same answer | not named yet |
 | `<bundle_dir>` | the path `web_root` names | the nix-config session | reported on 2026-11-17: `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory, which follows the bundle across upgrades |
 | `<token>` | the read-only GitHub token | John | never written here |
@@ -196,7 +198,7 @@ The whole of it is `homeassistant/README.md` at `<commit>`, steps 1 to 10, on Ho
   ha_iphone = "phone"
   ```
 
-  and the pin's line, where H5 chose it. `ha_host` is `<HA_addr>`, Home Assistant's address as hera's nginx sees it: the same address that the vhost's `/v1/ha/` location allows, reported by the nix-config session or measured by you at hera, and confirmed by you. `ha_watch_id = ""` is written where no Watch is told apart. `ha_iphone` is a name, not a device id: the browser paired under the name `phone` at step I1 is the phone, and a later pairing under the same name takes its place with no change here.
+  and the pin's line, where H5 chose it. `ha_host` is `<HA_addr>`, Home Assistant's address as hera's nginx sees it, which is Vulcan's address as hera sees it. It is an IPv4 address and nothing else: a call that reaches hera over IPv6 is refused. It is the same address that the vhost's `/v1/ha/` location allows, reported by the nix-config session or measured by you at hera, and confirmed by you. `ha_watch_id = ""` is written where no Watch is told apart. `ha_iphone` is a name, not a device id: the browser paired under the name `phone` at step I1 is the phone, and a later pairing under the same name takes its place with no change here.
   - See: nothing yet; H7 reads the file.
 - [ ] **H7. Restart the gateway**, at hera's screen: `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`.
   - See: the keychain asks nothing for the new item, or is answered Always Allow and the restart repeated. `gateway.log` shows `server.started`; `launchd.log` stays empty.
@@ -223,12 +225,12 @@ Each pairing takes hera's factor twice and is confirmed at hera's terminal. The 
 
 - [ ] **J1. Wait for a real session to ask a blocking question**, with the phone locked, or ask one of your sessions to ask you one.
   - See, about 20 s after the question: a card on the phone and on the Watch, with the question and its buttons. It comes later while you are at that session's pane, or touched the page within the last minute.
-  - If no card comes within a minute and the page shows the item: on a paired page the first line names what is wrong, as `Notifications down since ...`; on hera, `grep -c ha.post_failed ~/.local/share/agent-inbox/gateway.log` counts refused posts, which are H5's address or transport. Nothing that was in the stream before step I1 ever gets a card; only what arrives after.
+  - If no card comes within a minute and the page shows the item: on a paired page the first line names what is wrong, as `Notifications down since ...`, cut at the end where it is longer than the screen is wide; on hera, `grep -c ha.post_failed ~/.local/share/agent-inbox/gateway.log` counts refused posts, which are H5's address or transport. Nothing that was in the stream before step I1 ever gets a card; only what arrives after.
 - [ ] **J2. Tap the card.**
   - See: Safari opens `https://inbox.hera.lan/item/...` on the question's own screen: its context, the question, and its options.
   - If it reads `This browser is not paired.`: the tap opened another browser or a view of the companion app (H4), or Safari lost its storage. In the second case pair again as in I1, under the same name, and answer `y` when the terminal offers to revoke the older `phone`.
 - [ ] **J3. Answer by a tap on an option.**
-  - See: a strip at the top with the answer and `Undo`, for 3 seconds, the hold's default. Then the strip says how the answer ended, and the item leaves the stream. In the session's pane the answer is typed. The card on the phone and the Watch is withdrawn: replaced by a quiet line and then cleared, as far as iOS clears it.
+  - See: a strip with the answer and `Undo`, for 3 seconds, the hold's default. It stands at the top of an item's screen; after an answer given in the phone's list it lies over the foot of the list. Then the strip says how the answer ended, and the item leaves the stream. In the session's pane the answer is typed. The card on the phone and the Watch is withdrawn: replaced by a quiet line and then cleared, as far as iOS clears it.
   - If the strip reads `Answers paused ...`: read the rest of the line. `on hera` is the kill switch (K1); `on router` or `on discussion` is F3; `too many in a short time` is the breaker, cleared at hera with `agent-inbox breaker reset`.
 - [ ] **J4. Answer the next question and undo it.** Tap an option, then `Undo` within the 3 seconds.
   - See: nothing is typed in the session's pane, and the item is back in the stream.
@@ -261,19 +263,37 @@ The director's line has a rollback of its own, in the director's record. One par
 
 ## What is not in the app yet
 
-At first use the app has: pairing; the stream of items; an item's screen; answering with the undo hold, Reply, No then chat, and a steward's condition; the outbox when hera cannot be reached; Positron text shown on demand and never stored; and Home Assistant's cards on the phone and the Watch, with their buttons and a tap that opens the item in the browser.
+At first use the app has:
 
-These arrive in later updates:
+- pairing;
+- the stream of items, and an item's screen;
+- answering: by a button, by a key (a digit, Y, N or E on the selected row; on a risky or protected item a key arms the answer and Return confirms it), and on the phone by a swipe; Reply, No then chat, and a steward's condition;
+- Undo, for the answer's hold, 3 seconds;
+- the review of unsent answers: an answer given while hera cannot be reached waits on the device and goes by itself once hera answers again, within 10 minutes of its tap; an older one waits under `Not sent` for your Send or Discard;
+- Positron text shown on demand and never stored;
+- Home Assistant's cards on the phone and the Watch, with their buttons and a tap that opens the item in the browser.
 
-- chat with a session;
-- the fleet dashboard and the pane;
-- the history and its search;
-- Health's screen;
-- Settings: until then the theme follows the system and the hold is its default, 3 seconds;
-- the key map and the command palette;
-- the installed Home Screen app and its offline rules: until then the phone's client is Safari, and nothing is added to the Home Screen;
-- web push in a browser: until then the Mac gets no notification, and the phone and the Watch get Home Assistant's;
-- the client-side answer journal and the device alarms.
+These arrive in later updates, each with the phase that brings it:
+
+- chat with a session (W3): until then No then chat sends the answer, and the chat's own screen shows only its heading and the way back;
+- the fleet dashboard, a session's pane and its detail (W4);
+- the history and its search (W5);
+- Health's screen (W5);
+- Settings beyond the theme (W5): the theme can be chosen, and the hold stays at its default, 3 seconds;
+- the keys `/`, `?` and `G` and the command palette (W5);
+- the installed Home Screen app and its offline rules (W5): until then the phone's client is Safari, and nothing is added to the Home Screen;
+- web push in a browser (W5): until then the Mac gets no notification, and the phone and the Watch get Home Assistant's;
+- the client-side answer journal and the device alarms;
+- the parity pass (W7), which settles what the reviews of the stream and answering parked; what of it you can meet is named below and under "What you give up for now".
+
+How the pages behave, as they were built:
+
+- **The waits.** So that a second press never answers a question other than the one you saw, controls wait after the page changes. After the list changes, a row's own buttons wait half a second. A row whose question changed waits one second. An item's options wait three tenths of a second after the item is drawn or changes. A control that waits is drawn disabled, a press inside a wait does nothing, and you simply press again. With a mouse, a row's button also acts only once the pointer has moved over that row since it came to its place.
+- **More than three options.** Such a row shows its first three answers and `More options`, which opens the item, where all of them are.
+- **Undo on the phone lies over the foot of the list**, by your decision of 2026-11-18. For its few seconds it can stand over the last row; the list scrolls clear of it. A press on the strip is the strip's and reaches no row.
+- **One line each for the list's heading and the freshness line.** Words longer than the screen is wide are cut at the end.
+- **A failed pairing's line lies over the top of the list** until the page is shown again.
+- **With the phone on its side**, an item's options stand under a room of fixed height that holds the Undo strip, so the strip moves no option.
 
 Three things of the packaging brief are not done by the nix-config session either, as of its report of 2026-11-17:
 
@@ -284,9 +304,13 @@ Three things of the packaging brief are not done by the nix-config session eithe
 ## What you give up for now
 
 - **A copied browser key's use is not shown to you by the page.** Each browser holds one signing key that no script of the page can read, but a process that reads the browser's profile directory may copy it. The answer journal, which compares the answers hera attributes to a device with the ones that device signed, and the alarm for a device you did not pair, are not in the client yet. Until that update, an answer given with a copied key appears in no page as a warning. A browser profile on hera is within reach of every agent that runs as you there, so a browser on hera is the case this matters for most. The roster is read at the terminal meanwhile: `agent-inbox devices`.
-- **No Health screen.** The gateway's state is read at hera: `gateway.log`, `launchd.log`, and the checks of section E. The page's first line still says live or offline, and names paused answers and failed notifications.
+- **No Health screen.** The gateway's state is read at hera: `gateway.log`, `launchd.log`, and the checks of section E. The page's first line still says live or offline, and names paused answers and failed notifications. That line and the list's heading are cut to one line, and until Health is built the page shows the cut words whole nowhere.
+- **Large type on an upright phone can still move an item's options.** At the large type size, with the phone held upright, a notice or a failed pairing's line that comes or goes above an item moves its options down or up. It is parked for the parity pass (W7). Both lines are rare: when one comes or goes, wait for it before you press.
+- **A press aimed at Undo as the hold ends.** On the phone's list the strip lies over a row, and a press that arrives just as the strip's Undo goes may land on that row. It is parked for the parity pass (W7). Press Undo early in its 3 seconds.
 - **No history.** An item that is answered leaves the stream, and the app cannot show it again until the history arrives. The session's pane holds what was typed.
 - **No notification on the Mac.**
+- **Home Assistant's calls are taken over IPv4 only.** `ha_host` in `gateway.toml` is `<HA_addr>`, Vulcan's address as hera sees it, and an IPv4 address. A tap on a card's button that reaches hera over IPv6 is refused (H6, J5).
+- **A Home Assistant package pasted for the old origin gives no notifications.** A package whose `link_re` holds `inbox.vulcan.lan` refuses every notification the gateway sends. Paste the package of `<commit>` again, which holds `inbox.hera.lan` (H1), and restart Home Assistant (H3).
 - **The phone's Safari may lose its pairing.** Safari removes a site's stored data after about a week without a visit. The page then reads `This browser is not paired.`, and a card's tap lands there. Pair again under the name `phone` (I1); nothing else changes.
 
 What the web app gives up for good, against the native app, is in the design's section 1: Secure Enclave keys and Face ID on roster acts, the pinned certificate, opening an installed app from a Home Assistant notification, haptics, shake to undo and background refresh.
