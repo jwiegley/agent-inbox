@@ -392,6 +392,60 @@ describe("a second press where a row stood (U13)", () => {
     }
   });
 
+  // The coordinator's ruling Q8b, through the rows' writes: the last row
+  // leaves at John's own press, the row above it keeps its place in the list,
+  // and where the list was scrolled to its end stands under the pointer. It
+  // waits as a row that has just come to its place, and a pointer at rest
+  // answers nothing on it.
+  it("aSecondPressOnTheRowAboveTheOneThatLeftAnswersNoOtherItem", () => {
+    for (const action of [ANSWER_1, { type: "read" }] as const) {
+      const screen = settled([first, second]);
+      screen.rows.act(SECOND, action, CLICK);
+      screen.draw();
+      expect([screen.calls.map((call) => call.id), screen.model.displayedIds, screen.rows.waits(POLL)]).toEqual([[SECOND], [POLL], true]);
+      screen.rows.act(POLL, action, { by: "button", clicks: 2 });
+      screen.rows.act(POLL, action, CLICK);
+      screen.rows.act(POLL, action, MENU);
+      screen.rows.swipeAnswer(POLL, "1", false, 1);
+      expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND]);
+      // Once the row has stood its time it waits no more, and still takes no click from a pointer that has not moved over it since.
+      screen.pass(LIST_SETTLE_MS);
+      expect(screen.rows.waits(POLL)).toBe(false);
+      screen.rows.act(POLL, action, CLICK);
+      expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND]);
+      screen.hover(POLL);
+      screen.rows.act(POLL, action, CLICK);
+      expect(screen.calls.map((call) => call.id), action.type).toEqual([SECOND, POLL]);
+    }
+  });
+
+  // The rows' writes tell the stillness how many places the list has, by
+  // which it knows that a row that was no item's is gone: a row kept under a
+  // pointer after its item left, once it has faded.
+  it("aKeptRowsGoingHoldsTheRowAboveItThroughTheRowsWrites", () => {
+    const screen = settled([first, second]);
+    // hera resolves the last item while a pointer is down on the list: its row is kept, and the first row settles again.
+    screen.items = [first];
+    screen.model.update([first], counts, null, screen.local);
+    const tickets = screen.drawn.update(screen.model, true, () => second);
+    screen.draw();
+    expect([tickets.length, screen.drawn.isKeeping]).toEqual([1, true]);
+    screen.pass(5_000);
+    screen.hover(POLL);
+    expect(screen.rows.waits(POLL)).toBe(false);
+    // The kept row goes: the first row waits, and a press on it answers nothing.
+    for (const ticket of tickets) screen.drawn.expire(ticket, false);
+    screen.draw();
+    expect([screen.drawn.isKeeping, screen.rows.waits(POLL)]).toEqual([false, true]);
+    screen.rows.act(POLL, ANSWER_1, CLICK);
+    screen.rows.act(POLL, ANSWER_1, MENU);
+    expect(screen.calls).toEqual([]);
+    screen.pass(LIST_SETTLE_MS);
+    screen.hover(POLL);
+    screen.rows.act(POLL, ANSWER_1, CLICK);
+    expect(screen.calls.map((call) => call.id)).toEqual([POLL]);
+  });
+
   // A row whose write is under way waits, and starts no other, by any way;
   // once the write has its answer the row's controls are its own again.
   it("aRowWhoseWriteIsUnderWayWaitsAndStartsNoOther", async () => {

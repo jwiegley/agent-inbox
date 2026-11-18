@@ -21,6 +21,19 @@
 // the keyboard on the button that has the focus needs no such move, nor does
 // the row's menu, which John opened on that row, nor a swipe.
 //
+// And a row can come under a pointer at rest while its place in the list is
+// what it was (the coordinator's ruling Q8b, for what the closing end-to-end
+// pass of W2 found). Where the list is longer than its scroller and scrolled
+// to its end, a row that leaves takes its height out of the list, the browser
+// brings the scroller back by it, and the rows above stand lower by a row:
+// the row above the one John answered, its own button where the pressed one
+// stood. So whenever a row of the drawing before is gone from a drawing,
+// whatever took it, John's own write, hera's word, the filter, a group shut
+// or a kept row's end, every row that stays is held as one that has just come
+// to its place: its controls that start a write wait for LIST_SETTLE_MS, and
+// a button takes a pointer's click only once the pointer has moved over the
+// row again. A row that comes holds only the rows whose places it moves.
+//
 // A key on the selected row is not held by a row's place: the selection is
 // its item's, wherever the row stands, and is cleared when the row leaves
 // (selection.ts).
@@ -119,6 +132,23 @@ export function placesOf(screen: StreamScreenModel, movesOf: (id: string) => num
   return placed;
 }
 
+// How many places `screen` draws in all, counted as placesOf counts them: the
+// filter's bar, every item's row, and every row that is no item's, a row kept
+// after its item left, a group's and the outbox's. By it the stillness knows
+// that the list has lost a row that was no item's, as when a kept row has
+// faded and gone.
+export function placesIn(screen: StreamScreenModel): number {
+  let places = screen.filterBar === null ? 0 : 1;
+  const walk = (rows: readonly ScreenRow[]): void => {
+    for (const row of rows) {
+      places += 1;
+      if (row.type === "group") walk(row.rows);
+    }
+  };
+  for (const run of screen.runs) walk(run.rows);
+  return places;
+}
+
 // A row as last noted: its place, since when it holds it, whether a pointer
 // has moved over it since, how many times its version has moved, and when it
 // last did, null for a row whose version has not moved while it was drawn;
@@ -131,21 +161,30 @@ export class RowStillness {
   #rows: ReadonlyMap<string, Still> = new Map<string, Still>();
   // Where a pointer was last seen over the list; null before the first.
   #pointer: { x: number; y: number } | null = null;
+  // How many places the list had at the last drawing that said so; null before the first.
+  #places: number | null = null;
 
   // Notes the rows of a drawing made at `nowMs`. A row at the place it held
   // in the drawing before keeps its time; any other, one drawn for the first
   // time among them, holds its place from now, with no pointer yet moved
   // over it; so does a row that stands where it stood and offers a write it
   // did not offer in the drawing before, whose writes grew now; and a row
-  // whose version has moved since the drawing before changed now. A clock
-  // that went back starts the times of a row that stays again, so that no
-  // wait outlasts its length.
-  note(rows: readonly PlacedRow[], nowMs: number): void {
+  // whose version has moved since the drawing before changed now. And where
+  // the list has lost a row since the drawing before, every row that stays
+  // holds its place from now, whatever place it kept: an item's row that is
+  // drawn no more, or, by `places`, the count of the list's places
+  // (placesIn), a row that was no item's, as a kept row that has gone. A
+  // clock that went back starts the times of a row that stays again, so that
+  // no wait outlasts its length.
+  note(rows: readonly PlacedRow[], nowMs: number, places: number | null = null): void {
+    const drawn = new Set(rows.map((row) => row.id));
+    const left = [...this.#rows.keys()].some((id) => !drawn.has(id)) || (places !== null && this.#places !== null && places < this.#places);
+    this.#places = places;
     const next = new Map<string, Still>();
     for (const { id, place, moves, writes } of rows) {
       const before = this.#rows.get(id);
       const grew = before !== undefined && writes.some((write) => !before.writes.has(write));
-      const stays = before !== undefined && before.place === place && !grew;
+      const stays = before !== undefined && before.place === place && !grew && !left;
       let changedAt = before?.changedAt ?? null;
       if (before !== undefined && before.moves !== moves) changedAt = nowMs;
       else if (changedAt !== null && changedAt > nowMs) changedAt = nowMs;
