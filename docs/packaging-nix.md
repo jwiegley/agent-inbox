@@ -6,15 +6,17 @@ Revised on 2026-11-17 for the web mode. The first brief, for the native gateway,
 
 Corrected on 2026-11-17 from what the nix-config session reported after it prepared the package. Its report is gathered in "What the nix-config session reported", before the open questions, and the sections it corrects say so where they stand. What that session measured is its own statement and was not run again for this brief.
 
+Revised on 2026-11-18 for John's decision of that day: the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, a virtual host on hera's nginx with TLS on port 443, and not through a vhost on Vulcan. Production is one proxy where it was two. The package itself is untouched by the decision: the two derivations, `inbox-declare`, the agent and the suites stand as this session prepared them. Two things change. The route on port 8447 becomes a vhost, asked in `docs/requests/2026-11-18-production-vhost-hera.md`, which takes the place of the route's request of 2026-11-17; the request for a vhost on Vulcan is withdrawn. And two keys of `gateway.toml`, the file John writes, change: `origin` is `"https://inbox.hera.lan"`, and `forwarders` is the empty list. A production gateway takes the empty list only from the commit that carries that change, so the commit to pin must hold it (section 7.1). The README's headings are cited below as they stand, "What the two proxies must preserve" among them. Where the README of a given commit still describes two proxies, what this brief says of the vhost follows the decision.
+
 Placeholders, each written once here and used below as it stands. No address, secret, token or personal address is written in this file. Where a value is settled it stands in the last column.
 
 | Placeholder | Stands for | Who fills it | Value |
 |---|---|---|---|
 | `<commit>` | the commit that the input pins, 40 lowercase hex; its first form is on the branch `work/web-first-use` | the coordinator names the final one once answering is built and reviewed | not named yet |
-| `<P_gw>` | the gateway's loopback port on hera | this session chooses it, by the production route's request | chosen on 2026-11-17: `7443`, the gateway's default |
-| `<P_route>` | the port of hera's route for the production name | this session chooses it, by the same request | chosen on 2026-11-17: `8447`; 8443 was taken already |
-| `<Vulcan_addr>` | Vulcan's address as hera sees it | this session holds it already: the staging route admits it | never written here |
-| `<HA_addr>` | Home Assistant's address as Vulcan's nginx sees it | the session that owns Vulcan's repository reports it; John writes it | not reported yet |
+| `<P_gw>` | the gateway's loopback port on hera, to which hera's vhost proxies | this session chose it, by the route's request of 2026-11-17 | chosen on 2026-11-17: `7443`, the gateway's default; it stays |
+| `<P_route>` | until 2026-11-18, the port of hera's route for the production name | nobody any more | no longer used since 2026-11-18. `8447` was chosen on 2026-11-17; the vhost on port 443 takes the route's place |
+| `<Vulcan_addr>` | until 2026-11-18, Vulcan's address as hera sees it, for `forwarders` | nobody any more | no longer used since 2026-11-18: `forwarders` is the empty list |
+| `<HA_addr>` | Home Assistant's address as hera's nginx sees it; Home Assistant runs on Vulcan | this session reports what it knows, by the vhost's request, or John measures it at hera; John confirms it and writes it | not reported yet |
 | `<bundle_dir>` | the path that `web_root` names: the bundle derivation's output directory, or one link to it | this session, by section 3.2 | reported on 2026-11-17: `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory |
 | `<John's address>` | the contact address the push services see | John, by his own hand | never written here |
 | `<token>` | the read-only token that fetches the private repository | John creates it and puts it among his secrets | never written here; where it is kept is proposed and not decided (section 7) |
@@ -22,7 +24,7 @@ Placeholders, each written once here and used below as it stands. No address, se
 
 Eight things to know before the rest:
 
-- **One mode is packaged.** The gateway is packaged with `listen = "loopback"`: one plain HTTP listener on hera's loopback, behind hera's nginx and Vulcan's, serving the web client at `https://inbox.vulcan.lan`. The two TLS listeners of the native app, the gateway's own CA and the pin are no part of this packaging; they leave the repository with the native app's archive.
+- **One mode is packaged.** The gateway is packaged with `listen = "loopback"`: one plain HTTP listener on hera's loopback, behind one proxy, a vhost of hera's own nginx, serving the web client at `https://inbox.hera.lan`. The two TLS listeners of the native app, the gateway's own CA and the pin are no part of this packaging; they leave the repository with the native app's archive.
 - **Two derivations and a script.** The gateway's Python tree; the web client's bundle, built from `web/` by `buildNpmPackage`; and `tools/inbox-declare`.
 - **The repository is private** on GitHub. The input is an ordinary `github:` input fetched with a read-only token (section 7).
 - There is no `agent-inbox doctor` and no command that prints health. The checks that exist are in section 2.4.
@@ -60,7 +62,7 @@ No version is pinned anywhere and there is no lock file for Python. One floor is
 
 From the standard library the interpreter must provide `sqlite3` with the JSON functions and WAL, `zoneinfo` with a time zone database that holds the configured `tz` (by default `America/Los_Angeles`), `tomllib`, and `ssl`.
 
-In the web mode the gateway makes no TLS identity and serves no TLS. `ssl` is used outbound only, by two callers: the post to Home Assistant's webhook, and web push's posts to the push services' hosts, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, and hosts that end in `.push.apple.com` or `.notify.windows.com` (`gw/notify/pushcall.py`, `PUSH_HOSTS` and `PUSH_SUFFIXES`). Both verify against the certificate authorities that the packaged interpreter loads under launchd, unless the webhook is pinned. The nix-config session reports which those are: with the agent's bare environment the packaged interpreter loads the public roots of the default Nix profile alone, and no Vulcan root. Web push therefore verifies. A Home Assistant webhook whose certificate Vulcan's authority issued does not verify, and for it the pinned transport is the one that works (Open questions, 8).
+In the web mode the gateway makes no TLS identity and serves no TLS. `ssl` is used outbound only, by two callers: the post to Home Assistant's webhook, and web push's posts to the push services' hosts, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, and hosts that end in `.push.apple.com` or `.notify.windows.com` (`gw/notify/pushcall.py`, `PUSH_HOSTS` and `PUSH_SUFFIXES`). Both verify against the certificate authorities that the packaged interpreter loads under launchd, unless the webhook is pinned. The nix-config session reports which those are: with the agent's bare environment the packaged interpreter loads the public roots of the default Nix profile alone, and no Vulcan root. Web push therefore verifies. A Home Assistant webhook whose certificate Vulcan's authority issued does not verify, and for it the pinned transport is the one that works (Open questions, 8). The gateway never calls its own name, `inbox.hera.lan`: the calls under that name are the browsers' and Home Assistant's, and Home Assistant's host must trust John's root to make them, as it already does for the other names under his CA that it calls.
 
 ### 1.3 Programs it runs
 
@@ -203,9 +205,9 @@ The nix unit is a second rendering of these values with two differences: the wra
 
 `listen = "loopback"` in `gateway.toml` (section 3.2). `serve` binds `127.0.0.1` at `port`, in plain HTTP, and no other address; `lan` and `wg` are neither required nor read; no TLS identity is made or read and there is no `tls/` directory (`README`, "The web mode", "The listener"; `gw/config.py`, `load_config`). `gateway.toml` is read once, at the start. There is no command-line flag and no environment variable for the port or the mode.
 
-- The gateway serves a request only where its `Host` header is exactly `127.0.0.1:<port>` or `localhost:<port>`, and answers every other request 404 `not_found` before anything is counted, read or logged (`README`, "The listener's own name"). hera's route sets that header; this is why the route's `port` and `gateway.toml`'s `port` are one number, `<P_gw>`.
+- The gateway serves a request only where its `Host` header is exactly `127.0.0.1:<port>` or `localhost:<port>`, and answers every other request 404 `not_found` before anything is counted, read or logged (`README`, "The listener's own name"). hera's vhost sets that header, to `127.0.0.1:<P_gw>`; this is why the port the vhost proxies to and `gateway.toml`'s `port` are one number, `<P_gw>`.
 - A start at which the port cannot be bound fails at once, with `server.failed` in the log and `hera's loopback address cannot be bound` on stderr, and launchd starts it again 10 s later. There is no retry of an address not yet held: loopback is always held.
-- The page, the API and Home Assistant's two calls are all served on this one listener. Nothing listens on hera's LAN address for the inbox but hera's nginx route.
+- The page, the API and Home Assistant's two calls are all served on this one listener. Nothing listens on hera's LAN or WireGuard addresses for the inbox but hera's nginx, for the vhost `inbox.hera.lan` on port 443.
 
 ### 2.3 Starting, stopping, exit codes
 
@@ -230,14 +232,14 @@ No single command reports health. What exists:
 | `gateway.log` shows `server.started`, then `server.listening` once, with the listener `loopback` | the start recovered and the listener is bound | none |
 | `launchd.log` is empty | no failed start, no fault, no stray traceback | none |
 | `lsof -nP -iTCP:<P_gw> -sTCP:LISTEN` lists `127.0.0.1` alone | the one listener, on loopback only | none |
-| `curl -s https://inbox.vulcan.lan/build.json` prints the bytes of `<bundle_dir>/build.json` | both proxies pass, and the gateway serves the bundle that was built. The file is one of the thirteen unsigned routes (`gw/api/static.py`, `FILES`) | one request, counted against the caller's address |
+| `curl -s https://inbox.hera.lan/build.json` prints the bytes of `<bundle_dir>/build.json` | the vhost passes, and the gateway serves the bundle that was built. The file is one of the thirteen unsigned routes (`gw/api/static.py`, `FILES`) | one request, counted against the caller's address |
 | `grep -c proxy.no_forwarded_address ~/.local/share/agent-inbox/gateway.log` prints 0 after the `curl` above | the forwarded address arrives (`README`, "What the two proxies must preserve") | none |
 | `agent-inbox audit verify` | exit 0 and a count of records, or exit 1 and where the chain breaks | opens the store read-write, and so migrates it |
 | `agent-inbox report` | the measurements, read-only | reads `gateway.toml`; opens the store read-only |
 
 Health's snapshot itself, with `web.bundle`, `proxy` and `notifier`, reaches a paired page only. The web client's Health screen is not built at John's first use, so the rows above are the checks until it is.
 
-One caution for whoever checks by hand: a request sent to `http://127.0.0.1:<P_gw>` on hera with the right `Host` and no `X-Forwarded-For` is taken by a production gateway for a request that came by neither proxy; it logs `proxy.no_forwarded_address` once and health's `proxy` reads `no_forwarded_address` until the next start (`README`, "What the two proxies must preserve"). Check through the name, not at the port.
+One caution for whoever checks by hand: a request sent to `http://127.0.0.1:<P_gw>` on hera with the right `Host` and no `X-Forwarded-For` is taken by a production gateway for a request that did not come through the proxy; it logs `proxy.no_forwarded_address` once and health's `proxy` reads `no_forwarded_address` until the next start (`README`, "What the two proxies must preserve"). Check through the name, not at the port.
 
 For an activation, a failing line means: `server.failed` in `gateway.log` with a sentence in `launchd.log` is a start that will be retried every 10 s until its cause is removed, and the cause is nearly always John's to remove (the file, a keychain item, the bundle's path). It is not a reason for activation to do anything but report.
 
@@ -276,9 +278,9 @@ The file holds 25 keys at most (`gw/config.py`, `KEYS`); a key that is not liste
 | Key | In production's web mode | Form | Value | Private |
 |---|---|---|---|---|
 | `listen` | written: the default is `"addresses"`, the native mode | one of two words | `"loopback"` | no |
-| `origin` | required | `https://`, a host of lowercase labels, an optional port, nothing else; never `:443` | `"https://inbox.vulcan.lan"` | no |
+| `origin` | required | `https://`, a host of lowercase labels, an optional port, nothing else; never `:443` | `"https://inbox.hera.lan"` | no |
 | `web_root` | required | an absolute path once a leading `~` is expanded | `"<bundle_dir>"` | no |
-| `forwarders` | required | a list of 1 to 4 unicast IPv4 addresses, each in canonical spelling and named once | `["<Vulcan_addr>"]` | an address |
+| `forwarders` | required | a list of unicast IPv4 addresses, each in canonical spelling and named once: 1 to 4 of them in production at c1baf48, and none to 4 from the commit that takes the empty list (section 7.1) | `[]`, the empty list written on purpose: no proxy stands before hera's nginx | no |
 | `port` | may be written or left out: `<P_gw>` is 7443, the default | an integer, 1 to 65535 | `<P_gw>` | no |
 | `factor` | default `"localauth"` | `"localauth"` or `"yubikey"`; `"none"` is refused | `"localauth"` (John's decision of 2026-11-08; `README`, "What hera offers") | no |
 | `factor_helper_sha256` | written by `agent-inbox factor install`, never by hand | 64 lowercase hex | | no |
@@ -290,7 +292,7 @@ The file holds 25 keys at most (`gw/config.py`, `KEYS`); a key that is not liste
 | `remote_delivery_proven` | default `false` | a boolean | left out until the design's supervised deliveries pass | no |
 | `app_repo` | default `"/Users/<user>/src/sys/agent-inbox"` | a path | left out. It is read by the native app's build review alone (`gw/builds.py`; `gw/cli.py`, `approve-build`) and leaves with the archive | no |
 | `lan`, `wg` | neither required nor read in this mode | | left out | |
-| `ha_host` | one of the notifier's five, set together or not at all | one unicast IPv4 address | `"<HA_addr>"`: Home Assistant's address as Vulcan's nginx sees it, the address the vhost's `/v1/ha/` location allows | an address |
+| `ha_host` | one of the notifier's five, set together or not at all | one unicast IPv4 address | `"<HA_addr>"`: Home Assistant's address as hera's nginx sees it, the address the vhost's `/v1/ha/` location allows | an address |
 | `ha_secret_sha256` | of the five | 64 lowercase hex | the hash of Home Assistant's secret, made on Home Assistant's host | a hash; the secret is never hera's |
 | `ha_user_id` | of the five | 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_`, `-` | John's Home Assistant user id | an id |
 | `ha_watch_id` | of the five | at most 64 characters, no control character | the Watch's `sourceDeviceID`, or `""` | an id |
@@ -304,13 +306,15 @@ The smallest production file, as John first writes it:
 ```toml
 listen = "loopback"
 port = <P_gw>
-origin = "https://inbox.vulcan.lan"
+origin = "https://inbox.hera.lan"
 web_root = "<bundle_dir>"
-forwarders = ["<Vulcan_addr>"]
+forwarders = []
 factor = "localauth"
 ```
 
 As written here the file is refused, a placeholder being no value of its key's form. With the values chosen on 2026-11-17 its second line is `port = 7443`, which may also be left out, and its fourth is `web_root = "~/.local/share/agent-inbox-web"`, written with the leading `~` that the gateway expands.
+
+**`forwarders` is the empty list, on purpose.** hera's nginx is the only proxy since 2026-11-18. Its vhost sets `X-Forwarded-For` to its own peer, replacing whatever the client sent, and the gateway reads the last entry of the header as the client. `forwarders` names the proxies that stand before hera's nginx, and there is none. The key stays required in production, so the line is written and not left out. No address of Vulcan's is written into it any more.
 
 **`ha_iphone` is a name.** The key holds the name the phone's browser was paired under, and the active device that carries that name is the phone; where more than one does, the newest pairing is the phone, and Home Assistant goes on notifying. A re-pairing under the name, as after the browser lost its storage, needs no change of the file and no restart: the new pairing is the phone from the moment the terminal confirms it. Home Assistant's path is off only while no active device carries the name (`gw/config.py`, `_phone` and `HaConfig.phone_name`; `gw/pairing.py`, `phone` and `newest`; `README`, "Notifications through Home Assistant", "In the web mode"). This holds on `work/web-first-use`: on `work/web-gateway` the name arrives in commit 6963783 and the newest pairing's rule in c20b280, and `work/web-app` at aea3bb0, which holds neither, takes a device id alone and refuses a name.
 
@@ -436,7 +440,7 @@ inputs.agent-inbox = {
 
 ### 7.1 What the pinned commit must hold
 
-The commit named for first use is one where answering works in the web client. Its first form is on the branch `work/web-first-use`, which holds the gateway's web-mode work (`work/web-gateway`, whole, at c20b280), the client (`work/web-app` at aea3bb0) and the manifest with its icons (`work/web-look` at 03301e0); the coordinator names the final commit once answering is built and reviewed. This brief was written before those branches met, from `work/web-gateway` at 6f0401e and `work/web-app` at aea3bb0. Four things are true of a commit that can be packaged, and each can be read in the fetched tree before anything is built:
+The commit named for first use is one where answering works in the web client. Its first form is on the branch `work/web-first-use`, which holds the gateway's web-mode work (`work/web-gateway`, whole, at c20b280), the client (`work/web-app` at aea3bb0) and the manifest with its icons (`work/web-look` at 03301e0); the coordinator names the final commit once answering is built and reviewed. This brief was written before those branches met, from `work/web-gateway` at 6f0401e and `work/web-app` at aea3bb0. Five things are true of a commit that can be packaged. The first four can each be read in the fetched tree before anything is built; the fifth was added on 2026-11-18, and the way to read it is the coordinator's to supply:
 
 | The commit holds | Read it by |
 |---|---|
@@ -444,8 +448,11 @@ The commit named for first use is one where answering works in the web client. I
 | `ha_iphone` by name | `grep -c 'def phone_name' gateway/agent_inbox/config.py` prints 1. At aea3bb0 it prints 0 |
 | `push_contact` and the commit's variable | `grep -c 'push_contact' gateway/agent_inbox/config.py` is above 0; `grep -c AGENT_INBOX_COMMIT gateway/agent_inbox/health.py` is above 0 |
 | a whole bundle | `grep -n 'OWED = ' web/scripts/stamp.mjs` shows an empty list, and the build's stderr holds no `not yet whole`. At aea3bb0 the list names `/manifest.webmanifest`, and a production gateway refuses that build (section 1.5) |
+| a production gateway that takes `forwarders = []` | not written yet. The change is made on the branch `work/web-gateway`, and the coordinator merges it into the branch to pin and names the commit that carries it and the line to read. At c1baf48 a production gateway refuses the empty list, `forwarders must be a list of 1 to 4 IPv4 addresses, each once` (`gw/config.py`, `_web_mode`) |
 
-A commit that fails a row is reported to the coordinator and not packaged. `work/web-first-use` at 3489da2, the merge that brought the manifest, passes all four: the rows were read and the bundle built at that merge, which is all that was run for this brief.
+A commit that fails a row is reported to the coordinator and not packaged. `work/web-first-use` at 3489da2, the merge that brought the manifest, passes the first four: the rows were read and the bundle built at that merge, which is all that was run for this brief. It does not pass the fifth, and neither does c1baf48.
+
+The commit that carries the fifth row is also to carry the Home Assistant package's `link_re` for the new origin, `https://inbox.hera.lan` (the coordinator's statement). That file is no part of the nix package (section 7.2) and is John's to paste.
 
 ### 7.2 What the derivations do
 
@@ -460,7 +467,7 @@ A commit that fails a row is reported to the coordinator and not packaged. `work
 
 ## 8. Keeping clear of the development gateway
 
-The development gateway stays outside nix: it is run from the checkout, in terminals, as `gateway/bin/agent-inbox --env dev ...`, and staging (`inbox-dev.vulcan.lan`, through hera's staging route) fronts it. The code keeps the two apart; the unit only has to not undo it.
+The development gateway stays outside nix: it is run from the checkout, in terminals, as `gateway/bin/agent-inbox --env dev ...`, and staging fronts it. Until 2026-11-18 staging was `inbox-dev.vulcan.lan`, through hera's staging route. By John's decision of that day the staging name becomes `inbox-dev.hera.lan`, a second vhost on hera's nginx in front of loopback 7444, asked in section 9 of the vhost's request; it is not needed for first use. The code keeps the two apart; the unit only has to not undo it.
 
 | | Production | Development |
 |---|---|---|
@@ -509,7 +516,7 @@ After John's own switch, the read-only signs of a good start are the first five 
 
 On 2026-11-17, after it prepared the package. Each statement is that session's and is repeated here as given; none was verified again for this brief.
 
-- **The ports.** `<P_gw>` is 7443, which is also the gateway's default, so `port` need not be written in `gateway.toml` but may be. `<P_route>` is 8447; 8443 was taken already.
+- **The ports.** `<P_gw>` is 7443, which is also the gateway's default, so `port` need not be written in `gateway.toml` but may be. `<P_route>` is 8447; 8443 was taken already. (Since 2026-11-18 the route's port is no longer used: production is a vhost on port 443, and 7443 stays.)
 - **The bundle's path.** `<bundle_dir>` is `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory (section 3.2).
 - **The agent** is declared in nix-config and is off by default behind two options, one for the tools and the link and one for the agent. Its command waits on the bundle's store path, so a new bundle restarts the agent at activation (section 2.1). Its `PATH` starts with the per-user profile, where `agent-deck` is installed (section 1.3).
 - **The token** has a proposed place, which John has not decided (section 7).
@@ -525,7 +532,7 @@ Not done by that session, as of the report: the refresh LaunchAgent (section 9, 
 
 ## Open questions
 
-Most important first. Each is the coordinator's or John's to answer; none is settled by a file read for this brief. Five have since been answered by the nix-config session's report of 2026-11-17, and each of those says so and keeps its number, since the sections above name the questions by number.
+Most important first. Each is the coordinator's or John's to answer; none is settled by a file read for this brief. Five have since been answered by the nix-config session's report of 2026-11-17, and each of those says so and keeps its number, since the sections above name the questions by number. Questions 11 to 18 were added on 2026-11-18 with the vhost.
 
 1. **How does `web_root` follow a store path that changes with every bundle?** Section 3.2 recommends a stable link kept by activation and `gateway.toml` left John's own file. The other course is a rendered `gateway.toml`, which `agent-inbox factor install` would then overwrite and whose private values would enter nix-config. **Answered:** by the stable link, `~/.local/share/agent-inbox-web`, which John writes once.
 2. **Which commit is `<commit>`?** Section 7.1 gives four rows it must pass. The branch `work/web-first-use` passes them and holds the commit's first form; the coordinator names the final commit once answering is built and reviewed.
@@ -538,13 +545,26 @@ Most important first. Each is the coordinator's or John's to answer; none is set
 9. What programs does the director's router copy run by name, beyond `agent-deck`? That code is in the conductor repository. The only statement here is the `PATH` of the repository's plist.
 10. Which versions of aiohttp and cryptography did hera's suite last pass with? The repository records none. **Answered:** hera's development environment has aiohttp 3.14.5, yarl 1.25.1 and cryptography 50.0.2, and the two tests that fail under aiohttp 3.14.3 pass under 3.14.5 with yarl 1.25.1. The project now declares the floor `aiohttp>=3.14.5` (section 1.2).
 
+Added on 2026-11-18. Questions 11 to 15 are the five of `docs/requests/2026-11-18-production-vhost-hera.md`, section 6, and are this session's to answer; the others are the coordinator's or John's.
+
+11. **How does hera's nginx serve a vhost chosen by name on port 443, and does it do so today?** The module's routes are servers on ports of their own under the certificate for `hera.lan`. The answer says whether the module offers a named server or is changed to, whether hera's nginx can listen on port 443 as it runs today, on which of hera's addresses, and what answers a request on that port under another name.
+12. **Where do the certificate and the key for `inbox.hera.lan` go, and under what names?** Issuing the certificate, from his own root CA, is John's act and never an assistant's. Where hera's nginx reads the two files from, and with what owner and mode, is this session's to say.
+13. **Which sources does the vhost admit?** hera's nginx is now the edge. The default is the same sources that hera's other LAN-facing names admit; they must hold John's Macs on the LAN, his phone over WireGuard, and hera itself. This session states them and John confirms them before the switch.
+14. **Does hera's nginx add anything to every vhost, a response header above all?** None may reach this vhost's responses: the gateway sets the page's security policy itself, and a test reads it.
+15. **What is `<HA_addr>`?** Home Assistant's address as hera's nginx sees it. This session reports what its host registry holds for Vulcan and whether Home Assistant's calls come from that address, as far as it can tell, and says how John may read the address at hera, given that the vhost logs nothing. John confirms the value.
+16. **Which commit carries a production gateway that takes `forwarders = []`?** The coordinator names it, with the line to read (section 7.1). Until then no commit can be packaged for first use.
+17. **Is the staging name `inbox-dev.hera.lan` wanted now?** It is not needed for first use. And are hera's staging route and Vulcan's staging vhost, where they are switched in, taken out? John's word.
+18. **Is the route on port 8447, where it is already in nix-config, taken out with the vhost's change?** The vhost's request asks that it be; John may say otherwise.
+
+Closed by John's decision of 2026-11-18: the route's port, `<P_route>`; Vulcan's address in `forwarders`, `<Vulcan_addr>`; and the wait for the Vulcan session's report of `<HA_addr>`, since nothing is asked of that session any more.
+
 Closed since the native brief: the commit in health (the variable, section 1.4); the keychain items stay John's manual act (section 3.3); the refresh LaunchAgent and the checkout's path as `app_repo`, which close with the archive.
 
 ## What changed since the native brief
 
-1. The gateway is packaged in the web mode: one plain loopback listener behind two nginx hops. The two TLS listeners, `lan` and `wg`, the gateway's CA and leaf, the pin and the `tls/` directory are gone from the packaging.
+1. The gateway is packaged in the web mode: one plain loopback listener behind one nginx vhost on hera (two nginx hops until 2026-11-18). The two TLS listeners, `lan` and `wg`, the gateway's CA and leaf, the pin and the `tls/` directory are gone from the packaging.
 2. A second derivation, the web client's bundle, and `web_root`, with the rule that it is the bundle's own directory.
-3. `gateway.toml` gains five keys: `listen`, `origin`, `web_root`, `forwarders`, `push_contact`. `ha_iphone` takes a pairing's name. `ha_host` is Home Assistant's address as Vulcan's nginx sees it.
+3. `gateway.toml` gains five keys: `listen`, `origin`, `web_root`, `forwarders`, `push_contact`. `ha_iphone` takes a pairing's name. `ha_host` is Home Assistant's address as hera's nginx sees it.
 4. A third keychain item, `agent-inbox-vapid-key`, read only while `push_contact` is set; and a new command, `agent-inbox vapid new`.
 5. The unit sets `AGENT_INBOX_COMMIT`; health's `gateway.commit` is no longer null from a store path.
 6. The store's schema version is 11, not 9.
@@ -567,3 +587,4 @@ Found while this revision was written. The code is followed in every case.
 7. **The README's setup section.** `README`, "Setting up hera", still describes the native mode by hand: a `gateway.toml` with `lan` and `wg`, the plist copied into `~/Library/LaunchAgents`, commands spelt `gateway/bin/agent-inbox`. The web mode's production setup is assembled here from "State and `gateway.toml`", "The web mode", "Web push" and "In the web mode"; the README has no one section for it.
 8. **The count of keys.** The native brief counts 20 keys of `gateway.toml`; `KEYS` holds 25.
 9. **`revoke` and the factor.** The native brief lists `revoke` among the acts that ask hera's factor. The README says it needs none.
+10. **The proxies.** Found on 2026-11-18, and the one case where the code and the READMEs are not followed. At c1baf48 `gateway/README.md`, `homeassistant/README.md`, the Home Assistant package's `link_re` and the web app's design still describe two proxies and the name `inbox.vulcan.lan`, and `gw/config.py` asks 1 to 4 `forwarders` in production. John's decision of 2026-11-18 is followed here: one vhost on hera, `https://inbox.hera.lan`, and `forwarders = []`. The gateway's side of it is being changed on `work/web-gateway`.

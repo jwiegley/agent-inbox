@@ -1,5 +1,7 @@
 # Request: a route on hera for the agent inbox's production name
 
+**Superseded on 2026-11-18** by `docs/requests/2026-11-18-production-vhost-hera.md`. John decided that day that the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, a virtual host on hera's nginx, with no vhost on Vulcan before it. The route asked below is no longer asked, and its port, 8447, is no longer used. Everything below this line is left as it was written, as the record.
+
 To the session that owns nix-config, the Macs' configuration. From the coordinator of the agent inbox's web app, the session that sends this file and takes its answer. Written on 2026-11-17. The file stands by itself: nothing else of the agent inbox's repository is needed to act on it.
 
 Answered on 2026-11-17: the session chose both ports and reported them back. They stand in the table's last column, and the text below keeps the placeholders' names.

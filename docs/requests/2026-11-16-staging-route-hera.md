@@ -1,5 +1,7 @@
 # Request: a route on hera for the agent inbox's staging name
 
+**Superseded on 2026-11-18** by section 9 of `docs/requests/2026-11-18-production-vhost-hera.md`. By John's decision of that day the staging name becomes `inbox-dev.hera.lan`, a virtual host on hera's nginx in front of the development gateway, and no longer a route reached through Vulcan. Whether the route asked below, where it is switched in, is taken out is the nix-config session's to say and John's to decide. Everything below this line is left as it was written, as the record.
+
 To the session that owns nix-config, the Macs' configuration. From the coordinator of the agent inbox's web app, the session that sends this file and takes its answer. Written on 2026-11-16. The file stands by itself: nothing else of the agent inbox's repository is needed to act on it.
 
 ## 1. What is asked

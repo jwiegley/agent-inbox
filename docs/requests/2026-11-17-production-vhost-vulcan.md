@@ -1,5 +1,7 @@
 # Request: a vhost on Vulcan for the agent inbox's production name
 
+**Withdrawn on 2026-11-18**, by John's decision of that day: the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, a virtual host on hera's nginx, so no vhost on Vulcan stands before it and nothing is asked of Vulcan's repository for the inbox. Everything below this line is left as it was written, as the record.
+
 To the session that owns Vulcan's NixOS repository. From the coordinator of the agent inbox's web app, the session that sends this file and takes its answer. Written on 2026-11-17. The file stands by itself: nothing else of the agent inbox's repository is needed to act on it. Paths are from the root of Vulcan's repository.
 
 Placeholders, each written once here and used below as it stands:
