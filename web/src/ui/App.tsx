@@ -13,10 +13,10 @@
 // holds the page's one listener for the keys that act (the design, section
 // 8): what a press does is the key map's to say, and the screen in front
 // does it. It draws the undo strip, on every paired screen, whose Undo is
-// that screen's too; it tells the session the page is hidden in the moment
-// it covers it, so that the Positron text goes as the cover comes; and it
-// reads the size of type off the root, which the root then says and the
-// item's screen lays out for.
+// the item's screen's where one stands and else that screen's; it tells the
+// session the page is hidden in the moment it covers it, so that the
+// Positron text goes as the cover comes; and it reads the size of type off
+// the root, which the root then says and the item's screen lays out for.
 import { useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
@@ -40,7 +40,7 @@ import { Nav } from "./Nav";
 import { signalOf } from "./cells";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
-import { keyStep, pressOf } from "./keys";
+import { keyStep, pressOf, undoTaker } from "./keys";
 import type { KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { StreamScreen } from "./stream/StreamScreen";
@@ -217,12 +217,14 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
 
   // The session of the pairing in force, and its stream as it now reads.
   const session = signalOf(app.session).value;
-  // The strip's Undo (S6.6): the undo of the screen in front, as Z is, an
-  // item's screen coming back to the item of the write; and where no screen
-  // takes it, the flow's own.
+  // The strip's Undo (S6.6): the undo of the item's screen whenever one
+  // stands, which comes back to the item of the write, though a menu or the
+  // filter of the list beside it is open; otherwise that of the screen in
+  // front, as Z is (undoTaker of ui/keys.ts); and where no screen takes it,
+  // the flow's own.
   const undo = (): void => {
-    const front = inFrontNow();
-    if (front === null || !front.taker.act({ type: "undo" })) void session?.flow.undo();
+    const taker = undoTaker(itemKeys.current, inFrontNow()?.taker ?? null);
+    if (taker === null || !taker.act({ type: "undo" })) void session?.flow.undo();
   };
   const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
   // The tag of the item the path names, and the arrival owed to the tag the

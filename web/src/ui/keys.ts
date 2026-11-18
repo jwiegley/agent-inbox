@@ -98,6 +98,16 @@ export function keyStep(active: { tagName: string; isContentEditable?: boolean }
 // from acting on the key too.
 export interface KeyTaker { sheetOpen: () => boolean; armed: () => boolean; act: (action: KeyAction) => boolean }
 
+// The screen the strip's Undo goes to (S6.6): the item's screen whenever one
+// stands, `item`, whose undo brings the pass back to the item of the write;
+// otherwise the screen in front, `front`. From 700 the list stands beside an
+// item, and while a menu or the filter of the list is open the list is in
+// front for the keys: the strip's button is no key, and stays the item's
+// screen's. Null where neither stands, and the Undo is the flow's own.
+export function undoTaker(item: KeyTaker | null, front: KeyTaker | null): KeyTaker | null {
+  return item ?? front;
+}
+
 // What an item's screen does for its keys, each hand one thing the screen
 // already does for a press on a control of its own.
 export interface ItemHands {

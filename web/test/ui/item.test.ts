@@ -567,10 +567,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   // What the root and the item's screen do with the strip, the keys, the cover and the size of type, read from their text.
   it("theRootDrawsTheStripAndHandsTheItemsScreenItsKeysAndTheSizeOfType", () => {
     const shell = readText("src/ui/App.tsx");
-    // One strip, on every paired screen, whose Undo is the undo of the screen in front, and the flow's own where no screen takes it.
+    // One strip, on every paired screen, whose Undo is the undo of the item's screen where one stands and else of the screen in front (undoTaker, held by keys.test.ts), and the flow's own where no screen takes it.
     expect(shell.match(/<Strip /g)).toHaveLength(1);
     expect(shell).toContain("const strip = framed && <Strip session={session} now={now} onUndo={undo} />;");
-    expect(shell).toContain('if (front === null || !front.taker.act({ type: "undo" })) void session?.flow.undo();');
+    expect(shell).toContain("const taker = undoTaker(itemKeys.current, inFrontNow()?.taker ?? null);");
+    expect(shell).toContain('if (taker === null || !taker.act({ type: "undo" })) void session?.flow.undo();');
     // The item's screen takes the keys of its route, unless a sheet or a menu of the list beside it is open.
     expect(shell).toContain("if (list !== null && list.sheetOpen()) return { screen: \"stream\", taker: list };");
     expect(shell).toContain("front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");

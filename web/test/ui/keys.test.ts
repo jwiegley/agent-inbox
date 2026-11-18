@@ -11,8 +11,8 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
-import { fieldHasFocus, itemKey, keyStep, pressOf, pressesControl } from "../../src/ui/keys";
-import type { ItemHands, KeyFront } from "../../src/ui/keys";
+import { fieldHasFocus, itemKey, keyStep, pressOf, pressesControl, undoTaker } from "../../src/ui/keys";
+import type { ItemHands, KeyFront, KeyTaker } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
@@ -306,6 +306,32 @@ describe("the item's keys (section 8)", () => {
     // With nothing armed Return is no key of the item's, and under an open sheet only Escape and the sending Return are.
     expect(keyAction(pressOf(event("Enter")), { ...on, armed: false })).toBeNull();
     expect(["1", "y", "r", "j", " ", "z", "e"].map((key) => keyAction(pressOf(event(key)), { ...on, sheetOpen: true }))).toEqual([null, null, null, null, null, null, null]);
+  });
+});
+
+// The strip's Undo (S6.6; the screens' review, N18): it goes to the item's
+// screen whenever one stands, whose undo brings the pass back to the item of
+// the write, though a menu or the filter of the list beside it is open and
+// that list is then in front for the keys.
+describe("the screen the strip's Undo goes to (S6.6)", () => {
+  const taker = (name: string, done: string[], takes = true): KeyTaker => ({ sheetOpen: () => false, armed: () => false, act: (action) => {
+    done.push(name + ":" + action.type);
+    return takes;
+  } });
+
+  it("theStripsUndoGoesToTheItemsScreenWheneverOneStands", () => {
+    const done: string[] = [];
+    const item = taker("item", done), list = taker("list", done);
+    // Beside an item, the list's menu or filter open: the list is in front for the keys, and the Undo is the item's screen's all the same.
+    expect(undoTaker(item, list)).toBe(item);
+    expect(undoTaker(item, item)).toBe(item);
+    expect(undoTaker(item, null)).toBe(item);
+    // With no item's screen, the screen in front; with neither, none, and the flow's own undo is the strip's.
+    expect(undoTaker(null, list)).toBe(list);
+    expect(undoTaker(null, null)).toBeNull();
+    undoTaker(item, list)?.act({ type: "undo" });
+    undoTaker(null, list)?.act({ type: "undo" });
+    expect(done).toEqual(["item:undo", "list:undo"]);
   });
 });
 
