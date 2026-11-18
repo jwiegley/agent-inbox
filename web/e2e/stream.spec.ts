@@ -113,8 +113,11 @@ async function shortenedToScrollPast(page: Page, last: Locator): Promise<void> {
     if (size.height - lacks < LEAST_WINDOW_PX) throw new Error("the list is too short to be scrolled by its last row in a window of " + String(LEAST_WINDOW_PX) + " px: " + JSON.stringify({ row, frame, size, top, client }));
     const height = Math.floor(size.height - lacks);
     await page.setViewportSize({ width: size.width, height });
-    // The page has the window's new height before the list is measured again.
+    // The page has the window's new height, and the list's scroller has followed it, before the list is measured
+    // again: the page takes its own height at the window's `resize` event (src/ui/viewport.ts), which comes a frame
+    // after the window's number has changed, so a measurement made at once can read the scroller as it was.
     await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(height);
+    await expect.poll(() => scroller.evaluate((one) => one.clientHeight), "the scroller of a shorter window").toBeLessThan(client);
   }
 }
 
