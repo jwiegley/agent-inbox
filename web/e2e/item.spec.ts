@@ -17,7 +17,7 @@
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { digestOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
-import { declare, fleet, openForm, paneHolds, paneText, scan, times } from "./support/fleet";
+import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   alter, backToTheStream, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, open, openItem, openStream, option,
@@ -230,7 +230,7 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
   openForm("dev-permission");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("wait"));
-  const typed = times(paneText("dev-prose"), LET_GO);
+  const typed = typedIn("dev-prose");
   // A protected poll of the test's own beside the permission dialog: the two risky or protected questions of the stream.
   const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture taps waiting?", "--option", "A|Keep", "--option", "B|Let go", "--protected", "--blocking"]);
   scan();
@@ -301,7 +301,7 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
   // Each session takes its one answer in its pane.
   await page.clock.resume();
   await paneHolds("dev-permission", "The fixture tests pass.");
-  await expect.poll(() => times(paneText("dev-prose"), LET_GO), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await typedOnce("dev-prose", typed, LET_GO);
   expect(itemWrites(seen)).toHaveLength(2);
   await takeSelectReports(guard, browserName, 1);
 });
@@ -314,7 +314,7 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("keys"));
-  const typed = times(paneText("dev-prose"), KEPT);
+  const typed = typedIn("dev-prose");
   // A routine poll of the test's own, for the version that is shown anew.
   const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture pass waiting?", "--option", "A|Keep", "--option", "B|Let go", "--blocking"]);
   scan();
@@ -388,7 +388,7 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   // Each session takes its one answer in its pane.
   await page.clock.resume();
   await paneHolds("dev-menu", "Using Permissive for the evaluation.");
-  await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await typedOnce("dev-prose", typed, KEPT);
   expect(itemWrites(seen)).toHaveLength(2);
   // The line is the test's own doing, once for each read of the item that it changed.
   guard.violations.splice(0, guard.violations.length, ...guard.violations.filter((line) => line !== differs));

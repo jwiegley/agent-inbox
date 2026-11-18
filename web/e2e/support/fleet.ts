@@ -3,8 +3,9 @@
 // its panes, read and typed into on the fleet's own tmux server, which stands
 // under the run's state directory and is never the caller's. A test types
 // into a pane through paneKeys alone. And what several specs ask of a pane's
-// text: how often it holds a line, that it comes to hold one, and dev-menu's
-// question answered where it stands.
+// text: that it comes to hold a line, that a session's pane was typed exactly
+// one line more, however full it is (typed.ts), and dev-menu's question
+// answered where it stands.
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ import { readEnv } from "./env";
 import { inbox } from "./gateway";
 import type { Done } from "./gateway";
 import { RECORDED_WAIT_MS } from "./page";
+import { oneMoreTyped, typedLines } from "./typed";
 
 // The tmux session of each pane of the fleet, by the session's title.
 const SESSIONS: Readonly<Record<string, string>> = {
@@ -102,9 +104,35 @@ export function paneKeys(title: string, keys: string[]): void {
   tmux(["send-keys", "-t", session(title), ...keys]);
 }
 
-// How often `text` stands in `whole`: a pane's text, where a test counts what was typed or said there.
+// How often `text` stands in `whole`: the text of dev-menu's pane, which
+// shows its session's last response and no more. It is no measure of what a
+// session's pane was typed: such a pane lets its oldest lines go, and a count
+// of a line stops rising once an older line of the same words has left (the
+// pre-flight ruling A8). For that, typedIn and typedOnce.
 export function times(whole: string, text: string): number {
   return whole.split(text).length - 1;
+}
+
+// The lines that the pane of the session `title` shows as typed into it now,
+// oldest first, each as the pane draws it (`> Keep`): read before a test
+// acts, for typedOnce, and held to itself where a test says that nothing was
+// typed.
+export function typedIn(title: string): string[] {
+  return typedLines(paneText(title));
+}
+
+// What typedOnce's poll gives once the pane was typed its one line.
+const ONE_MORE = "one line more";
+
+// The pane of the session `title`, awaited until it shows exactly one line
+// typed after `before`, its typed lines as typedIn read them earlier, and
+// that line `line` (`> Keep`): whatever the pane held and however full it is,
+// in a run whose one fleet has been typed more lines than a pane shows.
+export async function typedOnce(title: string, before: readonly string[], line: string): Promise<void> {
+  await expect.poll(() => {
+    const now = typedIn(title);
+    return oneMoreTyped(before, now, line) ? ONE_MORE : now;
+  }, { message: "the pane of " + title + " was typed one line after those it showed, and that line is: " + line, timeout: RECORDED_WAIT_MS }).toBe(ONE_MORE);
 }
 
 // A pane's text, awaited until it holds `text`.

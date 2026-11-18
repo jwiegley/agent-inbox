@@ -14,7 +14,7 @@
 import type { Locator } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { declare, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, times } from "./support/fleet";
+import { declare, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   dump, goOffline, goOnline, HAND_MS, HOLD_S, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
@@ -218,7 +218,7 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(OWN_DEVICE_MS);
   openForm("dev-permission");
-  const typed = times(paneText("dev-prose"), "> Keep");
+  const typed = typedIn("dev-prose");
   const declared = declare("dev-prose", ["--ask", "Keep the fixture answer armed?", "--option", "A|Keep", "--option", "B|Let go", "--protected", "--blocking"]);
   scan();
   // A device of the test's own: hera gives one device two risky answers a minute and five typed operations at
@@ -298,7 +298,7 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
   // Nothing of the three undone answers reaches a pane: the dialog stands, and the poll's session was typed nothing.
   await page.waitForTimeout(AFTER_UNDO_MS);
   expect(paneText("dev-permission")).toContain(DIALOG_OPEN);
-  expect(times(paneText("dev-prose"), "> Keep"), "nothing was typed for the poll").toBe(typed);
+  expect(typedIn("dev-prose"), "nothing was typed for the poll").toEqual(typed);
   expect(answers()).toHaveLength(3);
   expect(seen.responses("POST", "/answer").map((answer) => answer.status), "hera took each of the three, and held it").toEqual([202, 202, 202]);
   expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
@@ -307,12 +307,12 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
   await expect(item).toHaveCount(0);
   await open(page, poll);
   await option("A").click();
-  await expect.poll(() => times(paneText("dev-prose"), "> Keep"), { message: "dev-prose's pane holds the answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await typedOnce("dev-prose", typed, "> Keep");
 });
 
 test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
-  const typed = times(paneText("dev-prose"), "> Hold");
+  const typed = typedIn("dev-prose");
   const declared = declare("dev-prose", ["--ask", "Push the fixture branch now?", "--option", "A|Push now", "--option", "B|Hold", "--protected", "--blocking"]);
   scan();
   const seen = watch(profile.context);
@@ -353,7 +353,7 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["B", "keyboard"]]);
   // The session takes the answer in its pane.
-  await expect.poll(() => times(paneText("dev-prose"), "> Hold"), { message: "dev-prose's pane holds the answer, typed once more", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await typedOnce("dev-prose", typed, "> Hold");
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
   await takeSelectReports(guard, browserName, 1);
 });

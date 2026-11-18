@@ -22,7 +22,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STRICT_TAKEN, times } from "./support/fleet";
+import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
@@ -575,7 +575,7 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("still"));
-  const typed = times(paneText("dev-prose"), LET_GO);
+  const typed = typedIn("dev-prose");
   // A routine poll of the test's own beside dev-menu's question: the two polls of the fleet's own group.
   const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture rows where they are?", ...KEEP_OR_NOT, "--blocking"]);
   scan();
@@ -657,7 +657,7 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   // Each session takes its one answer in its pane.
   await page.clock.resume();
   await paneHolds("dev-menu", STRICT_TAKEN);
-  await expect.poll(() => times(paneText("dev-prose"), LET_GO), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await typedOnce("dev-prose", typed, LET_GO);
   expect(itemWrites(seen)).toHaveLength(3);
   await takeSelectReports(guard, browserName, 1);
 });
@@ -817,14 +817,14 @@ test("aPositronRowsAnswersTakeNoPressAimedAtItsOpen", async ({ fresh }, info) =>
   expect(itemWrites(seen), "a press where Open stood answered nothing").toEqual([]);
 
   // After a real move of the pointer over the row, a press answers with the option that stands there, and hera takes it.
-  const taken = key === "A" ? KEPT : LET_GO, typed = times(paneText("dev-positron"), taken);
+  const taken = key === "A" ? KEPT : LET_GO, typed = typedIn("dev-positron");
   await page.mouse.move(point.x + 3, point.y + 2);
   await pressAtRest(page);
   await expect.poll(() => seen.responses("POST", write(id, "answer")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", write(id, "answer"))).toEqual([expect.objectContaining({ choice: key, path: "screen" })]);
   expect(itemWrites(seen)).toEqual([write(id, "answer")]);
   await page.clock.resume();
-  await expect.poll(() => times(paneText("dev-positron"), taken), { message: "dev-positron's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await typedOnce("dev-positron", typed, taken);
 });
 
 // A row can come under a pointer at rest while its place in the list is what it was: where the list is longer than
@@ -840,7 +840,7 @@ test("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fres
   await fresh.clock.install();
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("slid"));
-  const typed = { prose: times(paneText("dev-prose"), KEPT), positron: times(paneText("dev-positron"), KEPT) };
+  const typed = { prose: typedIn("dev-prose"), positron: typedIn("dev-positron") };
   openForm("dev-menu");
   // Two routine polls of the test's own, one for each of the fleet's sessions that ask in prose.
   const proseId = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture list where it is?", ...KEEP_OR_NOT]);
@@ -917,9 +917,8 @@ test("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fres
 
   // Each session takes its one answer in its pane.
   await page.clock.resume();
-  await expect.poll(() => times(paneText("dev-positron"), KEPT), { message: "dev-positron's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS })
-    .toBe(typed.positron + 1);
-  await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed.prose + 1);
+  await typedOnce("dev-positron", typed.positron, KEPT);
+  await typedOnce("dev-prose", typed.prose, KEPT);
   expect(itemWrites(seen)).toHaveLength(2);
   await takeSelectReports(guard, browserName, 1);
 });
@@ -938,7 +937,7 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("strip"));
-  const typed = times(paneText("dev-prose"), KEPT);
+  const typed = typedIn("dev-prose");
   // A routine poll of the test's own beside dev-menu's question, each with an option that a full swipe commits.
   const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture strip off the rows?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
   scan();
@@ -1060,7 +1059,7 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
 
   // Each session takes its one answer in its pane.
   await paneHolds("dev-menu", STRICT_TAKEN);
-  await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await typedOnce("dev-prose", typed, KEPT);
   await takeSelectReports(guard, browserName, 1);
 });
 
@@ -1134,7 +1133,7 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("swipe"));
-  const typed = times(paneText("dev-prose"), KEPT);
+  const typed = typedIn("dev-prose");
   // A routine poll of the test's own beside dev-menu's question, each with an option that a full swipe commits.
   const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture thumb where it is?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
   scan();
@@ -1204,7 +1203,7 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   // Each session takes its one answer in its pane.
   await page.clock.resume();
   await paneHolds("dev-menu", STRICT_TAKEN);
-  await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await typedOnce("dev-prose", typed, KEPT);
   expect(itemWrites(seen)).toHaveLength(2);
   await takeSelectReports(guard, browserName, 1);
 });
@@ -1236,7 +1235,7 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(STILLNESS_TEST_MS);
   openForm("dev-menu");
-  const typed = times(paneText("dev-prose"), KEPT);
+  const typed = typedIn("dev-prose");
   // A routine poll of the test's own beside dev-menu's question: the two polls of the fleet's own group.
   const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture keys on their row?", ...KEEP_OR_NOT, "--blocking"]);
   scan();
@@ -1330,7 +1329,7 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
 
   // The second row's session takes its one answer in its pane, once its hold has ended.
   if (lowerId === menuId) await paneHolds("dev-menu", STRICT_TAKEN);
-  else await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  else await typedOnce("dev-prose", typed, KEPT);
   expect(itemWrites(seen)).toHaveLength(2);
   await takeSelectReports(guard, browserName, 1);
 });

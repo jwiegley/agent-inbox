@@ -25,7 +25,7 @@
 import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times } from "./support/fleet";
+import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   answersOf, backToTheStream, goOffline, goOnline, loseAnswerOnce, member, open, openItem, openStream, option, outbox, question, queuedMark,
@@ -199,7 +199,7 @@ test("aRoutineAnswerGivenOfflineGoesWhenHeraAnswers", async ({ page, profile, gu
 test("aRiskyAnswerOfflineIsRefusedAtTheTap", async ({ page, profile, guard }, info) => {
   test.setTimeout(TWO_QUESTIONS_MS);
   openForm("dev-permission");
-  const typed = times(paneText("dev-prose"), "> " + LEAVE);
+  const typed = typedIn("dev-prose");
   const declared = declare("dev-prose", ["--ask", PROTECTED_ASK, "--option", "A|Start now", "--option", "B|" + LEAVE, "--protected", "--blocking"]);
   scan();
   const seen = watch(profile.context);
@@ -229,7 +229,7 @@ test("aRiskyAnswerOfflineIsRefusedAtTheTap", async ({ page, profile, guard }, in
   await page.waitForTimeout(QUIET_MS);
   expect(seen.bodies("POST", "/answer"), "no answer is sent once hera is reachable").toEqual([]);
   expect(paneText("dev-permission")).toContain(DIALOG_OPEN);
-  expect(times(paneText("dev-prose"), "> " + LEAVE), "nothing was typed for the poll").toBe(typed);
+  expect(typedIn("dev-prose"), "nothing was typed for the poll").toEqual(typed);
   expect(await outbox(page)).toEqual([]);
 
   // The poll takes its answer while hera is reachable, by a tap, and the test leaves it answered.
@@ -237,8 +237,7 @@ test("aRiskyAnswerOfflineIsRefusedAtTheTap", async ({ page, profile, guard }, in
   await option(page, "B").click();
   await expect.poll(() => seen.responses("POST", answerPath(asked)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(seen.bodies("POST", "/answer")).toEqual([expect.objectContaining({ choice: "B", outbox: false, path: "screen" })]);
-  await expect.poll(() => times(paneText("dev-prose"), "> " + LEAVE), { message: "dev-prose's pane holds the answer, typed once", timeout: RECORDED_WAIT_MS })
-    .toBe(typed + 1);
+  await typedOnce("dev-prose", typed, "> " + LEAVE);
   takeCutLines(guard);
 });
 

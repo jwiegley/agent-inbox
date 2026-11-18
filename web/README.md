@@ -307,8 +307,13 @@ and gives the record's id; `paneText(title)` is the pane as tmux shows it;
 `paneKeys(title, keys)` types into it, for a question that is answered in
 the pane; `MENU_OPEN` is the line that `dev-menu`'s pane shows while its
 menu is open, and `STRICT_TAKEN` the line it says once the menu has taken
-option 1; `times(whole, text)` is how often a pane's text holds a line, and
-`paneHolds(title, text)` waits until a pane holds one;
+option 1; `times(whole, text)` is how often `dev-menu`'s pane, which shows
+its session's last response and no more, holds a line, and
+`paneHolds(title, text)` waits until a pane holds one; `typedIn(title)` is
+the lines a session's pane shows as typed into it, and
+`typedOnce(title, before, line)` waits until the pane shows exactly one line
+typed after those, and that line (below, "A pane shows some eighteen typed
+lines");
 `answerMenuInThePane()` answers `dev-menu`'s question in its pane, where it
 still stands, and scans; and `fleetFile(name)` says whether the fleet's
 directory holds a file, as `ALWAYS-ALLOW-CHOSEN`, which no test may find
@@ -701,25 +706,37 @@ leave:
   that the strip stands with its Undo while the page is hidden and shown,
   and it undoes inside that hold: between its press and its Undo it awaits
   nothing that takes time.
-- **A pane shows some sixteen typed lines and no more.** A session's pane
+- **A pane shows some eighteen typed lines and no more, so no check counts
+  them.** A session's pane that takes prose (`dev-prose`, `dev-positron`)
   draws every line it was typed from its top, under the session's own
   response and with a blank line after each, in a pane 40 rows high: the
-  seventeenth and the eighteenth push the response out at the top, and each
-  line after them the oldest typed one. A whole run, on its one fleet,
-  would type twenty-four answers into `dev-positron` (one of
-  `digest.spec.ts` and four of `positron.spec.ts` in each project, two of
-  `stream.spec.ts` in each desktop one), and at the most twelve into
-  `dev-prose` (of `stream.spec.ts`: one in each project by the strip's
-  case, one in each phone project by the swipe's, and up to three in each
-  desktop one, by the second press's case, the slid row's and the digit's).
-  The specs that count a line's occurrences before and after (`times`) are
-  expected to hold in such a run, since the lines that leave first are
-  other tests'; `positron.spec.ts` awaits a pane that has changed and whose
-  last typed line is its answer, which holds however full the pane is. A
-  spec that adds answers of `dev-positron`, or of `dev-prose`, does the
-  same. No whole run has been made yet (below, "The cases the reviews'
-  fixes owe, by number"): so far each spec has run by itself, on a fleet of
-  its own, where no pane fills.
+  last of the eighteen push the response out at the top, and each line
+  after them the oldest typed one; and a pane is read as tmux shows it,
+  what has left it not at all. A whole run, on its one fleet, would type
+  27 or 28 answers into `dev-prose`: twelve at the most of
+  `stream.spec.ts` (one in each project by the strip's case, one in each
+  phone project by the swipe's, and up to three in each desktop one, by
+  the second press's case, the slid row's and the digit's), one in each
+  project of `digest.spec.ts` and one of `outbox.spec.ts`, one in each
+  project of `item.spec.ts`, and two in each desktop project of
+  `dialog.spec.ts`. And 24 into `dev-positron`: one of `digest.spec.ts`
+  and four of `positron.spec.ts` in each project, two of `stream.spec.ts`
+  in each desktop one. Many of those lines are the same words, `> Keep`
+  above all. A check that counted how often a line stood in the pane
+  before and after, as these specs did, stops holding there: the count
+  does not rise once an older line of the same words has left as the new
+  one came. Seen so in one fleet, both panes typed 22 lines first:
+  `Expected: 19, Received: 18` in the item's key case, the slid row's and
+  the strip's. So every check of what a session's pane was typed reads the
+  pane's typed lines before its test acts (`typedIn`) and awaits a pane
+  that shows exactly one line after them, the test's own (`typedOnce`;
+  the rule is plain code, `e2e/support/typed.ts`, with a unit test), and a
+  check that nothing was typed holds those lines to themselves;
+  `positron.spec.ts` awaits a pane that has changed and whose last typed
+  line is its answer. Each holds whatever the pane held and however full
+  it is. A spec that adds answers of `dev-positron`, or of `dev-prose`,
+  does the same. `dev-menu`'s pane is another program's, which shows its
+  session's last response alone, and is still counted.
 - **The slid-row case raced the page's own resize.** Run alone in
   `chromium-desktop`, `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress`
   of `e2e/stream.spec.ts` failed two times of four where it makes its window
@@ -1435,9 +1452,10 @@ found:
 - The outbox is read at every tick of a visible tab, three read-only
   transactions a second; folding them into one, or a notice between tabs,
   is parked for the parity pass.
-- A pane shows some sixteen typed lines, and a whole run would type
-  twenty-four into `dev-positron`: the specs that count a line's
-  occurrences have no margin left there.
+- A pane shows some eighteen typed lines, and a whole run would type 27 or
+  28 into `dev-prose` and 24 into `dev-positron`: no check of a session's
+  pane counts its lines any more (the pre-flight ruling A8; above, "A pane
+  shows some eighteen typed lines").
 
 ### John's row on staging
 
