@@ -3,9 +3,11 @@
 // adapter a stand-in that records what it was asked, and calls the callback
 // as a browser does: with a lock, or with null for one that is not free. The
 // channel between tabs and the clipboard are stood in for the same way. And
-// the worker's registration, over a stand-in for the browser's container.
+// the worker's registration, over a stand-in for the browser's container;
+// and what the page hears as John's input, over a stand-in for the document.
 import { describe, expect, it } from "vitest";
-import { browserChannel, browserLocks, copyText, registerWorker } from "../src/ports";
+import { browserChannel, browserLocks, copyText, registerWorker, watchInput } from "../src/ports";
+import { readText } from "./support/node";
 
 // What the adapter asked of the manager, in order.
 interface Asked { name: string; options: LockOptions }
@@ -172,5 +174,47 @@ describe("the worker's registration (6.1)", () => {
       await registerWorker(container(answer), "/sw.js", (told) => { reported.push(told); });
       expect(reported, line).toEqual([line]);
     }
+  });
+});
+
+// John's input (CC-16; the design, section 8): presence's touch, and the
+// start of the ten idle minutes. A stand-in for the document keeps what was
+// listened for, and fires an event by its type.
+describe("what the page hears as John's input (CC-16)", () => {
+  function target(): { heard: [string, unknown][]; fire: (type: string) => void; addEventListener: (type: string, listener: () => void, options: unknown) => void } {
+    const heard: [string, unknown][] = [];
+    const listeners = new Map<string, (() => void)[]>();
+    return { heard, fire: (type) => (listeners.get(type) ?? []).forEach((listener) => listener()),
+      addEventListener: (type, listener, options) => {
+        heard.push([type, options]);
+        listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+      } };
+  }
+
+  // The core review's M15 (ruling Q7): a text that reaches a field without a
+  // key, dictated, pasted from a menu, corrected or swipe-typed on a phone,
+  // is John's input too. The browser says so by `input`, which it fires for
+  // a user's change of a field alone, never for a value the page sets.
+  it("aKeyAPointerAndAFieldsChangeOfTextAreEachJohnsInput", () => {
+    const doc = target();
+    let noted = 0;
+    watchInput(doc, () => {
+      noted += 1;
+    });
+    // Each is heard as it is captured, before a screen can stop it, and passively: the listener prevents nothing.
+    expect(doc.heard).toEqual([["keydown", { capture: true, passive: true }], ["pointerdown", { capture: true, passive: true }], ["input", { capture: true, passive: true }]]);
+    doc.fire("input");
+    expect(noted).toBe(1);
+    doc.fire("keydown");
+    doc.fire("pointerdown");
+    expect(noted).toBe(3);
+    // Nothing else is: a move of the pointer, a scroll, a key coming up, the focus.
+    for (const type of ["pointermove", "scroll", "keyup", "focusin", "change"]) doc.fire(type);
+    expect(noted).toBe(3);
+    // main.tsx starts it on the document, for the session of the pairing in force, and listens for no input of its own beside it.
+    const main = readText("src/main.tsx");
+    expect(main).toContain("watchInput(document, () => app.session.get()?.inputNoted());");
+    expect(main.match(/inputNoted\(\)/g)).toHaveLength(1);
+    expect(main).not.toMatch(/addEventListener\("(keydown|pointerdown|input)"/);
   });
 });

@@ -23,7 +23,7 @@ import { SettingsStore } from "./core/store/settings";
 import { isBundleId } from "./core/wire/ids";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
-import { browserChannel, browserLocks, registerWorker } from "./ports";
+import { browserChannel, browserLocks, registerWorker, watchInput } from "./ports";
 import "./styles/base.css";
 import "./styles/chat.css";
 import "./styles/stream.css";
@@ -150,13 +150,13 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   window.addEventListener("online", () => app.online());
   // What the session of the pairing in force hears of the page beside its
   // visibility, which the app tells it (the design, section 8). A key or a
-  // pointer going down is John's input: presence's touch, and the start of
-  // the ten idle minutes after which Positron text goes. A page that is put
-  // away or frozen drops that text at once, as a hidden one does. And once a
-  // second, while the page is visible, the session's tick.
-  const noted = (): void => app.session.get()?.inputNoted();
-  document.addEventListener("keydown", noted, { capture: true, passive: true });
-  document.addEventListener("pointerdown", noted, { capture: true, passive: true });
+  // pointer going down, and a field's change of text, which comes without a
+  // key where it is dictated or pasted, are John's input (watchInput of
+  // ports.ts): presence's touch, and the start of the ten idle minutes after
+  // which Positron text goes. A page that is put away or frozen drops that
+  // text at once, as a hidden one does. And once a second, while the page is
+  // visible, the session's tick.
+  watchInput(document, () => app.session.get()?.inputNoted());
   window.addEventListener("pagehide", () => app.session.get()?.purge());
   document.addEventListener("freeze", () => app.session.get()?.purge());
   window.setInterval(() => {
