@@ -16,14 +16,17 @@
 // that column's bar, and the list has none.
 //
 // In the list's pane neither of the two takes room from the list, with
-// words or without: the sheet lays the notice over the top of the list's
-// scroller and the strip over its foot, where the scroller keeps a room for
-// it always (base.css, `.col--list`). Each of them comes, changes and goes
-// while rows can be pressed, and a part that took its room over the
-// scroller would move every row under the finger at each step, with no
-// drawing of the list and so no wait of the list's stillness. So the frame
-// puts no part between the list's bar and its scroller whose height can
-// change while the list stands, but through that sheet. The roots' entries
+// words or without, and neither does a failed pairing's line: the sheet lays
+// the notice and that line over the top of the list's scroller and the strip
+// over its foot, where the scroller keeps a room for it always (base.css,
+// `.col--list`). Each of them comes, changes and goes while rows can be
+// pressed, and a part that took its room over the scroller would move every
+// row under the finger at each step, with no drawing of the list and so no
+// wait of the list's stillness. What stands above the list's scroller for
+// good, its bar with the heading and the freshness line, the sheet holds to
+// one line whatever its words. So the frame puts no part between the list's
+// bar and its scroller whose height can change while the list stands, but
+// through that sheet. The roots' entries
 // are not here: they are the one navigation's (Nav.tsx), which the app draws
 // beside the frame, so the sidebar holds only what a root puts there, which
 // is nothing yet. The list's scroller holds the stream on the routes

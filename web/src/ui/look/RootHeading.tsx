@@ -3,7 +3,9 @@
 // counts or a host, the rest after it in its own case. The capitals are the
 // sheet's alone, so the heading's text is the name, a space and the rest, as
 // lines.ts gives them, for a reader of the page and for a copy. It is the
-// element a change of root takes the focus to (3.1), by its id.
+// element a change of root takes the focus to (3.1), by its id. In the
+// list's pane the sheet keeps it to one line, its name whole and the rest
+// cut at its end, so that a change of the counts moves no row.
 import type { VNode } from "preact";
 
 export interface RootHeadingProps {

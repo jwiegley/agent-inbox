@@ -287,12 +287,38 @@ describe("base.css", () => {
     const fills = rules(base).filter((rule) => rule.selector.includes(".freshness-dot") && (rule.decls["background-color"] ?? rule.decls["background"]) !== undefined);
     expect(fills.map((rule) => rule.selector)).toEqual(['.freshness[data-state="live"] .freshness-dot']);
 
-    // The root heading wraps and never shrinks (11): nothing holds it, or a span of it, to one line.
-    const heading = rules(base).filter((rule) => rule.selector.includes(".root-title"));
+    // The root heading wraps and never shrinks (11): nothing holds it, or a span of it, to one line, but in the list's
+    // pane, where a second line would move every row (theListsHeadIsOneLineAlways, below).
+    const heading = rules(base).filter((rule) => rule.selector.includes(".root-title") && !rule.selector.startsWith(".col--list "));
     expect(heading.length).toBeGreaterThan(0);
     for (const rule of heading) {
       for (const property of ["white-space", "text-overflow", "overflow"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
     }
+  });
+
+  // The list's head is one line always (the coordinator's ruling Q28). The
+  // list's heading carries hera's counts after its name, and the freshness
+  // line a segment for each thing amiss; each wrapped where its words were
+  // longer than the list is wide, and a second line of either moved every
+  // row under a finger, with no drawing of the list. In the list's pane the
+  // heading's name stands whole and what follows it is cut at its end, and
+  // every segment of the freshness line gives way and is cut at its end, as
+  // the look cuts a one-line text elsewhere; the words themselves are in the
+  // page whole. Nothing else between the list's bar and its scroller takes a
+  // room that can change: the notice, the strip and a failed pairing's line
+  // are laid over the scroller (theListsPaneLaysTheNoticeAndTheStripOverItsScroller).
+  it("theListsHeadIsOneLineAlways", () => {
+    expectDecls(base, ".col--list > .bar > .root-title", { "display": "flex", "align-items": "baseline" });
+    expectDecls(base, ".col--list > .bar > .root-title > .display", { "flex": "none", "white-space": "nowrap" });
+    // What follows the name keeps the space before it, which a flex item would lose at its start.
+    expectDecls(base, ".col--list > .bar > .root-title > .root-title-rest", { "flex": "1", "min-width": "0", "white-space": "pre", "overflow": "hidden", "text-overflow": "ellipsis" });
+    expectDecls(base, ".col--list > .freshness", { "white-space": "nowrap" });
+    expectDecls(base, ".col--list > .freshness > .freshness-seg", { "min-width": "0", "overflow": "hidden", "text-overflow": "ellipsis" });
+    // The line is a row of its segments that does not wrap, and no rule lets it.
+    expect(decl(base, ".freshness", "display")).toBe("flex");
+    for (const rule of rules(base).filter((one) => /\.freshness(?![\w-])/.test(one.selector))) expect(rule.decls["flex-wrap"], rule.selector + " { flex-wrap }").toBeUndefined();
+    // The one-line text the look cuts elsewhere is cut the same way.
+    expect([decl(base, ".bar-title", "white-space"), decl(base, ".bar-title", "overflow"), decl(base, ".bar-title", "text-overflow")]).toEqual(["nowrap", "hidden", "ellipsis"]);
   });
 
   // Buttons (4.1), tags and chips (4.2). A button is its fill, its boundary and
@@ -503,14 +529,16 @@ describe("base.css", () => {
   // the detail's, and the list keeps no room for it.
   it("theListsPaneLaysTheNoticeAndTheStripOverItsScroller", () => {
     const TWO = "(min-width: 700px)";
-    expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto auto minmax(0, 1fr)" });
+    expectDecls(base, ".col--list", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto minmax(0, 1fr)" });
     expectDecls(base, ".col--list > .bar", { "grid-row": "1" });
     expectDecls(base, ".col--list > .freshness", { "grid-row": "2" });
-    expectDecls(base, ".col--list > .failed", { "grid-row": "3" });
-    // The scroller, the notice and the strip share the one cell: neither of the two takes a row of its own, whose height would be the list's loss.
-    for (const part of [".scroll", ".notice", ".strip"]) expectDecls(base, ".col--list > " + part, { "grid-area": "4 / 1" });
+    // The scroller, the notice, a failed pairing's line and the strip share the one cell: none of the three takes a row of its own, whose height would be the list's loss.
+    for (const part of [".scroll", ".notice", ".failed", ".strip"]) expectDecls(base, ".col--list > " + part, { "grid-area": "3 / 1" });
     expectDecls(base, ".col--list > .notice", { "align-self": "start", "z-index": "var(--z-notice)", "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" });
     expectDecls(base, ".col--list > .notice", { "background-color": "var(--surface)" }, TWO);
+    // A failed pairing's line is laid as the notice is (Q28), under it where both stand, and under the pill.
+    expectDecls(base, ".col--list > .failed", { "align-self": "start", "z-index": "var(--z-bar)", "background-color": "var(--bg)", "border-bottom": "1px solid var(--line)" });
+    expectDecls(base, ".col--list > .failed", { "background-color": "var(--surface)" }, TWO);
     expectDecls(base, ".col--list > .strip", { "align-self": "end", "z-index": "var(--z-bar)" });
     // The room at the scroller's foot is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold.
     const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
@@ -520,14 +548,18 @@ describe("base.css", () => {
       .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
     // No rule of the list's pane gives the notice or the strip a height, a margin or a place of its own outside the scroller's cell, by which it would take room again.
     const all = rules(base);
-    for (const rule of all.filter((one) => /\.col--list > \.(?:notice|strip)(?![\w-])/.test(one.selector)))
+    for (const rule of all.filter((one) => /\.col--list > \.(?:notice|failed|strip)(?![\w-])/.test(one.selector)))
       for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|grid-row|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
     // What changes at 700 stands after the rule it changes, whose weight it has.
     const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
-    for (const selector of [".col--list > .scroll--last", ".col--list > .notice"]) expect(at(selector, TWO), selector).toBeGreaterThan(at(selector));
+    for (const selector of [".col--list > .scroll--last", ".col--list > .notice", ".col--list > .failed"]) expect(at(selector, TWO), selector).toBeGreaterThan(at(selector));
     // An empty strip is in the page still, for a reader's software to be told of its first line: it has no box to speak of, and takes no pointer, and no rule takes it out of the page.
     expectDecls(base, ".strip:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
     expect([decl(base, ".strip:empty", "display"), decl(base, ".strip:empty", "visibility")]).toEqual([null, null]);
+    // And so is an empty notice (Q28), whose rule stands after the list's pane's, which gives a notice its edge.
+    expectDecls(base, ".notice:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
+    expect([decl(base, ".notice:empty", "display"), decl(base, ".notice:empty", "visibility")]).toEqual([null, null]);
+    expect(at(".notice:empty")).toBeGreaterThan(at(".col--list > .notice"));
   });
 
   // Sheets (4.6), the notice line (4.9), the undo strip (4.11), the pinned
@@ -561,7 +593,6 @@ describe("base.css", () => {
       "flex": "none", "font-size": "var(--fs-2)", "padding": "var(--s-3) var(--s-6)", "max-height": "calc(4 * 1.45em)", "overflow-y": "auto",
       "overscroll-behavior": "contain", "color": "var(--text)",
     });
-    expectDecls(base, ".notice:empty", { "display": "none" });
     expectDecls(base, '.notice[data-tone="success"]', { "color": "var(--ok)" });
     expectDecls(base, '.notice[data-tone="warning"]', { "color": "var(--attention)" });
 

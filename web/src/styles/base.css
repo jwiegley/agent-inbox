@@ -355,17 +355,20 @@ time {
   padding-bottom: var(--inset-b);
 }
 
-/* The list's pane: what passes over the list takes no room from it, so that
-   no step of it, its coming, its changes or its going, moves a row under a
-   finger or a pointer. The pane is a grid of one column whose last row is
-   the scroller's, and the notice line (4.9) and, under 700, the undo strip
-   (4.11) stand in that row with the scroller, laid over it as the pill is
-   laid over the rows (stream.css). Each part that is pinned in this pane
-   says its row. */
+/* The list's pane: nothing above the list's scroller changes height while
+   rows can be pressed, so that nothing moves a row under a finger or a
+   pointer but a drawing of the list itself. What passes over the list
+   takes no room from it: the pane is a grid of one column whose last row is
+   the scroller's, and the notice line (4.9), a failed pairing's line and,
+   under 700, the undo strip (4.11) stand in that row with the scroller,
+   laid over it as the pill is laid over the rows (stream.css). And what
+   stands above the scroller for good, the bar with the list's heading and
+   the freshness line, is one line always, whatever its words (below). Each
+   part that is pinned in this pane says its row. */
 .col--list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
 }
 
 .col--list > .bar {
@@ -374,16 +377,46 @@ time {
 
 .col--list > .freshness {
   grid-row: 2;
+  white-space: nowrap;
 }
 
-.col--list > .failed {
-  grid-row: 3;
+/* The list's head is one line always: a second line of the heading or of
+   the freshness line would move every row, and their words change while
+   the list stands, the heading's with hera's counts and the line's with
+   each thing that goes amiss. The heading's name stands whole, and what
+   follows it, which keeps the space before it, is cut at its end; each
+   segment of the freshness line gives way and is cut at its end. The words
+   are in the page whole, for a reader's software, and the line's segments
+   stand whole on Health (4.10). */
+.col--list > .bar > .root-title {
+  display: flex;
+  align-items: baseline;
+}
+
+.col--list > .bar > .root-title > .display {
+  flex: none;
+  white-space: nowrap;
+}
+
+.col--list > .bar > .root-title > .root-title-rest {
+  flex: 1;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col--list > .freshness > .freshness-seg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .col--list > .scroll,
 .col--list > .notice,
+.col--list > .failed,
 .col--list > .strip {
-  grid-area: 4 / 1;
+  grid-area: 3 / 1;
 }
 
 /* The notice over the list: at its top, under the freshness line, on the
@@ -392,6 +425,15 @@ time {
 .col--list > .notice {
   align-self: start;
   z-index: var(--z-notice);
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+/* A failed pairing's line over the list, laid as the notice is, which
+   passes over it where both stand; the pill stands over it. */
+.col--list > .failed {
+  align-self: start;
+  z-index: var(--z-bar);
   background-color: var(--bg);
   border-bottom: 1px solid var(--line);
 }
@@ -452,7 +494,8 @@ time {
 
 /* The root heading (11): the root's name in the display treatment, and the
    rest of a heading that carries counts in its own case. It wraps and never
-   shrinks: nothing here holds it to one line. Its own size is the name's, so
+   shrinks: nothing here holds it to one line; the list's pane does, where a
+   second line would move the rows (.col--list, above). Its own size is the name's, so
    that its line is no taller than the name. */
 .root-title {
   flex: 1;
@@ -558,6 +601,10 @@ time {
   }
 
   .col--list > .notice {
+    background-color: var(--surface);
+  }
+
+  .col--list > .failed {
     background-color: var(--surface);
   }
 
@@ -1016,7 +1063,9 @@ time {
 /* A failed pairing's line on a paired page: a pinned part of the list, and
    of the one pane under 700, under the freshness line and in its measure. It
    keeps its height over the pane's scroller, and so stands over the
-   navigation at the foot: the root's grid has no place for it. */
+   navigation at the foot: the root's grid has no place for it. In the
+   list's own pane it is laid over the list's top, and takes no room from
+   the rows (.col--list, above). */
 .col > .failed {
   flex: none;
   margin: 0;
@@ -1114,7 +1163,7 @@ time {
 
 /* The notice line (4.9): one passing line for what belongs to no single
    thing on screen, a pinned part of the list under the freshness line. It is
-   in the page from the start and is not drawn while it is empty; in the
+   in the page from the start and takes no room while it is empty; in the
    list's pane it is laid over the list, and takes no room there with words
    either (.col--list, above). At most four lines of its text, then it
    scrolls in itself: its box is measured without its padding, so that the
@@ -1132,8 +1181,14 @@ time {
   color: var(--text);
 }
 
+/* Empty, the notice shows nothing and takes no pointer: it has neither
+   padding nor edge, and so no height. It is not taken out of the page, as
+   `display: none` would take it, for the reason the strip is not (below):
+   a reader's software is told of a line that comes into a region it knows. */
 .notice:empty {
-  display: none;
+  border: 0;
+  padding: 0;
+  pointer-events: none;
 }
 
 /* Its tone, beside its words: what was done, and what John should know. */

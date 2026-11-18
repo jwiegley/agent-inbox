@@ -81,6 +81,12 @@ const NO_ITEM_LINE = "No item for that link.";
 const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // How often the notice's case stages its link again where the fleet changed the list's rows while it measured.
 const NOTICE_TURNS = 3;
+// Every sync of the page, and every opening of its stream.
+const SYNCS = "**/v1/sync*";
+const STREAMS = "**/v1/stream*";
+// Three hosts out of reach, as a sync's counts name them, and for how many seconds the scanner is then said to have been silent.
+const HOSTS_DOWN = { "clio": 2, "dev-host-a": 3, "dev-host-b": 1 };
+const SILENT_S = 720;
 
 // The path of the write `verb` of the item `id`.
 function write(id: string, verb: string): string {
@@ -1326,5 +1332,96 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   if (lowerId === menuId) await paneHolds("dev-menu", STRICT_TAKEN);
   else await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
   expect(itemWrites(seen)).toHaveLength(2);
+  await takeSelectReports(guard, browserName, 1);
+});
+
+// Nothing above the list's scroller changes height while rows can be pressed (the ruling Q28). The list's heading
+// carries hera's counts, and the freshness line a segment for each thing amiss: each wrapped where its words were
+// longer than the list is wide, and every row stood lower by a line. Each keeps to one line now, cut at its end, its
+// whole text still in the page. The longest wording the fleet can be made to give, by a sync whose health says the
+// scanner silent and the notifications down and whose counts name three hosts out of reach, the stream's opening
+// held so that the line reads Offline besides; and the shortest, Live. And the notice line is in the page while it
+// is empty, with no height; and a failed pairing's line, which stands over the list, takes no room from it.
+test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ page, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: the list at its narrowest");
+  openForm("dev-menu");
+  await openStream(page);
+  const rows = page.getByTestId("row"), line = page.getByTestId("freshness"), title = page.getByTestId("stream-title");
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, "dev-steward")).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The list is filtered to its polls: none of them is a Positron item's, whose row changes its height as its text
+  // goes with a hidden page and comes back.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("filter-sheet")).toHaveCount(0);
+  await expect(rows.first()).toBeVisible();
+  // Empty, the notice line is in the page still, a status that nothing hides from a reader's software, with no height.
+  const notice = page.getByRole("status").and(page.getByTestId("list").getByTestId("stream-line"));
+  await expect(notice).toHaveCount(1);
+  expect(await notice.boundingBox(), "the empty notice's box").toEqual(expect.objectContaining({ height: 0 }));
+  // How tall the heading and the line are drawn, and whether either is cut at its end.
+  const drawn = (): Promise<{ title: number; line: number; cut: boolean }> => page.evaluate(() => {
+    const heading = document.querySelector('[data-testid="stream-title"]'), fresh = document.querySelector('[data-testid="freshness"]');
+    if (heading === null || fresh === null) throw new Error("the list's head is not drawn");
+    const cut = [heading, ...fresh.querySelectorAll(".freshness-seg")].some((one) => one.scrollWidth > one.clientWidth);
+    return { title: heading.getBoundingClientRect().height, line: fresh.getBoundingClientRect().height, cut };
+  });
+  await live(page);
+  const stood = await watchWhatStands(page);
+  const short = await drawn();
+  expect(short.cut, "the heading and the line at their shortest are whole").toBe(false);
+
+  // The longest: the page, hidden and shown, syncs anew, and its stream's opening waits unanswered.
+  const end = await alter(page, SYNCS, (answer) => {
+    const sync = objectOf(answer), health = objectOf(sync["health"]), counts = objectOf(sync["counts"]);
+    const scanner = objectOf(health["scanner"]);
+    return {
+      ...sync, counts: { ...counts, unreachable: { ...objectOf(counts["unreachable"]), ...HOSTS_DOWN } },
+      health: { ...health, scanner: { ...scanner, silent_s: SILENT_S }, notifier: { state: "down", since: sync["server_time"], sent_today: 0, limit: 0, mode: "normal" } },
+    };
+  });
+  const held = (): undefined => undefined;
+  await page.route(STREAMS, held);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  await expect(line).toContainText("Scanner silent " + String(SILENT_S / 60) + " min", { timeout: LIVE_WAIT_MS });
+  // The whole of each text is in the page, for a reader's software, though the screen cuts it.
+  await expect(line).toHaveText(/^Offline.* \u00B7 Scanner silent 12 min: the stream may be incomplete \u00B7 Notifications down since \d\d:\d\d$/);
+  await expect(title).toHaveText(/^Inbox \d+ \u00B7 2 on clio \u00B7 3 on dev-host-a \u00B7 1 on dev-host-b$/);
+  const long = await drawn();
+
+  // And the shortest again: hera's own sync and stream.
+  await end();
+  await page.unroute(STREAMS, held);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  await live(page);
+  await expect(line).not.toContainText("Scanner silent");
+  await expect(title).not.toContainText("dev-host-b");
+  const states = await stood.all(), [first] = states;
+  if (first === undefined) throw new Error("the list was not read");
+  const said = "of " + JSON.stringify({ short, long, states });
+  // No row, and no control of the list's own, stood anywhere else at any state, each read after a change of the
+  // document: under the longest words, the shortest, or the cover between them. Where nothing moved at all, the
+  // states are the one.
+  expect(first.made, "the list holds its rows, " + said).not.toBe("");
+  expect(states.filter((state) => state.made !== first.made).map((state) => state.made), "the list was made up of the same rows throughout, " + said).toEqual([]);
+  states.forEach((state, turn) => expect(moved(first.rows, state.rows), said + ": the rows at state " + String(turn)).toEqual([]));
+  // The longest words were longer than the list is wide, and were cut; and the heading and the line are as tall under them as under the shortest.
+  expect(long.cut, "the longest words are cut at their end, " + said).toBe(true);
+  expect([long.title, long.line], "the heading's height and the line's under the longest words, " + said).toEqual([short.title, short.line]);
+
+  // A failed pairing's line stands over the list, and takes no room from it: a link that is no pairing link, opened
+  // in this paired page, and then the Inbox.
+  await paced(page);
+  await page.goto("/pair#nonsense");
+  await expect(page.getByTestId("pair-failed")).toHaveText("Not a pairing link.", { timeout: LIVE_WAIT_MS });
+  await page.getByTestId("nav-stream").click();
+  await expect(rows.first()).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("list").getByTestId("pair-failed")).toBeVisible();
+  // The list is the whole stream now, its filter gone with the load: the Filter's button, which stands over every row, is where it stood.
+  const failed = (await (await watchWhatStands(page)).all()).at(-1);
+  expect(failed?.rows["tools"], "the Filter's button under a failed pairing's line").toBe(first.rows["tools"]);
   await takeSelectReports(guard, browserName, 1);
 });

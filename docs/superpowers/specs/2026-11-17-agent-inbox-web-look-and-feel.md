@@ -230,7 +230,7 @@ Shared classes live in `base.css`; a screen's sheet holds its layout and its own
 ### 4.10 Freshness and link state (`.freshness`)
 
 - **Purpose.** Whether the page can be trusted (F-19, F-21, W2-7): live or offline, alarms, and the further segments, `Update ready` among them (9.3).
-- **Anatomy.** One line under the list's bar: `--fs-2`, `--text-muted`, tabular, segments joined as `lines.ts` joins them; the whole line is a control that opens Health (W5). The first segment has a 0.5rem dot: `--ok` solid while `data-state` is `live`; `--attention` ring in every other state, with the text in `--attention`. The alarm segment is `--danger`. No spinner.
+- **Anatomy.** One line under the list's bar: `--fs-2`, `--text-muted`, tabular, segments joined as `lines.ts` joins them; the whole line is a control that opens Health (W5). The first segment has a 0.5rem dot: `--ok` solid while `data-state` is `live`; `--attention` ring in every other state, with the text in `--attention`. The alarm segment is `--danger`. No spinner. In the list pane it is one line always, as the list's root heading over it is: where the words are longer than the list is wide, each segment of the line, and what follows the heading's name, is cut at its end with an ellipsis and stays whole in the page for a reader's software, so that no change of their words moves a row; and nothing else between the list's bar and its scroller takes room, the notice line (still in the page while empty, with no box), a failed pairing's line and the undo strip all being laid over the scroller (the coordinator's ruling Q28, 2026-11-18).
 - **Where.** Every root, in every layout; its segments whole on Health.
 
 ### 4.11 Undo strip (`.strip`)
