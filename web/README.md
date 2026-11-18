@@ -417,7 +417,7 @@ for a phone project and six for a desktop one.
 | `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer, on dev-menu's question and a declared poll, the list filtered to the two: a double click on a row's Mark read, and on its answer, is one request; the row that moved up waits where the pressed control stood, and takes no click inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
 | `aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads` | stream | 7.6 on the list: a row drawn anew for a version under another digest shuts its open menu, drops the key selection and takes neither a press nor a digit for the changed row's settle time; the answer after it carries the digest of the version as the row then read, which hera refuses 409 `item_changed` | desktop |
 | `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` | stream | C1.6 on the list: when a Positron row's text comes, here once the page is shown again, an answer stands where its Open stood; a press there from a pointer at rest answers nothing, and after a real move one press answers | desktop |
-| `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | not run (`test.fixme`), for a ruling: with the list scrolled to its end, the last row's answer brings the row above under the pointer at rest, and a second press answers it (below, "The waits a spec respects") | desktop |
+| `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | the ruling Q8b, on two declared polls, the list filtered to its polls and the window made so short that the list, at its end, comes back by its last row's height: the last row's answer brings the row above under the pointer at rest, where it waits, and it takes no press inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
 | `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
@@ -587,7 +587,12 @@ number of its own:
   row's text comes, the row's controls that start a write are drawn disabled
   and busy and take nothing: a button, an item of the row's menu, a swipe's
   release. A row comes to its place when it is first drawn, and whenever a
-  row above it comes or goes.
+  row above it comes or goes. And whenever a row leaves the list, whatever
+  took it, every row that stays is held as one that has just come to its
+  place, the rows above it among them (the ruling Q8b): after any answer
+  from the list, the next row's own control needs the settle time and a
+  real move of the pointer again. An arrival holds no row whose place it
+  did not change, and a key on the selected row is not held by place.
 - **The changed row's settle time**, `CHANGED_SETTLE_MS`, 1,000 ms (the same
   file). For that long after a row was drawn anew for a version of its item
   under another digest, no way to a write of that row takes anything, a key
@@ -655,17 +660,23 @@ What the cases of these waits found of hera and of the fleet:
   last, and in the one run where a question was declared for a session a
   moment after an answer to its last one had been sent, still held, the new
   question's row never came.
-- **A row that slides under a pointer at rest when the list's last row
-  leaves is answered by a second press.** Where the list is longer than its
+- **A row that slid under a pointer at rest when the list's last row left
+  was answered by a second press.** Where the list is longer than its
   scroller and scrolled to its end, the last row's answer takes that row
   out, the browser brings the scroller back by its height, and the row
   above stands where the answered one stood, its place in the list
-  unchanged: so it does not wait, and a press of its own there, with no
-  move of the pointer, answers it. It is a finding against the list's
-  stillness, not yet ruled on;
+  unchanged: it did not wait, and a press of its own there, with no move of
+  the pointer, answered it. The ruling Q8b closed it (above, "The list's
+  settle time"), and
   `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` of
-  `e2e/stream.spec.ts` is the case that must hold once it is, marked
-  `test.fixme` until then.
+  `e2e/stream.spec.ts` holds it.
+- **In a run's first seconds the fleet's list is not yet what it will be.**
+  hera pages the prose questions of `dev-prose` and `dev-positron` then,
+  and such a page and its chat stand after a poll that a test declared
+  before them; dev-menu's and the steward's questions may not be drawn yet.
+  A case that needs its own rows at a known place, run alone and first,
+  filters the list to their kind and waits for the fleet's own rows of that
+  kind before it measures anything.
 
 **The gateway's limit by address.** Every test of a run comes from one
 address, which the gateway gives 300 requests a minute with bursts of 60

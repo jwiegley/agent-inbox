@@ -8,8 +8,9 @@
 // stillness, which keeps a press from answering a question other than the
 // one John saw (S5.7; the design, 7.6 and section 8): a second press on the
 // row that moved up, a row whose words changed under a pointer, a Positron
-// row whose answers come where its Open stood, and a Return held on More
-// (web/README.md, "The waits a spec respects").
+// row whose answers come where its Open stood, a row that slid under the
+// pointer as the list's last row left (the ruling Q8b), and a Return held on
+// More (web/README.md, "The waits a spec respects").
 //
 // The run has one fleet, which the four projects use one after another, and
 // a question that one test answered stays answered. So each test that needs
@@ -69,8 +70,8 @@ const LATER = "dev-menu (later)";
 // How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
 // next within seconds, in the runs seen within some ten of the declaration.
 const SECOND_WORD_MS = 12_000;
-// The height a test gives its window so that the fleet's list is longer than its scroller.
-const SHORT_WINDOW = { width: 1440, height: 520 };
+// The least height a test gives its window while it makes the list longer than its scroller.
+const LEAST_WINDOW_PX = 240;
 
 // The path of the write `verb` of the item `id`.
 function write(id: string, verb: string): string {
@@ -83,6 +84,38 @@ async function held(page: Page, key: string): Promise<void> {
   await page.keyboard.down(key);
   await page.keyboard.down(key);
   await page.keyboard.up(key);
+}
+
+// The scroller of the stream's list.
+function scrollerOf(page: Page): Locator {
+  return page.getByTestId("stream").locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' scroll ')][1]");
+}
+
+// The list's scroller brought to its end: by how far it is scrolled there.
+function toTheListsEnd(page: Page): Promise<number> {
+  return scrollerOf(page).evaluate((one) => {
+    one.scrollTop = one.scrollHeight;
+    return one.scrollTop;
+  });
+}
+
+// The window made so short that the list is longer than its scroller by the height of `last`, its last row, and a
+// little more: the scroller, at its end, then comes back by that row's whole height once the row leaves.
+async function shortenedToScrollPast(page: Page, last: Locator): Promise<void> {
+  const scroller = scrollerOf(page);
+  for (let turn = 0; turn < 3; turn += 1) {
+    const row = await last.boundingBox(), frame = await scroller.boundingBox(), size = page.viewportSize();
+    if (row === null || frame === null || size === null) throw new Error("the list is not drawn");
+    const { top, client } = await scroller.evaluate((one) => ({ top: one.scrollTop, client: one.clientHeight }));
+    // What the list still lacks: its end stands at the last row's, or below it.
+    const lacks = Math.ceil(row.height) + 8 - (row.y + row.height - frame.y + top - client);
+    if (lacks <= 0) return;
+    if (size.height - lacks < LEAST_WINDOW_PX) throw new Error("the list is too short to be scrolled by its last row in a window of " + String(LEAST_WINDOW_PX) + " px: " + JSON.stringify({ row, frame, size, top, client }));
+    const height = Math.floor(size.height - lacks);
+    await page.setViewportSize({ width: size.width, height });
+    // The page has the window's new height before the list is measured again.
+    await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(height);
+  }
 }
 
 // A swipe on `row` by one finger, as dispatched pointer events of the type
@@ -656,46 +689,54 @@ test("aPositronRowsAnswersTakeNoPressAimedAtItsOpen", async ({ fresh }, info) =>
   await expect.poll(() => times(paneText("dev-positron"), taken), { message: "dev-positron's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
 });
 
-// NEEDS RULING (the closing end-to-end pass of W2, 2026-11-18). The list's stillness keeps its record by a row's
-// place in the list (src/core/stream/stillness.ts), and a row can slide under a pointer at rest while its place
-// stays: where the list is longer than its scroller and scrolled to its end, the last row's answer takes that row
-// out, the browser brings the scroller back by the row's height, and the row above stands where the answered one
-// stood, its answer under the pointer, drawn live. A press of its own there, with no time passed and no move of
-// the pointer, answers that other question, in both engines: nothing holds it, since the row kept its place, and
-// the pointer had moved over it on its way down the list. The ruling asked: what the stillness holds when a row
-// leaves the list, the rows above it besides those below, or every row when the list's scroller moves by itself.
-// The case below is what must hold once it is ruled and built; until then it is not run.
-test.fixme("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fresh }, info) => {
+// A row can come under a pointer at rest while its place in the list is what it was: where the list is longer than
+// its scroller and scrolled to its end, the last row's answer takes that row out, the browser brings the scroller
+// back by the row's height, and the row above stands where the answered one stood, its answer under the pointer.
+// The closing end-to-end pass of W2 found a press of its own there answering that other question. The coordinator's
+// ruling Q8b holds it: whenever a row leaves the list, every row that stays waits as one that has just come to its
+// place, and takes a pointer's click only once the pointer has moved over it again (src/core/stream/stillness.ts).
+test("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("slid"));
-  const typed = times(paneText("dev-positron"), KEPT);
-  // Two routine polls of the test's own, which stand last in the list, the first right above the second.
-  const upperId = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture list where it is?", ...KEEP_OR_NOT]);
-  const lowerId = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture list's end where it is?", ...KEEP_OR_NOT]);
+  const typed = { prose: times(paneText("dev-prose"), KEPT), positron: times(paneText("dev-positron"), KEPT) };
+  openForm("dev-menu");
+  // Two routine polls of the test's own, one for each of the fleet's sessions that ask in prose.
+  const proseId = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture list where it is?", ...KEEP_OR_NOT]);
+  const positronId = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture list's end where it is?", ...KEEP_OR_NOT]);
   scan();
   await openStream(page);
-  // A window so short that the list is longer than its scroller, which is then at its end.
-  await page.setViewportSize(SHORT_WINDOW);
-  const upper = rowOf(page, upperId), lower = rowOf(page, lowerId);
-  await expect(upper).toBeVisible({ timeout: ROW_WAIT_MS });
-  await lower.scrollIntoViewIfNeeded();
+  // The fleet's own two polls stand in the list, dev-menu's and the steward's, so that none of them comes to it
+  // later, above the test's two; and the test's own.
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, "dev-steward")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, proseId)).toBeVisible({ timeout: ROW_WAIT_MS });
   // The second is the Positron session's: its row offers its answers once its text has come, and keeps them once
   // hera has said the question a second time (SECOND_WORD_MS).
-  await expect(answersOf(lower)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
+  await rowOf(page, positronId).scrollIntoViewIfNeeded();
+  await expect(answersOf(rowOf(page, positronId))).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
   await page.waitForTimeout(SECOND_WORD_MS);
-  await expect(answersOf(lower)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
+  await expect(answersOf(rowOf(page, positronId))).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
+  // The list is filtered to its polls, so that the two stand last in it, the one right above the other, whatever
+  // else the fleet says meanwhile: in a run's first seconds hera pages each of those sessions' own prose questions,
+  // and such a page and its chat stand after a poll declared before them (seen in the closing pass, this case run
+  // alone and first).
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("filter-sheet")).toHaveCount(0);
   const ids = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
-  expect(ids.slice(-2), "the two rows are the list's last").toEqual([upperId, lowerId]);
-  const scrolledBy = await page.getByTestId("stream").evaluate((list) => {
-    const scroller = list.closest(".scroll");
-    if (scroller === null) return 0;
-    scroller.scrollTop = scroller.scrollHeight;
-    return scroller.scrollTop;
-  });
+  const [upperId = "", lowerId = ""] = ids.slice(-2);
+  expect([upperId, lowerId].sort(), "the two polls are the list's last rows").toEqual([proseId, positronId].sort());
+  const upper = rowOf(page, upperId), lower = rowOf(page, lowerId);
+  await expect(rowButton(upper, "answer:A")).toBeVisible();
+  await expect(rowButton(lower, "answer:A")).toBeVisible();
+  // A window so short that the list is longer than its scroller, which is then at its end.
+  await shortenedToScrollPast(page, lower);
+  const scrolledBy = await toTheListsEnd(page);
   const leaves = await lower.boundingBox(), above = await rowButton(upper, "answer:A").boundingBox(), pressed = await rowButton(lower, "answer:A").boundingBox();
   if (leaves === null || above === null || pressed === null) throw new Error("the two rows are not drawn");
   expect(scrolledBy, "the scroller comes back by the whole height of the row that leaves").toBeGreaterThanOrEqual(leaves.height);
@@ -711,7 +752,10 @@ test.fixme("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async (
   const crossed = await middleOf(rowButton(upper, "answer:A"));
   await page.mouse.move(crossed.x, crossed.y);
   await lower.hover();
+  // The scroller stands at its end, where a hover may have moved it from, and the pointer comes to the point.
+  expect(await toTheListsEnd(page)).toBe(scrolledBy);
   await page.mouse.move(point.x, point.y);
+  expect(await buttonAt(lower, point), "the last row's answer, under the pointer").toEqual({ action: "answer:A", ...LIVE });
   await pressAtRest(page);
   await expect(lower).toHaveCount(0);
   await expect.poll(() => itemWrites(seen)).toEqual([write(lowerId, "answer")]);
@@ -720,10 +764,24 @@ test.fixme("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async (
   expect(await buttonAt(upper, point), "the answer of the row that slid down, where the pressed one stood").toEqual({ action: "answer:A", ...WAITING });
   await pressAtRest(page);
   await letPass(page, LIST_SETTLE_MS);
+  expect(await buttonAt(upper, point), "the row waits no more").toEqual({ action: "answer:A", ...LIVE });
   await pressAtRest(page);
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "the row that slid under a pointer at rest was not answered").toEqual([write(lowerId, "answer")]);
-  // The second row's session takes its one answer in its pane.
+  await expect(upper).toBeVisible();
+  // After a real move of the pointer over the row, a press answers it.
+  await page.mouse.move(point.x + 3, point.y + 2);
+  await pressAtRest(page);
+  await expect.poll(() => itemWrites(seen)).toEqual([write(lowerId, "answer"), write(upperId, "answer")]);
+  expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "screen" })]);
+  expect(seen.bodies("POST", write(upperId, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "screen" })]);
+  await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+
+  // Each session takes its one answer in its pane.
   await page.clock.resume();
-  await expect.poll(() => times(paneText("dev-positron"), KEPT), { message: "dev-positron's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  await expect.poll(() => times(paneText("dev-positron"), KEPT), { message: "dev-positron's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS })
+    .toBe(typed.positron + 1);
+  await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed.prose + 1);
+  expect(itemWrites(seen)).toHaveLength(2);
+  await takeSelectReports(guard, browserName, 1);
 });
