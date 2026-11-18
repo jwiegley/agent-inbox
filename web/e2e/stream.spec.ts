@@ -19,7 +19,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneKeys, paneText, scan, times } from "./support/fleet";
+import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STRICT_TAKEN, times } from "./support/fleet";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
   alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass, LIST_SETTLE_MS, live, member, middleOf,
@@ -66,6 +66,9 @@ const KEPT = "> Keep", LET_GO = "> Let go";
 const WAITING = { disabled: true, busy: "true" }, LIVE = { disabled: false, busy: null };
 // The title of dev-menu's asker in the version that hera does not hold.
 const LATER = "dev-menu (later)";
+// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
+// next within seconds, in the runs seen within some ten of the declaration.
+const SECOND_WORD_MS = 12_000;
 // The height a test gives its window so that the fleet's list is longer than its scroller.
 const SHORT_WINDOW = { width: 1440, height: 520 };
 
@@ -393,46 +396,59 @@ test("aReturnHeldOnMoreOpensItsMenuAndPressesNothing", async ({ page, profile },
   await expect(page.getByTestId("menu-copy")).toHaveCount(0);
 });
 
-test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh }, info) => {
+test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
+  openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("still"));
-  const typed = { prose: times(paneText("dev-prose"), KEPT), positron: times(paneText("dev-positron"), KEPT) };
-  // Two routine polls of the test's own, declared one after the other for two sessions: they stand last in the
-  // blocking run, the first right above the second, each with its buttons where the other's are.
-  const upperId = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture rows where they are?", ...KEEP_OR_NOT, "--blocking"]);
-  const lowerId = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture shard where it is?", ...KEEP_OR_NOT, "--blocking"]);
+  const typed = times(paneText("dev-prose"), LET_GO);
+  // A routine poll of the test's own beside dev-menu's question: the two polls of the fleet's own group.
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture rows where they are?", ...KEEP_OR_NOT, "--blocking"]);
   scan();
   await openStream(page, HOLD_S);
+  const menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const menuId = (await menu.getAttribute("data-item")) ?? "";
+  // The list is filtered to those two, so that the one stands right above the other, whichever came first, and
+  // the steward's question is no row of it: its polls, of the group the fleet's own sessions are in.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("row")).toHaveCount(2);
+  const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
+  expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
   const upper = rowOf(page, upperId), lower = rowOf(page, lowerId);
-  await expect(upper).toBeVisible({ timeout: ROW_WAIT_MS });
-  // The second is the Positron session's: its row offers its answers once its text has come.
-  await expect(answersOf(lower)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
-  const ids = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
-  expect(ids.indexOf(lowerId) - ids.indexOf(upperId), "the second row stands right under the first").toBe(1);
+  // A row's own buttons stand from its far end, dev-menu's two answers and Mark read, the declared poll's two
+  // answers, Mark read and Chat: so dev-menu's first answer and the poll's second stand at one place, and each row's
+  // Mark read stands where the other has a control that starts a write. The answer of each row that is pressed
+  // below, by its option's key, and what then stands at the pressed control's place on the row that moved up.
+  const key = (id: string): string => (id === menuId ? "1" : "B");
+  const underMarkRead = upperId === menuId ? "chat" : "answer:2";
 
   // The page's clock stands from here on, every row having stood at its place for the list's settle time
   // (LIST_SETTLE_MS): what follows is inside a row's wait for as long as the test says.
   await stopClock(page);
   await letPass(page, LIST_SETTLE_MS);
 
-  // Mark read by a double click: one request, the first row's. The row under it moved up as the first left, its own
-  // Mark read where the pressed one stood, drawn waiting, and the second click marked nothing.
+  // Mark read by a double click: one request, the first row's. The row under it moved up as the first left, a
+  // control of its own that starts a write where the pressed one stood, drawn waiting, and the second click did nothing.
   await upper.hover();
   let point = await middleOf(rowButton(upper, "read"));
   await rowButton(upper, "read").dblclick();
   await expect(upper).toHaveCount(0);
-  expect(await buttonAt(lower, point), "the Mark read of the row that moved up, where the pressed one stood").toEqual({ action: "read", ...WAITING });
+  expect(await buttonAt(lower, point), "the control of the row that moved up, where the pressed one stood").toEqual({ action: underMarkRead, ...WAITING });
   await expect.poll(() => itemWrites(seen)).toEqual([write(upperId, "read")]);
   // A click of its own after a real move of the pointer over that row, still inside its wait: nothing.
   await page.mouse.move(point.x + 3, point.y + 2);
   await pressAtRest(page);
   await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(await buttonAt(lower, point), "the row still waits: the page's clock stands").toEqual({ action: "read", ...WAITING });
-  expect(itemWrites(seen), "the row that moved up was not marked read").toEqual([write(upperId, "read")]);
+  expect(await buttonAt(lower, point), "the row still waits: the page's clock stands").toEqual({ action: underMarkRead, ...WAITING });
+  expect(itemWrites(seen), "nothing was written to the row that moved up").toEqual([write(upperId, "read")]);
   // The Mark read is undone inside its hold, and the first row is back above the second.
   await expect.poll(() => seen.responses("POST", write(upperId, "read")).length, { timeout: WRITE_WAIT_MS }).toBe(1);
   const hold = member(seen.responses("POST", write(upperId, "read"))[0]?.json, "hold_id");
@@ -444,17 +460,17 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh }, info) => {
   // An answer by a double click: one request, the first row's, and the second row is not answered.
   await letPass(page, LIST_SETTLE_MS);
   await upper.hover();
-  point = await middleOf(rowButton(upper, "answer:A"));
-  await rowButton(upper, "answer:A").dblclick();
+  point = await middleOf(rowButton(upper, "answer:" + key(upperId)));
+  await rowButton(upper, "answer:" + key(upperId)).dblclick();
   await expect(upper).toHaveCount(0);
-  expect(await buttonAt(lower, point), "the answer of the row that moved up, where the pressed one stood").toEqual({ action: "answer:A", ...WAITING });
+  expect(await buttonAt(lower, point), "the answer of the row that moved up, where the pressed one stood").toEqual({ action: "answer:" + key(lowerId), ...WAITING });
   const one = [write(upperId, "read"), write(upperId, "answer")];
   await expect.poll(() => itemWrites(seen)).toEqual(one);
   // A press of its own where the pointer rests, inside the wait: nothing.
   await pressAtRest(page);
   // And nothing once the wait has had its time, while the pointer has not moved over the row since it came there.
   await letPass(page, LIST_SETTLE_MS);
-  expect(await buttonAt(lower, point), "the row waits no more").toEqual({ action: "answer:A", ...LIVE });
+  expect(await buttonAt(lower, point), "the row waits no more").toEqual({ action: "answer:" + key(lowerId), ...LIVE });
   await pressAtRest(page);
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "the row that moved up under a pointer at rest was not answered").toEqual(one);
@@ -463,16 +479,16 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh }, info) => {
   await page.mouse.move(point.x + 3, point.y + 2);
   await pressAtRest(page);
   await expect.poll(() => itemWrites(seen)).toEqual([...one, write(lowerId, "answer")]);
-  expect(seen.bodies("POST", write(upperId, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "screen" })]);
-  expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "screen" })]);
+  expect(seen.bodies("POST", write(upperId, "answer"))).toEqual([expect.objectContaining({ choice: key(upperId), path: "screen" })]);
+  expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: key(lowerId), path: "screen" })]);
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
 
   // Each session takes its one answer in its pane.
   await page.clock.resume();
-  await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed.prose + 1);
-  await expect.poll(() => times(paneText("dev-positron"), KEPT), { message: "dev-positron's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS })
-    .toBe(typed.positron + 1);
+  await paneHolds("dev-menu", STRICT_TAKEN);
+  await expect.poll(() => times(paneText("dev-prose"), LET_GO), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
   expect(itemWrites(seen)).toHaveLength(3);
+  await takeSelectReports(guard, browserName, 1);
 });
 
 test("aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads", async ({ fresh, guard }, info) => {
@@ -577,23 +593,35 @@ test("aPositronRowsAnswersTakeNoPressAimedAtItsOpen", async ({ fresh }, info) =>
   const { page } = await pairIn(fresh, uniqueName("positron"));
   const id = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture shard as it is?", ...KEEP_OR_NOT, "--blocking"]);
   scan();
-  // The rows' reads of Positron text are held back until the test lets them go.
+  // The rows' reads of Positron text, which the test holds back from when it says until it lets them go.
   let letGo: () => void = () => undefined;
   const heldBack = new Promise<void>((resolve) => { letGo = resolve; });
-  let reads = 0;
+  let holding = false, reads = 0;
   await page.route((url) => url.pathname === "/v1/items" && url.searchParams.has("ids"), async (route) => {
     reads += 1;
-    await heldBack;
+    if (holding) await heldBack;
     await route.continue();
   });
   await openStream(page);
   const row = rowOf(page, id), opens = rowButton(row, "open");
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  // Its text not yet come, the row is a Positron item's, and offers Open where its answers will stand.
   await row.scrollIntoViewIfNeeded();
+  // hera says a question just declared at one revision and then at the next, seconds later, and a row whose text
+  // was read at the first is drawn withheld again at the second, until its text is read anew. So the row is left
+  // to read its text until hera has said both.
+  await expect(answersOf(row)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await expect(answersOf(row)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
+  // The page is hidden and shown, as when John comes back to its tab: its Positron text is gone, the row is a
+  // Positron item's again, with Open where its answers will stand, and its text is asked for, and held back.
+  holding = true;
+  const before = reads;
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  await live(page);
   await expect(row.getByTestId("row-title")).toHaveText("Positron item");
   await expect(answersOf(row)).toHaveCount(0);
-  await expect.poll(() => reads, { message: "the row's text is asked for", timeout: ROW_WAIT_MS }).toBeGreaterThan(0);
+  await expect.poll(() => reads, { message: "the row's text is asked for again", timeout: ROW_WAIT_MS }).toBeGreaterThan(before);
   // The pointer comes to rest on Open, the row having stood for the list's settle time; and the page's clock stands.
   await row.hover();
   const point = await middleOf(opens);
@@ -644,6 +672,7 @@ test.fixme("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async (
   await fresh.clock.install();
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("slid"));
+  const typed = times(paneText("dev-positron"), KEPT);
   // Two routine polls of the test's own, which stand last in the list, the first right above the second.
   const upperId = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture list where it is?", ...KEEP_OR_NOT]);
   const lowerId = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture list's end where it is?", ...KEEP_OR_NOT]);
@@ -654,6 +683,10 @@ test.fixme("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async (
   const upper = rowOf(page, upperId), lower = rowOf(page, lowerId);
   await expect(upper).toBeVisible({ timeout: ROW_WAIT_MS });
   await lower.scrollIntoViewIfNeeded();
+  // The second is the Positron session's: its row offers its answers once its text has come, and keeps them once
+  // hera has said the question a second time (SECOND_WORD_MS).
+  await expect(answersOf(lower)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
   await expect(answersOf(lower)).not.toHaveCount(0, { timeout: ROW_WAIT_MS });
   const ids = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
   expect(ids.slice(-2), "the two rows are the list's last").toEqual([upperId, lowerId]);
@@ -690,4 +723,7 @@ test.fixme("aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress", async (
   await pressAtRest(page);
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "the row that slid under a pointer at rest was not answered").toEqual([write(lowerId, "answer")]);
+  // The second row's session takes its one answer in its pane.
+  await page.clock.resume();
+  await expect.poll(() => times(paneText("dev-positron"), KEPT), { message: "dev-positron's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
 });

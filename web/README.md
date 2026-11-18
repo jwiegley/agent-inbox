@@ -414,9 +414,9 @@ for a phone project and six for a desktop one.
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
 | `aReturnHeldOnMoreOpensItsMenuAndPressesNothing` | stream | section 8, for the focused control's own press: Return held with its repeats on a row's More and on the item's More opens the menu once, with the focus on an item that starts no write, and presses nothing in it | desktop |
-| `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer: a double click on a row's Mark read, and on its answer, is one request; the row that moved up waits where the pressed control stood, and takes no click inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
+| `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer, on dev-menu's question and a declared poll, the list filtered to the two: a double click on a row's Mark read, and on its answer, is one request; the row that moved up waits where the pressed control stood, and takes no click inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
 | `aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads` | stream | 7.6 on the list: a row drawn anew for a version under another digest shuts its open menu, drops the key selection and takes neither a press nor a digit for the changed row's settle time; the answer after it carries the digest of the version as the row then read, which hera refuses 409 `item_changed` | desktop |
-| `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` | stream | C1.6 on the list: when a Positron row's text comes, an answer stands where its Open stood; a press there from a pointer at rest answers nothing, and after a real move one press answers | desktop |
+| `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` | stream | C1.6 on the list: when a Positron row's text comes, here once the page is shown again, an answer stands where its Open stood; a press there from a pointer at rest answers nothing, and after a real move one press answers | desktop |
 | `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | not run (`test.fixme`), for a ruling: with the list scrolled to its end, the last row's answer brings the row above under the pointer at rest, and a second press answers it (below, "The waits a spec respects") | desktop |
 | `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
@@ -643,6 +643,13 @@ What the cases of these waits found of hera and of the fleet:
   item a pass moves on to, depends on what the specs before left open. A
   case that acts on the item a pass moves on to holds the pass to items of
   its own by the stream's filter, or asserts which item it came to.
+- **hera says a question just declared twice.** Its item comes at one
+  revision and goes to the next within seconds. A Positron row whose text
+  was read at the first is drawn withheld again at the second, until its
+  text is read anew at the next tick, which a stopped clock never brings.
+  A case that stops the clock over a Positron row lets hera say both first
+  (`SECOND_WORD_MS` of `e2e/stream.spec.ts`), and holds the row's read of
+  its text back only after the page was hidden and shown again.
 - **A case that answers a declared question ends once the session's pane
   holds the answer.** A session's next question takes the place of its
   last, and in the one run where a question was declared for a session a
