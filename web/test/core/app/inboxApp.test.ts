@@ -1180,6 +1180,63 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     expect([faults, session.stored(POLL)?.state]).toEqual([["internal"], "answered"]);
   });
 
+  // The fix wave's ruling R7 (the review's M12). A change the session failed
+  // to take is gone from its memory until a reload, so the app's connection
+  // takes the `internal` fault, whose line says to reload, and keeps it
+  // whatever the engine's own connection says afterwards, while that pairing
+  // is in force: the engine knows nothing of the session's fault, and would
+  // clear it at its next word.
+  it("aChangeTheSessionRejectsSetsTheFaultWhoseLineSaysToReload", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    expect([app.syncState.get().name, app.connection.get().fault]).toEqual(["live", null]);
+    vi.spyOn(session, "changed").mockRejectedValueOnce(new Error("the session's own"));
+    streams[0]!.push(sseOf(itemEvent(1050, "prose-yesno")));
+    await settle();
+    expect([faults, app.connection.get().fault]).toEqual([["internal"], "internal"]);
+    // hera is heard again, a second on: the engine's connection moves, with no fault of its own, and the app's keeps the session's.
+    await clock.advance(1_000);
+    streams[0]!.push(sseOf(itemEvent(1051, "c17-poll", { stream: null, state: "answered" })));
+    await settle();
+    expect([session.stored(POLL)?.state, app.connection.get().lastHeardMs, app.connection.get().fault]).toEqual(["answered", clock.now(), "internal"]);
+    // The line is the one that tells John to reload, in every state but `live`, whose own line stands before any fault's (stream/freshness.ts).
+    app.setVisible(false);
+    await settle();
+    expect(app.syncState.get().name).toBe("hidden");
+    expect(connectionSegment(app.syncState.get().name, app.connection.get(), clock.now(), "UTC")).toBe("This page stopped on an error. Reload it.");
+    // Told once, and it stands through the page's coming back.
+    app.setVisible(true);
+    await settle();
+    expect([faults, app.connection.get().fault]).toEqual([["internal"], "internal"]);
+  });
+
+  // The other half of the ruling: a listener of one of the app's cells that
+  // throws, as the engine's change sets the cell, keeps the change from no
+  // one. The session is handed it all the same; what the listener threw is
+  // the engine's `internal` fault, as before.
+  it("aChangeReachesTheSessionThoughAListenerOfACellThrows", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    let thrown = 0;
+    app.counts.subscribe((counts) => {
+      if (counts === null) return;
+      thrown += 1;
+      throw new Error("a listener's own");
+    });
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    // The first page set the counts, whose listener threw; the session has the page's item, counts and all.
+    expect(thrown).toBe(1);
+    expect([session.stream.displayedIds, session.stored(POLL)?.id, session.counts?.unread]).toEqual([[POLL], POLL, 2]);
+    expect(faults).toEqual(["internal"]);
+  });
+
   // The fix wave's ruling R3 (the review's S3), through the whole app, with
   // the real engine and the real cache: one page of a catch-up brings a
   // snapshot of the poll that can be read and then an update of it that

@@ -398,6 +398,14 @@ export class InboxApp {
     await session.start(kept ?? NO_CACHE);
     // The session's changes, each after the one before it has been taken.
     let taken: Promise<void> = Promise.resolve();
+    // Whether this session has rejected a change. What the change brought is
+    // then missing from its memory until a reload, though the cache holds it,
+    // so from then on the app's connection carries the `internal` fault,
+    // whose line tells John to reload, whatever the engine's own connection
+    // says: the engine knows nothing of the session's fault, and its next
+    // word would clear it. It stands while this pairing is in force.
+    let faulted = false;
+    const told = (connection: Connection): Connection => (faulted && connection.fault !== "internal" ? { ...connection, fault: "internal" } : connection);
     const engine = new SyncEngine({
       client,
       cache,
@@ -409,9 +417,22 @@ export class InboxApp {
       setTimeout: this.#fn.setTimeout,
       clearTimeout: this.#fn.clearTimeout,
       onChange: (change) => {
-        this.#changed(change);
-        // The session's taking is outside the engine's guard: what it rejects with is told as the engine's own fault would be.
-        taken = taken.then(() => session.changed(change)).catch((error: unknown) => this.#sessionFault(error));
+        try {
+          this.#changed(change);
+        } finally {
+          // The session is handed the change whatever a listener of the
+          // app's cells threw, which goes on to the engine as its own
+          // `internal` fault: the cache holds the change already, and the
+          // session's memory must not lag it. The session's taking is
+          // outside the engine's guard: what it rejects with is told as the
+          // engine's own fault would be, and shown as one (`told`).
+          taken = taken.then(() => session.changed(change)).catch((error: unknown) => {
+            faulted = true;
+            this.#sessionFault(error, () => {
+              if (this.#inForce?.session === session) this.connection.set(told(this.connection.get()));
+            });
+          });
+        }
       },
       onRevoked: () => this.#revoked(inForce),
       // C5.1's check is a development build's (7.6 item 5): it runs while hera says it is the development gateway.
@@ -427,7 +448,7 @@ export class InboxApp {
         if (state.name === "syncing") void this.#follow();
       }),
       engine.connection.subscribe((connection) => {
-        this.connection.set(connection);
+        this.connection.set(told(connection));
         session.connectionChanged(engine.state.get().name, connection);
       }),
       engine.unreadable.subscribe((count) => this.unreadable.set(count)),
@@ -485,12 +506,19 @@ export class InboxApp {
     if (change.roster !== null) this.roster.set(change.roster);
   }
 
-  // The session rejected a change: told as an `internal` fault, once for each. It never throws.
-  #sessionFault(error: unknown): void {
+  // The session rejected a change: told as an `internal` fault, once for
+  // each, and then shown by `show`, which sets the app's connection to that
+  // fault. It never throws, so that the changes after it are still taken.
+  #sessionFault(error: unknown, show: () => void): void {
     try {
       this.#fn.onFault("internal", error);
     } catch {
       // What the page's own report throws has nowhere further to go.
+    }
+    try {
+      show();
+    } catch {
+      // The connection holds the fault already: a cell takes its value before it tells its listeners.
     }
   }
 
