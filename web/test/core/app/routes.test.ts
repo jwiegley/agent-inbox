@@ -112,6 +112,22 @@ describe("what the page writes to the browser's history", () => {
     ]);
   });
 
+  // The fix wave's ruling R9 (the review's M29): a path names a root or an
+  // opaque tag (P9), and the tag is checked where the path is made, not left
+  // to every caller. A tag out of form, words a session wrote among them,
+  // makes no path, and so no entry of the history.
+  it("aTagOutOfFormMakesNoPathAndNoEntry (P9)", () => {
+    const { history, calls } = recordedHistory(null);
+    for (const tag of ["Retry the shard", "", "4EB450BB3E22B520", "4eb450bb3e22b52", "4eb450bb3e22b5200", "4eb450bb3e22b520/..", "4eb450bb3e22b520?ask=Shall+I", "../pair"]) {
+      const route = { name: "item", tag } as const;
+      expect(() => routePath(route), tag).toThrow(RangeError);
+      expect(() => pushRoute(history, route), tag).toThrow("a tag out of form");
+      expect(() => pushScreen(history, route, { v: 1, item_id: "qna:2b3b5c56de32" }), tag).toThrow("a tag out of form");
+    }
+    expect(calls).toStrictEqual([]);
+    expect(routePath({ name: "item", tag: "4eb450bb3e22b520" })).toBe("/item/4eb450bb3e22b520");
+  });
+
   it("theEntryInPlaceKeepsItsPathAndOnlyWhatAStateMayKeep (P9)", () => {
     const { history, calls } = recordedHistory({ item_id: "qna:2b3b5c56de32", ask: "Shall I?", scroll: 120, q: "search words" });
     replaceWithPath(history, "/pair");

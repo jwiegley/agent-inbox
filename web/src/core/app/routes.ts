@@ -35,9 +35,16 @@ export function parseRoute(pathname: string): Route | null {
   return name === undefined ? null : { name };
 }
 
-// The path of `route`: the stream's own is `/stream`.
+// The path of `route`: the stream's own is `/stream`. An item's is made only
+// of a tag of the tag's form: one out of form, words a session wrote among
+// them, makes no path, and this throws, as the endpoint that reads an item
+// by its tag does, so that no caller's slip writes one into a URL or an
+// entry of the history (P9). Every tag core itself hands out has the form
+// (parseRoute, the item's decoder), so nothing reaches here that throws.
 export function routePath(route: Route): string {
-  return route.name === "item" ? ITEM_PREFIX + route.tag : "/" + route.name;
+  if (route.name !== "item") return "/" + route.name;
+  if (!isTag(route.tag)) throw new RangeError("a tag out of form");
+  return ITEM_PREFIX + route.tag;
 }
 
 // What history.state holds for an entry. Its only strings are the four
@@ -88,7 +95,7 @@ export function cleanHistoryState(raw: unknown): HistoryState {
 // hands in the browser's own, and the three functions below are the only
 // callers of pushState and replaceState under src (the policy tests' scan),
 // so that no state reaches an entry but through cleanHistoryState, and no URL
-// but a path.
+// but a path, which routePath makes of a root or of a tag in its form.
 export interface HistoryPort {
   readonly state: unknown;
   pushState(state: HistoryState, unused: string, url: string): void;
