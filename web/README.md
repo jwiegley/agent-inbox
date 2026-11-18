@@ -402,8 +402,8 @@ against the fixture fleet, and skipped where the run has no fleet. A test
 runs in the projects that have what it needs: a pointer that hovers and a
 keyboard in the two desktop projects, a finger in the two phone projects.
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/stream.spec.ts
-e2e/item.spec.ts e2e/dialog.spec.ts` runs the three, in some four minutes
-for a phone project and six for a desktop one.
+e2e/item.spec.ts e2e/dialog.spec.ts` runs the three, in some five minutes
+for a phone project and eight for a desktop one.
 
 | Test | Spec | The row it stands for | Projects |
 |---|---|---|---|
@@ -415,11 +415,15 @@ for a phone project and six for a desktop one.
 | `aSwipeAnswersARoutineRowAndOnlyThat` | stream | S5.6's guards: the label before the release, the hold, a risky row's Open alone, the screen's left edge | phone |
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
-| `aReturnHeldOnMoreOpensItsMenuAndPressesNothing` | stream | section 8, for the focused control's own press: Return held with its repeats on a row's More and on the item's More opens the menu once, with the focus on an item that starts no write, and presses nothing in it | desktop |
+| `aReturnHeldOnMoreOpensItsMenuAndPressesNothing` | stream | section 8, for the focused control's own press: Return held on a row's More and on the item's More opens the menu once, with the focus on an item that starts no write, Open pane on the row and Copy id on the item; its repeats, which are sent once that item has the focus, press nothing there | desktop |
 | `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer, on dev-menu's question and a declared poll, the list filtered to the two: a double click on a row's Mark read, and on its answer, is one request; the row that moved up waits where the pressed control stood, and takes no click inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
 | `aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads` | stream | 7.6 on the list: a row drawn anew for a version under another digest shuts its open menu, drops the key selection and takes neither a press nor a digit for the changed row's settle time; the answer after it carries the digest of the version as the row then read, which hera refuses 409 `item_changed` | desktop |
 | `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` | stream | C1.6 on the list: when a Positron row's text comes, here once the page is shown again, an answer stands where its Open stood; a press there from a pointer at rest answers nothing, and after a real move one press answers | desktop |
 | `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | the ruling Q8b, on two declared polls, the list filtered to its polls and the window made so short that the list, at its end, comes back by its last row's height: the last row's answer brings the row above under the pointer at rest, where it waits, and it takes no press inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
+| `theUndoStripMovesNoRowWhateverBecomesOfIt` | stream | the ruling Q25 for the undo strip, on dev-menu's question and a declared poll beside the steward's, the list filtered to its polls: two answers under the stopped clock, by a full swipe on a phone and by the row's own button under a pointer, the hold ended by hera's word and by the page's tick before hera's receipt; read after every change of the document, no row and no option of an open item moves but by the answered row's own leaving, the strip goes through each of its steps, on a phone it is never taller than the room at the scroller's foot, a press where it stands over a row reaches neither the row nor a button of it, and the list's end stands clear of it; and the empty strip is a status with no height | all four |
+| `theNoticeLineMovesNoRowAsItComesAndGoes` | stream | the ruling Q25 for the notice line: a link that names no item brings the stream with `No item for that link.`, hera's answer for the tag held back until the page is watched; each row stands where it stands in the stream with no notice, while the line is there and once it has gone | all four |
+| `aSwipeBegunInsideTheListsSettleTimeSendsNothing` | stream | the rulings Q8, Q8b and Q26, on dev-menu's question and a declared poll, the list filtered to the two, under the stopped clock: the first row answered by a full swipe; the same swipe at once on the row that came up, released inside the list's settle time, sends nothing; begun inside it and lifted once the row waits no more, it sends nothing either; neither shows a label; and a swipe begun after it answers the row once, by the path `swipe` | phone |
+| `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` | stream | the ruling Q4, cases 6 and 7 of the reviews' list, on dev-menu's question and a declared poll, the list filtered to the two: with the focus taken by Tab to the Filter's button a digit only selects; with the selected row wheeled out of the scroller's box the first digit sends nothing and brings it back, and the second answers it once, by the keyboard's path; and after Tab from the first row onto the second row's control the second is the selected one, a digit answers it, and nothing goes to the first | desktop |
 | `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
@@ -539,6 +543,7 @@ e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
 | `theDigestIsNeverTheServedValueSentBack` | digest | an item served with a digest that is not its own: the page says so (`C5.1: display digest differs`), and its answer carries the digest the page computed, which hera takes | all four |
 | `theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs` | zz-steward | the letter sheet's send key, Cmd-Return or Ctrl-Return: one answer with the letter chosen, by a click or by Return on its button, with the focus on that button or in the condition's field; each undone inside its hold | desktop |
 | `aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet` | zz-steward | the letter sheet's Send: refused by hera, 409 `item_changed`, it leaves the sheet, the letter, the condition and hera's line, and no answer in the time log; taken, it moves the pass on and leaves one record, answered, with the letter and the path `screen`; undone inside its hold | all four |
+| `dropsConfirmationOpensOnCancelAndReturnThereDropsNothing` | zz-steward | S6.9, case 14 of the reviews' list, its focus half: Drop chosen from the steward question's menu opens its confirmation with the focus on Cancel, and Return there closes it with no request; a Drop, were one ever sent, is cut on its way and still noted | desktop |
 | `theStewardsQuestionFromMoreToApplied` | zz-steward | the steward's question: More, the letter sheet that sends nothing without a letter, Drop's confirmation cancelled, then a letter with its condition, which hera takes, and its two receipts on the strip: sent to the steward, then applied | chromium-desktop |
 
 What these tests found of the page and of hera, and what they leave:
@@ -574,7 +579,10 @@ What these tests found of the page and of hera, and what they leave:
 - **The steward's question is answered for good once.** `zz-steward.spec.ts`
   is named to sort last, and its last test runs in the last project alone:
   the fleet asks `dev-1` once, and the answer that the steward applies
-  closes it. Every other test of that question undoes what it sent.
+  closes it. Every other test of that question undoes what it sent, or
+  sends nothing: the case of Drop's confirmation cuts a Drop on its way,
+  were the page ever to send one, so that the question outlives a failure
+  of that case.
 
 **Positron, hostile text, and the states the fleet cannot reach**
 (`e2e/positron.spec.ts`, `e2e/hostile.spec.ts`, `e2e/states.spec.ts`; the
@@ -587,7 +595,7 @@ screen for which the fleet has no fixture, each drawn from a wire sample
 (`test/fixtures/wire`) that is joined to hera's own answer to the page's
 syncs. All three need the fleet.
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/positron.spec.ts
-e2e/hostile.spec.ts e2e/states.spec.ts` runs them, in under three minutes
+e2e/hostile.spec.ts e2e/states.spec.ts` runs them, in some four minutes
 for each project.
 
 | Test | Spec | What it holds | Projects |
@@ -600,6 +608,7 @@ for each project.
 | `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `1 of 3` over its options | all four |
 | `pastFourOptionsTheBarShowsFourAndTheSheetAll` | states | S6.4: `c17-poll` with six options, the fifth recommended: the bar shows 1, 2, 3 and 5, and More options the sheet of all six; and on a protected copy of the item the key 6 arms its option, which then stands fifth on the bar, and Escape lets it go | all four; the key in the desktop projects |
+| `moreOptionsOpensOnItsCloseControlAndReturnThereSendsNothing` | states | S6.4, case 14 of the reviews' list, its focus half: on `c17-poll` with six options, a routine poll, More options opened by Return opens with the focus on its close control, and Return there closes the sheet and answers nothing | desktop |
 | `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` | states | the ruling Q27, on `c17-poll` with seven options beside the same poll with three: the row of seven draws three answers, Mark read and More options, an icon named `More options` with no words, and no More of its menu's; its buttons begin no nearer the row's start than the other row's, end where they end and stand on one line; the row's own control stands on its first line at the row's start and just before the buttons; a press at the row's start opens it; and under a pointer that hovers More options opens it too | all four; More options' press in the desktop projects |
 | `aStewardThatHasNotReadItsLabelsOffersMoreAndThePane` | states | S6.4: the sample `c17-steward`: both options disabled under hera's reason, More and the Pane enabled | all four |
 | `anItemThatNeedsThePaneOffersNoAnswer` | states | S6.4: `c17-poll` with `marks.needs_pane`: the row's mark `needs the pane` and no answer on the row, and the bar reading hera's line with no option | all four |
@@ -695,15 +704,21 @@ leave:
   draws every line it was typed from its top, under the session's own
   response and with a blank line after each, in a pane 40 rows high: the
   seventeenth and the eighteenth push the response out at the top, and each
-  line after them the oldest typed one. A whole run now types twenty-four
-  answers into
-  `dev-positron` (one of `digest.spec.ts` and four of `positron.spec.ts` in
-  each project, two of `stream.spec.ts` in each desktop one). The specs that
-  count a line's occurrences before and after (`times`) still hold in that
-  run, since the lines that leave first are other tests'; `positron.spec.ts`
-  awaits a pane that has changed and whose last typed line is its answer,
-  which holds however full the pane is. A spec that adds answers of
-  `dev-positron`, or of `dev-prose`, does the same.
+  line after them the oldest typed one. A whole run, on its one fleet,
+  would type twenty-four answers into `dev-positron` (one of
+  `digest.spec.ts` and four of `positron.spec.ts` in each project, two of
+  `stream.spec.ts` in each desktop one), and at the most twelve into
+  `dev-prose` (of `stream.spec.ts`: one in each project by the strip's
+  case, one in each phone project by the swipe's, and up to three in each
+  desktop one, by the second press's case, the slid row's and the digit's).
+  The specs that count a line's occurrences before and after (`times`) are
+  expected to hold in such a run, since the lines that leave first are
+  other tests'; `positron.spec.ts` awaits a pane that has changed and whose
+  last typed line is its answer, which holds however full the pane is. A
+  spec that adds answers of `dev-positron`, or of `dev-prose`, does the
+  same. No whole run has been made yet (below, "The cases the reviews'
+  fixes owe, by number"): so far each spec has run by itself, on a fleet of
+  its own, where no pane fills.
 - **The slid-row case raced the page's own resize.** Run alone in
   `chromium-desktop`, `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress`
   of `e2e/stream.spec.ts` failed two times of four where it makes its window
@@ -714,9 +729,9 @@ leave:
   each desktop project.
 
 **The waits a spec respects.** The page keeps John's second press from
-answering a question other than the one he saw, by three waits and two
-conditions, and a spec that writes from the stream or from an item's screen
-meets each of them. Their constants are the client's own, and
+answering a question other than the one he saw, by three waits, two
+conditions and one rule of its layout, and a spec that writes from the
+stream or from an item's screen meets each of them. Their constants are the client's own, and
 `e2e/support/page.ts` hands them on by their names, so that a spec holds no
 number of its own:
 
@@ -725,7 +740,11 @@ number of its own:
   place in the list, or its writes grew where it stands, as when a Positron
   row's text comes, the row's controls that start a write are drawn disabled
   and busy and take nothing: a button, an item of the row's menu, a swipe's
-  release. A row comes to its place when it is first drawn, and whenever a
+  release. And a swipe is judged by when it began as well (the ruling Q26):
+  one that began on a row inside this time shows no label and takes
+  nothing at its release, whenever it is lifted, since a finger's aim is
+  fixed as it comes down; it leaves its edge's buttons, each a tap of its
+  own. A row comes to its place when it is first drawn, and whenever a
   row above it comes or goes. And whenever a row leaves the list, whatever
   took it, every row that stays is held as one that has just come to its
   place, the rows above it among them (the ruling Q8b): after any answer
@@ -751,7 +770,21 @@ number of its own:
 - **The focus a stream key needs.** A digit, Y, N and E write from the
   stream only while the focus is inside the selected row and that row is
   within the scroller's box; otherwise the key selects the row and writes
-  nothing. J and K give the row the focus as they select it.
+  nothing. J and K give the row the focus as they select it, and a row
+  that takes the focus by Tab or by a press takes the selection. Under 700
+  the scroller's box is taken less the room it keeps at its foot, over
+  which the undo strip is laid (below): a row there may stand under the
+  strip.
+- **Nothing over the list moves a row** (the ruling Q25). The undo strip,
+  under 700, and the notice line, in every layout, take no room from the
+  list: the notice is laid over the top of the list's scroller and the
+  strip over its foot, where the scroller keeps a room of the strip's
+  tallest height always, 66 CSS pixels at the default size of type
+  (`.col--list` of `src/styles/base.css`). So no step of either, its
+  coming, its changes or its going, moves a row, and none is a reason for
+  a wait; a spec that reads where a row stands may read it across an
+  answer's strip. A press on the strip or on the notice where it stands
+  over a row is the strip's or the notice's, and reaches no row.
 
 A test that acts only after a wait lets real time pass for it
 (`waitedOut(page, LIST_SETTLE_MS)`), and a click that Playwright makes on
@@ -761,7 +794,10 @@ machine's speed. It takes a profile of its own with Playwright's clock
 (`await fresh.clock.install()` before `pairIn`) and stops the page's clock
 once the fleet has drawn what it needs (`stopClock`): the page's
 `Date.now()` then stands and none of its timers runs but as the test moves
-them (`letPass(page, SETTLE_MS)`). Under that clock the page's frames are
+them (`letPass(page, SETTLE_MS)`). A test that has let more of the page's
+clock pass than passed meanwhile, as one that runs a hold out ahead of
+hera, leaves the page's clock ahead of its own when it resumes it;
+`stopClock` stops at the later of the two. Under that clock the page's frames are
 timers too, so what a screen does once a drawing is painted waits for
 `letPass(page, FRAMES_MS)`: an item opened while the clock stands shows only
 then, and a sheet's dialog opens only then. What hera is asked meanwhile is
@@ -809,6 +845,17 @@ What the cases of these waits found of hera and of the fleet:
   settle time"), and
   `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` of
   `e2e/stream.spec.ts` holds it.
+- **After an answer to a declared question the fleet moves that session's
+  rows about.** Run after the strip's case, which answers a poll declared
+  for `dev-prose`, the notice's case read that session's page and its chat
+  changing places in the list, and one of them its height, while the
+  notice stood: hera pages the session's own prose question again once the
+  declared one is answered. A row that the fleet brings, takes, moves or
+  writes anew moves the rows under it by itself, so the notice's
+  measurement stands only where the list was made up of the same rows
+  throughout, in their order and each of its height, and is made again
+  otherwise, three times at the most. The strip's case holds its list to
+  the polls by the filter, where nothing of that comes.
 - **In a run's first seconds the fleet's list is not yet what it will be.**
   hera pages the prose questions of `dev-prose` and `dev-positron` then,
   and such a page and its chat stand after a poll that a test declared
@@ -821,13 +868,33 @@ What the cases of these waits found of hera and of the fleet:
 whole branch, and the merge that joined their fixes to the end-to-end
 specs, left a list of forty-nine end-to-end cases: one for each rule of the
 fixes whose deciding input is read off a page. The coordinator ruled where
-each goes, and this is the list, kept here since the phase's own ledger is
-not tracked. `Built` names the test that holds the case, which has its row
-in a table above; the closing pass built thirteen of them and Task 34 one.
-`Before the merge` is owed before this branch is merged into the first-use
-line, and no test holds it yet: its deciding input is read off the page,
-and nothing else runs its refusing branch. `W7` is the parity pass, which
-takes the case; until then its rule is held by its unit tests in core.
+each goes (the pre-flight ruling A7), and this is the list, kept here since
+the phase's own ledger is not tracked. `Built` names the test that holds
+the case, which has its row in a table above: the closing pass built
+thirteen of them (1 to 5, 15 to 18, 20, 24, 25 and 27), Task 34 one (48),
+and the phase's last fix round the three that were owed before this branch
+is merged into the first-use line (6, 7 and the focus half of 14), whose
+deciding input is read off the page and whose refusing branch nothing else
+ran. `W7` is the parity pass, which takes the case; until then its rule is
+held by its unit tests in core.
+
+Three more cases of that last round are of no number: they hold its own
+rulings. `theUndoStripMovesNoRowWhateverBecomesOfIt` and
+`theNoticeLineMovesNoRowAsItComesAndGoes` hold Q25, and
+`aSwipeBegunInsideTheListsSettleTimeSendsNothing` holds Q26 with the
+closing review's n6, the swipe released inside the list's settle time, on
+a phone; `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart`
+holds Q27.
+
+**No whole run yet.** Every spec has run green by itself, in the four
+projects, each run on a gateway and a fleet of its own. One whole
+`npm run e2e` at the phase's last head, in the four projects on one
+carried gateway and fleet, is the coordinator's to make, and its last
+lines and the breaker's reading go into the phase's record then. Until it
+is made, what this section says of a whole run (how many answers a pane is
+typed, which test stands first in a project, what one test leaves for the
+next) is what is expected of it, read from the specs, and not what was
+seen.
 
 | No. | The case | Where it went |
 |---|---|---|
@@ -836,15 +903,15 @@ takes the case; until then its rule is held by its unit tests in core.
 | 3 | Return held with its repeats on a row's More and on the item's More: no POST, the menu open, nothing pressed in it | Built: `aReturnHeldOnMoreOpensItsMenuAndPressesNothing` (stream) |
 | 4 | The steward's letter sheet: a letter chosen by a click and by the keyboard, Cmd-Return or Ctrl-Return without touching the field and from the condition's field: one answer, with the letter chosen | Built: `theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs` (zz-steward) |
 | 5 | Cmd-Return in the Reply's field sends exactly one POST | Built: `row13TheKeys` (dialog) |
-| 6 | J, the selected row wheeled out of view, `1` sends nothing and brings the row back; the second `1` answers | Before the merge |
-| 7 | J, Tab to the next row, `1`: nothing goes to the first row; with the focus on Filter, `1` only selects | Before the merge |
+| 6 | J, the selected row wheeled out of view, `1` sends nothing and brings the row back; the second `1` answers | Built, by the last fix round: `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` (stream) |
+| 7 | J, Tab to the next row, `1`: nothing goes to the first row; with the focus on Filter, `1` only selects | Built, by the last fix round: the same test |
 | 8 | The gallery: a hovered row that is not selected has no fill on its control | W7 |
 | 9 | Y arms, Escape leaves the item with nothing armed and no request; a second Escape goes back | W7 |
 | 10 | A row selected by J with its menu, the filter's panel or the review open: a digit, Y and E send nothing; after Escape the digit answers | W7 |
 | 11 | More options or Drop's confirmation open: a digit and E send nothing; Escape closes the sheet and leaves the item | W7 |
 | 12 | The pane pushed over an item: a digit, Y and E send nothing and J moves nothing; Escape closes it and the same item shows | W7 |
 | 13 | From 700, the list's filter or a row's menu left open, Reply opened by the keyboard: Cmd-Return sends the Reply; Escape closes the item's sheet, then the list's panel, then leaves | W7 |
-| 14 | Drop's confirmation opens with the focus on Cancel and Return does not drop; a closed sheet returns the focus to its opener; More options opens with the focus on its close control and Return sends nothing | Before the merge: the focus with which the two open, and Return there. W7: the focus returned to a closed sheet's opener |
+| 14 | Drop's confirmation opens with the focus on Cancel and Return does not drop; a closed sheet returns the focus to its opener; More options opens with the focus on its close control and Return sends nothing | Built, by the last fix round, the focus with which the two open, and Return there: `dropsConfirmationOpensOnCancelAndReturnThereDropsNothing` (zz-steward) and `moreOptionsOpensOnItsCloseControlAndReturnThereSendsNothing` (states). W7: the focus returned to a closed sheet's opener |
 | 15 | A double click on the first row's answer: one POST, and the second item unanswered; the same for Mark read | Built: `aSecondPressAnswersNoRowThatMovedUp` (stream) |
 | 16 | A single click on the row that moved up, inside the list's settle time: nothing, its button disabled and busy; after that time and a move of the pointer it answers | Built: the same test |
 | 17 | The pointer at rest after the first row's answer: a click on the second row's button sends nothing even after the settle time; after a move it answers | Built: the same test |
@@ -1202,7 +1269,11 @@ makes, and the digest it carries is computed from that version, never taken
 from what hera served. Every held write carries `hold_ms`: the setting's 0
 to 5 s, doubled by `double_hold`, never above 10 s (`hold.ts`). The undo
 strip shows a write with Undo for its hold, and then hera's receipt
-(`strip.ts`, `Strip.tsx`). `answerFlow.ts` carries each write from its tap
+(`strip.ts`, `Strip.tsx`). In the list's own pane, which holds the strip
+under 700, it is laid over the list's foot, and the notice line over the
+list's top in every layout: neither takes room from the rows, so that no
+step of either moves a row under a finger (the ruling Q25; `.col--list`
+of `src/styles/base.css`). `answerFlow.ts` carries each write from its tap
 to its outcome: taken, refused with hera's line, uncertain, or undone. On a
 risky or protected item a key arms an answer and Return confirms it; a tap
 on a labelled button answers.
@@ -1298,11 +1369,14 @@ pages of one browser, here:
 | `theDeviceIsInFrontWhileAnyTabIsVisible` | tabs | presence's one voice, by the lock `front` and the channel `inbox`, read from what each page reported, since no call of the gateway returns a device's presence | all four |
 | `eachTabHasItsOwnStreamAndItsOwnHolding` | tabs | 7.8's limit, so that nobody takes it for a fault: every tab holds its own stream, and the holding of arrivals is each tab's own | all four |
 
-A whole run has one fleet, and takes more than an hour over the four
-projects. At the phase's end it was made in parts, each with a fleet of its
-own: for each project the specs that use the fleet in two runs, in their
-order, and the others (`gallery`, `look`, `pair`, `policy`, `smoke` and the
-spikes) in runs of their own.
+A whole run has one fleet, and is expected to take more than an hour over
+the four projects; none has been made yet, and it is the coordinator's to
+make at the phase's last head (above, "No whole run yet"). At the phase's
+end the specs were run in parts, each with a fleet of its own: for each
+project the specs that use the fleet in two runs, in their order, and the
+others (`gallery`, `look`, `pair`, `policy`, `smoke` and the spikes) in
+runs of their own; and after the last fix round each spec by itself, a
+project at a time where a spec is long.
 
 ### What W2 leaves
 
@@ -1328,11 +1402,11 @@ is owed before the merge:
 - **W7, the parity pass.** Every row of the ledger that this phase left
   `part`; and the end-to-end cases of the reviews' list that went to it
   (above, "The cases the reviews' fixes owe, by number").
-- **Before this branch is merged into the first-use line.** Cases 6, 7 and
-  the focus half of 14 of that list: a digit that writes from the stream
-  only with the focus inside the selected row and the row in view, and the
-  focus with which Drop's confirmation and More options open, with Return
-  there.
+- **Before this branch is merged into the first-use line.** The one whole
+  run of the end-to-end specs, on one carried gateway and fleet, which is
+  the coordinator's (above, "No whole run yet"). The three cases that were
+  owed before the merge, 6, 7 and the focus half of 14 of that list, are
+  built.
 
 And what the phase found and did not settle, each recorded where it was
 found:
@@ -1341,16 +1415,19 @@ found:
   are drawn from a wire sample and answered in no end-to-end test (above,
   "Positron, hostile text, and the states the fleet cannot reach"). The
   gateway stream is to be asked for a fixture form before the parity pass.
-- A row of more than three options has its own buttons across its first
-  line (the same section): a finding for the look.
+- A row of more than three options had its own buttons across its first
+  line (the same section). It was ruled (Q27) and has the buttons of a row
+  of three now; what the ruling cost is that such a row draws no button
+  for its menu, More options standing in that button's place, and the menu
+  is the context menu's and a swipe's own More's there.
 - WebKit reports each `select` of the filter's form as an inline style
   (above, "The W2 runbook rows"): a finding against that form, not ruled on.
 - The outbox is read at every tick of a visible tab, three read-only
   transactions a second; folding them into one, or a notice between tabs,
   is parked for the parity pass.
-- A pane shows some sixteen typed lines, and a whole run types twenty-four
-  into `dev-positron`: the specs that count a line's occurrences have no
-  margin left there.
+- A pane shows some sixteen typed lines, and a whole run would type
+  twenty-four into `dev-positron`: the specs that count a line's
+  occurrences have no margin left there.
 
 ### John's row on staging
 
