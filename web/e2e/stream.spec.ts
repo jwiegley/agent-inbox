@@ -1200,3 +1200,129 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   expect(itemWrites(seen)).toHaveLength(2);
   await takeSelectReports(guard, browserName, 1);
 });
+
+// How many presses of Tab a test makes at the most on its way from one control to another.
+const TAB_MOST = 12;
+
+// Whether `row` stands in the box of the list's scroller: `in` where the box holds it whole, `out` where it holds
+// nothing of it, `across` where one of its edges cuts the row.
+async function standsInTheList(page: Page, row: Locator): Promise<"in" | "out" | "across"> {
+  const box = await scrollerOf(page).boundingBox(), found = await row.boundingBox();
+  if (box === null || found === null) throw new Error("the row or the list is not drawn");
+  if (found.y + found.height <= box.y || found.y >= box.y + box.height) return "out";
+  return found.y >= box.y - 1 && found.y + found.height <= box.y + box.height + 1 ? "in" : "across";
+}
+
+// Whether `control` has the focus now.
+function hasFocus(control: Locator): Promise<boolean> {
+  return control.evaluate((one) => one === document.activeElement);
+}
+
+// A digit writes from the stream only while the focus is inside the selected row and that row is within the
+// scroller's box (the ruling Q4; cases 6 and 7 of the reviews' list): the selection is where John last put it, and
+// what a digit would answer is the row he sees with the focus on it. With the focus on a control outside every row,
+// the Filter's button, a digit only selects; with the selected row wheeled out of the list's scroller, the first
+// digit brings it back and the second answers it, once; and a row that takes the focus by Tab takes the selection,
+// so that a digit then answers that row, and nothing goes to the row that was selected before.
+test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView", async ({ page, profile, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  test.setTimeout(STILLNESS_TEST_MS);
+  openForm("dev-menu");
+  const typed = times(paneText("dev-prose"), KEPT);
+  // A routine poll of the test's own beside dev-menu's question: the two polls of the fleet's own group.
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture keys on their row?", ...KEEP_OR_NOT, "--blocking"]);
+  scan();
+  const seen = watch(profile.context);
+  await openStream(page, HOLD_S);
+  const menu = question(page, "dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const menuId = (await menu.getAttribute("data-item")) ?? "";
+  // The list is filtered to those two, each a routine row that the digit 1 answers, and the steward's question is no row of it.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("row")).toHaveCount(2);
+  const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
+  expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
+  const upper = rowOf(page, upperId), lower = rowOf(page, lowerId), filter = page.getByTestId("filter-open");
+  const upperControl = upper.getByTestId("row-open"), lowerControl = lower.getByTestId("row-open");
+  // The option that the digit 1 answers on each row: dev-menu's own 1, and the declared poll's first letter.
+  const first = (id: string): string => (id === menuId ? "1" : "A");
+
+  // J selects the first row and gives it the focus. The focus then goes back by Tab to the Filter's button, outside
+  // every row, and the selection stays: a digit there only selects, the row has the focus again, and nothing is sent.
+  await page.keyboard.press("j");
+  await expect(upper).toHaveAttribute("data-selected", "true");
+  await expect(upperControl).toBeFocused();
+  for (let presses = 0; presses < TAB_MOST && !(await hasFocus(filter)); presses += 1) await page.keyboard.press("Shift+Tab");
+  await expect(filter).toBeFocused();
+  await expect(upper).toHaveAttribute("data-selected", "true");
+  await page.keyboard.press("1");
+  await expect(upperControl).toBeFocused();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit with the focus on the Filter's button sent nothing").toEqual([]);
+
+  // J selects the second row. In a window so short that the list is longer than its scroller, the list is wheeled
+  // to its top, and the selected row, the focus still in it, is out of the scroller's box.
+  await page.keyboard.press("j");
+  await expect(lower).toHaveAttribute("data-selected", "true");
+  await expect(lowerControl).toBeFocused();
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the window has no size");
+  await page.setViewportSize({ width: size.width, height: LEAST_WINDOW_PX });
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(LEAST_WINDOW_PX);
+  const box = await scrollerOf(page).boundingBox();
+  if (box === null) throw new Error("the list is not drawn");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -4 * size.height);
+  await expect.poll(() => scrollerOf(page).evaluate((one) => one.scrollTop), "the list wheeled to its top").toBe(0);
+  expect(await standsInTheList(page, lower), "the selected row, wheeled away").toBe("out");
+  await expect(lowerControl).toBeFocused();
+  // The first digit sends nothing and brings the row back; the second answers it, once, by the keyboard's path.
+  await page.keyboard.press("1");
+  await expect.poll(() => standsInTheList(page, lower), "the selected row is brought back into the list's box").toBe("in");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit on a selected row that was out of view sent nothing").toEqual([]);
+  await expect(lower).toHaveAttribute("data-selected", "true");
+  await page.keyboard.press("1");
+  await expect.poll(() => itemWrites(seen)).toEqual([write(lowerId, "answer")]);
+  expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: first(lowerId), path: "keyboard" })]);
+  // The answer is undone inside its hold, and the row is back under the first, in the window as it was.
+  await expect.poll(() => seen.responses("POST", write(lowerId, "answer")).length, { timeout: WRITE_WAIT_MS }).toBe(1);
+  const hold = member(seen.responses("POST", write(lowerId, "answer"))[0]?.json, "hold_id");
+  await page.getByTestId("strip-undo").click();
+  await expect(lower).toBeVisible({ timeout: WRITE_WAIT_MS });
+  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + String(hold)), { timeout: WRITE_WAIT_MS })
+    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: lowerId }) }]);
+  await page.setViewportSize(size);
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(size.height);
+
+  // The first row is selected again, by J or K. Tab then goes through its own buttons onto the second row's
+  // control: the row that takes the focus takes the selection, and a digit answers that row. Nothing goes to the first.
+  const selected = page.locator('[data-testid="row"][data-selected="true"]');
+  for (let presses = 0; presses < 4; presses += 1) {
+    const now = (await selected.count()) === 0 ? null : await selected.getAttribute("data-item");
+    if (now === upperId) break;
+    await page.keyboard.press(now === lowerId ? "k" : "j");
+  }
+  await expect(upper).toHaveAttribute("data-selected", "true");
+  await expect(upperControl).toBeFocused();
+  for (let presses = 0; presses < TAB_MOST && !(await hasFocus(lowerControl)); presses += 1) await page.keyboard.press("Tab");
+  await expect(lowerControl).toBeFocused();
+  await expect(lower).toHaveAttribute("data-selected", "true");
+  await expect(selected).toHaveCount(1);
+  await page.keyboard.press("1");
+  await expect.poll(() => itemWrites(seen)).toEqual([write(lowerId, "answer"), write(lowerId, "answer")]);
+  await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+  expect(seen.bodies("POST", write(lowerId, "answer")).at(-1)).toEqual(expect.objectContaining({ choice: first(lowerId), path: "keyboard" }));
+  expect(seen.bodies("POST", write(upperId, "answer")), "nothing went to the row that was selected before the focus moved").toEqual([]);
+  await expect(upper).toBeVisible();
+
+  // The second row's session takes its one answer in its pane, once its hold has ended.
+  if (lowerId === menuId) await paneHolds("dev-menu", STRICT_TAKEN);
+  else await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  expect(itemWrites(seen)).toHaveLength(2);
+  await takeSelectReports(guard, browserName, 1);
+});

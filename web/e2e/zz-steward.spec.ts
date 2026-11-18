@@ -19,7 +19,7 @@ import { CONFLICT_LINE, digestOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
 import { paneText } from "./support/fleet";
 import { resetBreaker, uniqueName } from "./support/gateway";
-import { alter, dump, HOLD_S, member, open, openItem, openStream, question, ROW_WAIT_MS, takeSelectReports, watch, WRITE_WAIT_MS } from "./support/page";
+import { alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, takeSelectReports, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The steward's question, which the fleet asks once, and the condition John narrows its letter with.
@@ -243,6 +243,33 @@ test("aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet", async ({ fresh, g
   await expect.poll(() => guard.console, "the browser's line for hera's 409").toContain(CONFLICT_LINE);
   expect(takeLines(guard, CONFLICT_LINE)).toBe(1);
   await takeSelectReports(guard, browserName, 1);
+});
+
+// Drop's confirmation opens with the focus on Cancel (S6.9; case 14 of the reviews' list, its focus half): Drop is
+// chosen from the item's menu, and a Return that follows it, as one held a moment too long would, lands on what has
+// the focus in the sheet. It is Cancel's: the sheet closes, and nothing is dropped. Were the page ever to send a
+// Drop here, hera is not to receive it, since the fleet asks the steward's question once: the request is cut on its
+// way, and is noted all the same, which fails the case.
+test("dropsConfirmationOpensOnCancelAndReturnThereDropsNothing", async ({ page, profile }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  const seen = watch(profile.context);
+  await page.route((url) => url.pathname.endsWith("/drop"), (route) => route.abort());
+  await openStream(page);
+  await openItem(page, "dev-steward");
+  const item = page.getByTestId("item"), sheet = page.getByTestId("sheet");
+  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+  await page.getByTestId("item-menu").click();
+  await page.getByTestId("menu-drop").click();
+  await expect(sheet).toHaveAttribute("data-sheet", "drop");
+  await expect(page.getByTestId("drop-line")).toHaveText("Confirm: drop dev-1.");
+  await expect(page.getByTestId("drop-confirm")).toBeEnabled();
+  await expect(page.getByTestId("drop-cancel")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(seen.bodies("POST", write("drop")), "Return on the confirmation as it opened dropped nothing").toEqual([]);
+  expect(itemWrites(seen), "and wrote nothing to any item").toEqual([]);
+  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
 });
 
 test("theStewardsQuestionFromMoreToApplied", async ({ page, profile }, info) => {

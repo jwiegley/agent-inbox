@@ -83,6 +83,8 @@ function plainOptions(count: number): Record<string, unknown>[] {
 
 // How far two measures of one length may differ, in CSS pixels.
 const SAME_PX = 0.5;
+// How long a test looks for a request that must not have gone.
+const NOTHING_SENT_MS = 1_500;
 
 // A member of hera's answer that must be a list, or a number.
 function listOf(value: unknown): unknown[] {
@@ -212,6 +214,33 @@ test("pastFourOptionsTheBarShowsFourAndTheSheetAll", async ({ fresh }, info) => 
     await expect(item).toHaveAttribute("data-item", SECOND.id);
   }
   expect(itemWrites(seen), "nothing was written to an item that hera does not hold").toEqual([]);
+});
+
+// More options opens with the focus on its close control, never on an option (S6.4; case 14 of the reviews' list,
+// its focus half): the sheet is opened by Return on its button, and a Return that follows it, as one held a moment
+// too long would, lands on what has the focus in the sheet. It closes the sheet, and answers nothing. The poll is a
+// routine one, on which a press of an option would answer at once.
+test("moreOptionsOpensOnItsCloseControlAndReturnThereSendsNothing", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  const seen = watch(fresh);
+  const page = await paired(fresh, "more");
+  await join(page, [await digested(sample("c17-poll", { options: sixOptions() }))]);
+  await openStream(page);
+  const sheet = page.getByTestId("sheet");
+  await open(page, rowOf(page, POLL));
+  await page.waitForTimeout(HAND_MS);
+  await page.getByTestId("more-options").focus();
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveAttribute("data-sheet", "more-options");
+  await expect(sheet.getByTestId("sheet-option")).toHaveCount(6);
+  for (const one of await sheet.getByTestId("sheet-option").all()) await expect(one).toBeEnabled();
+  await expect(sheet.getByTestId("sheet-close")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "Return on the sheet as it opened answered nothing").toEqual([]);
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", POLL);
+  await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
 });
 
 // The coordinator's ruling Q27. A row of more than three options drew its buttons across its whole first line,
