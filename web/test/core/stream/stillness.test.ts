@@ -431,6 +431,41 @@ describe("a row whose version changed under John (U2, U17)", () => {
     expect([list.changed(POLL), list.waiting(POLL), list.still.waitsFor(list.now)]).toEqual([false, false, null]);
   });
 
+  // The second review of slice T: a row drawn anew for a changed version
+  // that also moves place within its second, as a row above it leaves or
+  // comes in, stays withheld for the whole second. The move of place begins
+  // the place's own, shorter wait, which is over well before; it does not
+  // take the changed version's time away, or a key would answer the new
+  // words 600 ms after they came.
+  it("aChangedRowThatAlsoMovesPlaceStaysWithheldForTheWholeSecond", () => {
+    const changedSecond: Item = { ...second, rev: second.rev + 1, ask: "Drop the staging tables too?", display_digest: "c".repeat(64) };
+    const PRESSES: RowPress[] = [KEY, { by: "button", clicks: 0 }, MENU, CLICK, SWIPED, RELEASE];
+    const moves: [string, Item[], Item[], Item[]][] = [
+      ["the row above leaves", [first, second, third], [first, changedSecond, third], [changedSecond, third]],
+      ["a row comes in above", [second, third], [changedSecond, third], [first, changedSecond, third]]];
+    for (const [name, before, changed, moved] of moves) {
+      const list = settled(before);
+      // The version changes at t0.
+      list.update(changed);
+      expect([list.changed(SECOND), list.drawn.digestMovesOf(SECOND)], name).toEqual([true, 1]);
+      // 400 ms on, the row moves place, and the pointer moves over it there.
+      list.pass(400);
+      const place = list.still.waitsFor(list.now);
+      list.update(moved);
+      list.hover(SECOND);
+      expect([place, list.still.waitsFor(list.now)], name).toEqual([CHANGED_SETTLE_MS - 400, LIST_SETTLE_MS]);
+      // At t0 + 999 the place's own wait is long over, and the row is withheld still: no key, no keyboard click, no menu, no button and no swipe.
+      list.pass(CHANGED_SETTLE_MS - 400 - 1);
+      list.draw();
+      expect([list.changed(SECOND), list.waiting(SECOND), list.still.waitsFor(list.now)], name).toEqual([true, true, 1]);
+      expect(PRESSES.map((press) => list.takes(SECOND, press)), name).toEqual(PRESSES.map(() => false));
+      // It is released at t0 + 1,000.
+      list.pass(1);
+      expect([list.changed(SECOND), list.waiting(SECOND), list.still.waitsFor(list.now)], name).toEqual([false, false, null]);
+      expect(PRESSES.map((press) => list.takes(SECOND, press)), name).toEqual(PRESSES.map(() => true));
+    }
+  });
+
   // The menu of a row is the menu of the version it was opened on: once the
   // row is drawn for a newer one, it stands no more, and is shut.
   it("aRowsOpenMenuStandsOnlyForTheVersionItWasOpenedOn", () => {

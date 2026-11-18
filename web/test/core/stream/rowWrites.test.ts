@@ -300,6 +300,55 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
     expect([away, screen.calls]).toEqual([{ type: "select", id: POLL }, []]);
   });
 
+  // The second review of slice P: the rows' key hands the screen's `inView`
+  // on to the selection. The selected row has the focus and lies outside the
+  // scroller's box, where John cannot read it (the screens' review, U14): a
+  // digit and E only select it, which brings it into view, and nothing is
+  // written; the row asked about is the selected one. In view, the same digit
+  // is one answer by the keyboard's path.
+  it("aKeyOnTheSelectedRowOutOfViewOnlySelectsItAndInViewAnswersOnce", () => {
+    const screen = settled([first, second]);
+    screen.selection.selected.set(POLL);
+    const asked: string[] = [];
+    const key = (action: KeyAction, inView: boolean): StreamKeyEffect => screen.rows.key(action, screen.selection, { model: screen.model, openGroups: screen.open, local: screen.local,
+      focused: () => POLL, inView: (id) => {
+        asked.push(id);
+        return inView;
+      } });
+    expect([key({ type: "choose", index: 0 }, false), key({ type: "markReadOrDone" }, false), screen.calls]).toEqual([{ type: "select", id: POLL }, { type: "select", id: POLL }, []]);
+    expect(asked).toEqual([POLL, POLL]);
+    expect(key({ type: "choose", index: 0 }, true)).toEqual({ type: "answer", id: POLL, key: "1" });
+    expect(screen.calls.map((call) => [call.op, call.id, call.key, call.path])).toEqual([["answer", POLL, "1", "keyboard"]]);
+  });
+
+  // The second review of slice T: the rows' writes hold the items of the
+  // last drawing and of no drawing before it. A Positron row was drawn with
+  // its fetched text and marked read; its row left, and the next drawing,
+  // made while the session's copies still hold the text, keeps nothing of it
+  // here: the text of a row that is gone does not stay in the page through
+  // the purges that follow (C1.6; the screens' review, U5 and U16), and a
+  // late press at it is made on nothing.
+  it("theRowsWritesLetGoOfARowThatIsNoLongerDrawn", async () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const screen = new Screen([withheld, second]);
+    screen.rowCopies = new Map([[POSITRON, fetched]]);
+    screen.pass(5_000);
+    screen.pass(LIST_SETTLE_MS);
+    expect(screen.rows.item(POSITRON)?.ask).toBe("Retry the shard on gpu-7?");
+    screen.rows.act(POSITRON, { type: "read" }, MENU);
+    expect(screen.calls.map((call) => [call.op, call.id])).toEqual([["read", POSITRON]]);
+    // The item is sending and its row leaves: the drawing that follows, the session's copies unchanged, holds the row no more.
+    screen.draw();
+    expect([screen.model.displayedIds, screen.rowCopies.get(POSITRON)?.ask, screen.rows.item(POSITRON), screen.rows.grouped(POSITRON)]).toEqual([[SECOND], "Retry the shard on gpu-7?", null, false]);
+    await screen.end();
+    screen.pass(5_000);
+    screen.rows.act(POSITRON, { type: "read" }, MENU);
+    screen.rows.answer(POSITRON, "1", KEY);
+    expect(screen.calls).toHaveLength(1);
+  });
+
   it("anActionThatStartsNoWriteIsTheScreensOwn", () => {
     const screen = settled([first, second]);
     for (const action of [{ type: "open" }, { type: "more" }, { type: "chat" }, { type: "openPane" }, { type: "copyId" }, { type: "doneForNow" }] as const)
