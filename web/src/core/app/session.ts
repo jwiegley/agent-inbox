@@ -48,6 +48,15 @@
 // store `outbox`, once a second for as long as the tab is visible, with one
 // tab open or several, and whatever the outbox holds.
 //
+// Ruled by the coordinator on 2026-11-18 (ruling A5 of this phase's
+// pre-flight rulings, for its Task 33). The reading at every tick of a
+// visible tab stands as built: its cost is accepted for first use, and
+// folding the three reads into one transaction and slowing the beat, or a
+// notice between tabs, is parked for the parity plan (W7). And the 600 s
+// judged at a tick are wanted: a waiting answer goes under its run's review
+// row at the first tick 600 s after its tap, which agrees with the rule that
+// an answer older than 600 s is never sent without John's review.
+//
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
 // from hera itself are checked here, under the same switch: the item read
