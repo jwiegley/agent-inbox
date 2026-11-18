@@ -24,18 +24,28 @@ describe("what stands over the list", () => {
     // The filter's button opens it, and shuts it.
     expect([over.toggleFilter(), over.covers(), over.drawn(false, "two"), changes()]).toEqual([true, true, { filter: true, review: false, menu: null }, 1]);
     expect([over.toggleFilter(), over.covers(), over.drawn(false, "two")]).toEqual([false, false, { filter: false, review: false, menu: null }]);
-    // A row's menu opens in place of the filter; the same row's More shuts it, and another row's opens that row's.
+    // A row's menu opens in place of the filter; the same row's More shuts it, and another row's opens that row's. Each draws the screen again: the
+    // menu covers the list from its open, and without the drawing it would not be shown.
     over.toggleFilter();
-    expect([over.toggleMenu(A, 0), over.covers(), over.drawn(false, "two")]).toEqual([true, true, { filter: false, review: false, menu: A }]);
-    expect([over.toggleMenu(B, 0), over.drawn(false, "two")]).toEqual([true, { filter: false, review: false, menu: B }]);
-    expect([over.toggleMenu(B, 0), over.covers(), over.drawn(false, "two")]).toEqual([false, false, { filter: false, review: false, menu: null }]);
-    // The review opens in place of a menu.
+    let before = changes();
+    expect([over.toggleMenu(A, 0), over.covers(), over.drawn(false, "two"), changes()]).toEqual([true, true, { filter: false, review: false, menu: A }, before + 1]);
+    expect([over.toggleMenu(B, 0), over.drawn(false, "two"), changes()]).toEqual([true, { filter: false, review: false, menu: B }, before + 2]);
+    expect([over.toggleMenu(B, 0), over.covers(), over.drawn(false, "two"), changes()]).toEqual([false, false, { filter: false, review: false, menu: null }, before + 3]);
+    // The review opens in place of a menu, and draws the screen again.
     over.toggleMenu(A, 0);
+    before = changes();
     over.review();
-    expect([over.covers(), over.drawn(false, "two")]).toEqual([true, { filter: false, review: true, menu: null }]);
-    const before = changes();
+    expect([over.covers(), over.drawn(false, "two"), changes()]).toEqual([true, { filter: false, review: true, menu: null }, before + 1]);
+    // The filter opens in place of the review, and in place of a row's menu: never beside either.
+    expect([over.toggleFilter(), over.covers(), over.drawn(false, "two"), changes()]).toEqual([true, true, { filter: true, review: false, menu: null }, before + 2]);
+    over.toggleMenu(B, 0);
+    expect([over.toggleFilter(), over.covers(), over.drawn(false, "two")]).toEqual([true, true, { filter: true, review: false, menu: null }]);
+    before = changes();
     over.shut();
     expect([over.covers(), over.drawn(false, "two"), changes()]).toEqual([false, { filter: false, review: false, menu: null }, before + 1]);
+    // With nothing open, a shut draws nothing again.
+    over.shut();
+    expect(changes()).toBe(before + 1);
   });
 
   // The screens' review, U2 and N2: a row's menu is the menu of the version

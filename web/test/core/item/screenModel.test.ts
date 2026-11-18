@@ -1027,6 +1027,9 @@ describe("what stands over the item's screen", () => {
     expect([over.covers(), over.standing, reply.ended(), moved]).toEqual([false, null, 1, 2]);
     m.refresh();
     expect([m.view.get().id, over.drawn(m.view.get(), false)]).toEqual([POSITRON, { sheet: null, menu: false }]);
+    // The item's text went at the purge, and no version of it is shown: a Drop's confirmation is not opened over it, by the record's own check at the open.
+    expect([m.view.get().shown, sheetStands({ kind: "drop", itemId: POSITRON }, m.view.get(), false), over.open(m.view.get(), { kind: "drop" }, "menu"), over.covers(), moved]).toEqual([
+      null, false, false, false, 2]);
     // A sheet over an item that is no Positron item stays through a purge.
     m.skip();
     expect([m.view.get().id, m.view.get().positron]).toEqual([POLL, false]);
@@ -1041,6 +1044,15 @@ describe("what stands over the item's screen", () => {
     late.gone();
     session.purge();
     await settle();
+    // It ends its hearing of the purges itself, once, when its screen goes: over purges that note each end.
+    let hearing = 0, ends = 0;
+    const heard = new ItemOver<string>({ subscribe: () => {
+      hearing += 1;
+      return () => { ends += 1; };
+    } });
+    expect([hearing, ends]).toEqual([1, 0]);
+    heard.gone();
+    expect([hearing, ends]).toEqual([1, 1]);
     m.close();
   });
 
@@ -1087,8 +1099,11 @@ describe("what stands over the item's screen", () => {
   it("theMenuIsItsItemsAndEscapeShutsWhatIsOpen", async () => {
     const m = await twoPolls();
     const over = new ItemOver<string>(session.purges);
-    expect([over.shut(), over.toggleMenu(m.view.get()), over.covers(), over.drawn(m.view.get(), false).menu]).toEqual([false, true, true, true]);
-    expect([over.toggleMenu(m.view.get()), over.covers()]).toEqual([false, false]);
+    let moved = 0;
+    over.changes.subscribe(() => { moved += 1; });
+    // The menu's button opens it, and shuts it; each draws the screen again, or the menu would cover the item's keys and not be shown.
+    expect([over.shut(), over.toggleMenu(m.view.get()), over.covers(), over.drawn(m.view.get(), false).menu, moved]).toEqual([false, true, true, true, 1]);
+    expect([over.toggleMenu(m.view.get()), over.covers(), moved]).toEqual([false, false, 2]);
     over.toggleMenu(m.view.get());
     m.skip();
     expect([over.drawn(m.view.get(), false).menu, over.covers()]).toEqual([false, false]);
@@ -1098,8 +1113,13 @@ describe("what stands over the item's screen", () => {
     over.open(m.view.get(), { kind: "more-options" }, null);
     expect([over.drawn(m.view.get(), false).menu, over.drawn(m.view.get(), false).sheet?.kind, over.shut()]).toEqual([true, "more-options", true]);
     expect([over.covers(), over.drawn(m.view.get(), false), over.shut()]).toEqual([false, { sheet: null, menu: false }, false]);
-    over.toggleMenu(m.view.get()); over.shutMenu();
-    expect(over.covers()).toBe(false);
+    // An entry of the menu shuts it, and the screen is drawn again; with no menu open, nothing is.
+    const before = moved;
+    expect([over.toggleMenu(m.view.get()), moved]).toEqual([true, before + 1]);
+    over.shutMenu();
+    expect([over.covers(), moved]).toEqual([false, before + 2]);
+    over.shutMenu();
+    expect(moved).toBe(before + 2);
     m.close();
   });
 });
