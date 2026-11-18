@@ -138,11 +138,13 @@ export function loseAnswerOnce(page: Page, pathEnds: string): Promise<{ body: un
 
 // From now on each call of the page that `urlGlob` names is answered with
 // hera's own answer, its JSON changed by `change`: the request is the page's
-// own, signed, and reaches hera as it stands. An answer that is no success,
-// or whose body is no JSON, is passed on as hera gave it. The glob is held
-// against the whole URL, its query with it, so the sync's is `**/v1/sync*`;
-// and it must name no stream (`/v1/stream`), whose answer never ends. The
-// function that is given back ends the route.
+// own, signed, and reaches hera as it stands. `change` gives the changed
+// JSON, or a promise of it, where what it puts in must be computed first, as
+// a digest is. An answer that is no success, or whose body is no JSON, is
+// passed on as hera gave it. The glob is held against the whole URL, its
+// query with it, so the sync's is `**/v1/sync*`; and it must name no stream
+// (`/v1/stream`), whose answer never ends. The function that is given back
+// ends the route.
 export async function alter(page: Page, urlGlob: string, change: (json: unknown) => unknown): Promise<() => Promise<void>> {
   const answer = async (route: Route): Promise<void> => {
     const response = await route.fetch();
@@ -159,7 +161,7 @@ export async function alter(page: Page, urlGlob: string, change: (json: unknown)
     // The body's length is the changed body's, and it is sent as it is written here.
     const headers = Object.fromEntries(Object.entries(response.headers())
       .filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
-    await route.fulfill({ status: response.status(), headers, body: JSON.stringify(change(heras)) });
+    await route.fulfill({ status: response.status(), headers, body: JSON.stringify(await change(heras)) });
   };
   await page.route(urlGlob, answer);
   return () => page.unroute(urlGlob, answer);
