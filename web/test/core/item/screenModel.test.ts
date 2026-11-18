@@ -502,6 +502,107 @@ describe("the item screen's model: the superseded mark after a resync", () => {
   });
 });
 
+describe("the item screen's model: the residual round's rulings", () => {
+  // C5 (R2's residue). A whole copy above the marked snapshot was read after
+  // the update that could not be read, and is shown and answered. A SECOND
+  // update that cannot be read then leaves that copy behind as well: the
+  // session marks the item again, and tells the screen, which lets the copy
+  // go and shows the marked snapshot, on which no tap and no key answers. The
+  // item is asked for whole once more, and only that read, made after the
+  // mark, brings an answerable version back.
+  it("anUpdateThatCannotBeReadAfterAWholeCopyClearedTheMarkLeavesNoAnswerableVersion", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
+    await session.changed(change({ items: [POLL], unread: [POLL] })); m.refresh();
+    await settle();
+    await clock.advance(SETTLE_MS);
+    const v = m.view.get();
+    expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev, readsOf(POLL), v.screen!.bar.type, v.shown!.item.rev, v.waits]).toEqual([true, 1, 2, "options", 2, false]);
+    // hera now holds a third version, which cannot be read either. Its whole read stands at a gate.
+    let open: () => void = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    f.on("GET", wholeOf(POLL), () => opened.then(() => whole("c17-poll", "THE POLL'S LAST CONTEXT", { rev: 3 })));
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    // No refresh is asked of the model here: the session tells it of the mark.
+    await session.changed(change({ items: [POLL], unread: [POLL] }));
+    const marked = m.view.get();
+    expect([marked.screen!.bar, marked.shown!.item.superseded, marked.shown!.item.rev]).toEqual([{ type: "needsPane", reason: "Answer in the pane." }, true, 1]);
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "confirm" })]).toEqual([false, null, null, null]);
+    expect(await session.flow.answer(m.view.get().shown!, "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    await settle(); m.refresh(); m.refresh(); await settle();
+    expect([posts(), readsOf(POLL), m.view.get().screen!.bar.type], "asked whole again, once").toEqual([[], 3, "needsPane"]);
+    // The read made after the mark decodes: its copy is the item as hera holds it.
+    open();
+    await settle();
+    const w = m.view.get();
+    expect([readsOf(POLL), w.screen!.bar.type, w.screen!.content.context, w.shown!.item.rev, w.shown!.item.superseded]).toEqual([3, "options", "THE POLL'S LAST CONTEXT", 3, false]);
+    await clock.advance(SETTLE_MS);
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(posts()).toHaveLength(1);
+  });
+
+  // The same rule for a read on its way: a whole read begun before the mark
+  // may have been answered before hera held the version that could not be
+  // read, so what it brings is not taken, whatever its `rev`, and the item
+  // is asked for again.
+  it("aWholeReadBegunBeforeTheMarkIsNotTakenForTheItemAfterIt", async () => {
+    let open: () => void = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let asked = 0;
+    f.on("GET", wholeOf(POLL), () => {
+      asked += 1;
+      const reply = whole("c17-poll", "CONTEXT OF READ " + String(asked), { rev: 2 });
+      return asked === 1 ? opened.then(() => reply) : reply;
+    });
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect([readsOf(POLL), m.view.get().loading]).toEqual([1, true]);
+    await session.changed(change({ items: [POLL], unread: [POLL] }));
+    expect(m.view.get().screen!.bar.type).toBe("needsPane");
+    open();
+    await settle();
+    const v = m.view.get();
+    expect([readsOf(POLL), v.screen!.bar.type, v.screen!.content.context, v.shown!.item.rev]).toEqual([2, "options", "CONTEXT OF READ 2", 2]);
+  });
+});
+
+describe("the item screen's model: the residual round's rulings, at a resync", () => {
+  // The mark's other way in: a resync that did not bring the item marks what
+  // the session holds of it, and a whole copy read before that, though above
+  // the snapshot, is let go the same way. The item is on screen under the
+  // marked snapshot, takes no answer, and is asked for whole again, though
+  // its snapshot was marked already and its `rev` has not moved.
+  it("aWholeCopyReadBeforeAResyncThatDidNotBringTheItemIsLetGo", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
+    await session.changed(change({ items: [POLL], unread: [POLL] }));
+    await settle();
+    expect([session.marksOf(POLL), readsOf(POLL), m.view.get().screen!.bar.type, m.view.get().shown!.item.rev]).toEqual([1, 2, "options", 2]);
+    let open: () => void = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    f.on("GET", wholeOf(POLL), () => opened.then(() => whole("c17-poll", "THE POLL'S LAST CONTEXT", { rev: 3 })));
+    const rest = [item("permission-r8", { context: null }), item("notice-stall", { context: null })];
+    await session.changed(change({ resynced: true, items: rest.map((one) => one.id), snapshots: rest })); m.refresh();
+    const v = m.view.get();
+    expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev, session.marksOf(POLL)]).toEqual([true, 1, 2]);
+    expect([v.id, v.screen!.bar, v.shown!.item.superseded]).toEqual([POLL, { type: "needsPane", reason: "Answer in the pane." }, true]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await clock.advance(SETTLE_MS);
+    expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 })]).toEqual([null, null]);
+    await settle();
+    expect([posts(), readsOf(POLL)]).toEqual([[], 3]);
+    open();
+    await settle();
+    expect([m.view.get().screen!.bar.type, m.view.get().shown!.item.rev]).toEqual(["options", 3]);
+  });
+});
+
 describe("the item screen's model: Chat about this", () => {
   const CHAT = wholeOf(POLL) + "/chat", POLL_CHAT = "chat:0a1b2c3d-1794000000";
   const UNCERTAIN = "Uncertain: check the session", NOT_SENT = "Not sent \u00B7 Send";

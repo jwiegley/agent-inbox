@@ -19,7 +19,11 @@
 // copy, whose `rev` is the snapshot's, is no longer what hera holds, though
 // no `rev` here says so. The item then takes no answer and is read whole
 // once more; a copy above the marked snapshot, and the next snapshot that
-// can be read, show it as hera holds it again (`#marked`).
+// can be read, show it as hera holds it again (`#marked`). Such a copy is
+// the item as hera holds it only while it was read after the latest mark:
+// the session counts the marks of an item, and may mark one again that is
+// marked already, so at each of them the copy the model holds of the item
+// goes (`#heedMarks`), and the item is read whole again.
 //
 // What a write carries. An answer, and a Drop, is given `view.shown`, the
 // version on screen, and nothing else: so what hera is sent is the digest of
@@ -51,11 +55,11 @@
 // The whole copies are memory's alone. Each item drawn that needs one is
 // read while hera is heard, once: a read that brought nothing is not asked
 // again until the item's `rev` moves, its snapshot is marked as superseded,
-// a purge has taken the copies, hera is heard anew, the page may hold
-// Positron text again, or hera has said the item changed. No Positron item
-// is asked for while the page may hold no Positron text. At a purge the
-// copies go, and each Positron version kept becomes its withheld form
-// (C1.6).
+// now or once more, a purge has taken the copies, hera is heard anew, the
+// page may hold Positron text again, or hera has said the item changed. No
+// Positron item is asked for while the page may hold no Positron text. At a
+// purge the copies go, and each Positron version kept becomes its withheld
+// form (C1.6).
 //
 // The wait. A control that starts a write takes nothing for SETTLE_MS after
 // what can be answered on the screen changed: another item, the screen's
@@ -225,6 +229,8 @@ export class ItemScreenModel {
   #purges: number;
   // What each item drawn was last asked whole under (`#asking`), by id: it is not asked again under the same.
   readonly #asked = new Map<string, string>();
+  // The session's count of the marks of each item the model has looked at, as it last read it, by id (`#heedMarks`).
+  readonly #heeded = new Map<string, number>();
   // The items whose whole read is on its way.
   readonly #reading = new Set<string>();
   // The items John left with a write the flow is still making: their copies and versions are kept meanwhile.
@@ -253,7 +259,7 @@ export class ItemScreenModel {
     this.#deps = deps;
     this.#pager = new ItemPager(first);
     this.#purges = session.purges.get();
-    // hera's word that an item changed: the copy held is not what hera holds, whatever its `rev`.
+    // hera's word that an item changed, or the session's that its latest word could not be read: the copy held is not what hera holds, whatever its `rev`.
     this.#unsubscribe = session.onItemChanged((itemId) => {
       this.#copies.markStale(itemId);
       this.#asked.delete(itemId);
@@ -619,7 +625,20 @@ export class ItemScreenModel {
   // while nothing newer is held, which needs the pane and takes no answer;
   // else the newer of the session's snapshot and the whole copy.
   #itemOf(id: string): Item | null {
+    this.#heedMarks(id);
     return this.#marked(id) ?? this.#copies.shown(id, this.#session.stored(id));
+  }
+
+  // Lets go of the whole copy of `id` where the session has marked the item
+  // as superseded since the model last looked (`marksOf`): the copy was read
+  // before hera's latest word of the item, which could not be read, so it is
+  // not the item as hera holds it, though its `rev` may be above the marked
+  // snapshot's. Every look at a copy comes after this.
+  #heedMarks(id: string): void {
+    const marks = this.#session.marksOf(id);
+    if (marks === (this.#heeded.get(id) ?? 0)) return;
+    this.#heeded.set(id, marks);
+    this.#copies.outdated(id);
   }
 
   // Shows `to`, null for the end of the pass, by a move on through the
@@ -663,14 +682,17 @@ export class ItemScreenModel {
 
   // Reads the item `id` whole where the copies need it, or its snapshot is
   // marked as superseded with no copy above it, once under what it is asked
-  // under: its stored `rev` and that mark, the purges, and how often hera
-  // was heard, or Positron text allowed, anew. A Positron item is not asked
-  // for while the page may hold no Positron text (`holding`).
+  // under: its stored `rev` and that mark, how often the session has marked
+  // it, the purges, and how often hera was heard, or Positron text allowed,
+  // anew. A Positron item is not asked for while the page may hold no
+  // Positron text (`holding`). A read that began before a mark of the item
+  // brings nothing (the session's `whole`), and the item is asked again.
   #read(id: string, holding: boolean): void {
+    this.#heedMarks(id);
     const stored = this.#session.stored(id);
     const needed = this.#copies.needsWhole(id, stored) || this.#marked(id) !== null;
     if (this.#reading.has(id) || !needed || (stored?.positron === true && !holding)) return;
-    const asking = String(stored?.rev ?? "") + (stored?.superseded === true ? "s" : "") + "|" + String(this.#purges) + "|" + String(this.#heardAnew);
+    const asking = String(stored?.rev ?? "") + (stored?.superseded === true ? "s" : "") + "|" + String(this.#session.marksOf(id)) + "|" + String(this.#purges) + "|" + String(this.#heardAnew);
     if (this.#asked.get(id) === asking) return;
     this.#asked.set(id, asking);
     this.#reading.add(id);

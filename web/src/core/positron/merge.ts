@@ -21,7 +21,11 @@ import type { Item } from "../wire/item";
 // screen and on its row alike; only a copy whose `rev` is above the
 // snapshot's, which was read after it, is shown in its place. This is the
 // one place the two are chosen between, so that no caller is handed an
-// answerable version of a superseded snapshot.
+// answerable version of a superseded snapshot. A `rev` above the snapshot's
+// does not by itself say that a copy was read after the mark, which may be
+// set again on a snapshot already marked: so whoever holds copies lets go,
+// at each mark of an item, of the copy it read before (the session's
+// `marksOf`), and none such is handed here.
 export function mergeDisplay(stored: Item, cached: Item | null): Item {
   if (cached === null) return stored;
   if (stored.superseded) return cached.rev > stored.rev ? cached : stored;

@@ -309,6 +309,32 @@ describe("the copies, beyond the Swift's tests", () => {
     expect(copies.shown(POLL, sample(POLL, { rev: 2 }))).toEqual(wholePoll(2));
   });
 
+  // The residual round's C5. A copy above a marked snapshot is the item as
+  // hera holds it only while it was read after the mark, and the mark may be
+  // set again on a snapshot already marked: whoever holds the copies then
+  // lets the copy go (`outdated`), and the marked snapshot is shown again,
+  // taking no answer, until a read made after that mark brings a copy.
+  it("aCopyReadBeforeAMarkIsLetGoWhateverItsRev", () => {
+    const copies = new ItemCopies(), marked = { ...sample(POLL), superseded: true };
+    copies.took(wholePoll(2), POLL, true);
+    copies.took(sample(YESNO), YESNO, true);
+    expect([copies.shown(POLL, marked), copies.needsWhole(POLL, marked)]).toEqual([wholePoll(2), false]);
+    const version = copies.show(wholePoll(2));
+    copies.outdated(POLL);
+    const shown = copies.shown(POLL, marked);
+    expect(shown).toBe(marked);
+    expect(shown === null ? null : answerBar(shown, null, "standard", NO_MARKS)).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(copies.needsWhole(POLL, marked), "it is asked for whole again").toBe(true);
+    // The version John read stays, and another item's copy is not touched.
+    expect([copies.versionOf(POLL), copies.needsWhole(YESNO, sample(YESNO))]).toEqual([version, false]);
+    // The read made after the mark brings the item as hera holds it.
+    copies.took(wholePoll(3), POLL, true);
+    expect([copies.shown(POLL, marked), copies.needsWhole(POLL, marked)]).toEqual([wholePoll(3), false]);
+    // An item of which no copy is held has none to let go.
+    copies.outdated(POSITRON);
+    expect(copies.shown(POSITRON, null)).toBeNull();
+  });
+
   // The same of a Positron item, whose marked snapshot is its withheld form: its text is not shown under the mark.
   it("aSupersededPositronSnapshotIsShownWithheldOverItsTextOfThatRev", () => {
     const copies = new ItemCopies(), marked = { ...sample(POSITRON), superseded: true };

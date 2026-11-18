@@ -65,7 +65,9 @@ export class ItemCopies {
   // snapshot, and the whole copy (mergeDisplay), so that a copy older than the
   // snapshot is never shown for it, nor a copy of its `rev` for a snapshot
   // marked `superseded`, which is shown itself and takes no answer; the copy
-  // alone when the store holds none; null when there is neither.
+  // alone when the store holds none; null when there is neither. A copy
+  // above a marked snapshot is shown only while it was read after the mark:
+  // whoever holds the copies lets one read before a mark go (`outdated`).
   shown(id: string, stored: Item | null): Item | null {
     const copy = this.#copies.get(id) ?? null;
     return stored === null ? copy : mergeDisplay(stored, copy);
@@ -103,6 +105,17 @@ export class ItemCopies {
   // holds, whatever its `rev`. It is shown meanwhile.
   markStale(id: string): void {
     this.#stale.add(id);
+  }
+
+  // hera holds a later version of `id` than any copy read before now, one
+  // that could not be read (the session marked the item as superseded): the
+  // copy held goes, whatever its `rev`, so that the marked snapshot is shown,
+  // which takes no answer, and the item is to be loaded whole again. Only a
+  // copy read after the mark is the item as hera holds it. The version shown
+  // stays, as John read it.
+  outdated(id: string): void {
+    this.#copies.delete(id);
+    this.#stale.delete(id);
   }
 
   // Lets go of the copy of each item but those of `ids`, the items drawn, and

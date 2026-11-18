@@ -22,6 +22,14 @@
 // change brought; what the session held besides is kept among the items out
 // of the stream, marked the same way, since hera holds another state of it.
 //
+// A copy of an item read whole before such a mark is not the item as hera
+// holds it either, whatever its `rev`: the mark may come a second time, on a
+// snapshot already marked, after a whole read brought a copy above it. So
+// the session counts the marks of each item (`marksOf`): at each one it lets
+// go of the copy the text cache and the rows hold of the item, and tells the
+// screen that shows it; a read on its way that began before the mark gives
+// nothing; and only a read begun after it brings a copy that is kept.
+//
 // Positron text is held in memory only, in the text cache and the rows'
 // copies, and goes at every purge (C1.6): when the page is hidden, put away
 // or frozen, after ten idle minutes, and at the session's end. A snapshot is
@@ -170,7 +178,9 @@ export class InboxSession {
   // Whether a flush is on its way, and whether another was asked for meanwhile.
   #flushing = false;
   #flushOwed = false;
-  // Who is told of each item to which hera refused a write because it changed (`onItemChanged`).
+  // How often each item was marked as superseded since the session began, by id (`marksOf`). Memory only, ids alone.
+  readonly #supersessions = new Map<string, number>();
+  // Who is told of each item to which hera refused a write because it changed, or whose latest word could not be read (`onItemChanged`).
   readonly #changedListeners = new Set<(itemId: string) => void>();
   // Ends the session's own subscriptions.
   readonly #unsubscribe: (() => void)[];
@@ -197,9 +207,7 @@ export class InboxSession {
       offline: () => this.#state !== "live",
       now: this.#now, timeZone: deps.timeZone, deviceId: deps.deviceId,
       onUndo: (answerId, target) => this.#undoTold(answerId, target),
-      onItemChanged: (itemId) => {
-        for (const listener of [...this.#changedListeners]) listener(itemId);
-      },
+      onItemChanged: (itemId) => this.#tellChanged(itemId),
       onFault: (error) => deps.onFault?.(error),
     });
     this.#idle = new IdlePurge(this.#now());
@@ -272,6 +280,10 @@ export class InboxSession {
     this.flow.itemsChanged(this.#watched(), change.serverTime);
     this.flow.holdsChanged(change.holds, change.serverTime);
     if (this.#state === "live" && this.#visible) this.#flush();
+    // Last, so that a listener's throw keeps nothing above from the change:
+    // the screen that shows an item whose latest word could not be read looks
+    // again, though nothing of the stream may have changed for it.
+    for (const id of change.unread) this.#tellChanged(id);
   }
 
   // The engine's state, by its name, with its connection, at each change of
@@ -286,6 +298,16 @@ export class InboxSession {
   // The newest snapshot seen of the item, in the stream or out of it; null for one the session has not seen.
   stored(id: string): Item | null {
     return this.#inStream.get(id) ?? this.#departed.get(id) ?? null;
+  }
+
+  // How often the session has marked the item `id` as superseded: hera held
+  // a later version of it than any the page could read, at each of them. A
+  // copy of the item read whole is the item as hera holds it only if its
+  // read began after the latest of them: whoever keeps such a copy reads
+  // this as it looks at the copy, and lets go of one read under a lower
+  // count (ItemScreenModel; the session's own text cache and rows' copies).
+  marksOf(id: string): number {
+    return this.#supersessions.get(id) ?? 0;
   }
 
   // The counts hera last sent, or the cache held at the start; null before
@@ -303,9 +325,11 @@ export class InboxSession {
   }
 
   // Tells `listener` of each item to which hera refused a write with 409
-  // `item_changed`, by its id, once the flow has taken the refusal: the
-  // screen that shows the item reads it again. It gives back what ends the
-  // telling.
+  // `item_changed`, by its id, once the flow has taken the refusal, and of
+  // each item a change names as one whose latest word could not be read,
+  // once the session has taken the change: either way the copy a screen
+  // holds of the item is not what hera holds, and the screen that shows the
+  // item reads it again. It gives back what ends the telling.
   onItemChanged(listener: (itemId: string) => void): () => void {
     this.#changedListeners.add(listener);
     return () => {
@@ -317,7 +341,10 @@ export class InboxSession {
   // item's answer is given as it came. A Positron item's goes into the text
   // cache, under the epoch read before the call, and is given from there: so
   // null when a purge came between, and while the page may hold no Positron
-  // text. `live` says whether hera was heard when the answer came.
+  // text. `live` says whether hera was heard when the answer came. An answer
+  // to a read that began before the item was last marked as superseded
+  // (`marksOf`) may be of the version before the one that could not be read:
+  // it gives null, and nothing of it is kept.
   //
   // A 404 gives null. A 429 is tried again once its `retry_after_s` has
   // passed, at a tick, the caller waiting meanwhile. Any other failure, an
@@ -325,7 +352,7 @@ export class InboxSession {
   async whole(id: string): Promise<{ item: Item | null; live: boolean }> {
     for (;;) {
       if (this.#closed) return NOTHING_READ;
-      const epoch = this.#text.epoch;
+      const epoch = this.#text.epoch, marks = this.marksOf(id);
       let fetched: Item;
       try {
         fetched = (await this.#client.call(readItem(id))).item;
@@ -339,6 +366,7 @@ export class InboxSession {
       }
       if (this.#closed || fetched.id !== id) return NOTHING_READ;
       const live = this.#state === "live";
+      if (this.marksOf(id) !== marks) return { item: null, live };
       if (!fetched.positron) return { item: fetched, live };
       if (this.#mayHoldText()) this.#text.store([fetched], epoch);
       return { item: this.#text.item(id), live };
@@ -601,7 +629,11 @@ export class InboxSession {
   #replace(snapshots: readonly Item[]): void {
     const brought = new Set(snapshots.map((snapshot) => snapshot.id));
     const before = this.#inStream;
-    for (const item of before.values()) if (!brought.has(item.id)) this.#leave({ ...item, superseded: true });
+    for (const item of before.values()) {
+      if (brought.has(item.id)) continue;
+      this.#leave({ ...item, superseded: true });
+      this.#outdate(item.id);
+    }
     this.#inStream = new Map();
     for (const snapshot of snapshots) this.#place(kept(snapshot), before.get(snapshot.id) ?? this.stored(snapshot.id));
   }
@@ -612,6 +644,28 @@ export class InboxSession {
     if (inStream !== undefined && !inStream.superseded) this.#inStream.set(id, { ...inStream, superseded: true });
     const left = this.#departed.get(id);
     if (left !== undefined && !left.superseded) this.#departed.set(id, { ...left, superseded: true });
+    this.#outdate(id);
+  }
+
+  // The item `id` was marked as superseded, now or once more: hera holds a
+  // later version of it than any copy read before now. The mark is counted
+  // (`marksOf`), and the copy with its text that the text cache holds of the
+  // item, and the one its row shows, go, so that the row shows the marked
+  // snapshot and asks for its text again.
+  #outdate(id: string): void {
+    this.#supersessions.set(id, this.marksOf(id) + 1);
+    this.#text.drop(id);
+    this.#rows.unsettle(id);
+    const copies = this.rowCopies.get();
+    if (!copies.has(id)) return;
+    const left = new Map(copies);
+    left.delete(id);
+    this.rowCopies.set(left);
+  }
+
+  // Tells who asked (`onItemChanged`) that the copy a screen holds of the item `id` is not what hera holds.
+  #tellChanged(id: string): void {
+    for (const listener of [...this.#changedListeners]) listener(id);
   }
 
   // The item a tag was found to name is kept, and the stream shown with it.
@@ -763,13 +817,17 @@ export class InboxSession {
   // (positron/rowFetch.ts): `GET /v1/items?ids=` for the ids it gives, what
   // came kept under the text cache's epoch read before the call, and the
   // rows' copies set from what the cache then holds, unless the text was
-  // purged meanwhile.
+  // purged meanwhile. What came of an item that was marked as superseded
+  // while the fetch was out (`marksOf`) is not kept, and the item is not
+  // settled by this reply: it is asked for again.
   #fetchRows(nowMs: number): void {
     const visible = this.#rows.visible;
     if (visible.size === 0) return;
     const request = this.#rows.due(this.stream.rows.filter((item) => visible.has(item.id)), this.rowCopies.get(), nowMs);
     if (request === null) return;
     const epoch = this.#text.epoch;
+    const marks = new Map(request.ids.map((id) => [id, this.marksOf(id)]));
+    const markedSince = (id: string): boolean => this.marksOf(id) !== marks.get(id);
     void (async (): Promise<void> => {
       let items: (Item | null)[];
       try {
@@ -779,13 +837,14 @@ export class InboxSession {
         return;
       }
       if (this.#closed) return;
-      this.#text.store(items.filter((item) => item !== null), epoch);
+      this.#text.store(items.filter((item) => item !== null).filter((item) => !markedSince(item.id)), epoch);
       const held = new Map<string, Item>();
       for (const id of request.ids) {
         const copy = this.#text.item(id);
         if (copy !== null) held.set(id, copy);
       }
       const copies = this.#rows.received(request, held);
+      for (const id of request.ids) if (markedSince(id)) this.#rows.unsettle(id);
       if (copies.size > 0) this.rowCopies.set(new Map([...this.rowCopies.get(), ...copies]));
     })();
   }

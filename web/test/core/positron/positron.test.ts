@@ -500,6 +500,29 @@ describe("PositronContractTests.swift", () => {
 
 describe("Positron text in memory: this client's own", () => {
   const withheld = (n: number): Item => sample(POSITRON, { id: idOf(n) });
+
+  // The residual round's C5: hera holds a later version of one item, which
+  // could not be read. The cache lets go of that item's copy alone, in the
+  // epoch it is in, and the rows may ask for the item again though a reply
+  // had settled it at its `rev`.
+  it("oneItemsCopyIsDroppedAndItsRowAskedForAgain", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const copy = (n: number): Item => ({ ...withheld(n), withheld: false, ask: text.ask, options: text.options });
+    const cache = new PositronTextCache(), epoch = cache.epoch;
+    cache.store([copy(1), copy(2)], epoch);
+    cache.drop(idOf(1));
+    cache.drop(idOf(9));
+    expect([cache.item(idOf(1)), cache.item(idOf(2)), cache.count, cache.epoch]).toEqual([null, copy(2), 1, epoch]);
+    cache.store([copy(1)], epoch);
+    expect(cache.count).toBe(2);
+
+    const f = new PositronRowFetch(), none = new Map<string, Item>();
+    const rows = [withheld(1), withheld(2)];
+    expect(f.received(begun(f.due(rows, none, T0)), none).size).toBe(0);
+    expect(f.due(rows, none, T0 + 60_000), "both are settled at their rev").toBeNull();
+    f.unsettle(idOf(1));
+    expect(begun(f.due(rows, none, T0 + 60_000)).ids).toEqual([idOf(1)]);
+  });
   const refused = (status: number, retryAfter: number | null): GatewayError =>
     new GatewayError("refused", status, { error: { code: "rate_limited", reason: "Too many requests: wait 7 s.", args: {}, retry_after_s: retryAfter }, winner: null, receipt: null });
 

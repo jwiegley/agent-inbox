@@ -38,6 +38,7 @@ import type { Shown } from "../../../src/core/item/copies";
 import { hm } from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
+import { mergeDisplay } from "../../../src/core/positron/merge";
 import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
@@ -805,6 +806,69 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     const gone = sample(NOTICE, { seq: 1054, rev: 3, state: "read", stream: null });
     await b.session.changed(page([gone], { unread: [NOTICE, "qna:0000000000ff"] }));
     expect([b.session.stored(NOTICE)?.superseded, b.session.stored("qna:0000000000ff")]).toEqual([true, null]);
+  });
+
+  // The residual round's C5 (R2's residue). A copy with its text that a row
+  // holds, or the text cache, was read before the item's latest word, when
+  // that word could not be read: each mark of the item lets go of both, so
+  // that the row shows the marked snapshot, which offers Open alone, whatever
+  // `rev` the copy had; the text is asked for again; and what a fetch begun
+  // before the mark brings back is not kept, for the row or for a read of
+  // the item whole.
+  it("aCopyReadBeforeAnUpdateThatCannotBeReadIsLetGoByTheRowsAndTheTextCache", async () => {
+    const b = await following();
+    const shownOnTheRow = (): Item => mergeDisplay(b.session.stored(POSITRON)!, b.session.rowCopies.get().get(POSITRON) ?? null);
+    // What the row shows: its `rev`, whether its text is there, and whether it is the marked snapshot, which takes no answer.
+    const onTheRow = (): unknown[] => [shownOnTheRow().rev, shownOnTheRow().withheld, shownOnTheRow().superseded];
+    expect(b.session.marksOf(POSITRON)).toBe(0);
+    await b.session.changed(change({ items: [POSITRON], unread: [POSITRON] }));
+    expect([b.session.marksOf(POSITRON), b.session.stored(POSITRON)!.superseded, b.session.stored(POSITRON)!.rev]).toEqual([1, true, 1]);
+    // The row's read, made after that mark, brings the later version, with its text: the row shows it.
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), rev: 2 }] } });
+    b.session.rowAppeared(POSITRON);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([b.session.rowCopies.get().get(POSITRON)?.rev, onTheRow()]).toEqual([2, [2, false, false]]);
+    // hera now holds a third version, which cannot be read either. The reply to the row's next read stands at a gate.
+    const third = gate(b.f, "GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), rev: 3 }] } });
+    await b.session.changed(change({ items: [POSITRON], unread: [POSITRON] }));
+    expect([b.session.marksOf(POSITRON), b.session.rowCopies.get().has(POSITRON), onTheRow()]).toEqual([2, false, [1, true, true]]);
+    expect(rowActions(shownOnTheRow(), b.session.local.get(), true, false).leading).toEqual([{ type: "open" }]);
+    // The text cache let its copy go too: a read whose answer is the withheld form, which the cache passes over, gives what the cache holds.
+    b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: sample(POSITRON) } });
+    expect((await b.session.whole(POSITRON)).item, "the text cache holds no copy of it either").toBeNull();
+    // The text is asked for again, at the pace; a mark that comes while that read is out leaves nothing of it kept.
+    await b.clock.advance(2_000);
+    b.session.tick(b.clock.now());
+    await until(() => sentTo(b.f, "GET", ITEMS).length === 2);
+    await b.session.changed(change({ items: [POSITRON], unread: [POSITRON] }));
+    third.open();
+    await settle();
+    expect([b.session.rowCopies.get().has(POSITRON), onTheRow()]).toEqual([false, [1, true, true]]);
+    // And it is asked for once more: that read, begun after the latest mark, is kept.
+    await b.clock.advance(2_000);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([sentTo(b.f, "GET", ITEMS).length, b.session.rowCopies.get().get(POSITRON)?.rev, onTheRow()]).toEqual([3, 3, [3, false, false]]);
+  });
+
+  // The same for a read of the item whole: one begun before a mark gives
+  // nothing and keeps nothing, a personal item's and a Positron item's alike;
+  // one begun after it gives what hera sent.
+  it("aWholeReadBegunBeforeAnUpdateThatCannotBeReadGivesNothing", async () => {
+    const b = await following();
+    for (const [id, served] of [[POLL, { ...sample(POLL), context: "POLL CONTEXT", rev: 2 }], [POSITRON, { ...fetchedPositron("SHARD CONTEXT"), rev: 2 }]] as const) {
+      const held = gate(b.f, "GET", wholeOf(id), { status: 200, json: { item: served } });
+      const reading = b.session.whole(id);
+      await until(() => sentTo(b.f, "GET", wholeOf(id)).length === 1);
+      await b.session.changed(change({ items: [id], unread: [id] }));
+      held.open();
+      expect(await reading, id).toEqual({ item: null, live: true });
+      b.f.on("GET", wholeOf(id), { status: 404, json: refusal("not_found", "Item not found.") });
+      expect((await b.session.whole(id)).item, id + ": nothing of the first read was kept").toBeNull();
+      b.f.on("GET", wholeOf(id), { status: 200, json: { item: served } });
+      expect((await b.session.whole(id)).item, id).toMatchObject({ rev: 2, withheld: false });
+    }
   });
 
   it("aResyncMakesTheStreamExactlyWhatItBroughtAndSyncedWaitsForTheNextHead", async () => {

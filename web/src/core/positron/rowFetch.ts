@@ -181,6 +181,13 @@ export class PositronRowFetch {
     for (const id of request.ids) this.#inFlight.delete(id);
   }
 
+  // The item `id` may be asked for again though a reply settled it at its
+  // stored `rev`: hera holds a later version of it than that snapshot, one
+  // that could not be read, so what was settled is of a version before it.
+  unsettle(id: string): void {
+    this.#settled.delete(id);
+  }
+
   // The page left the front (C1.6): nothing a fetch on its way brings back is
   // shown, and every id may be asked for again once the page is back. The
   // rows on screen stay as they are.
