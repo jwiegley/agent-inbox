@@ -15,6 +15,7 @@
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import { InboxSession } from "../../../src/core/app/session";
+import { digestOfItem } from "../../../src/core/digest";
 import { ItemScreenModel, leavesSomethingToReview } from "../../../src/core/item/screenModel";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
@@ -128,6 +129,28 @@ describe("the item screen's model: the plan's own cases", () => {
     expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
     expect(sentBody().display_digest).toBe("3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a");
     expect(m.view.get().id).toBe("qna:4e7a1c9b0d2f");                                 // the pass moved on while the hold runs
+  });
+
+  // Review Focus 1, where it can go wrong: the menu changes on hera while
+  // John's finger comes down, so the session already holds the newer
+  // snapshot, under another digest, when the tap is handled, and the screen
+  // has not been drawn again. The tap answers the version on screen: the
+  // digest sent is of the words John read, never the newer snapshot's, so
+  // hera's own recomputation refuses it (409 `item_changed`) where it would
+  // have taken an answer to words he never read.
+  it("aTapAnswersTheVersionOnScreenThoughTheSessionHoldsANewerSnapshot", async () => {
+    const D1 = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect(m.view.get().shown!.item.ask).toBe(POLL_ASK);
+    await session.changed(changeWith(item("c17-poll", { context: null, rev: 2, ask: "Write both migrations now?", display_digest: "1".repeat(64) })));
+    const newer = session.stored(POLL)!;
+    expect([newer.rev, newer.ask, await digestOfItem(newer) === D1]).toEqual([2, "Write both migrations now?", false]);   // the session's snapshot is the newer one, of another digest
+    f.on("POST", ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Item changed: look again." });
+    expect(posts()).toHaveLength(1);
+    expect(sentBody().display_digest).toBe(D1);                                        // what John read
+    expect(sentBody().display_digest).not.toBe(await digestOfItem(newer));
+    await settle();
   });
 
   // Review Focus 2.

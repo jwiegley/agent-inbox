@@ -338,12 +338,27 @@ describe("the answer flow: the plan's own cases", () => {
     expect(flow.strip.get()).toBeNull();
   });
 
+  // Review Focus 1. The store holds a newer snapshot of the item, which hera
+  // serves under another digest, when the tap is handled. The flow keeps no
+  // snapshot of an item it has no write on, so what could send the newer
+  // one's digest is what hands the flow its version: here the copies that
+  // showed John the first one are asked to show the newer snapshot, as a
+  // screen drawn again would ask them, and the tap carries what they give.
+  // The newer snapshot's digest differs from the shown version's, and the one
+  // sent is the shown version's. The same through a session and the item
+  // screen's model is `aTapAnswersTheVersionOnScreenThoughTheSessionHoldsANewerSnapshot`
+  // (screenModel.test.ts).
   it("theDigestSentIsTheShownVersionsNotTheNewerSnapshots", async () => {
+    const D1 = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
+    const copies = new ItemCopies();
+    const read = copies.show(item("c17-poll"));                                         // the version John read
     const newer = item("c17-poll", { rev: 2, ask: "Write both migrations now?", display_digest: "1".repeat(64) });
     flow.itemsChanged([newer], null);                                                   // the flow has seen the newer snapshot
+    const onScreen = copies.show(copies.shown(newer.id, newer)!);                       // and the store holds it as the tap is handled
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
-    await flow.answer(version, "1", null, "screen");
-    expect(sentBody(0).display_digest).toBe("3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a");   // D1: what John read
+    await flow.answer(onScreen, "1", null, "screen");
+    expect([await digestOfItem(read.item), await digestOfItem(newer) === D1]).toEqual([D1, false]);   // the two versions' digests differ
+    expect(sentBody(0).display_digest).toBe(D1);                                        // D1: what John read
     expect(sentBody(0).display_digest).not.toBe(await digestOfItem(newer));
     expect(sentBody(0).display_digest).not.toBe("1".repeat(64));                          // and never a served value sent back
   });
