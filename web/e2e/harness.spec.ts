@@ -11,7 +11,7 @@
 import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { readEnv } from "./support/env";
-import { fleet, paneText, scan } from "./support/fleet";
+import { fleet, openForm, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { dump, goOffline, goOnline, setVisibility, takeCutLines } from "./support/page";
 
@@ -42,13 +42,15 @@ async function openLive(page: Page): Promise<void> {
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
 }
 
-test("theFleetAnswersItsCommands", () => {
+test("theFleetAnswersItsCommands", async () => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
   const status = fleet(["status"]);
   expect(status.status, status.stderr).toBe(0);
   const said: unknown = JSON.parse(status.stdout);
   expect(said).toMatchObject({ sessions: PANES.length, titles: PANES });
-  expect(paneText("dev-menu")).toContain("Which policy should be used for this");
+  // The test asks for dev-menu's menu itself: a spec that ran before this one may have left the one before it answered.
+  openForm("dev-menu");
+  await expect.poll(() => paneText("dev-menu"), "dev-menu's pane shows its menu").toContain("Which policy should be used for this");
   scan();
 });
 
