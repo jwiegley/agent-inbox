@@ -1131,6 +1131,62 @@ describe("the outbox's flush: this client's own", () => {
     expect(deletes(on.f)).toEqual([holdOf(H)]);
   });
 
+  // The residual round's C6 (a). The write that stands for an answer queued
+  // at the tap is kept through the 2 s of its Queued strip though this window
+  // has read the outbox meanwhile and found its entry gone, another window
+  // having sent it: were it let go then, the strip would clear, the Undo
+  // would find nothing, no DELETE would go, and hera would type the answer.
+  // The reading is a review's, or simply another offline tap in this window.
+  it("aQueuedWriteWhoseEntryHasGoneIsKeptThroughItsStripSoThatItsUndoReachesHera", async () => {
+    const on = await browser();
+    const a = await world({ newId: () => A }, on), b = await world({}, on);
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    const tapped = queuedStrip(a, POLL);
+    on.f.on("POST", ANSWER, accepted(H, { answer_id: A }));
+    on.f.on("DELETE", holdOf(H), cancelled(H));
+    await on.clock.advance(500);
+    await b.flow.flush();
+    await a.flow.refreshQueued();
+    expect([await idsIn(a.outbox), queued(a), a.flow.strip.get()]).toEqual([[], [], tapped]);
+    expect(await a.flow.undo()).toEqual({ type: "waiting" });
+    heraHolds(a, POLL, A, H);
+    await until(() => deletes(on.f).length === 1);
+    expect([deletes(on.f), sending(a)]).toEqual([[holdOf(H)], []]);
+    // Past its strip's 2 s such a write is let go at the next reading: nothing would settle it.
+    const late = await browser();
+    const g = await world({ newId: () => A }, late), h = await world({}, late);
+    g.knobs.offline = true;
+    expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    late.f.on("POST", ANSWER, accepted(H, { answer_id: A }));
+    await h.flow.flush();
+    await late.clock.advance(2000);
+    await g.flow.refreshQueued();
+    expect([await g.flow.undo(), deletes(late.f)]).toEqual([{ type: "nothing" }, []]);
+  });
+
+  // The same reading through another offline tap in the window, on another
+  // item: the Undo takes the newer answer back, undone, and the next Undo,
+  // still inside the first answer's 2 s, finds its write and reaches hera.
+  it("anotherOfflineTapInsideTheStripsTimeLosesNoUndoOfTheFirst", async () => {
+    const on = await browser();
+    const fresh = [A, B];
+    const a = await world({ newId: () => fresh.shift() ?? newUuid() }, on), b = await world({}, on);
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    on.f.on("POST", ANSWER, accepted(H, { answer_id: A }));
+    on.f.on("DELETE", holdOf(H), cancelled(H));
+    await on.clock.advance(500);
+    await b.flow.flush();
+    expect(await a.flow.answer(show(sample(MENU)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(a.flow.strip.get()).toEqual(queuedStrip(a, MENU));
+    expect(await a.flow.undo()).toEqual({ type: "undone" });
+    expect(await a.flow.undo()).toEqual({ type: "waiting" });
+    heraHolds(a, POLL, A, H);
+    await until(() => deletes(on.f).length === 1);
+    expect([deletes(on.f), postPaths(on.f), await a.outbox.all()]).toEqual([[holdOf(H)], [ANSWER], []]);
+  });
+
   // Window B's send of the entry was lost before John's Undo in window A: the
   // entry is still in the store and the lock is free again, but hera may
   // have taken the answer. The entry carries the mark B wrote before its

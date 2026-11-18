@@ -1928,6 +1928,22 @@ describe("the answer flow: this client's own", () => {
     expect(await undone).toEqual({ type: "refused", line: OFFLINE });
     expect(late.flow.strip.get()).toEqual(outcome(late, OFFLINE, POLL));
 
+    // Nor is the Undo offered again for a write that settled while its DELETE
+    // was out (the residual round's C6 b): hera applied the hold meanwhile, so
+    // the button would stand for nothing. The line shows for 2 s, with no Undo.
+    const applied = await world();
+    applied.f.on("POST", ANSWER, accepted(H));
+    const out = gate(applied.f, "DELETE", holdOf(H), { status: 502, text: BAD_GATEWAY });
+    await applied.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await applied.clock.advance(1000);
+    const asked = applied.flow.undo();
+    await arrived(applied.f, 2);
+    applied.flow.holdsChanged([hold(applied, H, POLL, "applied")], null);
+    out.open();
+    expect(await asked).toEqual({ type: "refused", line: OFFLINE });
+    expect(applied.flow.strip.get()).toEqual(outcome(applied, OFFLINE, POLL));
+    expect([await applied.flow.undo(), deletes(applied.f)]).toEqual([{ type: "nothing" }, [holdOf(H)]]);
+
     // Another write's live Undo strip is never replaced by it.
     const two = await world();
     two.f.on("POST", ANSWER, accepted(H));
