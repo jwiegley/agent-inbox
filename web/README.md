@@ -78,8 +78,10 @@ first, opens its database, pairs (from the link's fragment, or from the link
 or the code pasted into the unpaired screen's field), syncs while it is
 visible, and shows the freshness line and, under Settings, the block of this
 device: its id, its key's fingerprint, the storage line and the build. The
-frame has its three layouts by the window's width and its five entries, and
-its panes are empty until the stream plan. Once it has started it registers
+frame has its three layouts by the window's width and its five entries. Since
+W2 the stream fills its list and an item's screen its detail (below, "W2: what
+is built"); the other roots' panes are empty until their plans. Once it has
+started it registers
 its worker, through the policy: under the gateway's header the worker's URL
 is a guarded sink, which takes the policy's own value and no string. The
 worker of this point only installs. It opens the cache `inbox-<bundle id>`
@@ -574,6 +576,114 @@ What these tests found of the page and of hera, and what they leave:
   the fleet asks `dev-1` once, and the answer that the steward applies
   closes it. Every other test of that question undoes what it sent.
 
+**Positron, hostile text, and the states the fleet cannot reach**
+(`e2e/positron.spec.ts`, `e2e/hostile.spec.ts`, `e2e/states.spec.ts`; the
+design's P9, P1 and P3, and its section 11). The last three specs of W2 hold
+what the specs before them could not: that no word of a Positron item
+outlives its screen, read from what the page keeps (`dump`); that what a
+session wrote is text wherever the page draws it, on hera's own answer
+changed on its way (`alter`); and the states of the stream and of the item's
+screen for which the fleet has no fixture, each drawn from a wire sample
+(`test/fixtures/wire`) that is joined to hera's own answer to the page's
+syncs. All three need the fleet.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/positron.spec.ts
+e2e/hostile.spec.ts e2e/states.spec.ts` runs them, in some two minutes for
+each project.
+
+| Test | Spec | What it holds | Projects |
+|---|---|---|---|
+| `noTextOfAPositronItemOutlivesItsScreen` | positron | P9 for the row and the item's screen, on a question declared for `dev-positron`: its row reads `Positron item`, with no line of the question, until the row's read has brought its text; its screen is titled `Positron item` and its entry of the history holds its item's id and no word; after a reload the bar reads `Positron item` until the item is read whole again; and the dump then holds no word of the question, of its options, of its session or of that session's pane, under a URL that is `/item/` and 16 hex | all four |
+| `hidingThePageCoversItAndDropsTheText` | positron | the cover and the purge (section 8): hidden, the page is covered and the row under the cover reads `Positron item`; shown again it reads so until the read it then makes has brought the text back | all four |
+| `offlineAPositronItemTakesNoAnswerAndNoSwipe` | positron | C1.6 out of hera's reach: loaded again offline, the row reads `Positron item` and offers no answer, a full swipe names nothing and leaves Open, the item's bar is `loading` with no option, and nothing is written or queued; in reach again the text is read and the question answered | all four; the swipe in the phone projects |
+| `aHostileContextDrawsOnlyTheElementsTheParserNames` | hostile | P3 on `dev-menu`'s item, read whole with a Markdown context of markup, a script, a link that would run code, a link to the page's own origin, three addresses that may be links, a table and a fenced block: only the parser's elements are drawn; exactly three anchors, each opened apart from the page (`target="_blank"`, `rel="noopener noreferrer"`) with its host in the span after it; no handler on any element; nothing ran; and the guard's lists are empty, so nothing was asked of another origin, the picture least of all | all four |
+| `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
+| `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `1 of 3` over its options | all four |
+| `pastFourOptionsTheBarShowsFourAndTheSheetAll` | states | S6.4: `c17-poll` with six options, the fifth recommended: the bar shows 1, 2, 3 and 5, and More options the sheet of all six; and on a protected copy of the item the key 6 arms its option, which then stands fifth on the bar, and Escape lets it go | all four; the key in the desktop projects |
+| `aStewardThatHasNotReadItsLabelsOffersMoreAndThePane` | states | S6.4: the sample `c17-steward`: both options disabled under hera's reason, More and the Pane enabled | all four |
+| `anItemThatNeedsThePaneOffersNoAnswer` | states | S6.4: `c17-poll` with `marks.needs_pane`: the row's mark `needs the pane` and no answer on the row, and the bar reading hera's line with no option | all four |
+| `anUnreachableHostsItemsGatherAndTakeNoAnswer` | states | S4.8: the samples `clio-menu` and `clio-notice` under a host out of reach for an hour: one shut group in each run, reading `clio unreachable since` its time and `1 item`, the heading ending `2 on clio`, and the opened group's row offering Open and no answer | all four |
+| `anItemResolvedWhileReadKeepsItsTextUnderItsReason` | states | S6.8, on the fleet's own: `dev-menu`'s question answered in its pane while its item is on screen: the bar reads hera's reason with Next, the question still shows with no option, and Next goes on | all four |
+| `aQuestionMarkedReadIsCountedAtTheEndOfThePass` | states | S5.7, on the fleet's own: `dev-permission`'s question marked read and the pass skipped to its end, whose line then holds `1 marked read, still waiting` | all four |
+
+What these tests found of the page, of hera and of the fleet, and what they
+leave:
+
+- **A sample is joined to a sync, and the page keeps it.** `join` of
+  `e2e/states.spec.ts` adds each sample to hera's own answer as an `item`
+  event after hera's own, under a `seq` above the page's `next`, in its
+  snapshot form, and counts it in `counts`. hera holds no such item, and
+  would answer the read of one whole with 404, so that read is answered by
+  the test, with the sample and its context. The page keeps a sample in its
+  cache as it keeps any item, and nothing of hera's ever takes it out again:
+  each test of a sample pairs a profile of its own (`fresh`, `pairIn`), which
+  goes with the test. An item that a test changed is served under the digest
+  that is that version's own (`digestOf`), or the page's check of the served
+  digest would report it (C5.1).
+- **No write is sent for a sample.** hera would refuse it as an item it does
+  not know. So a form's step and a fifth option are drawn here and answered
+  nowhere, as the plan has it: the key that shows a fifth option is pressed
+  on a protected copy of the item, where it arms and sends nothing, and a
+  routine item, on which the same key would answer, is given no key.
+- **A sample needs the fleet.** The samples are items of the host `hera`. A
+  gateway without the fixture fleet reports that host as out of reach, and
+  the rows of the samples are then gathered under its group, shut. So
+  `states.spec.ts` skips whole on `readEnv().fleet`, its tests of a sample
+  too.
+- **The stream's first frames are hera's own counts and health.** They take
+  the place of a sync's. The case of the unreachable host changes both, so it
+  holds the stream's opening, unanswered, as `e2e/look.spec.ts` does for its
+  counts; the other cases of a sample leave the stream as it is, since the
+  rows are of the items and not of the counts.
+- **A row that offers no answer still offers its other edge.** The row of a
+  Positron item without its text, and a row in an unreachable host's group,
+  offer Open where their answers would stand, and still Mark read, and Chat
+  where the session takes one. The cases hold the answering edge: no
+  `answer:` among the row's buttons, and Open alone beside the other edge's.
+- **A row of more than three options has its buttons across its first
+  line.** It offers three answers, More options, which is drawn in its
+  words, and Mark read. Measured, the first of them begins 18 CSS pixels
+  from the row's edge at 390 wide, and 43 from it at 1,440, where `open`
+  presses 35 from it (`ROW_START`). At 390 that press is on an answer's
+  button: WebKit gives the buttons no pointer there, and the press opens the
+  row; Chromium with touch shows them as the press comes down, so that it
+  ends on a button and opens nothing (the look's known gap of that engine,
+  in which a first tap on a row's hidden buttons shows them and opens
+  nothing: here at the row's start too). And under a pointer that hovers, at
+  1,440, a press on
+  the row's first line more than 43 pixels in is an answer's. The case opens
+  such a row under its first line (`openUnderItsButtons`). The row's layout
+  is a finding for the look and for whoever rules on it: nothing of it was
+  changed here.
+- **A question answered in its pane leaves by whichever of hera's rules sees
+  the pane first** (above, "The W2 runbook rows"): the case of an item
+  resolved while it is read takes `Answered in the pane` or `Question gone`
+  for its bar's line.
+- **A question marked read is out of the stream for every test after it,**
+  and its session still asks it, so the fleet opens no fresh dialog. The
+  case answers `dev-permission`'s dialog in its pane at its end, whatever
+  came before, and scans, as `answerMenuInThePane` does for `dev-menu`.
+- **A pane shows some sixteen typed lines and no more.** A session's pane
+  draws every line it was typed from its top, under the session's own
+  response and with a blank line after each, in a pane 40 rows high: the
+  seventeenth and the eighteenth push the response out at the top, and each
+  line after them the oldest typed one. A whole run now types twenty answers
+  into
+  `dev-positron` (one of `digest.spec.ts` and three of `positron.spec.ts` in
+  each project, two of `stream.spec.ts` in each desktop one). The specs that
+  count a line's occurrences before and after (`times`) still hold in that
+  run, since the lines that leave first are other tests'; `positron.spec.ts`
+  awaits a pane that has changed and whose last typed line is its answer,
+  which holds however full the pane is. A spec that adds answers of
+  `dev-positron`, or of `dev-prose`, does the same.
+- **The slid-row case raced the page's own resize.** Run alone in
+  `chromium-desktop`, `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress`
+  of `e2e/stream.spec.ts` failed two times of four where it makes its window
+  shorter: the page takes its height at the window's `resize` event
+  (`src/ui/viewport.ts`), a frame after the window's own number has changed,
+  and the case measured the list's scroller at once, as it was before. It
+  now waits until the scroller is shorter, and passed six times of six in
+  each desktop project.
+
 **The waits a spec respects.** The page keeps John's second press from
 answering a question other than the one he saw, by three waits and two
 conditions, and a spec that writes from the stream or from an item's screen
@@ -947,11 +1057,218 @@ is drawn in the system's scheme. The app itself is never mounted under the
 wrong theme (`aStoredThemeIsOnTheRootBeforeAnythingIsDrawn`); the row is
 there to write down what that first frame looks like on the device.
 
-At this point the app's one field is the unpaired screen's, where no bottom
-bar stands, and no screen opens a sheet. So rows 1 and 2 are read whole, and
-row 4 on every field, once the plans that draw a field on a paired screen and
-the first sheet have landed; and the installed app of row 6 once the plan
-that makes the manifest has.
+Until W2 the app's one field was the unpaired screen's, where no bottom bar
+stands, and no screen opened a sheet. Since W2 (below, "W2: what is built")
+the Reply sheet is a field on a paired screen and the first sheet, so rows 1
+and 2 can be read whole, and row 4 on each field of the item's sheets; the
+installed app of row 6 waits for the plan that makes the manifest.
+
+## W2: what is built
+
+W2 is the plan `docs/superpowers/plans/2026-11-17-web-client-stream-and-items.md`:
+the stream of items, the item's screen and answering, on the foundation and
+the look. This is the phase as it was merged: the plan's thirty-four tasks,
+the four fix rounds that followed two reviews of the whole branch, and the
+closing end-to-end pass. Everything under `src/core` compiles without the
+DOM; a screen under `src/ui` draws what core gives it, in the look's classes
+and components, and keeps nothing of its own.
+
+**The stream** (`src/core/stream`, `src/ui/stream`; the system design's S5).
+Two runs, the blocking and the rest, each oldest `since` first and then by
+id; the items of a host that the health marks out of reach gathered in a
+shut group at the end of their run; the filter, whose bar says what it shows
+and how many rows it hides; arrivals held behind a pill while a pointer is
+down, and a row whose item left under one kept to read hera's reason
+(`model.ts`, `drawn.ts`). What a row offers without being opened: its own
+buttons and its menu, a swipe with its four guards on touch, and a digit, Y,
+N and E on the selected row (`rowActions.ts`, `swipe.ts`, `selection.ts`).
+The pass through the stream and the line it ends on (`pass.ts`), and the
+freshness line whole (`freshness.ts`). A row never answers a risky or a
+protected item, one the device cannot act on, one whose answer is on its way
+or queued, or one of a host out of reach: such a row opens.
+
+**The item** (`src/core/item`, `src/ui/item`; S6). The header and the
+context, which is Markdown where its format says so (`src/core/markdown`:
+the blocks as a typed tree, an inline grammar of the client's own, and the
+one rule for where a link may go); the pinned panel with the question, a
+dialog's command, the default line and a form's step; and the answer bar in
+each of its states (`answerBar.ts`): the options, four on the bar and all of
+them in a sheet past four; a steward that has not read the app's labels;
+needs the pane; a notice; an answer settled or on its way; an item resolved
+while it is read; an item that changed on screen; and a Positron item whose
+text has not come. The sheets are Reply, No, then chat, the steward's letter
+with its condition, More options and Drop's confirmation (`sheets.ts`). The
+pager walks a pass (`pager.ts`), and the keys of the item are the key map's
+(`src/core/app/keyMap.ts`, `src/ui/keys.ts`). A chat, a pane and a session's
+detail open the screen a later plan fills, which shows its heading and the
+way back (`Later.tsx`).
+
+**Answering and the strip** (the design's 7.6; S6.5 to S6.8). An answer is
+of a `Shown<Item>`, the version the screen showed, which `copies.ts` alone
+makes, and the digest it carries is computed from that version, never taken
+from what hera served. Every held write carries `hold_ms`: the setting's 0
+to 5 s, doubled by `double_hold`, never above 10 s (`hold.ts`). The undo
+strip shows a write with Undo for its hold, and then hera's receipt
+(`strip.ts`, `Strip.tsx`). `answerFlow.ts` carries each write from its tap
+to its outcome: taken, refused with hera's line, uncertain, or undone. On a
+risky or protected item a key arms an answer and Return confirms it; a tap
+on a labelled button answers.
+
+**The outbox** (`src/core/store/outbox.ts`; 7.5). A routine answer of a
+personal item, given out of hera's reach, waits on the device with the
+digest of the version shown. Nothing risky or protected, no Reply, no held
+Chat and nothing of a Positron item is ever kept. Within 600 s of its tap,
+either way of the clock, an answer goes by itself when hera answers again,
+signed then and not before; older, it waits under `Not sent` for John's
+Send or Discard. An answer whose acceptance was lost goes again under the
+same answer id, which hera replays. A record carries its device's id, and
+says whether a send of it was tried.
+
+**Positron** (`src/core/positron`; C1.6, P9). The text of a Positron item
+lives in the page's memory alone: a text cache with epochs, so that a read
+begun before a purge keeps nothing; the rows' own read, at most once every
+2 s and 50 ids at a time; and the purge, when the page is hidden, at
+`pagehide` and `freeze`, and after ten minutes without a key or a pointer.
+The row of such an item reads `Positron item` until its text has come, its
+screen is titled so, and no store, URL, title or entry of the history holds
+a word of it; a draft of a Reply to one stays in memory and goes at the
+purge.
+
+**The session** (`src/core/app/session.ts`). One for a pairing: it is fed
+the sync's changes, reads an item whole, resolves a link's tag (D14), and
+holds the device's own stores beside the foundation's, `marks`, `drafts`,
+`outbox` and `timing`. It ends with its pairing, and no store takes a write
+of it after.
+
+**The two tab rules** (7.8). W2 adds two coordinations between the tabs of
+a browser. The flush of the outbox runs under the exclusive Web Lock
+`outbox`, so that one tab sends an entry and a tab whose turn comes second
+reads the store again first. And presence speaks with one voice: each
+visible tab holds the lock `front` in shared mode, a tab that hides asks
+for it exclusively to learn whether it was the last, and the tabs tell one
+another by the `BroadcastChannel` named `inbox`. They stand beside the
+foundation's own two: the lock `pairing`, which lets one pairing run at a
+time, and the cache's epoch with its conditional writes, by which no tab
+writes over what another wrote; and a tab follows the key that the database
+holds. Nothing else is shared between tabs but the database: every tab has
+its own stream, and its own holding of arrivals.
+
+**What the reviews' fix rounds ruled.** Two reviews of the whole branch
+were followed by four rounds of fixes, and these rules of theirs stand over
+the plan's text wherever the two differ:
+
+- A digit names the option that carries its number; only among letters, a
+  steward's and a declared poll's, is it the option's place.
+- With an answer armed, Return confirms it whatever has the focus.
+- A row's controls that start a write wait for the list's settle time after
+  the row came to its place, and after any row left; and a pointer's click
+  on one needs a real move over the row since then.
+- A row whose served digest changed, or whose offered writes grew, withholds
+  its answers for its settle time.
+- An item just drawn, a pass just moved and a new version just taken take
+  no tap and no key for the item's wait.
+- An item whose latest word could not be read is superseded, and can be
+  answered on no screen.
+- A steward's Send and a Reply's move the pass on.
+- An item's first entry of the history goes back to the stream by a
+  replace.
+- A sheet is closed under the cover.
+- Positron text, and the letter chosen for a Positron item, are dropped at
+  every purge, and never kept again by a result that comes late.
+- An outbox record carries `device_id` and may carry `tried`, and an Undo
+  of an entry whose send was tried answers `waiting`.
+
+The waits among them, with their constants, are under "The waits a spec
+respects" (above).
+
+**How it is held.** `npm test` runs 2,056 tests in 90 files, the Swift
+tests that W2 translated among them, each under its Swift name:
+`test/PORT-LEDGER.md` has a row for each Swift test file, and is closed for
+this phase, which is to say that every row still `part` names each test it
+owes and the plan that owes it. The end-to-end specs of W2 run against the
+fixture fleet in the four projects: the runbook's rows (`stream`, `item`,
+`dialog`), the digest judged by the gateway (`digest`, `zz-steward`), the
+waits, among whose cases are the thirteen that the closing pass added, and
+Positron, hostile text and the states the fleet cannot reach (`positron`,
+`hostile`, `states`), each with its table above; and the outbox and the two
+pages of one browser, here:
+
+| Test | Spec | What it holds | Projects |
+|---|---|---|---|
+| `aRoutineAnswerGivenOfflineGoesWhenHeraAnswers` | outbox | 7.5: a routine answer given offline is kept with its time, its row reads `queued` and offers no answer, and it goes once, as kept, when hera answers again | all four |
+| `aRiskyAnswerOfflineIsRefusedAtTheTap` | outbox | S9.5: offline, a risky and a protected answer are refused at the tap, with the line `Offline: answer it when hera is reachable.`, and nothing is kept | all four |
+| `aLostAcceptanceIsReplayedNotDoubled` | outbox | an answer whose 202 was lost on its way back goes again under the same answer id, and hera replays it and applies it once | all four |
+| `aQueuedAnswerSurvivesAReloadAndGoesOnce` | outbox | a waiting answer outlives a reload of the page | all four |
+| `anAnswerOlderThanTenMinutesWaitsForJohn` | outbox | the 600 s: an answer given more than ten minutes ago goes only on John's Send, under the review of those not sent, and not at all once he discards it | all four |
+| `anUndoOfAQueuedAnswerTakesItOutOfTheOutbox` | outbox | an Undo inside the two seconds of its strip takes a waiting answer out again | all four |
+| `theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs` | tabs | the lock `outbox`: hera is sent one request for an answer that waited while two tabs were open, and the pane takes it once | all four |
+| `theDeviceIsInFrontWhileAnyTabIsVisible` | tabs | presence's one voice, by the lock `front` and the channel `inbox`, read from what each page reported, since no call of the gateway returns a device's presence | all four |
+| `eachTabHasItsOwnStreamAndItsOwnHolding` | tabs | 7.8's limit, so that nobody takes it for a fault: every tab holds its own stream, and the holding of arrivals is each tab's own | all four |
+
+A whole run has one fleet, and takes more than an hour over the four
+projects. At the phase's end it was made in parts, each with a fleet of its
+own: for each project the specs that use the fleet in two runs, in their
+order, and the others (`gallery`, `look`, `pair`, `policy`, `smoke` and the
+spikes) in runs of their own.
+
+### What W2 leaves
+
+By the plan that takes each (the plan's Appendix B):
+
+- **W3, the chat.** The chat's screen behind the screen a later plan fills;
+  `core/chat/`; a chat's message in the outbox, with its move to a draft and
+  the Positron turn of C1.6; the Undo that returns from a chat to its item;
+  the panel collapsed over a chat; a question pinned in a chat; Done for now
+  (`E` on a chat's row, the trailing swipe's); the mark of the last message
+  seen; a swipe corrected by a chat in the time log; Cmd-Shift-Return.
+- **W4, the dashboard.** The pane behind the Pane control, with its lock and
+  its 2 s; a session's detail behind a session's name; the inspector.
+- **W5.** History, with Mark unread and the undo of a decision; Health, and
+  the freshness line's tap; Settings (the hold, `Double the hold`, the
+  full-swipe switch and why it turned off, the time log's export); `/`, `?`,
+  `G` and the palette; `Update ready`; the service worker; the Badging API.
+- **The plan that builds `security/`.** The answer journal that the client
+  is ready to write, the audit's check, the roster watch, and the count of
+  the alarms' segment. Until then an answer given on staging is signed and
+  not journalled, which that plan allows for when it sets its floor.
+- **W7, the parity pass.** Every row of the ledger that this phase left
+  `part`.
+
+And what the phase found and did not settle, each recorded where it was
+found:
+
+- A form's step and a menu of more than four options have no fixture: both
+  are drawn from a wire sample and answered in no end-to-end test (above,
+  "Positron, hostile text, and the states the fleet cannot reach"). The
+  gateway stream is to be asked for a fixture form before the parity pass.
+- A row of more than three options has its own buttons across its first
+  line (the same section): a finding for the look.
+- WebKit reports each `select` of the filter's form as an inline style
+  (above, "The W2 runbook rows"): a finding against that form, not ruled on.
+- The outbox is read at every tick of a visible tab, three read-only
+  transactions a second; folding them into one, or a notice between tabs,
+  is parked for the parity pass.
+- A pane shows some sixteen typed lines, and a whole run types twenty into
+  `dev-positron`: the specs that count a line's occurrences have no margin
+  left there.
+
+### John's row on staging
+
+The design's section 13 ends each phase with one row that John runs on his
+own phone, against staging; this is W2's. It is run once
+`inbox-dev.vulcan.lan` fronts the build session's development gateway and
+its fixture fleet, in the phone's Safari. Pairing on staging takes no
+factor: the build session runs `agent-inbox --env dev pair` and prints the
+link, and John reads the page's code back to it. No test opens the staging
+name, and what he finds wrong is fixed in the next phase.
+
+| Row | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| 1 | Open the link that the build session prints, tap `Pair this browser`, and read the page's six digits back to the session | The session's terminal asks about the same six digits, and once it has answered yes the page runs paired: Settings shows this device | | |
+| 2 | Open the Inbox | The fixture stream shows, its sessions `dev-menu`, `dev-permission`, `dev-steward` and `dev-prose` among it, and the freshness line reads Live with its count of seconds | | |
+| 3 | Open `dev-menu`'s question and answer it by a tap | The strip reads Answered, with the option's key, `dev-menu` and Undo, and then Recorded; the session's pane has taken the answer | | |
+| 4 | Have the session ask it again (`dev-fleet menu dev-menu`), answer by a tap, and tap Undo inside the hold | The question is back on screen with its options, and its pane is untouched: the menu still stands there | | |
+| 5 | Swipe a routine row to the right, to its end, and read the label before lifting the finger | Before the finger lifts, the row's edge names the answer the swipe would give: its key, its words, and the star where hera recommends it | | |
 
 ## Spikes
 
