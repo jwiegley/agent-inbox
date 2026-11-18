@@ -1,6 +1,7 @@
 // The states of the stream and of the item's screen that the fixture fleet
 // cannot reach (the design's sections 8 and 11), in both engines: a form's
-// step, a menu of more than four options, a steward that has not read the
+// step, a menu of more than four options, the row of a menu of seven, a
+// steward that has not read the
 // app's labels, an item that needs the pane, and the items of a host that
 // cannot be reached. Each is drawn from a wire sample (test/fixtures/wire),
 // joined to hera's own answer to the page's syncs on its way to the page
@@ -29,8 +30,8 @@ import { readEnv } from "./support/env";
 import { openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, answersOf, HAND_MS, itemWrites, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, takeSelectReports,
-  watch,
+  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton,
+  rowOf, takeSelectReports, watch,
 } from "./support/page";
 
 // Every sync of the page, and every opening of its stream.
@@ -74,6 +75,14 @@ async function digested(item: Record<string, unknown>): Promise<Record<string, u
 function sixOptions(): Record<string, unknown>[] {
   return ["1", "2", "3", "4", "5", "6"].map((key) => ({ key, label: "Lane " + key, description: null, recommended: key === "5", enabled: true, disabled_reason: null }));
 }
+
+// As many options as `count`, keyed from 1, none recommended.
+function plainOptions(count: number): Record<string, unknown>[] {
+  return Array.from({ length: count }, (_, place) => ({ key: String(place + 1), label: "Lane " + String(place + 1), description: null, recommended: false, enabled: true, disabled_reason: null }));
+}
+
+// How far two measures of one length may differ, in CSS pixels.
+const SAME_PX = 0.5;
 
 // A member of hera's answer that must be a list, or a number.
 function listOf(value: unknown): unknown[] {
@@ -138,30 +147,6 @@ function actionsOf(row: Locator): Promise<(string | null)[]> {
   return row.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")));
 }
 
-// How far above the foot of a row's control it is pressed by openUnderItsButtons.
-const ABOVE_THE_FOOT_PX = 12;
-
-// The row `found` opened by its own control, pressed near its foot, and
-// awaited as `open` awaits it, under an open question's bar. A row of more
-// than three options offers three answers, More options, which is drawn in
-// its words, and Mark read, and its own buttons then stand across the first
-// line of its control: measured, they begin 18 CSS pixels from the row's edge
-// at 390 wide and 43 from it at 1,440, where `open` presses 35 from it. At
-// 390 that press is on the first of them, an answer's. WebKit gives the
-// buttons no pointer there, and the press opens the row; Chromium with touch
-// shows them as the press comes down, so that it ends on a button and opens
-// nothing (the pre-flight ruling A4, here at the row's start too). Under its
-// first line the control is the row's alone, in every project.
-async function openUnderItsButtons(page: Page, found: Locator): Promise<void> {
-  await expect(found).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await found.getAttribute("data-item")) ?? "", control = found.getByTestId("row-open");
-  const box = await control.boundingBox();
-  if (box === null) throw new Error("the row to open is not drawn");
-  await control.click({ position: { x: ROW_START.x, y: box.height - ABOVE_THE_FOOT_PX } });
-  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
-  await expect(page.getByTestId("item"), "the bar of the item of " + id).toHaveAttribute("data-bar", "options");
-}
-
 // dev-permission's dialog answered, in its pane, where it still stands; and the pass that takes its card away.
 async function answerDialogInThePane(): Promise<void> {
   if (paneText("dev-permission").includes(DIALOG_OPEN)) paneKeys("dev-permission", ["Enter"]);
@@ -195,7 +180,7 @@ test("pastFourOptionsTheBarShowsFourAndTheSheetAll", async ({ fresh }, info) => 
   const options = page.getByTestId("option"), sheet = page.getByTestId("sheet"), item = page.getByTestId("item");
 
   // The bar shows four: the first three, and the recommended one in the fourth's place.
-  await openUnderItsButtons(page, rowOf(page, POLL));
+  await open(page, rowOf(page, POLL));
   await expect(options).toHaveCount(4);
   expect(await keysOf(options)).toEqual(["1", "2", "3", "5"]);
   await expect(option(page, "5")).toHaveAttribute("data-recommended", "true");
@@ -225,6 +210,64 @@ test("pastFourOptionsTheBarShowsFourAndTheSheetAll", async ({ fresh }, info) => 
     await expect(options).toHaveCount(4);
     await expect(item.locator("[data-armed]")).toHaveCount(0);
     await expect(item).toHaveAttribute("data-item", SECOND.id);
+  }
+  expect(itemWrites(seen), "nothing was written to an item that hera does not hold").toEqual([]);
+});
+
+// The coordinator's ruling Q27. A row of more than three options drew its buttons across its whole first line,
+// More options in its words among them: at 390 they began 18 CSS pixels from the row's edge and at 1,440 43 from
+// it, a press meant to open the row landed on an answer under a pointer that hovers, and in Chromium with touch the
+// row's start opened nothing. Such a row has the buttons of a row of three now: its first three answers, Mark read,
+// and More options as the look's icon in the place of the menu's More.
+test("aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart", async ({ fresh }, info) => {
+  const seen = watch(fresh);
+  const page = await paired(fresh, "seven");
+  // The poll with seven options; and the same poll again with three, under an id of its own.
+  const three = sample("c17-poll", { id: SECOND.id, tag: SECOND.tag, options: plainOptions(3), native: { ...objectOf(sample("c17-poll")["native"]), router_id: SECOND.router } });
+  await join(page, [await digested(sample("c17-poll", { options: plainOptions(7) })), await digested(three)]);
+  await openStream(page);
+  const wide = rowOf(page, POLL), narrow = rowOf(page, SECOND.id), item = page.getByTestId("item");
+  await expect(wide).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(narrow).toBeVisible({ timeout: ROW_WAIT_MS });
+
+  // The seven options' row: three answers by their keys, Mark read, and More options last, an icon with its name and no words; and no More of the menu's.
+  expect(await actionsOf(wide)).toEqual(["answer:1", "answer:2", "answer:3", "read", "more"]);
+  expect(await actionsOf(narrow)).toEqual(["answer:1", "answer:2", "answer:3", "read"]);
+  const more = rowButton(wide, "more");
+  await expect(more).toHaveAccessibleName("More options");
+  await expect(more).toHaveText("");
+  await expect(wide.getByTestId("row-more")).toHaveCount(0);
+  await expect(narrow.getByTestId("row-more")).toHaveCount(1);
+  // Its buttons stand where the three options' row has its own: they begin no nearer the row's start, end at the
+  // row's end, and stand on one line.
+  const box = async (row: Locator): Promise<{ row: { x: number; y: number; width: number }; buttons: { x: number; y: number; width: number; height: number } }> => {
+    const whole = await row.boundingBox(), buttons = await row.locator(".row-actions").boundingBox();
+    if (whole === null || buttons === null) throw new Error("the row is not drawn");
+    return { row: whole, buttons };
+  };
+  const seven = await box(wide), plain = await box(narrow);
+  expect(seven.buttons.x - seven.row.x, "where the seven options' buttons begin, against the three options'").toBeGreaterThanOrEqual(plain.buttons.x - plain.row.x - SAME_PX);
+  expect(Math.abs(seven.buttons.x + seven.buttons.width - (plain.buttons.x + plain.buttons.width)), "where the two rows' buttons end").toBeLessThanOrEqual(SAME_PX);
+  expect(Math.abs(seven.buttons.height - plain.buttons.height), "the height of the two rows' buttons").toBeLessThanOrEqual(SAME_PX);
+  // What is left of the first line before them is the row's own control: just before the buttons, as at the row's start.
+  for (const x of [ROW_START.x, seven.buttons.x - seven.row.x - 8]) {
+    const hit = await wide.evaluate((row, at) => {
+      const frame = row.getBoundingClientRect(), found = document.elementFromPoint(frame.left + at.x, frame.top + at.y);
+      const control = found?.closest("button") ?? null;
+      return control !== null && row.contains(control) ? control.getAttribute("data-testid") : null;
+    }, { x, y: ROW_START.y });
+    expect(hit, "the control on the row's first line, " + String(x) + " px from its start").toBe("row-open");
+  }
+
+  // A press at the row's start opens it, in every project; and under a pointer that hovers, so does More options.
+  await open(page, wide);
+  if (!info.project.name.endsWith("-phone")) {
+    await open(page, narrow);
+    await wide.hover();
+    await more.click();
+    await expect(item).toHaveAttribute("data-item", POLL);
+  } else {
+    await backToTheStream(page);
   }
   expect(itemWrites(seen), "nothing was written to an item that hera does not hold").toEqual([]);
 });

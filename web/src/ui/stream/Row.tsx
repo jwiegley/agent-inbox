@@ -19,6 +19,11 @@
 // their end More, which opens the row's menu, as the browser's context menu
 // on the row does; the menu itself while it is open; and, while notices are
 // picked to be marked read together, a notice's checkbox before its control.
+// Which buttons those are is core's to say (rowButtons): a row of more than
+// three options has no more of them than a row of three, and its last is
+// More options, the look's icon for more under that name, in the menu's
+// button's place, so that the buttons never run back over the start of the
+// row's first line, where a press opens the row.
 // The actions and their names are core's (stream/rowActions.ts); what a row
 // is handed of them in a drawing is made here (rowControls); and what
 // each does is the screen's: the row hands it each press with the way it came,
@@ -40,14 +45,18 @@ import { more, rowHost } from "../../core/lines";
 import type { LocalState, Run } from "../../core/stream/local";
 import { markText } from "../../core/stream/row";
 import type { RowMark } from "../../core/stream/row";
-import { rowActionName, rowActions } from "../../core/stream/rowActions";
+import { rowActionName, rowActions, rowButtons } from "../../core/stream/rowActions";
 import type { RowAction, RowActions } from "../../core/stream/rowActions";
 import type { ScreenRow } from "../../core/stream/screen";
 import type { RowPress } from "../../core/stream/stillness";
 import { Icon } from "../Icon";
+import type { IconName } from "../icons";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
 import { actionCode, actionIcon, drawnActions, RowMenu, startsWrite } from "./RowMenu";
+
+// More options, as the last of a row's own buttons.
+const MORE_OPTIONS: RowAction = { type: "more" };
 
 // What a row offers without being opened, and what its screen does with it.
 export interface RowControls {
@@ -167,11 +176,13 @@ function Mark({ mark }: { mark: RowMark }): VNode {
 // swipe's button, which is the option whole for the one a full swipe
 // commits; it is the look's primary button where hera recommends it. Any
 // other act stands back, as an icon of the look's alone where it has one,
-// and under its words where it has none. Each is named by core's name for
-// its action, which for an answer says the option whole. A press is handed
-// on with the count of its click, the event's `detail`.
-function ActionButton({ action, busy, swiped, onAct }: { action: RowAction; busy: boolean; swiped?: boolean; onAct: (action: RowAction, clicks: number) => void }): VNode {
-  const icon = actionIcon(action);
+// and under its words where it has none; `as` is the icon of an act that
+// has none of its own, where its place leaves no room for words. Each is
+// named by core's name for its action, which for an answer says the option
+// whole. A press is handed on with the count of its click, the event's
+// `detail`.
+function ActionButton({ action, busy, swiped, as, onAct }: { action: RowAction; busy: boolean; swiped?: boolean; as?: IconName; onAct: (action: RowAction, clicks: number) => void }): VNode {
+  const icon = as ?? actionIcon(action);
   const act = (event: MouseEvent): void => onAct(action, event.detail);
   const waits = busy && startsWrite(action);
   const data = { action: actionCode(action) };
@@ -200,6 +211,8 @@ export function Row(props: RowProps): VNode {
   const stateId = "row-state-" + row.itemId;
   const open = (): void => props.onOpen(row.itemId);
   const controls = props.controls;
+  // The row's own buttons, as core gives them.
+  const own = controls === undefined ? null : rowButtons(controls.actions);
   const swipe = controls === undefined ? undefined : props.swipe;
   const picked = controls?.picked ?? null;
   // A press on one of the row's own buttons, and one on an item of its menu.
@@ -269,12 +282,14 @@ export function Row(props: RowProps): VNode {
         </span>
       </button>
       {state !== null && <span class="vh" id={stateId}>{state}</span>}
-      {controls !== undefined && (
+      {controls !== undefined && own !== null && (
         <div class="row-actions">
-          {drawnActions([...controls.actions.leading, ...controls.actions.trailing]).map((action) => (
+          {own.actions.map((action) => (
             <ActionButton key={actionCode(action)} action={action} busy={controls.busy} onAct={act} />
           ))}
-          <Button variants={["icon", "quiet"]} icon="more" name={more} testid="row-more" expanded={controls.menuOpen} onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />
+          {own.last === "more"
+            ? <ActionButton action={MORE_OPTIONS} busy={controls.busy} as="more" onAct={act} />
+            : <Button variants={["icon", "quiet"]} icon="more" name={more} testid="row-more" expanded={controls.menuOpen} onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />}
         </div>
       )}
       {controls !== undefined && swipe !== undefined && swipe.edge !== null && (

@@ -137,6 +137,36 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu };
 }
 
+// How many buttons a row draws at its end, at the most: three answers, the
+// two of its other edge, and the last.
+export const ROW_BUTTONS_MOST = 6;
+
+// The row's own buttons, which stand at the row's end over the end of its
+// first line, shown under a pointer that hovers and to the keyboard (S5.6;
+// the look's 4.3): the leading edge's answers, or its Open, then the
+// trailing edge's Mark read and Chat, and one last button.
+//
+// What is left of the row's first line before them is the row's own
+// control, which opens it, and so their number is bounded, and is the same
+// on a row of any number of options (the coordinator's ruling Q27). The
+// leading edge of a row of more than three options ends in More options,
+// and drawn as a button of its own beside the others, in its words, it ran
+// the buttons back across the whole first line: a press meant to open such
+// a row landed on an answer. So More options is no button among the
+// others. It is the row's last button, in the place where every other row
+// has the button of its menu, as the look's icon under its own name
+// (`last` is then `more`); and such a row draws no button for its menu,
+// which the context menu and a swipe's own More still open, and which
+// holds More options too. A row of four, six or seven options has the
+// buttons of a row of three, in number and in place. A chat's Done for now
+// is the chat's own screen's, and no button here.
+export interface RowButtons { actions: RowAction[]; last: "menu" | "more" }
+
+export function rowButtons(actions: RowActions): RowButtons {
+  const drawn = [...actions.leading, ...actions.trailing].filter((action) => action.type !== "more" && action.type !== "doneForNow");
+  return { actions: drawn, last: actions.leading.some((action) => action.type === "more") ? "more" : "menu" };
+}
+
 // The writes a row offers, by its buttons, its menu, a swipe or a key, each
 // by a word of its own: `answer:<key>` for an answer, and the action's type
 // for Mark read, Chat and Not a question. The menu holds both swipes'

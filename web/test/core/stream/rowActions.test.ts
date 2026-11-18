@@ -17,7 +17,7 @@ import type { TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
-import { rowActionName, rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
+import { ROW_BUTTONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer } from "../../../src/core/stream/rowActions";
 import type { RowAction, RowActions, RowKey } from "../../../src/core/stream/rowActions";
 import { KNOWN } from "../../../src/core/wire/enums";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
@@ -196,6 +196,40 @@ describe("RowContractTests.swift", () => {
       answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), answer("3", "3", "Option 3"), MORE,
     ]);
     expect(actions(poll({ options: numbered(3) })).leading).not.toContainEqual(MORE);
+  });
+
+  // The coordinator's ruling Q27. A row's own buttons stand at its end, over
+  // the end of its first line, and what is left of that line before them is
+  // the row's own control, which opens it. A row of more than three options
+  // drew one button more than any other row, More options in its words, and
+  // its buttons then ran back across the whole first line, to the row's
+  // start. Such a row's buttons are a row of three options' now, in number
+  // and in place: its first three answers, then its other edge's, and one
+  // last button, which every row has. That last button is the row's menu's;
+  // on a row of more than three options it is More options, which opens the
+  // item, where every option is.
+  it("aRowOfMoreThanThreeOptionsHasTheButtonsOfARowOfThree", () => {
+    const three = rowButtons(actions(poll({ options: numbered(3) })));
+    expect(three).toEqual({ actions: [answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), answer("3", "3", "Option 3"), READ], last: "menu" });
+    for (const count of [4, 6, 7]) {
+      const many = rowButtons(actions(poll({ options: numbered(count) })));
+      // The first three answers by their keys, Mark read, and More options as the last.
+      expect(many, String(count)).toEqual({ actions: three.actions, last: "more" });
+      expect(many.actions, String(count)).not.toContainEqual(MORE);
+    }
+    // With the fourth option recommended, the full swipe's answer stands first, as the swipe has it; still three answers.
+    expect(rowButtons(actions(poll({ options: numbered(7, 4) })))).toEqual({
+      actions: [answer("4", "4 \u00B7 Option 4 \u2605", "Option 4", true), answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), READ], last: "more" });
+    // The other edge's Chat stands with Mark read, on a row of seven options as on one of three: six buttons, and never more.
+    const chatty = (count: number): Item => ({ ...withChat("c17-poll", { enabled: true, via: "conductor", reason: null }), options: numbered(count) });
+    expect(rowButtons(actions(chatty(3))).actions.map((action) => action.type)).toEqual(["answer", "answer", "answer", "read", "chat"]);
+    expect(rowButtons(actions(chatty(7)))).toEqual({ actions: rowButtons(actions(chatty(3))).actions, last: "more" });
+    for (const of of [poll(), poll({ options: numbered(7) }), chatty(3), chatty(7), item("d3-permission"), item(STEWARD), item(NOTICE), item(CHAT)])
+      expect(rowButtons(actions(of)).actions.length + 1, of.id).toBeLessThanOrEqual(ROW_BUTTONS_MOST);
+    expect(rowButtons(actions(chatty(7))).actions.length + 1).toBe(ROW_BUTTONS_MOST);
+    // A row that offers Open alone has Open, and the menu's button last; a chat's Done for now is no button of its row.
+    expect(rowButtons(actions(item("d3-permission")))).toEqual({ actions: [OPEN, READ], last: "menu" });
+    expect(rowButtons(actions(item(CHAT)))).toEqual({ actions: [OPEN, CHAT_ACTION], last: "menu" });
   });
 
   it("aDisabledOptionIsNeverOfferedAndDoesNotCount", () => {

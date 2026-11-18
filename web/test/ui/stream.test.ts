@@ -537,10 +537,31 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(steward.id).toBe(STEWARD);
     expect(buttons(asked).map((button) => [button.props["data-action"], button.props["aria-label"]])).toEqual([["open", undefined], ["read", "Mark read"], ["chat", "Chat"]]);
     expect((buttons(asked)[2]!.children[0] as El).props["data-icon"]).toBe("chat");
-    // More options than a swipe shows: the fourth button opens the item, under its own words.
-    const many = item("c17-poll", { options: [1, 2, 3, 4, 5].map((n) => ({ ...item("c17-poll").options![0]!, key: String(n), recommended: false })) });
-    const [wide] = expand(Row({ ...PLAIN, row: itemRow([many], POLL), controls: controlsOf(many) })) as [El];
-    expect(buttons(wide).map((button) => [button.props["data-action"], textOf(button)])).toEqual([["answer:1", "1"], ["answer:2", "2"], ["answer:3", "3"], ["more", "More options"], ["read", ""]]);
+    // More options than a row shows (the ruling Q27): a row of four, six or seven options has the buttons of a row of three, its first three answers by their
+    // keys and Mark read, and one last button as every row has. That last one is More options, the look's icon for more under core's name for the action and
+    // with no words, which opens the item; it stands where the menu's More stands on every other row, and the row then draws no More of its menu's.
+    const optionsOf = (count: number): Item["options"] => Array.from({ length: count }, (_, n) => ({ ...item("c17-poll").options![0]!, key: String(n + 1), label: "Lane " + String(n + 1), recommended: false }));
+    const cluster = (li: El): unknown[] => ((li.children[2] as El).children as El[]).map((button) => [
+      button.props["data-testid"], button.props["data-action"], button.props.class, textOf(button), button.props["aria-label"], (button.children[0] as El | undefined)?.props?.["data-icon"]]);
+    const [narrow] = expand(Row({ ...PLAIN, row: itemRow([item("c17-poll", { options: optionsOf(3) })], POLL), controls: controlsOf(item("c17-poll", { options: optionsOf(3) })) })) as [El];
+    const answers = [1, 2, 3].map((n) => ["row-action", "answer:" + String(n), "btn", String(n), "Answer " + String(n) + ": Lane " + String(n), undefined]);
+    const read = ["row-action", "read", "btn btn--icon btn--quiet", "", "Mark read", "check"];
+    expect(cluster(narrow)).toEqual([...answers, read, ["row-more", undefined, "btn btn--icon btn--quiet", "", "More", "more"]]);
+    for (const count of [4, 6, 7]) {
+      const many = item("c17-poll", { options: optionsOf(count) });
+      const acted: [string, RowAction, RowPress][] = [];
+      const [wide] = expand(Row({ ...PLAIN, row: itemRow([many], POLL), controls: controlsOf(many, { onAct: (id, action, press) => acted.push([id, action, press]) }) })) as [El];
+      expect(cluster(wide), String(count)).toEqual([...answers, read, ["row-action", "more", "btn btn--icon btn--quiet", "", "More options", "more"]]);
+      expect(cluster(wide).length, String(count)).toBe(cluster(narrow).length);
+      expect(all([wide], (el) => el.props["data-testid"] === "row-more"), String(count)).toEqual([]);
+      // Its press is the row's own action, which the screen answers by opening the item.
+      (buttons(wide).at(-1)!.props.onClick as (event: unknown) => void)({ detail: 1 });
+      expect(acted, String(count)).toEqual([[POLL, { type: "more" }, { by: "button", clicks: 1 }]]);
+      // The row's menu is the context menu's still, and holds More options under its words.
+      const [opened] = expand(Row({ ...PLAIN, row: itemRow([many], POLL), controls: controlsOf(many, { menuOpen: true }) })) as [El];
+      expect(all([opened], (el) => el.props["data-testid"] === "menu-item").map((entry) => [entry.props["data-action"], textOf(entry)]).slice(3, 5), String(count))
+        .toEqual([["more", "More options"], ["read", "Mark read"]]);
+    }
     // A chat's Done for now is the chat's own screen's: its row draws no button for it, and its menu no item.
     const chat = item("c17-steward", { id: "chat:48d63b54-1793914207", kind: "chat", options: null });
     const actions = rowActions(chat, NO_MARKS, true, false);

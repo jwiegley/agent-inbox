@@ -600,6 +600,7 @@ for each project.
 | `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `1 of 3` over its options | all four |
 | `pastFourOptionsTheBarShowsFourAndTheSheetAll` | states | S6.4: `c17-poll` with six options, the fifth recommended: the bar shows 1, 2, 3 and 5, and More options the sheet of all six; and on a protected copy of the item the key 6 arms its option, which then stands fifth on the bar, and Escape lets it go | all four; the key in the desktop projects |
+| `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` | states | the ruling Q27, on `c17-poll` with seven options beside the same poll with three: the row of seven draws three answers, Mark read and More options, an icon named `More options` with no words, and no More of its menu's; its buttons begin no nearer the row's start than the other row's, end where they end and stand on one line; the row's own control stands on its first line at the row's start and just before the buttons; a press at the row's start opens it; and under a pointer that hovers More options opens it too | all four; More options' press in the desktop projects |
 | `aStewardThatHasNotReadItsLabelsOffersMoreAndThePane` | states | S6.4: the sample `c17-steward`: both options disabled under hera's reason, More and the Pane enabled | all four |
 | `anItemThatNeedsThePaneOffersNoAnswer` | states | S6.4: `c17-poll` with `marks.needs_pane`: the row's mark `needs the pane` and no answer on the row, and the bar reading hera's line with no option | all four |
 | `anUnreachableHostsItemsGatherAndTakeNoAnswer` | states | S4.8: the samples `clio-menu` and `clio-notice` under a host out of reach for an hour: one shut group in each run, reading `clio unreachable since` its time and `1 item`, the heading ending `2 on clio`, and the opened group's row offering Open and no answer | all four |
@@ -640,21 +641,32 @@ leave:
   offer Open where their answers would stand, and still Mark read, and Chat
   where the session takes one. The cases hold the answering edge: no
   `answer:` among the row's buttons, and Open alone beside the other edge's.
-- **A row of more than three options has its buttons across its first
-  line.** It offers three answers, More options, which is drawn in its
-  words, and Mark read. Measured, the first of them begins 18 CSS pixels
+- **A row of more than three options had its buttons across its first
+  line, and has the buttons of a row of three now.** As Task 34 found it,
+  such a row drew three answers, More options in its words, Mark read and
+  the menu's More. Measured then, the first of them began 18 CSS pixels
   from the row's edge at 390 wide, and 43 from it at 1,440, where `open`
-  presses 35 from it (`ROW_START`). At 390 that press is on an answer's
-  button: WebKit gives the buttons no pointer there, and the press opens the
-  row; Chromium with touch shows them as the press comes down, so that it
-  ends on a button and opens nothing (the look's known gap of that engine,
-  in which a first tap on a row's hidden buttons shows them and opens
-  nothing: here at the row's start too). And under a pointer that hovers, at
-  1,440, a press on
-  the row's first line more than 43 pixels in is an answer's. The case opens
-  such a row under its first line (`openUnderItsButtons`). The row's layout
-  is a finding for the look and for whoever rules on it: nothing of it was
-  changed here.
+  presses 35 from it (`ROW_START`). At 390 that press was on an answer's
+  button: WebKit gave the buttons no pointer there, and the press opened
+  the row; Chromium with touch showed them as the press came down, so that
+  it ended on a button and opened nothing. And under a pointer that hovers,
+  at 1,440, a press on the row's first line more than 43 pixels in was an
+  answer's. The coordinator ruled it (Q27). Which buttons a row draws at
+  its end is core's to say (`rowButtons` of `src/core/stream/rowActions.ts`),
+  six at the most: a row of four, six or seven options has those of a row
+  of three, its first three answers by their keys, its other edge's Mark
+  read and Chat, and one last button. On every other row the last button
+  is the menu's More; on such a row it is More options, the look's icon
+  for more under that name and with no words, which opens the item, and
+  the row draws no button for its menu, which the context menu and a
+  swipe's own More still open and which holds More options in its words.
+  `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` holds
+  it in the four projects, at 390 and at 1,440: the buttons of a row of
+  seven options begin no nearer the row's start than those of the same
+  row with three, end where they end and stand on one line; the row's own
+  control is what stands on its first line at `ROW_START` and just before
+  the buttons; and a press at `ROW_START` opens the row. The case of six
+  options opens its row by the ordinary `open`.
 - **A question answered in its pane leaves by whichever of hera's rules sees
   the pane first** (above, "The W2 runbook rows"): the case of an item
   resolved while it is read takes `Answered in the pane` or `Question gone`
