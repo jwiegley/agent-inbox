@@ -334,7 +334,9 @@ loads the page again, since Settings' control for it is a later plan's.
 `dump(page)` is everything the page keeps outside its screen, as one JSON
 text: every record of every store of the database `inbox`, a `CryptoKey`
 named by its type alone, the cache storage's names and keys, the title, the
-URL and `history.state`. Chromium writes a line to the console, as an error,
+URL and `history.state`; for a page that keeps no database `inbox` it is
+rejected, since a test searches the text for what must be absent from it.
+Chromium writes a line to the console, as an error,
 for each request that `goOffline` or `loseAnswerOnce` cut, and WebKit writes
 none: `takeCutLines(guard)` takes those lines out of the guard, at the
 test's end, since a line arrives a moment after its request. A test that
@@ -344,7 +346,9 @@ fault's line and not `Offline`; an event that it adds to a sync carries a
 `e2e/harness.spec.ts` is the proof of these two files as far as it needs no
 item: the fleet answers `status` and `scan` and shows `dev-menu`'s pane; a
 page goes offline and comes back; a hidden page stops its stream and shows
-its cover; and a test's clock is its own.
+its cover; a test's clock is its own; and the dump of a paired page names
+the nine stores, the key by its type, the title and the URL, while a page
+without the database gets none.
 
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.

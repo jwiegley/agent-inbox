@@ -4,13 +4,16 @@
 // back, told that it is hidden and that it is shown, and given a clock of the
 // test's own (support/page.ts); and a test's route answers for a page of a
 // context of the fixtures, in both engines, since such a page is controlled
-// by no service worker (fixtures.ts, `pageWorker`).
+// by no service worker (fixtures.ts, `pageWorker`). And a dump of what a
+// page keeps names every store of a paired page, and is refused for a page
+// that keeps no database, since a test searches a dump for what must be
+// absent from it.
 import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { readEnv } from "./support/env";
 import { fleet, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, setVisibility, takeCutLines } from "./support/page";
+import { dump, goOffline, goOnline, setVisibility, takeCutLines } from "./support/page";
 
 // The fleet's five panes, in the order `dev-fleet status` names them.
 const PANES: readonly string[] = ["dev-menu", "dev-prose", "conductor-dev-steward", "dev-permission", "dev-positron"];
@@ -19,6 +22,18 @@ const PANES: readonly string[] = ["dev-menu", "dev-prose", "conductor-dev-stewar
 const SET_BACK_MS = 700_000;
 // How near the page's clock must read to what the test set.
 const CLOCK_WITHIN_MS = 5_000;
+
+// The nine stores of the database `inbox` (src/core/store/db.ts), by name in order.
+const STORES: readonly string[] = ["audit", "cache", "drafts", "journal", "key", "marks", "outbox", "settings", "timing"];
+// A path of the gateway's origin that a test's own route answers with a page that runs nothing of the client.
+const BARE_PATH = "/e2e-harness-bare";
+
+// The names, in order, of the members of what `under` names in a dump, which must be an object.
+function namesOf(dumped: unknown, under: string): string[] {
+  const held: unknown = typeof dumped === "object" && dumped !== null ? Reflect.get(dumped, under) : undefined;
+  if (typeof held !== "object" || held === null) throw new Error("the dump holds no " + under);
+  return Object.keys(held);
+}
 
 // The worker's page at the stream, once its line reads live.
 async function openLive(page: Page): Promise<void> {
@@ -99,4 +114,30 @@ test("aRouteAnswersForAPageOfADefaultContext", async ({ page }, info) => {
     ? { registered: (await navigator.serviceWorker.getRegistrations()).length, controlled: navigator.serviceWorker.controller !== null }
     : { registered: 0, controlled: false });
   expect(workers).toEqual({ registered: 0, controlled: false });
+});
+
+test("aPairedPagesDumpNamesWhatItKeeps", async ({ page, profile }) => {
+  await openLive(page);
+  const dumped: unknown = JSON.parse(await dump(page));
+  expect(namesOf(dumped, "stores"), "the stores of the database inbox").toEqual(STORES);
+  expect(dumped).toMatchObject({
+    // The key that hera took at the pairing: the CryptoKey by its type alone, beside the device it is the key of.
+    stores: { key: expect.arrayContaining([{ key: "active", value: expect.objectContaining({ private_key: "CryptoKey private", device_id: profile.deviceId }) }]) },
+    // No worker stands over the page, so nothing has made a cache.
+    caches: [],
+    title: expect.stringMatching(/^Inbox(?: \(\d+\))?$/),
+    href: readEnv().origin + "/stream",
+  });
+  expect(dumped, "the dump names the state of the history's entry").toHaveProperty("state");
+});
+
+test("aDumpIsRefusedForAPageThatKeepsNoDatabase", async ({ fresh }) => {
+  // A page of the gateway's origin that never ran the client: the test's route answers for it, and hera hears nothing.
+  const page = await fresh.newPage();
+  await page.route((url) => url.pathname === BARE_PATH, (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Bare</title>" }));
+  await paced(page);
+  await page.goto(BARE_PATH);
+  await expect(dump(page), "a dump of a page without the database reads nothing, and says so").rejects.toThrow(/keeps no database inbox/);
+  // And the dump made none: a database that the dump had opened would be an empty one of the client's name.
+  expect(await page.evaluate(async () => (await indexedDB.databases()).map((one) => one.name))).toEqual([]);
 });

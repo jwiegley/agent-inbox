@@ -245,7 +245,8 @@ export async function setHold(page: Page, seconds: number): Promise<void> {
 // with its key; the names of the cache storage's caches, each with the URLs
 // it holds; and the title, the URL and the state of the history's entry.
 // All of it is plain JSON: a CryptoKey is named by its type alone, bytes are
-// written in hex, and a date as its ISO text.
+// written in hex, and a date as its ISO text. It throws where the page keeps
+// no database of that name.
 async function everythingKept(database: string): Promise<string> {
   const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
     request.addEventListener("success", () => { found(request.result); });
@@ -265,18 +266,23 @@ async function everythingKept(database: string): Promise<string> {
     if (Array.isArray(value)) return value.map(plain);
     return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, plain(held)]));
   };
+  // A database is opened only where the page has one: opening another would
+  // make an empty one under the client's name. And where it has none, nothing
+  // is given back: a text with no store in it would hold nothing that a test
+  // looks for, and pass every search for what must be absent.
+  if (!(await indexedDB.databases()).some((one) => one.name === database)) {
+    throw new Error("the page at " + location.origin + location.pathname + " keeps no database " + database + ": nothing of it was read");
+  }
   const stores: Record<string, { key: unknown; value: unknown }[]> = {};
-  if ((await indexedDB.databases()).some((one) => one.name === database)) {
-    const db = await asked(indexedDB.open(database));
-    try {
-      for (const name of Array.from(db.objectStoreNames).sort()) {
-        const store = db.transaction(name).objectStore(name);
-        const [keys, values] = await Promise.all([asked(store.getAllKeys()), asked<unknown[]>(store.getAll())]);
-        stores[name] = keys.map((key, at) => ({ key: plain(key), value: plain(values[at]) }));
-      }
-    } finally {
-      db.close();
+  const db = await asked(indexedDB.open(database));
+  try {
+    for (const name of Array.from(db.objectStoreNames).sort()) {
+      const store = db.transaction(name).objectStore(name);
+      const [keys, values] = await Promise.all([asked(store.getAllKeys()), asked<unknown[]>(store.getAll())]);
+      stores[name] = keys.map((key, at) => ({ key: plain(key), value: plain(values[at]) }));
     }
+  } finally {
+    db.close();
   }
   const kept: { name: string; keys: string[] }[] = [];
   for (const name of await caches.keys()) kept.push({ name, keys: (await (await caches.open(name)).keys()).map((request) => request.url) });
@@ -287,7 +293,10 @@ async function everythingKept(database: string): Promise<string> {
 // Everything the page keeps and shows of itself outside its screen, as one
 // JSON text: every record of every store of the database `inbox`, the names
 // and keys of the cache storage, `document.title`, `location.href` and
-// `history.state`. A test searches it for a text that must be in none of them.
+// `history.state`. A test searches it for a text that must be in none of
+// them, so a page that keeps no database `inbox` (one that never ran the
+// client, or whose database was deleted) gets no dump: the promise is
+// rejected, with the page's address in what it says.
 export function dump(page: Page): Promise<string> {
   return page.evaluate(everythingKept, DATABASE);
 }
