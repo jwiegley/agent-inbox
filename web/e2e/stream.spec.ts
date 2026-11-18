@@ -87,9 +87,12 @@ function write(id: string, verb: string): string {
   return "/v1/items/" + id + "/" + verb;
 }
 
-// A key held down on the control that has the focus: the keyboard repeats it, twice here, and lets it go.
-async function held(page: Page, key: string): Promise<void> {
+// A key held down on the control that has the focus: its first press; then, once `taken` has the focus, which that
+// press moves there after the next frame, the keyboard's repeats, two here; and the key let go. So every repeat
+// lands on what took the focus, and a repeat that got through would press it.
+async function held(page: Page, key: string, taken: Locator): Promise<void> {
   await page.keyboard.down(key);
+  await expect(taken).toBeFocused();
   await page.keyboard.down(key);
   await page.keyboard.down(key);
   await page.keyboard.up(key);
@@ -523,12 +526,15 @@ test("aReturnHeldOnMoreOpensItsMenuAndPressesNothing", async ({ page, profile },
   const menu = question(page, "dev-menu"), item = page.getByTestId("item");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
 
-  // A row's More: the first press opens the row's menu, whose focus goes to an item that starts no write, and
-  // the repeats press nothing there. A repeat that pressed that item would shut the menu, and open the pane.
+  // A row's More: the first press opens the row's menu, whose focus goes to an item that starts no write, Open
+  // pane, and the repeats, which come once it has the focus, press nothing there. A repeat that pressed that item
+  // would shut the menu, and open the pane.
+  const marked = menu.locator('[data-testid="menu-item"][data-focus="true"]');
   await menu.getByTestId("row-more").focus();
-  await held(page, "Enter");
+  await held(page, "Enter", marked);
   await expect(menu.getByTestId("row-menu")).toBeVisible();
-  await expect(menu.locator('[data-testid="menu-item"][data-focus="true"]')).toBeFocused();
+  await expect(marked).toBeFocused();
+  await expect(marked).toHaveAttribute("data-action", "pane");
   await page.waitForTimeout(NOTHING_SENT_MS);
   await expect(menu.getByTestId("row-menu")).toBeVisible();
   await expect(item.or(page.getByTestId("later"))).toHaveCount(0);
@@ -536,11 +542,11 @@ test("aReturnHeldOnMoreOpensItsMenuAndPressesNothing", async ({ page, profile },
   await page.keyboard.press("Escape");
   await expect(menu.getByTestId("row-menu")).toHaveCount(0);
 
-  // The item's More: the same, with the focus on Copy id. A repeat that pressed it would shut the menu.
+  // The item's More: the same, with the focus on Copy id, where the repeats come. A repeat that pressed it would shut the menu.
   const id = await open(page, menu);
   await page.waitForTimeout(HAND_MS);
   await page.getByTestId("item-menu").focus();
-  await held(page, "Enter");
+  await held(page, "Enter", page.getByTestId("menu-copy"));
   await expect(page.getByTestId("item-menu")).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByTestId("menu-copy")).toBeFocused();
   await page.waitForTimeout(NOTHING_SENT_MS);
