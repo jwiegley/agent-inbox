@@ -15,8 +15,8 @@ import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, openForm, paneKeys } from "./support/fleet";
 import {
-  HAND_MS, HOLD_S, holdPointer, member, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, takeSelectReports, watch,
-  WRITE_WAIT_MS,
+  HAND_MS, HOLD_S, holdPointer, LIST_SETTLE_MS, member, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, takeSelectReports, waitedOut,
+  watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // In the page: every state of the row of the item `id` from now on, in
@@ -201,6 +201,9 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
   const width = (await menu.boundingBox())?.width ?? 0;
   const full = Math.ceil(width * 0.6) + 8;
+  // A row that has just come to its place takes no write for the list's settle time, a swipe's release among them
+  // (LIST_SETTLE_MS), though its label shows: the second row came a moment ago, and may have moved the first.
+  await waitedOut(page, LIST_SETTLE_MS);
 
   // A full swipe on a routine row names what it commits before the finger lifts, and answers when it does.
   let lift = await swipe(menu, 40, full);
