@@ -21,16 +21,21 @@ export function typedLines(pane: string): string[] {
 }
 
 // Whether `now` is `before` with exactly one line typed after it, `line`: the
-// last of `now` is `line`, and the lines before it are the last lines of
-// `before`, all of them or all but the oldest, which a full pane lets go as
-// the new line comes. Two lines typed, a line of other words, and a pane
-// that was typed nothing are each no.
+// pane has changed, the last of `now` is `line`, and the lines before it are
+// the last lines of `before`, all of them or all but the oldest, which a full
+// pane lets go as the new line comes. Two lines typed, a line of other words,
+// and a pane that was typed nothing are each no.
 //
-// One case cannot be told from the pane alone: a full pane whose every line
-// is `line` already reads the same after one more as after two. No run comes
-// to it, since the specs type other words between.
+// A pane that reads as it read before was typed nothing, whatever its lines:
+// without that, a pane whose every typed line is `line` already (a fresh
+// fleet's, after one answer of the same words) would read as typed once
+// before anything was typed. It leaves one case told wrongly, and told as
+// no: a full pane whose every line is `line` reads the same after one more,
+// so that a check there goes red and none passes unheld. No run comes to
+// it, since the specs type other words between.
 export function oneMoreTyped(before: readonly string[], now: readonly string[], line: string): boolean {
   if (now.at(-1) !== line) return false;
+  if (now.length === before.length && now.every((one, at) => one === before[at])) return false;
   const kept = now.slice(0, -1), left = before.length - kept.length;
   if (left < 0 || left > 1) return false;
   return kept.every((one, at) => one === before[left + at]);

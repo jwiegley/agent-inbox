@@ -716,7 +716,7 @@ leave:
   last of the eighteen push the response out at the top, and each line
   after them the oldest typed one; and a pane is read as tmux shows it,
   what has left it not at all. A whole run, on its one fleet, would type
-  27 or 28 answers into `dev-prose`: twelve at the most of
+  26 to 28 answers into `dev-prose`: twelve at the most of
   `stream.spec.ts` (one in each project by the strip's case, one in each
   phone project by the swipe's, and up to three in each desktop one, by
   the second press's case, the slid row's and the digit's), one in each
@@ -737,8 +737,12 @@ leave:
   check that nothing was typed holds those lines to themselves;
   `positron.spec.ts` awaits a pane that has changed and whose last typed
   line is its answer. Each holds whatever the pane held and however full
-  it is. A spec that adds answers of `dev-positron`, or of `dev-prose`,
-  does the same. `dev-menu`'s pane is another program's, which shows its
+  it is, but for one case: a full pane whose every typed line is the
+  awaited one already reads the same after one line more, and the check
+  there goes red, not green; no run comes to it, as the specs type other
+  words between. A pane that reads as it read before was typed nothing,
+  so that no check passes before its answer is typed. A spec that adds
+  answers of `dev-positron`, or of `dev-prose`, does the same. `dev-menu`'s pane is another program's, which shows its
   session's last response alone, and is still counted.
 - **The slid-row case raced the page's own resize.** Run alone in
   `chromium-desktop`, `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress`

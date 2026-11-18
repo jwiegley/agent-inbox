@@ -31,6 +31,14 @@ describe("what a fixture pane was typed", () => {
     // Nothing typed, though the pane's last line is the one looked for.
     expect(oneMoreTyped(["> Hold", "> Keep"], ["> Hold", "> Keep"], "> Keep")).toBe(false);
     expect(oneMoreTyped(before, before, "> Keep")).toBe(false);
+    // Nothing typed into a pane whose every typed line is the one looked for: a fresh fleet's pane after one answer, after three, and a full one.
+    const same = (lines: number): string[] => Array.from({ length: lines }, () => "> Keep");
+    expect(oneMoreTyped(same(1), same(1), "> Keep")).toBe(false);
+    expect(oneMoreTyped(same(3), same(3), "> Keep")).toBe(false);
+    expect(oneMoreTyped(same(18), same(18), "> Keep")).toBe(false);
+    // And the same panes typed one line more, while they have room.
+    expect(oneMoreTyped(same(1), same(2), "> Keep")).toBe(true);
+    expect(oneMoreTyped(same(3), same(4), "> Keep")).toBe(true);
     // Typed twice, in a pane with room and in a full one.
     expect(oneMoreTyped(before, [...before, "> Keep", "> Keep"], "> Keep")).toBe(false);
     expect(oneMoreTyped(before, [...before.slice(2), "> Keep", "> Keep"], "> Keep")).toBe(false);
