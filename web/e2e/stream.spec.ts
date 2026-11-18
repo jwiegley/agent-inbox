@@ -164,6 +164,8 @@ interface Stood {
   rows: Record<string, number>;
   // The same for the options of the item's screen, by their keys.
   options: Record<string, number>;
+  // The list as it is made up: its rows' ids in their order, each with its height.
+  made: string;
   // The rows that the strip or the notice stands over, in part or whole; and, of them, each whose covered part a
   // press still reaches, or one of whose own buttons it does, as `<id>/<data-action>`.
   under: string[];
@@ -182,7 +184,7 @@ async function watchWhatStands(page: Page): Promise<Watching> {
       const scroller = document.querySelector('[data-testid="stream"]')?.closest(".scroll") ?? null;
       const line = strip?.querySelector('[data-testid="strip-line"]') ?? null, undo = strip?.querySelector('[data-testid="strip-undo"]') ?? null;
       const bar = strip?.querySelector("progress") ?? null;
-      const rows: Record<string, number> = {}, options: Record<string, number> = {}, under: string[] = [], reached: string[] = [];
+      const rows: Record<string, number> = {}, options: Record<string, number> = {}, under: string[] = [], reached: string[] = [], made: string[] = [];
       const tools = document.querySelector('[data-testid="filter-open"]');
       if (tools !== null) rows["tools"] = tools.getBoundingClientRect().top;
       for (const option of document.querySelectorAll('[data-testid="option"]')) options[option.getAttribute("data-key") ?? ""] = option.getBoundingClientRect().top;
@@ -197,8 +199,9 @@ async function watchWhatStands(page: Page): Promise<Watching> {
         return hit !== null && control.contains(hit);
       };
       for (const row of document.querySelectorAll('[data-testid="row"][data-item]')) {
-        const id = row.getAttribute("data-item") ?? "";
-        rows[id] = row.getBoundingClientRect().top;
+        const id = row.getAttribute("data-item") ?? "", frame = row.getBoundingClientRect();
+        rows[id] = frame.top;
+        made.push(id + " " + String(Math.round(frame.height)));
         for (const cover of over) {
           const whole = reaches(cover, row);
           if (whole === null) continue;
@@ -213,7 +216,7 @@ async function watchWhatStands(page: Page): Promise<Watching> {
         stripHeight: strip?.getBoundingClientRect().height ?? 0,
         footRoom: scroller === null ? 0 : Number.parseFloat(getComputedStyle(scroller).paddingBottom),
         notice: notice?.textContent ?? "", noticeHeight: notice?.getBoundingClientRect().height ?? 0,
-        scrolled: scroller?.scrollTop ?? 0, rows, options, under, reached,
+        scrolled: scroller?.scrollTop ?? 0, rows, options, made: made.join(", "), under, reached,
       };
     };
     let last = "";
@@ -1064,8 +1067,6 @@ test("theNoticeLineMovesNoRowAsItComesAndGoes", async ({ page, guard }) => {
   await openStream(page);
   const rows = page.getByTestId("row"), notice = page.getByTestId("list").getByTestId("stream-line");
   await expect(rows.first()).toBeVisible({ timeout: ROW_WAIT_MS });
-  // The rows' ids as a state holds them, apart from the filter's button.
-  const ids = (state: Stood): string => Object.keys(state.rows).filter((name) => name !== "tools").sort().join(" ");
   let measured: { plain: Stood; states: Stood[] } | null = null;
   for (let turn = 0; turn < NOTICE_TURNS && measured === null; turn += 1) {
     // The stream as it stands with no notice, in this window.
@@ -1096,12 +1097,13 @@ test("theNoticeLineMovesNoRowAsItComesAndGoes", async ({ page, guard }) => {
     // hera's 404 for the tag is the test's own doing.
     await expect.poll(() => guard.console, "the browser's line for hera's 404").toContain(NOT_FOUND_LINE);
     expect(takeLines(guard, NOT_FOUND_LINE)).toBe(1);
-    // A measurement stands only where the list held the same rows throughout: a row that the fleet brought or took meanwhile moves the others by itself.
-    if (states.every((state) => ids(state) === "" || ids(state) === ids(plain))) measured = { plain, states };
+    // A measurement stands only where the list was made up of the same rows throughout, in their order and each
+    // of its height: a row that the fleet brought, took, moved or wrote anew meanwhile moves the others by itself.
+    if (states.every((state) => state.made === "" || state.made === plain.made)) measured = { plain, states };
   }
   if (measured === null) throw new Error("the fleet changed the list's rows in each of " + String(NOTICE_TURNS) + " measurements");
   const { plain, states } = measured, said = "of " + JSON.stringify([plain, ...states]);
-  const drawn = states.filter((state) => ids(state) !== "");
+  const drawn = states.filter((state) => state.made !== "");
   // The line came, with its height, and went; and the rows stood drawn both with it and without it.
   expect(drawn.some((state) => state.notice === NO_ITEM_LINE && state.noticeHeight > 0), "the notice stood over the list, " + said).toBe(true);
   expect(drawn.at(-1)?.notice, "the notice went, " + said).toBe("");
