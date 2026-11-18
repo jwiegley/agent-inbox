@@ -29,7 +29,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
 import { InboxSession } from "../../../src/core/app/session";
 import { answerBar } from "../../../src/core/item/answerBar";
@@ -255,6 +255,11 @@ function waiting(to: Item, givenAtMs: number, path: "swipe" | "screen" = "swipe"
   return (db) => new Outbox(db).enqueueAnswer(show(to), { key: "1", condition: null, path, answerId: newUuid(), givenAt: formatWireTime(givenAtMs), holdMs: 3000 });
 }
 
+// A spy a failed case left on a store's prototype is taken off before the next case.
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("one session for a pairing: the plan's own cases", () => {
   // Review Focus 4.
   it("noStoreHoldsPositronTextAfterEveryFlowOfThisPlan", async () => {
@@ -393,6 +398,13 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(b.session.stored(STEWARD)).toEqual(steward);
     expect(await b.session.resolveTag("ffffffffffffffff")).toEqual({ type: "noItem" });
     expect(sentTo(b.f, "GET", ITEMS).map((request) => request.query)).toEqual(["tag=" + STEWARD_TAG, "tag=ffffffffffffffff"]);
+    // hera answers a tag with an item that carries another tag: the link opens no item, and that item is not kept (D14).
+    const other = item("notice-stall", { context: null });
+    b.f.on("GET", ITEMS, { status: 200, json: { item: other } });
+    expect(other.tag).not.toBe("dddddddddddddddd");
+    expect(await b.session.resolveTag("dddddddddddddddd"), "another tag's item").toEqual({ type: "offline" });
+    expect([b.session.stored(other.id), b.session.stored(STEWARD)?.id]).toEqual([null, STEWARD]);
+    expect(sentTo(b.f, "GET", ITEMS).at(-1)?.query).toBe("tag=dddddddddddddddd");
     b.f.on("GET", ITEMS, { fail: true });
     expect(await b.session.resolveTag("eeeeeeeeeeeeeeee")).toEqual({ type: "offline" });
     // A tag out of form names no item, and nothing is asked.
@@ -518,6 +530,10 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(await b.session.tagOf("qna:e1e2e3e4e5e7")).toBe("67c00ae649a44b05");
     b.f.on("GET", wholeOf("qna:e1e2e3e4e5e8"), { fail: true });
     expect(await b.session.tagOf("qna:e1e2e3e4e5e8")).toBeNull();
+    // hera answers for another item than the one asked for: its tag is not this item's, and no path is written with it.
+    b.f.on("GET", wholeOf("qna:e1e2e3e4e5e9"), { status: 200, json: { item: item("answered", { id: "qna:e1e2e3e4e5e7", tag: "67c00ae649a44b05" }) } });
+    expect(await b.session.tagOf("qna:e1e2e3e4e5e9"), "another id's item").toBeNull();
+    expect(sentTo(b.f, "GET", wholeOf("qna:e1e2e3e4e5e9"))).toHaveLength(1);
   });
 
   // The rows' Positron text is fetched only while hera is heard and the page is visible, and never kept across a purge.
@@ -538,7 +554,13 @@ describe("one session for a pairing: the plan's own cases", () => {
     answer.open();
     await settle();
     expect(b.session.rowCopies.get().size).toBe(0);
-    expect((await b.session.whole(POSITRON)).item, "nothing reached the text cache").toBeNull();
+    // Nothing reached the text cache. A read of the item whole that hera
+    // answers while the page is hidden stores nothing and gives what the
+    // cache holds: null, unless the rows' reply was kept under the epoch
+    // after the purge, which would give the row's copy here.
+    b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: fetchedPositron("SHARD CONTEXT WORDS") } });
+    expect(await b.session.whole(POSITRON), "nothing reached the text cache").toEqual({ item: null, live: true });
+    expect(sentTo(b.f, "GET", wholeOf(POSITRON))).toHaveLength(1);
     // Back in front, the row's text is asked for again, at the pace, and kept.
     b.session.setVisible(true);
     await b.clock.advance(2_000);
@@ -809,14 +831,25 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     await b.session.changed(page(STREAM));
     // Offline, the answer goes to the outbox, whose entry waits for the digest of the version shown.
     const answering = b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const draftsEnded = vi.spyOn(DraftStore.prototype, "end");
     void b.session.close();
     expect(await answering).toEqual({ type: "refused", line: "This device was revoked." });
-    // What the other three stores are asked after the close is refused too: the mark stands in memory alone.
+    // What the marks and the time log are asked after the close is refused
+    // by the stores themselves: the mark stands in memory alone. A draft
+    // typed after it never reaches its store, since the closed flow keeps
+    // none; so the session's ending of the drafts' store is held on the
+    // store itself, which the close ended once and which then refuses a write
+    // before it asks anything of the database (pre-flight ruling 8).
     await b.session.markOpened(POLL);
     b.session.flow.keepTyping("Rename only", sample(POLL), "reply");
     b.session.timing.opened(sample(POLL));
     await b.session.timing.closed(POLL, "left", null, null).catch(() => undefined);
     await expect(b.session.timing.swipeAnswered(sample(POLL), "1", true)).rejects.toThrow("ended");
+    expect(draftsEnded).toHaveBeenCalledTimes(1);
+    const sessionsDrafts = draftsEnded.mock.contexts[0] as DraftStore;
+    await expect(sessionsDrafts.set(POLL, "Rename only", { positron: false })).rejects.toThrow("ended");
+    await expect(sessionsDrafts.remove(POLL)).rejects.toThrow("ended");
+    draftsEnded.mockRestore();
     await settle();
     for (const name of ["outbox", "marks", "drafts", "timing"]) expect(await recordsOf(b.db, name), name).toEqual([]);
     expect(b.f.requests).toEqual([]);
