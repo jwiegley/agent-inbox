@@ -30,7 +30,10 @@
 //   Reply and Chat name (item/escapeAction.ts), closes it once its write is
 //   taken, opens the chat hera names for a No, then chat it holds, and lets
 //   go of any sheet when another item shows and of a Positron item's at a
-//   purge, since a sheet's text is the page's own memory;
+//   purge, since a sheet's text is the page's own memory. What John typed is
+//   kept past the sheet either way: a text sheet's as the flow's draft, and a
+//   letter sheet's letter and condition in the session's store of them, on
+//   which the next sheet of that item opens;
 // - the Context button's state (S6.2): in large type, and in a window under
 //   480 CSS pixels tall, the panel takes the pane and the context stands
 //   behind that button, which brings it in front and puts it back;
@@ -159,10 +162,6 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const menuOpen = useSignal(false);
   // The sheet open over the item; null while none is.
   const sheet = useSignal<OpenSheet | null>(null);
-  // The letter sheet of the item on screen, kept while that item shows, so
-  // that a letter and a condition John left by Escape or Cancel are there
-  // when he opens it again. It is memory's alone.
-  const letters = useRef<{ id: string; sheet: Condition } | null>(null);
   const contextFront = useSignal(false);
   const short = useSignal(window.innerHeight < SHORT_WINDOW);
   // A write of this screen's that leaves its item on screen is under way.
@@ -247,25 +246,24 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     current?.setCovered(covering !== undefined);
   }, [current, covering]);
 
-  // Closes the sheet that is open, if any. A text sheet's text stays the flow's draft.
+  // Closes the sheet that is open, if any. A text sheet's text stays the
+  // flow's draft, and a letter sheet's letter and condition stay in the
+  // session's store of them, each for the next sheet of its item.
   const closeSheet = (): void => {
     const open = sheet.value;
     if (open !== null && (open.kind === "reply" || open.kind === "no-then-chat")) open.text.end();
     sheet.value = null;
   };
-  // Lets go of every sheet of the item that was shown: the one open, and the letter sheet kept.
-  const dropSheets = (): void => {
-    closeSheet();
-    letters.current = null;
-  };
 
   // Another item shows, or none: a sheet is its item's, and goes with it.
-  useEffect(() => dropSheets, [shownId]);
-  // A purge of Positron text (C1.6): a sheet on a Positron item holds its text in the page's memory, and goes.
+  useEffect(() => closeSheet, [shownId]);
+  // A purge of Positron text (C1.6): a sheet on a Positron item holds its
+  // text in the page's memory, and goes; what the session kept of it has
+  // gone at the purge itself.
   useEffect(() => {
     if (current === null) return undefined;
     return session.purges.subscribe(() => {
-      if (current.view.get().positron) dropSheets();
+      if (current.view.get().positron) closeSheet();
     });
   }, [current, session]);
   // A sheet the screen no longer offers is let go of, so that none is open unseen.
@@ -353,9 +351,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // on from the item. A refused Send leaves the sheet open on its line.
   const sendLetter = async (open: OpenLetters): Promise<void> => {
     await open.condition.send();
-    if (!open.condition.state.get().closed) return;
-    if (letters.current?.sheet === open.condition) letters.current = null;
-    if (sheet.value === open) closeSheet();
+    if (open.condition.state.get().closed && sheet.value === open) closeSheet();
   };
 
   // The Send of the sheet `which` (S6.4, S6.9), as its Send button's press and
@@ -495,17 +491,15 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const versionNow = (): Shown<Item> | null => current?.view.get().shown ?? null;
 
   // The bar's Reply, as escapeAction decides it: a steward's letter sheet,
-  // the one kept for the item while it has not ended, whose Send is the
-  // model's answer with a condition, or the text sheet.
+  // which opens on the letter and the condition the session keeps of its
+  // item and whose Send is the model's answer with a condition, or the text
+  // sheet.
   const reply = (event: MouseEvent): void => {
     const shown = versionNow();
     if (shown === null || current === null) return;
     switch (replyAction(shown.item)) {
       case "letterSheet": {
-        const kept = letters.current;
-        const condition = kept !== null && kept.id === shown.item.id && !kept.sheet.state.get().closed ? kept.sheet
-          : new Condition({ answer: (version, key, condition) => current.answerWithCondition(version, key, condition) }, versionNow);
-        letters.current = { id: shown.item.id, sheet: condition };
+        const condition = new Condition({ answer: (version, key, letterCondition) => current.answerWithCondition(version, key, letterCondition) }, versionNow, session.letters);
         sheet.value = { kind: "condition", itemId: shown.item.id, condition, opener: pressed(event) };
         return;
       }

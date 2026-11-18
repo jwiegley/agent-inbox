@@ -38,6 +38,7 @@ import { AnswerFlow } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import type { Shown } from "../item/copies";
 import { holdMs } from "../item/hold";
+import { KeptLetters } from "../item/sheets";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
 import { presence, readItem, readItemByTag, readItems } from "../net/endpoints";
@@ -120,6 +121,8 @@ export class InboxSession {
   readonly line = new Cell<string | null>(null);
   // Counts the purges: a screen that holds Positron text drops it when this moves.
   readonly purges = new Cell<number>(0);
+  // What John chose and typed in a steward's letter sheet, by item id, while that sheet is away: memory only, and a Positron item's goes at the purge.
+  readonly letters = new KeptLetters();
   // Whether a sync has ended on what the stream shows: false before the first
   // sync on a cache no sync has confirmed, and from a resynced change until
   // the next change that reaches hera's head, so that `Stream clear` is never
@@ -509,12 +512,13 @@ export class InboxSession {
   // is emptied, and begins a new epoch, so that no read on its way keeps
   // anything; the rows' fetch forgets its visit; the flow drops its Positron
   // drafts and withholds the titles in its lines, the strip's among them; the
-  // rows' copies go; and `purges` moves on, for the screens that hold text.
+  // words kept of a Positron item's letter sheet go; the rows' copies go; and `purges` moves on, for the screens that hold text.
   purge(): void {
     this.#text.purge();
     this.#rows.forget();
     this.flow.forgetPositronDrafts();
     this.flow.withholdPositronTitles();
+    this.letters.forgetPositron();
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     this.purges.set(this.purges.get() + 1);
   }

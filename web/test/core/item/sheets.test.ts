@@ -18,7 +18,7 @@ import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import type { FlowDeps } from "../../../src/core/item/answerFlow";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
-import { ConditionSheet, TextSheet, withoutLoneSurrogates } from "../../../src/core/item/sheets";
+import { ConditionSheet, KeptLetters, TextSheet, withoutLoneSurrogates } from "../../../src/core/item/sheets";
 import { GatewayClient } from "../../../src/core/net/client";
 import { openDb } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
@@ -349,5 +349,74 @@ describe("the sheets: this client's own cases", () => {
     sheet.choose("A"); sheet.type("only on the staging lock");
     await sheet.send();
     expect(sheet.state.get()).toEqual({ letter: "A", text: "only on the staging lock", line: "Item changed: look again.", sending: false, closed: false });
+  });
+});
+
+// The screens' review, N12 (ruling Q20): a steward's letter and condition
+// survive the sheet going by any way, as a text sheet's draft does: another
+// item shown under it, the screen gone at the browser's Back, Escape. They
+// are kept by item id, in memory alone, for as long as whoever holds the
+// store does, the session of the pairing in force; a sheet opens on what is
+// kept of its item, and what it sent is kept no more.
+describe("a letter sheet's words are kept while the sheet is away", () => {
+  const STEWARD = "stq:ingest-steward:ingest-2";
+  const steward = show(item("steward-ready"));
+
+  it("aLetterAndAConditionSurviveTheSheetGoingByAnyWay", async () => {
+    const { f, flow } = await world();
+    const kept = new KeptLetters();
+    expect(new ConditionSheet(flow, () => steward, kept).state.get()).toEqual({ letter: null, text: "", line: null, sending: false, closed: false });
+    const sheet = new ConditionSheet(flow, () => steward, kept);
+    sheet.choose("B"); sheet.type("only on the staging lock");
+    // The sheet is gone, however it went; another one, made for the same item, opens on the letter and the condition.
+    const again = new ConditionSheet(flow, () => steward, kept);
+    expect(again.state.get()).toEqual({ letter: "B", text: "only on the staging lock", line: null, sending: false, closed: false });
+    // The line a refused Send left is kept with the words it is about, and goes with them.
+    again.type("y".repeat(301));
+    await again.send();
+    expect(new ConditionSheet(flow, () => steward, kept).state.get()).toMatchObject({ letter: "B", text: "y".repeat(301), line: TOO_LONG });
+    again.type("only on the staging lock");
+    expect(new ConditionSheet(flow, () => steward, kept).state.get()).toMatchObject({ letter: "B", text: "only on the staging lock", line: null });
+    // Another item's sheet opens on nothing of it.
+    expect(new ConditionSheet(flow, () => show(item("steward-nix-ready")), kept).state.get()).toMatchObject({ letter: null, text: "" });
+    // Sent, the words are kept no more.
+    f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    await again.send();
+    expect([again.state.get().closed, kept.of(STEWARD)]).toEqual([true, null]);
+    expect(new ConditionSheet(flow, () => steward, kept).state.get()).toMatchObject({ letter: null, text: "" });
+  });
+
+  // A letter is kept only as one of the question's own, and comes back only while the version on screen still offers it; the condition comes back all the same.
+  it("aKeptLetterTheQuestionNoLongerOffersIsNotChosenAgain", async () => {
+    const { flow } = await world();
+    const kept = new KeptLetters();
+    const sheet = new ConditionSheet(flow, () => steward, kept);
+    sheet.choose("A"); sheet.type("only on the staging lock");
+    const ready = item("steward-ready");
+    const narrowed = show({ ...ready, options: ready.options!.map((option) => (option.key === "A" ? { ...option, enabled: false, disabled_reason: "Not now" } : option)) });
+    expect(new ConditionSheet(flow, () => narrowed, kept).state.get()).toMatchObject({ letter: null, text: "only on the staging lock" });
+    // Emptied again, nothing is kept.
+    sheet.type("");
+    expect(kept.of(STEWARD)).toEqual({ letter: "A", text: "", line: null, positron: false });
+    const bare = new KeptLetters(), empty = new ConditionSheet(flow, () => steward, bare);
+    empty.type("x"); empty.type("");
+    expect(bare.of(STEWARD)).toBeNull();
+  });
+
+  // A Positron item's words are the page's memory of Positron text, and go at the purge (C1.6); the others stay.
+  it("aPositronItemsKeptWordsGoAtThePurge", async () => {
+    const { flow } = await world();
+    const kept = new KeptLetters();
+    const work = show(item("steward-nix-ready", { positron: true }));
+    const mine = new ConditionSheet(flow, () => steward, kept), works = new ConditionSheet(flow, () => work, kept);
+    mine.choose("A"); mine.type("only on the staging lock");
+    works.type("after the cache is warm");
+    expect([kept.of(STEWARD)?.positron, kept.of(work.item.id)?.positron]).toEqual([false, true]);
+    kept.forgetPositron();
+    expect([kept.of(STEWARD)?.text, kept.of(work.item.id)]).toEqual(["only on the staging lock", null]);
+    // A sheet with no store keeps its words in itself alone, as before.
+    const alone = new ConditionSheet(flow, () => steward);
+    alone.choose("A");
+    expect(alone.state.get().letter).toBe("A");
   });
 });

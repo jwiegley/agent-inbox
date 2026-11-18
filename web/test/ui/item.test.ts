@@ -34,10 +34,14 @@ import { Frame } from "../../src/ui/Frame";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
+import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { Later } from "../../src/ui/item/Later";
+import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
+import { Sheet } from "../../src/ui/item/Sheet";
 import { holdBar, StripRegion } from "../../src/ui/item/Strip";
+import { SheetShell } from "../../src/ui/look/SheetShell";
 import { Markdown } from "../../src/ui/markdown/Markdown";
 import { TestClock } from "../support/clock";
 import { rules } from "../support/css";
@@ -387,6 +391,36 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(withId(barOf(screenOf(poll), actions), "context-button")).toEqual([]);
   });
 
+  // The screens' review, N14 (ruling Q20): the sheet of every option opens
+  // with the focus on its close button, never on an option, which Return or
+  // Space would then answer; as Drop's confirmation opens on Cancel. A sheet
+  // is its `Sheet`, a component that opens a dialog and so is not expanded
+  // here: what it is told to focus is read off its props, and its options
+  // are drawn from its children.
+  it("moreOptionsOpensWithTheFocusOnItsCloseButtonAndNeverOnAnOption", () => {
+    const poll = item("c17-poll"), first = poll.options![0]!;
+    const many = [1, 2, 3, 4, 5].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: false }));
+    const bar = screenOf({ ...poll, options: many }).bar;
+    if (bar.type !== "options" || bar.moreSheet === null) throw new Error("no sheet of options");
+    const done: string[] = [];
+    const sheet = MoreOptionsSheet({ model: { tapOption: (key) => { done.push("answer:" + key); return Promise.resolve(null); } }, options: bar.moreSheet, risky: false, busy: false,
+      opener: null, onClose: () => done.push("close") });
+    // What a sheet's own component is given, which its type as an element does not say.
+    const given = (node: { props: unknown }): Record<string, unknown> => node.props as Record<string, unknown>;
+    expect([sheet.type === Sheet, given(sheet).kind, given(sheet).focus]).toEqual([true, "more-options", "sheet-close"]);
+    const options = withId(expand(sheet.props.children), "sheet-option");
+    expect(options.map((el) => el.props["data-key"])).toEqual(["1", "2", "3", "4", "5"]);
+    // The id it names is the shell's close button, and no option's.
+    const shell = expand(SheetShell({ kind: "more-options", title: "More options", onClose: () => undefined, children: sheet.props.children }));
+    expect([byTestId(shell, "sheet-close").tag, byTestId(shell, "sheet-close").props["aria-label"]]).toEqual(["button", "Close"]);
+    // A tap on an option is the deliberate one: the sheet closes and the model answers.
+    press(options[2]!);
+    expect(done).toEqual(["close", "answer:3"]);
+    // Drop's confirmation opens on Cancel, as it did.
+    const drop = DropConfirm({ model: { drop: () => Promise.resolve(null) }, item: item("steward-ready"), opener: null, onConfirm: () => undefined, onCancel: () => undefined });
+    expect([drop.type === Sheet, given(drop).focus]).toEqual([true, "drop-cancel"]);
+  });
+
   it("everyOtherBarIsItsLineAndItsOneButton", () => {
     const { done, actions } = recorder();
     const poll = item("c17-poll");
@@ -646,7 +680,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);
     expect(text.match(/void afterText\(which, which\.text\.send\(\)\);|void sendLetter\(which\);/g)).toHaveLength(2);
     // An answer given through a sheet is the model's: the letter sheet's Send is its answer with a condition, and it is told how a text sheet ended, with the item the sheet was opened on (screenModel.test.ts holds what each does).
-    expect(text).toContain("new Condition({ answer: (version, key, condition) => current.answerWithCondition(version, key, condition) }, versionNow);");
+    expect(text).toContain("new Condition({ answer: (version, key, letterCondition) => current.answerWithCondition(version, key, letterCondition) }, versionNow, session.letters);");
     expect(text).toContain("current?.sheetEnded(open.itemId, ended, open.text.chatId);");
     expect(text).not.toMatch(/new Condition\(session\.flow/);
     for (const file of ["Sheet.tsx", "ReplySheet.tsx", "ConditionSheet.tsx", "MoreOptionsSheet.tsx", "DropConfirm.tsx"])

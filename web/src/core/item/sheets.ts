@@ -33,7 +33,12 @@
 // a Reply's (C3.3): the letter sheet answers the version on screen with the
 // letter chosen and the condition, null for none. The condition is judged
 // here as hera judges it, before anything is sent, with every character
-// kept. Its text is the sheet's own and is kept nowhere else. On an item's
+// kept. Its letter and its text are the sheet's own; so that they survive
+// the sheet going by any way, another item shown under it or the screen gone
+// at the browser's Back, as a text sheet's draft does, each change of them is
+// kept by item id in a store of the session's (KeptLetters), in memory alone,
+// a new sheet opens on what is kept of its item, and what was sent is kept no
+// more. A Positron item's go at the purge (C1.6). On an item's
 // screen the answer is the screen's model's to make (`answerWithCondition`),
 // which goes on from the item once it is taken, and which sends nothing,
 // null, where the version handed it is not the one on screen: the sheet then
@@ -200,30 +205,76 @@ export class TextSheet {
 export interface ConditionState { letter: string | null; text: string; line: string | null; sending: boolean; closed: boolean }
 
 // A steward's Reply (S6.4, C3.3): one of the question's letters, and a condition that may only narrow it.
+// What is kept of a letter sheet while it is away: the letter chosen, null
+// for none; the condition as typed; the line under the field, which is about
+// those words; and whether its item is a Positron item, whose words go at the
+// purge.
+export interface KeptLetter { letter: string | null; text: string; line: string | null; positron: boolean }
+
+// The words of the letter sheets, by item id, in memory alone: the session's,
+// for its life.
+export class KeptLetters {
+  readonly #kept = new Map<string, KeptLetter>();
+
+  // What is kept of the sheet of the item `itemId`; null for nothing.
+  of(itemId: string): KeptLetter | null {
+    return this.#kept.get(itemId) ?? null;
+  }
+
+  // Keeps the letter, the condition and the line of the sheet of `item`; with no letter and no text there is nothing to keep.
+  keep(item: Pick<Item, "id" | "positron">, letter: string | null, text: string, line: string | null): void {
+    if (letter === null && text === "") this.#kept.delete(item.id);
+    else this.#kept.set(item.id, { letter, text, line, positron: item.positron });
+  }
+
+  // The sheet of the item `itemId` sent its answer: nothing of it is kept.
+  forget(itemId: string): void {
+    this.#kept.delete(itemId);
+  }
+
+  // The purge of Positron text (C1.6): what a Positron item's sheet held goes.
+  forgetPositron(): void {
+    for (const [itemId, kept] of [...this.#kept]) if (kept.positron) this.#kept.delete(itemId);
+  }
+}
+
 // What a letter sheet asks of whoever makes its answer: the flow's own
 // `answer`, or the item screen's model's, which may send nothing (null).
 export interface LetterAnswer { answer: (shown: Shown<Item>, key: string, condition: string | null, path: "screen") => Promise<FlowResult | null> }
 
 export class ConditionSheet {
-  readonly state = new Cell<ConditionState>({ letter: null, text: "", line: null, sending: false, closed: false });
+  readonly state: Cell<ConditionState>;
 
   readonly #flow: LetterAnswer;
   readonly #version: () => Shown<Item> | null;
   // The item the sheet opened on; null when the screen showed no version then.
   readonly #itemId: string | null;
+  // Whether that item is a Positron item, whose words go at the purge.
+  readonly #positron: boolean;
+  // Where the sheet's words are kept while it is away; null for a sheet that keeps them in itself alone.
+  readonly #kept: KeptLetters | null;
 
-  // A sheet on the version `version` gives now. `version` is asked again at each choice and at each Send.
-  constructor(flow: LetterAnswer, version: () => Shown<Item> | null) {
+  // A sheet on the version `version` gives now. `version` is asked again at
+  // each choice and at each Send. With `kept`, it opens on what is kept of
+  // its item: the condition and its line, and the letter while the version
+  // still offers it, enabled; and each change of them is kept there.
+  constructor(flow: LetterAnswer, version: () => Shown<Item> | null, kept: KeptLetters | null = null) {
     this.#flow = flow;
     this.#version = version;
-    this.#itemId = version()?.item.id ?? null;
+    this.#kept = kept;
+    const item = version()?.item ?? null;
+    this.#itemId = item?.id ?? null;
+    this.#positron = item?.positron === true;
+    const was = item === null ? null : kept?.of(item.id) ?? null;
+    const letter = item !== null && was !== null && was.letter !== null && offers(item, was.letter) ? was.letter : null;
+    this.state = new Cell<ConditionState>({ letter, text: was?.text ?? "", line: was?.line ?? null, sending: false, closed: false });
   }
 
   // John chose `letter`, one the version on screen offers, enabled; any other is not taken.
   choose(letter: string): void {
     const state = this.state.get(), shown = this.#shown();
     if (state.sending || state.closed || shown === null || !offers(shown.item, letter)) return;
-    this.state.set({ ...state, letter });
+    this.#set({ ...state, letter });
   }
 
   // The field's text is now `text`. A line the text no longer earns goes.
@@ -232,7 +283,7 @@ export class ConditionSheet {
     if (state.sending || state.closed) return;
     const taken = withoutLoneSurrogates(text);
     if (taken === state.text) return;
-    this.state.set({ ...state, text: taken, line: state.line !== null && conditionRefusal(taken) === state.line ? state.line : null });
+    this.#set({ ...state, text: taken, line: state.line !== null && conditionRefusal(taken) === state.line ? state.line : null });
   }
 
   // Send: the version on screen now is answered with the letter and the
@@ -243,16 +294,24 @@ export class ConditionSheet {
   async send(): Promise<void> {
     const state = this.state.get(), shown = this.#shown();
     if (state.letter === null || state.sending || state.closed || shown === null) return;
-    if (!offers(shown.item, state.letter)) return this.state.set({ ...state, letter: null });
+    if (!offers(shown.item, state.letter)) return this.#set({ ...state, letter: null });
     const condition = state.text === "" ? null : state.text;
     const unfit = condition === null ? null : conditionRefusal(condition);
-    if (unfit !== null) return this.state.set({ ...state, line: unfit });
+    if (unfit !== null) return this.#set({ ...state, line: unfit });
     const sending: ConditionState = { ...state, sending: true, line: null };
-    this.state.set(sending);
+    this.#set(sending);
     const result = await this.#flow.answer(shown, state.letter, condition, "screen");
-    if (result === null) return this.state.set({ ...sending, sending: false });
-    if (result.type === "refused") return this.state.set({ ...sending, sending: false, line: result.line });
-    this.state.set({ ...sending, sending: false, closed: true });
+    if (result === null) return this.#set({ ...sending, sending: false });
+    if (result.type === "refused") return this.#set({ ...sending, sending: false, line: result.line });
+    this.#set({ ...sending, sending: false, closed: true });
+  }
+
+  // The sheet shows `next`, and its words are kept as they now stand: none of a sheet that has sent its answer.
+  #set(next: ConditionState): void {
+    this.state.set(next);
+    if (this.#kept === null || this.#itemId === null) return;
+    if (next.closed) this.#kept.forget(this.#itemId);
+    else this.#kept.keep({ id: this.#itemId, positron: this.#positron }, next.letter, next.text, next.line);
   }
 
   // The version on screen now, while it is of the item the sheet opened on; else null.

@@ -893,4 +893,20 @@ describe("the item screen's model: an answer given through a sheet", () => {
     m.close(); await settle();
     expect(await records()).toEqual([[POLL, "answered", null, null]]);
   });
+
+  // The screens' review, N12 (ruling Q20): the words of a letter sheet are the session's to keep, for its life, and a Positron item's go at its purge.
+  it("theSessionKeepsALetterSheetsWordsAndForgetsAPositronItemsAtThePurge", async () => {
+    const m = await stewardFirst();
+    const sheet = new ConditionSheet({ answer: (shown, key, condition) => m.answerWithCondition(shown, key, condition) }, () => m.view.get().shown, session.letters);
+    sheet.choose("A"); sheet.type("only on the staging lock");
+    // The screen goes, at the browser's Back, and the item is opened again: a new model, a new sheet, the same words.
+    m.close();
+    const again = await opened(STEWARD);
+    const reopened = new ConditionSheet({ answer: (shown, key, condition) => again.answerWithCondition(shown, key, condition) }, () => again.view.get().shown, session.letters);
+    expect(reopened.state.get()).toMatchObject({ letter: "A", text: "only on the staging lock" });
+    session.letters.keep(item("steward-nix-ready", { positron: true }), null, "after the cache is warm", null);
+    session.purge();
+    expect([session.letters.of(STEWARD)?.text, session.letters.of(item("steward-nix-ready").id)]).toEqual(["only on the staging lock", null]);
+    again.close(); await settle();
+  });
 });

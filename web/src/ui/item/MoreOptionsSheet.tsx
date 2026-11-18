@@ -3,7 +3,11 @@
 // with its key, its whole label and the first line of its description, a
 // disabled one with the gateway's reason under it. A tap on one is a
 // deliberate tap on a labelled button, which answers the version on screen
-// as the bar's own button does (S6.7); the sheet closes with it.
+// as the bar's own button does (S6.7); the sheet closes with it. So that it
+// is a deliberate one, the sheet opens with the focus on its close button and
+// never on an option, as Drop's confirmation opens on Cancel: Return or
+// Space pressed for something else, or held a moment too long on the control
+// that opened the sheet, then closes it and answers nothing.
 import type { VNode } from "preact";
 import type { OptionButton } from "../../core/item/answerBar";
 import type { ItemScreenModel } from "../../core/item/screenModel";
@@ -37,7 +41,7 @@ export function MoreOptionsSheet({ model, options, risky, busy, opener, onClose 
     void model.tapOption(key);
   };
   return (
-    <Sheet kind="more-options" title={L.moreOptions} opener={opener} focus="sheet-option" onClose={onClose}>
+    <Sheet kind="more-options" title={L.moreOptions} opener={opener} focus="sheet-close" onClose={onClose}>
       <div class="item-sheet-options">
         {options.map((option) => [
           <Option key={option.key} option={option} testid="sheet-option" reason={option.disabledReason === null ? undefined : reasonId(option.key)} risky={risky} armed={false}
