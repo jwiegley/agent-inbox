@@ -369,7 +369,14 @@ key on the item's screen; `queuedMark(row)` is a row's mark `queued` and
 a later plan fills, by the screen's own way back; and `holdPointer(page, on,
 touch)` brings a pointer down at the middle of an element and holds it, the
 mouse or, with `touch`, a touch as dispatched pointer events, and gives back
-the function that lifts it away from any control.
+the function that lifts it away from any control. `rowOf(page, id)` is the
+row of an item by its id, `rowButton(row, action)` one of its own buttons by
+what `data-action` says, and `middleOf(control)` a control's middle; the
+page's waits and the stopped clock stand there too (below, "The waits a spec
+respects"). `e2e/support/digest.ts` holds what the specs that change an item
+on its way to the page share: hera's answer taken apart (`objectOf`,
+`itemOf`, `withItem`), the client's own digest of its item (`digestOf`), and
+the answer as a version that hera does not hold (`underTheTitle`).
 Chromium writes a line to the console, as an error,
 for each request that `goOffline` or `loseAnswerOnce` cut, and WebKit writes
 none: `takeCutLines(guard)` takes those lines out of the guard, at the
@@ -393,8 +400,8 @@ against the fixture fleet, and skipped where the run has no fleet. A test
 runs in the projects that have what it needs: a pointer that hovers and a
 keyboard in the two desktop projects, a finger in the two phone projects.
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/stream.spec.ts
-e2e/item.spec.ts e2e/dialog.spec.ts` runs the three, in some three and a
-half minutes for each project.
+e2e/item.spec.ts e2e/dialog.spec.ts` runs the three, in some four minutes
+for a phone project and six for a desktop one.
 
 | Test | Spec | The row it stands for | Projects |
 |---|---|---|---|
@@ -406,19 +413,27 @@ half minutes for each project.
 | `aSwipeAnswersARoutineRowAndOnlyThat` | stream | S5.6's guards: the label before the release, the hold, a risky row's Open alone, the screen's left edge | phone |
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
+| `aReturnHeldOnMoreOpensItsMenuAndPressesNothing` | stream | section 8, for the focused control's own press: Return held with its repeats on a row's More and on the item's More opens the menu once, with the focus on an item that starts no write, and presses nothing in it | desktop |
+| `aSecondPressAnswersNoRowThatMovedUp` | stream | S5.7, read for the pointer: a double click on a row's Mark read, and on its answer, is one request; the row that moved up waits where the pressed control stood, and takes no click inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
+| `aQuestionChangedUnderAPointerTakesNothingForItsSettleTimeAndIsThenAnsweredAsItReads` | stream | 7.6 on the list: a row drawn anew for a version under another digest shuts its open menu, drops the key selection and takes neither a press nor a digit for the changed row's settle time; the answer after it carries the digest of the version as the row then read, which hera refuses 409 `item_changed` | desktop |
+| `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` | stream | C1.6 on the list: when a Positron row's text comes, an answer stands where its Open stood; a press there from a pointer at rest answers nothing, and after a real move one press answers | desktop |
+| `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | not run (`test.fixme`), for a ruling: with the list scrolled to its end, the last row's answer brings the row above under the pointer at rest, and a second press answers it (below, "The waits a spec respects") | desktop |
 | `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
 | `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
 | `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
 | `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the screens that later plans fill, and what the history's state holds of each | all four |
+| `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` | item | S6.5, the item's wait: at an item's first drawing, and on the item the pass moves on to, the options are drawn disabled and busy, a tap where one stands sends nothing, and one tap answers once the wait is over | phone |
+| `aKeyAtOnceAfterTheScreenChangedAnswersNothing` | item | the same wait for the keys: a digit at once after Show new version, and at once after J, answers nothing, and the same digit answers once the wait is over | desktop |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
 | `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
 | `row4ChatAboutThis` | dialog | row 4, as far as the item goes: the strip, the chat's screen, the pane's question | all four |
 | `row5ThePermissionDialogsYes` | dialog | row 5 | all four |
 | `row6NoThenChat` | dialog | row 6, as far as the item goes: the sheet, the strip, the pane's reply | all four |
 | `row12TheSamePathsWithHeraUnreachable` | dialog | row 12 | all four |
-| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, Y, Return, C | desktop |
+| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, which sends the Reply once, Y, Return, C | desktop |
+| `returnConfirmsTheArmedAnswerWhereverTheFocusIs` | dialog | S6.7: with an answer armed, Return sends the armed option, once and by the keyboard's path, while the focus is on the list's row that opened the item, by J and Return or by a click, and while it is on another option's button | desktop |
 | `aDigitOnAProtectedPollSendsNothingUntilReturn` | dialog | S6.7 on a declared, protected poll: a digit arms, the arming lapses when the screen changes, and only Return sends | desktop |
 
 Rows that these three specs leave. Of "Phase 2A's dialog run": row 1,
@@ -520,6 +535,8 @@ e2e/zz-steward.spec.ts` runs them, in about a minute for each project.
 | `anAnswerIsAcceptedForEachKindTheFleetCanShow` | digest | an answer taken 202, its digest the client's own of the item hera served, for the menu's poll, the permission dialog (the fleet's one yes/no), a declared poll, and a declared poll of the Positron session, tapped once its text has come | all four |
 | `aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged` | digest | 7.6's change case: a tap on a version hera does not hold carries that version's digest and is refused 409 `item_changed`; the strip reads hera's line, the bar says that the item changed (`changedShowNewVersion`) over the version John read, and the new version takes an answer | all four |
 | `theDigestIsNeverTheServedValueSentBack` | digest | an item served with a digest that is not its own: the page says so (`C5.1: display digest differs`), and its answer carries the digest the page computed, which hera takes | all four |
+| `theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs` | zz-steward | the letter sheet's send key, Cmd-Return or Ctrl-Return: one answer with the letter chosen, by a click or by Return on its button, with the focus on that button or in the condition's field; each undone inside its hold | desktop |
+| `aLettersSendMovesThePassOnAndARefusedSendKeepsItsSheet` | zz-steward | the letter sheet's Send: refused by hera, 409 `item_changed`, it leaves the sheet, the letter, the condition and hera's line, and no answer in the time log; taken, it moves the pass on and leaves one record, answered, with the letter and the path `screen`; undone inside its hold | all four |
 | `theStewardsQuestionFromMoreToApplied` | zz-steward | the steward's question: More, the letter sheet that sends nothing without a letter, Drop's confirmation cancelled, then a letter with its condition, which hera takes, and its two receipts on the strip: sent to the steward, then applied | chromium-desktop |
 
 What these tests found of the page and of hera, and what they leave:
@@ -553,9 +570,95 @@ What these tests found of the page and of hera, and what they leave:
   breaker that is not tripped as it is. A later test that has an answer
   refused for its digest does the same.
 - **The steward's question is answered for good once.** `zz-steward.spec.ts`
-  is named to sort last, and its test runs in the last project alone: the
-  fleet asks `dev-1` once, and the answer that the steward applies closes
-  it. Every other test of that question undoes what it sent.
+  is named to sort last, and its last test runs in the last project alone:
+  the fleet asks `dev-1` once, and the answer that the steward applies
+  closes it. Every other test of that question undoes what it sent.
+
+**The waits a spec respects.** The page keeps John's second press from
+answering a question other than the one he saw, by three waits and two
+conditions, and a spec that writes from the stream or from an item's screen
+meets each of them. Their constants are the client's own, and
+`e2e/support/page.ts` hands them on by their names, so that a spec holds no
+number of its own:
+
+- **The list's settle time**, `LIST_SETTLE_MS`, 500 ms
+  (`src/core/stream/stillness.ts`). For that long after a row came to its
+  place in the list, or its writes grew where it stands, as when a Positron
+  row's text comes, the row's controls that start a write are drawn disabled
+  and busy and take nothing: a button, an item of the row's menu, a swipe's
+  release. A row comes to its place when it is first drawn, and whenever a
+  row above it comes or goes.
+- **The changed row's settle time**, `CHANGED_SETTLE_MS`, 1,000 ms (the same
+  file). For that long after a row was drawn anew for a version of its item
+  under another digest, no way to a write of that row takes anything, a key
+  among them; its open menu is shut and the key selection dropped.
+- **The item's wait**, `SETTLE_MS`, 300 ms (`src/core/settle.ts`; the model
+  of `src/core/item/screenModel.ts` keeps it). For that long after what can
+  be answered on the item's screen changed, its first drawing, a move of
+  the pass and Show new version among them, neither a tap nor a key answers,
+  and the options are drawn disabled and busy.
+- **A real move of the pointer.** One of a row's own buttons acts on a click
+  only once the pointer has really moved over that row since it came to its
+  place: a row that came under a pointer at rest takes no click, however
+  long it stands there. Playwright's `click` on a row's button moves the
+  mouse there, and the row must be hovered first (`row.hover()`), since the
+  buttons take no pointer until it is. A later click of a double click is
+  refused by its count besides.
+- **The focus a stream key needs.** A digit, Y, N and E write from the
+  stream only while the focus is inside the selected row and that row is
+  within the scroller's box; otherwise the key selects the row and writes
+  nothing. J and K give the row the focus as they select it.
+
+A test that acts only after a wait lets real time pass for it
+(`waitedOut(page, LIST_SETTLE_MS)`), and a click that Playwright makes on
+a control waits by itself while the control is drawn disabled. A test that
+acts inside a wait, to show that nothing is sent there, cannot rest on the
+machine's speed. It takes a profile of its own with Playwright's clock
+(`await fresh.clock.install()` before `pairIn`) and stops the page's clock
+once the fleet has drawn what it needs (`stopClock`): the page's
+`Date.now()` then stands and none of its timers runs but as the test moves
+them (`letPass(page, SETTLE_MS)`). Under that clock the page's frames are
+timers too, so what a screen does once a drawing is painted waits for
+`letPass(page, FRAMES_MS)`: an item opened while the clock stands shows only
+then, and a sheet's dialog opens only then. What hera is asked meanwhile is
+signed by the stopped clock, which hera takes within 60 s of its own, so the
+clock is stopped for seconds, and `page.clock.resume()` comes before the
+test waits for a pane. `pressAtRest` is a press of the mouse with no move
+before it, `buttonAt(row, point)` says which of a row's buttons stands at a
+point and how it is drawn, whatever the pointer's state, and
+`itemWrites(seen)` is every POST under `/v1/items/`, for a test that says
+nothing was written.
+
+What the cases of these waits found of hera and of the fleet:
+
+- **hera paces a device.** One device has two risky answers a minute, five
+  typed operations at once and fifteen a minute, an undone one counted too,
+  and 30 reads of an item a minute (`gateway/agent_inbox/limits.py`); one
+  beyond is answered 429, with the browser's line in the console. A case
+  that answers and undoes several times, or that follows such cases, pairs
+  a device of its own (`fresh`, `pairIn`), and answers a protected poll, which
+  is no risky answer of that budget, where it needs more than two.
+- **The stream's order is by `since`,** oldest first, and a fresh menu or
+  dialog has a `since` of its own: which item stands first, and so which
+  item a pass moves on to, depends on what the specs before left open. A
+  case that acts on the item a pass moves on to holds the pass to items of
+  its own by the stream's filter, or asserts which item it came to.
+- **A case that answers a declared question ends once the session's pane
+  holds the answer.** A session's next question takes the place of its
+  last, and in the one run where a question was declared for a session a
+  moment after an answer to its last one had been sent, still held, the new
+  question's row never came.
+- **A row that slides under a pointer at rest when the list's last row
+  leaves is answered by a second press.** Where the list is longer than its
+  scroller and scrolled to its end, the last row's answer takes that row
+  out, the browser brings the scroller back by its height, and the row
+  above stands where the answered one stood, its place in the list
+  unchanged: so it does not wait, and a press of its own there, with no
+  move of the pointer, answers it. It is a finding against the list's
+  stillness, not yet ruled on;
+  `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` of
+  `e2e/stream.spec.ts` is the case that must hold once it is, marked
+  `test.fixme` until then.
 
 **The gateway's limit by address.** Every test of a run comes from one
 address, which the gateway gives 300 requests a minute with bursts of 60
