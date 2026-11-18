@@ -393,8 +393,11 @@ export class InboxApp {
       if (error instanceof DecodeError) await cache.empty().catch(() => undefined);
     }
     const client = this.#clientFor({ deviceId: key.deviceId, privateKey: key.privateKey, point: key.point });
+    // C5.1's check is a development build's (7.6 item 5): it runs while hera says it is the development gateway, on
+    // what the engine brings and on what the session reads itself.
+    const checkDigests = (): boolean => this.health.get()?.gateway?.env === "dev";
     const session = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks, channel: this.#channel,
-      deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now });
+      deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, checkDigests, onDigestMismatch: this.#fn.onDigestMismatch });
     await session.start(kept ?? NO_CACHE);
     // The session's changes, each after the one before it has been taken.
     let taken: Promise<void> = Promise.resolve();
@@ -414,8 +417,7 @@ export class InboxApp {
         taken = taken.then(() => session.changed(change)).catch((error: unknown) => this.#sessionFault(error));
       },
       onRevoked: () => this.#revoked(inForce),
-      // C5.1's check is a development build's (7.6 item 5): it runs while hera says it is the development gateway.
-      checkDigests: () => this.health.get()?.gateway?.env === "dev",
+      checkDigests,
       onDigestMismatch: this.#fn.onDigestMismatch,
       onFault: this.#fn.onFault,
     });
