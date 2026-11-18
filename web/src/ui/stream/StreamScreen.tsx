@@ -348,10 +348,11 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
 
   // The menu that is open is its row's: one whose row is not drawn is none,
   // and neither is one whose row has been drawn anew for another version
-  // since it was opened (stream/stillness.ts), which the drawing itself says.
+  // since it was opened (stream/stillness.ts's menuStands), which the
+  // drawing itself says.
   const menuNow = (): string | null => {
     const menu = menuOf.value;
-    return menu !== null && writes.item(menu.id) !== null && menuStands(menu, writes.still.movesOf(menu.id)) ? menu.id : null;
+    return menu !== null && menuStands(menu, writes.still.movesOf(menu.id)) ? menu.id : null;
   };
   // Whether anything stands over the list.
   const covered = (): boolean => filterOpen.value || reviewOpen.value || menuNow() !== null;
@@ -590,8 +591,9 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
 
   // The selection follows its row: it is cleared once that row takes no
   // key, and when the row was drawn anew for another version. And a menu
-  // that stands no more, its row drawn for another version than it was
-  // opened on, is shut for good.
+  // that stands no more, its row no longer drawn or drawn for another
+  // version than it was opened on, is shut for good, so that it does not
+  // open again by itself when the row comes back.
   useEffect(() => {
     selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));
     const menu = menuOf.value;

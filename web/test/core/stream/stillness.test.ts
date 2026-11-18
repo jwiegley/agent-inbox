@@ -435,4 +435,23 @@ describe("a row whose version changed under John (U2, U17)", () => {
     expect(menuStands(menu, list.still.movesOf(POLL))).toBe(false);
     expect(menuStands({ id: SECOND, moves: 0 }, list.still.movesOf(SECOND))).toBe(true);
   });
+
+  // N2 (ruling Q14): a menu whose row left was hidden and never shut, so
+  // that when the item came back, refused or undone, the menu opened again by
+  // itself and took the focus. A menu whose row is not drawn stands no more:
+  // it is shut, and the row that comes back, at the count it left with, has none.
+  it("aMenuWhoseRowIsNoLongerDrawnStandsNoMore", () => {
+    const list = settled([first, second]);
+    const menu = { id: POLL, moves: list.drawn.digestMovesOf(POLL) };
+    expect(menuStands(menu, list.still.movesOf(POLL))).toBe(true);
+    // John answers the row from its menu: its item is sending, and the row is gone.
+    list.update([first, second], { ...NO_MARKS, sending: new Set([POLL]) });
+    expect([list.still.movesOf(POLL), menuStands(menu, list.still.movesOf(POLL))]).toEqual([null, false]);
+    // hera refuses, and the row is back as it was: a menu that had been kept would stand again, unasked.
+    list.update([first, second]);
+    expect([list.still.movesOf(POLL), menu.moves]).toEqual([0, 0]);
+    // The same for a row in a group that is shut, and one the filter hides.
+    const grouped = settled([first, item("clio-menu")], down);
+    expect(menuStands({ id: CLIO_MENU, moves: 0 }, grouped.still.movesOf(CLIO_MENU))).toBe(false);
+  });
 });

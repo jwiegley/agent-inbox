@@ -74,11 +74,14 @@ export interface PlacedRow { id: string; place: number; moves: number }
 export interface OpenMenu { id: string; moves: number }
 
 // Whether the menu `menu` still stands, given how many times its row's
-// version has moved by now (RowStillness's movesOf): not once the row is
-// drawn for another version than the one the menu was opened on, whose
-// entries would be the new version's under John's pointer.
+// version has moved by now (RowStillness's movesOf), null for a row that is
+// not drawn: not once the row is drawn for another version than the one the
+// menu was opened on, whose entries would be the new version's under John's
+// pointer; and not once its row is no longer drawn. A menu that stands no
+// more is shut for good: were it only hidden, it would open again by itself,
+// and take the focus, when the row came back.
 export function menuStands(menu: OpenMenu, moves: number | null): boolean {
-  return moves === null || moves === menu.moves;
+  return moves === menu.moves;
 }
 
 // The place of each item's row in `screen`, counted down the list as it is

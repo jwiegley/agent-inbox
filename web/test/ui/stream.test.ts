@@ -1237,7 +1237,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));");
     // A row's menu is the menu of the version it was opened on (stillness.ts's menuStands): the drawing says whether it stands, and one that does not is shut.
     expect(text).toContain("menuOf.value = { id: itemId, moves: drawn.digestMovesOf(itemId) };");
-    expect(text).toContain("return menu !== null && writes.item(menu.id) !== null && menuStands(menu, writes.still.movesOf(menu.id)) ? menu.id : null;");
+    expect(text).toContain("return menu !== null && menuStands(menu, writes.still.movesOf(menu.id)) ? menu.id : null;");
     expect(text).toContain("if (menu !== null && !menuStands(menu, writes.still.movesOf(menu.id))) menuOf.value = null;");
     expect(text).toContain("void session.flow.undo();");
     // One row reads as selected: the row the detail shows while it shows one, and otherwise the keys' row (selection.ts's selectedRow).
