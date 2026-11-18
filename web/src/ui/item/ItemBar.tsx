@@ -28,15 +28,18 @@ export interface MenuEntry { act: MenuAct; name: string; enabled: boolean; dange
 
 // The menu of `item`, in order (S6.9).
 // - Mark read, on anything but a chat, and Not a question, on anything but a
-//   notice: each while the item is in the stream.
+//   notice and a chat, as the row's menu has them (rowActions.ts): each while
+//   the item is in the stream. hera refuses every read of a chat, which
+//   leaves with Done for now (`use_done`).
 // - Copy id, always.
 // - Chat with the session, where Chat opens the session's chat and types nothing (escapeAction.ts).
 // - Drop, for a steward's question whose Drop the gateway enables, while the item is in the stream.
 export function itemMenu(item: Item): MenuEntry[] {
   const inStream = item.stream !== null;
   const entries: MenuEntry[] = [];
-  if (!isChatId(item.id)) entries.push({ act: "read", name: L.markReadAction, enabled: inStream, danger: false });
-  if (item.kind !== "notice") entries.push({ act: "noise", name: L.notAQuestionAction, enabled: inStream, danger: false });
+  const chat = isChatId(item.id);
+  if (!chat) entries.push({ act: "read", name: L.markReadAction, enabled: inStream, danger: false });
+  if (item.kind !== "notice" && !chat) entries.push({ act: "noise", name: L.notAQuestionAction, enabled: inStream, danger: false });
   entries.push({ act: "copy", name: L.copyIdAction, enabled: true, danger: false });
   if (chatAction(item) === "openChat") entries.push({ act: "chat", name: L.chatWithSession, enabled: true, danger: false });
   if (item.source === "steward" && item.escapes.drop?.enabled === true) entries.push({ act: "drop", name: L.dropQuestion, enabled: inStream, danger: true });

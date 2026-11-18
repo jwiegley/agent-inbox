@@ -230,6 +230,11 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
     const entries = (of: Item): [string, string, boolean][] => itemMenu(of).map((entry) => [entry.act, entry.name, entry.enabled]);
     expect(entries(item("c17-poll"))).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true]]);
     expect(entries(item("notice-stall"))).toEqual([["read", "Mark read", true], ["copy", "Copy id", true]]);
+    // A chat has neither: hera refuses every read of one, Not a question's among them (422 `use_done`), as the row's menu has it (the residual round's C2).
+    const chat = item("chat-discussion");
+    expect([chat.id.startsWith("chat:"), chat.kind, chat.stream !== null]).toEqual([true, "chat", true]);
+    expect(entries(chat).map(([act]) => act)).not.toContain("noise");
+    expect(entries(chat)[0]).toEqual(["copy", "Copy id", true]);
     // Out of the stream nothing is marked; a steward's question has Chat with the session where its Chat opens one, and Drop where the gateway enables it.
     expect(entries(item("c17-poll", { stream: null }))).toEqual([["read", "Mark read", false], ["noise", "Not a question", false], ["copy", "Copy id", true]]);
     const steward = item("steward-ready");
