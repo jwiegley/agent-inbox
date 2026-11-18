@@ -1020,7 +1020,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   it("theScreenReadsThePagesLinkAndMakesItsArrivalOnce", () => {
     expect(text).toContain("const tag = link.tag;");
     expect(text).toMatch(/if \(row === undefined\) return;\n\s+link\.made\(\);\n\s+row\.scrollIntoView\(\{ block: "center" \}\);\n\s+arrived\.value = found\.itemId;/);
-    expect(text.match(/scrollIntoView\(/g)).toHaveLength(1);
+    expect(text.match(/scrollIntoView\(\{ block: "center" \}\)/g)).toHaveLength(1);
     expect(text).toContain("}, ARRIVED_FOR_MS);");
     // No tag is kept by the screen, and none is taken as a prop: only the page's own value.
     expect(text).not.toMatch(/arrivalTag|useRef\(link|useRef\(arrival/);
@@ -1113,15 +1113,27 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("if (keys.current === taker) keys.current = null;");
     expect(text).toContain("const effect = selection.effect(action, {");
     expect(text).toContain("item: (id) => asDrawn.current.items.get(id) ?? null, local: session.local.get(),");
+    // A key that writes is judged on where the focus is and whether the selected row is in the scroller's box, each read off the page at the press (selection.ts holds the rule).
+    expect(text).toContain("unreachable: (id) => asDrawn.current.grouped.has(id), focused: focusedRow, inView,");
+    expect(text).toMatch(/if \(active === null \|\| list\.current\?\.contains\(active\) !== true\) return null;\n\s+return active\.closest\("li\[data-item\]"\)\?\.getAttribute\("data-item"\) \?\? null;/);
+    expect(text).toContain('const row = rowOf(itemId)?.getBoundingClientRect(), box = list.current?.closest(".scroll")?.getBoundingClientRect();');
+    expect(text).toContain("return row !== undefined && box !== undefined && rowInView(row, box);");
+    // A selected row takes the focus and is brought into view, though it had the focus already.
+    expect(text).toMatch(/row\?\.querySelector\("button"\)\?\.focus\(\);\n\s+row\?\.scrollIntoView\(\{ block: "nearest" \}\);/);
+    // A row that takes the focus takes the selection.
+    expect(text).toContain("if (id !== null) selection.focused(id, stream, openGroups.value);");
+    expect(text).toContain("onPointerDown={pressed} onFocusIn={focusTaken}>");
     expect(text).toContain("selection.follow(stream, openGroups.value);");
     expect(text).toContain("void session.flow.undo();");
-    // The selected row is drawn as the row the detail shows is.
-    expect(text).toContain("selected={row.itemId === shownId || row.itemId === selectedId}");
+    // One row reads as selected: the row the detail shows while it shows one, and otherwise the keys' row (selection.ts's selectedRow).
+    expect(text).toContain("const marked = selectedRow(shownId, selectedId);");
+    expect(text.match(/selected=\{row\.itemId === marked\}/g)).toHaveLength(2);
+    expect(text).not.toMatch(/selected=\{[^}]*(shownId|selectedId)/);
   });
 
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {
     expect(text).toContain("const screen = streamScreen({");
-    expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed}>');
+    expect(text).toContain('<div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onFocusIn={focusTaken}>');
     expect(text).toContain('<h2 class="run-head label" data-run={run} data-testid={"run-" + run}>');
     expect(text).toContain("if (rows.length === 0) return null;");
     expect(text).toContain("{screen.clear !== null && <EndLine line={screen.clear} />}");

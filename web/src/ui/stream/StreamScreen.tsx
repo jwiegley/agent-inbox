@@ -24,6 +24,10 @@
 //   on a row (SwipeRow.tsx), whose answer is the session's swipe answer;
 // - the selected row, which the keys act on (section 8): the page's one key
 //   listener hands this screen the key map's actions while it is in front.
+//   A row that takes the focus takes the selection, and the screen reads off
+//   the page, at each press, which row holds the focus and whether the
+//   selected row is within the scroller's box: a key writes only there
+//   (stream/selection.ts).
 //
 // An answer from a row is made on the version of the row as it is drawn (7.6
 // item 4): the items the list's rows were last drawn from are kept, and the
@@ -59,7 +63,7 @@ import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
 import { ARRIVED_FOR_MS, headerParts, rowOfTag, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ScreenRow } from "../../core/stream/screen";
-import { StreamSelection } from "../../core/stream/selection";
+import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
@@ -473,17 +477,44 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     void session.flow.write({ type: "readBatch", ids }, null);
   };
 
-  // The selected row's control takes the focus, which brings the row into
-  // view and shows the row's own buttons.
+  // The row of the item `itemId`, as it stands in the list.
+  const rowOf = (itemId: string): Element | undefined => [...(list.current?.querySelectorAll("li[data-item]") ?? [])].find((one) => one.getAttribute("data-item") === itemId);
+
+  // The selected row's control takes the focus, which shows the row's own
+  // buttons, and the row is brought into view: a row that had the focus
+  // already is not scrolled to by being given it again.
   const focusRow = (itemId: string): void => {
-    const row = [...(list.current?.querySelectorAll("li[data-item]") ?? [])].find((one) => one.getAttribute("data-item") === itemId);
+    const row = rowOf(itemId);
     row?.querySelector("button")?.focus();
+    row?.scrollIntoView({ block: "nearest" });
+  };
+
+  // The id of the item whose row holds the focus; null while the focus is in no row of the list.
+  const focusedRow = (): string | null => {
+    const active = document.activeElement;
+    if (active === null || list.current?.contains(active) !== true) return null;
+    return active.closest("li[data-item]")?.getAttribute("data-item") ?? null;
+  };
+  // Whether the row of the item `itemId` is within the scroller's box, as the two stand now. A row that is not drawn, or one with no scroller to stand in, is not.
+  const inView = (itemId: string): boolean => {
+    const row = rowOf(itemId)?.getBoundingClientRect(), box = list.current?.closest(".scroll")?.getBoundingClientRect();
+    return row !== undefined && box !== undefined && rowInView(row, box);
+  };
+  // A row that takes the focus takes the selection (section 8), by Tab or by
+  // a press as by J and K, so that the focus and the selection are one
+  // cursor: a key acts on the row John is on.
+  const focusTaken = (event: FocusEvent): void => {
+    const id = event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;
+    if (id !== null) selection.focused(id, stream, openGroups.value);
   };
 
   // An action of the key map, while this screen is in front (section 8); it
   // says whether the key was taken. Escape shuts what stands over the list,
   // and then ends Select. Every other is the selection's to judge: an answer
-  // goes by the keyboard's path, on the version of the row as it is drawn.
+  // goes by the keyboard's path, on the version of the row as it is drawn. A
+  // key that writes is given only while the focus is inside the selected row
+  // and that row is within the scroller's box; otherwise the selection makes
+  // it a `select`, which gives that row the focus and brings it into view.
   const onKey = (action: KeyAction): boolean => {
     stream.touched(now());
     if (action.type === "escape") {
@@ -494,7 +525,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     }
     const effect = selection.effect(action, {
       model: stream, openGroups: openGroups.value, item: (id) => asDrawn.current.items.get(id) ?? null, local: session.local.get(),
-      unreachable: (id) => asDrawn.current.grouped.has(id),
+      unreachable: (id) => asDrawn.current.grouped.has(id), focused: focusedRow, inView,
     });
     if (effect === null) return false;
     switch (effect.type) {
@@ -551,6 +582,8 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   // The row of the item the detail shows, among the stream's rows.
   const shownId = shownTag === null ? null : stream.rows.find((item) => item.tag === shownTag)?.id ?? null;
   const selectedId = signalOf(selection.selected).value;
+  // The one row that reads as selected.
+  const marked = selectedRow(shownId, selectedId);
   const menuId = menuNow();
   const picked = picking.value;
   const filtering = filterOpen.value;
@@ -601,10 +634,10 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
         const isFading = row.type === "departing" && fading.value.has(row.itemId);
         // A row that offers nothing, as one kept after its item left, is a plain row: nothing swipes it.
         if (controls === undefined) return <Row key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null}
-          selected={row.itemId === shownId || row.itemId === selectedId} arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} />;
+          selected={row.itemId === marked} arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} />;
         // Any other is one a finger swipes; a mouse and a pen have its buttons and its menu.
         return (
-          <SwipeRow key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null} selected={row.itemId === shownId || row.itemId === selectedId}
+          <SwipeRow key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null} selected={row.itemId === marked}
             arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} controls={controls} slot={swipes} onSwipeAnswer={swipeAnswer} />
         );
       }
@@ -616,7 +649,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   };
 
   return (
-    <div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed}>
+    <div class="stream" data-testid="stream" data-holding={holding.value ? "true" : undefined} ref={list} onPointerDown={pressed} onFocusIn={focusTaken}>
       <Pill line={screen.pill} onShow={showHeld} />
       <div class="stream-tools">
         <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>

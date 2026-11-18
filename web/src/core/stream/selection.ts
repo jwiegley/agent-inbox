@@ -10,6 +10,16 @@
 // what the row's swipe could answer (rowKeyAnswer): on a risky or protected
 // item, and on any other the row may not answer, the key opens the item,
 // where an answer is armed first (S6.7).
+//
+// And a key that writes, an answer's or Mark read's, writes only what John
+// is looking at: while the focus is inside the selected row and that row is
+// within the scroller's box. Tab moves the focus alone, and a wheel scrolls
+// the selected row away under a pointer that rests on another; a row under
+// the focus or the pointer shows its own `1 2 3`, and a digit pressed there
+// would answer the selected row, unseen. Such a key selects the row instead,
+// which brings it into view with the focus, and the next press writes. So
+// that the two seldom part, a row that takes the focus takes the selection
+// (focused); and one row reads as selected (selectedRow).
 import type { KeyAction } from "../app/keyMap";
 import { Cell } from "../observe";
 import { isChatId } from "../wire/item";
@@ -20,7 +30,8 @@ import { rowKeyAnswer } from "./rowActions";
 
 // What a key comes to on the stream; null for a key that does nothing there.
 //
-// - select: the row of the item `id` becomes the selected one.
+// - select: the row of the item `id` becomes the selected one, takes the
+//   focus and is brought into view.
 // - open: the item `id` is opened.
 // - answer: the item `id` is answered with the option `key`, from the keyboard.
 // - read: the item `id` is marked read.
@@ -30,10 +41,39 @@ export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "o
 
 // What an effect is judged on: the model, whose rows the keys move through;
 // the unreachable hosts' groups that are open; the item of an id as its row
-// is drawn, or null where the page holds none; the device's own marks; and
-// whether an item's row stands in its unreachable host's group.
+// is drawn, or null where the page holds none; the device's own marks;
+// whether an item's row stands in its unreachable host's group; the id of
+// the item whose row holds the focus, null while no row of the list does;
+// and whether the row of an item is within the scroller's box (rowInView).
+// The last two are the screen's to read off the page, at the press.
 export interface StreamKeyParams { model: StreamModel; openGroups: ReadonlySet<string>; item: (id: string) => Item | null; local: LocalState;
-  unreachable: (id: string) => boolean }
+  unreachable: (id: string) => boolean; focused: () => string | null; inView: (id: string) => boolean }
+
+// The top and the bottom of a box, in CSS pixels down the window.
+export interface Span { top: number; bottom: number }
+
+// How far a row may stand past an edge of its scroller's box and still be
+// within it: a pixel, since a box's edges fall between pixels.
+const EDGE = 1;
+
+// Whether the row whose box is `row` is within the scroller's box `box`, so
+// that John sees what a key would write to: the whole of the row; and of a
+// row taller than the box, as much as the box holds. False for a row or a
+// box with no height, and for a measure that is no number: what cannot be
+// shown to be on screen is not.
+export function rowInView(row: Span, box: Span): boolean {
+  const height = row.bottom - row.top, room = box.bottom - box.top;
+  if (!(height > 0) || !(room > 0)) return false;
+  const seen = Math.min(row.bottom, box.bottom) - Math.max(row.top, box.top);
+  return seen >= Math.min(height, room) - EDGE;
+}
+
+// The id of the item whose row reads as selected, one row at most: the row
+// of the item the detail shows, `shown`, while it shows one, since the keys
+// are then that item's screen's; otherwise the keys' own row, `keyed`.
+export function selectedRow(shown: string | null, keyed: string | null): string | null {
+  return shown ?? keyed;
+}
 
 export class StreamSelection {
   // The id of the item whose row is selected; null while none is.
@@ -45,6 +85,14 @@ export class StreamSelection {
   follow(model: StreamModel, openGroups: ReadonlySet<string>): void {
     const selected = this.selected.get();
     if (selected !== null && !model.keyedIds(openGroups).includes(selected)) this.selected.set(null);
+  }
+
+  // The row of the item `id` took the focus, by Tab or by a press: it is the
+  // selected row from then on, where it takes keys, so that the focus and
+  // the selection are one cursor however the focus moves. A row that takes
+  // no key, as one kept after its item left, leaves the selection as it is.
+  focused(id: string, model: StreamModel, openGroups: ReadonlySet<string>): void {
+    if (id !== this.selected.get() && model.keyedIds(openGroups).includes(id)) this.selected.set(id);
   }
 
   // What `action` comes to. It changes nothing: the selection is set by the
@@ -61,6 +109,10 @@ export class StreamSelection {
   // - markReadOrDone: marks the selected notice or question read. On a chat
   //   it does nothing here: Done for now is the chat's own.
   // - undo: undoes, whatever is selected.
+  //
+  // An answer and a read are writes, and are given only while the focus is
+  // inside the selected row and that row is within the scroller's box
+  // (#seen); otherwise the key selects that row, and writes nothing.
   //
   // A key that acts on the selected row does nothing while none is selected,
   // while the selected row takes no key, and for an item the page holds no
@@ -84,17 +136,25 @@ export class StreamSelection {
         const item = this.#selectedItem(p);
         if (item === null) return null;
         const key = rowKeyAnswer(item, p.local, p.unreachable(item.id), action);
-        return key === null ? { type: "open", id: item.id } : { type: "answer", id: item.id, key };
+        if (key === null) return { type: "open", id: item.id };
+        return this.#seen(item.id, p) ? { type: "answer", id: item.id, key } : { type: "select", id: item.id };
       }
       case "markReadOrDone": {
         const item = this.#selectedItem(p);
-        return item === null || isChatId(item.id) ? null : { type: "read", id: item.id };
+        if (item === null || isChatId(item.id)) return null;
+        return this.#seen(item.id, p) ? { type: "read", id: item.id } : { type: "select", id: item.id };
       }
       case "undo":
         return { type: "undo" };
       default:
         return null;
     }
+  }
+
+  // Whether a key may write to the selected row, of the item `id`: the focus
+  // is inside that row, and the row is within the scroller's box.
+  #seen(id: string, p: StreamKeyParams): boolean {
+    return p.focused() === id && p.inView(id);
   }
 
   // The item of the selected row, as it is drawn; null while no row is
