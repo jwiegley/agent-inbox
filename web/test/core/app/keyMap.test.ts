@@ -389,6 +389,18 @@ describe("the key map, on what no Swift test holds", () => {
     expect([0, 1, 2, 3].map((index) => picked(choose(index), declared))).toEqual(["A", "B", "C", null]);
   });
 
+  // The fix wave's ruling R5 (the review's M6): a risky yes/no whose refusing
+  // option begins Deny or Reject has it first on the bar (S6.4), and N arms it.
+  it("yAndNReadDenyAndRejectAsRefusingAndTheBarPutsThemFirst", () => {
+    const risky = sample(YESNO);
+    const allow = { ...risky, options: [{ ...numbered(1)[0], key: "1", label: "Allow once" }, { ...numbered(1)[0], key: "2", label: "Deny" }] as ItemOption[] };
+    expect([options(shown(allow).bar).armed, options(shown(allow).bar).buttons.map((b) => b.key)]).toEqual([true, ["2", "1"]]);
+    expect([picked(YES, allow), picked(NO, allow)]).toEqual(["1", "2"]);
+    const reject = { ...risky, options: [{ ...numbered(1)[0], key: "1", label: "Approve" }, { ...numbered(1)[0], key: "2", label: "Reject and say why" }] as ItemOption[] };
+    expect(options(shown(reject).bar).buttons.map((b) => b.key)).toEqual(["2", "1"]);
+    expect([picked(YES, reject), picked(NO, reject)]).toEqual(["1", "2"]);
+  });
+
   it("every digit from 1 to 9 chooses by its place, and no other character does", () => {
     for (const context of [stream, onItem])
       expect(["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((k) => keyAction(press(k), context))).toEqual(

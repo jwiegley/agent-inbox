@@ -109,16 +109,15 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
 // order only among letters, a steward's and a declared poll's; one only the
 // sheet of every option shows among them. For `yes` a yes/no's affirming
 // option and for `no` its refusing one, the option whose label begins with
-// the word `no` or `cancel` (isRefusing), wherever the bar puts them. Null
-// for any other action, for an
-// option that is disabled or not there, and wherever the bar offers no
-// answers: an item the device cannot act on (deviceCanAct), a withheld
-// Positron item, one whose answer is on its way or queued, one that left the
-// stream or changed on screen, a steward's whose steward is not ready, a
-// notice. Whether the option answers at once or is armed first is the bar's
-// `armed` (S6.7); an armed option only the sheet lists then shows on the
-// panel with the bar's (optionButtons), so that Return answers no option the
-// panel does not show.
+// one of the gateway's four refusing words (isRefusing), wherever the bar
+// puts them. Null for any other action, for an option that is disabled or
+// not there, and wherever the bar offers no answers: an item the device
+// cannot act on (deviceCanAct), a withheld Positron item, one whose answer
+// is on its way or queued, one that left the stream or changed on screen, a
+// steward's whose steward is not ready, a notice. Whether the option answers
+// at once or is armed first is the bar's `armed` (S6.7); an armed option
+// only the sheet lists then shows on the panel with the bar's
+// (optionButtons), so that Return answers no option the panel does not show.
 export function optionFor(action: KeyAction, screen: ShownScreen): OptionButton | null {
   const bar = screen.bar;
   if (bar.type !== "options") return null;

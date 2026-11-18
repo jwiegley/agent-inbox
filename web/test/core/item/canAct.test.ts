@@ -117,6 +117,19 @@ describe("what Reply and Chat do, and what the device can act on", () => {
     expect(isRefusing(option(null)), "an option without a label").toBe(false);
   });
 
+  // The fix wave's ruling R5 (the review's M6): what refuses is read by the
+  // four words the gateway classes a menu as a yes/no by, No, Cancel, Deny
+  // and Reject, each a whole word at the label's start
+  // (gateway/agent_inbox/shape/cards.py, `_REFUSING`), so that `Allow once /
+  // Deny`, which the gateway serves as a yes/no, has its refusing option
+  // here too. The Swift, and the plan after it, read No and Cancel alone.
+  it("an option refuses when its label begins with one of the gateway's four refusing words", () => {
+    for (const label of ["Deny", "Reject", "Deny and tell Claude why", "Reject \u2014 discard", "deny", "REJECT", "Deny.", "No", "Cancel"])
+      expect(isRefusing(option(label)), label).toBe(true);
+    for (const label of ["Denying", "Rejected", "Denial", "Rejects", "Do not deny", "Allow once", "Confirm", "Proceed", "Approve", "Submit", "Yes", "Not now", "Never"])
+      expect(isRefusing(option(label)), label).toBe(false);
+  });
+
   // The fix wave's ruling R1: the one rule for a digit, the screen's and the row's.
   it("a digit names the option of its number, and a place only among letters", () => {
     const keyed = (...keys: string[]): ItemOption[] => keys.map((key) => ({ ...option(key), key }));

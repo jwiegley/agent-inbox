@@ -142,11 +142,11 @@ export type RowKey = { type: "choose"; index: number } | { type: "yes" } | { typ
 // option at that place in the producer's order (optionAtDigit, the screen's
 // rule too): wherever the swipe put it and whether or not the swipe shows
 // it. Y is a yes/no's affirming option and N its refusing one, the option
-// whose label begins with the word `no` or `cancel` (isRefusing), wherever
-// they stand; and neither
-// answers unless the item is a yes/no of two options of which exactly one
-// refuses, as the native key map reads one (KeyMap.option). null for an
-// option that is disabled or not there.
+// whose label begins with one of the gateway's four refusing words
+// (isRefusing), wherever they stand; and neither answers unless the item is
+// a yes/no of two options of which exactly one refuses, as the native key
+// map reads one (KeyMap.option). null for an option that is disabled or not
+// there.
 export function rowKeyAnswer(item: Item, local: LocalState, hostUnreachable: boolean, key: RowKey): string | null {
   if (!mayAct(item, local, hostUnreachable) || !hasAnswerableQuestion(item)) return null;
   const options = item.options ?? [];

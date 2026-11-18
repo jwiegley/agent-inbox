@@ -51,11 +51,17 @@ export function optionAtDigit(options: readonly ItemOption[], index: number): It
   return options.find((option) => option.key === digit) ?? null;
 }
 
-// Whether `option` refuses: its label begins with the word `no` or `cancel`,
-// in any case. `\b` is the boundary between a word character (an ASCII
-// letter or digit, or `_`) and any other, so `No, then chat` and `Cancel`
-// refuse, and `Nope` and `Cancelled` do not. An option without a label does
+// Whether `option` refuses: its label begins with one of the words `no`,
+// `cancel`, `deny` or `reject`, in any case. They are the four words by
+// which the gateway classes a menu of two options as a yes/no, its second
+// option refusing (gateway/agent_inbox/shape/cards.py, `_REFUSING`: `Allow
+// once / Deny` is a yes/no there), so that such an item has its refusing
+// option here too: N picks it, and a risky or protected yes/no shows it
+// first (S6.4). The native app and the plan read `no` and `cancel` alone.
+// `\b` is the boundary between a word character (an ASCII letter or digit,
+// or `_`) and any other, so `No, then chat`, `Cancel` and `Deny` refuse, and
+// `Nope`, `Cancelled` and `Denying` do not. An option without a label does
 // not.
 export function isRefusing(option: ItemOption): boolean {
-  return option.label !== null && /^(no|cancel)\b/i.test(option.label);
+  return option.label !== null && /^(no|cancel|deny|reject)\b/i.test(option.label);
 }

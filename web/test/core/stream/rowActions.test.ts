@@ -543,6 +543,17 @@ describe("the key a digit, Y or N answers on the selected row (section 8)", () =
     expect([keyOf(noFirst, choose(0)), keyOf(noFirst, choose(1))]).toEqual(["1", "2"]);
   });
 
+  // The fix wave's ruling R5 (the review's M6): what refuses is read by the gateway's four words, Deny and Reject among them.
+  it("yAndNReadDenyAndRejectAsRefusing", () => {
+    const allow = yesno([option("1", "Allow once"), option("2", "Deny")]);
+    expect([keyOf(allow, YES), keyOf(allow, NO)]).toEqual(["1", "2"]);
+    const rejectFirst = yesno([option("1", "Reject"), option("3", "Approve")]);
+    expect([keyOf(rejectFirst, YES), keyOf(rejectFirst, NO)]).toEqual(["3", "1"]);
+    // Two refusing words are no plain yes/no.
+    const both = yesno([option("1", "Deny"), option("2", "Cancel")]);
+    expect([keyOf(both, YES), keyOf(both, NO)]).toEqual([null, null]);
+  });
+
   it("yAndNAnswerNothingWhereTheMeaningIsNotPlain", () => {
     const unplain: [string, Item][] = [
       ["a poll", poll({ options: [option("1", "Yes"), option("2", "No")] })],
