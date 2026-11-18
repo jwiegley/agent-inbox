@@ -8,7 +8,9 @@
 // one text, and the records of its outbox read from it; and what several
 // specs find and do on the item's screen and a row: an option by its key, a
 // row's mark `queued` and the answers it offers, the way back to the stream,
-// and a pointer held down.
+// and a pointer held down. And the waits of the page that a test respects,
+// by the client's own constants, with the page's clock stopped and let pass
+// for the tests that act inside one.
 //
 // Every interception here rests on the fixtures' rule that a page of an
 // ordinary spec is controlled by no service worker (fixtures.ts,
@@ -19,6 +21,8 @@
 // the request was cut.
 import { expect } from "@playwright/test";
 import type { BrowserContext, Locator, Page, Request, Route } from "@playwright/test";
+import { SETTLE_MS } from "../../src/core/settle";
+import { CHANGED_SETTLE_MS, LIST_SETTLE_MS } from "../../src/core/stream/stillness";
 import { LIVE_WAIT_MS, paced, takeViolations, VISIBILITY } from "../fixtures";
 import type { Guard } from "../fixtures";
 
@@ -175,6 +179,8 @@ export interface Watched {
   bodies(method: string, pathEnds: string): unknown[];
   // What those requests were answered, in order: an answer joins once its body has been read, its `json` null where it is no JSON.
   responses(method: string, pathEnds: string): { status: number; json: unknown }[];
+  // The path of every request made so far by `method`, in order.
+  paths(method: string): string[];
 }
 
 // Every request of `context` from now on, and every answer to one, a request
@@ -201,7 +207,16 @@ export function watch(context: BrowserContext): Watched {
   return {
     bodies: (method, pathEnds) => named(asked, method, pathEnds).map((one) => one.body),
     responses: (method, pathEnds) => named(answered, method, pathEnds).map((one) => ({ status: one.status, json: one.json })),
+    paths: (method) => asked.filter((one) => one.method === method).map((one) => one.path),
   };
+}
+
+// The writes to items among what `seen` noted: the path of every POST under
+// `/v1/items/`, in order, an answer's, a Reply's, a Chat's, a Mark read's
+// and a steward's More and Drop among them. A test that says nothing was
+// written to any item holds this list, and not one verb's alone.
+export function itemWrites(seen: Watched): string[] {
+  return seen.paths("POST").filter((path) => path.startsWith("/v1/items/"));
 }
 
 // The waits and the times that the specs of the stream and the item share.
@@ -221,6 +236,64 @@ export const RECORDED_WAIT_MS = 20_000;
 // another's place keeps its controls waiting, its keys with them, for 300 ms
 // that begin with that frame.
 export const HAND_MS = 800;
+
+// The waits of the page that a test respects (web/README.md, "The waits a
+// spec respects"), each the client's own constant, so that a spec names the
+// wait it means and holds no number of its own: for LIST_SETTLE_MS after a
+// row came to its place in the list, or its writes grew where it stands, the
+// row's controls that start a write take nothing (src/core/stream/stillness.ts);
+// for CHANGED_SETTLE_MS after a row was drawn anew for a version with another
+// digest, no way to a write of it takes anything, a key among them (the same
+// file); and for SETTLE_MS after what can be answered on the item's screen
+// changed, its first drawing among them, its controls and its keys take
+// nothing (src/core/settle.ts, src/core/item/screenModel.ts).
+export { CHANGED_SETTLE_MS, LIST_SETTLE_MS, SETTLE_MS };
+// What a test that lets real time pass for one of those waits gives it
+// beyond its length: the page draws once more when the wait has had its time.
+export const PAST_A_WAIT_MS = 300;
+
+// Real time passed until a wait of the page's of `ms` has had its time, for
+// a test that acts only after it.
+export async function waitedOut(page: Page, ms: number): Promise<void> {
+  await page.waitForTimeout(ms + PAST_A_WAIT_MS);
+}
+
+// How far ahead of now the page's clock is stopped: Playwright's clock stops
+// at a time that is not behind it.
+const STOPPED_AHEAD_MS = 1_000;
+
+// The clock of a page whose context took Playwright's clock before its first
+// page (`await fresh.clock.install()`), stopped: from now on the page's
+// `Date.now()` stands and none of its timers runs, but as letPass moves
+// them. So a test acts inside one of the page's waits for as long as it
+// likes, whatever the machine's load, and ends the wait when it means to.
+// What hera is asked meanwhile is signed by the stopped clock, and hera takes
+// a signature made within 60 s of its own: a test stops the clock only once
+// the fleet has drawn what it waits for, and for seconds.
+export async function stopClock(page: Page): Promise<void> {
+  await page.clock.pauseAt(Date.now() + STOPPED_AHEAD_MS);
+}
+
+// The stopped clock of the page moved on by `ms`, its timers that fall due run; it stands again after.
+export async function letPass(page: Page, ms: number): Promise<void> {
+  await page.clock.runFor(ms);
+}
+
+// How much of a stopped clock a test lets pass for the page to finish what a
+// drawing began. Under Playwright's clock the page's frames are timers of
+// that clock too, and what a screen does once a drawing is painted waits for
+// one: an item's screen makes its model there, so an item opened while the
+// clock stands shows only once these have passed. It is well under the
+// shortest of the page's waits, SETTLE_MS, which begins inside it.
+export const FRAMES_MS = 100;
+
+// A press of the mouse where it rests: down and up at the point it was last
+// moved to, with no move before it, as a second click of a hand that has not
+// moved; a click of its own, the first of its count.
+export async function pressAtRest(page: Page): Promise<void> {
+  await page.mouse.down();
+  await page.mouse.up();
+}
 
 // The page's line, awaited until it is live.
 export async function live(page: Page): Promise<void> {
@@ -286,6 +359,38 @@ export function openItem(page: Page, title: string): Promise<string> {
 // The option of the key `key` on the item's screen.
 export function option(page: Page, key: string): Locator {
   return page.getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
+}
+
+// The row of the item `id`, whatever its title reads.
+export function rowOf(page: Page, id: string): Locator {
+  return page.locator('[data-testid="row"][data-item="' + id + '"]');
+}
+
+// One of a row's own buttons, by what `data-action` says of it: `answer:1`, `read`, `open`.
+export function rowButton(row: Locator, action: string): Locator {
+  return row.locator('[data-testid="row-action"][data-action="' + action + '"]');
+}
+
+// The middle of `control`, a point of the window.
+export async function middleOf(control: Locator): Promise<{ x: number; y: number }> {
+  const box = await control.boundingBox();
+  if (box === null) throw new Error("the control whose middle is asked for is not drawn");
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+// Which of the row's own buttons stands at `point` of the window, by its
+// box, whatever the pointer's state: what `data-action` says of it, whether
+// it is disabled, and what `aria-busy` says, null for no word. Null where
+// none of the row's buttons stands there.
+export function buttonAt(row: Locator, point: { x: number; y: number }): Promise<{ action: string | null; disabled: boolean; busy: string | null } | null> {
+  return row.evaluate((element, at) => {
+    for (const button of element.querySelectorAll('[data-testid="row-action"]')) {
+      const box = button.getBoundingClientRect();
+      if (at.x < box.left || at.x > box.right || at.y < box.top || at.y > box.bottom) continue;
+      return { action: button.getAttribute("data-action"), disabled: button instanceof HTMLButtonElement && button.disabled, busy: button.getAttribute("aria-busy") };
+    }
+    return null;
+  }, point);
 }
 
 // The mark `queued` of a row, and the answers that the row itself offers.
