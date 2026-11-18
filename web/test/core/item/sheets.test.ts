@@ -432,6 +432,20 @@ describe("a letter sheet's words are kept while the sheet is away", () => {
     again.choose("B");
     expect(new ConditionSheet(flow, () => changed, kept).state.get()).toMatchObject({ letter: "B", text: "only on the staging lock" });
     expect(new ConditionSheet(flow, () => steward, kept).state.get()).toMatchObject({ letter: null, text: "only on the staging lock" });
+    // A letter chosen anew in the same sheet takes the stamp of the version it is chosen on, each time: the sheet's
+    // version moves and B is chosen, it moves again and A is chosen, and A is kept as a letter of the last version.
+    const stamped = new KeptLetters();
+    let onScreen = steward;
+    const open = new ConditionSheet(flow, () => onScreen, stamped);
+    onScreen = changed;
+    open.choose("B");
+    expect(stamped.of(STEWARD)).toEqual({ letter: "B", chosenOn: changed.item, text: "", line: null, positron: false });
+    const last = show({ ...changed.item, rev: changed.item.rev + 1, ask: "drop the idle workers, keep them, or wait?", display_digest: "1".repeat(64) });
+    onScreen = last;
+    open.choose("A");
+    expect(stamped.of(STEWARD)).toEqual({ letter: "A", chosenOn: last.item, text: "", line: null, positron: false });
+    expect(new ConditionSheet(flow, () => last, stamped).state.get().letter).toBe("A");
+    expect(new ConditionSheet(flow, () => changed, stamped).state.get().letter).toBeNull();
   });
 
   // The second review of slice I: the letters' store knows the purge. A
