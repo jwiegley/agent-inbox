@@ -5,18 +5,23 @@
 // design draws it, for a menu and for a permission dialog; a notice read and
 // the pass taken to its end; a link to an item the page does not hold (D14);
 // and the screens that later plans fill. web/README.md, "The W2 runbook
-// rows", names the row each test stands for.
+// rows", names the row each test stands for. And the item's wait (S6.5; the
+// design, section 8): for SETTLE_MS after what can be answered on the screen
+// changed, its first drawing among them, neither a tap nor a key answers
+// (web/README.md, "The waits a spec respects").
 //
 // The run has one fleet, which the four projects use one after another: the
 // steward's question is asked once for each fleet, so no test here lets an
 // answer to it go, and a notice that was read stays read, so the test that
 // reads one makes its own.
-import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
+import { digestOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
-import { fleet, openForm, paneText, scan } from "./support/fleet";
+import { declare, fleet, openForm, paneHolds, paneText, scan, times } from "./support/fleet";
+import { uniqueName } from "./support/gateway";
 import {
-  goOffline, goOnline, HOLD_S, live, member, open, openItem, openStream, RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines,
-  takeSelectReports, watch, WRITE_WAIT_MS,
+  alter, backToTheStream, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, open, openItem, openStream, option,
+  question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
@@ -28,6 +33,14 @@ const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 const NO_SUCH_TAG = "0000000000000000";
 // The browser's own line in the console for hera's 404, which a tag that names no item is answered with.
 const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
+// How long a test looks for a request that must not have gone.
+const NOTHING_SENT_MS = 1_500;
+// A test of the item's wait pairs a profile of its own, whose clock it stops, and waits for the fleet's questions.
+const WAIT_TEST_MS = 240_000;
+// What a session's pane shows once it has taken option A of the poll that a test declares for it.
+const KEPT = "> Keep", LET_GO = "> Let go";
+// Every read of a declared question, whole: the path ends with the item's id, so no write to the item is named.
+const ASK_READS = "**/v1/items/ask:*";
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -207,4 +220,178 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   await expect(later).toHaveAttribute("data-view", "chat");
   await expect(page).toHaveURL(/\/item\/[0-9a-f]{16}$/);
   expect(await state()).toEqual({ v: 1, item_id: expect.stringMatching(/^chat:[0-9a-f]{8}-\d+$/) });
+});
+
+test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
+  test.setTimeout(WAIT_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  openForm("dev-permission");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("wait"));
+  const typed = times(paneText("dev-prose"), LET_GO);
+  // A protected poll of the test's own beside the permission dialog: the two risky or protected questions of the stream.
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture taps waiting?", "--option", "A|Keep", "--option", "B|Let go", "--protected", "--blocking"]);
+  scan();
+  await openStream(page);
+  const permission = question(page, "dev-permission"), item = page.getByTestId("item"), options = page.getByTestId("option"), rows = page.getByTestId("row");
+  await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const dialog = (await permission.getAttribute("data-item")) ?? "";
+  // The pass walks the stream under its filter, here those two questions alone, whichever stands first: the item
+  // it moves on to from the one is the other.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.locator('[data-testid="filter-kind"][data-kind="yesno"]').check();
+  await page.getByTestId("filter-risky").check();
+  await page.getByTestId("filter-done").click();
+  await expect(rows).toHaveCount(2);
+  const [first = "", second = ""] = await rows.evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
+  expect([first, second].sort(), "the two questions under the filter").toEqual([asked, dialog].sort());
+  // The option a tap answers each with: the dialog's Yes, and the poll's second.
+  const key = (of: string): string => (of === dialog ? "1" : "B");
+  const write = (of: string): string => "/v1/items/" + of + "/answer";
+  // The options of the item on screen, each drawn waiting: disabled, and saying that it is busy.
+  const wait = async (): Promise<void> => {
+    await expect(options).toHaveCount(2);
+    for (const one of await options.all()) {
+      await expect(one).toBeDisabled();
+      await expect(one).toHaveAttribute("aria-busy", "true");
+    }
+  };
+
+  // The page's clock stands from here on: SETTLE_MS begin with an item's drawing, and none of them passes unasked.
+  await stopClock(page);
+  // The item's first drawing, as after a tap on its row: its options wait, and a tap at once on one, as the second
+  // of a double tap that lands there, sends nothing.
+  await rowOf(page, first).getByTestId("row-open").click({ position: ROW_START });
+  await letPass(page, FRAMES_MS);
+  await expect(item).toHaveAttribute("data-item", first);
+  await wait();
+  let at = await middleOf(option(page, key(first)));
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a tap inside the wait of the item's first drawing").toEqual([]);
+  await expect(item).toHaveAttribute("data-item", first);
+  // Once the wait has had its time, one tap answers.
+  await letPass(page, SETTLE_MS);
+  await expect(option(page, key(first))).toBeEnabled();
+  await option(page, key(first)).tap();
+  await expect.poll(() => itemWrites(seen)).toEqual([write(first)]);
+  expect(seen.bodies("POST", write(first))).toEqual([expect.objectContaining({ choice: key(first), path: "screen" })]);
+
+  // The pass moved on to the other question, whose options wait in their turn: a tap where one stands, aimed at
+  // the item before, answers nothing; and one tap answers once the wait has had its time.
+  await letPass(page, FRAMES_MS);
+  await expect(item).toHaveAttribute("data-item", second);
+  await wait();
+  at = await middleOf(option(page, key(second)));
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a tap inside the wait of the item the pass moved on to").toEqual([write(first)]);
+  await expect(item).toHaveAttribute("data-item", second);
+  await letPass(page, SETTLE_MS);
+  await expect(option(page, key(second))).toBeEnabled();
+  await option(page, key(second)).tap();
+  await expect.poll(() => itemWrites(seen)).toEqual([write(first), write(second)]);
+  expect(seen.bodies("POST", write(second))).toEqual([expect.objectContaining({ choice: key(second), path: "screen" })]);
+  await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+
+  // Each session takes its one answer in its pane.
+  await page.clock.resume();
+  await paneHolds("dev-permission", "The fixture tests pass.");
+  await expect.poll(() => times(paneText("dev-prose"), LET_GO), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  expect(itemWrites(seen)).toHaveLength(2);
+  await takeSelectReports(guard, browserName, 1);
+});
+
+test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  test.setTimeout(WAIT_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("keys"));
+  const typed = times(paneText("dev-prose"), KEPT);
+  // A routine poll of the test's own, for the version that is shown anew.
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture pass waiting?", "--option", "A|Keep", "--option", "B|Let go", "--blocking"]);
+  scan();
+  await openStream(page);
+  const item = page.getByTestId("item"), menu = question(page, "dev-menu"), steward = question(page, "dev-steward"), poll = rowOf(page, asked);
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(steward).toBeVisible();
+  const id = (await menu.getAttribute("data-item")) ?? "";
+  const write = (of: string): string => "/v1/items/" + of + "/answer";
+  // The pass walks the stream under its filter, here its polls that are not risky: the declared one, dev-menu's and
+  // the steward's question, which no key of this test answers.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("row")).toHaveCount(3);
+  // The declared poll's item, read whole, is served with a digest that is not its own: it comes as a change of the item on screen.
+  const differs = "C5.1: display digest differs: " + asked;
+  const end = await alter(page, ASK_READS, (answer) => (member(member(answer, "item"), "id") === asked ? withItem(answer, { display_digest: ZEROS }) : answer));
+
+  // The page's clock stands from here on: SETTLE_MS begin when what can be answered changes, and none of them passes unasked.
+  await stopClock(page);
+  await poll.getByTestId("row-open").click({ position: ROW_START });
+  await letPass(page, FRAMES_MS);
+  await expect(item).toHaveAttribute("data-item", asked);
+  await expect(item).toHaveAttribute("data-bar", "changed");
+  await expect.poll(() => guard.violations, "the page's line for a served digest that is not its own").toContain(differs);
+  await letPass(page, SETTLE_MS);
+  // Show new version puts another version on screen, whose options wait. The page's frames pass and nothing more
+  // of its clock: a digit is the screen's to take, and the item's wait refuses it.
+  await page.getByTestId("bar-changed").click();
+  await letPass(page, FRAMES_MS);
+  await expect(item).toHaveAttribute("data-bar", "options");
+  await expect(option(page, "A")).toHaveAttribute("aria-busy", "true");
+  await page.keyboard.press("1");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit inside the wait of the version just shown").toEqual([]);
+  await expect(item).toHaveAttribute("data-item", asked);
+  // Once the wait has had its time, the same digit answers the version on screen, and hera takes it.
+  await letPass(page, SETTLE_MS);
+  await expect(option(page, "A")).toBeEnabled();
+  await page.keyboard.press("1");
+  await expect.poll(() => seen.responses("POST", write(asked)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(seen.bodies("POST", write(asked))).toEqual([
+    expect.objectContaining({ choice: "A", path: "keyboard", display_digest: await digestOf(seen.responses("GET", "/v1/items/" + asked).at(-1)?.json) }),
+  ]);
+  await end();
+
+  // From the steward's question J skips to the one poll the pass has left, dev-menu's, whose options wait: a digit
+  // at once answers nothing, and the same digit answers once the wait has had its time, by the keyboard's path.
+  await backToTheStream(page);
+  await steward.getByTestId("row-open").click({ position: ROW_START });
+  await letPass(page, FRAMES_MS);
+  await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+  await letPass(page, SETTLE_MS);
+  await page.keyboard.press("j");
+  await letPass(page, FRAMES_MS);
+  await expect(item).toHaveAttribute("data-item", id);
+  await expect(option(page, "2")).toHaveAttribute("aria-busy", "true");
+  await page.keyboard.press("2");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "a digit inside the wait of the item J moved to").toEqual([write(asked)]);
+  await expect(item).toHaveAttribute("data-item", id);
+  await letPass(page, SETTLE_MS);
+  await expect(option(page, "2")).toBeEnabled();
+  await page.keyboard.press("2");
+  await expect.poll(() => itemWrites(seen)).toEqual([write(asked), write(id)]);
+  expect(seen.bodies("POST", write(id))).toEqual([expect.objectContaining({ choice: "2", path: "keyboard" })]);
+  await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+
+  // Each session takes its one answer in its pane.
+  await page.clock.resume();
+  await paneHolds("dev-menu", "Using Permissive for the evaluation.");
+  await expect.poll(() => times(paneText("dev-prose"), KEPT), { message: "dev-prose's pane holds its answer, typed once", timeout: RECORDED_WAIT_MS }).toBe(typed + 1);
+  expect(itemWrites(seen)).toHaveLength(2);
+  // The line is the test's own doing, once for each read of the item that it changed.
+  guard.violations.splice(0, guard.violations.length, ...guard.violations.filter((line) => line !== differs));
+  expect(takeLines(guard, differs)).toBeGreaterThan(0);
+  await takeSelectReports(guard, browserName, 1);
 });
