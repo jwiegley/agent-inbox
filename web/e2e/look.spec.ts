@@ -41,8 +41,14 @@ const ENTRIES: readonly { testid: string; path: string; label: string }[] = [
   { testid: "nav-health", path: "/health", label: "Health" },
   { testid: "nav-settings", path: "/settings", label: "Settings" },
 ];
+// The item's route as this spec asks for it: under a tag in form that names no item. The page asks hera for the
+// item of the tag, hera answers 404, and the page shows the stream in the route's place, with its line (D14).
+const NO_SUCH_ITEM = "/item/0000000000000000";
+// The stream's line for a link that opens no item, and the browser's own line in the console for hera's 404.
+const NO_ITEM_LINE = "No item for that link.";
+const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // The two routes that are no root's, each path with the name the page gives it (`data-route`).
-const OTHER_ROUTES: readonly (readonly [string, string])[] = [["/item/0000000000000000", "item"], ["/pair", "pair"]];
+const OTHER_ROUTES: readonly (readonly [string, string])[] = [[NO_SUCH_ITEM, "item"], ["/pair", "pair"]];
 
 // How long a page is left alone, in seconds (10.2).
 const IDLE_S = 30;
@@ -264,11 +270,14 @@ async function unheld(page: Page): Promise<void> {
 
 // The focus moved by the keyboard until `testid` has it. Tab moves it; where
 // an engine passes a link over on Tab, as WebKit does on a Mac, it reaches one
-// with the Option key held.
+// with the Option key held. Each key is pressed as often as the page has
+// controls that take the focus, and once more: the stream's rows have their
+// own buttons, so the way round a page is as long as its list.
 async function tabTo(page: Page, testid: string): Promise<void> {
   const focused = (): Promise<string | null> => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null);
+  const stops = await page.locator("a[href], button, input, select, textarea, [tabindex]").count();
   for (const key of ["Tab", "Alt+Tab"]) {
-    for (let presses = 0; presses < 2 * ENTRIES.length; presses += 1) {
+    for (let presses = 0; presses <= stops; presses += 1) {
       if (await focused() === testid) return;
       await page.keyboard.press(key);
     }
@@ -514,12 +523,21 @@ test("theMetasFollowTheChoiceAndComeBack", async ({ page, profile }) => {
   }
 });
 
-test("theStoresHoldExactlyWhatTheSpecLists", async ({ page }) => {
+test("theStoresHoldExactlyWhatTheSpecLists", async ({ page, guard }) => {
   // Every route, the roots last, and of them Settings last, where a theme is chosen and put back.
   for (const [path, route] of OTHER_ROUTES) {
     await paced(page);
     await page.goto(path);
-    await expect(page.getByTestId("app"), path).toHaveAttribute("data-route", route);
+    if (path !== NO_SUCH_ITEM) {
+      await expect(page.getByTestId("app"), path).toHaveAttribute("data-route", route);
+      continue;
+    }
+    // The item's route under a tag that names no item is left for the stream, with its line; hera's 404 for the
+    // tag is the test's own doing, and the browser's line for it is taken out of the guard.
+    await expect(page.getByTestId("stream-line"), path).toHaveText(NO_ITEM_LINE, { timeout: LIVE_WAIT_MS });
+    await expect(page.getByTestId("app"), path).toHaveAttribute("data-route", "stream");
+    await expect.poll(() => guard.console, "the browser's line for hera's 404").toContain(NOT_FOUND_LINE);
+    expect(takeLines(guard, NOT_FOUND_LINE)).toBe(1);
   }
   for (const one of SCREENS) await one.open(page);
   await expect(page.getByTestId("app")).toHaveAttribute("data-route", "settings");
