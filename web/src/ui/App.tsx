@@ -164,7 +164,9 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // Alt, nothing of a text being composed, nothing on an automatic repeat,
   // and under a sheet only Escape. Return and Space on a button or a link
   // are that control's own press, and are left to it, but Return while an
-  // answer is armed, which confirms that answer whatever has the focus. The
+  // answer is armed, which confirms that answer whatever has the focus; and
+  // a repeat of either on a control is stopped, on every route, so that a
+  // key held down presses a control once. The
   // stream's screen takes the keys of the stream's route and an item's
   // screen those of the item's, each where it puts itself while it stands;
   // on every other route a key is the browser's.
@@ -185,7 +187,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     const down = (event: KeyboardEvent): void => {
       const front = inFrontNow();
       const step = keyStep(document.activeElement, pressOf(event), front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });
-      if (step.type === "hand" && front !== null && front.taker.act(step.action)) event.preventDefault();
+      if (step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action))) event.preventDefault();
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);

@@ -158,6 +158,28 @@ describe("what the page's listener does with a press (section 8)", () => {
       expect(keyStep(active, enter, ARMED), active.tagName).toEqual({ type: "leave" });
   });
 
+  // A key never acts on an automatic repeat, and that holds for the browser's
+  // own press of a focused control too: a repeated Return or Space on a
+  // button, a link or a summary is stopped, on every route, whatever stands in
+  // front and whatever is held with it. Without this a Return held on a row's
+  // More opened the menu and then pressed the item the focus had gone to.
+  it("aRepeatedReturnOrSpaceOnAControlPressesNothingOnAnyRoute", () => {
+    const fronts: (KeyFront | null)[] = [null, STREAM, ITEM, ARMED, { ...STREAM, sheetOpen: true }, { ...ITEM, sheetOpen: true }];
+    for (const active of CONTROLS)
+      for (const key of ["Enter", " "])
+        for (const held of [{}, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }])
+          for (const front of fronts)
+            expect(keyStep(active, pressOf(event(key, { ...held, repeat: true })), front), active.tagName + key + JSON.stringify(held) + JSON.stringify(front)).toEqual({ type: "stop" });
+    // The first press of the key is still the control's own.
+    for (const active of CONTROLS) for (const key of ["Enter", " "]) expect(keyStep(active, pressOf(event(key)), STREAM), active.tagName + key).toEqual({ type: "leave" });
+    // A repeat off a control, and a repeat of any other key on one, is no press of a control: the key map lets it do nothing, and it is the browser's.
+    for (const front of fronts) {
+      expect(keyStep({ tagName: "BODY" }, pressOf(event("Enter", { repeat: true })), front)).toEqual({ type: "leave" });
+      expect(keyStep({ tagName: "TEXTAREA" }, pressOf(event(" ", { repeat: true })), front)).toEqual({ type: "leave" });
+      expect(keyStep({ tagName: "BUTTON" }, pressOf(event("j", { repeat: true })), front)).toEqual({ type: "leave" });
+    }
+  });
+
   // Any other key is the screen's wherever the focus is, and where no screen takes keys every press is the browser's.
   it("anyOtherKeyIsTheScreensAndNoScreenTakesNone", () => {
     expect(keyStep({ tagName: "BUTTON" }, pressOf(event("j")), STREAM)).toEqual({ type: "hand", action: { type: "next" } });

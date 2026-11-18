@@ -9,7 +9,8 @@
 // the session where the item's Chat opens that session's chat with nothing
 // typed, and a steward question's Drop where the gateway enables it. Which of
 // them an item has is `itemMenu`'s to say, here, as the native menu had it;
-// what each does is the screen's.
+// what each does is the screen's. Which entry takes the focus as the menu
+// opens is said here too (menuFocus): Copy id, which starts no write.
 //
 // It is a function of its props and keeps nothing.
 import type { VNode } from "preact";
@@ -42,6 +43,22 @@ export function itemMenu(item: Item): MenuEntry[] {
   return entries;
 }
 
+// The entry of `menu` that takes the focus as the menu opens: Copy id, the
+// one entry that starts no write and opens nothing, so that a key which
+// reaches the menu before John has looked at it, as a Return held on More
+// would, marks nothing read. Every menu has it, enabled; null for one that
+// has not, which then takes no focus.
+export function menuFocus(menu: readonly MenuEntry[]): MenuAct | null {
+  return menu.find((entry) => entry.enabled && entry.act === "copy")?.act ?? null;
+}
+
+// What the sheet and the screen read of an entry: its tone where it destroys
+// something, and that it is the one the focus goes to as the menu opens.
+function entryData(entry: MenuEntry, focus: MenuAct | null): Readonly<Record<string, string>> | undefined {
+  if (entry.act === focus) return entry.danger ? { tone: "danger", focus: "true" } : { focus: "true" };
+  return entry.danger ? { tone: "danger" } : undefined;
+}
+
 export interface ItemBarProps {
   // `3 of 44`; null where the item has no place in the stream.
   position: string | null;
@@ -63,6 +80,7 @@ export interface ItemBarProps {
 }
 
 export function ItemBar(props: ItemBarProps): VNode {
+  const focus = menuFocus(props.menu);
   return (
     <header class="bar">
       <Button variants={["icon", "quiet"]} icon="back" name={L.inbox} testid="item-back" onClick={props.onBack} />
@@ -76,7 +94,7 @@ export function ItemBar(props: ItemBarProps): VNode {
       {props.menuOpen && props.menu.length > 0 && (
         <div class="menu" role="group" aria-label={L.more}>
           {props.menu.map((entry) => (
-            <Button key={entry.act} variants={["row"]} testid={"menu-" + entry.act} data={entry.danger ? { tone: "danger" } : undefined} disabled={!entry.enabled}
+            <Button key={entry.act} variants={["row"]} testid={"menu-" + entry.act} data={entryData(entry, focus)} disabled={!entry.enabled}
               busy={props.busy && entry.act !== "copy"} onClick={() => props.onAct(entry.act)}>
               {entry.name}
             </Button>

@@ -562,7 +562,9 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   });
 
   // What stands over the list, by name. A panel of the list's own, the
-  // filter's beside a detail or a row's menu, takes the focus as it opens and
+  // filter's beside a detail or a row's menu, takes the focus as it opens,
+  // the filter's on its first control and a row's menu on the item it marks
+  // for it, the first that starts no write (RowMenu's menuFocus), and
   // is shut by a press anywhere but in it and on the control that opened it,
   // whose own press shuts it; a sheet is a modal dialog, which keeps the
   // focus and hears its scrim itself. Once nothing stands there, the control
@@ -575,7 +577,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
       return undefined;
     }
     if (over === "sheet") return undefined;
-    list.current?.querySelector<HTMLElement>(".menu button, .menu input, .menu select")?.focus();
+    list.current?.querySelector<HTMLElement>(over === "panel" ? ".menu button, .menu input, .menu select" : '.menu [data-focus="true"]')?.focus();
     const away = (event: PointerEvent): void => {
       const target = event.target;
       if (!(target instanceof Element) || target.closest(".menu") !== null || opener.current?.contains(target) === true) return;

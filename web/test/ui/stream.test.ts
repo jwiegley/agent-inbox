@@ -36,7 +36,7 @@ import { ReviewRow } from "../../src/ui/stream/ReviewRow";
 import { ReviewList } from "../../src/ui/stream/ReviewSheet";
 import { Row } from "../../src/ui/stream/Row";
 import type { RowControls, RowSwipe } from "../../src/ui/stream/Row";
-import { actionCode, RowMenu } from "../../src/ui/stream/RowMenu";
+import { actionCode, menuFocus, RowMenu } from "../../src/ui/stream/RowMenu";
 import { NO_SWIPE, SwipeHolder, swipeOffer } from "../../src/ui/stream/SwipeRow";
 import type { SwipeDrawn, SwipePoint, SwipeSlot } from "../../src/ui/stream/SwipeRow";
 import { T0 } from "../support/keys";
@@ -353,6 +353,37 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // A notice is no question: its menu has no such item.
     const [short] = expand(RowMenu({ actions: rowActions(item("notice-stall"), NO_MARKS, true, false).menu, busy: false, onAct: () => undefined })) as [El];
     expect((short.children as El[]).map((one) => one.props["data-action"])).toEqual(["open", "read", "pane", "copy"]);
+  });
+
+  // The menu takes the focus, as it opens, on its first item that starts no
+  // write (the screens' review, U3): never on an answer, Mark read, Chat or
+  // Not a question, which a key meant for something else would then press.
+  it("aMenuTakesTheFocusOnItsFirstItemThatStartsNoWrite", () => {
+    const focusOf = (of: Item): unknown[] => {
+      const actions = rowActions(of, NO_MARKS, true, false).menu;
+      const [menu] = expand(RowMenu({ actions, busy: false, onAct: () => undefined })) as [El];
+      const marked = (menu.children as El[]).filter((one) => one.props["data-focus"] !== undefined).map((one) => [one.props["data-action"], one.props["data-focus"]]);
+      return [menuFocus(actions), marked];
+    };
+    // A routine poll's menu begins with its answers and Mark read: the focus goes past them, to Open pane.
+    expect(focusOf(item("c17-poll"))).toEqual(["pane", [["pane", "true"]]]);
+    // A notice's, a risky item's and a steward's begin with Open.
+    expect(focusOf(item("notice-stall"))).toEqual(["open", [["open", "true"]]]);
+    expect(focusOf(item("d3-permission"))).toEqual(["open", [["open", "true"]]]);
+    expect(focusOf(item("c17-steward"))).toEqual(["open", [["open", "true"]]]);
+    // With more than three options, More options follows the answers and opens the item: the focus is there.
+    const poll = item("c17-poll");
+    const fifth = [...(poll.options ?? []), { ...poll.options![0]!, key: "4", recommended: false }, { ...poll.options![0]!, key: "5", recommended: false }];
+    expect(focusOf({ ...poll, options: fifth })).toEqual(["more", [["more", "true"]]]);
+    // An item no session asks has no pane: Copy id, which every menu ends with.
+    expect(focusOf({ ...poll, asker: { ...poll.asker, session_id: null } })).toEqual(["copy", [["copy", "true"]]]);
+    // By the action alone: every one that starts a write is passed over, a chat's Done for now is not drawn, and a menu of writes alone marks none.
+    const writes: RowAction[] = [{ type: "answer", key: "1", title: "1", label: "Yes", recommended: true }, { type: "read" }, { type: "chat" }, { type: "notAQuestion" }, { type: "doneForNow" }];
+    expect(menuFocus(writes)).toBeNull();
+    for (const quiet of [{ type: "more" }, { type: "open" }, { type: "openPane" }, { type: "copyId" }] as const) expect(menuFocus([...writes, quiet]), quiet.type).toBe(actionCode(quiet));
+    // The screen puts the focus there, and for the filter's panel on its first control.
+    const screen = readText("src/ui/stream/StreamScreen.tsx");
+    expect(screen).toContain("list.current?.querySelector<HTMLElement>(over === \"panel\" ? \".menu button, .menu input, .menu select\" : '.menu [data-focus=\"true\"]')?.focus();");
   });
 
   it("everyActionHasItsCode", () => {
@@ -1067,9 +1098,9 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toContain('return () => document.removeEventListener("keydown", down);');
     // What a press comes to is plain code (keyStep of ui/keys.ts, held by keys.test.ts): the listener reads the page for it and does what it says.
     expect(shell).toContain("const step = keyStep(document.activeElement, pressOf(event), front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");
-    expect(shell).toContain('if (step.type === "hand" && front !== null && front.taker.act(step.action)) event.preventDefault();');
+    expect(shell).toContain('if (step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action))) event.preventDefault();');
     expect(shell).not.toMatch(/pressesControl|keyAction|fieldHasFocus/);
-    expect(shell.match(/preventDefault\(\)/g)).toHaveLength(2);                  // the key taken, and the navigation's own click
+    expect(shell.match(/preventDefault\(\)/g)).toHaveLength(2);                  // the key taken or stopped, and the navigation's own click
     // The stream's screen is in front on its own route; beside an item's screen it is only while a sheet or a menu of its own is open.
     expect(shell).toContain("const front = inFrontNow();");
     expect(shell).toContain('if (name === "stream") return list === null ? null : { screen: "stream", taker: list };');

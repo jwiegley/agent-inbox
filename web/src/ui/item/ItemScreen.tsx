@@ -303,9 +303,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     };
   }, [shownId, session, menuOpen, contextFront, settling]);
 
-  // The menu takes the focus as it opens and is shut by a press anywhere but
-  // in it and on the control that opened it; once it has shut, that control
-  // has the focus again.
+  // The menu takes the focus as it opens, on the entry its bar marks for it,
+  // one that starts no write (ItemBar's menuFocus), and is shut by a press
+  // anywhere but in it and on the control that opened it; once it has shut,
+  // that control has the focus again.
   const menuShown = menuOpen.value;
   useEffect(() => {
     if (!menuShown) {
@@ -313,7 +314,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       opener.current = null;
       return undefined;
     }
-    root.current?.querySelector<HTMLElement>(".menu button:not(:disabled)")?.focus();
+    root.current?.querySelector<HTMLElement>('.menu [data-focus="true"]')?.focus();
     const away = (event: PointerEvent): void => {
       const target = event.target;
       if (!(target instanceof Element) || target.closest(".menu") !== null || opener.current?.contains(target) === true) return;

@@ -44,14 +44,23 @@ export interface KeyFront { screen: "stream" | "item"; sheetOpen: boolean; armed
 // What the page's listener does with a press.
 //
 // - leave: the press is the browser's, the field's, or the focused control's own.
+// - stop: the press is kept from the browser, and no one acts on it.
 // - hand: the screen in front is handed `action`, and the press is kept from
 //   the browser where the screen says it took it.
-export type KeyStep = { type: "leave" } | { type: "hand"; action: KeyAction };
+export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; action: KeyAction };
 
 // What the listener does with `press`, made while `active` has the focus and
 // `front` is the screen in front, null where no screen takes keys.
 //
-// The key map is asked first, with its guards (a repeat, a text being
+// First, on every route, with a screen in front or none: a key never acts on
+// an automatic repeat, and that holds for the browser's own press of a
+// focused control too. A repeated Return or Space on a button, a link or a
+// summary is stopped, whatever is held with it. A browser presses a focused
+// button anew at each repeat of Return, so a Return held a moment too long
+// on a control that opens a menu or a sheet would go on to press whatever
+// took the focus there.
+//
+// The key map is then asked, with its guards (a repeat, a text being
 // composed, a modifier, an open sheet, a focused field). Return and Space on
 // a button, a link or a summary are then left to that control, with one
 // exception: while an answer is armed, Return confirms the armed option
@@ -61,6 +70,7 @@ export type KeyStep = { type: "leave" } | { type: "hand"; action: KeyAction };
 // the item it would confirm nothing. The screen takes a confirmation, so the
 // press is kept from the focused control. Space stays the control's.
 export function keyStep(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFront | null): KeyStep {
+  if (press.repeat && pressesControl(active, press)) return { type: "stop" };
   if (front === null) return { type: "leave" };
   const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed });
   if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };

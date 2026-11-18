@@ -3,7 +3,9 @@
 // Copy id, each a row button under its own words. The actions are core's
 // (stream/rowActions.ts), and so is each one's name; what an action does is
 // the screen's. It is the look's panel, and where it stands is its row's to
-// say (stream.css). It is a function of its props and keeps nothing.
+// say (stream.css). It is a function of its props and keeps nothing. Which
+// of its items takes the focus as it opens is said here (menuFocus): the
+// first that starts no write.
 //
 // A chat's Done for now is the chat's own screen's, and is drawn nowhere
 // here: neither as an item of the menu nor as a button of the row.
@@ -41,6 +43,17 @@ export function startsWrite(action: RowAction): boolean {
   return action.type === "answer" || action.type === "read" || action.type === "chat" || action.type === "notAQuestion";
 }
 
+// The item of the menu of `actions` that takes the focus as the menu opens,
+// by its code: the first that starts no write, so that a key which reaches
+// the menu before John has looked at it, as a Return held on More would,
+// presses no answer, no Mark read, no Chat and no Not a question. Every menu
+// of a row ends with Copy id, so there is one; null for a menu of writes
+// alone, which then takes no focus.
+export function menuFocus(actions: readonly RowAction[]): string | null {
+  const first = drawnActions(actions).find((action) => !startsWrite(action));
+  return first === undefined ? null : actionCode(first);
+}
+
 // The look's icon for an action that has one (the addendum, section 9).
 export function actionIcon(action: RowAction): IconName | undefined {
   switch (action.type) {
@@ -61,12 +74,15 @@ export interface RowMenuProps {
 }
 
 export function RowMenu({ actions, busy, onAct }: RowMenuProps): VNode {
+  const focus = menuFocus(actions);
   return (
     <div class="menu" role="group" aria-label={more} data-testid="row-menu">
       {drawnActions(actions).map((action) => {
         const code = actionCode(action);
+        // The item that takes the focus as the menu opens says so, for the screen that puts the focus there.
+        const data: Readonly<Record<string, string>> = code === focus ? { action: code, focus: "true" } : { action: code };
         return (
-          <Button key={code} variants={["row"]} icon={actionIcon(action)} testid="menu-item" data={{ action: code }} busy={busy && startsWrite(action)} onClick={() => onAct(action)}>
+          <Button key={code} variants={["row"]} icon={actionIcon(action)} testid="menu-item" data={data} busy={busy && startsWrite(action)} onClick={() => onAct(action)}>
             {rowActionName(action)}
           </Button>
         );

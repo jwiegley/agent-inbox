@@ -27,7 +27,7 @@ import { Frame } from "../../src/ui/Frame";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
-import { ItemBar, itemMenu } from "../../src/ui/item/ItemBar";
+import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { Later } from "../../src/ui/item/Later";
 import { Panel } from "../../src/ui/item/Panel";
 import { holdBar, StripRegion } from "../../src/ui/item/Strip";
@@ -229,6 +229,25 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
     press(byTestId(open, "menu-copy"));
     expect(acted).toEqual(["copy"]);
     expect(all(bar(), (el) => el.props.class === "menu")).toEqual([]);
+  });
+
+  // The menu takes the focus, as it opens, on Copy id, its first entry that
+  // starts no write (the screens' review, U3): never on Mark read, its first,
+  // which a key meant for something else would then press.
+  it("theMenuTakesTheFocusOnCopyIdWhichStartsNoWrite", () => {
+    const steward = item("steward-ready");
+    for (const of of [item("c17-poll"), item("notice-stall"), item("c17-poll", { stream: null }), steward]) expect(menuFocus(itemMenu(of)), of.id).toBe("copy");
+    expect(menuFocus([])).toBeNull();
+    expect(menuFocus(itemMenu(steward).filter((entry) => entry.act !== "copy"))).toBeNull();
+    expect(menuFocus(itemMenu(steward).map((entry) => ({ ...entry, enabled: entry.act !== "copy" })))).toBeNull();
+    for (const busy of [false, true]) {
+      const open = bar({ menu: itemMenu(steward), menuOpen: true, busy });
+      const menu = all(open, (el) => el.props.class === "menu")[0]!;
+      expect((menu.children as El[]).map((el) => [el.props["data-testid"], el.props["data-focus"], el.props.disabled]), String(busy)).toEqual([
+        ["menu-read", undefined, busy ? true : undefined], ["menu-noise", undefined, busy ? true : undefined], ["menu-copy", "true", undefined],
+        ["menu-chat", undefined, busy ? true : undefined], ["menu-drop", undefined, busy ? true : undefined]]);
+    }
+    expect(readText("src/ui/item/ItemScreen.tsx")).toContain("root.current?.querySelector<HTMLElement>('.menu [data-focus=\"true\"]')?.focus();");
   });
 });
 
