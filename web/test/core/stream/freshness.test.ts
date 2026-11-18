@@ -162,10 +162,29 @@ describe("a fault (7.4)", () => {
     // In every state that would read offline, and with no sync ever made.
     for (const state of ["hidden", "syncing", "resyncing", "connecting", "backoff", "unpaired"] as const)
       expect(connectionSegment(state, { ...c, lastSyncedMs: null, fault: "decode" }, T0, LA), state).toBe("hera's answer could not be read.");
-    // Live reads live, and the clock's line and hera's own come before a fault as they come before the offline line.
+    // Live reads live over a fault of the store or of an answer's reading, and the clock's line and hera's own come before a fault as they come before the offline line.
     expect(connectionSegment("live", { ...c, fault: "store" }, T0 + 2_000, LA)).toBe("Live \u00B7 synced 2 s ago");
+    expect(connectionSegment("live", { ...c, fault: "decode" }, T0 + 2_000, LA)).toBe("Live \u00B7 synced 2 s ago");
     expect(connectionSegment("backoff", { ...c, fault: "store", refusalLine: "Answers paused on hera." }, T0, LA)).toBe("Answers paused on hera.");
     expect(connectionSegment("backoff", { ...c, fault: "internal", clockOff: true }, T0, LA)).toBe("This device's clock differs from hera's by more than a minute.");
+  });
+
+  // The residual round's C1 (R7's residue), which changes the order the
+  // closing wave's S1 gave above for one fault. The `internal` fault says
+  // that the page itself stopped on an error, its session's among them, so
+  // what it shows may no longer follow hera though the engine goes on
+  // syncing: its line, which says to reload, stands before `Live`, in every
+  // state of the engine. The clock's line and hera's own still come first.
+  it("thePagesOwnFaultStandsBeforeLive", () => {
+    const RELOAD = "This page stopped on an error. Reload it.";
+    for (const state of ["live", "hidden", "syncing", "resyncing", "connecting", "backoff", "unpaired"] as const)
+      expect(connectionSegment(state, { ...c, fault: "internal" }, T0 + 2_000, LA), state).toBe(RELOAD);
+    expect(connectionSegment("live", { ...c, fault: "internal" }, T0 + 2_000, LA)).toBe(L.pageStoppedOnAnError);
+    expect(connectionSegment("live", { ...c, fault: "internal", clockOff: true }, T0, LA)).toBe("This device's clock differs from hera's by more than a minute.");
+    expect(connectionSegment("backoff", { ...c, fault: "internal", refusalLine: "Answers paused on hera." }, T0, LA)).toBe("Answers paused on hera.");
+    // It is the line's first segment while the engine is live, and what the health reports amiss follows it as it follows `Live`.
+    const segments = freshnessSegments({ state: "live", connection: { ...c, fault: "internal" }, alarms: 1, health: null, counts: null, nowMs: T0 + 2_000, timeZone: LA });
+    expect(segments.map((segment) => [segment.kind, segment.text])).toEqual([["connection", RELOAD], ["alarms", "1 alarm"]]);
   });
 });
 
