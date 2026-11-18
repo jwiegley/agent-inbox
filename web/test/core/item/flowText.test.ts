@@ -2115,6 +2115,53 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     expect(barLine(p, POLL)).toBe("Marked read \u00B7 ares-pipeline");
   });
 
+  // A live answer whose call was lost keeps its write while its entry waits
+  // in the outbox, and the write marks its item, so that the sheet looks for
+  // no earlier draft meanwhile. Once the entry has left the outbox another
+  // way than by this flow's own send or Undo, by John's Discard under the
+  // review or by another window's flush, the write is let go at the next
+  // reading of the outbox, and the item's sheet finds the draft an earlier
+  // visit left in the store.
+  it("aQueuedWriteIsLetGoOnceItsEntryHasLeftTheOutbox", async () => {
+    const lost = async (db?: IDBDatabase): Promise<World> => {
+      const w = await world({}, db);
+      w.f.on("POST", answerOf(POLL), { fail: true });
+      expect(await w.flow.answer(show(dialog(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+      return w;
+    };
+    const restored = async (w: World): Promise<string | undefined> => {
+      await w.drafts.set(POLL, "Rename only", { positron: false });                     // what an earlier visit left
+      expect(w.flow.sheetDraft(dialog(POLL), "reply")).toBeNull();
+      await settle();
+      await settle();
+      return draftOf(w, POLL)?.text;
+    };
+
+    // While the answer waits, its write marks the item: the sheet looks for nothing.
+    const waiting = await lost();
+    await waiting.clock.advance(700_000);
+    await waiting.flow.refreshQueued();
+    expect([queued(waiting), await restored(waiting)]).toEqual([[POLL], undefined]);
+
+    // Discarded from the review.
+    const w = await lost();
+    await w.clock.advance(700_000);
+    const review = await w.flow.review();
+    await w.flow.discardReviewed(review[0]!.id);
+    expect([queued(w), sending(w), await w.outbox.all()]).toEqual([[], [], []]);
+    expect(await restored(w)).toBe("Rename only");
+
+    // Sent by another window: the entry is gone at this window's next reading, past its Queued strip's 2 s.
+    const a = await lost();
+    const b = await world({}, a.db);
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    await b.flow.flush();
+    expect([posts(b.f).length, await a.outbox.all()]).toEqual([1, []]);
+    await a.clock.advance(2_000);
+    await a.flow.refreshQueued();
+    expect(await restored(a)).toBe("Rename only");
+  });
+
   // The Undo's tap tells of the write it takes, by its answer's id and what
   // it is to, before anything waits: the session counts a swipe answer's Undo
   // by it (S5.6). An Undo that takes nothing tells of none.

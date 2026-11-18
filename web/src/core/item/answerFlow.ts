@@ -2585,8 +2585,9 @@ export class AnswerFlow {
 
   // One write to the outbox, after those asked before it, and the read of
   // what the outbox then holds; `after` is told whether the write was made,
-  // and runs with the marks' update, as one change. A read that fails leaves
-  // the marks as they were.
+  // and runs with the marks' update, as one change. The writes that stood
+  // for entries the outbox no longer holds are let go with the same reading
+  // (`letGoOfTheGone`). A read that fails leaves the marks as they were.
   #inOutbox<T>(write: () => Promise<void>, after: (made: boolean) => T): Promise<T> {
     const run = async (): Promise<T> => {
       let made = true;
@@ -2597,13 +2598,33 @@ export class AnswerFlow {
       }
       const held = await this.#readOutbox();
       return this.#changing(() => {
-        if (held !== null && !this.#closed) this.#waiting = held;
+        if (held !== null && !this.#closed) {
+          this.#waiting = held;
+          this.#letGoOfTheGone();
+        }
         return after(made);
       });
     };
     const result = this.#outboxTail.then(run);
     this.#outboxTail = result.then(() => undefined, () => undefined);
     return result;
+  }
+
+  // Lets go of each write that stands for an answer in the outbox whose
+  // entry the outbox, as just read, no longer holds: John discarded it under
+  // the review, or another window sent it. Nothing would ever settle such a
+  // write, and while it is tracked it marks its item, so that the item's
+  // sheet looks for no draft of an earlier visit. A write is kept while its
+  // Queued strip still offers Undo, which then finds the entry gone and
+  // treats the answer as one hera may hold (`undo`); while its Undo is under
+  // way; and while its entry is still on its way into the store.
+  #letGoOfTheGone(): void {
+    const nowMs = this.#deps.now();
+    for (const write of [...this.#writes]) {
+      const id = write.outboxId;
+      if (id === null || write.undoRequested || write.inWindow(nowMs) || this.#entering.has(write.target)) continue;
+      if (!this.#waiting.answers.some((entry) => entry.id === id)) this.#end(write);
+    }
   }
 
   // What the outbox holds now; null when it cannot be read.
