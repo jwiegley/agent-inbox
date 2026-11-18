@@ -744,7 +744,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(shell).toContain("const strip = framed && <Strip session={session} now={now} onUndo={undo} />;");
     expect(shell).toContain("const taker = undoTaker(itemKeys.current, inFrontNow()?.taker ?? null);");
     expect(shell).toContain('if (taker === null || !taker.act({ type: "undo" })) void session?.flow.undo();');
-    // The item's screen takes the keys of its route, unless a sheet or a menu of the list beside it is open: which screen is in front is plain code (frontOf, held by keys.test.ts).
+    // The item's screen takes the keys of its route, unless a sheet or a menu of the list beside it is open and none of its own is: which screen is in front is plain code (frontOf, held by keys.test.ts).
     expect(shell).toContain("keys={itemKeys} size={type.value}");
     // The cover's moment is the purge's: the session is told the page is hidden in the listener that covers the root.
     expect(shell).toContain('covered.value = document.visibilityState === "hidden";\n      if (covered.value) app.session.get()?.setVisible(false);');
