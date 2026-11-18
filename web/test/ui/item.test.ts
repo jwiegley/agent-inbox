@@ -618,10 +618,39 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
       for (const [property, value] of Object.entries(rule.decls))
         if (/color$|^border(?:-top)?$|^background/.test(property)) expect(value, rule.selector + " { " + property + " }").toMatch(/^(?:0|(?:1px solid )?var\(--[a-z0-9-]+\))$/);
     expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
+      '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness',
+      '.item[data-context-behind="true"] > .notice', '.item[data-context-behind="true"] > .failed', '.item[data-context-behind="true"] > .strip',
       '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
       '.item[data-context-front="true"] > .panel > :not(.item-bar)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
     for (const rule of sheet.filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(rule.decls["overscroll-behavior"], rule.selector).toBe("contain");
+  });
+
+  // The coordinator's ruling Q29. With the context behind its button the
+  // panel takes the item's pane and flows from its top, and the undo strip
+  // stood in flow right above it: each step of the strip moved the question
+  // and every option under the finger. The item's pane is then a grid whose
+  // rows are named by what stands in them, and the strip's row is a room of
+  // one height always, the strip at its tallest, which is the room the
+  // list's scroller keeps at its foot for it under 700 (base.css): the strip
+  // stands in that room and the panel's box never changes. With the context
+  // in front nothing of this applies: the panel stands at the pane's foot.
+  it("withTheContextBehindTheStripStandsInARoomOfOneHeightOverThePanel", () => {
+    const sheet = readText("src/styles/item.css"), behind = '.item[data-context-behind="true"]';
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    expect(rules(sheet).find((rule) => rule.selector === behind)?.decls).toEqual({
+      "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr)" });
+    const rowOf = (part: string): string | undefined => rules(sheet).find((rule) => rule.selector === behind + " > " + part)?.decls["grid-row"];
+    expect([".bar", ".freshness", ".notice", ".failed", ".strip", ".panel"].map(rowOf)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    // The strip keeps to the top of its room, and gives the row no height of its own: the row's height is the track's.
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .strip")?.decls).toEqual({ "grid-row": "5", "align-self": "start" });
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .panel")?.decls).toEqual({ "grid-row": "6", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    // The room is the list's own measure of the strip at its tallest.
+    const base = rules(readText("src/styles/base.css"));
+    expect(base.find((rule) => rule.selector === ".col--list > .scroll--last" && rule.media === null)?.decls["scroll-padding-bottom"]).toContain(room);
+    // No rule of the context in front names the strip, the grid or a row: there the panel is the pane's last, at its foot.
+    for (const rule of rules(sheet).filter((one) => one.selector.includes("data-context-front")))
+      expect(Object.keys(rule.decls), rule.selector).toEqual(["display"]);
   });
 });
 

@@ -307,13 +307,54 @@
 /* The Context button (S6.2), in large type and in a short window. While the
    context is behind it, the panel takes the pane and scrolls in itself; once
    the context is in front, the panel keeps only the row that holds the
-   button, which puts it back. */
+   button, which puts it back.
+
+   While the context is behind, the panel flows from the pane's top, under
+   what the frame pins there, and the undo strip is the last of that: in
+   flow, each of its steps, its coming, the bar of its hold, its Undo's
+   going, the outcome and its emptying, would move the question and every
+   option under the finger, with no change of what can be answered and so no
+   wait. So the pane is a grid whose rows are named by what stands in them,
+   and the strip's row is a room of one height always, the strip at its
+   tallest (the room the list's scroller keeps at its foot for it under 700,
+   base.css): the strip stands in that room, covers neither the question nor
+   an option, and the panel's box never changes. The freshness line, the
+   notice and a failed pairing's line, which the frame pins here under 700,
+   keep their rows above it. With the context in front the panel is the
+   pane's last, at its foot, and none of this applies. */
+.item[data-context-behind="true"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr);
+}
+
+.item[data-context-behind="true"] > .bar {
+  grid-row: 1;
+}
+
+.item[data-context-behind="true"] > .freshness {
+  grid-row: 2;
+}
+
+.item[data-context-behind="true"] > .notice {
+  grid-row: 3;
+}
+
+.item[data-context-behind="true"] > .failed {
+  grid-row: 4;
+}
+
+.item[data-context-behind="true"] > .strip {
+  grid-row: 5;
+  align-self: start;
+}
+
 .item[data-context-behind="true"] > .item-scroll {
   display: none;
 }
 
 .item[data-context-behind="true"] > .panel {
-  flex: 1;
+  grid-row: 6;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;

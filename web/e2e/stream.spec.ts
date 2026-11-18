@@ -26,8 +26,8 @@ import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneKeys,
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass, LIST_SETTLE_MS, live, member, middleOf,
-  open, openItem, openStream, pressAtRest, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, setVisibility, stopClock, takeSelectReports,
+  alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass, LIST_SETTLE_MS, live, member, middleOf,
+  open, openItem, openStream, option, pressAtRest, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, setVisibility, stopClock, takeSelectReports,
   waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -168,7 +168,7 @@ interface Stood {
   scrolled: number;
   // Where the top of each row of the list stands in the window, by its item's id; and, under `tools`, the filter's button.
   rows: Record<string, number>;
-  // The same for the options of the item's screen, by their keys.
+  // The same for the options of the item's screen, by their keys; and, under `panel` and `question`, the item's panel and its question.
   options: Record<string, number>;
   // The list as it is made up: its rows' ids in their order, each with its height.
   made: string;
@@ -194,6 +194,10 @@ async function watchWhatStands(page: Page): Promise<Watching> {
       const tools = document.querySelector('[data-testid="filter-open"]');
       if (tools !== null) rows["tools"] = tools.getBoundingClientRect().top;
       for (const option of document.querySelectorAll('[data-testid="option"]')) options[option.getAttribute("data-key") ?? ""] = option.getBoundingClientRect().top;
+      for (const part of ["panel", "panel-question"]) {
+        const found = document.querySelector('[data-testid="' + part + '"]');
+        if (found !== null) options[part === "panel" ? part : "question"] = found.getBoundingClientRect().top;
+      }
       // What is laid over the list: each as its box, where it is drawn with any height.
       const over = [strip, notice].filter((one) => one !== null).filter((one) => one.getBoundingClientRect().height > 0);
       // Whether a press at the middle of what `over` covers of `box` reaches `control`: null where it covers nothing of it.
@@ -1060,6 +1064,103 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
   // Each session takes its one answer in its pane.
   await paneHolds("dev-menu", STRICT_TAKEN);
   await typedOnce("dev-prose", typed, KEPT);
+  await takeSelectReports(guard, browserName, 1);
+});
+
+// How tall a window is in which the item's panel offers its Context button, and stands with the context behind it:
+// a pixel under the client's own measure of a short window (src/ui/item/ItemScreen.tsx).
+const SHORT_WINDOW_PX = 479;
+
+// With the item's context behind its button, no step of the undo strip moves an option (the ruling Q29). In a
+// short window, as a phone's on its side, or at the large size of type, the panel takes the item's pane and flows
+// from its top, and the strip stood in flow right above it: its coming pushed the question and every option down,
+// and each of its later steps let them up again, under the finger, with no change of what can be answered and so
+// no wait. The item's pane keeps a room for the strip now, always, as tall as the strip at its tallest, and the
+// panel's box never changes. Two answers of dev-menu's question beside a declared poll, in a window 479 px tall:
+// one on the item's screen, after which the pass is on the poll, under the strip of the answer just made; and one
+// by the row's own button in the list, while the poll's item is open beside it.
+test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a list beside the item, in a window made short");
+  test.setTimeout(STILLNESS_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  openForm("dev-menu");
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("behind"));
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the window has no size");
+  await page.setViewportSize({ width: size.width, height: SHORT_WINDOW_PX });
+  const typed = typedIn("dev-prose");
+  // A routine poll of the test's own, declared after dev-menu's question was asked, so that it stands after it: the pass moves on to it.
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture panel where it is?", ...KEEP_OR_NOT, "--blocking"]);
+  scan();
+  await openStream(page);
+  const menu = question(page, "dev-menu"), item = page.getByTestId("item"), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The list is filtered to those two: its polls, of the group the fleet's own sessions are in.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("row")).toHaveCount(2);
+
+  // One answer under the stopped clock, by `act`, and every state of the page from before it until its strip has emptied.
+  const answered = async (act: () => Promise<void>): Promise<Stood[]> => {
+    await expect(item).toHaveAttribute("data-context-behind", "true");
+    await stopClock(page);
+    await letPass(page, LIST_SETTLE_MS);
+    const stood = await watchWhatStands(page);
+    await act();
+    await expect(undo).toBeVisible();
+    await expect(page.getByTestId("strip").locator("progress")).toBeVisible({ timeout: WRITE_WAIT_MS });
+    // The hold ends by hera's word; the strip holds nothing, then the outcome, then nothing.
+    await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await expect(line).toBeVisible({ timeout: RECORDED_WAIT_MS });
+    await untilTheStripIsEmpty(page);
+    await page.clock.resume();
+    return stood.all();
+  };
+  // What the states of one answer must hold: the item's panel, its question and each of its options stand, at
+  // every state, where they stood at the first state that drew them; and the strip went through each of its steps.
+  const held = (states: readonly Stood[], way: string): void => {
+    const said = way + ", of " + JSON.stringify(states.map((state) => ({ strip: state.strip, height: state.stripHeight, options: state.options })));
+    const first: Record<string, number> = {};
+    states.forEach((state, turn) => {
+      for (const [name, top] of Object.entries(state.options)) first[name] ??= top;
+      expect(moved(first, state.options), said + ": state " + String(turn) + " (" + state.strip + "), the panel and its options").toEqual([]);
+    });
+    expect(Object.keys(first).filter((name) => name !== "panel" && name !== "question").length, said + ": options were drawn").toBeGreaterThan(0);
+    expect(states.map((state) => state.strip).join(""), said + ": the strip's steps").toMatch(/^E+U*B+E+L+E+$/);
+  };
+
+  // On the item's screen: dev-menu's question is answered by its first option, and the pass is on the declared poll.
+  const menuId = await open(page, menu);
+  held(await answered(async () => {
+    await option(page, "1").click();
+    await letPass(page, FRAMES_MS);
+    await expect(item).toHaveAttribute("data-item", asked);
+  }), "an answer on the item's screen");
+  await expect.poll(() => itemWrites(seen)).toEqual([write(menuId, "answer")]);
+  await paneHolds("dev-menu", STRICT_TAKEN);
+  await expect(rowOf(page, menuId)).toHaveCount(0, { timeout: ROW_WAIT_MS });
+
+  // In the list, beside the open item: dev-menu asks again, and its new row is answered by its own button while the poll's item stands open.
+  openForm("dev-menu");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  const againId = (await menu.getAttribute("data-item")) ?? "";
+  await expect(item).toHaveAttribute("data-item", asked);
+  held(await answered(async () => {
+    await menu.hover();
+    await rowButton(menu, "answer:1").click();
+    await expect(rowOf(page, againId)).toHaveCount(0);
+  }), "an answer in the list beside the open item");
+  await expect.poll(() => itemWrites(seen)).toEqual([write(menuId, "answer"), write(againId, "answer")]);
+  expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"], ["1", "screen"]]);
+  await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+  // The poll was answered by nothing: its item stands open, and its session's pane was typed nothing.
+  await expect(item).toHaveAttribute("data-item", asked);
+  expect(typedIn("dev-prose"), "nothing was typed for the poll").toEqual(typed);
   await takeSelectReports(guard, browserName, 1);
 });
 

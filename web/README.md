@@ -426,6 +426,7 @@ for a phone project and eight for a desktop one.
 | `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` | stream | C1.6 on the list: when a Positron row's text comes, here once the page is shown again, an answer stands where its Open stood; a press there from a pointer at rest answers nothing, and after a real move one press answers | desktop |
 | `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | the ruling Q8b, on two declared polls, the list filtered to its polls and the window made so short that the list, at its end, comes back by its last row's height: the last row's answer brings the row above under the pointer at rest, where it waits, and it takes no press inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
 | `theUndoStripMovesNoRowWhateverBecomesOfIt` | stream | the ruling Q25 for the undo strip, on dev-menu's question and a declared poll beside the steward's, the list filtered to its polls: two answers under the stopped clock, by a full swipe on a phone and by the row's own button under a pointer, the hold ended by hera's word and by the page's tick before hera's receipt; read after every change of the document, no row and no option of an open item moves but by the answered row's own leaving, the strip goes through each of its steps, on a phone it is never taller than the room at the scroller's foot, a press where it stands over a row reaches neither the row nor a button of it, and the list's end stands clear of it; and the empty strip is a status with no height | all four |
+| `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind` | stream | the ruling Q29, in a window 479 px tall, where the item's panel offers its Context button and flows from the pane's top, under the stopped clock: dev-menu's question answered on the item's screen, after which the pass is on a declared poll under the strip of the answer just made, and dev-menu's next question answered by its row's own button while the poll's item is open beside the list; read after every change of the document, the panel, its question and each option stand where they stood through every step of the strip, its coming among them | desktop |
 | `theNoticeLineMovesNoRowAsItComesAndGoes` | stream | the ruling Q25 for the notice line: a link that names no item brings the stream with `No item for that link.`, hera's answer for the tag held back until the page is watched; each row stands where it stands in the stream with no notice, while the line is there and once it has gone | all four |
 | `theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow` | stream | the ruling Q28, the list filtered to its polls: under the longest words the fleet can be made to give (a sync whose health says the scanner silent and the notifications down and whose counts name three hosts out of reach, the stream's opening held so that the line reads Offline besides) and under the shortest, the heading and the freshness line are one line of one height, cut at their end with their words whole in the page, and no row stands anywhere else; the empty notice is a status with no height; and a failed pairing's line stands over the list and takes no room from it | phone |
 | `aSwipeBegunInsideTheListsSettleTimeSendsNothing` | stream | the rulings Q8, Q8b and Q26, on dev-menu's question and a declared poll, the list filtered to the two, under the stopped clock: the first row answered by a full swipe; the same swipe at once on the row that came up, released inside the list's settle time, sends nothing; begun inside it and lifted once the row waits no more, it sends nothing either; neither shows a label; and a swipe begun after it answers the row once, by the path `swipe` | phone |
@@ -801,6 +802,16 @@ number of its own:
   the strip is; and a failed pairing's line is laid over the list's top as
   the notice is. `theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow`
   of `e2e/stream.spec.ts` holds it on the phones.
+- **The strip moves no option of an item whose context is behind** (the
+  ruling Q29). In a window under 480 px tall, as a phone's on its side, and
+  at the large size of type, the item's panel offers its Context button
+  and flows from the pane's top. The item's pane then keeps a room for the
+  strip above the panel, always, of the strip's tallest height, so that the
+  panel's box never changes. With the context in front the panel stands at
+  the pane's foot, and the strip takes its room from the item's scroller,
+  which holds no control that writes. Under 700 the notice and a failed
+  pairing's line still stand in flow above such a panel: that is the parity
+  pass's.
 - **Nothing over the list moves a row** (the ruling Q25). The undo strip,
   under 700, and the notice line, in every layout, take no room from the
   list: the notice is laid over the top of the list's scroller and the
@@ -904,14 +915,15 @@ deciding input is read off the page and whose refusing branch nothing else
 ran. `W7` is the parity pass, which takes the case; until then its rule is
 held by its unit tests in core.
 
-Five more cases of that last round are of no number: they hold its own
+Six more cases of that last round are of no number: they hold its own
 rulings. `theUndoStripMovesNoRowWhateverBecomesOfIt` and
 `theNoticeLineMovesNoRowAsItComesAndGoes` hold Q25, and
 `aSwipeBegunInsideTheListsSettleTimeSendsNothing` holds Q26 with the
 closing review's n6, the swipe released inside the list's settle time, on
 a phone; `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart`
-holds Q27; and `theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow`
-holds Q28.
+holds Q27; `theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow`
+holds Q28; and `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind`
+holds Q29.
 
 **No whole run yet.** Every spec has run green by itself, in the four
 projects, each run on a gateway and a fleet of its own. One whole
