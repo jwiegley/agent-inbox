@@ -2,7 +2,9 @@
 // question and its answers, fixed at the foot of the item under 700 CSS
 // pixels and at the foot of the detail column otherwise, which is the same
 // place in its pane. In the one order: the question, whole up to six lines
-// and scrolling in its own region beyond, by the look's sheet; a permission
+// and scrolling in its own region beyond, by the look's sheet, which can be
+// given the focus by script and is no stop of Tab's: the screen puts the
+// focus there once its pass has moved on (section 8); a permission
 // dialog's command, verbatim in a `pre`, with the word that says it was
 // clipped and the gateway's warning where it has them; the default line, a
 // deadline's in the attention's colour beside its words; the step of a
@@ -35,7 +37,7 @@ export function Panel({ screen, armedKey, contextOffered, contextFront, busy, ac
   const content = screen.content, command = content.command;
   return (
     <section class="panel" data-testid="panel">
-      {content.question !== null && <p class="panel-question" data-testid="panel-question">{content.question}</p>}
+      {content.question !== null && <p class="panel-question" data-testid="panel-question" tabindex={-1}>{content.question}</p>}
       {command !== null && <pre class="panel-command" data-testid="panel-command">{command.text}</pre>}
       {command !== null && command.clipped && <p class="option-reason" data-testid="panel-clipped">{commandClipped}</p>}
       {command !== null && command.warning !== null && <p class="quote" data-tone="danger" data-testid="panel-warning">{command.warning}</p>}

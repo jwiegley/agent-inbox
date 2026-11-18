@@ -1,7 +1,8 @@
 // What the page's one key listener reads of the browser (the design, section
 // 8; the look-and-feel addendum, 12.1 row 12): a key event as the key map's
 // press, whether a field has the focus, and whether a press is the focused
-// control's own. And what the stream's items offer a filter (S5.5), over the
+// control's own; and which hand of an item's screen each action of the key
+// map goes to. And what the stream's items offer a filter (S5.5), over the
 // five samples of the stream screen's test.
 import { describe, expect, it } from "vitest";
 import { keyAction } from "../../src/core/app/keyMap";
@@ -10,7 +11,9 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { sendsFromField } from "../../src/ui/item/Sheet";
-import { fieldHasFocus, pressOf, pressesControl } from "../../src/ui/keys";
+import type { KeyAction } from "../../src/core/app/keyMap";
+import { fieldHasFocus, itemKey, pressOf, pressesControl } from "../../src/ui/keys";
+import type { ItemHands } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
@@ -97,6 +100,81 @@ describe("a key event as the key map reads it (section 8)", () => {
       expect(pressesControl(active, bare), active?.tagName ?? "null").toBe(false);
       expect(pressesControl(active, pressOf(event(" "))), active?.tagName ?? "null").toBe(false);
     }
+  });
+});
+
+describe("the item's keys (section 8)", () => {
+  // The hands of an item's screen, each noting what it was asked; `over` says
+  // which control can be pressed, and whether a sheet or a menu is open.
+  function hands(over: { controls?: readonly string[]; open?: boolean } = {}): { done: string[]; hands: ItemHands } {
+    const done: string[] = [];
+    const note = (word: string) => (): void => {
+      done.push(word);
+    };
+    return { done, hands: {
+      answer: (action) => done.push("answer:" + JSON.stringify(action)), skip: note("skip"), previous: note("previous"), markRead: note("markRead"), undo: note("undo"),
+      press: (control) => {
+        done.push("press:" + control);
+        return (over.controls ?? ["reply", "chat", "pane"]).includes(control);
+      },
+      page: (pages) => done.push("page:" + String(pages)),
+      shut: () => {
+        done.push("shut");
+        return over.open === true;
+      },
+      back: note("back"),
+    } };
+  }
+
+  it("eachActionOfTheKeyMapGoesToItsHandOfTheItemsScreen", () => {
+    const { done, hands: given } = hands();
+    const actions: KeyAction[] = [{ type: "choose", index: 2 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "next" }, { type: "previous" },
+      { type: "reply" }, { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }];
+    expect(actions.map((action) => itemKey(action, given))).toEqual(actions.map(() => true));
+    expect(done).toEqual(['answer:{"type":"choose","index":2}', 'answer:{"type":"yes"}', 'answer:{"type":"no"}', 'answer:{"type":"confirm"}', "skip", "previous",
+      "press:reply", "press:chat", "press:pane", "markRead", "page:0.9", "page:-0.9", "undo"]);
+  });
+
+  // Reply, Chat and Pane do nothing where their control is absent or disabled, and the key is then not taken.
+  it("replyChatAndPaneAreTakenOnlyWhereTheirControlCanBePressed", () => {
+    const { done, hands: given } = hands({ controls: ["chat"] });
+    expect([itemKey({ type: "reply" }, given), itemKey({ type: "chat" }, given), itemKey({ type: "pane" }, given)]).toEqual([false, true, false]);
+    expect(done).toEqual(["press:reply", "press:chat", "press:pane"]);
+  });
+
+  // Escape closes the open sheet or menu, and goes back only where none was open.
+  it("escapeClosesWhatIsOpenAndElseGoesBack", () => {
+    const open = hands({ open: true });
+    expect(itemKey({ type: "escape" }, open.hands)).toBe(true);
+    expect(open.done).toEqual(["shut"]);
+    const none = hands();
+    expect(itemKey({ type: "escape" }, none.hands)).toBe(true);
+    expect(none.done).toEqual(["shut", "back"]);
+  });
+
+  // Send reaches only an open sheet, whose field takes it; and the item's screen has no row to open.
+  it("sendAndOpenAreNotTheItemsScreensToTake", () => {
+    const { done, hands: given } = hands();
+    expect([itemKey({ type: "send" }, given), itemKey({ type: "open" }, given)]).toEqual([false, false]);
+    expect(done).toEqual([]);
+  });
+
+  // Every key of an item's row of section 8's table, from the press to the hand: 1 to 9, Y, N, Return while an answer is armed, R, C, P, E, J, K, Space, Shift-Space, Z, Escape.
+  it("everyKeyOfTheItemsRowReachesItsHand", () => {
+    const on = { screen: "item", fieldFocused: false, sheetOpen: false, armed: true } as const;
+    const { done, hands: given } = hands();
+    const presses: [string, Partial<Parameters<typeof pressOf>[0]>][] = [["1", {}], ["9", {}], ["y", {}], ["N", {}], ["Enter", {}], ["r", {}], ["c", {}], ["p", {}], ["e", {}],
+      ["j", {}], ["ArrowDown", {}], ["k", {}], ["ArrowUp", {}], [" ", {}], [" ", { shiftKey: true }], ["z", {}], ["Escape", {}]];
+    for (const [key, held] of presses) {
+      const action = keyAction(pressOf(event(key, held)), on);
+      expect(action, key).not.toBeNull();
+      if (action !== null) expect(itemKey(action, given), key).toBe(true);
+    }
+    expect(done).toEqual(['answer:{"type":"choose","index":0}', 'answer:{"type":"choose","index":8}', 'answer:{"type":"yes"}', 'answer:{"type":"no"}', 'answer:{"type":"confirm"}',
+      "press:reply", "press:chat", "press:pane", "markRead", "skip", "skip", "previous", "previous", "page:0.9", "page:-0.9", "undo", "shut", "back"]);
+    // With nothing armed Return is no key of the item's, and under an open sheet only Escape and the sending Return are.
+    expect(keyAction(pressOf(event("Enter")), { ...on, armed: false })).toBeNull();
+    expect(["1", "y", "r", "j", " ", "z", "e"].map((key) => keyAction(pressOf(event(key)), { ...on, sheetOpen: true }))).toEqual([null, null, null, null, null, null, null]);
   });
 });
 

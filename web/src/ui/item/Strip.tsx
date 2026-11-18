@@ -1,0 +1,98 @@
+// The undo strip (S6.5, S6.6; the design, section 8; the look-and-feel
+// addendum, 4.11): the line about John's latest write, with Undo while hera
+// holds it, then its outcome or why it was refused. What it says, and for how
+// long, is the flow's (`AnswerFlow.strip`, core/item/strip.ts); this file
+// draws it.
+//
+// The region is in the page from the start, on every paired screen, and
+// holds nothing while there is no strip, so that it takes no room and a
+// reader of the page hears each line as it comes into it. With a strip: the
+// line, without the ` \u00B7 Undo` a held write's template ends in (stripLine);
+// while the write can be undone, the Undo button, whose press is the undo of
+// the screen in front; and, under them, the bar of the hold, a native
+// `progress` whose value is what is left of the hold. The bar is never the
+// only sign of the hold, and the sheet does not draw it for a reader who
+// asked for less motion.
+//
+// The frame places it (Frame.tsx): under what is pinned in the one pane
+// under 700 CSS pixels, which on an item is the top of the item, and at the
+// top of the detail column from there.
+import { useSignal } from "@preact/signals";
+import type { VNode } from "preact";
+import { useEffect } from "preact/hooks";
+import type { InboxSession } from "../../core/app/session";
+import { holdMs } from "../../core/item/hold";
+import { stripLine } from "../../core/item/strip";
+import type { Strip as StripValue } from "../../core/item/strip";
+import * as L from "../../core/lines";
+import { signalOf } from "../cells";
+import { Button } from "../look/Button";
+
+// How often the bar of a hold is drawn again while the hold runs.
+const BAR_TICK_MS = 100;
+
+// The bar of a hold: what is left of the hold, of its whole length, both in milliseconds.
+export interface HoldBar { left: number; whole: number }
+
+// The bar of `strip` at `nowMs`, for a hold `wholeMs` long, the setting's
+// length: what is left until the strip's time, never below nothing and never
+// above the whole. Null where there is no hold of hera's to count: no strip,
+// one that offers no Undo, one whose hold hera has not named yet, an answer
+// queued while hera cannot be reached, whose strip offers its Undo for its
+// own two seconds, and a hold of no length.
+export function holdBar(strip: StripValue | null, wholeMs: number, nowMs: number): HoldBar | null {
+  if (strip === null || !strip.undoable || strip.holdId === null || strip.untilMs === null || wholeMs <= 0) return null;
+  return { left: Math.min(Math.max(strip.untilMs - nowMs, 0), wholeMs), whole: wholeMs };
+}
+
+export interface StripRegionProps {
+  // The flow's strip; null while there is none.
+  strip: StripValue | null;
+  // The bar of the hold; null where none is drawn.
+  bar: HoldBar | null;
+  // The Undo button's press.
+  onUndo: () => void;
+}
+
+// The region, and in it the strip as it stands. It is a function of its
+// props and keeps nothing. With no strip it has no child at all, which is
+// what the sheet's `:empty` asks.
+export function StripRegion({ strip, bar, onUndo }: StripRegionProps): VNode {
+  return (
+    <div class="strip" role="status" aria-live="polite" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}>
+      {strip !== null && <p class="strip-line" data-testid="strip-line">{stripLine(strip)}</p>}
+      {strip !== null && strip.undoable && <Button icon="undo" testid="strip-undo" onClick={onUndo}>{L.undo}</Button>}
+      {bar !== null && <progress value={bar.left} max={bar.whole} />}
+    </div>
+  );
+}
+
+export interface StripProps {
+  // The session of the pairing in force, whose flow's strip is drawn; null before one stands, when the region is there and empty.
+  session: InboxSession | null;
+  // The page's clock, in milliseconds since 1970.
+  now: () => number;
+  // The Undo button's press: the undo of the screen in front.
+  onUndo: () => void;
+}
+
+// The strip of the session's flow, with the one thing the region does not
+// have, a clock: while a hold runs, the bar is drawn again ten times a
+// second, each time at what is then left of the hold. The hold's whole
+// length is the setting's, as a write carries it (hold.ts).
+export function Strip({ session, now, onUndo }: StripProps): VNode {
+  const strip = session === null ? null : signalOf(session.flow.strip).value;
+  const settings = session === null ? null : signalOf(session.settings).value;
+  const whole = settings === null ? 0 : holdMs(settings.hold_seconds, settings.double_hold);
+  const at = useSignal(now());
+  const until = strip !== null && strip.undoable && strip.holdId !== null ? strip.untilMs : null;
+  useEffect(() => {
+    if (until === null) return undefined;
+    at.value = now();
+    const timer = window.setInterval(() => {
+      at.value = now();
+    }, BAR_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [until, now, at]);
+  return <StripRegion strip={strip} bar={holdBar(strip, whole, at.value)} onUndo={onUndo} />;
+}

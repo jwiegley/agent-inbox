@@ -2,7 +2,8 @@
 // 8): a key event as the key map's press, whether a field has the focus,
 // whether a press is the focused control's own, and what a screen in front
 // gives the listener to hand its actions to. What a press does is core's
-// (core/app/keyMap.ts); nothing here decides it.
+// (core/app/keyMap.ts); nothing here decides it. And which hand of an item's
+// screen each action of the key map goes to (itemKey).
 import type { KeyAction, KeyPress } from "../core/app/keyMap";
 
 // The press a `keydown` event is, under the key map's names: its key, the
@@ -32,7 +33,88 @@ export function pressesControl(active: { tagName: string } | null, press: KeyPre
 }
 
 // What the screen in front gives the page's key listener: whether a sheet or
-// a menu of its own is open over it, under which only Escape reaches it; and
-// what it does with an action of the key map, of which it says whether it
-// took it, so that the listener keeps the browser from acting on the key too.
-export interface KeyTaker { sheetOpen: () => boolean; act: (action: KeyAction) => boolean }
+// a menu of its own is open over it, under which only Escape reaches it;
+// whether an answer is armed on it, which Return then confirms (S6.7), as
+// only an item's screen has; and what it does with an action of the key map,
+// of which it says whether it took it, so that the listener keeps the browser
+// from acting on the key too.
+export interface KeyTaker { sheetOpen: () => boolean; armed: () => boolean; act: (action: KeyAction) => boolean }
+
+// What an item's screen does for its keys, each hand one thing the screen
+// already does for a press on a control of its own.
+export interface ItemHands {
+  // A digit, Y or N, and Return on an armed answer: the model's key, which answers a routine item and arms or confirms on a risky or protected one (S6.7).
+  answer: (action: KeyAction) => void;
+  // The down chevron's skip, and the up chevron's way back.
+  skip: () => void;
+  previous: () => void;
+  // Presses the bar's Reply, its Chat or the Pane button, and says whether it did: false where that control is absent or disabled.
+  press: (control: "reply" | "chat" | "pane") => boolean;
+  // Mark read.
+  markRead: () => void;
+  // Scrolls the context by `pages` of its own height, back where `pages` is below zero.
+  page: (pages: number) => void;
+  // The strip's Undo.
+  undo: () => void;
+  // Closes the sheet or the menu that is open over the item, and says whether one was.
+  shut: () => boolean;
+  // The way back to the list.
+  back: () => void;
+}
+
+// How much of the context's height Space pages it by.
+const PAGE = 0.9;
+
+// The action `action` of the key map on an item's screen (section 8), done by
+// the screen's `hands`; it says whether the key was taken.
+//
+// - choose, yes, no, confirm: the model's key.
+// - next, previous: the item is skipped, or the one before it shown.
+// - reply, chat, pane: what the bar's Reply, its Chat and the Pane button
+//   open, and nothing, the key not taken, where that control is absent or
+//   disabled.
+// - markReadOrDone: Mark read.
+// - pageDown, pageUp: the context, by nine tenths of its height.
+// - undo: the strip's Undo.
+// - escape: the open sheet or menu is closed; with none open, back.
+//
+// `send` reaches only an open sheet, whose own field takes it (Sheet.tsx),
+// and `open` is the stream's: neither is taken here.
+export function itemKey(action: KeyAction, hands: ItemHands): boolean {
+  switch (action.type) {
+    case "choose":
+    case "yes":
+    case "no":
+    case "confirm":
+      hands.answer(action);
+      return true;
+    case "next":
+      hands.skip();
+      return true;
+    case "previous":
+      hands.previous();
+      return true;
+    case "reply":
+    case "chat":
+    case "pane":
+      return hands.press(action.type);
+    case "markReadOrDone":
+      hands.markRead();
+      return true;
+    case "pageDown":
+      hands.page(PAGE);
+      return true;
+    case "pageUp":
+      hands.page(-PAGE);
+      return true;
+    case "undo":
+      hands.undo();
+      return true;
+    case "escape":
+      if (!hands.shut()) hands.back();
+      return true;
+    case "send":
+    case "open":
+      return false;
+  }
+}

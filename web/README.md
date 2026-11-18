@@ -313,6 +313,7 @@ it stands, the gallery's or the app's:
 | `contrast(page)` | In one synchronous pass in the page: every visible text that matches `TEXT_SELECTORS`, its colour over the backgrounds from the root down to it, must be 4.5:1 or more; every boundary that matches `BOUNDARY_SELECTORS`, its border over what lies outside it (or its fill, where it draws no border), must be 3:1 or more. A disabled control and what is faded are left out. It gives `{ measured, failures }`, each failure named by its element's test id or class and its text |
 | `ring(page, target)` | The focus ring of the element `target` as the page draws it now, read by the same in-page function as `contrast`, which holds the one copy of the colour arithmetic: `{ visible, style, width, ratio }`, whether the element matches `:focus-visible`, its outline's style and width, and the ratio of the outline's colour, laid over the backgrounds from the root down to the element (the look draws the ring inside the element's edge), to those backgrounds. A caller holds the ratio to `BOUNDARY_FLOOR`, 3 |
 | `backgroundAlpha(page, target)` | The alpha of the computed background colour of `target`, read by that same function: 1 where the element's own fill lets nothing through |
+| `ratioOf(page, one, other)` | WCAG's ratio of two opaque colours given as text, `rgb(122 74 5)`, by that same function: for a colour that no computed style gives, as a pixel of a picture is. A caller holds it to its floor |
 | `setTheme(page, theme)` | Sets `data-theme` on the root, as the app does; `null` takes it away |
 | `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
 | `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
@@ -336,8 +337,18 @@ the phone's keyboard, emulated by a viewport shrunk under a focused field,
 hiding the bar and keeping the field in view; a sheet at the foot on a phone
 and centred from 700; only a pane scrolling; a field's focus and selection
 kept through a redraw beside it; hostile text staying text; nothing moving
-for a reader who asked for less motion; and a tap on the end of a row being
-the row's, and no hidden button's.
+for a reader who asked for less motion; the bar of the undo strip's hold
+showing its value on its track in both themes, in the two desktop projects;
+and a tap on the end of a row being the row's, and no hidden button's.
+
+The bar of the hold is the one thing of the look that is read off a picture.
+It is a native `progress`, whose track and value are the engine's own
+pseudo-elements, and no computed style gives their colours in both engines;
+left to the engine, Chromium's dark theme drew no value at all. So the test
+takes a picture of the bar alone, `readPng` of `e2e/support/pixels.ts` reads
+its pixels with Node's own zlib, and a point inside the value is held
+against a point inside the track by `ratioOf`, to a boundary's floor of 3.
+Nothing is stored and no picture is compared with another.
 
 `e2e/look.spec.ts` holds the app's own screens to the helpers, in the four
 projects, on the worker's paired page and on the unpaired screen of a profile

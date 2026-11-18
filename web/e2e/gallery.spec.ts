@@ -16,10 +16,11 @@
 // what it runs in the page is a plain function given to page.evaluate. Each
 // test stands alone.
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { GALLERY_PATH, galleryStates, openGallery } from "./support/gallery";
-import { contrast, focusKept, HOSTILE, literal, setTheme } from "./support/look";
+import { BOUNDARY_FLOOR, contrast, focusKept, HOSTILE, literal, ratioOf, setTheme, SHOT_REFUSAL } from "./support/look";
+import { readPng, rgbOf } from "./support/pixels";
 
 const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
 
@@ -465,6 +466,39 @@ test("reducedMotionDrawsNoCountdownBarAndMovesNothing", async ({ page }) => {
   await expect(undo).toBeVisible();
   await expect(undo).toHaveText("Undo");
   expect(await computed(page, dot, "animation-name")).toBe("none");
+});
+
+// The bar of the hold (4.11) is a native progress, whose two parts are the
+// engine's own: left to the engine, Chromium's dark theme drew the value and
+// the track in one grey, and no value was seen. The sheet draws both itself,
+// the track in the line colour and the value in the accent, and what an
+// engine then draws is read off a picture of the bar, since no computed style
+// gives the parts' colours in both engines: on the bar's middle line, a point
+// well inside the value, which is the first 0.4 of the bar in this state, and
+// one well inside what is left of the track. In each theme the two differ by
+// the floor of a boundary.
+test("theHoldsBarShowsItsValueOnItsTrackInBothThemes", async ({ page, guard, browserName }, info) => {
+  test.skip(phone(info.project.name), "the bar is the same element at every width: it is read in the two desktop projects");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await openGallery(page);
+  const bar = page.locator(inState("strip-undoable", "progress"));
+  await expect(bar).toHaveCount(1);
+  expect(await bar.evaluate((element) => element instanceof HTMLProgressElement ? [element.value, element.max] : null)).toEqual([0.4, 1]);
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    const picture = readPng(await bar.screenshot({ animations: "disabled" }));
+    expect(picture.height, theme).toBeGreaterThanOrEqual(4);
+    const value = picture.at(0.2, 0.5), track = picture.at(0.8, 0.5);
+    expect(await ratioOf(page, rgbOf(value), rgbOf(track)), theme + ": the value " + rgbOf(value) + " on the track " + rgbOf(track)).toBeGreaterThanOrEqual(BOUNDARY_FLOOR);
+    // The value is one colour along its length, and so is the track: no gradient or gloss of an engine's own.
+    expect(picture.at(0.3, 0.5), theme).toEqual(value);
+    expect(picture.at(0.6, 0.5), theme).toEqual(track);
+  }
+  // What the two pictures left in the guard, in WebKit alone (SHOT_REFUSAL).
+  if (browserName === "webkit") {
+    const lines = await takeViolations(guard, THEMES.map(() => SHOT_REFUSAL.report));
+    expect(lines).toEqual(THEMES.map(() => SHOT_REFUSAL.line));
+  }
 });
 
 // A row's own buttons stand at its end, over its age, and are not shown until

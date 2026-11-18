@@ -1,7 +1,8 @@
 // The item screen's parts (S6.1 to S6.4, S6.7 to S6.9; the look-and-feel
 // addendum, 3.2, 4.1, 4.4, 4.7 and 4.12): the bar and its menu, what scrolls,
 // Markdown as elements, the pinned panel and each answer bar, the screens a
-// later plan fills, and the frame's place for the item. Each is a function of
+// later plan fills, the frame's place for the item, and the undo strip with
+// the frame's place for it (4.11). Each is a function of
 // its props that calls no hook, read through `expand`; the screen itself
 // keeps listeners and refs, so what it does is read from its text. How they
 // are laid out is the sheet's.
@@ -17,6 +18,7 @@ import type { ShownScreen } from "../../src/core/item/itemScreen";
 import { headerParts } from "../../src/core/item/screenModel";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
+import type { Strip } from "../../src/core/item/strip";
 import { NO_MARKS } from "../../src/core/stream/local";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
@@ -28,6 +30,7 @@ import { Context } from "../../src/ui/item/Context";
 import { ItemBar, itemMenu } from "../../src/ui/item/ItemBar";
 import { Later } from "../../src/ui/item/Later";
 import { Panel } from "../../src/ui/item/Panel";
+import { holdBar, StripRegion } from "../../src/ui/item/Strip";
 import { Markdown } from "../../src/ui/markdown/Markdown";
 import { TestClock } from "../support/clock";
 import { rules } from "../support/css";
@@ -451,5 +454,128 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
       '.item[data-context-front="true"] > .panel > :not(.item-bar)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
     for (const rule of sheet.filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(rule.decls["overscroll-behavior"], rule.selector).toBe("contain");
+  });
+});
+
+describe("the undo strip (S6.5, S6.6; 4.11)", () => {
+  // A write held for 3 s from T0, as the flow's strip reads at the tap; and its outcome.
+  const HELD: Strip = { text: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo", undoable: true, tone: "neutral", target: "itm_01", untilMs: T0 + 3_000, holdId: "hold-1" };
+  const OUTCOME: Strip = { text: "\u2713 Recorded", undoable: false, tone: "success", target: "itm_01", untilMs: T0 + 2_000, holdId: null };
+  const drawn = (strip: Strip | null, bar: { left: number; whole: number } | null, onUndo: () => void = () => undefined): El => {
+    const [region, ...more] = expand(StripRegion({ strip, bar, onUndo })) as El[];
+    expect(more).toEqual([]);
+    return region!;
+  };
+
+  // The region is there with no strip, and holds nothing, so that it takes no room and a reader hears each line that comes into it.
+  it("theRegionIsInThePageWithNoStripAndHoldsNothing", () => {
+    const empty = drawn(null, null);
+    expect([empty.tag, empty.props, empty.children]).toEqual(["div", { "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip" }, []]);
+  });
+
+  // While the write is held: the line without the Undo its template ends in, the Undo button, and under them the bar of the hold.
+  it("aHeldWriteIsItsLineItsUndoAndTheBarOfTheHold", () => {
+    const undone: string[] = [];
+    const held = drawn(HELD, { left: 1_200, whole: 3_000 }, () => undone.push("undo"));
+    expect(held.props).toEqual({ "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true" });
+    expect((held.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-testid"]])).toEqual([
+      ["p", "strip-line", "strip-line"], ["button", "btn", "strip-undo"], ["progress", undefined, undefined]]);
+    const [line, undo, bar] = held.children as [El, El, El];
+    expect([textOf(line), textOf(undo), undo.props.type, (undo.children[0] as El).props["data-icon"], bar.props]).toEqual([
+      "Answered 1 \u00B7 ares-pipeline", "Undo", "button", "undo", { value: 1_200, max: 3_000 }]);
+    press(undo);
+    expect(undone).toEqual(["undo"]);
+    // Before hera has said when the hold ends there is no bar, and the Undo stands all the same.
+    expect((drawn({ ...HELD, untilMs: null, holdId: null }, null).children as El[]).map((child) => child.tag)).toEqual(["p", "button"]);
+  });
+
+  // An outcome, and a refusal: the line as it stands, in its tone, with no Undo and no bar.
+  it("anOutcomeIsItsLineAloneInItsTone", () => {
+    const outcome = drawn(OUTCOME, null);
+    expect([outcome.props["data-tone"], "data-undoable" in outcome.props, ids([outcome]), textOf(outcome)]).toEqual(["success", false, ["strip", "strip-line"], "\u2713 Recorded"]);
+    const refused = drawn({ ...OUTCOME, text: "Item changed: look again.", tone: "warning" }, null);
+    expect([refused.props["data-tone"], textOf(refused)]).toEqual(["warning", "Item changed: look again."]);
+    // A line of hera's that holds the word but does not end in it is drawn whole.
+    expect(textOf(drawn({ ...OUTCOME, text: "Too late to undo: already sent." }, null))).toBe("Too late to undo: already sent.");
+  });
+
+  // What the bar shows: what is left of the hold, of the hold's whole length, and nothing where there is no hold to count.
+  it("theBarIsWhatIsLeftOfTheHold", () => {
+    expect(holdBar(HELD, 3_000, T0)).toEqual({ left: 3_000, whole: 3_000 });
+    expect(holdBar(HELD, 3_000, T0 + 1_800)).toEqual({ left: 1_200, whole: 3_000 });
+    expect(holdBar(HELD, 3_000, T0 + 3_000)).toEqual({ left: 0, whole: 3_000 });
+    expect(holdBar(HELD, 3_000, T0 + 9_000)).toEqual({ left: 0, whole: 3_000 });
+    // A hold that ends later than the setting's length away, as under a clock that is off, is a whole bar and no more.
+    expect(holdBar(HELD, 3_000, T0 - 5_000)).toEqual({ left: 3_000, whole: 3_000 });
+    for (const none of [holdBar(null, 3_000, T0), holdBar(OUTCOME, 3_000, T0), holdBar({ ...HELD, untilMs: null }, 3_000, T0), holdBar({ ...HELD, holdId: null }, 3_000, T0),
+      holdBar(HELD, 0, T0)]) expect(none).toBeNull();
+    // An answer queued while hera cannot be reached is no hold of hera's: its strip offers Undo for its own two seconds, and counts nothing down.
+    const queued: Strip = { text: "Queued: sends when hera answers", undoable: true, tone: "neutral", target: "itm_01", untilMs: T0 + 2_000, holdId: null };
+    expect(holdBar(queued, 3_000, T0)).toBeNull();
+  });
+
+  // The frame's place for it (3.2): under what is pinned in the one pane under 700, on every route; from 700 at the top of the detail column, and nowhere in the list.
+  it("theFramePlacesTheStripInTheOnePaneUnder700AndAtTheTopOfTheDetailFromThere", () => {
+    const app = { device: new Cell({ deviceId: "d-1", fingerprint: "ab".repeat(32), bundle: "b-1" }), persistent: new Cell<boolean | null>(null) } as unknown as InboxApp;
+    const theme = { theme: new Cell("system"), choose: () => Promise.resolve() } as unknown as ThemeController;
+    const clock = new TestClock();
+    const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+    const line = h("div", { "data-testid": "freshness" });
+    const strip = h(StripRegion, { strip: null, bar: null, onUndo: () => undefined });
+    const screen = (pinned: unknown): unknown => h("div", { "class": "item", "data-testid": "item" }, pinned as never);
+    const frame = (layout: "one" | "two" | "three", name: "item" | "stream" | "settings" | "fleet"): El[] => expand(Frame({ app, theme, notices, layout,
+      route: name === "item" ? { name, tag: "0123456789abcdef" } : { name }, freshness: line, strip, item: screen as never })) as El[];
+    const parts = (el: El): unknown[] => (el.children as El[]).map((child) => child.props.class ?? child.props["data-testid"]);
+    // Under 700: one pane, the strip the last of what is pinned, over the scroller; in an item's screen, the last of what it is handed.
+    expect(parts(byTestId(frame("one", "stream"), "list"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
+    expect(parts(byTestId(frame("one", "fleet"), "list"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
+    expect(parts(byTestId(frame("one", "settings"), "detail"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
+    expect(parts(byTestId(frame("one", "item"), "item"))).toEqual(["freshness", "notice", "strip"]);
+    for (const layout of ["two", "three"] as const) {
+      // From 700: the detail's, under its bar; an item's screen is handed the strip alone. The list has none.
+      for (const name of ["stream", "settings", "fleet"] as const) {
+        expect(parts(byTestId(frame(layout, name), "detail")), layout + " " + name).toEqual(["bar", "strip", "scroll scroll--last"]);
+        expect(parts(byTestId(frame(layout, name), "list")), layout + " " + name).toEqual(["bar", "freshness", "notice", "scroll scroll--last"]);
+      }
+      expect(parts(byTestId(frame(layout, "item"), "item")), layout).toEqual(["strip"]);
+      expect(parts(byTestId(frame(layout, "item"), "list")), layout).toEqual(["bar", "freshness", "notice", "scroll scroll--last"]);
+    }
+    // One strip on every paired screen, whatever the layout and the route.
+    for (const layout of ["one", "two", "three"] as const)
+      for (const name of ["stream", "item", "settings", "fleet"] as const) expect(withId(frame(layout, name), "strip"), layout + " " + name).toHaveLength(1);
+  });
+
+  // What the root and the item's screen do with the strip, the keys, the cover and the size of type, read from their text.
+  it("theRootDrawsTheStripAndHandsTheItemsScreenItsKeysAndTheSizeOfType", () => {
+    const shell = readText("src/ui/App.tsx");
+    // One strip, on every paired screen, whose Undo is the undo of the screen in front, and the flow's own where no screen takes it.
+    expect(shell.match(/<Strip /g)).toHaveLength(1);
+    expect(shell).toContain("const strip = framed && <Strip session={session} now={now} onUndo={undo} />;");
+    expect(shell).toContain('if (front === null || !front.taker.act({ type: "undo" })) void session?.flow.undo();');
+    // The item's screen takes the keys of its route, unless a sheet or a menu of the list beside it is open.
+    expect(shell).toContain("if (list !== null && list.sheetOpen()) return { screen: \"stream\", taker: list };");
+    expect(shell).toContain("const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");
+    expect(shell).toContain("keys={itemKeys} size={type.value}");
+    // The cover's moment is the purge's: the session is told the page is hidden in the listener that covers the root.
+    expect(shell).toContain('covered.value = document.visibilityState === "hidden";\n      if (covered.value) app.session.get()?.setVisible(false);');
+    // The size of type is read off the root at the start and on a resize, and the root says it.
+    expect(shell).toContain("type.value = typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize));");
+    expect(shell).toContain("data-type={type.value}");
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain("return itemKey(action, {");
+    expect(text).toContain("keys.current = taker;");
+    expect(text).toContain("if (keys.current === taker) keys.current = null;");
+    expect(text).toContain("size: () => page.current.size,");
+    // A key that answers, or marks read, waits while the screen's controls wait.
+    expect(text).toContain("answer: (key) => void (waits ? undefined : current.key(key)),");
+    expect(text).toContain("markRead: () => void (waits ? undefined : current.markRead(false)),");
+    expect(text).toContain("undo: () => void current.undo(),");
+    // Reply, Chat and Pane press the control itself, which does nothing while it is disabled.
+    expect(text).toContain("if (control === null || control.disabled) return false;\n    control.click();");
+    // The context is paged by the part of its height the key map's hand names.
+    expect(text).toContain("box?.scrollBy({ top: pages * box.clientHeight });");
+    // After the pass moves on, the focus goes to the new item's question, which can take it.
+    expect(text).toContain("root.current?.querySelector<HTMLElement>('[data-testid=\"panel-question\"]')?.focus({ preventScroll: true });");
+    expect(readText("src/ui/item/Panel.tsx")).toContain('<p class="panel-question" data-testid="panel-question" tabindex={-1}>');
   });
 });

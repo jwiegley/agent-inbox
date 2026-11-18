@@ -534,7 +534,17 @@ describe("base.css", () => {
     expectDecls(base, ".strip-line", {
       "font-size": "var(--fs-3)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
     });
-    expectDecls(base, ".strip progress", { "display": "block", "width": "100%", "height": "0.25rem", "accent-color": "var(--accent)" });
+    // The bar of the hold is drawn by the page, in both engines and both
+    // themes alike: the element gives up the engine's own look and is the
+    // track, in the line colour; the engine's bar inside it adds nothing to
+    // that; and the value is the accent. An engine's own accent is not asked for.
+    expectDecls(base, ".strip progress", { "display": "block", "width": "100%", "height": "0.25rem", "appearance": "none", "border": "0", "background-color": "var(--line)" });
+    expectDecls(base, ".strip progress::-webkit-progress-bar", { "background-color": "transparent" });
+    expectDecls(base, ".strip progress::-webkit-progress-value", { "background-color": "var(--accent)" });
+    expect(decl(base, ".strip progress", "accent-color")).toBeNull();
+    // Each pseudo-element of an engine stands in a rule of its own: a list with a name an engine does not know would void the whole rule.
+    expect(rules(base).filter((rule) => rule.selector.includes("::-webkit-progress")).map((rule) => rule.selector)).toEqual([
+      ".strip progress::-webkit-progress-bar", ".strip progress::-webkit-progress-value"]);
 
     expectDecls(base, ".panel", {
       "flex": "none", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
