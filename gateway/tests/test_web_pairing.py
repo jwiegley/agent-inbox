@@ -22,7 +22,7 @@ from tests.test_pairing import PIN, ROSTER, SIG, T0, FakeFactor, at_hera, body, 
 pytestmark = pytest.mark.usefixtures("stores_closed")
 
 CODE = "day6-mTEWr8OgGabwfPAjg"            # C12's, P1's and P2's
-STAGING = "https://inbox-dev.vulcan.lan"
+STAGING = "https://inbox-dev.hera.lan"
 NOW = int(CTX_NOW)
 
 
@@ -32,25 +32,28 @@ def staged(tmp_path):
 
 
 def test_vector_p2_is_the_comparison_code_of_a_web_pairing():
+    assert comparison_code_v2(CODE, SIG, "https://inbox.hera.lan") == "648943"
+    text = f"agent-inbox pair v2\n{CODE}\n{SIG}\nhttps://inbox.hera.lan"
+    assert len(text.encode()) == 153 and hashlib.sha256(text.encode()).hexdigest() == (
+        "d3c0152d27db812f9af38b6a4a565ee01e6f4333970f21d0f0b954d6ea3ddd2a")
+    # P2 as it stood until 2026-11-18, under the origin that production then had: C12 keeps its code beside the
+    # vector, for an implementation that still holds it.
     assert comparison_code_v2(CODE, SIG, "https://inbox.vulcan.lan") == "170315"
-    text = f"agent-inbox pair v2\n{CODE}\n{SIG}\nhttps://inbox.vulcan.lan"
-    assert hashlib.sha256(text.encode()).hexdigest() == (
-        "843dc0438dbd430ba918ffbe6356449b615404a73286b42fd06ce438ce46ab14")
 
 
 def test_the_comparison_code_binds_the_origin_the_key_and_the_code():                       # Review Focus 4
-    assert comparison_code_v2(CODE, SIG, STAGING) == "684802"
+    assert comparison_code_v2(CODE, SIG, STAGING) == "996768"
     assert comparison_code_v2(CODE, SIG, "http://127.0.0.1:7444") == "734394"
     assert comparison_code_v2(CODE, SIG, "https://evil.example") == "352013"
-    assert comparison_code_v2(CODE, SIG, "https://inbox.vulcan.lan/") == "177922"           # no text is trimmed
-    assert comparison_code_v2(CODE, b64url(point_of(4)), "https://inbox.vulcan.lan") == "969690"
-    assert comparison_code_v2("A" * 22, SIG, "https://inbox.vulcan.lan") == "772575"
+    assert comparison_code_v2(CODE, SIG, "https://inbox.hera.lan/") == "028755"             # no text is trimmed
+    assert comparison_code_v2(CODE, b64url(point_of(4)), "https://inbox.hera.lan") == "637086"
+    assert comparison_code_v2("A" * 22, SIG, "https://inbox.hera.lan") == "659989"
     assert comparison_code(CODE, SIG, ROSTER, PIN) == "239620"                              # v1 stands as it was
 
 
 def test_the_web_link_is_the_origin_then_pair_with_the_code_in_the_fragment(tmp_path):
     prod = as_loopback(make_ctx(tmp_path / "prod"))
-    assert pair_urls(prod.cfg, CODE, None, 1794090300) == (f"https://inbox.vulcan.lan/pair#{CODE}",)
+    assert pair_urls(prod.cfg, CODE, None, 1794090300) == (f"https://inbox.hera.lan/pair#{CODE}",)
     dev = staged(tmp_path / "dev")
     assert pair_urls(dev.cfg, CODE, None, 1794090300) == (f"{STAGING}/pair#{CODE}",
                                                           f"http://127.0.0.1:7444/pair#{CODE}")
@@ -252,7 +255,7 @@ def test_a_browser_pairs_over_http_syncs_once_confirmed_and_its_bundle_raises_no
 
 # `agent-inbox pair` in the web mode (C6.1; the design of 2026-11-16, 5.2 and 5.3).
 
-PROD_TOML = ('listen = "loopback"\norigin = "https://inbox.vulcan.lan"\nweb_root = "/srv/inbox-web"\n'
+PROD_TOML = ('listen = "loopback"\norigin = "https://inbox.hera.lan"\nweb_root = "/srv/inbox-web"\n'
              'forwarders = ["192.168.1.2"]\n')
 
 
@@ -286,7 +289,7 @@ def test_pair_prints_the_web_link_on_its_own_line_and_asks_with_no_roster_key(tm
     url = out.splitlines()[1]
     code = url.partition("#")[2]
     shown = comparison_code_v2(code, SIG, WEB_ORIGIN)
-    assert url == f"https://inbox.vulcan.lan/pair#{code}" and ids.NONCE.fullmatch(code)
+    assert url == f"https://inbox.hera.lan/pair#{code}" and ids.NONCE.fullmatch(code)
     assert out.splitlines() == [
         f"QR[-t ANSIUTF8 -o - {url}]", url,
         f"Confirm on Phone Safari (web, no roster key): {shown[:3]} {shown[3:]} matches? [y/N] "

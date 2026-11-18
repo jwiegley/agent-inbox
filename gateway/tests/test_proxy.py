@@ -283,9 +283,9 @@ def test_in_production_a_post_of_the_names_own_page_with_no_forwarded_address_tu
 
 @pytest.mark.parametrize("origins", [
     ["http://evil.example"], ["https://evil.example"], ["null"], [""], [],             # another site's, or none
-    ["HTTPS://inbox.vulcan.lan"], ["https://INBOX.vulcan.lan"], ["https://Inbox.Vulcan.Lan"],   # no spelling that the
+    ["HTTPS://inbox.hera.lan"], ["https://INBOX.hera.lan"], ["https://Inbox.Hera.Lan"],         # no spelling that the
     [WEB_ORIGIN + ":443"], [WEB_ORIGIN + "/"], [WEB_ORIGIN + ".evil.example"],                  # configuration forbids
-    ["http://inbox.vulcan.lan"], ["https://inbox.vulcan.lan:8443"], ["https://x.inbox.vulcan.lan"],
+    ["http://inbox.hera.lan"], ["https://inbox.hera.lan:8443"], ["https://x.inbox.hera.lan"],
     [WEB_ORIGIN + ", " + WEB_ORIGIN], [WEB_ORIGIN + " " + WEB_ORIGIN],
     [WEB_ORIGIN, WEB_ORIGIN], [WEB_ORIGIN, "http://evil.example"], ["null", WEB_ORIGIN],        # two lines: no match
 ])
@@ -399,7 +399,7 @@ def test_client_of_is_the_address_the_caps_counted_by_and_the_peers_where_they_r
     (["0.0.0.0:7443"], "/pair", 7443, False), (["127.0.0.2:7443"], "/pair", 7443, False),
     (["127.1:7443"], "/pair", 7443, False), (["2130706433:7443"], "/pair", 7443, False),
     (["evil.example:7443"], "/pair", 7443, False), (["evil.example"], "/pair", 80, False),
-    (["inbox.vulcan.lan"], "/pair", 7443, False),                              # the page's own name: nginx sends none
+    (["inbox.hera.lan"], "/pair", 7443, False),                                # the page's own name: nginx sends none
     (["localhost.evil.example:7443"], "/pair", 7443, False), (["evil.localhost:7443"], "/pair", 7443, False),
     (["john@127.0.0.1:7443"], "/pair", 7443, False), (["127.0.0.1:7443 "], "/pair", 7443, False),
     (["127.0.0.1:7443/"], "/pair", 7443, False), (["http://127.0.0.1:7443"], "/pair", 7443, False),
@@ -458,7 +458,7 @@ def test_in_the_loopback_mode_a_request_is_served_only_under_the_listeners_own_a
             port, via = c.port, forwarded("192.168.1.50")
             for path in ("/pair", "/assets/" + ASSET):
                 for name in ("evil.example", "0.0.0.0", "[::1]", "127.0.0.1.", "localhost.", "127.0.0.2", "hera.lan",
-                             "inbox.vulcan.lan", "localhost.evil.example"):
+                             "inbox.hera.lan", "localhost.evil.example"):
                     for host in (f"{name}:{port}", name):
                         r = await c.get(path, headers={"Host": host, **via})
                         assert await refused(r) == (404, "not_found"), host

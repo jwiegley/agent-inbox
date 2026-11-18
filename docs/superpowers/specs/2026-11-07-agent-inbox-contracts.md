@@ -1511,7 +1511,7 @@ The app asks for the Local Network permission before this call, in the foregroun
 ```json
 {"code": "day6-mTEWr8OgGabwfPAjg", "name": null, "platform": "web", "key_storage": "webcrypto", "roster_guard": "none",
  "sig_key": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
- "roster_key": null, "origin": "https://inbox.vulcan.lan",
+ "roster_key": null, "origin": "https://inbox.hera.lan",
  "build": {"commit": "<64 hex>", "profile_expires_at": null}, "rekey": null}
 ```
 
@@ -1599,13 +1599,13 @@ The URL is Home Assistant's local-only webhook, `…/api/webhook/<id>`, which ac
   "level": "active",
   "tag": "2805c8d5d9dfcc11",
   "group": "5d792aa5e3315692",
-  "url": "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11",
+  "url": "https://inbox.hera.lan/item/2805c8d5d9dfcc11",
   "action_data": {"tag": "2805c8d5d9dfcc11"},
   "buttons": [
     {"kind": "answer", "id": "AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxhg", "title": "1 File (2) only ★", "auth": false, "destructive": false, "placeholder": null, "uri": null},
     {"kind": "answer", "id": "AINBOX:2805c8d5d9dfcc11:2:q2Lm0s8VbN4cX7zR1tY5wA", "title": "2", "auth": false, "destructive": false, "placeholder": null, "uri": null},
     {"kind": "answer", "id": "AINBOX:2805c8d5d9dfcc11:3:Zp3kR8vT1yW6nB0dF4hJ2A", "title": "3", "auth": false, "destructive": false, "placeholder": null, "uri": null},
-    {"kind": "open", "id": null, "title": "Open", "auth": false, "destructive": false, "placeholder": null, "uri": "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11"}
+    {"kind": "open", "id": null, "title": "Open", "auth": false, "destructive": false, "placeholder": null, "uri": "https://inbox.hera.lan/item/2805c8d5d9dfcc11"}
   ]
 }
 ```
@@ -1664,7 +1664,7 @@ No `poll` and no `yesno` carries Reply. A card's Reply goes by R6's `text`, whic
 | `level` | `passive`, `active` or `time-sensitive` |
 | `tag` | `^[0-9a-f]{16}$` |
 | `group` | `^(?:[0-9a-f]{16}\|health)$` |
-| `url`, and an `open` button's `uri` | `^https://inbox\.vulcan\.lan/(?:item/[0-9a-f]{16}\|stream)$` |
+| `url`, and an `open` button's `uri` | `^https://inbox\.hera\.lan/(?:item/[0-9a-f]{16}\|stream)$` |
 | `action_data` | exactly `{"tag": <tag>}` |
 | `buttons` | 0 to 4 |
 | a button's `kind` | `answer`, `reply`, `read`, `done`, `later`, `open` |
@@ -1672,7 +1672,7 @@ No `poll` and no `yesno` carries Reply. A card's Reply goes by R6's `text`, whic
 | a button's `title` | 1 to 24 characters, none in `\x00-\x1f\x7f` |
 | `auth`, `destructive` | booleans; `placeholder` a string of up to 40 characters, or `null` |
 
-The package holds production's origin, `https://inbox.vulcan.lan` (C0.7), as a literal in the link's pattern, and reads it from no secret and from no call (CC-85; the design of 2026-11-16, 10.1), so that the script refuses every other address, the native link of C7.1 among them, whatever a caller posts. When the origin changes, the literal changes with it and John pastes the package again. A gateway of another origin, or of none, is therefore not this package's caller: the development fleet's fake Home Assistant reads a link by its own configuration's origin (C4.6).
+The package holds production's origin, `https://inbox.hera.lan` (C0.7), as a literal in the link's pattern, and reads it from no secret and from no call (CC-85; the design of 2026-11-16, 10.1), so that the script refuses every other address, the native link of C7.1 among them, whatever a caller posts. When the origin changes, the literal changes with it and John pastes the package again. A gateway of another origin, or of none, is therefore not this package's caller: the development fleet's fake Home Assistant reads a link by its own configuration's origin (C4.6).
 
 **How the script maps the body** onto the notify call:
 
@@ -1809,14 +1809,15 @@ The script reports a failure: the rate limit, a failed notify, or a call it refu
 | `AINBOX:2805c8d5d9dfcc11:0:IQ1fYFGJ1gIYLRsnaQhxhg` | no: 0 is no key |
 | `AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxh` | no: 21-character nonce |
 | `AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxhg:x` | no: extra field |
-| `https://inbox.vulcan.lan/item/2805c8d5d9dfcc11` | yes: an item's page |
-| `https://inbox.vulcan.lan/stream` | yes: the stream's page |
-| `https://inbox.vulcan.lan/item/2805c8d5d9dfcc1` | no: 15 hex |
-| `https://inbox.vulcan.lan/item/2805c8d5d9dfcc11?x=1` | no: query |
+| `https://inbox.hera.lan/item/2805c8d5d9dfcc11` | yes: an item's page |
+| `https://inbox.hera.lan/stream` | yes: the stream's page |
+| `https://inbox.hera.lan/item/2805c8d5d9dfcc1` | no: 15 hex |
+| `https://inbox.hera.lan/item/2805c8d5d9dfcc11?x=1` | no: query |
 | `https://example.com/` | no: another site |
-| `http://inbox.vulcan.lan/item/2805c8d5d9dfcc11` | no: an `http` link |
-| `https://inbox.vulcan.lan.example.com/stream` | no: another host, which only begins as the origin's does |
-| `https://inboxxvulcan.lan/stream` | no: the origin's dots are dots, and no other character |
+| `http://inbox.hera.lan/item/2805c8d5d9dfcc11` | no: an `http` link |
+| `https://inbox.hera.lan.example.com/stream` | no: another host, which only begins as the origin's does |
+| `https://inboxxhera.lan/stream` | no: the origin's dots are dots, and no other character |
+| `https://inbox.vulcan.lan/stream` | no: production's origin until 2026-11-18 (C0.7), which the package takes no longer |
 | `agentinbox://stream` | no: the native app's link (C7.1) |
 
 ### 7.6 What hera holds: `gateway.toml` and the webhook's address (§13.7, §14.1, §18; CC-62)
@@ -2746,7 +2747,7 @@ It rides in every sync and in `health` stream frames:
   "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "<40 hex>", "profile_expires_at": "<timestamp>", "approved": true,
               "last_refresh": {"at": "<timestamp>", "status": "ok", "cause": null}}],
   "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1},
-  "web": {"bundle": "<64 hex>", "origin": "https://inbox.vulcan.lan"},
+  "web": {"bundle": "<64 hex>", "origin": "https://inbox.hera.lan"},
   "proxy": "ok"
 }
 ```
@@ -3242,19 +3243,19 @@ The empty body's digest, for every GET and DELETE: `sha-256=:47DEQpj8HBSa+/TImW+
 
 ### P2: the comparison code of a web pairing (C6.3)
 
-The gateway and the web client must both reproduce it. It was computed in Python on 2026-11-16; the app, which pairs no `web` device, has no part in it.
+The gateway and the web client must both reproduce it. It was computed in Python on 2026-11-16, and again on 2026-11-18 for the origin that production has by John's decision of that day; the app, which pairs no `web` device, has no part in it.
 
 | | Value |
 |---|---|
 | `code` | `day6-mTEWr8OgGabwfPAjg` |
 | `sig_key` (scalar 1) | `BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU` |
-| `origin` | `https://inbox.vulcan.lan` |
-| The input's length | 155 bytes |
-| SHA-256 of the input | `843dc0438dbd430ba918ffbe6356449b615404a73286b42fd06ce438ce46ab14` |
-| First 8 bytes | `0x843dc0438dbd430b` |
-| Comparison code | `170315`, shown `170 315` |
+| `origin` | `https://inbox.hera.lan` |
+| The input's length | 153 bytes |
+| SHA-256 of the input | `d3c0152d27db812f9af38b6a4a565ee01e6f4333970f21d0f0b954d6ea3ddd2a` |
+| First 8 bytes | `0xd3c0152d27db812f` |
+| Comparison code | `648943`, shown `648 943` |
 
-The same code and key under `https://inbox-dev.vulcan.lan` give `684802`, and under `http://127.0.0.1:7444`, `734394`.
+The same code and key under `https://inbox-dev.hera.lan` give `996768`, and under `http://127.0.0.1:7444`, `734394`. Under `https://inbox.vulcan.lan`, the origin of this vector until 2026-11-18, they give `170315`, from an input of 155 bytes: an implementation that still holds that vector reproduces the same arithmetic.
 
 ### A1: the audit chain (C4.5)
 
@@ -3282,7 +3283,7 @@ The derivations of C7.1, C7.3 and C7.5, for a test tag key of the 32 bytes `00` 
 | The nonce `IQ1fYFGJ1gIYLRsnaQhxhg`, as stored | `c7cd2db9b8d48ea609efbe3f971103d8e7ff8f18287bf2731d341e85045c3245` |
 | The test secret `dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U`, as `ha_secret_sha256` | `fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5` |
 
-C7.2's notify example is the composition's vector: the gateway composes it from D1's item as C1.7 serves it, a routine poll with option 1 recommended, with the three nonces given. Its `tag` is the one that C1.7's item carries and its `group` is given with it; neither comes from the test key above. Its body has 157 characters, and the whole webhook body, as compact JSON, 1,027 bytes.
+C7.2's notify example is the composition's vector: the gateway composes it from D1's item as C1.7 serves it, a routine poll with option 1 recommended, with the three nonces given. Its `tag` is the one that C1.7's item carries and its `group` is given with it; neither comes from the test key above. Its body has 157 characters, and the whole webhook body, as compact JSON, 1,023 bytes.
 
 ### W1: web push encryption (C7.10)
 

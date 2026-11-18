@@ -93,7 +93,7 @@ def test_the_stream_carries_them_before_its_first_byte_unbuffered_and_never_stor
 
 
 def test_hsts_goes_only_with_an_https_origin_on_a_request_that_carried_a_forwarded_address(tmp_path):
-    staging = "https://inbox-dev.vulcan.lan"
+    staging = "https://inbox-dev.hera.lan"
     prod = as_loopback(make_ctx(tmp_path / "prod"))        # behind hera's nginx alone, as production is
     further = as_loopback(make_ctx(tmp_path / "further"), forwarders=(FORWARDER,))   # a further proxy in front
     staged = as_loopback(make_ctx(tmp_path / "staged", "dev"), origin=staging,

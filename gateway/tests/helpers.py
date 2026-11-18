@@ -615,7 +615,7 @@ def enrol(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -
 # The web mode (C0.7) as the tests have it: the origin that production's pages come by; the address, as hera sees it,
 # of a further proxy in front of hera's own nginx, which production has none of (John's decision of 2026-11-18) and
 # which a test names in `forwarders` itself; and the fixture bundle's id and its one script.
-WEB_ORIGIN = "https://inbox.vulcan.lan"
+WEB_ORIGIN = "https://inbox.hera.lan"
 FORWARDER = "192.168.1.2"
 BUNDLE_ID = "ab" * 32
 ASSET = "app-0a1b2c3d.js"

@@ -90,7 +90,7 @@ Production's in the web mode, behind hera's own nginx (below, "The web mode"), n
 
 ```toml
 listen = "loopback"
-origin = "https://inbox.vulcan.lan"
+origin = "https://inbox.hera.lan"
 web_root = "<the bundle's store path>"
 forwarders = []
 push_contact = "mailto:<an address John keeps for this>"
@@ -490,7 +490,7 @@ The limits before authentication and the answer intake's check of `ha_host` go b
 
 **A page in a browser on hera.** The loopback listener is plain HTTP, so a page open in any browser on hera can send it a cross-site request that does not pass hera's nginx, and three calls of `/v1/ha/answer` with a wrong secret trip the breaker. So in the web mode the gateway answers `/v1/ha/*` 404 `not_found`, before the secret is looked at, with no strike toward the breaker and nothing in `gateway.log`, to a call that carries a `Sec-Fetch-Site` header, which a browser sets on every such request and Home Assistant never sends, and in production to a call that carries no `X-Forwarded-For`, since Home Assistant's calls always come through hera's nginx, which writes the header (the contracts' C7.3). Such a call does not turn health's `proxy` either. A development gateway keeps the direct way in for `dev-fleet tap` and the fake's reports (below, "The web mode in development"), and refuses only the call that carries `Sec-Fetch-Site`.
 
-**The listener's own name.** In the web mode the gateway serves a request only where its `Host` header is exactly `127.0.0.1:<port>` or `localhost:<port>`, for the port it listens on, in any case of the letters; at port 80 the two names may stand bare. Every other request is answered 404 `not_found`, whatever it asks for, before anything is counted, read, logged or checked: no limit by address, no `proxy.no_forwarded_address`, no file of the bundle, no signature check and no check of the answer intake. That is what stops a page served under a name which its own resolver points at 127.0.0.1: such a page is of one origin with the listener in its browser's eyes, carries no `Sec-Fetch-Site` and may write `X-Forwarded-For`, but its `Host` is its own name. hera's nginx sets the header (above), and a browser on hera, `dev-fleet tap` and the fake Home Assistant send it by opening `http://127.0.0.1:<port>`. A request under the page's own name is refused as any other is: on hera, `curl -s -H 'Host: inbox.vulcan.lan' http://127.0.0.1:<port>/pair` prints the refusal, `not_found`.
+**The listener's own name.** In the web mode the gateway serves a request only where its `Host` header is exactly `127.0.0.1:<port>` or `localhost:<port>`, for the port it listens on, in any case of the letters; at port 80 the two names may stand bare. Every other request is answered 404 `not_found`, whatever it asks for, before anything is counted, read, logged or checked: no limit by address, no `proxy.no_forwarded_address`, no file of the bundle, no signature check and no check of the answer intake. That is what stops a page served under a name which its own resolver points at 127.0.0.1: such a page is of one origin with the listener in its browser's eyes, carries no `Sec-Fetch-Site` and may write `X-Forwarded-For`, but its `Host` is its own name. hera's nginx sets the header (above), and a browser on hera, `dev-fleet tap` and the fake Home Assistant send it by opening `http://127.0.0.1:<port>`. A request under the page's own name is refused as any other is: on hera, `curl -s -H 'Host: inbox.hera.lan' http://127.0.0.1:<port>/pair` prints the refusal, `not_found`.
 
 **Pairing a browser.** At hera's terminal, once the gateway serves, from the repository's root:
 
@@ -733,7 +733,7 @@ Once staging fronts the development gateway, by a virtual host of hera's nginx a
 
 ```toml
 listen = "loopback"
-origin = "https://inbox-dev.vulcan.lan"
+origin = "https://inbox-dev.hera.lan"
 ```
 
 The gateway is then reached both ways and takes a pairing from either origin. `pair` prints both links, staging's first and the loopback one on the line after it, the QR code being staging's, and a page shows the comparison code of the origin it came by. `Strict-Transport-Security` goes only with a request that came through hera's nginx.
