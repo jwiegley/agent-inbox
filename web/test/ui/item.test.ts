@@ -9,16 +9,23 @@
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the star "\u2605".
+import { IDBFactory } from "fake-indexeddb";
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
 import type { InboxApp } from "../../src/core/app/inboxApp";
+import { InboxSession } from "../../src/core/app/session";
 import type { ThemeController } from "../../src/core/app/theme";
 import { shownScreen } from "../../src/core/item/itemScreen";
 import type { ShownScreen } from "../../src/core/item/itemScreen";
-import { headerParts } from "../../src/core/item/screenModel";
+import { headerParts, ItemScreenModel } from "../../src/core/item/screenModel";
+import { GatewayClient } from "../../src/core/net/client";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
 import type { Strip } from "../../src/core/item/strip";
+import { SETTLE_MS } from "../../src/core/settle";
+import { Cache } from "../../src/core/store/cache";
+import { openDb } from "../../src/core/store/db";
+import { SettingsStore } from "../../src/core/store/settings";
 import { NO_MARKS } from "../../src/core/stream/local";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
@@ -34,8 +41,10 @@ import { holdBar, StripRegion } from "../../src/ui/item/Strip";
 import { Markdown } from "../../src/ui/markdown/Markdown";
 import { TestClock } from "../support/clock";
 import { rules } from "../support/css";
-import { T0 } from "../support/keys";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../support/keys";
+import { TestChannel, TestLocks } from "../support/locks";
 import { fixture, readText } from "../support/node";
+import { ScriptedFetch } from "../support/scriptedFetch";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
@@ -300,6 +309,42 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     // Offline, the line stands over the options.
     const offline = barOf(screenOf(item("c17-poll"), { offline: true }), actions);
     expect([textOf(byTestId(offline, "bar-offline")), ids(offline).indexOf("bar-offline") < ids(offline).indexOf("bar-options")]).toEqual(["Offline: sends within 10 min of reconnecting", true]);
+  });
+
+  // The screens' review, U8 (ruling Q16): the wait is in the model's view from
+  // the first drawing of the screen's first item, so the panel that drawing
+  // makes has every control that starts a write waiting, and the drawing made
+  // once the item has stood has them live. A real model over a session whose
+  // one snapshot is the poll; hera is not heard, so nothing is read.
+  it("theFirstItemsOptionsAreDrawnWaitingOnItsFirstDrawingAndLiveOnceItHasStood", async () => {
+    const poll = item("c17-poll", { context: null }), clock = new TestClock(T0), f = new ScriptedFetch(), db = await openDb(new IDBFactory());
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const client = new GatewayClient({ fetch: f.fetch, origin: "http://127.0.0.1:7444", identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout });
+    const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
+      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now });
+    await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
+    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
+      setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+    model.refresh();
+    const { actions } = recorder();
+    // The panel as the screen draws it: its controls wait while the view says so.
+    const controls = (): unknown[][] => {
+      const view = model.view.get();
+      const drawn = expand(Panel({ screen: view.screen!, armedKey: view.armedKey, contextOffered: false, contextFront: false, busy: view.waits, actions }));
+      return withId(drawn, "option").map((el) => [el.props["data-key"], el.props.disabled, el.props["aria-busy"]]);
+    };
+    expect([model.view.get().id, model.view.get().screen!.bar.type, model.view.get().waits]).toEqual([poll.id, "options", true]);
+    expect(controls()).toEqual([["1", true, "true"], ["2", true, "true"], ["3", true, "true"]]);
+    await clock.advance(SETTLE_MS);
+    expect(model.view.get().waits).toBe(false);
+    expect(controls()).toEqual([["1", undefined, undefined], ["2", undefined, undefined], ["3", undefined, undefined]]);
+    model.close();
+    // The screen draws the panel, the options past four and the menu from the view's wait and its own write under way, and keeps no wait of its own.
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain("const holds = busy.value || view?.waits === true;");
+    expect(text.match(/busy=\{holds\}/g)).toHaveLength(3);
+    expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
   });
 
   // Review Focus 2: the armed look is the keyboard's, and a tap on a labelled button answers.
@@ -586,9 +631,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("keys.current = taker;");
     expect(text).toContain("if (keys.current === taker) keys.current = null;");
     expect(text).toContain("size: () => page.current.size,");
-    // A key that answers, or marks read, waits while the screen's controls wait.
-    expect(text).toContain("answer: (key) => void (waits ? undefined : current.key(key)),");
-    expect(text).toContain("markRead: () => void (waits ? undefined : current.markRead(false)),");
+    // A key that answers, or marks read, is the model's, which refuses while its controls wait (screenModel.test.ts); the screen hands it none while a write of its own is under way.
+    expect(text).toContain("answer: (key) => void (busy.value ? undefined : current.key(key)),");
+    expect(text).toContain("markRead: () => void (busy.value ? undefined : current.markRead(false)),");
     expect(text).toContain("undo: () => void current.undo(),");
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current.disarm(),");

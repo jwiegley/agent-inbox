@@ -50,6 +50,19 @@
 // copies go, and each Positron version kept becomes its withheld form
 // (C1.6).
 //
+// The wait. A control that starts a write takes nothing for SETTLE_MS after
+// what can be answered on the screen changed: another item, the screen's
+// first among them, another version of the item, as when John takes the one
+// it changed to, or another bar, as when a Positron item's text comes and its
+// options with it. A second tap that was meant for what stood there a moment
+// ago then never answers what took its place, as the native screen's slide
+// gave. The wait is the model's own fact: `refresh` stamps the page's clock
+// in the very change that makes the new view, so that no drawing has a live
+// control over a new thing, the view says that its controls wait (`waits`),
+// and a tap, a key, Mark read, Not a question, More and Chat about this are
+// refused here, whatever a screen drew. The model's own timer makes the view
+// anew once the wait has had its time.
+//
 // The time log (S6.12) is the model's: an item is opened as it shows, its
 // clock stops as John leaves it with a write or under a screen pushed over
 // it (`setCovered`), and it is closed with what he did, `answered`, `read`,
@@ -58,9 +71,11 @@
 import { armedKey, optionFor } from "../app/keyMap";
 import type { Armed, KeyAction } from "../app/keyMap";
 import type { InboxSession } from "../app/session";
+import { sameServedDigest } from "../digest";
 import { endOfStream } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
 import { Cell } from "../observe";
+import { SETTLE_MS } from "../settle";
 import type { TimingOutcome } from "../store/timing";
 import { position } from "../stream/pass";
 import { navigationTitle } from "../stream/row";
@@ -97,16 +112,59 @@ export interface ItemView {
   endLine: string | null;
   // Whether the item on screen is a Positron item, its text fetched or not.
   positron: boolean;
+  // Whether the controls that start a write wait: what can be answered here changed less than SETTLE_MS ago, and the model takes no write meanwhile.
+  waits: boolean;
 }
 
 // What the model is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
 // drawing; whether hera is heard; and when it was last heard, which the line
-// of a clear stream reads.
-export interface ScreenDeps { now: () => number; timeZone: string; size: () => TypeSize; live: () => boolean; lastHeardMs: () => number | null }
+// of a clear stream reads; and the browser's timers, by which the model looks
+// again once its controls have waited their time.
+export interface ScreenDeps {
+  now: () => number;
+  timeZone: string;
+  size: () => TypeSize;
+  live: () => boolean;
+  lastHeardMs: () => number | null;
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
+}
 
 const NOTHING_SHOWN: ItemView = { id: null, title: "", position: null, loading: false, screen: null, shown: null, armedKey: null, ahead: null,
-  endLine: null, positron: false };
+  endLine: null, positron: false, waits: false };
+
+// What can be answered on a screen, as far as a change of it begins the wait:
+// the item, the version of it on screen, and which bar stands under it.
+interface Face { id: string | null; version: Item | null; bar: string | null }
+
+// Whether `now` shows something else to answer than `before` did: another
+// item, a version hera served under another digest, a version whose text has
+// come or gone, or another bar. A newer snapshot under the same digest, and a
+// drawing that only reads the ages again, are the same face.
+function faceChanged(before: Face | null, now: Face): boolean {
+  if (before === null || before.id !== now.id || before.bar !== now.bar) return true;
+  if (before.version === null || now.version === null) return before.version !== now.version;
+  return before.version.withheld !== now.version.withheld || !sameServedDigest(before.version, now.version);
+}
+
+// Whether the screen still offers the sheet that was opened over the item
+// `itemId` (S6.4, S6.9), by the word of its kind: that very item is the one
+// on screen, drawn, and no chat; no screen pushed over the item covers it
+// (`covered`); and for the options past four the bar has them, for Drop's
+// confirmation a version is shown. A sheet is its item's: the drawing that
+// shows another item draws no sheet, so that no tap in it answers, or drops,
+// an item other than the one John opened it on. A text sheet and a letter
+// sheet stand with their item.
+export function sheetStands(open: { kind: "reply" | "no-then-chat" | "condition" | "more-options" | "drop"; itemId: string }, view: ItemView | null, covered: boolean): boolean {
+  const screen = view?.screen ?? null;
+  if (covered || view === null || screen === null || view.id !== open.itemId || screen.item.kind === "chat") return false;
+  switch (open.kind) {
+    case "more-options": return screen.bar.type === "options" && screen.bar.moreSheet !== null;
+    case "drop": return view.shown !== null;
+    default: return true;
+  }
+}
 
 // Whether the line a pass ended on leaves anything to review (S5.7): every
 // line but a clear stream's, which alone does not begin `End of stream`
@@ -161,6 +219,11 @@ export class ItemScreenModel {
   #wasHolding = false;
   // Whether a screen pushed over this one covers it: the item shown keeps its clock stopped.
   #covered = false;
+  // What could be answered at the last drawing, and when that last changed, by the page's clock.
+  #face: Face | null = null;
+  #changedAt = 0;
+  // The timer that makes the view anew once the wait has had its time; null while none runs.
+  #settling: { id: unknown } | null = null;
   readonly #unsubscribe: () => void;
   #closed = false;
 
@@ -212,13 +275,19 @@ export class ItemScreenModel {
     const id = this.#pager.current;
     const item = id === null ? null : this.#itemOf(id);
     let screen: ShownScreen | null = null, shown: Shown<Item> | null = null;
+    let face: Face = { id, version: null, bar: null };
     if (item !== null) {
       const version = this.#copies.show(item);
       screen = shownScreen({ item, version: version.item, nowMs: this.#deps.now(), timeZone: this.#deps.timeZone, size: this.#deps.size(),
         local: this.#session.local.get(), offline: !live });
       shown = version.item.withheld ? null : version;
+      face = { id, version: version.item, bar: screen.bar.type };
       if (!this.#covered && item.kind !== "chat") this.#session.timing.opened(item);
     }
+    // What can be answered changed with this drawing: its controls wait from now.
+    if (faceChanged(this.#face, face)) this.#changedAt = this.#deps.now();
+    this.#face = face;
+    const waits = this.#waiting();
     const armed = armedKey(this.#armed, screen);
     if (armed === null) this.#armed = null;
     const counts = this.#session.counts;
@@ -227,17 +296,36 @@ export class ItemScreenModel {
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread),
       loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
       endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#deps.lastHeardMs(), this.#deps.timeZone),
-      positron: item?.positron === true,
+      positron: item?.positron === true, waits,
     });
+    // The view is made anew once the wait has had its time: by one timer, which is set again while the wait still runs.
+    if (waits && this.#settling === null) {
+      const left = Math.max(0, this.#changedAt + SETTLE_MS - this.#deps.now());
+      this.#settling = { id: this.#deps.setTimeout(() => {
+        this.#settling = null;
+        this.refresh();
+      }, left) };
+    }
+  }
+
+  // Whether the controls that start a write wait now: what can be answered
+  // changed less than SETTLE_MS ago by the page's clock. A clock that reads
+  // before the change was set back: the wait begins anew from what it reads
+  // now, so that it never lasts longer than its time.
+  #waiting(): boolean {
+    const now = this.#deps.now();
+    if (now < this.#changedAt) this.#changedAt = now;
+    return now - this.#changedAt < SETTLE_MS;
   }
 
   // A tap or a click on the labelled button of the option `key` (S6.7): it
   // answers the version on screen, by the path `screen`, a risky or protected
   // item's too, under the hold. Null, with nothing sent, when the bar on
-  // screen offers no such option, enabled.
+  // screen offers no such option, enabled, and while the screen's controls
+  // wait.
   tapOption(key: string): Promise<FlowResult | null> {
     const bar = this.view.get().screen?.bar;
-    if (bar === undefined || bar.type !== "options" || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
+    if (this.#waiting() || bar === undefined || bar.type !== "options" || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
       return Promise.resolve(null);
     return this.#answer(key, "screen");
   }
@@ -247,10 +335,11 @@ export class ItemScreenModel {
   // routine item, by the path `keyboard`; on a risky or protected one it is
   // armed, in place of any armed before, and nothing is sent. `confirm`
   // answers the option armed, while the screen still offers it. Null for a
-  // key that arms, and for one that does nothing here.
+  // key that arms, and for one that does nothing here: while the screen's
+  // controls wait no key does anything, and none arms.
   key(action: KeyAction): Promise<FlowResult | null> {
     const view = this.view.get(), screen = view.screen;
-    if (screen === null) return Promise.resolve(null);
+    if (screen === null || this.#waiting()) return Promise.resolve(null);
     if (action.type === "confirm") return view.armedKey === null ? Promise.resolve(null) : this.#answer(view.armedKey, "keyboard");
     const option = optionFor(action, screen);
     if (option === null) return Promise.resolve(null);
@@ -318,22 +407,24 @@ export class ItemScreenModel {
   // Mark read, or Not a question with `noise` (S6.10), on the item shown
   // while it is in the stream: the pass goes on as after an answer, and a
   // question marked read is noted in the pass, whose line counts the askers
-  // that still wait (S4.7). Null when there is no such item on screen.
+  // that still wait (S4.7). Null when there is no such item on screen, and
+  // while the screen's controls wait.
   markRead(noise: boolean): Promise<FlowResult | null> {
     const id = this.#pager.current;
     const version = id === null ? null : this.#copies.versionOf(id);
     const stored = id === null ? null : this.#session.stored(id);
-    if (id === null || version === null || stored === null || stored.stream === null) return Promise.resolve(null);
+    if (this.#waiting() || id === null || version === null || stored === null || stored.stream === null) return Promise.resolve(null);
     if (!noise) this.#pager.noteMarkedRead(id);
     return this.#setAside(id, () => this.#session.flow.write(noise ? { type: "noise" } : { type: "read" }, version), "read", null, null);
   }
 
-  // A steward question's More (S6.4), where the bar on screen enables it. It
-  // answers nothing, and leaves the item where it is.
+  // A steward question's More (S6.4), where the bar on screen enables it and
+  // the screen's controls do not wait. It answers nothing, and leaves the
+  // item where it is.
   more(): Promise<FlowResult | null> {
     const view = this.view.get(), bar = view.screen?.bar;
     const version = view.id === null ? null : this.#copies.versionOf(view.id);
-    if (bar === undefined || version === null || (bar.type !== "options" && bar.type !== "stewardNotReady") || bar.more?.enabled !== true)
+    if (this.#waiting() || bar === undefined || version === null || (bar.type !== "options" && bar.type !== "stewardNotReady") || bar.more?.enabled !== true)
       return Promise.resolve(null);
     return this.#session.flow.write({ type: "more" }, version);
   }
@@ -354,11 +445,11 @@ export class ItemScreenModel {
   // session's passing line, since the flow leaves the line of a write that
   // carries no sheet's text to the screen that asked; unless the flow's strip
   // reads that line already, so that it shows once. Null, with nothing sent,
-  // while the screen shows no version, and for a version whose Chat is not
-  // Chat about this.
+  // while the screen shows no version, for a version whose Chat is not Chat
+  // about this, and while the screen's controls wait.
   async chatAboutThis(): Promise<HeldChat | null> {
     const shown = this.view.get().shown;
-    if (shown === null || chatAction(shown.item) !== "heldChat") return null;
+    if (this.#waiting() || shown === null || chatAction(shown.item) !== "heldChat") return null;
     const held = await this.#session.flow.heldChat(shown, null, false);
     const result = held.result;
     if ((result.type === "refused" || result.type === "uncertain") && this.#session.flow.strip.get()?.text !== result.line) this.#session.line.set(result.line);
@@ -404,6 +495,8 @@ export class ItemScreenModel {
     this.#close(this.#pager.current, "left");
     this.#closed = true;
     this.#unsubscribe();
+    if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
+    this.#settling = null;
   }
 
   // The stream as the pass walks it now: its true order without what the

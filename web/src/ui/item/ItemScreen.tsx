@@ -33,13 +33,18 @@
 // - the Context button's state (S6.2): in large type, and in a window under
 //   480 CSS pixels tall, the panel takes the pane and the context stands
 //   behind that button, which brings it in front and puts it back;
-// - a moment after each new item in which its controls wait, as the native
-//   screen's slide gave: a second tap that was meant for the item before
-//   never answers the one that took its place;
+// - that the controls which start a write wait, drawn so, for a moment after
+//   what can be answered changed, the screen's first item among them: the
+//   wait is the model's own fact (`view.waits`), set in the change that makes
+//   the new view, and the model itself takes no write meanwhile, so that a
+//   second tap that was meant for what stood there before never answers what
+//   took its place; and that a sheet is drawn only over the item it was
+//   opened on (core's sheetStands);
 // - the keys (section 8): the page's one key listener hands this screen the
 //   key map's actions while it is in front, and each goes to the hand that
 //   the control of the same name has (ui/keys.ts): a key that answers or
-//   marks read waits while the controls wait, Reply, Chat and Pane press
+//   marks read is the model's to take or to refuse, and waits besides while
+//   a write of this screen's is under way, Reply, Chat and Pane press
 //   their own control, Escape closes the sheet or the menu that is open,
 //   then lets an armed answer go, and only then goes back, and a sheet's
 //   send key, Cmd-Return or Ctrl-Return, is the open sheet's Send wherever
@@ -62,11 +67,9 @@ import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
 import { chatAction, replyAction } from "../../core/item/escapeAction";
-import { ItemScreenModel, leavesSomethingToReview } from "../../core/item/screenModel";
-import type { ItemView } from "../../core/item/screenModel";
+import { ItemScreenModel, leavesSomethingToReview, sheetStands } from "../../core/item/screenModel";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
-import { SETTLE_MS } from "../../core/settle";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
@@ -124,27 +127,14 @@ export interface ItemScreenProps {
 // The controls R, C and P press, each by its test id: the bar's Reply, its Chat, and the Pane button of the screen's bar.
 const PRESSED: Readonly<Record<"reply" | "chat" | "pane", string>> = { reply: "escape-reply", chat: "escape-chat", pane: "item-pane" };
 
-// The sheet open over the item, with the control that opened it, which takes
-// the focus back: a text sheet, a Reply's or a No, then chat's, and a
-// steward's letter sheet, each with its value; every option; Drop's
-// confirmation.
-type OpenText = { kind: "reply" | "no-then-chat"; text: TextSheet; opener: HTMLElement | null };
-type OpenLetters = { kind: "condition"; condition: Condition; opener: HTMLElement | null };
-type OpenSheet = OpenText | OpenLetters | { kind: "more-options" | "drop"; opener: HTMLElement | null };
-
-// Whether the screen still offers the sheet `open`: no screen pushed over the
-// item covers it (`covered`), the item is drawn here, and for the options
-// past four the bar has them, for Drop's confirmation a version is shown. A
-// text sheet and a letter sheet stand with their item.
-function sheetStands(open: OpenSheet, view: ItemView | null, covered: boolean): boolean {
-  const screen = view?.screen ?? null;
-  if (covered || view === null || screen === null || screen.item.kind === "chat") return false;
-  switch (open.kind) {
-    case "more-options": return screen.bar.type === "options" && screen.bar.moreSheet !== null;
-    case "drop": return view.shown !== null;
-    default: return true;
-  }
-}
+// The sheet open over the item, with the id of the item it was opened on,
+// over which alone it is drawn (core's sheetStands), and the control that
+// opened it, which takes the focus back: a text sheet, a Reply's or a No,
+// then chat's, and a steward's letter sheet, each with its value; every
+// option; Drop's confirmation.
+type OpenText = { kind: "reply" | "no-then-chat"; itemId: string; text: TextSheet; opener: HTMLElement | null };
+type OpenLetters = { kind: "condition"; itemId: string; condition: Condition; opener: HTMLElement | null };
+type OpenSheet = OpenText | OpenLetters | { kind: "more-options" | "drop"; itemId: string; opener: HTMLElement | null };
 
 // The control a press was made on.
 function pressed(event: MouseEvent): HTMLElement | null {
@@ -172,9 +162,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const letters = useRef<{ id: string; sheet: Condition } | null>(null);
   const contextFront = useSignal(false);
   const short = useSignal(window.innerHeight < SHORT_WINDOW);
-  // A write of this screen's that leaves its item on screen is under way; and the controls of an item that has just come wait.
+  // A write of this screen's that leaves its item on screen is under way.
   const busy = useSignal(false);
-  const settling = useSignal(false);
   // The latest of what the page gave, for the effects that outlive a drawing.
   const page = useRef(props);
   page.current = props;
@@ -195,6 +184,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         size: () => page.current.size,
         live: () => app.syncState.get().name === "live",
         lastHeardMs: () => app.connection.get().lastHeardMs,
+        setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+        clearTimeout: (id) => {
+          if (typeof id === "number") window.clearTimeout(id);
+        },
       });
       model.value = made;
       made.refresh();
@@ -280,28 +273,15 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   }, [open, standing]);
 
   // Each item that shows: it is opened, on this device alone; its context
-  // opens at its top; the menu and the context's button are as at first; and
-  // its controls wait a moment, unless it is the screen's first.
-  const first = useRef(true);
+  // opens at its top; and the menu and the context's button are as at first.
+  // That its controls wait a moment is the model's, in the view itself.
   useEffect(() => {
-    if (shownId === null) return undefined;
+    if (shownId === null) return;
     void session.markOpened(shownId);
     scroller.current?.scrollTo({ top: 0 });
     menuOpen.value = false;
     contextFront.value = false;
-    if (first.current) {
-      first.current = false;
-      return undefined;
-    }
-    settling.value = true;
-    const timer = window.setTimeout(() => {
-      settling.value = false;
-    }, SETTLE_MS);
-    return () => {
-      window.clearTimeout(timer);
-      settling.value = false;
-    };
-  }, [shownId, session, menuOpen, contextFront, settling]);
+  }, [shownId, session, menuOpen, contextFront]);
 
   // The menu takes the focus as it opens, on the entry its bar marks for it,
   // one that starts no write (ItemBar's menuFocus), and is shut by a press
@@ -390,13 +370,17 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The keys (section 8). An action of the key map, while this screen is in
   // front; it says whether the key was taken. Under a screen pushed over the
   // item, on a chat, and before the item is known, only Escape is taken, and
-  // goes back. A key that answers or marks read waits while the screen's
-  // controls wait; Reply, Chat and Pane press the control itself, so that
-  // the key opens what the press opens, with that control as the opener, and
-  // nothing where the control is absent or disabled. A sheet's send key sends
-  // the sheet that is open and drawn, wherever in it the focus is, and is
-  // not taken where none with a Send is.
-  const waits = busy.value || settling.value;
+  // goes back. A key that answers or marks read is the model's, which takes
+  // none while its controls wait, and none is handed it while a write of
+  // this screen's is under way; Reply, Chat and Pane press the control
+  // itself, so that the key opens what the press opens, with that control as
+  // the opener, and nothing where the control is absent or disabled. A
+  // sheet's send key sends the sheet that is open and drawn, wherever in it
+  // the focus is, and is not taken where none with a Send is.
+  //
+  // The controls that start a write are drawn waiting while such a write is
+  // under way, and while the model says they wait.
+  const holds = busy.value || view?.waits === true;
   const beneath = covering !== undefined || view?.screen?.item.kind === "chat";
   const press = (which: "reply" | "chat" | "pane"): boolean => {
     const control = root.current?.querySelector<HTMLButtonElement>('button[data-testid="' + PRESSED[which] + '"]') ?? null;
@@ -411,11 +395,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       return true;
     }
     return itemKey(action, {
-      answer: (key) => void (waits ? undefined : current.key(key)),
+      answer: (key) => void (busy.value ? undefined : current.key(key)),
       skip: () => current.skip(),
       previous: () => current.previous(),
       press,
-      markRead: () => void (waits ? undefined : current.markRead(false)),
+      markRead: () => void (busy.value ? undefined : current.markRead(false)),
       page: (pages) => {
         const box = scroller.current;
         box?.scrollBy({ top: pages * box.clientHeight });
@@ -477,9 +461,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const chat = (event: MouseEvent): void => {
     if (screen === null || current === null) return;
     switch (chatAction(screen.item)) {
-      case "noThenChatSheet":
-        if (versionNow() !== null) sheet.value = { kind: "no-then-chat", text: new TextSheet(session.flow, "noThenChat", versionNow), opener: pressed(event) };
+      case "noThenChatSheet": {
+        const shown = versionNow();
+        if (shown !== null) sheet.value = { kind: "no-then-chat", itemId: shown.item.id, text: new TextSheet(session.flow, "noThenChat", versionNow), opener: pressed(event) };
         return;
+      }
       case "openChat":
       case "ownChat":
         void during(() => openChat(screen.item));
@@ -509,11 +495,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         const kept = letters.current;
         const condition = kept !== null && kept.id === shown.item.id && !kept.sheet.state.get().closed ? kept.sheet : new Condition(session.flow, versionNow);
         letters.current = { id: shown.item.id, sheet: condition };
-        sheet.value = { kind: "condition", condition, opener: pressed(event) };
+        sheet.value = { kind: "condition", itemId: shown.item.id, condition, opener: pressed(event) };
         return;
       }
       case "textSheet":
-        sheet.value = { kind: "reply", text: new TextSheet(session.flow, "reply", versionNow), opener: pressed(event) };
+        sheet.value = { kind: "reply", itemId: shown.item.id, text: new TextSheet(session.flow, "reply", versionNow), opener: pressed(event) };
         return;
       default:
         return;
@@ -536,7 +522,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       case "copy": return void (shownId === null ? undefined : copyText(shownId));
       case "chat": return void (screen === null ? undefined : during(() => openChat(screen.item)));
       case "drop":
-        sheet.value = { kind: "drop", opener: from };
+        if (shownId !== null) sheet.value = { kind: "drop", itemId: shownId, opener: from };
         return;
     }
   };
@@ -553,7 +539,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     chat,
     more: () => void during(async () => current?.more()),
     moreOptions: (event) => {
-      sheet.value = { kind: "more-options", opener: pressed(event) };
+      if (shownId !== null) sheet.value = { kind: "more-options", itemId: shownId, opener: pressed(event) };
     },
     context: () => {
       contextFront.value = !contextFront.value;
@@ -591,7 +577,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
           onSend={() => void send(open)} onCancel={closeSheet} />;
       case "more-options":
         if (screen.bar.type !== "options" || screen.bar.moreSheet === null) return null;
-        return <MoreOptionsSheet model={current} options={screen.bar.moreSheet} risky={screen.bar.armed} busy={busy.value || settling.value} opener={open.opener}
+        return <MoreOptionsSheet model={current} options={screen.bar.moreSheet} risky={screen.bar.armed} busy={holds} opener={open.opener}
           onClose={closeSheet} />;
       case "drop":
         return <DropConfirm model={current} item={screen.item} opener={open.opener} onCancel={closeSheet} onConfirm={(write) => {
@@ -608,7 +594,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
-        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={busy.value} onAct={act} />
+        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} />
       {props.pinned}
       <div class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} />}
@@ -620,7 +606,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         )}
       </div>
       {screen !== null && (
-        <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={busy.value || settling.value} actions={actions} />
+        <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} actions={actions} />
       )}
       {drawSheet()}
     </div>
