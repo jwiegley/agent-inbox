@@ -304,8 +304,13 @@ args)` declares a question for a session by `inbox-declare`'s own arguments
 and gives the record's id; `paneText(title)` is the pane as tmux shows it;
 `paneKeys(title, keys)` types into it, for a question that is answered in
 the pane; `MENU_OPEN` is the line that `dev-menu`'s pane shows while its
-menu is open; and `fleetFile(name)` says whether the fleet's directory holds a
-file, as `ALWAYS-ALLOW-CHOSEN`, which no test may find there. **A test never
+menu is open, and `STRICT_TAKEN` the line it says once the menu has taken
+option 1; `times(whole, text)` is how often a pane's text holds a line, and
+`paneHolds(title, text)` waits until a pane holds one;
+`answerMenuInThePane()` answers `dev-menu`'s question in its pane, where it
+still stands, and scans; and `fleetFile(name)` says whether the fleet's
+directory holds a file, as `ALWAYS-ALLOW-CHOSEN`, which no test may find
+there. **A test never
 types into a pane but through `paneKeys`**, and reads one through
 `paneText`: both run tmux with `TMUX` removed and `TMUX_TMPDIR` the run's
 own, and refuse where that directory is not there, so that no test reaches
@@ -355,6 +360,16 @@ text: every record of every store of the database `inbox`, a `CryptoKey`
 named by its type alone, the cache storage's names and keys, the title, the
 URL and `history.state`; for a page that keeps no database `inbox` it is
 rejected, since a test searches the text for what must be absent from it.
+`outbox(page)` is the records of the store `outbox` read from that text,
+each as the page kept it. What several specs find and do on the item's
+screen and a row stands there once: `option(page, key)` is the option of a
+key on the item's screen; `queuedMark(row)` is a row's mark `queued` and
+`answersOf(row)` the answers that the row itself offers;
+`backToTheStream(page)` goes back from an item's screen, or from the screen
+a later plan fills, by the screen's own way back; and `holdPointer(page, on,
+touch)` brings a pointer down at the middle of an element and holds it, the
+mouse or, with `touch`, a touch as dispatched pointer events, and gives back
+the function that lifts it away from any control.
 Chromium writes a line to the console, as an error,
 for each request that `goOffline` or `loseAnswerOnce` cut, and WebKit writes
 none: `takeCutLines(guard)` takes those lines out of the guard, at the

@@ -13,7 +13,7 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { declare, fleetFile, MENU_OPEN, openForm, paneText, scan } from "./support/fleet";
+import { declare, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, times } from "./support/fleet";
 import {
   dump, goOffline, goOnline, HAND_MS, HOLD_S, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
   takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
@@ -27,16 +27,6 @@ const ARMED_FOR_MS = 3_000;
 // The Reply of rows 2 and 3, and the text of row 6's No, then chat.
 const REPLY = "Strict, with the audit log on";
 const INSTEAD = "Run only the fast tests.";
-
-// How often `text` stands in `whole`.
-function times(whole: string, text: string): number {
-  return whole.split(text).length - 1;
-}
-
-// A pane's text, awaited until it holds `text`.
-async function paneHolds(title: string, text: string): Promise<void> {
-  await expect.poll(() => paneText(title), { message: "the pane of " + title + " holds: " + text, timeout: RECORDED_WAIT_MS }).toContain(text);
-}
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");

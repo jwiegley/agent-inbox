@@ -2,13 +2,17 @@
 // mode in development"): its commands, run once each through the tool, and
 // its panes, read and typed into on the fleet's own tmux server, which stands
 // under the run's state directory and is never the caller's. A test types
-// into a pane through paneKeys alone.
+// into a pane through paneKeys alone. And what several specs ask of a pane's
+// text: how often it holds a line, that it comes to hold one, and dev-menu's
+// question answered where it stands.
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { expect } from "@playwright/test";
 import { readEnv } from "./env";
 import { inbox } from "./gateway";
 import type { Done } from "./gateway";
+import { RECORDED_WAIT_MS } from "./page";
 
 // The tmux session of each pane of the fleet, by the session's title.
 const SESSIONS: Readonly<Record<string, string>> = {
@@ -23,6 +27,8 @@ const TMUX_WAIT_MS = 10_000;
 
 // What dev-menu's pane shows while its menu is open: the menu's last line.
 export const MENU_OPEN = "Enter to select";
+// What dev-menu's pane says once its menu has taken option 1.
+export const STRICT_TAKEN = "Using Strict (Recommended) for the evaluation.";
 
 function said(done: Done): string {
   return done.stdout + done.stderr;
@@ -94,6 +100,23 @@ export function paneText(title: string): string {
 // in the pane. It is the one way a test types into a pane.
 export function paneKeys(title: string, keys: string[]): void {
   tmux(["send-keys", "-t", session(title), ...keys]);
+}
+
+// How often `text` stands in `whole`: a pane's text, where a test counts what was typed or said there.
+export function times(whole: string, text: string): number {
+  return whole.split(text).length - 1;
+}
+
+// A pane's text, awaited until it holds `text`.
+export async function paneHolds(title: string, text: string): Promise<void> {
+  await expect.poll(() => paneText(title), { message: "the pane of " + title + " holds: " + text, timeout: RECORDED_WAIT_MS }).toContain(text);
+}
+
+// dev-menu's question answered, in its pane, where it still stands; and the pass that takes its card out of the stream.
+export async function answerMenuInThePane(): Promise<void> {
+  if (paneText("dev-menu").includes(MENU_OPEN)) paneKeys("dev-menu", ["Enter"]);
+  await expect.poll(() => paneText("dev-menu"), "dev-menu's pane has left its menu").not.toContain(MENU_OPEN);
+  scan();
 }
 
 // Whether the fleet's directory holds the file `name`, as `ALWAYS-ALLOW-CHOSEN`, which no test may find there.

@@ -18,13 +18,13 @@
 // device's presence, so the presence case reads what each page reported, the
 // context's reports in their order (`watch`) and each page's own beside
 // them, and hera's 204 for each.
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
-import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
+import { answerMenuInThePane, openForm, paneHolds, paneText, STRICT_TAKEN, times } from "./support/fleet";
 import {
-  dump, goOffline, goOnline, live, member, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, setVisibility, takeCutLines, watch,
-  WRITE_WAIT_MS,
+  answersOf, backToTheStream, goOffline, goOnline, holdPointer, live, member, open, openStream, option, outbox, question, queuedMark,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, setVisibility, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // The browser's second tab: a new page of the worker's profile, beside
@@ -40,8 +40,6 @@ const test = paired.extend<{ second: Page }>({
   },
 });
 
-// What dev-menu's pane says once its menu has taken option 1.
-const STRICT_TAKEN = "Using Strict (Recommended) for the evaluation.";
 // Within how long a second tab says that an answer the first one took waits.
 const SECOND_TAB_MS = 5_000;
 // How long both pages are watched for a second request of the one answer.
@@ -66,67 +64,6 @@ const PAST_MS = 1_000;
 
 // A test of two pages loads both and waits for a question of the fleet.
 const TWO_PAGES_MS = 240_000;
-
-// How often `text` stands in `whole`.
-function times(whole: string, text: string): number {
-  return whole.split(text).length - 1;
-}
-
-// The option of the key `key` on the item's screen.
-function option(page: Page, key: string): Locator {
-  return page.getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
-}
-
-// The mark `queued` of a row, and the answers that the row itself offers.
-function queuedMark(row: Locator): Locator {
-  return row.getByTestId("row-mark").filter({ hasText: /^queued$/ });
-}
-function answersOf(row: Locator): Locator {
-  return row.locator('[data-testid="row-action"][data-action^="answer:"]');
-}
-
-// The records of the store `outbox` of the page's database, each as the page kept it.
-async function outbox(page: Page): Promise<unknown[]> {
-  const kept: unknown = JSON.parse(await dump(page));
-  const records = member(member(kept, "stores"), "outbox");
-  if (!Array.isArray(records)) throw new Error("the dump names no store outbox");
-  return records.map((record: unknown) => member(record, "value"));
-}
-
-// From an item's screen back to the stream: the screen's own way back.
-async function backToTheStream(page: Page): Promise<void> {
-  await page.getByTestId("item-back").click();
-  await expect(page.getByTestId("item")).toHaveCount(0);
-  await expect(page.getByTestId("stream")).toBeVisible();
-}
-
-// dev-menu's question answered, in its pane, where it still stands; and the pass that takes its card out of the stream.
-async function answerMenuInThePane(): Promise<void> {
-  if (paneText("dev-menu").includes(MENU_OPEN)) paneKeys("dev-menu", ["Enter"]);
-  await expect.poll(() => paneText("dev-menu"), "dev-menu's pane has left its menu").not.toContain(MENU_OPEN);
-  scan();
-}
-
-// A pointer down at the middle of `on` and held there: the mouse in the
-// desktop projects, and a touch, as dispatched pointer events, in the phone
-// projects. The function given back lifts it, away from any control, so that
-// the lift presses nothing.
-async function holdPointer(page: Page, on: Locator, touch: boolean): Promise<() => Promise<void>> {
-  const box = await on.boundingBox();
-  if (box === null) throw new Error("what the pointer comes down on is not drawn");
-  const at = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
-  if (touch) {
-    const finger = { pointerId: 33, pointerType: "touch", isPrimary: true, ...at };
-    await on.dispatchEvent("pointerdown", finger);
-    return () => page.getByTestId("stream").dispatchEvent("pointerup", finger);
-  }
-  await page.mouse.move(at.clientX, at.clientY);
-  await page.mouse.down();
-  return async () => {
-    await page.mouse.move(2, 2);
-    await page.mouse.up();
-  };
-}
 
 // The bodies of the requests that `page` itself makes from now on by
 // `method` to the path `path`, in order, null for one without a body: the
@@ -198,7 +135,7 @@ test("theGatewayTakesOneRequestForAnAnswerQueuedInTwoTabs", async ({ page, secon
   await expect(others).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
   await expect.poll(() => outbox(page), "the outbox once the answer has gone").toEqual([]);
   // The pane took the answer once: its menu is answered, and nothing was typed after it.
-  await expect.poll(() => paneText("dev-menu"), { message: "dev-menu's pane holds its answer", timeout: RECORDED_WAIT_MS }).toContain(STRICT_TAKEN);
+  await paneHolds("dev-menu", STRICT_TAKEN);
   await page.waitForTimeout(QUIET_MS);
   const pane = paneText("dev-menu");
   expect(times(pane, STRICT_TAKEN)).toBe(1);
