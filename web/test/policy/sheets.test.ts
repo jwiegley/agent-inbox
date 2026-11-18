@@ -757,6 +757,14 @@ describe("base.css", () => {
     // They take a pointer where they are shown, and nowhere else: every rule
     // that shows them gives the pointer back, and no other rule does.
     expectDecls(base, ".row:hover .row-actions", { "opacity": "1", "pointer-events": "auto" }, HOVER);
+    // A row under the pointer does not read as the selected one (the screens'
+    // review, U14): the soft fill on a row is the selection's, the row the
+    // keys act on, so the row's own control takes no fill from the pointer.
+    // Its rule outweighs the button's hover rule wherever the two stand, and
+    // no other rule fills a row, or its control, under a pointer.
+    expectDecls(base, ".row > .btn--row:hover", { "background-color": "transparent" }, HOVER);
+    expect(all.filter((one) => /^\.row\b/.test(one.selector) && one.selector.includes(":hover") && "background-color" in one.decls).map((rule) => [rule.selector, rule.decls["background-color"]]))
+      .toEqual([[".row > .btn--row:hover", "transparent"]]);
     expect(all.filter((one) => one.selector.includes(".row-actions")).map((rule) => [rule.selector, rule.media, rule.decls["opacity"], rule.decls["pointer-events"]])).toEqual([
       [".row-actions", null, "0", "none"], [".row:focus-within .row-actions", null, "1", "auto"], [".row:hover .row-actions", HOVER, "1", "auto"]]);
     for (const rule of all.filter((one) => one.selector.includes(".row-actions"))) {

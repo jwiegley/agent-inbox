@@ -1738,11 +1738,17 @@ kbd {
 
 /* Under a pointer, where the device has one that hovers: a row shows its
    own buttons, a head the table is not sorted by shows its icon, and the pill
-   keeps its fill. */
+   keeps its fill. A row's own control takes no fill there: on a row the soft
+   fill says that it is the selected one, the row the keys act on, and a row
+   under the pointer is told from it by its buttons alone. */
 @media (hover: hover) {
   .row:hover .row-actions {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .row > .btn--row:hover {
+    background-color: transparent;
   }
 
   .table th[aria-sort="none"]:hover .icon {
