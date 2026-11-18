@@ -10,6 +10,12 @@
 //   control and no key of the page behind takes anything;
 // - as it opens, the focus goes to the control `focus` names, the field of a
 //   sheet that has one; without one, where the browser puts it;
+// - it hears no key of its own. Cmd-Return and Ctrl-Return, which send a
+//   sheet that has a Send (the design, section 8), are the page's one key
+//   listener's (ui/keys.ts): it asks the item's screen for the open sheet's
+//   Send wherever in the sheet the focus is, in the field, on a control, or
+//   on nothing, where a listener on the field or on the dialog would not
+//   hear the key;
 // - Escape, which the dialog hears as `cancel`, a press on the scrim, which
 //   is a click outside the dialog's own box, and the shell's close button
 //   all ask `onClose`: the dialog is closed when its component goes, and
@@ -22,9 +28,6 @@
 // field.
 import type { ComponentChildren, VNode } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import { keyAction } from "../../core/app/keyMap";
-import type { KeyContext } from "../../core/app/keyMap";
-import { pressOf } from "../keys";
 import { SheetShell } from "../look/SheetShell";
 
 // The sheets of an item, each by the word the shell's `data-sheet` carries.
@@ -44,20 +47,6 @@ export interface SheetProps {
   children?: ComponentChildren;
   // The actions at the foot.
   actions?: ComponentChildren;
-}
-
-// The place a key of a sheet's field is pressed in, as the key map names it:
-// over an item, under an open sheet, the field focused.
-const IN_FIELD: KeyContext = { screen: "item", fieldFocused: true, sheetOpen: true, armed: false };
-
-// Whether `event` is the key that sends from a sheet's field (the design,
-// section 8). The rule is the key map's and is asked of it, never written
-// again here: the press that is `send` there, Return with Cmd or with Ctrl
-// and nothing else held, pressed once, and no part of a text being composed.
-// Return alone is the field's own, and Return with anything else held sends
-// nothing.
-export function sendsFromField(event: Parameters<typeof pressOf>[0]): boolean {
-  return keyAction(pressOf(event), IN_FIELD)?.type === "send";
 }
 
 export function Sheet(props: SheetProps): VNode {

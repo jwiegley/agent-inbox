@@ -40,9 +40,11 @@
 //   key map's actions while it is in front, and each goes to the hand that
 //   the control of the same name has (ui/keys.ts): a key that answers or
 //   marks read waits while the controls wait, Reply, Chat and Pane press
-//   their own control, and Escape closes the sheet or the menu that is open
-//   and otherwise goes back. Under a screen pushed over the item, and on a
-//   chat, Escape alone is taken, and goes back;
+//   their own control, Escape closes the sheet or the menu that is open
+//   and otherwise goes back, and a sheet's send key, Cmd-Return or
+//   Ctrl-Return, is the open sheet's Send wherever in the sheet the focus
+//   is. Under a screen pushed over the item, and on a chat, Escape alone is
+//   taken, and goes back;
 // - the focus, once the pass has moved on (section 8): it goes to the new
 //   item's question, unless John has put it somewhere outside this screen.
 //
@@ -342,13 +344,60 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
   }, [current, shownId]);
 
+  // The chat `chatId`, which hera opened or holds, is pushed at its own tag's
+  // path. A chat whose path cannot be had while hera is not heard says so, on
+  // the session's line, as a refusal does.
+  const showChat = async (chatId: string): Promise<void> => {
+    const chatTag = await session.tagOf(chatId);
+    if (chatTag === null) return session.line.set(L.offlineThatItemOpens);
+    props.push({ name: "item", tag: chatTag }, { v: 1, item_id: chatId });
+  };
+  // What a text sheet's Send, or its Yes to hera's question, came to, while
+  // that sheet is still the one open: a sheet that has ended closes, and the
+  // chat hera named for a No, then chat it holds is pushed. A sheet John
+  // closed meanwhile is left to the strip.
+  const afterText = async (open: OpenText, sent: Promise<void>): Promise<void> => {
+    await sent;
+    const ended = open.text.state.get().closed;
+    if (ended === null || sheet.value !== open) return;
+    closeSheet();
+    if (ended === "sent" && open.text.chatId !== null) await showChat(open.text.chatId);
+  };
+  // The letter sheet's Send: once the flow has taken the answer, the sheet closes.
+  const sendLetter = async (open: OpenLetters): Promise<void> => {
+    await open.condition.send();
+    if (!open.condition.state.get().closed) return;
+    if (letters.current?.sheet === open.condition) letters.current = null;
+    if (sheet.value === open) closeSheet();
+  };
+
+  // The Send of the sheet `which` (S6.4, S6.9), as its Send button's press and
+  // as the sheet's send key, Cmd-Return or Ctrl-Return (section 8); it says
+  // whether the sheet has one: a text sheet's and a steward's letter sheet's.
+  // More options and Drop's confirmation have none.
+  const send = (which: OpenSheet): boolean => {
+    switch (which.kind) {
+      case "reply":
+      case "no-then-chat":
+        void afterText(which, which.text.send());
+        return true;
+      case "condition":
+        void sendLetter(which);
+        return true;
+      default:
+        return false;
+    }
+  };
+
   // The keys (section 8). An action of the key map, while this screen is in
   // front; it says whether the key was taken. Under a screen pushed over the
   // item, on a chat, and before the item is known, only Escape is taken, and
   // goes back. A key that answers or marks read waits while the screen's
   // controls wait; Reply, Chat and Pane press the control itself, so that
   // the key opens what the press opens, with that control as the opener, and
-  // nothing where the control is absent or disabled.
+  // nothing where the control is absent or disabled. A sheet's send key sends
+  // the sheet that is open and drawn, wherever in it the focus is, and is
+  // not taken where none with a Send is.
   const waits = busy.value || settling.value;
   const beneath = covering !== undefined || view?.screen?.item.kind === "chat";
   const press = (which: "reply" | "chat" | "pane"): boolean => {
@@ -381,6 +430,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         return true;
       },
       back,
+      send: () => open !== null && standing && send(open),
     });
   };
   // The page's key listener finds this screen for as long as it stands, and
@@ -414,14 +464,6 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     }
   };
 
-  // The chat `chatId`, which hera opened or holds, is pushed at its own tag's
-  // path. A chat whose path cannot be had while hera is not heard says so, on
-  // the session's line, as a refusal does.
-  const showChat = async (chatId: string): Promise<void> => {
-    const chatTag = await session.tagOf(chatId);
-    if (chatTag === null) return session.line.set(L.offlineThatItemOpens);
-    props.push({ name: "item", tag: chatTag }, { v: 1, item_id: chatId });
-  };
   // Chat where it types nothing (S6.9): hera opens the chat, and it is pushed.
   const openChat = async (item: Item): Promise<void> => {
     const opened = await session.flow.openChat(item);
@@ -478,25 +520,6 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         return;
     }
   };
-  // What a text sheet's Send, or its Yes to hera's question, came to, while
-  // that sheet is still the one open: a sheet that has ended closes, and the
-  // chat hera named for a No, then chat it holds is pushed. A sheet John
-  // closed meanwhile is left to the strip.
-  const afterText = async (open: OpenText, sent: Promise<void>): Promise<void> => {
-    await sent;
-    const ended = open.text.state.get().closed;
-    if (ended === null || sheet.value !== open) return;
-    closeSheet();
-    if (ended === "sent" && open.text.chatId !== null) await showChat(open.text.chatId);
-  };
-  // The letter sheet's Send: once the flow has taken the answer, the sheet closes.
-  const sendLetter = async (open: OpenLetters): Promise<void> => {
-    await open.condition.send();
-    if (!open.condition.state.get().closed) return;
-    if (letters.current?.sheet === open.condition) letters.current = null;
-    if (sheet.value === open) closeSheet();
-  };
-
   // More opens the menu, and shuts it.
   const toggleMenu = (event: MouseEvent): void => {
     if (!menuOpen.value) opener.current = pressed(event);
@@ -562,11 +585,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     switch (open.kind) {
       case "reply":
       case "no-then-chat":
-        return <ReplySheet kind={open.kind} sheet={open.text} question={question} opener={open.opener} onSend={() => void afterText(open, open.text.send())}
+        return <ReplySheet kind={open.kind} sheet={open.text} question={question} opener={open.opener} onSend={() => void send(open)}
           onCommand={(yes) => void afterText(open, open.text.answerCommand(yes))} onCancel={closeSheet} />;
       case "condition":
         return <ConditionSheet sheet={open.condition} question={question} options={view?.shown?.item.options ?? []} opener={open.opener}
-          onSend={() => void sendLetter(open)} onCancel={closeSheet} />;
+          onSend={() => void send(open)} onCancel={closeSheet} />;
       case "more-options":
         if (screen.bar.type !== "options" || screen.bar.moreSheet === null) return null;
         return <MoreOptionsSheet model={current} options={screen.bar.moreSheet} risky={screen.bar.armed} busy={busy.value || settling.value} opener={open.opener}

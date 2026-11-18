@@ -27,13 +27,23 @@ export function fieldHasFocus(active: { tagName: string; isContentEditable?: boo
 // The elements Return and Space press where they have the focus.
 const PRESSED_BY_RETURN: readonly string[] = ["BUTTON", "A", "SUMMARY"];
 
+// Whether `press` is Return or Space made on a button, a link or a summary,
+// whatever is held with it: the keys a browser presses such a control by.
+function onControl(active: { tagName: string } | null, press: KeyPress): boolean {
+  return active !== null && (press.key === "Enter" || press.key === " ") && PRESSED_BY_RETURN.includes(active.tagName);
+}
+
 // Whether `press` is the focused control's own: Return or Space on a button,
 // a link or a summary presses that control, and is not the screen's key.
 // Without this, Return on a button that Tab reached would open the stream's
-// selected row and never press the button. The listener's one exception is
-// keyStep's: Return while an answer is armed.
+// selected row and never press the button. Return with Cmd or with Ctrl is
+// not the control's own: it is a sheet's send key (section 8), which the key
+// map judges wherever in the sheet the focus is, on a letter's button or on
+// Cancel as in the field. The listener's one other exception is keyStep's:
+// Return while an answer is armed.
 export function pressesControl(active: { tagName: string } | null, press: KeyPress): boolean {
-  return active !== null && (press.key === "Enter" || press.key === " ") && PRESSED_BY_RETURN.includes(active.tagName);
+  if (press.key === "Enter" && (press.meta || press.ctrl)) return false;
+  return onControl(active, press);
 }
 
 // The screen in front as the listener reads it at a press: its name under the
@@ -68,9 +78,12 @@ export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; act
 // that option and of no other. Left to the control, Return on another
 // option's button would answer that option, and on a row of the list beside
 // the item it would confirm nothing. The screen takes a confirmation, so the
-// press is kept from the focused control. Space stays the control's.
+// press is kept from the focused control. Space stays the control's. Return
+// with Cmd or with Ctrl is never the control's own (pressesControl): under an
+// open sheet it is `send`, which the item's screen takes for the sheet's
+// Send, so that the press is kept from the focused letter or Cancel.
 export function keyStep(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFront | null): KeyStep {
-  if (press.repeat && pressesControl(active, press)) return { type: "stop" };
+  if (press.repeat && onControl(active, press)) return { type: "stop" };
   if (front === null) return { type: "leave" };
   const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed });
   if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
@@ -105,6 +118,8 @@ export interface ItemHands {
   shut: () => boolean;
   // The way back to the list.
   back: () => void;
+  // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open.
+  send: () => boolean;
 }
 
 // How much of the context's height Space pages it by.
@@ -122,9 +137,11 @@ const PAGE = 0.9;
 // - pageDown, pageUp: the context, by nine tenths of its height.
 // - undo: the strip's Undo.
 // - escape: the open sheet or menu is closed; with none open, back.
+// - send: the open sheet's Send, as its button's press, wherever in the
+//   sheet the focus is; the key is taken where a sheet with a Send is open,
+//   and is the browser's otherwise.
 //
-// `send` reaches only an open sheet, whose own field takes it (Sheet.tsx),
-// and `open` is the stream's: neither is taken here.
+// `open` is the stream's, and is not taken here.
 export function itemKey(action: KeyAction, hands: ItemHands): boolean {
   switch (action.type) {
     case "choose":
@@ -159,6 +176,7 @@ export function itemKey(action: KeyAction, hands: ItemHands): boolean {
       if (!hands.shut()) hands.back();
       return true;
     case "send":
+      return hands.send();
     case "open":
       return false;
   }

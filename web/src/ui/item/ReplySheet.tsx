@@ -12,9 +12,10 @@
 // refuses it with every character kept, and is never stripped. Its text is
 // the sheet's own value, written back where the value differs from what was
 // typed, so that what John sees is what is sent. Return in the field is a
-// line break; Cmd-Return, Ctrl-Return and Send send, and Escape and Cancel
-// close the sheet with the text kept. While a Send is out the field takes no
-// typing, so that the text on screen is the one on its way.
+// line break; Cmd-Return, Ctrl-Return and Send send, the two keys from
+// anywhere in the sheet, by the page's one key listener (ui/keys.ts), and
+// Escape and Cancel close the sheet with the text kept. While a Send is out
+// the field takes no typing, so that the text on screen is the one on its way.
 //
 // hera's question whether a text goes as a command stands in the place of
 // the line, with its Yes and its No.
@@ -23,7 +24,7 @@ import type { TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
-import { Sheet, sendsFromField } from "./Sheet";
+import { Sheet } from "./Sheet";
 
 export interface ReplySheetProps {
   // Which of the two it is: a Reply, or a No, then chat.
@@ -34,7 +35,7 @@ export interface ReplySheetProps {
   question: string | null;
   // The control that opened the sheet.
   opener: HTMLElement | null;
-  // Send, Cmd-Return and Ctrl-Return.
+  // Send. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
   onSend: () => void;
   // John's answer to hera's question whether the text goes as a command.
   onCommand: (yes: boolean) => void;
@@ -57,11 +58,6 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
     const kept = sheet.state.get().text;
     if (field.value !== kept) field.value = kept;
   };
-  const keyed = (event: KeyboardEvent): void => {
-    if (!sendsFromField(event)) return;
-    event.preventDefault();
-    onSend();
-  };
   return (
     <Sheet kind={kind} title={chat ? L.chatAfterNo : L.reply} opener={opener} focus="sheet-text" onClose={onCancel} actions={[
       <Button key="cancel" testid="sheet-cancel" onClick={onCancel}>{L.cancel}</Button>,
@@ -72,7 +68,7 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
         <div class="item-sheet-field">
           {chat && <label class="field-label" for={fieldId} data-testid="sheet-prompt">{L.noThenChatPrompt}</label>}
           <textarea class="field" id={fieldId} data-testid="sheet-text" rows={3} value={state.text} readOnly={state.sending} aria-label={name} aria-describedby={hintId}
-            aria-invalid={refused ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} onKeyDown={keyed} />
+            aria-invalid={refused ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
           <p class="field-label" id={hintId} data-testid="sheet-hint">{L.oneLineHint}</p>
           {refused && <p class="field-status" data-tone="danger" role="status" data-testid="sheet-line">{state.line}</p>}
         </div>

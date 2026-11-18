@@ -9,14 +9,16 @@
 // The field keeps what was typed or pasted, a line break and a text past
 // 300 characters among them: Send refuses such a condition with the line
 // that says why, under the field, and nothing is cut. Cmd-Return and
-// Ctrl-Return send; Escape and Cancel close the sheet.
+// Ctrl-Return send, from anywhere in the sheet, on a letter as in the field,
+// by the page's one key listener (ui/keys.ts); Escape and Cancel close the
+// sheet.
 import type { VNode } from "preact";
 import type { ConditionSheet as Condition } from "../../core/item/sheets";
 import * as L from "../../core/lines";
 import type { ItemOption } from "../../core/wire/item";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
-import { Sheet, sendsFromField } from "./Sheet";
+import { Sheet } from "./Sheet";
 
 export interface ConditionSheetProps {
   // The sheet's value.
@@ -27,7 +29,7 @@ export interface ConditionSheetProps {
   options: readonly ItemOption[];
   // The control that opened the sheet.
   opener: HTMLElement | null;
-  // Send, Cmd-Return and Ctrl-Return.
+  // Send. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
   onSend: () => void;
   // Cancel, Escape, the scrim and the close button.
   onCancel: () => void;
@@ -42,11 +44,6 @@ export function ConditionSheet({ sheet, question, options, opener, onSend, onCan
     sheet.type(field.value);
     const kept = sheet.state.get().text;
     if (field.value !== kept) field.value = kept;
-  };
-  const keyed = (event: KeyboardEvent): void => {
-    if (!sendsFromField(event)) return;
-    event.preventDefault();
-    onSend();
   };
   return (
     <Sheet kind="condition" title={L.replyWithCondition} opener={opener} focus="sheet-letter" onClose={onCancel} actions={[
@@ -74,7 +71,7 @@ export function ConditionSheet({ sheet, question, options, opener, onSend, onCan
         <div class="item-sheet-field">
           <label class="field-label" for="sheet-text-condition">{L.condition}</label>
           <textarea class="field" id="sheet-text-condition" data-testid="sheet-text" rows={2} value={state.text} readOnly={state.sending}
-            aria-invalid={state.line !== null ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} onKeyDown={keyed} />
+            aria-invalid={state.line !== null ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
           {state.line !== null && <p class="field-status" data-tone="danger" role="status" data-testid="sheet-line">{state.line}</p>}
         </div>
       </div>

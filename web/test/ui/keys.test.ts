@@ -10,7 +10,6 @@ import { filterChoices } from "../../src/core/stream/choices";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
-import { sendsFromField } from "../../src/ui/item/Sheet";
 import type { KeyAction } from "../../src/core/app/keyMap";
 import { fieldHasFocus, itemKey, keyStep, pressOf, pressesControl } from "../../src/ui/keys";
 import type { ItemHands, KeyFront } from "../../src/ui/keys";
@@ -52,30 +51,42 @@ describe("a key event as the key map reads it (section 8)", () => {
     expect(keyAction(pressOf(event("Escape")), { ...stream, sheetOpen: true })).toEqual({ type: "escape" });
   });
 
-  // A sheet's field sends on the press the key map gives `send` for under an
-  // open sheet with a field focused, and on no other: Return with Cmd or with
-  // Ctrl, not both, nothing else held, pressed once, and no part of a text
-  // being composed. Cmd-Shift-Return is a chat's, in W3, and does nothing here.
-  it("aSheetsFieldSendsOnThePressTheKeyMapSendsOnAndOnNoOther", () => {
-    expect(sendsFromField(event("Enter", { metaKey: true }))).toBe(true);
-    expect(sendsFromField(event("Enter", { ctrlKey: true }))).toBe(true);
+  // A sheet's send key (section 8; the screens' review, U11) is the page's
+  // listener's, wherever in the sheet the focus is: on its field, on a letter
+  // or on Cancel, or on nothing, where a browser that does not focus a
+  // clicked button leaves it. It is the press the key map gives `send` for
+  // under an open sheet, and no other: Return with Cmd or with Ctrl, not
+  // both, nothing else held, pressed once, and no part of a text being
+  // composed. Cmd-Shift-Return is a chat's, in W3, and does nothing here.
+  it("aSheetsSendKeyIsTheListenersWhereverInTheSheetTheFocusIs", () => {
+    const sheet: KeyFront = { screen: "item", sheetOpen: true, armed: false };
+    const places = [{ tagName: "TEXTAREA" }, { tagName: "BUTTON" }, { tagName: "BODY" }, { tagName: "DIALOG" }, null];
+    for (const active of places)
+      for (const held of [{ metaKey: true }, { ctrlKey: true }])
+        expect(keyStep(active, pressOf(event("Enter", held)), sheet), (active?.tagName ?? "null") + JSON.stringify(held)).toEqual({ type: "hand", action: { type: "send" } });
     const others: Partial<Parameters<typeof pressOf>[0]>[] = [{}, { shiftKey: true }, { altKey: true }, { metaKey: true, ctrlKey: true }, { metaKey: true, shiftKey: true },
       { ctrlKey: true, shiftKey: true }, { metaKey: true, altKey: true }, { ctrlKey: true, altKey: true }, { metaKey: true, repeat: true }, { ctrlKey: true, repeat: true },
       { metaKey: true, isComposing: true }, { ctrlKey: true, isComposing: true }];
-    for (const held of others) expect(sendsFromField(event("Enter", held)), JSON.stringify(held)).toBe(false);
-    for (const key of ["Escape", "j", " ", "Tab", "a"]) expect(sendsFromField(event(key, { metaKey: true })), key).toBe(false);
-    // Over every press of the six flags, the field's rule is the key map's own, under a sheet with its field focused.
-    const sheet = { screen: "item", fieldFocused: true, sheetOpen: true, armed: false } as const;
+    for (const active of places)
+      for (const held of others) expect(keyStep(active, pressOf(event("Enter", held)), sheet).type, (active?.tagName ?? "null") + JSON.stringify(held)).not.toBe("hand");
+    for (const key of ["j", " ", "Tab", "a"]) expect(keyStep({ tagName: "TEXTAREA" }, pressOf(event(key, { metaKey: true })), sheet), key).toEqual({ type: "leave" });
+    // Over every press of the six flags, in the field and on a button: the listener hands `send` on exactly where the key map says it.
     const flags = ["metaKey", "ctrlKey", "altKey", "shiftKey", "repeat", "isComposing"] as const;
     let sent = 0;
-    for (const key of ["Enter", "Escape", "j"])
-      for (let bits = 0; bits < 64; bits += 1) {
-        const pressed = event(key, Object.fromEntries(flags.map((flag, at) => [flag, (bits & (1 << at)) !== 0])));
-        const sends = keyAction(pressOf(pressed), sheet)?.type === "send";
-        expect(sendsFromField(pressed), key + " " + String(bits)).toBe(sends);
-        if (sends) sent += 1;
-      }
-    expect(sent).toBe(2);
+    for (const active of [{ tagName: "TEXTAREA" }, { tagName: "BUTTON" }])
+      for (const key of ["Enter", "Escape", "j"])
+        for (let bits = 0; bits < 64; bits += 1) {
+          const press = pressOf(event(key, Object.fromEntries(flags.map((flag, at) => [flag, (bits & (1 << at)) !== 0]))));
+          const sends = keyAction(press, { screen: "item", fieldFocused: fieldHasFocus(active), sheetOpen: true, armed: false })?.type === "send";
+          const step = keyStep(active, press, sheet);
+          expect(step.type === "hand" && step.action.type === "send", active.tagName + key + " " + String(bits)).toBe(sends);
+          if (sends) sent += 1;
+        }
+    expect(sent).toBe(4);
+    // With no sheet open and no field focused, Return with Cmd or Ctrl is no key of a screen's: it is the browser's, on a control and off one.
+    for (const front of [{ screen: "item", sheetOpen: false, armed: true }, { screen: "stream", sheetOpen: false, armed: false }] as const)
+      for (const active of [{ tagName: "BUTTON" }, { tagName: "A" }, { tagName: "BODY" }])
+        expect(keyStep(active, pressOf(event("Enter", { metaKey: true })), front), front.screen + active.tagName).toEqual({ type: "leave" });
   });
 
   it("aFieldHasTheFocusWhenAnInputATextAreaASelectOrEditableContentDoes", () => {
@@ -100,6 +111,13 @@ describe("a key event as the key map reads it (section 8)", () => {
       expect(pressesControl(active, bare), active?.tagName ?? "null").toBe(false);
       expect(pressesControl(active, pressOf(event(" "))), active?.tagName ?? "null").toBe(false);
     }
+    // Return with Cmd or with Ctrl is no press of the control's own: it is a sheet's send key, which the key map judges. Space with either stays the control's.
+    for (const tagName of ["BUTTON", "A", "SUMMARY"])
+      for (const held of [{ metaKey: true }, { ctrlKey: true }, { metaKey: true, ctrlKey: true }, { metaKey: true, shiftKey: true }]) {
+        expect(pressesControl({ tagName }, pressOf(event("Enter", held))), tagName + JSON.stringify(held)).toBe(false);
+        expect(pressesControl({ tagName }, pressOf(event(" ", held))), tagName + JSON.stringify(held)).toBe(true);
+      }
+    for (const held of [{ shiftKey: true }, { altKey: true }]) expect(pressesControl({ tagName: "BUTTON" }, pressOf(event("Enter", held))), JSON.stringify(held)).toBe(true);
   });
 });
 
@@ -125,7 +143,7 @@ describe("what the page's listener does with a press (section 8)", () => {
     const none = (): void => undefined;
     const step = keyStep({ tagName: "BUTTON" }, enter, ARMED);
     const taken = step.type === "hand" && itemKey(step.action, { answer: (action) => done.push(JSON.stringify(action)), skip: none, previous: none, press: () => false,
-      markRead: none, page: none, undo: none, shut: () => false, back: none });
+      markRead: none, page: none, undo: none, shut: () => false, back: none, send: () => false });
     expect([taken, done]).toEqual([true, ['{"type":"confirm"}']]);
   });
 
@@ -193,7 +211,7 @@ describe("what the page's listener does with a press (section 8)", () => {
 describe("the item's keys (section 8)", () => {
   // The hands of an item's screen, each noting what it was asked; `over` says
   // which control can be pressed, and whether a sheet or a menu is open.
-  function hands(over: { controls?: readonly string[]; open?: boolean } = {}): { done: string[]; hands: ItemHands } {
+  function hands(over: { controls?: readonly string[]; open?: boolean; sheet?: boolean } = {}): { done: string[]; hands: ItemHands } {
     const done: string[] = [];
     const note = (word: string) => (): void => {
       done.push(word);
@@ -210,6 +228,10 @@ describe("the item's keys (section 8)", () => {
         return over.open === true;
       },
       back: note("back"),
+      send: () => {
+        done.push("send");
+        return over.sheet === true;
+      },
     } };
   }
 
@@ -239,11 +261,24 @@ describe("the item's keys (section 8)", () => {
     expect(none.done).toEqual(["shut", "back"]);
   });
 
-  // Send reaches only an open sheet, whose field takes it; and the item's screen has no row to open.
-  it("sendAndOpenAreNotTheItemsScreensToTake", () => {
-    const { done, hands: given } = hands();
-    expect([itemKey({ type: "send" }, given), itemKey({ type: "open" }, given)]).toEqual([false, false]);
-    expect(done).toEqual([]);
+  // Send goes to the screen's hand for the open sheet's Send, and is taken
+  // where that hand says a sheet with a Send is open: the listener then keeps
+  // the press from the focused letter or Cancel. With none open it is not
+  // taken, and is the browser's. The item's screen has no row to open.
+  it("sendGoesToTheOpenSheetsSendAndOpenIsNotTheItemsScreensToTake", () => {
+    const open = hands({ sheet: true });
+    expect(itemKey({ type: "send" }, open.hands)).toBe(true);
+    expect(open.done).toEqual(["send"]);
+    const none = hands();
+    expect([itemKey({ type: "send" }, none.hands), itemKey({ type: "open" }, none.hands)]).toEqual([false, false]);
+    expect(none.done).toEqual(["send"]);
+    // The reviewer's probe, turned: Cmd-Return and Ctrl-Return with a letter's button focused reach the sheet's Send, once each.
+    const letter = hands({ sheet: true });
+    for (const held of [{ metaKey: true }, { ctrlKey: true }]) {
+      const step = keyStep({ tagName: "BUTTON" }, pressOf(event("Enter", held)), { screen: "item", sheetOpen: true, armed: false });
+      expect(step.type === "hand" && itemKey(step.action, letter.hands), JSON.stringify(held)).toBe(true);
+    }
+    expect(letter.done).toEqual(["send", "send"]);
   });
 
   // Every key of an item's row of section 8's table, from the press to the hand: 1 to 9, Y, N, Return while an answer is armed, R, C, P, E, J, K, Space, Shift-Space, Z, Escape.

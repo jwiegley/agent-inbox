@@ -589,6 +589,12 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("answer: (key) => void (waits ? undefined : current.key(key)),");
     expect(text).toContain("markRead: () => void (waits ? undefined : current.markRead(false)),");
     expect(text).toContain("undo: () => void current.undo(),");
+    // A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
+    expect(text).toContain("send: () => open !== null && standing && send(open),");
+    expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);
+    expect(text.match(/void afterText\(which, which\.text\.send\(\)\);|void sendLetter\(which\);/g)).toHaveLength(2);
+    for (const file of ["Sheet.tsx", "ReplySheet.tsx", "ConditionSheet.tsx", "MoreOptionsSheet.tsx", "DropConfirm.tsx"])
+      expect(readText("src/ui/item/" + file), file).not.toMatch(/onKeyDown|onKeyUp|onKeyPress|"keydown"|"keyup"/);
     // Reply, Chat and Pane press the control itself, which does nothing while it is disabled.
     expect(text).toContain("if (control === null || control.disabled) return false;\n    control.click();");
     // The context is paged by the part of its height the key map's hand names.
