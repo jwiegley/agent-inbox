@@ -770,6 +770,40 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(plain.mismatches).toEqual([]);
   });
 
+  // The rows' fetch checks every item it read, whether or not it keeps it
+  // (C5.1; the design, 7.6 item 5): the two rules met in one line when the
+  // fix rounds were merged, the check of what the session reads itself and
+  // the dropping of what came of an item that was marked while its fetch was
+  // out (the closing review's n4). A Positron row is marked as superseded
+  // while its read is out, and hera's answer serves it under a digest that
+  // is not its own: the mismatch is told, and the copy is kept nowhere. Were
+  // only the kept items checked, nothing would be told of this one.
+  it("anItemTheRowsFetchReadIsCheckedThoughItIsNotKept", async () => {
+    const wrong = "0".repeat(64);
+    const b = await following({ checkDigests: () => true });
+    const answer = gate(b.f, "GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), display_digest: wrong }] } });
+    b.session.rowAppeared(POSITRON);
+    b.session.tick(b.clock.now());
+    await until(() => sentTo(b.f, "GET", ITEMS).length === 1);
+    // The mark comes while the read is out.
+    await b.session.changed(change({ items: [POSITRON], unread: [POSITRON] }));
+    expect([b.session.marksOf(POSITRON), b.mismatches]).toEqual([1, []]);
+    answer.open();
+    await settle();
+    expect(b.mismatches, "the item read is checked, though it was marked since").toEqual([POSITRON]);
+    // Nothing of it is kept: the row has no copy, and neither has the text cache, which a read of the withheld form passes over.
+    expect(b.session.rowCopies.get().has(POSITRON)).toBe(false);
+    b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: sample(POSITRON) } });
+    expect((await b.session.whole(POSITRON)).item).toBeNull();
+    // An item of the same answer that was not marked is checked and kept, as before.
+    const plain = await following({ checkDigests: () => true });
+    plain.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), display_digest: wrong }] } });
+    plain.session.rowAppeared(POSITRON);
+    plain.session.tick(plain.clock.now());
+    await settle();
+    expect([plain.mismatches, [...plain.session.rowCopies.get().keys()]]).toEqual([[POSITRON], [POSITRON]]);
+  });
+
   // The time log counts only while the page is visible: the session starts hidden, and tells the log of each showing and hiding.
   it("theTimeLogCountsOnlyWhileThePageIsVisible", async () => {
     const b = await bench();
