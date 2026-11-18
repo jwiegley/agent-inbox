@@ -985,7 +985,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
       "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "${hex("3", 40)}", "profile_expires_at": "2026-11-12T22:00:00.000Z", "approved": true,
                   "last_refresh": {"at": "2026-11-07T03:00:00.000Z", "status": "ok", "cause": null}}],
       "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1},
-      "web": {"bundle": "${hex("b", 64)}", "origin": "https://inbox.vulcan.lan"},
+      "web": {"bundle": "${hex("b", 64)}", "origin": "https://inbox.hera.lan"},
       "proxy": "ok"
     }`;
 
@@ -995,7 +995,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
     expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier", "executors", "builds",
       "reconciliation", "web", "proxy"]);
     expect(Object.keys(object(EXAMPLE))).toEqual(Object.keys(h));
-    expect(h.web).toEqual({ bundle: hex("b", 64), origin: "https://inbox.vulcan.lan" });
+    expect(h.web).toEqual({ bundle: hex("b", 64), origin: "https://inbox.hera.lan" });
     expect(h.proxy).toBe("ok");
     expect(h.sources).toEqual({ router_store: "ok", discussion_store: "ok", state_json: "ok", catalog: "ok", stewards: "ok", channels: "ok",
       mail_doctor: "ok", session_output: "ok" });

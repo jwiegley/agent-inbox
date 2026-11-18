@@ -1443,7 +1443,7 @@ found:
 
 The design's section 13 ends each phase with one row that John runs on his
 own phone, against staging; this is W2's. It is run once
-`inbox-dev.vulcan.lan` fronts the build session's development gateway and
+`inbox-dev.hera.lan` fronts the build session's development gateway and
 its fixture fleet, in the phone's Safari. Pairing on staging takes no
 factor: the build session runs `agent-inbox --env dev pair` and prints the
 link, and John reads the page's code back to it. No test opens the staging
@@ -1468,8 +1468,9 @@ name, and what he finds wrong is fixed in the next phase.
 
 ### S2 on staging
 
-The two nginx hops between a browser and hera are no test's target, so these
-rows are John's, run once `inbox-dev.vulcan.lan` is up (D12): in a browser
+The nginx between a browser and the gateway, hera's own, with no proxy
+before it since John's decision of 2026-11-18, is no test's target, so these
+rows are John's, run once `inbox-dev.hera.lan` is up (D12): in a browser
 paired with staging, the page open and in front. "The line" is the freshness
 line, named here by its words: Live with its count of seconds, or Offline.
 
@@ -1478,14 +1479,14 @@ line, named here by its words: Live with its count of seconds, or Offline.
 | 1 | Watch the line for two minutes | It reads Live with its count of seconds, and the count never passes 16: a keepalive every 15 s arrives unbuffered | | |
 | 2 | The same two minutes | It never reads Offline: no hop cuts the stream | | |
 | 3 | Pair a second browser at the terminal (`agent-inbox pair`), and watch the first's line as the second's `Pair this browser` is pressed | No difference of a second between the two: the first's count goes back to 0 in the second of the press, since a frame is not held back | | |
-| 4 | Run `nginx -s reload` on Vulcan | The line reads Offline, and then Live again, within a minute | | |
+| 4 | Run `nginx -s reload` on hera | The line reads Offline, and then Live again, within a minute | | |
 
 Row 3 is timed by the press in the second browser and not by the `y` at the
 terminal. The press is the second browser's `POST /v1/pair`, whose frame the
 gateway sends at once. The frame of the terminal's `y` comes at the stream's
-next wake, 15 s later at most, on loopback as through the hops (S2's row
-above), so a count that does not go back to 0 at the `y` shows nothing about a
-hop.
+next wake, 15 s later at most, on loopback as through the proxy (S2's row
+above), so a count that does not go back to 0 at the `y` shows nothing about
+the proxy.
 
 ### S5 on John's devices
 
