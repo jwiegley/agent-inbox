@@ -39,6 +39,15 @@
 // tab's making it so. It is a reading of the shared database and no
 // coordination: an answer is sent at a flush, under its lock.
 //
+// Two things follow from it, which the design does not state. The reading is
+// taken at the tick's own time, so 7.5's 600 s are judged at each tick as
+// they are at a flush: a waiting answer, this tab's own or another's, goes
+// under its run's review row within a second of the end of its 600 s, where
+// it would otherwise wait there for the next flush or the next write of this
+// tab to its outbox. And each reading is three read-only transactions on the
+// store `outbox`, once a second for as long as the tab is visible, with one
+// tab open or several, and whatever the outbox holds.
+//
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
 // from hera itself are checked here, under the same switch: the item read

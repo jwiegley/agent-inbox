@@ -41,7 +41,7 @@ import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
-import { Outbox } from "../../../src/core/store/outbox";
+import { OUTBOX_WINDOW_MS, Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
 import type { TimingRecord } from "../../../src/core/store/timing";
 import { navigationTitle, presentRow } from "../../../src/core/stream/row";
@@ -736,6 +736,41 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(one, "a tick reads the outbox").toBeGreaterThan(0);
     expect(await readsOf(3), "three ticks in one turn read it once").toBe(one);
     expect(await readsOf(1), "and the tick after the reading has ended reads it again").toBe(one);
+  });
+
+  // The tick's reading is taken at the tick's own time, so 7.5's 600 s are
+  // judged at each tick as they are at a flush: an answer that waits while
+  // hera cannot be reached reads `queued` and nothing else for 600 s after
+  // its tap, and at the first tick 600 s or more after it the answer heads
+  // its run for review and its item's bar reads its line, with no flush, no
+  // change of the stream and no tap between. Before the tick read the
+  // outbox, the review row came only at the next flush or the next write of
+  // this tab to its outbox.
+  it("aWaitingAnswerHeadsItsRunForReviewAtTheFirstTick600SAfterItsTap", async () => {
+    // The answer is this tab's own, kept at T0 by an earlier visit, and hera is not heard: the page is shown its stream, and nothing flushes.
+    const b = await bench({ prepare: waiting(sample(POLL), T0, "screen") });
+    b.session.setVisible(true);
+    b.session.connectionChanged("backoff", CONNECTION);
+    await b.session.changed(page(STREAM));
+    await settle();
+    const heads = (): unknown[] => b.session.stream.view.get().blocking.filter((row) => row.type === "notSent");
+    const lines = (): [string, string][] => [...b.session.local.get().reviewLines];
+    expect([queued(b), heads(), lines()]).toEqual([[POLL], [], []]);
+    // One millisecond inside the 600 s: the answer still goes by itself, and nothing is under review.
+    await b.clock.advance(OUTBOX_WINDOW_MS - 1);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect([queued(b), heads(), lines()]).toEqual([[POLL], [], []]);
+    // At 600 s to the millisecond it goes only on John's Send: the tick alone puts it under the review.
+    await b.clock.advance(1);
+    b.session.tick(b.clock.now());
+    await settle();
+    expect(b.session.stream.view.get().blocking[0]).toEqual({ type: "notSent", run: "blocking", count: 1 });
+    expect(lines()).toEqual([[POLL, "Answer 1, given " + hm(T0, "UTC") + " offline"]]);
+    expect(queued(b)).toEqual([POLL]);
+    // The reading sent nothing, and the answer is kept as it was.
+    expect(sentTo(b.f, "POST", answerOf(POLL))).toEqual([]);
+    expect(await recordsOf(b.db, "outbox")).toHaveLength(1);
   });
 });
 
