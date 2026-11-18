@@ -68,6 +68,9 @@ function sample(id: string, overrides: Partial<Item> = {}): Item {
 // The version of `it` a screen has shown: the first version a screen's copies keep of it.
 const shown = (it: Item): Shown<Item> => new ItemCopies().show(it);
 
+// The device the outbox of these tests is kept for, and another.
+const DEVICE = "7c1e2b9a40d3", OTHER = "aaaaaaaaaaaa";
+
 const given = { key: "1", condition: null, path: "screen" as const, answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: "2026-11-07T22:20:05.123Z", holdMs: 3000 };
 
 // The Swift tests' `now`, 2026-11-07T22:20:05.000Z, and the moment `millis` before it, in the wire's form.
@@ -80,7 +83,7 @@ let outbox: Outbox;
 
 beforeEach(async () => {
   db = await openDb(new IDBFactory());
-  outbox = new Outbox(db);
+  outbox = new Outbox(db, DEVICE);
 });
 
 // Answers `it` with `key` at `at`, under `id`, on the screen, and gives the id back.
@@ -108,7 +111,7 @@ async function message(text: string, p: { id?: string; at: string; holdMs?: numb
   const chat = sample(CHAT), id = p.id ?? newUuid();
   const entry: OutboxEntry = { id, kind: "message", target: chat.id, key: null, condition: null, path: null, digest: null, text,
     title: "ingest-worker-3", run: "rest", given_at: p.at, hold_ms: p.holdMs ?? 3000, shown_message_id: null };
-  await plant(id, entry);
+  await plant(id, { ...entry, device_id: DEVICE });
   return id;
 }
 
@@ -203,9 +206,9 @@ describe("OutboxTests.swift", () => {
   it("outboxSurvivesReopen", async () => {
     const factory = new IDBFactory();
     const first = await openDb(factory);
-    await answer(sample(POLL), { id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", at: ago(60_000) }, new Outbox(first));
+    await answer(sample(POLL), { id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", at: ago(60_000) }, new Outbox(first, DEVICE));
     first.close();
-    const all = await new Outbox(await openDb(factory)).all();
+    const all = await new Outbox(await openDb(factory), DEVICE).all();
     expect(all.length).toBe(1);
     expect(all[0]?.id).toBe("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10");
     expect(all[0]?.given_at).toBe(ago(60_000));
@@ -432,11 +435,12 @@ describe("OutboxContractTests.swift", () => {
   // Every field of both kinds comes back over a second connection, and the
   // reads list there what they listed before. Where the Swift reads the
   // rows' columns out of SQLite, the records are read here as IndexedDB holds
-  // them: each entry whole, under its id, and nothing beside.
+  // them: each entry whole, under its id, with the device it was given under
+  // and nothing else beside.
   it("everyFieldSurvivesReopening", async () => {
     const factory = new IDBFactory();
     db = await openDb(factory);
-    const first = new Outbox(db);
+    const first = new Outbox(db, DEVICE);
     await first.enqueueAnswer(shown(sample(STEWARD)), { key: "B", condition: "only on andoria-08", path: "keyboard",
       answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: ago(700_000), holdMs: 6000 });
     await message("Keep it greppable.", { id: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", at: ago(60_000), holdMs: 0 });
@@ -444,14 +448,14 @@ describe("OutboxContractTests.swift", () => {
     db.close();
 
     const again = await openDb(factory);
-    const reopened = new Outbox(again);
+    const reopened = new Outbox(again, DEVICE);
     expect(written.length).toBe(2);
     expect(await reopened.all()).toEqual(written);
     expect(ids(await reopened.review(NOW))).toEqual(["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"]);
     expect(ids(await reopened.due(NOW))).toEqual(["4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"]);
     expect(await records(again)).toEqual([
-      ["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", written[0]],
-      ["4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", written[1]],
+      ["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", { ...written[0], device_id: DEVICE }],
+      ["4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", { ...written[1], device_id: DEVICE }],
     ]);
     expect(written[0]).toEqual({ id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: "answer", target: STEWARD, key: "B",
       condition: "only on andoria-08", path: "keyboard", digest: sample(STEWARD).display_digest, text: null, title: "ingest-steward",
@@ -531,7 +535,7 @@ describe("the outbox, beside what the Swift holds", () => {
     await expect(entering).rejects.not.toBeInstanceOf(OutboxRefused);
     expect(await records()).toEqual([]);
     // The next pairing's outbox, over the same database, takes the answer.
-    expect(await refused(sample(POLL), new Outbox(db))).toBe("kept");
+    expect(await refused(sample(POLL), new Outbox(db, DEVICE))).toBe("kept");
   });
 
   it("once ended, each write is refused before it asks anything of the database", async () => {
@@ -553,9 +557,11 @@ describe("the outbox, beside what the Swift holds", () => {
   // is never sent, and it stands in no answer's way. `empty` takes it with
   // the rest.
   it("aRecordThatIsNoEntryIsPassedOver", async () => {
-    const whole: OutboxEntry = { id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: "answer", target: POLL, key: "1", condition: null,
+    const entry: OutboxEntry = { id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: "answer", target: POLL, key: "1", condition: null,
       path: "screen", digest: "0".repeat(64), text: null, title: "ares-pipeline", run: "blocking", given_at: ago(900_000), hold_ms: 3000,
       shown_message_id: null };
+    // Each record below carries this device's id, so that it is passed over for what it lacks and not as another device's.
+    const whole = { ...entry, device_id: DEVICE };
     const strays: [string, unknown][] = [
       ["a", "a text"], ["b", null], ["c", 7], ["d", [whole]], ["e", {}],
       ["f", { ...whole, id: 7 }], ["g", { ...whole, kind: "reply" }], ["h", { ...whole, target: null }], ["i", { ...whole, key: 1 }],
@@ -574,6 +580,31 @@ describe("the outbox, beside what the Swift holds", () => {
     expect(await records()).toEqual([]);
   });
 
+  // Each entry is kept with the id of the device it was given under, and an
+  // outbox reads, counts and sends the entries of its own device alone (the
+  // design, 7.5: a new pairing empties the outbox). A window still on a
+  // pairing another window replaced can write into the store the new pairing
+  // owns; what it leaves there is no entry of the new device's: no read lists
+  // it, it stands in no answer's way, and `removeOthers` takes it out, with
+  // any record that names no device at all, and leaves the device's own.
+  it("anEntryIsOfTheDeviceItWasGivenUnderAndNoOtherDevicesIsRead", async () => {
+    const theirs = await answer(sample(POLL), { at: ago(60_000) });
+    await answer(sample(STEWARD), { key: "A", at: ago(700_000) });
+    expect((await records()).map(([, value]) => (value as { device_id?: unknown }).device_id)).toEqual([DEVICE, DEVICE]);
+    const whole: OutboxEntry = { id: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", kind: "answer", target: MENU, key: "1", condition: null, path: "screen",
+      digest: "0".repeat(64), text: null, title: "clio-menu", run: "blocking", given_at: ago(60_000), hold_ms: 3000, shown_message_id: null };
+    await plant(whole.id, whole);                                                       // a whole entry that names no device
+    expect(ids(await outbox.all())).not.toContain(whole.id);
+
+    const next = new Outbox(db, OTHER);
+    expect([await next.all(), await next.due(NOW), await next.review(NOW), await next.notSentCounts(NOW)]).toEqual([[], [], [], { blocking: 0, rest: 0 }]);
+    const mine = await answer(sample(POLL), { at: ago(0) }, next);                       // the other device's answer to the poll is not in its way
+    expect([ids(await next.all()), ids(await outbox.all()).includes(theirs), (await records()).length]).toEqual([[mine], true, 4]);
+    await next.removeOthers();
+    expect(await records()).toEqual([[mine, { ...(await next.all())[0], device_id: OTHER }]]);
+    expect(await outbox.all()).toEqual([]);
+  });
+
   // An entry whose time cannot be read was given the device cannot tell
   // when, so it never goes by itself: an answer waits for review, a message
   // goes back to its composer, at whatever `now`.
@@ -581,7 +612,7 @@ describe("the outbox, beside what the Swift holds", () => {
     const answered: OutboxEntry = { id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: "answer", target: POLL, key: "1", condition: null,
       path: "screen", digest: "0".repeat(64), text: null, title: "ares-pipeline", run: null, given_at: "2026-02-30T00:00:00.000Z",
       hold_ms: 3000, shown_message_id: null };
-    await plant(answered.id, answered);
+    await plant(answered.id, { ...answered, device_id: DEVICE });
     const said = await message("hi", { at: "yesterday" });
     for (const now of [NOW, 0, NOW + 86_400_000]) {
       expect(await outbox.due(now)).toEqual([]);

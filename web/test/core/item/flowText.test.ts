@@ -202,7 +202,7 @@ async function world(over: Partial<FlowDeps> = {}, db?: IDBDatabase): Promise<Wo
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   const store = db ?? await openDb(new IDBFactory());
-  const outbox = new Outbox(store), drafts = new DraftStore(store);
+  const outbox = new Outbox(store, DEVICE), drafts = new DraftStore(store);
   const flow = new AnswerFlow({ client, outbox, drafts, locks: new TestLocks().port(), holdMs: () => knobs.holdMs, offline: () => knobs.offline,
     now: clock.now, timeZone: "UTC", deviceId: DEVICE, ...over });
   await flow.start();

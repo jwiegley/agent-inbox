@@ -179,7 +179,7 @@ export class InboxSession {
     this.#now = () => now();
     this.#marks = new MarksStore(db, this.#now);
     this.#drafts = new DraftStore(db);
-    this.#outbox = new Outbox(db);
+    this.#outbox = new Outbox(db, deps.deviceId);
     this.timing = new TimingLog(db, this.#now);
     // The page is hidden until setVisible says otherwise, and the log counts no time meanwhile.
     this.timing.paused();

@@ -170,7 +170,7 @@ async function browser(at: number = T0): Promise<Browser> {
 function flowIn(on: Browser, over: Partial<FlowDeps> = {}): AnswerFlow {
   const client = new GatewayClient({ fetch: on.f.fetch, origin: ORIGIN, identity: async () => on.identity, now: on.clock.now,
     setTimeout: on.clock.setTimeout, clearTimeout: on.clock.clearTimeout });
-  return new AnswerFlow({ client, outbox: new Outbox(on.db), drafts: new DraftStore(on.db), locks: on.locks.port(), holdMs: () => 3000,
+  return new AnswerFlow({ client, outbox: new Outbox(on.db, over.deviceId ?? DEVICE), drafts: new DraftStore(on.db), locks: on.locks.port(), holdMs: () => 3000,
     offline: () => false, now: on.clock.now, timeZone: "UTC", deviceId: DEVICE, ...over });
 }
 
@@ -192,7 +192,7 @@ interface World {
 async function world(over: Partial<FlowDeps> = {}, on?: Browser): Promise<World> {
   const within = on ?? await browser();
   const knobs = { offline: false, holdMs: 3000 };
-  const outbox = over.outbox ?? new Outbox(within.db);
+  const outbox = over.outbox ?? new Outbox(within.db, over.deviceId ?? DEVICE);
   const flow = flowIn(within, { outbox, holdMs: () => knobs.holdMs, offline: () => knobs.offline, ...over });
   await flow.start();
   return { f: within.f, clock: within.clock, db: within.db, locks: within.locks, outbox, flow, knobs };
@@ -215,9 +215,12 @@ class KeepingOutbox extends Outbox {
 
 // A world whose outbox a test can stop.
 async function keeping(over: Partial<FlowDeps> = {}): Promise<World & { kept: KeepingOutbox }> {
-  const on = await browser(), kept = new KeepingOutbox(on.db);
+  const on = await browser(), kept = new KeepingOutbox(on.db, DEVICE);
   return { ...(await world({ outbox: kept, ...over }, on)), kept };
 }
+
+// Every record of the store `outbox` of `db`, as IndexedDB holds it.
+const recordsIn = (db: IDBDatabase): Promise<unknown[]> => requested(db.transaction("outbox").objectStore("outbox").getAll());
 
 // Puts `value` under `key` of the store `outbox`, as no call of the outbox does.
 async function plant(db: IDBDatabase, key: string, value: unknown): Promise<void> {
@@ -231,7 +234,7 @@ async function plant(db: IDBDatabase, key: string, value: unknown): Promise<void
 async function message(db: IDBDatabase, text: string, id: string, at: number): Promise<void> {
   const entry: OutboxEntry = { id, kind: "message", target: CHAT, key: null, condition: null, path: null, digest: null, text, title: "ingest-worker-3",
     run: "rest", given_at: formatWireTime(at), hold_ms: 3000, shown_message_id: null };
-  await plant(db, id, entry);
+  await plant(db, id, { ...entry, device_id: DEVICE });
 }
 
 // The body of the request `i` that `f` was sent.
@@ -353,7 +356,7 @@ describe("the outbox's flush: the plan's own cases", () => {
     offline = false;
     on = await browser();
     ({ f, clock } = on);
-    outbox = new Outbox(on.db);
+    outbox = new Outbox(on.db, DEVICE);
     flow = tab();
     await flow.start();
     version = new ItemCopies().show(item("c17-poll"));
@@ -443,7 +446,7 @@ describe("AnswerFlowTests.swift", () => {
   // wrote, and hera's 202 is scripted where the Swift's fake gateway takes
   // the answer.
   it("reopenedOutboxSendsOnce", async () => {
-    const on = await browser(), earlier = new Outbox(on.db);
+    const on = await browser(), earlier = new Outbox(on.db, DEVICE);
     await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: "2026-11-07T22:19:05.000Z", holdMs: 3000 });
     await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: newUuid(), givenAt: "2026-11-07T22:08:25.000Z", holdMs: 3000 });
     const w = await world({}, on);
@@ -471,7 +474,7 @@ describe("AnswerFlowContractTests.swift", () => {
 
   // The message is planted as the record its entering will keep, where the Swift enters it.
   it("aReopenedOutboxMarksItsItemsQueued", async () => {
-    const on = await browser(), earlier = new Outbox(on.db);
+    const on = await browser(), earlier = new Outbox(on.db, DEVICE);
     await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
     await message(on.db, "hi", newUuid(), on.clock.now());
     const w = await world({}, on);
@@ -500,7 +503,7 @@ describe("AnswerFlowContractTests.swift", () => {
     expect([await w.kept.all(), queued(w), w.flow.strip.get()]).toEqual([[], [], null]);
 
     // Lost on its way: the same.
-    const on = await browser(), other = new KeepingOutbox(on.db);
+    const on = await browser(), other = new KeepingOutbox(on.db, DEVICE);
     await other.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
     const g = await world({ outbox: other }, on);
     const reviewed = gate(g.f, "POST", ANSWER, { fail: true });
@@ -861,7 +864,7 @@ describe("AnswerFlowContractTests.swift", () => {
   // where the Swift removes it from the row's JSON.
   it("anAnswerEntryThatCannotBeSentLeavesTheOutbox", async () => {
     for (const field of ["key", "path", "digest"]) {
-      const on = await browser(), earlier = new Outbox(on.db);
+      const on = await browser(), earlier = new Outbox(on.db, DEVICE);
       on.f.on("POST", answerOf(STQ), accepted(H, { target: STQ }));
       await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
       await on.clock.advance(1000);
@@ -1017,7 +1020,7 @@ describe("the outbox's flush: this client's own", () => {
     const g = await world({ newId: () => A }, other);
     g.knobs.offline = true;
     expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
-    await new Outbox(other.db).remove(A);
+    await new Outbox(other.db, DEVICE).remove(A);
     expect(await g.flow.undo()).toEqual({ type: "waiting" });
     g.flow.itemsChanged([sample(POLL)], syncedAfter(g, 59));
     expect(sending(g)).toEqual([POLL]);
@@ -1059,6 +1062,38 @@ describe("the outbox's flush: this client's own", () => {
     on.f.on("POST", ANSWER, accepted(H));
     await b.flow.flush();
     expect(on.f.requests).toEqual([]);
+  });
+
+  // A window still on a pairing that another window replaced closes its
+  // session only at its next sync, and an answer John taps there meanwhile
+  // lands in the store the new pairing owns (the design, 7.5: a new pairing
+  // empties the outbox). The entry carries the device it was given under: the
+  // new device's flow never lists it, sends it by a flush or from the review,
+  // or counts it, and the next start of a session takes it out, with a
+  // record that names no device at all.
+  it("anEntryOfAnotherDeviceIsNeverSentAndGoesAtTheNextStart", async () => {
+    const NEXT = "aaaaaaaaaaaa";
+    const on = await browser();
+    const next: Browser = { ...on, identity: { ...on.identity, deviceId: NEXT } };
+    const b = await world({ deviceId: NEXT }, next);                                    // the new pairing's window, started first
+    const a = await world({ newId: () => A }, on);                                      // the old pairing's, not yet closed
+    a.knobs.offline = true;
+    expect(await a.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    const whole: OutboxEntry = { id: B, kind: "answer", target: MENU, key: "1", condition: null, path: "screen", digest: "0".repeat(64), text: null,
+      title: "clio-menu", run: "blocking", given_at: formatWireTime(on.clock.now()), hold_ms: 3000, shown_message_id: null };
+    await plant(on.db, B, whole);                                                       // a whole entry that names no device
+    on.f.on("POST", ANSWER, accepted(H));
+    on.f.on("POST", answerOf(MENU), accepted(H2, { target: MENU }));
+    await b.flow.flush();
+    expect([on.f.requests, queued(b), (await recordsIn(on.db)).length]).toEqual([[], [], 2]);
+    await on.clock.advance(OUTBOX_WINDOW_MS);
+    expect([await b.flow.review(), b.flow.marks.get().notSent]).toEqual([[], { blocking: 0, rest: 0 }]);
+    expect([await b.flow.sendReviewed(A), await b.flow.sendReviewed(B)]).toEqual([{ type: "refused", line: NOTHING_TO_SEND }, { type: "refused", line: NOTHING_TO_SEND }]);
+    expect(on.f.requests).toEqual([]);
+    // The old window follows the key at its next sync: its session closes, and one starts for the new device.
+    a.flow.close();
+    const c = await world({ deviceId: NEXT }, next);
+    expect([await recordsIn(on.db), queued(c), on.f.requests]).toEqual([[], [], []]);
   });
 
   // A tab whose turn comes second sends what the first could not, under the same answer id.
@@ -1186,10 +1221,10 @@ describe("the outbox's flush: this client's own", () => {
   // flush goes on to the next, and Send in the review says to answer in the
   // pane; John's Discard takes it out.
   it("anEntryWhoseRequestCannotBeBuiltIsKeptAndTheFlushGoesOn", async () => {
-    const on = await browser(), earlier = new Outbox(on.db);
+    const on = await browser(), earlier = new Outbox(on.db, DEVICE);
     const unbuilt: OutboxEntry = { id: A, kind: "answer", target: "no such family", key: "1", condition: null, path: "screen", digest: "0".repeat(64), text: null,
       title: "ares-pipeline", run: "blocking", given_at: formatWireTime(on.clock.now()), hold_ms: 3000, shown_message_id: null };
-    await plant(on.db, A, unbuilt);
+    await plant(on.db, A, { ...unbuilt, device_id: DEVICE });
     await on.clock.advance(1000);
     await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
     const w = await world({}, on);
@@ -1208,7 +1243,7 @@ describe("the outbox's flush: this client's own", () => {
   // itself: hera refuses each for its own target, each is kept, and the flush
   // goes on.
   it("anEntryOfAnEarlierVisitIsInNoHostsScope", async () => {
-    const on = await browser(), earlier = new Outbox(on.db);
+    const on = await browser(), earlier = new Outbox(on.db, DEVICE);
     const targets: [Item, string][] = [[sample(MENU), "1"], [askedBy(STQ, { host: "clio" }), "A"], [sample(POLL), "1"]];
     for (const [target, key] of targets) {
       await earlier.enqueueAnswer(show(target), { key, condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(on.clock.now()), holdMs: 3000 });
@@ -1225,7 +1260,7 @@ describe("the outbox's flush: this client's own", () => {
   // The review lists the answers that wait for John, oldest first, as the
   // marks count them: no answer that still goes by itself, and no message.
   it("theReviewListsTheOldAnswersOldestFirst", async () => {
-    const on = await browser(), earlier = new Outbox(on.db), now = on.clock.now();
+    const on = await browser(), earlier = new Outbox(on.db, DEVICE), now = on.clock.now();
     await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(now - 650_000), holdMs: 3000 });
     await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(now - 700_000), holdMs: 3000 });
     await earlier.enqueueAnswer(show(sample(MENU)), { key: "1", condition: null, path: "screen", answerId: H3, givenAt: formatWireTime(now - 60_000), holdMs: 3000 });

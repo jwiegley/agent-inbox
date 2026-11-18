@@ -169,7 +169,7 @@ async function world(over: Partial<FlowDeps> = {}, at: number = T0): Promise<Wor
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   const db = await openDb(new IDBFactory());
-  const outbox = over.outbox ?? new Outbox(db);
+  const outbox = over.outbox ?? new Outbox(db, DEVICE);
   const flow = new AnswerFlow({ client, outbox, drafts: new DraftStore(db), locks: new TestLocks().port(), holdMs: () => knobs.holdMs,
     offline: () => knobs.offline, now: clock.now, timeZone: "UTC", deviceId: DEVICE, ...over });
   await flow.start();
@@ -205,7 +205,7 @@ class StoppableOutbox extends Outbox {
 }
 
 async function stoppableOutbox(): Promise<StoppableOutbox> {
-  return new StoppableOutbox(await openDb(new IDBFactory()));
+  return new StoppableOutbox(await openDb(new IDBFactory()), DEVICE);
 }
 
 // The body of the request `i` that `f` was sent.
@@ -2133,10 +2133,10 @@ describe("the answer flow: this client's own", () => {
   // line; a second answer to either is refused with that line.
   it("startReadsWhatAnEarlierVisitLeft", async () => {
     const db = await openDb(new IDBFactory());
-    const earlier = new Outbox(db);
+    const earlier = new Outbox(db, DEVICE);
     await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(T0 - 60_000), holdMs: 3000 });
     await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(T0 - 700_000), holdMs: 3000 });
-    const w = await world({ outbox: new Outbox(db) });
+    const w = await world({ outbox: new Outbox(db, DEVICE) });
     const marks = w.flow.marks.get();
     expect([[...marks.queued].sort(), [...marks.reviewLines], marks.notSent]).toEqual([[POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"]], { blocking: 1, rest: 0 }]);
     expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: QUEUED });

@@ -564,9 +564,13 @@ export class AnswerFlow {
     this.#deps = deps;
   }
 
-  // Reads the outbox: the items queued and those waiting for review, an earlier visit's among them.
+  // Takes out of the outbox what is not this device's, as a window still on
+  // a pairing that another window replaced may have left there, then reads
+  // it: the items queued and those waiting for review, an earlier visit's
+  // among them. A store that cannot be written is read all the same; what is
+  // not this device's is never listed, so it is never sent either way.
   start(): Promise<void> {
-    return this.refreshQueued();
+    return this.#inOutbox(() => this.#deps.outbox.removeOthers(), () => undefined);
   }
 
   // The items whose snapshots the flow must be shown at each sync though no

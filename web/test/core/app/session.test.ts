@@ -252,7 +252,7 @@ const logged = (b: Bench): Promise<TimingRecord[]> => b.session.timing.records(0
 
 // Keeps an answer `key` to `to` in the outbox of `db`, given at `givenAtMs` by the path `path`, as an earlier visit left it.
 function waiting(to: Item, givenAtMs: number, path: "swipe" | "screen" = "swipe"): (db: IDBDatabase) => Promise<void> {
-  return (db) => new Outbox(db).enqueueAnswer(show(to), { key: "1", condition: null, path, answerId: newUuid(), givenAt: formatWireTime(givenAtMs), holdMs: 3000 });
+  return (db) => new Outbox(db, DEVICE).enqueueAnswer(show(to), { key: "1", condition: null, path, answerId: newUuid(), givenAt: formatWireTime(givenAtMs), holdMs: 3000 });
 }
 
 // A spy a failed case left on a store's prototype is taken off before the next case.

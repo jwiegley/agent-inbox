@@ -80,7 +80,7 @@ async function world(over: Partial<FlowDeps> = {}, db?: IDBDatabase): Promise<{ 
     clearTimeout: clock.clearTimeout });
   const store = db ?? await openDb(new IDBFactory());
   const drafts = new DraftStore(store);
-  const flow = new AnswerFlow({ client, outbox: new Outbox(store), drafts, locks: new TestLocks().port(), holdMs: () => 3000, offline: () => false,
+  const flow = new AnswerFlow({ client, outbox: new Outbox(store, DEVICE), drafts, locks: new TestLocks().port(), holdMs: () => 3000, offline: () => false,
     now: clock.now, timeZone: "UTC", deviceId: DEVICE, ...over });
   await flow.start();
   return { f, flow, db: store, drafts };

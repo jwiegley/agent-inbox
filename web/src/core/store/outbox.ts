@@ -27,6 +27,16 @@
 // before it asks anything of the database: a pairing's commit and a
 // revocation empty the store, and an answer given under the old pairing must
 // not land among the new one's.
+//
+// An outbox is one device's. Each record carries, beside its entry, the id
+// of the device it was given under (`device_id`), and every read lists the
+// entries of this outbox's device alone: a window still on a pairing that
+// another window has replaced closes its session only at its next sync, and
+// what it writes meanwhile lands in the store the new pairing owns. Such a
+// record, and one that names no device, is no entry here: it is never
+// listed, counted or sent, it stands in no answer's way, and `removeOthers`,
+// which the start of a session calls, takes it out. A chat message's
+// entering (W3) keeps its record with the device's id likewise.
 import { digestOfItem } from "../digest";
 import { deviceCanAct } from "../item/canAct";
 import type { Shown } from "../item/copies";
@@ -129,13 +139,21 @@ function entryOf(stored: unknown): OutboxEntry | null {
   return { id, kind, target, key, condition, path, digest, text: words, title, run, given_at: givenAt, hold_ms: holdMs, shown_message_id: shownMessageId };
 }
 
-// The entries among the store's records, oldest given first, then by id.
-// The wire's form of a time is of one width, so its texts sort as their
-// moments do.
-function entriesOf(records: readonly unknown[]): OutboxEntry[] {
+// Whether a record of the store was given under the device `deviceId`: it
+// names that device. A record that names none is no device's.
+function isOf(stored: unknown, deviceId: string): boolean {
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return false;
+  const kept: { device_id?: unknown } = stored;
+  return kept.device_id === deviceId;
+}
+
+// The entries of the device `deviceId` among the store's records, oldest
+// given first, then by id. The wire's form of a time is of one width, so its
+// texts sort as their moments do.
+function entriesOf(records: readonly unknown[], deviceId: string): OutboxEntry[] {
   const entries: OutboxEntry[] = [];
   for (const record of records) {
-    const entry = entryOf(record);
+    const entry = isOf(record, deviceId) ? entryOf(record) : null;
     if (entry !== null) entries.push(entry);
   }
   const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -153,10 +171,13 @@ export function goesByItself(entry: OutboxEntry, nowMs: number): boolean {
 
 export class Outbox {
   readonly #db: IDBDatabase;
+  // The device whose entries these are: the one the session's pairing gave.
+  readonly #deviceId: string;
   #ended = false;
 
-  constructor(db: IDBDatabase) {
+  constructor(db: IDBDatabase, deviceId: string) {
     this.#db = db;
+    this.#deviceId = deviceId;
   }
 
   // The pairing this outbox was kept for has ended: no write is made from here on.
@@ -175,11 +196,11 @@ export class Outbox {
   // 3. A risk level other than routine: riskyOrProtected.
   // 4. An item the device cannot act on, or cannot digest: cannotAnswer.
   //
-  // Then, in one transaction: an item that already has an answer waiting
-  // here rejects with cannotAnswer, since hera takes one answer to an item
-  // and the second would be lost when it went (C3.1); an `answerId` already
-  // kept rejects with the database's own error and leaves that entry as it
-  // was; else the entry is put.
+  // Then, in one transaction: an item that already has an answer of this
+  // device's waiting here rejects with cannotAnswer, since hera takes one
+  // answer to an item and the second would be lost when it went (C3.1); an
+  // `answerId` already kept rejects with the database's own error and leaves
+  // that entry as it was; else the entry is put, with this device's id.
   async enqueueAnswer(shown: Shown<Item>, answer: { key: string; condition: string | null; path: AnswerPath; answerId: string; givenAt: string; holdMs: number }): Promise<void> {
     const item = shown.item;
     if (hasUnknownValues(item)) throw new OutboxRefused("cannotAnswer");
@@ -205,9 +226,9 @@ export class Outbox {
     // The write is asked for inside the read's own event, while the transaction is surely still active.
     read.addEventListener("success", () => {
       const records: unknown[] = read.result;
-      waiting = entriesOf(records).some((one) => one.kind === "answer" && one.target === entry.target);
+      waiting = entriesOf(records, this.#deviceId).some((one) => one.kind === "answer" && one.target === entry.target);
       // `add`, not `put`: under an id already kept it fails, and the transaction with it.
-      if (!waiting) store.add(entry, entry.id);
+      if (!waiting) store.add({ ...entry, device_id: this.#deviceId }, entry.id);
     });
     await done;
     if (waiting) throw new OutboxRefused("cannotAnswer");
@@ -240,10 +261,11 @@ export class Outbox {
     return counts;
   }
 
-  // Every entry, whatever its age; oldest first, then by id.
+  // Every entry of this device's, whatever its age; oldest first, then by
+  // id. Every other read is made of this one, so none lists another device's.
   async all(): Promise<OutboxEntry[]> {
     const records: unknown[] = await requested(this.#db.transaction(STORE).objectStore(STORE).getAll());
-    return entriesOf(records);
+    return entriesOf(records, this.#deviceId);
   }
 
   // Removes the entry `id`, once it is sent or discarded. An id that is not kept is ignored.
@@ -263,6 +285,24 @@ export class Outbox {
     store.delete(id);
     await committed(store.transaction);
     return held.result !== undefined;
+  }
+
+  // Removes every record that was not given under this device: another
+  // device's, which a window on an ended pairing left, and one that names no
+  // device, in one transaction. This device's own records are left, those no
+  // read can list among them.
+  async removeOthers(): Promise<void> {
+    const store = this.#write();
+    const keys = store.getAllKeys();
+    const values = store.getAll();
+    // Both lists are in the keys' order, and the second read's event comes after the first's.
+    values.addEventListener("success", () => {
+      const records: unknown[] = values.result;
+      keys.result.forEach((key, index) => {
+        if (!isOf(records[index], this.#deviceId)) store.delete(key);
+      });
+    });
+    await committed(store.transaction);
   }
 
   // Removes every record of the store. A pairing's commit and a revocation
