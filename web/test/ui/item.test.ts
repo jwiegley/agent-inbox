@@ -657,6 +657,28 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect((drawn({ ...HELD, untilMs: null, holdId: null }, null).children as El[]).map((child) => child.tag)).toEqual(["p", "button"]);
   });
 
+  // The residual round's C7. An Undo that did not reach hera, or that hera
+  // refused for itself, leaves the hold standing, and the flow's strip then
+  // offers the Undo again under the line that says why, `Offline` or hera's
+  // own, with the hold's id and its due time (answerFlow.ts, offerUndoAgain).
+  // It is drawn as any held write: the line as it stands, the Undo, and the
+  // bar of that hold, what is left until it is due.
+  it("anUndoOfferedAgainIsItsLineItsUndoAndTheBarOfItsHold", () => {
+    for (const text of ["Offline", "Too many requests: wait 1 s."]) {
+      const again: Strip = { text, undoable: true, tone: "neutral", target: "itm_01", untilMs: T0 + 3_000, holdId: "hold-1" };
+      const bar = holdBar(again, 3_000, T0 + 1_800);
+      expect(bar, text).toEqual({ left: 1_200, whole: 3_000 });
+      const undone: string[] = [];
+      const region = drawn(again, bar, () => undone.push("undo"));
+      expect([region.props["data-tone"], region.props["data-undoable"]], text).toEqual(["neutral", "true"]);
+      const [line, undo, progress] = region.children as [El, El, El];
+      expect((region.children as El[]).map((child) => child.props["data-testid"] ?? child.tag), text).toEqual(["strip-line", "strip-undo", "progress"]);
+      expect([textOf(line), textOf(undo), undo.props.disabled, progress.props], text).toEqual([text, "Undo", undefined, { value: 1_200, max: 3_000 }]);
+      press(undo);
+      expect(undone, text).toEqual(["undo"]);
+    }
+  });
+
   // An outcome, and a refusal: the line as it stands, in its tone, with no Undo and no bar.
   it("anOutcomeIsItsLineAloneInItsTone", () => {
     const outcome = drawn(OUTCOME, null);
