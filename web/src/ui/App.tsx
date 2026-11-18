@@ -166,10 +166,10 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // are that control's own press, and are left to it, but Return while an
   // answer is armed, which confirms that answer whatever has the focus; and
   // a repeat of either on a control is stopped, on every route, so that a
-  // key held down presses a control once. The
-  // stream's screen takes the keys of the stream's route and an item's
-  // screen those of the item's, each where it puts itself while it stands;
-  // on every other route a key is the browser's.
+  // key held down presses a control once. The stream's screen takes the
+  // keys of the stream's route and an item's screen those of the item's,
+  // each where it puts itself while it stands; on every other route a key
+  // is the browser's, but for that repeat.
   const streamKeys = useRef<KeyTaker | null>(null);
   const itemKeys = useRef<KeyTaker | null>(null);
   // The screen in front, which takes the keys, under the key map's name for
