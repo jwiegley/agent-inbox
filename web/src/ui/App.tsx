@@ -143,11 +143,11 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // the route's path, whose state is what may be kept of `state`, the
   // identifiers the screen is of. What a push to the path already shown comes
   // to is core's to say (pushStep of routes.ts): no second entry, but for a
-  // screen pushed over the item, and a new pass at the route's item where the
-  // item's screen has moved on from it, so that its row in the list beside
-  // the item opens it again.
+  // screen pushed over the item that is not the one already in front, and a
+  // new pass at the route's item where the item's screen has moved on from
+  // it, so that its row in the list beside the item opens it again.
   const push = (to: Route, state: JsonValue): void => {
-    const step = pushStep(route.value, to, state, inFront.value);
+    const step = pushStep(route.value, to, state, inFront.value, entry.value);
     if (step.entry) pushScreen(history, to, state);
     if (step.newPass) pass.value += 1;
     route.value = to;

@@ -115,18 +115,25 @@ export function pushScreen(history: HistoryPort, route: Route, state: JsonValue)
 }
 
 // What a push of the screen `to` with `state` comes to, on a page whose route
-// is `shown`: whether a new entry is written, and whether the item's screen
+// is `shown` and whose entry in front holds `entry` (as cleanHistoryState
+// gave it): whether a new entry is written, and whether the item's screen
 // begins a new pass at the route's item.
 //
 // An item's route keeps the tag of the item its pass began at, while the pass
 // moves the screen on to other items and tells the page which is in front
 // (`front`: its tag, null once the pass has ended; and null for the whole
 // while no item's screen has said). So a push to the path already shown is
-// one of three things:
+// one of four things:
 //
 // - a screen pushed over the item, where the state names one by the client's
 //   word (`view`): a new entry at the same path, as the item's own Pane
 //   button writes;
+// - that very screen while it is already in front, as Open pane chosen from
+//   the row's menu while the item's pane is pushed over it: no second entry,
+//   or Back would have to be pressed twice. It is the very screen where the
+//   entry in front names the same view of the same item and session; the
+//   pane of another item of the pass, or of another session, is another
+//   screen, and an entry;
 // - the row of the item the route names, opened while the pass shows another
 //   item or has ended: no entry, since the path is that item's already, and a
 //   new pass at it, or the row would open nothing;
@@ -134,10 +141,12 @@ export function pushScreen(history: HistoryPort, route: Route, state: JsonValue)
 //
 // A push to any other path is a new entry, and the screen it names makes its
 // own pass.
-export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag: string | null } | null): { entry: boolean; newPass: boolean } {
+export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag: string | null } | null, entry: HistoryState): { entry: boolean; newPass: boolean } {
   if (routePath(to) !== routePath(shown)) return { entry: true, newPass: false };
   const movedOn = to.name === "item" && front !== null && front.tag !== to.tag;
-  return { entry: cleanHistoryState(state).view !== undefined, newPass: movedOn };
+  const over = cleanHistoryState(state);
+  const inFront = over.view === entry.view && over.item_id === entry.item_id && over.session_id === entry.session_id;
+  return { entry: over.view !== undefined && !inFront, newPass: movedOn };
 }
 
 // The way back from an item's screen, by what its entry's state holds

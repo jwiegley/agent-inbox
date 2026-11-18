@@ -148,37 +148,66 @@ describe("what the page writes to the browser's history", () => {
 describe("what a push comes to", () => {
   const A = { name: "item", tag: "4eb450bb3e22b520" } as const, B = { name: "item", tag: "2805c8d5d9dfcc11" } as const;
   const OPEN = { v: 1, item_id: "qna:2b3b5c56de32" }, PANE = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" };
+  const SESSION = { v: 1, session_id: "48d63b54-1793914207", view: "session" };
+  // The entry in front, as the root reads its state: the page's first, which holds nothing, and the one a row's open wrote.
+  const FIRST = cleanHistoryState(null), OPENED = cleanHistoryState(OPEN);
 
   it("aPushToAnotherPathIsANewEntryAndNoNewPass", () => {
     for (const front of [null, { tag: null }, { tag: A.tag }, { tag: B.tag }])
-      for (const state of [OPEN, PANE]) {
-        expect(pushStep({ name: "stream" }, A, state, front)).toEqual({ entry: true, newPass: false });
-        expect(pushStep(B, A, state, front)).toEqual({ entry: true, newPass: false });
-      }
+      for (const state of [OPEN, PANE])
+        for (const entry of [FIRST, OPENED, cleanHistoryState(PANE)]) {
+          expect(pushStep({ name: "stream" }, A, state, front, entry)).toEqual({ entry: true, newPass: false });
+          expect(pushStep(B, A, state, front, entry)).toEqual({ entry: true, newPass: false });
+        }
   });
 
   it("aPushToThePathShownWritesNothingWhileItsItemIsTheOneInFront", () => {
-    expect(pushStep(A, A, OPEN, { tag: A.tag })).toEqual({ entry: false, newPass: false });
+    expect(pushStep(A, A, OPEN, { tag: A.tag }, OPENED)).toEqual({ entry: false, newPass: false });
+    expect(pushStep(A, A, OPEN, { tag: A.tag }, FIRST)).toEqual({ entry: false, newPass: false });
     // Before the item's screen has said what it shows, nothing is known to have moved on.
-    expect(pushStep(A, A, OPEN, null)).toEqual({ entry: false, newPass: false });
+    expect(pushStep(A, A, OPEN, null, OPENED)).toEqual({ entry: false, newPass: false });
     // A root already shown gets no second entry either.
-    expect(pushStep({ name: "stream" }, { name: "stream" }, null, null)).toEqual({ entry: false, newPass: false });
+    expect(pushStep({ name: "stream" }, { name: "stream" }, null, null, FIRST)).toEqual({ entry: false, newPass: false });
   });
 
   // The dead row: John opened A, the pass moved on to B, and he clicks A's row in the list beside it.
   it("aPushToThePathShownStartsANewPassWhereThePassHasMovedOn", () => {
-    expect(pushStep(A, A, OPEN, { tag: B.tag })).toEqual({ entry: false, newPass: true });
+    expect(pushStep(A, A, OPEN, { tag: B.tag }, OPENED)).toEqual({ entry: false, newPass: true });
     // The pass has ended: no item is in front, and the row opens its item again.
-    expect(pushStep(A, A, OPEN, { tag: null })).toEqual({ entry: false, newPass: true });
+    expect(pushStep(A, A, OPEN, { tag: null }, OPENED)).toEqual({ entry: false, newPass: true });
   });
 
   // Open pane from the menu of the row the route names: a screen pushed over the item is an entry at the same path.
   it("aScreenPushedOverTheItemShownIsAnEntryAtTheSamePath", () => {
-    expect(pushStep(A, A, PANE, { tag: A.tag })).toEqual({ entry: true, newPass: false });
-    expect(pushStep(A, A, PANE, { tag: B.tag })).toEqual({ entry: true, newPass: true });
-    expect(pushStep(A, A, { v: 1, session_id: "48d63b54-1793914207", view: "session" }, { tag: A.tag })).toEqual({ entry: true, newPass: false });
-    // A view that is none of the client's two words is no screen pushed over the item.
-    expect(pushStep(A, A, { v: 1, item_id: "qna:2b3b5c56de32", view: "chat" }, { tag: A.tag })).toEqual({ entry: false, newPass: false });
+    for (const entry of [OPENED, FIRST]) {
+      expect(pushStep(A, A, PANE, { tag: A.tag }, entry)).toEqual({ entry: true, newPass: false });
+      expect(pushStep(A, A, PANE, { tag: B.tag }, entry)).toEqual({ entry: true, newPass: true });
+      expect(pushStep(A, A, SESSION, { tag: A.tag }, entry)).toEqual({ entry: true, newPass: false });
+      // A view that is none of the client's two words is no screen pushed over the item.
+      expect(pushStep(A, A, { v: 1, item_id: "qna:2b3b5c56de32", view: "chat" }, { tag: A.tag }, entry)).toEqual({ entry: false, newPass: false });
+    }
+  });
+
+  // The second review of slice I: the pane of item A is in front, pushed over
+  // A, and Open pane is chosen again from A's row menu in the list beside
+  // it. The screen asked for is the one in front: no second entry, or Back
+  // would have to be pressed twice. It is the very screen only where the
+  // entry in front names the same view of the same item and the same
+  // session; any other screen pushed over this one is an entry as before.
+  it("aScreenPushedOverTheItemThatIsAlreadyInFrontIsNoSecondEntry", () => {
+    const PANED = cleanHistoryState(PANE), SESSIONED = cleanHistoryState(SESSION);
+    expect(pushStep(A, A, PANE, { tag: A.tag }, PANED)).toEqual({ entry: false, newPass: false });
+    expect(pushStep(A, A, SESSION, { tag: A.tag }, SESSIONED)).toEqual({ entry: false, newPass: false });
+    // What is handed in is compared as it would be kept: a word beside the identifiers makes no other screen of it.
+    expect(pushStep(A, A, { ...PANE, ask: "Shall I?" }, { tag: A.tag }, PANED)).toEqual({ entry: false, newPass: false });
+    // The session's own screen over its pane, and the pane over the session's screen: another screen, an entry.
+    expect(pushStep(A, A, SESSION, { tag: A.tag }, PANED)).toEqual({ entry: true, newPass: false });
+    expect(pushStep(A, A, PANE, { tag: A.tag }, SESSIONED)).toEqual({ entry: true, newPass: false });
+    // The pane of another item of the pass, or of another session, is in front: the pane asked for is not it.
+    const OTHER_ITEM = cleanHistoryState({ ...PANE, item_id: "qna:9f3c0d1e2a4b" }), OTHER_SESSION = cleanHistoryState({ ...PANE, session_id: "c3d4e5f6-1794010000" });
+    expect([OTHER_ITEM.item_id, OTHER_SESSION.session_id]).toEqual(["qna:9f3c0d1e2a4b", "c3d4e5f6-1794010000"]);
+    expect(pushStep(A, A, PANE, { tag: B.tag }, OTHER_ITEM)).toEqual({ entry: true, newPass: true });
+    expect(pushStep(A, A, PANE, { tag: A.tag }, OTHER_SESSION)).toEqual({ entry: true, newPass: false });
   });
 });
 
