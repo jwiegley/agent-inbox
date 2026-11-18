@@ -1142,6 +1142,33 @@ describe("the outbox's flush: this client's own", () => {
     expect([(await w.flow.review()).map((entry) => [entry.id, entry.title]), queued(w)]).toEqual([[[A, POLL]], [POLL]]);
   });
 
+  // An offline tap on an item whose answer another window has put into the
+  // outbox since this window last read it: the outbox takes one answer to an
+  // item, and the tap is refused with the line of the answer that waits,
+  // `Queued: sends when hera answers`, or its line under the review once it
+  // is 600 s old, as a second answer is refused wherever this window knew of
+  // the first. C11.1's `risky_outbox` line is a risky, a protected or a
+  // Positron answer's, and is not said of a routine one.
+  it("anOfflineTapOnAnItemAnotherWindowQueuedSaysWhatWaits", async () => {
+    const on = await browser();
+    const a = await world({}, on), b = await world({}, on);
+    a.knobs.offline = true;
+    b.knobs.offline = true;
+    expect(await b.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(queued(a), "this window has not read the outbox since").toEqual([]);
+    expect(await a.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: QUEUED });
+    expect([a.flow.strip.get(), queued(a), (await a.outbox.all()).map((entry) => entry.key)]).toEqual([outcome(a, QUEUED, POLL), [POLL], ["1"]]);
+
+    const later = await browser();
+    const g = await world({}, later), h = await world({}, later);
+    g.knobs.offline = true;
+    h.knobs.offline = true;
+    expect(await h.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    await later.clock.advance(OUTBOX_WINDOW_MS);
+    expect(await g.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: "Answer 1, given 22:20 offline" });
+    expect([g.flow.strip.get(), (await g.outbox.all()).map((entry) => entry.key)]).toEqual([outcome(g, "Answer 1, given 22:20 offline", POLL), ["1"]]);
+  });
+
   // A tab whose turn comes second sends what the first could not, under the same answer id.
   it("theTabWhoseTurnComesSecondSendsWhatTheFirstCouldNot", async () => {
     const on = await browser();

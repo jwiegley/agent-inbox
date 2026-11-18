@@ -91,8 +91,8 @@ import { Cell } from "../observe";
 import { LOCK_OUTBOX } from "../ports";
 import type { LockPort } from "../ports";
 import type { DraftStore } from "../store/drafts";
-import { goesByItself } from "../store/outbox";
-import type { Outbox, OutboxEntry } from "../store/outbox";
+import { OutboxRefused, goesByItself } from "../store/outbox";
+import type { Outbox, OutboxEntry, OutboxRefusal } from "../store/outbox";
 import type { Hold } from "../wire/events";
 import { newUuid, shortId } from "../wire/ids";
 import { hasUnknownValues, withheldForm } from "../wire/item";
@@ -608,10 +608,12 @@ export class AnswerFlow {
   // While hera cannot be reached, a routine answer to an item that is not
   // Positron's goes to the outbox, with the same version, and the strip reads
   // `Queued: sends when hera answers` with Undo for 2 s; any other is refused
-  // with C11.1's `risky_outbox` line, and nothing is kept. Otherwise the
-  // strip reads `Answered {key} \u00B7 {title} \u00B7 Undo` at once, the item is
-  // `sending`, and the answer goes with `given_at` now, `hold_ms` and the
-  // digest of the version's document.
+  // with C11.1's `risky_outbox` line, and nothing is kept; and one the outbox
+  // does not take because an answer to its item waits there is refused with
+  // that answer's line (`queue`). Otherwise the strip reads `Answered {key}
+  // \u00B7 {title} \u00B7 Undo` at once, the item is `sending`, and the answer
+  // goes with `given_at` now, `hold_ms` and the digest of the version's
+  // document.
   //
   // hera's refusal shows its `error.reason` for 2 s, and the item leaves
   // `sending`. A call that gets no answer goes to the outbox under the same
@@ -1332,19 +1334,35 @@ export class AnswerFlow {
 
   // Keeps the answer in the outbox, hera being out of reach at the tap. The
   // strip says so at once, with Undo for 2 s, and the item is `queued` while
-  // the entry is on its way into the store; should the store refuse it, the
-  // strip says the answer was not kept, with C11.1's `risky_outbox` line.
+  // the entry is on its way into the store. Should the outbox not take it,
+  // the strip says why, with the refusal's own cause: where an answer to the
+  // item already waits there, as another window left one since this window
+  // last read the outbox, the line of that answer, `Queued: sends when hera
+  // answers` or its line under the review, as a second answer is refused at
+  // the tap; for any other cause, a store that cannot be written among them,
+  // C11.1's `risky_outbox` line, which says to answer when hera is heard.
   #queue(shown: Shown<Item>, parts: AnswerParts): Promise<FlowResult> {
     const item = shown.item;
     const write = this.#showQueued(parts.answer_id, parts.choice, item.id);
     this.#entering.add(item.id);
-    return this.#inOutbox(() => this.#enter(shown, parts), (entered) => {
+    let why: OutboxRefusal | null = null;
+    const entering = async (): Promise<void> => {
+      try {
+        await this.#enter(shown, parts);
+      } catch (error) {
+        if (error instanceof OutboxRefused) why = error.why;
+        throw error;
+      }
+    };
+    return this.#inOutbox(entering, (entered) => {
       this.#entering.delete(item.id);
       if (this.#closed) return refused(L.deviceRevoked);
       if (entered) return QUEUED;
       const undoing = write.undoRequested;
       this.#forget(write);
-      return undoing ? refused(L.riskyOutbox) : this.#refuse(L.riskyOutbox, item.id);
+      // The outbox was read again after the refusal, so the answer that waits is known here.
+      const line = (why === "cannotAnswer" ? this.#queuedLine(item.id) : null) ?? L.riskyOutbox;
+      return undoing ? refused(line) : this.#refuse(line, item.id);
     });
   }
 
