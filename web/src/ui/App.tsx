@@ -31,7 +31,7 @@ import type { ThemeController } from "../core/app/theme";
 import { typeSizeFor } from "../core/item/answerBar";
 import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
-import { LinkArrival } from "../core/stream/screen";
+import { LinkArrival, ReturnPlace } from "../core/stream/screen";
 import type { JsonValue } from "../core/wire/json";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
@@ -248,6 +248,11 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // Inbox and when one column becomes two.
   const shownTag = route.value.name === "item" ? route.value.tag : null;
   const link = useMemo(() => new LinkArrival(shownTag), []);
+  // The place John comes back to (section 6): under 700 the item's screen
+  // stands in the stream's place, so the root keeps the tag of the item last
+  // in front there, as a value the item's screen does not clear as it goes,
+  // and the next screen of the stream takes it, once.
+  const place = useMemo(() => new ReturnPlace(), []);
 
   // The title carries the count the Inbox entry's badge carries, so that the
   // two agree; and while the item on screen is a Positron item, as its
@@ -301,11 +306,15 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The link's arrival is told what the paired page shows, before the stream
   // is drawn from it: under 700 its arrival is the item's own screen, and no
   // row's, and a page that shows another item, or none, has left the link.
+  // And the place John comes back to is told what the item's screen has in
+  // front, while one stands: the stream's screen that is drawn once it has
+  // gone takes the last of it.
+  if (framed && inFront.value !== null) place.inFront(layout.value === "one", inFront.value.tag);
   if (framed && session !== null) link.shows(layout.value === "one", shownTag);
   // The stream of the session in force, which the frame places in the list.
   // Its selected row is the item in front, where an item's screen says which.
   const stream = framed && session !== null && (
-    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} now={now} timeZone={timeZone} push={push} layout={layout.value} keys={streamKeys} />
+    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} layout={layout.value} keys={streamKeys} />
   );
   // The screen of the item the route names, which the frame gives the detail
   // to, around what it pins there.

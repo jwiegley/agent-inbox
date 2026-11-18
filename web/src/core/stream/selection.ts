@@ -21,6 +21,13 @@
 // that the two seldom part, a row that takes the focus takes the selection
 // (focused); and one row reads as selected (selectedRow).
 //
+// The row John comes back to from an item, in one column, is selected too
+// (returnedTo): it shows him his place in the list, and J, K and Return go
+// on from it. It is a mark of the place, not of a choice of his, so the next
+// press on the list lets it go (pressed), unless the selection has moved
+// since. It takes the focus by no act of the page's, so a key that writes
+// only selects it first, as above.
+//
 // Nor does a key write to words John has not read (the screens' review, U2
 // and U17): when the selected row is drawn anew for a version with another
 // digest, the selection is dropped (follow), so that a digit does nothing
@@ -89,6 +96,15 @@ export class StreamSelection {
   readonly selected = new Cell<string | null>(null);
   // The selected row as it was last followed: its item's id, and how many times its version had moved by then.
   #followed: { id: string; moves: number } | null = null;
+  // The id of the row John came back to, while the selection is still that mark of his place; null once the selection has moved, or a press let it go.
+  #returned: string | null = null;
+
+  constructor() {
+    // A selection that moves, by a key or by the focus, is no mark of the place any more, wherever it comes to rest.
+    this.selected.subscribe(() => {
+      this.#returned = null;
+    });
+  }
 
   // Keeps the selection while its row takes keys and shows the version it
   // showed, and clears it otherwise: when its item has left the rows shown,
@@ -112,6 +128,24 @@ export class StreamSelection {
   // no key, as one kept after its item left, leaves the selection as it is.
   focused(id: string, model: StreamModel, openGroups: ReadonlySet<string>): void {
     if (id !== this.selected.get() && model.keyedIds(openGroups).includes(id)) this.selected.set(id);
+  }
+
+  // John came back to the stream from the item `id` (the screens' review,
+  // U6): its row is the selected one, where it takes keys, as a mark of his
+  // place. It says whether the row was selected; a row that takes no key, as
+  // one in a group that is shut, is not.
+  returnedTo(id: string, model: StreamModel, openGroups: ReadonlySet<string>): boolean {
+    if (!model.keyedIds(openGroups).includes(id)) return false;
+    this.selected.set(id);
+    this.#returned = id;
+    return true;
+  }
+
+  // A press on the list: the mark of the place John came back to has served,
+  // and goes. A selection that a key or the focus has made since stays.
+  pressed(): void {
+    if (this.#returned !== null && this.#returned === this.selected.get()) this.selected.set(null);
+    this.#returned = null;
   }
 
   // What `action` comes to. It changes nothing: the selection is set by the

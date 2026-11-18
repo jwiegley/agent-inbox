@@ -19,6 +19,11 @@
 //   once is the page's (LinkArrival), since this screen is drawn anew at each
 //   return to the Inbox: the screen reads the page's value and says when the
 //   arrival is made;
+// - the place John comes back to from an item in one column, where the item
+//   stood in this screen's place (ReturnPlace): the screen takes the page's
+//   value as it is first drawn, opens the group that holds the row, selects
+//   it and brings it to the centre, once and with no ring; the next press on
+//   the list lets that mark of his place go (stream/selection.ts);
 // - the stream's own controls (S5.5, S5.6, S9.5; C3.3): the filter, with its
 //   bar while one is on; what each row offers without being opened, its own
 //   buttons and its menu; the review of the answers not sent; and Select,
@@ -64,8 +69,8 @@ import { PointersDown } from "../../core/stream/pointers";
 import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
-import { ARRIVED_FOR_MS, headerParts, rowOfTag, streamScreen } from "../../core/stream/screen";
-import type { LinkArrival, ScreenRow } from "../../core/stream/screen";
+import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, streamScreen } from "../../core/stream/screen";
+import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
 import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
 import { menuStands } from "../../core/stream/stillness";
 import type { OpenMenu, RowPress } from "../../core/stream/stillness";
@@ -111,6 +116,10 @@ export interface StreamScreenProps {
   // ringed, by whichever screen of the stream first shows it, and that screen
   // says so.
   link: LinkArrival;
+  // The place John comes back to from an item in one column (the addendum,
+  // section 6), the page's own: the tag of the item last in front there,
+  // owed once, to the screen of the stream that is drawn next.
+  place: ReturnPlace;
   // The page's clock, in milliseconds since 1970.
   now: () => number;
   // The zone the screen shows its times in.
@@ -124,7 +133,7 @@ export interface StreamScreenProps {
   keys: { current: KeyTaker | null };
 }
 
-export function StreamScreen({ app, session, shownTag, link, now, timeZone, push, layout, keys }: StreamScreenProps): VNode {
+export function StreamScreen({ app, session, shownTag, link, place, now, timeZone, push, layout, keys }: StreamScreenProps): VNode {
   const stream = session.stream;
   // What this screen draws of the model's rows. A session's own: another pairing's stream is another's.
   const drawn = useMemo(() => new DrawnStream(), [session]);
@@ -147,6 +156,10 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   const at = useSignal(now());
   // The row the keys act on. A session's own, as the rows are.
   const selection = useMemo(() => new StreamSelection(), [session]);
+  // The tag of the place John comes back to, taken of the page as this
+  // screen is first drawn, and null once it is spent.
+  const owed = useRef<{ tag: string | null } | null>(null);
+  owed.current ??= { tag: place.take() };
   // The writes the rows start without being opened, each made on the row as
   // it was last drawn, and the list's stillness with them. A session's own, as the rows are.
   const writes = useMemo(() => new RowWrites({
@@ -225,8 +238,10 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
 
   // A pointer down on the list holds the arrivals until it is lifted or
   // cancelled, wherever that happens; and a screen that goes holds nothing.
-  // It is a touch of the list, by which the filter's idle time is counted.
+  // It is a touch of the list, by which the filter's idle time is counted,
+  // and at which the mark of the place John came back to goes.
   const pressed = (event: PointerEvent): void => {
+    selection.pressed();
     fingers.current.down(event.pointerId, event.pointerType, event.isPrimary);
     stream.touched(now());
     hold(true, "touch");
@@ -370,6 +385,24 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     later(() => {
       arrived.value = null;
     }, ARRIVED_FOR_MS);
+  });
+
+  // The place John comes back to (the addendum, section 6), which this
+  // screen took as it was first drawn. What becomes of it is core's to say
+  // (returnStep): the group that holds the row is opened first, which draws
+  // the screen again; then the row is selected, as the mark of his place,
+  // and brought to the centre, once, with no ring. The place is spent before
+  // the row moves, and where no row shown is that item's.
+  useEffect(() => {
+    const tag = owed.current?.tag ?? null;
+    if (tag === null || owed.current === null || list.current === null) return;
+    const step = returnStep(view, tag, openGroups.value);
+    if (step.type === "openGroup") {
+      openGroups.value = new Set([...openGroups.value, step.group]);
+      return;
+    }
+    owed.current.tag = null;
+    if (step.type === "arrive" && selection.returnedTo(step.itemId, stream, openGroups.value)) rowOf(step.itemId)?.scrollIntoView({ block: "center" });
   });
 
   // A row's open control: the item is marked opened, on this device alone,

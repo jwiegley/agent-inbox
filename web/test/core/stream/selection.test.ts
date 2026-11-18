@@ -359,3 +359,53 @@ describe("the stream's selection and its keys (section 8)", () => {
     for (const action of others) expect(sel.effect(action, p), action.type).toBeNull();
   });
 });
+
+// The screens' review, U6 (ruling Q19): the row John comes back to from an
+// item, in one column, reads as the selected one, which shows him his place
+// and is where J, K and Return go on from. It is a mark of the place and not
+// of a choice: the next press on the list lets it go, unless the selection
+// has moved since.
+describe("the row John comes back to", () => {
+  it("theRowComeBackToIsSelectedUntilTheNextPressOnTheList", () => {
+    const { model } = modelOf([item("c17-poll"), item("d3-permission"), item("notice-stall")]);
+    const sel = new StreamSelection(), none = new Set<string>();
+    expect(sel.returnedTo(PERMISSION, model, none)).toBe(true);
+    expect(sel.selected.get()).toBe(PERMISSION);
+    // The drawings that follow keep it, as they keep any selection.
+    sel.follow(model, none, still);
+    expect(sel.selected.get()).toBe(PERMISSION);
+    sel.pressed();
+    expect(sel.selected.get()).toBeNull();
+    sel.pressed();
+    expect(sel.selected.get()).toBeNull();
+  });
+
+  it("aSelectionMadeSinceIsNoMarkOfThePlaceAndStaysThroughAPress", () => {
+    const { model } = modelOf([item("c17-poll"), item("d3-permission"), item("notice-stall")]);
+    const sel = new StreamSelection(), none = new Set<string>();
+    sel.returnedTo(PERMISSION, model, none);
+    sel.selected.set(NOTICE);                                             // J
+    sel.pressed();
+    expect(sel.selected.get()).toBe(NOTICE);
+    // Back on the row by a key: it is the keys' row now, and a press leaves it.
+    sel.returnedTo(PERMISSION, model, none);
+    sel.selected.set(NOTICE);
+    sel.selected.set(PERMISSION);                                         // K
+    sel.pressed();
+    expect(sel.selected.get()).toBe(PERMISSION);
+    // And one never come back to is never let go by a press.
+    const plain = new StreamSelection();
+    plain.selected.set(POLL);
+    plain.pressed();
+    expect(plain.selected.get()).toBe(POLL);
+  });
+
+  // A row that takes no key, as one in a group that is shut, is not selected by a return.
+  it("aRowThatTakesNoKeyIsNotComeBackTo", () => {
+    const { model } = modelOf([item("c17-poll"), item("clio-menu")], down);
+    const sel = new StreamSelection();
+    expect([sel.returnedTo(CLIO_MENU, model, new Set<string>()), sel.selected.get()]).toEqual([false, null]);
+    expect([sel.returnedTo("qna:000000000000", model, new Set<string>()), sel.selected.get()]).toEqual([false, null]);
+    expect([sel.returnedTo(CLIO_MENU, model, new Set(["unreachable-blocking-clio"])), sel.selected.get()]).toEqual([true, CLIO_MENU]);
+  });
+});

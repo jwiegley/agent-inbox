@@ -84,6 +84,55 @@ export class LinkArrival {
   }
 }
 
+// The place John comes back to (the look-and-feel addendum, section 6: `Back
+// goes to the stream with that row selected`). Under 700 the item's screen
+// stands in the stream's place, so each open of a row takes the stream's
+// screen off the page, and the way back draws a new one: at the top of the
+// list, its groups shut, no row selected. So the page keeps, as a value of
+// its own that the item's screen does not clear as it goes, the tag of the
+// item last in front in one column; and the next screen of the stream takes
+// it, once, opens the group that holds its row, marks the row selected and
+// brings it into view (returnStep). It is owed to that one screen and to no
+// later one. From 700 the list stands beside the item and never left the
+// page: it is owed no place.
+export class ReturnPlace {
+  #tag: string | null = null;
+
+  // What the item's screen shows in front: one column or a list beside its
+  // detail, and the item of `tag`, null once its pass has ended. In one
+  // column the latest item in front is the place, and stays so through the
+  // end of the pass; beside a list no place is owed.
+  inFront(oneColumn: boolean, tag: string | null): void {
+    if (!oneColumn) this.#tag = null;
+    else if (tag !== null) this.#tag = tag;
+  }
+
+  // The tag of the place, for the screen of the stream that is drawn now, which is owed it; null where none is owed. It is owed no more.
+  take(): string | null {
+    const tag = this.#tag;
+    this.#tag = null;
+    return tag;
+  }
+}
+
+// What the stream's screen does with the place it took, `tag`, on the rows
+// `view` shows, the groups of `openGroups` open:
+//
+// - openGroup: the row stands in an unreachable host's group that is shut,
+//   which is opened first; the screen is then drawn again and asks again.
+// - arrive: the row of the item `itemId` is drawn: it is selected and brought
+//   into view, and the place is spent.
+// - none: no row shown is that item's, as when it was answered meanwhile or a
+//   filter hides it: the place is spent, and the list stays at its top.
+export type ReturnStep = { type: "openGroup"; group: string } | { type: "arrive"; itemId: string } | { type: "none" };
+
+export function returnStep(view: StreamView, tag: string, openGroups: ReadonlySet<string>): ReturnStep {
+  const found = rowOfTag(view, tag);
+  if (found === null) return { type: "none" };
+  if (found.group !== null && !openGroups.has(found.group)) return { type: "openGroup", group: found.group };
+  return { type: "arrive", itemId: found.itemId };
+}
+
 // The screen of `view`, the model's, as `drawn` draws its rows, at `nowMs`
 // with clock times in `timeZone`. `local` is the device's own marks,
 // `rowCopies` the Positron copies with their text by item id, and

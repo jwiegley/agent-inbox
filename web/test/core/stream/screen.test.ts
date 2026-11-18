@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { DrawnStream } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { headerParts, LinkArrival, rowOfTag, streamScreen, titleRest } from "../../../src/core/stream/screen";
+import { headerParts, LinkArrival, returnStep, ReturnPlace, rowOfTag, streamScreen, titleRest } from "../../../src/core/stream/screen";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -277,5 +277,52 @@ describe("what the screen's parts take of it", () => {
     expect(plain.tag).toBeNull();
     plain.shows(false, POLL_TAG);
     expect(plain.tag).toBeNull();
+  });
+
+  // The screens' review, U6 (ruling Q19). Under 700 the item's screen stands
+  // in the stream's place, so each open of a row takes the list off the
+  // page, and Back draws a new one at its top. The page keeps the tag of the
+  // item last in front there, and the next screen of the stream takes it,
+  // once: no screen drawn after that one is owed it.
+  it("thePlaceJohnComesBackToIsOwedOnceToTheNextScreenOfTheStream", () => {
+    const place = new ReturnPlace();
+    expect(place.take()).toBeNull();
+    // The latest item in front is the place, as the pass moves on from the row John opened; and it stays the place once the pass has ended.
+    place.inFront(true, POLL_TAG);
+    place.inFront(true, CLIO_MENU_TAG);
+    place.inFront(true, null);
+    expect(place.take()).toBe(CLIO_MENU_TAG);
+    expect(place.take()).toBeNull();
+    // An open after the return is a place again.
+    place.inFront(true, POLL_TAG);
+    expect(place.take()).toBe(POLL_TAG);
+    expect(place.take()).toBeNull();
+  });
+
+  // From 700 the list stands beside the item and never left the page: it is owed no place, and a window widened over an item owes none either.
+  it("besideAnItemTheListIsOwedNoPlace", () => {
+    const place = new ReturnPlace();
+    place.inFront(false, POLL_TAG);
+    expect(place.take()).toBeNull();
+    place.inFront(true, POLL_TAG);
+    place.inFront(false, POLL_TAG);
+    expect(place.take()).toBeNull();
+    place.inFront(false, null);
+    expect(place.take()).toBeNull();
+  });
+
+  // What the stream's screen does with the place it took: the group that holds the row is opened first, then the row is arrived at; a tag no row shown is of is owed nothing more.
+  it("thePlaceIsARowToArriveAtOnceItsGroupIsOpen", () => {
+    const model = new StreamModel(() => T0);
+    model.update([item("c17-poll"), item("clio-menu"), item("clio-notice")], counts, down, NO_MARKS);
+    const view = model.view.get(), shut = new Set<string>();
+    expect(returnStep(view, POLL_TAG, shut)).toEqual({ type: "arrive", itemId: POLL });
+    expect(returnStep(view, CLIO_MENU_TAG, shut)).toEqual({ type: "openGroup", group: "unreachable-blocking-clio" });
+    expect(returnStep(view, CLIO_MENU_TAG, new Set(["unreachable-rest-clio"]))).toEqual({ type: "openGroup", group: "unreachable-blocking-clio" });
+    expect(returnStep(view, CLIO_MENU_TAG, new Set(["unreachable-blocking-clio"]))).toEqual({ type: "arrive", itemId: CLIO_MENU });
+    // The item was answered meanwhile, or a filter hides it: nothing.
+    expect(returnStep(view, "0000000000000000", shut)).toEqual({ type: "none" });
+    model.setFilter({ kinds: ["notice"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    expect(returnStep(model.view.get(), POLL_TAG, shut)).toEqual({ type: "none" });
   });
 });

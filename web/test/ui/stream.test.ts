@@ -1114,6 +1114,12 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toMatch(/if \(framed && session !== null\) link\.shows\(layout\.value === "one", shownTag\);\n(\s*\/\/[^\n]*\n)*\s*const stream = framed && session !== null && \(/);
     expect(shell).toContain("link={link}");
     expect(shell.match(/new LinkArrival\(/g)).toHaveLength(1);
+    // The place John comes back to in one column is the page's too (ReturnPlace, held by screen.test.ts): the root keeps one for the page's life, tells it what the item's
+    // screen has in front while one stands, so that the screen's going clears nothing, and hands it to the stream's screen.
+    expect(shell).toContain("const place = useMemo(() => new ReturnPlace(), []);");
+    expect(shell).toContain('if (framed && inFront.value !== null) place.inFront(layout.value === "one", inFront.value.tag);');
+    expect(shell).toContain("place={place}");
+    expect(shell.match(/new ReturnPlace\(/g)).toHaveLength(1);
     expect(shell).not.toContain("openedAt");
     expect(shell).toContain('end = line === null ? null : notices.showWhile(line, "warning");');
     expect(shell).toContain("const unsubscribe = session.line.subscribe(show);");
@@ -1128,11 +1134,20 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   it("theScreenReadsThePagesLinkAndMakesItsArrivalOnce", () => {
     expect(text).toContain("const tag = link.tag;");
     expect(text).toMatch(/if \(row === undefined\) return;\n\s+link\.made\(\);\n\s+row\.scrollIntoView\(\{ block: "center" \}\);\n\s+arrived\.value = found\.itemId;/);
-    expect(text.match(/scrollIntoView\(\{ block: "center" \}\)/g)).toHaveLength(1);
+    // A row is brought to the centre in two places and no third: here, and for the place John comes back to, below.
+    expect(text.match(/scrollIntoView\(\{ block: "center" \}\)/g)).toHaveLength(2);
     expect(text).toContain("}, ARRIVED_FOR_MS);");
     // No tag is kept by the screen, and none is taken as a prop: only the page's own value.
     expect(text).not.toMatch(/arrivalTag|useRef\(link|useRef\(arrival/);
     expect(text).not.toContain("new LinkArrival(");
+    // The place John comes back to: taken of the page once, as the screen is first drawn; core says what becomes of it (returnStep), and the row is selected as the mark of
+    // his place (StreamSelection.returnedTo) before it is brought into view, with no ring. A press on the list lets the mark go.
+    expect(text).toContain("owed.current ??= { tag: place.take() };");
+    expect(text.match(/place\.take\(\)/g)).toHaveLength(1);
+    expect(text).toContain("const step = returnStep(view, tag, openGroups.value);");
+    expect(text).toMatch(/owed\.current\.tag = null;\n\s+if \(step\.type === "arrive" && selection\.returnedTo\(step\.itemId, stream, openGroups\.value\)\) rowOf\(step\.itemId\)\?\.scrollIntoView\(\{ block: "center" \}\);/);
+    expect(text).toMatch(/const pressed = \(event: PointerEvent\): void => \{\n\s+selection\.pressed\(\);/);
+    expect(text).not.toContain("new ReturnPlace(");
   });
 
   // What the screen does with a row's action, a key and Select (S5.5, S5.6,
