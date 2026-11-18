@@ -8,6 +8,9 @@
 // A row presents the copy mergeDisplay picks of the stored snapshot and the
 // copy in memory, so a Positron item's row reads `Positron item` until its
 // copy comes, and again once the snapshot has moved past the copy (C1.6).
+// That choice is made once, here: an item's row carries the item it was
+// drawn from, and the stream's screen makes a row's answer on that item and
+// on no other (7.6 item 4), whatever the session holds by the press.
 import { hm, hms, inbox, notSentReview, rowState, streamClear, unreachableSince } from "../lines";
 import { mergeDisplay } from "../positron/merge";
 import type { Item } from "../wire/item";
@@ -22,7 +25,10 @@ import type { RowPresentation } from "./row";
 // A row as the screen draws it. `key` is its identity in the list (drawn.ts).
 //
 // - item: an item's row. `state` is what a reader of the page hears after the
-//   row's label, why it is dimmed and `unopened`, or null for neither.
+//   row's label, why it is dimmed and `unopened`, or null for neither. `item`
+//   is the item the row was drawn from, the one its words are of, and
+//   `grouped` says that the row stands in its unreachable host's group, whose
+//   items no one can answer.
 // - departing: a row kept where it was after its item left the stream while a
 //   finger was down. `reason` is the item's `reason.text` as hera sent it,
 //   and empty where the item left with none.
@@ -30,7 +36,7 @@ import type { RowPresentation } from "./row";
 //   items' rows while the group is open, and none while it is shut.
 // - review: the outbox's answers too old to go by themselves.
 export type ScreenRow =
-  | { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean }
+  | { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean; item: Item; grouped: boolean }
   | { type: "departing"; key: string; itemId: string; row: RowPresentation; reason: string }
   | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ScreenRow[] }
   | { type: "review"; key: string; run: Run; line: string };
@@ -91,20 +97,22 @@ export class LinkArrival {
 // null: a stream never synced is not known to be clear (7.4).
 export function streamScreen(p: { view: StreamView; drawn: DrawnStream; local: LocalState; rowCopies: ReadonlyMap<string, Item>; openGroups: ReadonlySet<string>;
   synced: boolean; lastSyncedMs: number | null; nowMs: number; timeZone: string }): StreamScreenModel {
-  const present = (item: Item): RowPresentation => presentRow(mergeDisplay(item, p.rowCopies.get(item.id) ?? null), p.local, p.nowMs, p.timeZone);
-  const itemRow = (item: Item): ScreenRow => {
-    const row = present(item);
-    return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron };
+  // The item a row is drawn from: the newer of the snapshot and the copy with its text.
+  const shown = (item: Item): Item => mergeDisplay(item, p.rowCopies.get(item.id) ?? null);
+  const present = (item: Item): RowPresentation => presentRow(shown(item), p.local, p.nowMs, p.timeZone);
+  const itemRow = (item: Item, grouped: boolean): ScreenRow => {
+    const from = shown(item), row = presentRow(from, p.local, p.nowMs, p.timeZone);
+    return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron, item: from, grouped };
   };
   const screenRow = ({ id, content }: DrawnRow): ScreenRow => {
     switch (content.type) {
-      case "item": return itemRow(content.item);
+      case "item": return itemRow(content.item, false);
       case "departing": return { type: "departing", key: id, itemId: content.item.id, row: present(content.item), reason: content.item.reason?.text ?? "" };
       case "unreachable": {
         const since = content.since === null ? null : parseWireTime(content.since);
         const open = p.openGroups.has(id);
         return { type: "group", key: id, host: content.host, line: unreachableSince(content.host, since === null ? null : hm(since, p.timeZone), content.items.length),
-          open, rows: open ? content.items.map(itemRow) : [] };
+          open, rows: open ? content.items.map((item) => itemRow(item, true)) : [] };
       }
       case "notSent": return { type: "review", key: id, run: content.run, line: notSentReview(content.count) };
     }

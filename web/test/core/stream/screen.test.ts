@@ -120,6 +120,58 @@ describe("the stream's screen", () => {
     expect(stale).toMatchObject({ type: "item", positron: true, row: { title: "Positron item", line: null } });
   });
 
+  // The screens' review, U4 (ruling Q13): the item a row was drawn from is
+  // derived once, here, and the stream's screen answers on that. A row
+  // presents the copy mergeDisplay picks; a row inside an unreachable host's
+  // group says so; a shut group draws no row, so none of its items is there
+  // to answer; and a row kept after its item left carries none.
+  it("anItemsRowCarriesTheItemItWasDrawnFrom", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const poll = item("c17-poll"), withheld = item("c17-positron");
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const { model, drawn } = drawnOf([poll, withheld]);
+    const p = { view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA };
+    const rowsOf = (screen: ReturnType<typeof streamScreen>) => screen.runs.flatMap((run) => run.rows);
+    const of = (screen: ReturnType<typeof streamScreen>, id: string) => {
+      const found = rowsOf(screen).find((row) => row.type === "item" && row.itemId === id);
+      if (found?.type !== "item") throw new Error("no row of " + id);
+      return found;
+    };
+    // With no copy: the snapshot itself, and no row is grouped.
+    const bare = streamScreen(p);
+    expect([of(bare, POLL).item, of(bare, POLL).grouped, of(bare, POSITRON).item, of(bare, POSITRON).grouped]).toEqual([poll, false, withheld, false]);
+    expect(of(bare, POLL).item).toBe(poll);
+    // The Positron copy where its rev is at least the snapshot's: the row is drawn from the copy, with its text, and that is what an answer is made on.
+    const copied = of(streamScreen({ ...p, rowCopies: new Map([[POSITRON, fetched]]) }), POSITRON);
+    expect([copied.item, copied.row.title, copied.row.line]).toEqual([fetched, "pos-train", "Retry the shard on gpu-7?"]);
+    const ahead = of(streamScreen({ ...p, rowCopies: new Map([[POSITRON, { ...fetched, rev: withheld.rev + 1 }]]) }), POSITRON);
+    expect([ahead.item.rev, ahead.item.ask]).toEqual([withheld.rev + 1, "Retry the shard on gpu-7?"]);
+    // The snapshot where it is the newer: the copy is of an item that is no longer this one, and the row is drawn from the snapshot.
+    const moved = { ...withheld, rev: withheld.rev + 1 };
+    const later = drawnOf([poll, moved]);
+    const stale = of(streamScreen({ ...p, view: later.model.view.get(), drawn: later.drawn, rowCopies: new Map([[POSITRON, fetched]]) }), POSITRON);
+    expect([stale.item, stale.row.title]).toEqual([moved, "Positron item"]);
+
+    // A group that is shut draws no row of its items; open, each is drawn from its item and marked as grouped.
+    const menu = item("clio-menu"), notice = item("notice-stall");
+    const grouped = new StreamModel(() => T0), groupedDrawn = new DrawnStream();
+    grouped.update([poll, menu, notice], counts, down, NO_MARKS);
+    groupedDrawn.update(grouped, false, () => null);
+    const g = { ...p, view: grouped.view.get(), drawn: groupedDrawn };
+    const inner = (screen: ReturnType<typeof streamScreen>) => rowsOf(screen).flatMap((row) => (row.type === "group" ? row.rows : []));
+    expect([inner(streamScreen(g)), rowsOf(streamScreen(g)).filter((row) => row.type === "item").map((row) => row.type === "item" && [row.itemId, row.grouped])]).toEqual([
+      [], [[POLL, false], [notice.id, false]]]);
+    const open = inner(streamScreen({ ...g, openGroups: new Set(["unreachable-blocking-clio"]) }));
+    expect(open.map((row) => row.type === "item" && [row.itemId, row.item, row.grouped])).toEqual([[CLIO_MENU, menu, true]]);
+
+    // A row kept after its item left carries no item to answer on.
+    const kept = drawnOf([poll]);
+    kept.model.update([], counts, null, NO_MARKS);
+    kept.drawn.update(kept.model, true, () => null);
+    const departing = streamScreen({ ...p, view: kept.model.view.get(), drawn: kept.drawn }).runs[0]!.rows[0]!;
+    expect([departing.type, "item" in departing, "grouped" in departing]).toEqual(["departing", false, false]);
+  });
+
   it("aRowKeptAfterItsItemLeftReadsHerasReason", () => {
     const poll = item("c17-poll");
     const { model, drawn } = drawnOf([poll]);

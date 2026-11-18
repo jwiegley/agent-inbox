@@ -28,25 +28,19 @@
 //   the page, at each press, which row holds the focus and whether the
 //   selected row is within the scroller's box: a key writes only there
 //   (stream/selection.ts);
-// - the list's stillness (stream/stillness.ts): which place each row is
-//   drawn at is noted in the drawing itself, and for a settle time after a
-//   row came to its place its controls that start a write are drawn waiting
-//   and a press on one starts none, so that a second press where a row stood
-//   answers no other. The screen is drawn again when a wait has had its time.
-//   It is told, too, where a pointer is seen over the list: one of a row's
-//   own buttons takes a pointer's click only once the pointer has really
-//   moved over that row at its place. And a row drawn anew for a version of
-//   its item with another digest waits longer, for every way to a write, a
-//   key among them: its open menu is shut in that same drawing, and the key
-//   selection is dropped.
+// - the pointers, the timer and the clock that the list's stillness needs
+//   (stream/stillness.ts): where a pointer is seen over the list, and one
+//   more drawing when a wait has had its time.
 //
-// An answer from a row is made on the version of the row as it is drawn (7.6
-// item 4): the items the list's rows were last drawn from are kept, and core
-// makes the version from that item at the tap (stream/rowWrites.ts), so that
-// what is sent is the digest of the words John saw in the row, whatever the
-// session holds by then. The list draws each row from its newest version,
-// anew when that changed (stream/drawn.ts), so the screen keeps no version
-// at all: none outlives its tap, and none a purge.
+// A write a row starts without being opened, an answer by a button, the menu,
+// a key or a swipe, Mark read and Not a question, is core's to make
+// (stream/rowWrites.ts): on the version of the row as it is drawn (7.6 item
+// 4), which the screen's one value carries for each row, and only where the
+// list's stillness takes the press. This screen tells those rows of each
+// drawing, in the drawing itself, draws a row's controls waiting where they
+// say so, and hands each press on with how it came. It keeps no version of
+// any item, and derives none: what it asks of the session's store is a kept
+// row's item, the tag a row opens at, and a row's kind and age.
 //
 // The list stands inside its pane's one scroller, which is the frame's: the
 // scroll it listens to, and the box rows are on screen in, are that element's.
@@ -58,26 +52,20 @@ import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
-import type { WriteOp } from "../../core/item/answerFlow";
 import { paneSession } from "../../core/item/canAct";
-import type { Shown } from "../../core/item/copies";
 import * as L from "../../core/lines";
-import type { AnswerPath } from "../../core/net/endpoints";
-import { mergeDisplay } from "../../core/positron/merge";
 import { filterChoices } from "../../core/stream/choices";
 import { DrawnStream, KEPT_FOR_MS } from "../../core/stream/drawn";
 import type { Run } from "../../core/stream/local";
-import { rowId } from "../../core/stream/model";
 import type { StreamView } from "../../core/stream/model";
 import { rowActions } from "../../core/stream/rowActions";
 import type { RowAction } from "../../core/stream/rowActions";
-import { rowVersion } from "../../core/stream/rowWrites";
+import { RowWrites } from "../../core/stream/rowWrites";
 import { ARRIVED_FOR_MS, headerParts, rowOfTag, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ScreenRow } from "../../core/stream/screen";
 import { rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
-import { menuStands, placesOf, RowStillness } from "../../core/stream/stillness";
+import { menuStands } from "../../core/stream/stillness";
 import type { OpenMenu, RowPress } from "../../core/stream/stillness";
-import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
@@ -156,9 +144,13 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   const at = useSignal(now());
   // The row the keys act on. A session's own, as the rows are.
   const selection = useMemo(() => new StreamSelection(), [session]);
-  // The items the list's rows were last drawn from, by id, and those of them
-  // whose rows stand in an unreachable host's group.
-  const asDrawn = useRef<{ items: ReadonlyMap<string, Item>; grouped: ReadonlySet<string> }>({ items: new Map(), grouped: new Set() });
+  // The writes the rows start without being opened, each made on the row as
+  // it was last drawn, and the list's stillness with them. A session's own, as the rows are.
+  const writes = useMemo(() => new RowWrites({
+    answer: (shown, key, path) => session.flow.answer(shown, key, null, path),
+    swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),
+    write: (op, shown) => session.flow.write(op, shown),
+  }, now), [session, now]);
   // What stands over the list: the filter, the review, and the menu of a
   // row, which is the menu of the version of the row it was opened on.
   const filterOpen = useSignal(false);
@@ -166,10 +158,6 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   const menuOf = useSignal<OpenMenu | null>(null);
   // The notices picked to be marked read together; null while Select is off.
   const picking = useSignal<ReadonlySet<string> | null>(null);
-  // The items a write of whose row is under way, whose controls wait.
-  const busy = useSignal<ReadonlySet<string>>(new Set<string>());
-  // Since when each row has stood at its place, by which its controls that start a write wait. A session's own, as the rows are.
-  const still = useMemo(() => new RowStillness(), [session]);
   // Moves on each time a wait may have had its time, which draws the screen again; and the timer that moves it, with when it is due.
   const settled = useSignal(0);
   const settling = useRef<{ timer: number; due: number } | null>(null);
@@ -229,7 +217,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   // pointer has really moved over a row since the row came to its place.
   const seen = (event: PointerEvent): void => {
     const id = event.target instanceof Element ? event.target.closest("li[data-item]")?.getAttribute("data-item") ?? null : null;
-    still.pointer(id, event.clientX, event.clientY);
+    writes.still.pointer(id, event.clientX, event.clientY);
   };
 
   // A pointer down on the list holds the arrivals until it is lifted or
@@ -363,7 +351,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   // since it was opened (stream/stillness.ts), which the drawing itself says.
   const menuNow = (): string | null => {
     const menu = menuOf.value;
-    return menu !== null && asDrawn.current.items.has(menu.id) && menuStands(menu, still.movesOf(menu.id)) ? menu.id : null;
+    return menu !== null && writes.item(menu.id) !== null && menuStands(menu, writes.still.movesOf(menu.id)) ? menu.id : null;
   };
   // Whether anything stands over the list.
   const covered = (): boolean => filterOpen.value || reviewOpen.value || menuNow() !== null;
@@ -403,62 +391,12 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     reviewOpen.value = true;
   };
 
-  // The version of the row of the item `id`, as the row is drawn (7.6 item
-  // 4): the item its row was last drawn from, in a version made for this
-  // tap, which the screen does not keep.
-  const shownOf = (id: string): Shown<Item> | null => {
-    const item = asDrawn.current.items.get(id);
-    return item === undefined ? null : rowVersion(item);
-  };
-
-  // A write the row of `itemId` starts: the row's controls wait from the
-  // press, before anything is asked of the flow, until the write has its answer.
-  const during = async (itemId: string, write: () => Promise<unknown>): Promise<void> => {
-    busy.value = new Set([...busy.value, itemId]);
-    try {
-      await write();
-    } finally {
-      busy.value = new Set([...busy.value].filter((id) => id !== itemId));
-    }
-  };
-
-  // Whether `press` on the row of the item `itemId` may start a write now:
-  // the list's stillness says (stream/stillness.ts). Every write a row
-  // starts asks it first, at the press, whatever the drawing shows.
-  const takes = (itemId: string, press: RowPress): boolean => still.takes(itemId, press, now());
-
-  // An answer from the row, by its button, its menu or a key, on the version drawn.
-  const answer = (itemId: string, key: string, press: RowPress): void => {
-    if (!takes(itemId, press)) return;
-    const shown = shownOf(itemId);
-    const path: AnswerPath = press.by === "key" ? "keyboard" : "screen";
-    if (shown !== null) void during(itemId, () => session.flow.answer(shown, key, null, path));
-  };
-
-  // An answer by a swipe on the row (S5.6), on the version drawn: by a full
-  // swipe, or by a tap on a button a swipe left, whose click's count is
-  // `clicks`. It is the session's swipe answer: a held write by the path
-  // `swipe`, which the session logs, as full or not, for the rule that turns
-  // the full swipe off.
-  const swipeAnswer = (itemId: string, key: string, full: boolean, clicks: number): void => {
-    if (!takes(itemId, { by: "swipe", clicks })) return;
-    const shown = shownOf(itemId);
-    if (shown !== null) void during(itemId, () => session.swipeAnswer(shown, key, full));
-  };
-
-  // Mark read, and Not a question, on the version drawn.
-  const write = (itemId: string, op: WriteOp, press: RowPress): void => {
-    if (!takes(itemId, press)) return;
-    const shown = shownOf(itemId);
-    if (shown !== null) void during(itemId, () => session.flow.write(op, shown));
-  };
-
   // Chat, where it types nothing (S6.9): hera opens the chat, and the chat's
   // item is pushed. A refusal's line is this screen's to show, for 2 s, and
   // so is the line of a chat whose path cannot be had while hera is not heard.
   const chat = async (itemId: string): Promise<void> => {
-    const item = asDrawn.current.items.get(itemId);
-    if (item === undefined) return;
+    const item = writes.item(itemId);
+    if (item === null) return;
     const opened = await session.flow.openChat(item);
     if (opened.type === "refused") return session.line.set(opened.line);
     const tag = await session.tagOf(opened.chatId);
@@ -468,30 +406,35 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
 
   // Open pane: the pane of the session that asks the item, pushed over it.
   const openPane = (itemId: string): void => {
-    const item = asDrawn.current.items.get(itemId);
-    const sessionId = item === undefined ? null : paneSession(item);
-    if (item !== undefined && sessionId !== null) push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });
+    const item = writes.item(itemId);
+    const sessionId = item === null ? null : paneSession(item);
+    if (item !== null && sessionId !== null) push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });
   };
 
   // An action of a row, by one of its buttons, by its menu, which then
-  // shuts, or by a button a swipe left. One that starts a write is taken only
-  // where the list's stillness takes `press`; opening the row, its pane and
-  // Copy id start none, and are never held.
+  // shuts, or by a button a swipe left. One that starts a write is the rows'
+  // to judge and to make, by how the press came (stream/rowWrites.ts);
+  // opening the row, its pane and Copy id start none, and are never held.
   const act = (itemId: string, action: RowAction, press: RowPress): void => {
     shut();
+    if (writes.act(itemId, action, press)) return;
     switch (action.type) {
-      case "answer": return answer(itemId, action.key, press);
       case "more":
       case "open": return open(itemId);
-      case "read": return write(itemId, { type: "read" }, press);
-      case "notAQuestion": return write(itemId, { type: "noise" }, press);
-      case "chat": return takes(itemId, press) ? void during(itemId, () => chat(itemId)) : undefined;
+      case "chat": return writes.run(itemId, press, () => chat(itemId));
       case "openPane": return openPane(itemId);
       case "copyId": return void copyText(itemId);
       // A chat's Done for now is the chat's own screen's, and no control here offers it.
-      case "doneForNow": return;
+      default: return;
     }
   };
+
+  // An answer by a swipe on the row (S5.6): by a full swipe, or by a tap on a
+  // button a swipe left, whose click's count is `clicks`. It is the session's
+  // swipe answer, a held write by the path `swipe`, which the session logs,
+  // as full or not, for the rule that turns the full swipe off; the rows
+  // make it, on the version drawn.
+  const swipeAnswer = (itemId: string, key: string, full: boolean, clicks: number): void => writes.swipeAnswer(itemId, key, full, clicks);
 
   // Select: notices are picked, each by its row's checkbox, and marked read
   // together under one hold and one Undo (C3.3). The pick goes with the
@@ -551,11 +494,15 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
 
   // An action of the key map, while this screen is in front (section 8); it
   // says whether the key was taken. Escape shuts what stands over the list,
-  // and then ends Select. Every other is the selection's to judge: an answer
-  // goes by the keyboard's path, on the version of the row as it is drawn. A
-  // key that writes is given only while the focus is inside the selected row
-  // and that row is within the scroller's box; otherwise the selection makes
-  // it a `select`, which gives that row the focus and brings it into view.
+  // and then ends Select. Every other is the selection's to judge, on the
+  // rows as they were last drawn, which the rows' writes hand it
+  // (stream/rowWrites.ts's key); an answer and a Mark read are made there,
+  // by the keyboard's path, on the version of the row as it is drawn, and
+  // the rest of what a key comes to is done here. A key that writes is given
+  // only while the focus is inside the selected row and that row is within
+  // the scroller's box, each read off the page at the press; otherwise the
+  // selection makes it a `select`, which gives that row the focus and brings
+  // it into view.
   const onKey = (action: KeyAction): boolean => {
     stream.touched(now());
     if (action.type === "escape") {
@@ -564,10 +511,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
       else picking.value = null;
       return true;
     }
-    const effect = selection.effect(action, {
-      model: stream, openGroups: openGroups.value, item: (id) => asDrawn.current.items.get(id) ?? null, local: session.local.get(),
-      unreachable: (id) => asDrawn.current.grouped.has(id), changed: (id) => still.changed(id, now()), focused: focusedRow, inView,
-    });
+    const effect = writes.key(action, selection, { model: stream, openGroups: openGroups.value, local: session.local.get(), focused: focusedRow, inView });
     if (effect === null) return false;
     switch (effect.type) {
       case "select":
@@ -577,11 +521,9 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
       case "open":
         open(effect.id);
         return true;
+      // An answer and a Mark read are made already, by the rows.
       case "answer":
-        answer(effect.id, effect.key, { by: "key" });
-        return true;
       case "read":
-        write(effect.id, { type: "read" }, { by: "key" });
         return true;
       case "undo":
         void session.flow.undo();
@@ -607,27 +549,19 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     view, drawn, local, rowCopies, openGroups: openGroups.value,
     synced: signalOf(session.synced).value, lastSyncedMs: signalOf(app.connection).value.lastSyncedMs, nowMs: at.value, timeZone,
   });
-  // The items this drawing's rows are drawn from, as streamScreen presents
-  // them: each of the view's, with its Positron copy where that is the
-  // newer. A group that is shut draws no row of its items.
-  const items = new Map<string, Item>(), grouped = new Set<string>();
-  for (const row of [...view.blocking, ...view.rest]) {
-    if (row.type === "notSent" || (row.type === "unreachable" && !openGroups.value.has(rowId(row)))) continue;
-    for (const item of row.type === "item" ? [row.item] : row.items) {
-      items.set(item.id, mergeDisplay(item, rowCopies.get(item.id) ?? null));
-      if (row.type === "unreachable") grouped.add(item.id);
-    }
-  }
-  asDrawn.current = { items, grouped };
-  // The list's stillness is told in the drawing itself which place each row
-  // stands at, so that no drawing has a live control on a row that has just
-  // come to its place; and the screen is drawn again once the first wait
-  // that runs has had its time, by a timer that an earlier end brings forward.
-  const drawnAt = now();
-  still.note(placesOf(screen, (id) => drawn.digestMovesOf(id)), drawnAt);
+  // The rows' writes are told of the drawing in the drawing itself: the item
+  // each row is drawn from, which a press is then made on, and, for the
+  // list's stillness, which place each row stands at and which version it
+  // shows, so that no drawing has a live control on a row that has just come
+  // to its place or to a newer version. And the screen is drawn again once
+  // the first wait that runs has had its time, by a timer that an earlier
+  // end brings forward.
+  writes.drew(screen, (id) => drawn.digestMovesOf(id));
+  // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
+  void signalOf(writes.busy).value;
   void settled.value;
   useEffect(() => {
-    const left = still.waitsFor(now());
+    const left = writes.still.waitsFor(now());
     if (left === null) return;
     const due = now() + left, pending = settling.current;
     if (pending !== null && pending.due <= due) return;
@@ -661,7 +595,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   useEffect(() => {
     selection.follow(stream, openGroups.value, (id) => drawn.digestMovesOf(id));
     const menu = menuOf.value;
-    if (menu !== null && !menuStands(menu, still.movesOf(menu.id))) menuOf.value = null;
+    if (menu !== null && !menuStands(menu, writes.still.movesOf(menu.id))) menuOf.value = null;
   });
 
   // What stands over the list, by name. A panel of the list's own, the
@@ -690,16 +624,17 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     return () => document.removeEventListener("pointerdown", away, true);
   }, [over]);
 
-  const draw = (row: ScreenRow, run: Run, inGroup: boolean): VNode => {
+  const draw = (row: ScreenRow, run: Run): VNode => {
     switch (row.type) {
       case "item":
       case "departing": {
         const stored = session.stored(row.itemId);
-        // What the row offers without being opened: of a row kept after its item left, nothing.
-        const item = row.type === "item" ? items.get(row.itemId) : undefined;
-        const controls: RowControls | undefined = item === undefined ? undefined : {
-          actions: rowActions(item, local, fullSwipe, inGroup), menuOpen: row.itemId === menuId, busy: busy.value.has(row.itemId) || still.waiting(row.itemId, drawnAt),
-          picked: picked !== null && item.kind === "notice" ? picked.has(row.itemId) : null, onAct: act, onMenu: toggleMenu, onPick: pick,
+        // What the row offers without being opened, of the item it is drawn
+        // from, a grouped row's as its unreachable host's: of a row kept
+        // after its item left, nothing. Its writes wait where the rows say so.
+        const controls: RowControls | undefined = row.type !== "item" ? undefined : {
+          actions: rowActions(row.item, local, fullSwipe, row.grouped), menuOpen: row.itemId === menuId, busy: writes.waits(row.itemId),
+          picked: picked !== null && row.item.kind === "notice" ? picked.has(row.itemId) : null, onAct: act, onMenu: toggleMenu, onPick: pick,
         };
         const isFading = row.type === "departing" && fading.value.has(row.itemId);
         // A row that offers nothing, as one kept after its item left, is a plain row: nothing swipes it.
@@ -712,7 +647,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
         );
       }
       case "group":
-        return <Group key={row.key} group={row} onToggle={toggle}>{row.rows.map((inner) => draw(inner, run, true))}</Group>;
+        return <Group key={row.key} group={row} onToggle={toggle}>{row.rows.map((inner) => draw(inner, run))}</Group>;
       case "review":
         return <ReviewRow key={row.key} row={row} onReview={review} />;
     }
@@ -738,7 +673,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
               {parts.words}
               {parts.count !== null && <span class="run-head-count">{parts.count}</span>}
             </h2>
-            <ul class="stream-rows">{rows.map((row) => draw(row, run, false))}</ul>
+            <ul class="stream-rows">{rows.map((row) => draw(row, run))}</ul>
           </section>
         );
       })}
