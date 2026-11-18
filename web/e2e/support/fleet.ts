@@ -21,6 +21,9 @@ const SESSIONS: Readonly<Record<string, string>> = {
 
 const TMUX_WAIT_MS = 10_000;
 
+// What dev-menu's pane shows while its menu is open: the menu's last line.
+export const MENU_OPEN = "Enter to select";
+
 function said(done: Done): string {
   return done.stdout + done.stderr;
 }

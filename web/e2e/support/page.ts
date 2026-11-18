@@ -2,8 +2,10 @@
 // fixtures give: the page told that it is hidden or shown; the page cut off
 // from hera and let back; one answer of hera's lost on its way to the page;
 // an answer of hera's changed on its way; the calls of a context as they were
-// made and answered; a row of the stream found and opened; the hold set; and
-// everything the page keeps, as one text.
+// made and answered; the page brought to the stream, live; a row of the
+// stream found and opened; the hold set; the engine's own reports for the
+// filter's selects taken out of the guard; and everything the page keeps, as
+// one text.
 //
 // Every interception here rests on the fixtures' rule that a page of an
 // ordinary spec is controlled by no service worker (fixtures.ts,
@@ -14,7 +16,7 @@
 // the request was cut.
 import { expect } from "@playwright/test";
 import type { BrowserContext, Locator, Page, Request, Route } from "@playwright/test";
-import { LIVE_WAIT_MS, paced, VISIBILITY } from "../fixtures";
+import { LIVE_WAIT_MS, paced, takeViolations, VISIBILITY } from "../fixtures";
 import type { Guard } from "../fixtures";
 
 // Every call of the client to hera, the sync and the stream among them.
@@ -197,19 +199,104 @@ export function watch(context: BrowserContext): Watched {
   };
 }
 
-// The last row of the stream whose title is exactly `title`.
-export function row(page: Page, title: string): Locator {
-  const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
-  return page.getByTestId("row").filter({ has: named }).last();
+// The waits and the times that the specs of the stream and the item share.
+// How long one action of a test's page may take: a control that never comes
+// fails its own step, and not the whole test.
+export const ACT_WAIT_MS = 20_000;
+// How long a row has to come or to go after the fleet was asked: a pass by
+// hand is made at once, and the fleet's loop scans every 60 s.
+export const ROW_WAIT_MS = 90_000;
+// The hold of a test that undoes, in seconds; how long hera has to take a
+// write; and how long an applied write has to be recorded and typed.
+export const HOLD_S = 5;
+export const WRITE_WAIT_MS = 15_000;
+export const RECORDED_WAIT_MS = 20_000;
+// A hand's time between an item's drawing and a key. The page takes a key for
+// a screen once the frame that drew it is painted; and an item that took
+// another's place keeps its controls waiting, its keys with them, for 300 ms
+// that begin with that frame.
+export const HAND_MS = 800;
+
+// The page's line, awaited until it is live.
+export async function live(page: Page): Promise<void> {
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
 }
 
-// That row opened by its own control, and awaited until the item's screen shows the row's item.
-export async function openItem(page: Page, title: string): Promise<void> {
-  const found = row(page, title);
-  const id = await found.getAttribute("data-item");
-  if (id === null) throw new Error("the row of " + title + " names no item");
-  await found.getByTestId("row-open").click();
+// The page at the stream, live, each of its actions given ACT_WAIT_MS from
+// now on; with `hold`, the hold of its writes set to that many seconds first.
+export async function openStream(page: Page, hold?: number): Promise<void> {
+  page.setDefaultTimeout(ACT_WAIT_MS);
+  await paced(page);
+  await page.goto("/stream");
+  await live(page);
+  if (hold === undefined) return;
+  await setHold(page, hold);
+  await live(page);
+}
+
+// The kinds of row that ask a question (`data-kind`).
+const QUESTION_KINDS: readonly string[] = ["poll", "yesno"];
+
+// The last row of the stream whose title is exactly `title`; with `kinds`,
+// the last of that title among the rows of those kinds. A session's chat has
+// its session's title too, and stands below the session's question: after a
+// Chat or a No, then chat, the last row of a title is the chat.
+export function row(page: Page, title: string, kinds?: readonly string[]): Locator {
+  const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
+  const rows = kinds === undefined ? page.getByTestId("row")
+    : page.locator('[data-testid="row"]:is(' + kinds.map((kind) => '[data-kind="' + kind + '"]').join(", ") + ")");
+  return rows.filter({ has: named }).last();
+}
+
+// The row of the question that the session `title` asks: the last of that
+// title among the polls and the yes/no rows.
+export function question(page: Page, title: string): Locator {
+  return row(page, title, QUESTION_KINDS);
+}
+
+// Where a row's own control is pressed: at its start. Under a pointer that
+// hovers, the row's own buttons lie over its far end, and a press at its
+// middle can land on one of them: on the steward's row on A, which answers
+// the question that the fleet asks once.
+export const ROW_START = { x: 20, y: 20 };
+
+// The row `found` opened by its own control, once it is there, and awaited
+// until the item's screen shows its item under the bar `bar`, an open
+// question's unless another is named. The item's id is given back.
+export async function open(page: Page, found: Locator, bar: string = "options"): Promise<string> {
+  await expect(found).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await found.getAttribute("data-item")) ?? "";
+  await found.getByTestId("row-open").click({ position: ROW_START });
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+  await expect(page.getByTestId("item"), "the bar of the item of " + id).toHaveAttribute("data-bar", bar);
+  return id;
+}
+
+// The question that the session `title` asks, opened from its row as `open`
+// opens a row: its item's id.
+export function openItem(page: Page, title: string): Promise<string> {
+  return open(page, question(page, title));
+}
+
+// WebKit reports each select it draws as an inline style of its own making
+// (`style-src-attr`), though no source of the client writes a style: the
+// engine's doing, as Playwright's build of it has it, and a finding against
+// the filter's form, which draws four selects. Chromium reports none.
+const SELECT_REPORT = "style-src-attr inline";
+const FILTER_SELECTS = 4;
+
+// The engine's reports for the filter's selects, the filter drawn `drawings`
+// times, taken out of the guard: in WebKit (`engine`, a test's `browserName`)
+// exactly those, each with the engine's own line in the console, and in
+// Chromium none. Any other report stays, and fails the test.
+export async function takeSelectReports(guard: Guard, engine: string, drawings: number): Promise<void> {
+  const reports = engine === "webkit" ? Array.from({ length: FILTER_SELECTS * drawings }, () => SELECT_REPORT) : [];
+  expect(await takeViolations(guard, reports), "the engine's own line for each report").toHaveLength(reports.length);
+}
+
+// A member of a JSON object, as a test reads a body or an answer: undefined where `value` is no object.
+export function member(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 }
 
 // The hold of every write set to `seconds`, 0 to 5, as Settings' control

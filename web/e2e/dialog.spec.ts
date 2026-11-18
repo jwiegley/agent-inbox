@@ -10,92 +10,23 @@
 // a question that one test answered stays answered. So each test asks for
 // its question first (`openForm`, `declare`), and ends with its own write
 // settled: undone inside its hold, or applied and seen in the pane.
-import type { Locator, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, takeViolations, test } from "./fixtures";
-import type { Guard } from "./fixtures";
+import type { Locator } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { declare, fleetFile, openForm, paneText, scan } from "./support/fleet";
-import { dump, goOffline, goOnline, setHold, takeCutLines, watch } from "./support/page";
+import { declare, fleetFile, MENU_OPEN, openForm, paneText, scan } from "./support/fleet";
+import {
+  dump, goOffline, goOnline, HAND_MS, HOLD_S, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
+  takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
+} from "./support/page";
 
-// How long one action of a test's page may take: a control that never comes fails its own step, and not the whole test.
-const ACT_WAIT_MS = 20_000;
-// How long a row has to come after the fleet was asked: a pass by hand is made at once, and the fleet's loop scans every 60 s.
-const ROW_WAIT_MS = 90_000;
-// The hold of a test that undoes, in seconds; how long hera has to take a write; and how long an applied write has to be recorded and typed.
-const HOLD_S = 5;
-const WRITE_WAIT_MS = 15_000;
-const RECORDED_WAIT_MS = 20_000;
 // How long after an Undo a pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 6_000;
 // How long a protected poll stays armed before the test looks for a request that must not have gone.
 const ARMED_FOR_MS = 3_000;
-// A hand's time between an item's drawing and a key. The page takes a key for a screen once the frame that drew it
-// is painted; and an item that took another's place keeps its controls waiting, its keys with them, for 300 ms that
-// begin with that frame.
-const HAND_MS = 800;
 
 // The Reply of rows 2 and 3, and the text of row 6's No, then chat.
 const REPLY = "Strict, with the audit log on";
 const INSTEAD = "Run only the fast tests.";
-// What dev-menu's pane shows while its menu is open: the menu's last line.
-const MENU_OPEN = "Enter to select";
-
-// The kinds of row that ask a question: a session's chat has its session's title too.
-const QUESTIONS = '[data-testid="row"]:is([data-kind="poll"], [data-kind="yesno"])';
-
-// The row of the question that the session `title` asks: the last of that title among the polls and the yes/no rows.
-function question(page: Page, title: string): Locator {
-  const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
-  return page.locator(QUESTIONS).filter({ has: named }).last();
-}
-
-async function live(page: Page): Promise<void> {
-  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
-}
-
-// The page at the stream, live; with `hold`, the hold of its writes set to that many seconds first.
-async function openStream(page: Page, hold?: number): Promise<void> {
-  page.setDefaultTimeout(ACT_WAIT_MS);
-  await paced(page);
-  await page.goto("/stream");
-  await live(page);
-  if (hold === undefined) return;
-  await setHold(page, hold);
-  await live(page);
-}
-
-// Where a row's own control is pressed: at its start. Under a pointer that hovers, the row's own buttons lie over
-// its far end, and a press at its middle can land on one of them.
-const ROW_START = { x: 20, y: 20 };
-
-// The row `row` opened by its own control, once it is there, and awaited until the item's screen shows its item
-// under the bar `bar`, an open question's unless another is named. The item's id is given back.
-async function open(page: Page, row: Locator, bar: string = "options"): Promise<string> {
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await row.getAttribute("data-item")) ?? "";
-  await row.getByTestId("row-open").click({ position: ROW_START });
-  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
-  await expect(page.getByTestId("item"), "the bar of the item of " + id).toHaveAttribute("data-bar", bar);
-  return id;
-}
-
-// WebKit reports each select it draws as an inline style of its own making (`style-src-attr`), though no source of
-// the client writes a style: the engine's doing, as Playwright's build of it has it, and a finding against the
-// filter's form, which draws four selects. Chromium reports none.
-const SELECT_REPORT = "style-src-attr inline";
-const FILTER_SELECTS = 4;
-
-// The engine's reports for the filter's selects, the filter drawn `drawings` times, taken out of the guard: in
-// WebKit exactly those, each with the engine's own line in the console, and in Chromium none.
-async function takeSelectReports(guard: Guard, engine: string, drawings: number): Promise<void> {
-  const reports = engine === "webkit" ? Array.from({ length: FILTER_SELECTS * drawings }, () => SELECT_REPORT) : [];
-  expect(await takeViolations(guard, reports), "the engine's own line for each report").toHaveLength(reports.length);
-}
-
-// A member of a JSON object, as a test reads a body or an answer.
-function member(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
-}
 
 // How often `text` stands in `whole`.
 function times(whole: string, text: string): number {
@@ -114,7 +45,7 @@ test.beforeEach(() => {
 test("row2ReplyOnTheMenusCard", async ({ page }) => {
   openForm("dev-menu");
   await openStream(page);
-  await open(page, question(page, "dev-menu"));
+  await openItem(page, "dev-menu");
   const line = page.getByTestId("strip-line");
   await page.getByTestId("escape-reply").click();
   await page.getByTestId("sheet-text").fill(REPLY);
@@ -130,7 +61,7 @@ test("row2ReplyOnTheMenusCard", async ({ page }) => {
 test("row3ReplyUndoneInsideItsHold", async ({ page }) => {
   openForm("dev-menu");
   await openStream(page, HOLD_S);
-  const id = await open(page, question(page, "dev-menu"));
+  const id = await openItem(page, "dev-menu");
   const before = paneText("dev-menu");
   expect(before).toContain(MENU_OPEN);
   await page.getByTestId("escape-reply").click();
@@ -154,7 +85,7 @@ test("row3ReplyUndoneInsideItsHold", async ({ page }) => {
 test("row4ChatAboutThis", async ({ page }) => {
   openForm("dev-menu");
   await openStream(page);
-  await open(page, question(page, "dev-menu"));
+  await openItem(page, "dev-menu");
   await page.getByTestId("escape-chat").click();
   await expect(page.getByTestId("strip-line")).toHaveText("Chat \u00B7 dev-menu");
   await expect(page.getByTestId("strip-undo")).toBeVisible();
@@ -167,7 +98,7 @@ test("row4ChatAboutThis", async ({ page }) => {
 test("row5ThePermissionDialogsYes", async ({ page }) => {
   openForm("dev-permission");
   await openStream(page);
-  await open(page, question(page, "dev-permission"));
+  await openItem(page, "dev-permission");
   const line = page.getByTestId("strip-line"), options = page.getByTestId("option");
   // The dialog's second row, always allow, is no option of the screen.
   await expect(options).toHaveCount(2);
@@ -182,7 +113,7 @@ test("row5ThePermissionDialogsYes", async ({ page }) => {
 test("row6NoThenChat", async ({ page }) => {
   openForm("dev-permission");
   await openStream(page);
-  await open(page, question(page, "dev-permission"));
+  await openItem(page, "dev-permission");
   await page.getByTestId("escape-chat").click();
   await expect(page.getByTestId("sheet-prompt")).toHaveText("What should the agent do instead?");
   await page.getByTestId("sheet-text").fill(INSTEAD);
@@ -242,7 +173,7 @@ test("row13TheKeys", async ({ page, profile }, info) => {
   const sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text"), line = page.getByTestId("strip-line"), item = page.getByTestId("item");
 
   // R opens the Reply sheet, and Escape closes it with the text kept.
-  const menu = await open(page, question(page, "dev-menu"));
+  const menu = await openItem(page, "dev-menu");
   await page.waitForTimeout(HAND_MS);
   await page.keyboard.press("r");
   await expect(sheet).toHaveAttribute("data-sheet", "reply");
@@ -263,7 +194,7 @@ test("row13TheKeys", async ({ page, profile }, info) => {
   await expect(item).toHaveAttribute("data-item", menu);
 
   // On the permission dialog Y arms the affirming option, and nothing is sent; Return answers, by the keyboard's path.
-  const risky = await open(page, question(page, "dev-permission"));
+  const risky = await openItem(page, "dev-permission");
   await page.waitForTimeout(HAND_MS);
   await page.keyboard.press("y");
   await expect(page.getByTestId("option").and(page.locator('[data-key="1"]'))).toHaveAttribute("data-armed", "true");

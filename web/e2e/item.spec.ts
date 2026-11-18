@@ -11,21 +11,14 @@
 // steward's question is asked once for each fleet, so no test here lets an
 // answer to it go, and a notice that was read stays read, so the test that
 // reads one makes its own.
-import type { Locator, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, takeLines, takeViolations, test } from "./fixtures";
-import type { Guard } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { fleet, openForm, paneText, scan } from "./support/fleet";
-import { goOffline, goOnline, setHold, takeCutLines, watch } from "./support/page";
+import {
+  goOffline, goOnline, HOLD_S, live, member, open, openItem, openStream, RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines,
+  takeSelectReports, watch, WRITE_WAIT_MS,
+} from "./support/page";
 
-// How long one action of a test's page may take: a control that never comes fails its own step, and not the whole test.
-const ACT_WAIT_MS = 20_000;
-// How long a row has to come or to go after the fleet was asked: a pass by hand is made at once, and the fleet's loop scans every 60 s.
-const ROW_WAIT_MS = 90_000;
-// The hold of a test that undoes, in seconds; how long hera has to take a write; and how long an applied answer has to be recorded.
-const HOLD_S = 5;
-const WRITE_WAIT_MS = 15_000;
-const RECORDED_WAIT_MS = 20_000;
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
 
@@ -36,63 +29,6 @@ const NO_SUCH_TAG = "0000000000000000";
 // The browser's own line in the console for hera's 404, which a tag that names no item is answered with.
 const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 
-// The kinds of row that ask a question: a session's chat has its session's title too.
-const QUESTIONS = '[data-testid="row"]:is([data-kind="poll"], [data-kind="yesno"])';
-
-// The row of the question that the session `title` asks: the last of that title among the polls and the yes/no rows.
-function question(page: Page, title: string): Locator {
-  const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
-  return page.locator(QUESTIONS).filter({ has: named }).last();
-}
-
-async function live(page: Page): Promise<void> {
-  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
-}
-
-// The page at the stream, live; with `hold`, the hold of its writes set to that many seconds first.
-async function openStream(page: Page, hold?: number): Promise<void> {
-  page.setDefaultTimeout(ACT_WAIT_MS);
-  await paced(page);
-  await page.goto("/stream");
-  await live(page);
-  if (hold === undefined) return;
-  await setHold(page, hold);
-  await live(page);
-}
-
-// Where a row's own control is pressed: at its start. Under a pointer that hovers, the row's own buttons lie over
-// its far end, and a press at its middle can land on one of them.
-const ROW_START = { x: 20, y: 20 };
-
-// The row `row` opened by its own control, once it is there, and awaited until the item's screen shows its item
-// under the bar `bar`, an open question's unless another is named. The item's id is given back.
-async function open(page: Page, row: Locator, bar: string = "options"): Promise<string> {
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await row.getAttribute("data-item")) ?? "";
-  await row.getByTestId("row-open").click({ position: ROW_START });
-  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
-  await expect(page.getByTestId("item"), "the bar of the item of " + id).toHaveAttribute("data-bar", bar);
-  return id;
-}
-
-// WebKit reports each select it draws as an inline style of its own making (`style-src-attr`), though no source of
-// the client writes a style: the engine's doing, as Playwright's build of it has it, and a finding against the
-// filter's form, which draws four selects. Chromium reports none.
-const SELECT_REPORT = "style-src-attr inline";
-const FILTER_SELECTS = 4;
-
-// The engine's reports for the filter's selects, the filter drawn `drawings` times, taken out of the guard: in
-// WebKit exactly those, each with the engine's own line in the console, and in Chromium none.
-async function takeSelectReports(guard: Guard, engine: string, drawings: number): Promise<void> {
-  const reports = engine === "webkit" ? Array.from({ length: FILTER_SELECTS * drawings }, () => SELECT_REPORT) : [];
-  expect(await takeViolations(guard, reports), "the engine's own line for each report").toHaveLength(reports.length);
-}
-
-// A member of a JSON object, as a test reads a body or an answer.
-function member(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
-}
-
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
@@ -100,7 +36,7 @@ test.beforeEach(() => {
 test("anOptionTapIsHeldThenRecordedAndThePaneMovesOn", async ({ page }) => {
   openForm("dev-menu");
   await openStream(page);
-  const id = await open(page, question(page, "dev-menu"));
+  const id = await openItem(page, "dev-menu");
   const line = page.getByTestId("strip-line");
   await page.getByTestId("option").and(page.locator('[data-key="2"]')).click();
   await expect(line).toHaveText("Answered 2 \u00B7 dev-menu");
@@ -116,7 +52,7 @@ test("anUndoInsideTheHoldSendsNothing", async ({ page, profile }, info) => {
   const seen = watch(profile.context);
   await openStream(page, HOLD_S);
   const before = paneText("conductor-dev-steward");
-  await open(page, question(page, "dev-steward"));
+  await openItem(page, "dev-steward");
   const item = page.getByTestId("item"), line = page.getByTestId("strip-line");
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
   // The strip's Undo, and in the desktop projects Z, each on an answer of its own.
@@ -145,7 +81,7 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   await openStream(page);
   const options = page.getByTestId("option");
 
-  await open(page, question(page, "dev-menu"));
+  await openItem(page, "dev-menu");
   await expect(page.getByTestId("item-header")).toHaveText(/^POLL \u00B7 dev-menu \u00B7 hera \u00B7 /);
   await expect(page.getByTestId("item-status")).toHaveText(/^Waiting at a menu for/);
   await expect(page.getByTestId("panel-question")).toHaveText("Which policy should be used for this evaluation?");
@@ -156,7 +92,7 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
 
   // Under 700 CSS pixels the item's screen is the one pane, and the list is behind it.
   if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
-  await open(page, question(page, "dev-permission"));
+  await openItem(page, "dev-permission");
   await expect(page.getByTestId("item-header")).toHaveText(/^YES\/NO ! \u00B7 dev-permission \u00B7 hera \u00B7 /);
   await expect(page.getByTestId("panel-command")).toContainText("pytest -q gateway/tests");
   // The refusing option stands first, and Chat is No, then chat.
@@ -208,7 +144,7 @@ test("aLinkToAnItemThePageDoesNotHoldIsReadByItsTag", async ({ page, guard }) =>
   openForm("dev-menu");
   await openStream(page);
   // The tag of dev-menu's item is the one its row's route names.
-  await open(page, question(page, "dev-menu"));
+  await openItem(page, "dev-menu");
   const tag = /^\/item\/([0-9a-f]{16})$/.exec(new URL(page.url()).pathname)?.[1] ?? "";
   expect(tag, "the tag in the path of the item's route").not.toBe("");
   // The item answered: it leaves the stream, and the page keeps it no more.
@@ -248,7 +184,7 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   const state = (): Promise<unknown> => page.evaluate(() => history.state as unknown);
 
   // The Pane button pushes the pane over the item, and Back returns to the item.
-  const id = await open(page, question(page, "dev-menu"));
+  const id = await openItem(page, "dev-menu");
   await page.getByTestId("item-pane").click();
   await expect(later).toHaveAttribute("data-view", "pane");
   const pane = await state();
@@ -265,7 +201,7 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
 
   // Chat with the session, from the menu of the steward's item, opens the session's chat, an item of its own.
   if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
-  await open(page, question(page, "dev-steward"));
+  await openItem(page, "dev-steward");
   await page.getByTestId("item-menu").click();
   await page.getByTestId("menu-chat").click();
   await expect(later).toHaveAttribute("data-view", "chat");

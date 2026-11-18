@@ -11,51 +11,12 @@
 // a question asks for it first (`openForm`), and ends with its own write
 // settled: undone inside its hold, or applied.
 import type { Locator, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, takeViolations, test } from "./fixtures";
-import type { Guard } from "./fixtures";
+import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { openForm, paneKeys, paneText, scan } from "./support/fleet";
-import { setHold, watch } from "./support/page";
-
-// How long one action of a test's page may take: a control that never comes fails its own step, and not the whole test.
-const ACT_WAIT_MS = 20_000;
-// How long a row has to come or to go after the fleet was asked: a pass by hand is made at once, and the fleet's loop scans every 60 s.
-const ROW_WAIT_MS = 90_000;
-// The hold of a test that undoes, in seconds, and how long hera has to take a write.
-const HOLD_S = 5;
-const WRITE_WAIT_MS = 15_000;
-// A hand's time between an item's drawing and a key: the page takes a key for a screen once the frame that drew it is painted.
-const HAND_MS = 800;
-// Where a row's own control is pressed: at its start. Under a pointer that hovers, the row's own buttons lie over
-// its far end, and a press at its middle can land on one of them.
-const ROW_START = { x: 20, y: 20 };
-
-// The kinds of row that ask a question: a session's chat has its session's title too.
-const QUESTIONS = '[data-testid="row"]:is([data-kind="poll"], [data-kind="yesno"])';
-
-// The row of the question that the session `title` asks: the last of that title among the polls and the yes/no rows.
-function question(page: Page, title: string): Locator {
-  const named = page.getByTestId("row-title").and(page.getByText(title, { exact: true }));
-  return page.locator(QUESTIONS).filter({ has: named }).last();
-}
-
-async function live(page: Page): Promise<void> {
-  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
-}
-
-// The page at the stream, live; with `hold`, the hold of its writes set to that many seconds first.
-async function openStream(page: Page, hold?: number): Promise<void> {
-  page.setDefaultTimeout(ACT_WAIT_MS);
-  await paced(page);
-  await page.goto("/stream");
-  await live(page);
-  if (hold === undefined) return;
-  await setHold(page, hold);
-  await live(page);
-}
-
-// What dev-menu's pane shows while its menu is open: the menu's last line.
-const MENU_OPEN = "Enter to select";
+import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
+import {
+  HAND_MS, HOLD_S, member, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, takeSelectReports, watch, WRITE_WAIT_MS,
+} from "./support/page";
 
 // dev-menu's question answered, in its pane, where it still stands; and the pass that takes its card out of the stream.
 async function answerMenuInThePane(): Promise<void> {
@@ -128,28 +89,6 @@ async function swipe(row: Locator, fromX: number, by: number): Promise<() => Pro
   return () => row.dispatchEvent("pointerup", { ...finger, clientX: fromX + by });
 }
 
-// WebKit reports each select it draws as an inline style of its own making (`style-src-attr`), though no source of
-// the client writes a style: the engine's doing, as Playwright's build of it has it, and a finding against the
-// filter's form, which draws four selects. Chromium reports none.
-const SELECT_REPORT = "style-src-attr inline";
-const FILTER_SELECTS = 4;
-
-// The engine's reports for the filter's selects, the filter drawn `drawings` times, taken out of the guard: in
-// WebKit exactly those, each with the engine's own line in the console, and in Chromium none.
-async function takeSelectReports(guard: Guard, engine: string, drawings: number): Promise<void> {
-  const reports = engine === "webkit" ? Array.from({ length: FILTER_SELECTS * drawings }, () => SELECT_REPORT) : [];
-  expect(await takeViolations(guard, reports), "the engine's own line for each report").toHaveLength(reports.length);
-}
-
-// The `path` of a request's body, as the page sent it.
-function pathOf(body: unknown): unknown {
-  return typeof body === "object" && body !== null ? Reflect.get(body, "path") : undefined;
-}
-
-function choiceOf(body: unknown): unknown {
-  return typeof body === "object" && body !== null ? Reflect.get(body, "choice") : undefined;
-}
-
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
@@ -172,14 +111,12 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   await expect(page.getByTestId("freshness")).toHaveText(/^Live \u00B7 synced/);
   await expect(page).toHaveTitle(/^Inbox \(\d+\)$/);
   // The dot of an item not opened shows until the item is opened, and is gone after Back.
-  const id = await menu.getAttribute("data-item");
   await expect(menu.getByTestId("row-dot")).toBeVisible();
-  await menu.getByTestId("row-open").click({ position: ROW_START });
-  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id ?? "");
+  const id = await open(page, menu);
   await page.getByTestId("item-back").click();
   await expect(page.getByTestId("item")).toHaveCount(0);
   await expect(menu).toBeVisible();
-  await expect(menu).toHaveAttribute("data-item", id ?? "");
+  await expect(menu).toHaveAttribute("data-item", id);
   await expect(menu.getByTestId("row-dot")).toHaveCount(0);
 });
 
@@ -299,7 +236,7 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   expect(seen.bodies("POST", "/answer")).toEqual([]);
   await lift();
   await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
-  await expect.poll(() => seen.bodies("POST", "/answer").map(pathOf)).toEqual(["swipe"]);
+  await expect.poll(() => seen.bodies("POST", "/answer").map((body) => member(body, "path"))).toEqual(["swipe"]);
   await page.getByTestId("strip-undo").click();
   await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
 
@@ -360,7 +297,7 @@ test("theKeysOfTheStream", async ({ page, profile, guard, browserName }, info) =
   await select(menu);
   await page.keyboard.press("2");
   await expect(page.getByTestId("strip-line")).toHaveText("Answered 2 \u00B7 dev-menu");
-  await expect.poll(() => seen.bodies("POST", "/answer").map((body) => [choiceOf(body), pathOf(body)])).toEqual([["2", "keyboard"]]);
+  await expect.poll(() => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["2", "keyboard"]]);
   await page.getByTestId("strip-undo").click();
   await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
 
@@ -393,11 +330,7 @@ test("aHeldDigitAnswersOnce", async ({ page, profile }, info) => {
   openForm("dev-menu");
   const seen = watch(profile.context);
   await openStream(page, HOLD_S);
-  const menu = question(page, "dev-menu");
-  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await menu.getAttribute("data-item")) ?? "";
-  await menu.getByTestId("row-open").click({ position: ROW_START });
-  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+  const id = await openItem(page, "dev-menu");
   await page.waitForTimeout(HAND_MS);
   // The key held down: the keyboard repeats it, and one press is one act.
   await page.keyboard.down("2");
@@ -406,7 +339,7 @@ test("aHeldDigitAnswersOnce", async ({ page, profile }, info) => {
   await page.keyboard.up("2");
   await expect(page.getByTestId("strip-line")).toHaveText("Answered 2 \u00B7 dev-menu");
   await expect.poll(() => seen.responses("POST", "/answer").length, { timeout: WRITE_WAIT_MS }).toBe(1);
-  expect(seen.bodies("POST", "/answer").map((body) => [choiceOf(body), pathOf(body)])).toEqual([["2", "keyboard"]]);
+  expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["2", "keyboard"]]);
   await page.getByTestId("strip-undo").click();
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);

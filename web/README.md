@@ -302,7 +302,8 @@ the dialog whose No row takes no text, and then scans; `declare(title,
 args)` declares a question for a session by `inbox-declare`'s own arguments
 and gives the record's id; `paneText(title)` is the pane as tmux shows it;
 `paneKeys(title, keys)` types into it, for a question that is answered in
-the pane; and `fleetFile(name)` says whether the fleet's directory holds a
+the pane; `MENU_OPEN` is the line that `dev-menu`'s pane shows while its
+menu is open; and `fleetFile(name)` says whether the fleet's directory holds a
 file, as `ALWAYS-ALLOW-CHOSEN`, which no test may find there. **A test never
 types into a pane but through `paneKeys`**, and reads one through
 `paneText`: both run tmux with `TMUX` removed and `TMUX_TMPDIR` the run's
@@ -326,11 +327,26 @@ the function that ends the route, and a glob is held against the whole URL,
 so the sync's is `**/v1/sync*`. `watch(context)` notes every request and
 answer of a context from then on: `bodies(method, pathEnds)` and
 `responses(method, pathEnds)`, the second filled a moment after each answer,
-so a test polls it. `row(page, title)` is the last row of the stream with
-exactly that title, and `openItem(page, title)` opens it and waits until the
-item's screen shows that row's item. `setHold(page, seconds)` writes the
+so a test polls it, and reads a body or an answer by `member(value, key)`.
+`openStream(page, hold?)` brings the page to the stream and waits for `live`
+(`live(page)`), with the hold set first where one is named, and gives each
+later action of the page 20 s. `row(page, title)` is the last row of the
+stream with exactly that title, and `row(page, title, kinds)` the last among
+the rows of those kinds; `question(page, title)` is the row of the question
+that a session asks, a poll's or a yes/no's, and never the session's chat.
+`open(page, row, bar?)` waits for a row, presses its own control at the
+row's start (`ROW_START`), waits until the item's screen shows that row's
+item under the bar named, an open question's `options` unless another is
+given, and gives the item's id; `openItem(page, title)` is that for a
+session's question. `setHold(page, seconds)` writes the
 hold into the page's own `settings` record, John's other settings kept, and
 loads the page again, since Settings' control for it is a later plan's.
+`takeSelectReports(guard, engine, drawings)` takes WebKit's reports for the
+filter's four selects out of the guard, for each time a test drew the
+filter, and expects none in Chromium (below, "WebKit reports each `select`").
+The waits these helpers and their specs share stand there too: `ACT_WAIT_MS`,
+`ROW_WAIT_MS`, `WRITE_WAIT_MS`, `RECORDED_WAIT_MS`, the hold of a test that
+undoes (`HOLD_S`) and a hand's time before a key (`HAND_MS`).
 `dump(page)` is everything the page keeps outside its screen, as one JSON
 text: every record of every store of the database `inbox`, a `CryptoKey`
 named by its type alone, the cache storage's names and keys, the title, the
@@ -344,7 +360,8 @@ changes a sync's or a stream's answer keeps it readable, or expects a
 fault's line and not `Offline`; an event that it adds to a sync carries a
 `seq` above the request's `after`, or it is drawn and not kept.
 `e2e/harness.spec.ts` is the proof of these two files as far as it needs no
-item: the fleet answers `status` and `scan` and shows `dev-menu`'s pane; a
+item, and the three specs of the W2 runbook rows (below) are the proof of
+what finds and opens a row: the fleet answers `status` and `scan` and shows `dev-menu`'s pane; a
 page goes offline and comes back; a hidden page stops its stream and shows
 its cover; a test's clock is its own; and the dump of a paired page names
 the nine stores, the key by its type, the title and the URL, while a page
@@ -405,16 +422,17 @@ by running them:
   to 243 from its start, the more of them the nearer. The steward's row (A,
   B, Mark read, Chat, More) and a notice's with a Chat (Open, Mark read,
   Chat, More) have a button over the middle, where Playwright presses: there
-  a press meant to open the row presses A, or Open. `openItem` of
-  `e2e/support/page.ts` presses the middle; these specs press at
-  `{ x: 20, y: 20 }`.
+  a press meant to open the row presses A, or Open. So `open` and `openItem`
+  of `e2e/support/page.ts` press at `ROW_START`, `{ x: 20, y: 20 }`, and a
+  spec that presses a row's control itself does the same.
 - **A session's question is found by its kind.** After a Chat on `dev-menu`
   or a No, then chat on `dev-permission`, the stream holds that session's
   chat too, under the same title and below its question, so the last row of
-  a title (`row`) is the chat. The specs look among the rows whose
-  `data-kind` is `poll` or `yesno`; a declared question's row is found by its
-  item's id, `ask:` and what `declare` printed, since a declaration left
-  unanswered by an earlier project stands until the session asks again.
+  a title (`row` without kinds) is the chat. `question`, and `openItem` by
+  it, look among the rows whose `data-kind` is `poll` or `yesno`; a declared
+  question's row is found by its item's id, `ask:` and what `declare`
+  printed, since a declaration left unanswered by an earlier project stands
+  until the session asks again.
 - **A card that left its pane is gone at the gateway's next tick, not at
   once.** A test that wants a fresh menu waits until the old card's row has
   left the page before it asks for the new one; otherwise it reads the old
@@ -444,15 +462,16 @@ by running them:
   `document.createElement("select")` does it. The filter's form draws four,
   so each drawing of it breaks the policy four times in the two WebKit
   projects and never in Chromium. It is a finding against the filter's form,
-  not yet ruled on: `takeSelectReports`, in each spec that opens the filter,
-  takes exactly those reports out of the guard and fails on any other, so
-  that the count is seen to change when the form does.
+  not yet ruled on: `takeSelectReports` of `e2e/support/page.ts`, called by
+  each test that opens the filter, takes exactly those reports out of the
+  guard and fails on any other, so that the count is seen to change when the
+  form does.
 - **A key follows a drawing by a hand's time.** The page takes a key for a
   screen once the frame that drew the screen is painted, and an item that
   took another's place keeps its controls and its keys waiting for 300 ms
   that begin with that frame. A test waits 800 ms between an item's drawing
-  and its first key (`HAND_MS`); a key sent at once is dropped, as no hand
-  sends one.
+  and its first key (`HAND_MS` of `e2e/support/page.ts`); a key sent at once
+  is dropped, as no hand sends one.
 - **Return confirms an armed answer wherever the focus was.** Return on a
   focused button is that button's own press, and the row an item was opened
   by keeps the focus in the list beside it (after a click, in Chromium; after
