@@ -1,0 +1,332 @@
+# First use of the web app: John's runbook
+
+For John. It is his own checklist from today to the first real answer given in the web app at `https://inbox.hera.lan`, in order. Each step is one act of his, with the exact command or place, what he then sees, and what to do if he does not. No session takes a step for him: where a step needs another session's work, the step says what he waits for.
+
+Written on 2026-11-17, from the gateway as built on the branch `work/web-gateway` at 6f0401e and the client on `work/web-app` at aea3bb0. The first form of the commit that first use runs is on the branch `work/web-first-use`, which holds the client, the gateway's branch, and the manifest with its icons. The coordinator names the final commit once answering is built and reviewed; step D1 says what that commit must hold. Where this runbook and `gateway/README.md` of that commit differ, the README is followed and the difference reported.
+
+Corrected on 2026-11-17 from the nix-config session's report after it prepared the package: the two ports, the bundle's path, the token's proposed place, the factor helper and the webhook's transport.
+
+Corrected on 2026-11-18 for your decision of that day: the agent inbox is served from hera under a name of hera's own, `https://inbox.hera.lan`, a virtual host on hera's nginx, and not through a vhost on Vulcan. Production is one proxy where it was two. The legend and sections B, C, D, E, H and K follow it, and step C3 is removed. A commit whose `gateway/README.md` or `homeassistant/README.md` still describes two proxies or the name `inbox.vulcan.lan` is behind this runbook on that one matter: there the runbook is followed, and the difference reported.
+
+Corrected again on 2026-11-18, after the stream and answering (the phase W2) were merged into `work/web-first-use` at 5f45b98: "What is not in the app yet" and "What you give up for now" say what first use has, what it has not, and how the pages behave as they were built.
+
+Commands are for the packaged tool, `agent-inbox` on hera's `PATH`. The README spells the same commands `gateway/bin/agent-inbox`, from a checkout; that spelling is the development gateway's from now on. Never run the checkout's tool without `--env dev`: against the production state directory it may move the store to a version the packaged gateway refuses.
+
+## Placeholders
+
+No address, secret or token is written in this file. The table is a legend: where a value is settled it stands in the last column, and the steps below are written with it.
+
+| Placeholder | Stands for | Who fills it | Value |
+|---|---|---|---|
+| `<commit>` | the commit that first use runs; its first form is on the branch `work/web-first-use` | the coordinator | not named yet |
+| `<P_gw>` | the gateway's loopback port on hera, to which hera's vhost proxies | the nix-config session, in its answer to the route's request of 2026-11-17 | chosen on 2026-11-17: `7443`, which is also the gateway's default; it stays |
+| `<P_route>` | until 2026-11-18, the port of the route's own server on hera's listen addresses | nobody any more | no longer used since 2026-11-18: `8447` was chosen on 2026-11-17, and the vhost on port 443 takes the route's place |
+| `<Vulcan_addr>` | until 2026-11-18, Vulcan's address as hera sees it, for `forwarders` | nobody any more | no longer used since 2026-11-18: `forwarders` is the empty list (D4) |
+| `<HA_addr>` | Home Assistant's address as hera's nginx sees it: Vulcan's address as hera sees it, since Home Assistant runs on Vulcan; an IPv4 address | the nix-config session reports what it knows, in its answer to the vhost's request, or you measure it at hera; you confirm it | not reported yet |
+| `<cert_file>`, `<key_file>` | the two files from which hera's nginx reads the certificate for `inbox.hera.lan` and its key | the nix-config session, in the same answer | not named yet |
+| `<bundle_dir>` | the path `web_root` names | the nix-config session | reported on 2026-11-17: `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory, which follows the bundle across upgrades |
+| `<token>` | the read-only GitHub token | John | never written here |
+| `<device id>` | a device's id, 12 lowercase hex, as `agent-inbox devices` prints it | read at the step | read at the step |
+| `<John's address>` | the contact address for web push; not used at first use | John | never written here |
+
+## Before the first step
+
+- [ ] Read section 6.3 of `docs/superpowers/specs/2026-11-16-agent-inbox-web-app-design.md`, its row on whoever controls Vulcan's nginx. The design was written for a page served under Vulcan's name. Since 2026-11-18 the page is served under hera's name by hera's own nginx, so read the row with hera's nginx in Vulcan's place: Vulcan's nginx no longer stands between your browsers and the gateway, and whoever can issue a certificate for the name, your CA, still joins what the inbox trusts. The design asks that this be read before the name is used for real.
+- [ ] Read "What you give up for now" at the end of this file.
+
+## A. The token and the source
+
+One decision of yours comes before A1 and A2, and it is not made yet. The nix-config session proposes that the token live in your pass store and be placed only in your user Nix configuration on hera, as an include file of mode 0600 that holds an `access-tokens` line, and never in the system configuration. The name of the pass entry is not settled either: the nix-config session proposes it, and you decide. Your user configuration already has one `access-tokens` line, and Nix takes one token for a host name. So you decide whether the token that is there already serves, or one token must cover both uses. Where the existing token serves, there is no token to create at A1. Where one token is to cover both uses, it needs what the existing use needs beside A1's one permission, and A1's "If not" line is read with that in mind.
+
+- [ ] **A1. Create the token.** On GitHub: Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token. Repository access: Only select repositories, `jwiegley/agent-inbox`. Repository permissions: Contents, Read-only. Nothing else.
+  - See: the token shown once.
+  - If not: a token with more than read access to that one repository is not the one asked for; delete it and make another.
+- [ ] **A2. Put the token in your secrets**, by your decision above: as proposed, in your pass store under the name you settle with the nix-config session, so that the include file of your user Nix configuration on hera holds `access-tokens = github.com=<token>`. It is written in no repository and no chat, and it is no part of the system configuration.
+  - See: the nix-config session's build of hera's configuration fetches the input (step D2).
+  - If not: a fetch that answers 404 is GitHub's answer for a private repository without access. Check the token's repository and its expiry.
+- [ ] **A3. See that `<commit>` is on GitHub.** In the checkout, `git -C ~/src/sys/agent-inbox fetch github && git -C ~/src/sys/agent-inbox branch -r --contains <commit>`.
+  - See: a line that names a branch of `github`, the one the coordinator gave with `<commit>`; for the commit's first form that is `github/work/web-first-use`.
+  - If not: the commit is not on GitHub. The coordinator pushes the branch, at your word; report the missing commit to the coordinator.
+
+## B. The certificate and the DNS record
+
+B2 may be done today. B1 needs one answer of the nix-config session's first, where the certificate's two files go, which comes at step C1. So B1 is done after C1 and before C2.
+
+- [ ] **B1. Issue the certificate** for `inbox.hera.lan`, from your own root CA, the one your devices already trust, by the means you issue your other names' certificates with. The act is yours and never an assistant's. Put the certificate at `<cert_file>` and its key at `<key_file>`, the two paths the nix-config session names in its answer, with the owner and mode it names.
+  - See: `ls -l <cert_file> <key_file>` lists both files, and `openssl x509 -in <cert_file> -noout -text | grep -A1 'Subject Alternative Name'` prints a line that holds `DNS:inbox.hera.lan`.
+  - If not: do not switch hera at C2. nginx does not load a vhost whose certificate file is absent.
+- [ ] **B2. Add the DNS record** for `inbox.hera.lan` in Technitium's console, pointing at hera, unless a wildcard for hera's names already answers. The address is yours to choose: one of hera's that your devices reach on the LAN and over WireGuard, and one that the vhost listens on (the nix-config session's answer says which those are).
+  - See: on hera, `host inbox.hera.lan` prints that address.
+  - If not: correct the record before step C2.
+
+## C. The request, its build, and your switch
+
+The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordinator sends it to the nix-config session, which owns hera's configuration. It is the only request: the two of 2026-11-17 are closed, hera's route superseded by this one and Vulcan's vhost withdrawn. For the name and its proxy there is no Vulcan session to wake and no switch of Vulcan.
+
+- [ ] **C1. Wait for the answer.** The gateway's loopback port stays 7443, as the nix-config session chose it; the route's port, 8447, is no longer used. The answer holds what the request's five questions ask: how hera's nginx serves the name on port 443, and on which of hera's addresses; `<cert_file>` and `<key_file>`, for B1; the sources the vhost admits; whether hera's nginx adds anything to every vhost; and `<HA_addr>`, as far as that session knows it. The sources are yours to confirm: the request's default is the same sources that hera's other LAN-facing names admit, and they must hold your Macs on the LAN, your phone over WireGuard, and hera itself.
+  - See: the session says its change is built and waits for your switch, names the commit it made, and has answered each of the five.
+  - If not: nothing is switched on a request that is not answered. A question left open goes back through the coordinator.
+- [ ] **C2. Review and switch hera** for the vhost, by your usual switch. B1 and B2 come first.
+  - See: on hera, `curl -s -o /dev/null -w '%{http_code}\n' https://inbox.hera.lan/pair` prints `502`, since no gateway runs yet.
+  - If not: a certificate error means the Mac does not trust the root, or B1's files are not the name's; a failure to resolve is B2. A refused connection means hera's nginx does not serve port 443 on the address the record names, and `403` means the vhost does not admit hera's own address; for either, the nix-config session reads its own change again.
+- **C3.** (step removed 2026-11-18: there is no vhost on Vulcan and no switch of Vulcan. Production is one vhost, hera's, switched in at C2.)
+- [ ] **C4. See that `/v1/ha/` is closed to all but Home Assistant.** On hera, never on Vulcan: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://inbox.hera.lan/v1/ha/answer`.
+  - See: `403`.
+  - If not: the vhost's `allow` line for `/v1/ha/` is wrong. Report it to the nix-config session before step H. Do not run this check on Vulcan: Home Assistant runs there, so a call from Vulcan may come from the allowed address and pass, and once the notifier is on a call without the secret counts toward the breaker.
+
+## D. The package, `gateway.toml`, the tag key, and your switch of hera
+
+- [ ] **D1. Wait for the coordinator to name `<commit>`**, and for the nix-config session to say that it passes the five rows of the packaging brief's section 7.1: the store at version 11, `ha_iphone` by name, `push_contact` and the commit's variable present, a whole bundle, and, since 2026-11-18, a production gateway that takes `forwarders = []`.
+  - See: the session's statement, with the bundle's id, 64 hex.
+  - If not: a commit whose build says `not yet whole` cannot serve in production, and a commit without the fifth row refuses the `gateway.toml` of D4. First use waits for a commit that passes all five.
+  - When the coordinator names the final commit, only the pin and its lock node change in nix-config, and the lock node needs your token (A2).
+- [ ] **D2. Wait for the package's build** and its checklist (the brief's section 10), which the nix-config session runs without touching hera's state.
+  - See: its statement that the gateway, the bundle and `inbox-declare` build, and that the rendered agent holds `AGENT_INBOX_COMMIT` equal to `<commit>`. The value of `<bundle_dir>` is reported already: `~/.local/share/agent-inbox-web`.
+  - If not: nothing is switched.
+- [ ] **D3. See that production has no state yet.** On hera: `ls -la ~/.local/share/agent-inbox`.
+  - See: `No such file or directory`.
+  - If not: a directory with an `inbox.sqlite3` in it is an earlier trial's store. Stop and tell the coordinator; do not delete it unasked.
+- [ ] **D4. Make the state directory and `gateway.toml`.** On hera, as it stands here; no value is left for you to fill in:
+
+  ```sh
+  mkdir -p -m 700 ~/.local/share/agent-inbox
+  cat > ~/.local/share/agent-inbox/gateway.toml <<'TOML'
+  listen = "loopback"
+  port = 7443
+  origin = "https://inbox.hera.lan"
+  web_root = "~/.local/share/agent-inbox-web"
+  forwarders = []
+  factor = "localauth"
+  positron_hosts = []
+  TOML
+  ```
+
+  `web_root` is written with its leading `~`, which the gateway expands; the shell does not, inside the quoted here-document. The path is one link that follows the bundle across upgrades, so the line is written once. `port` is 7443, the gateway's default, and the same number hera's vhost proxies to; the line may be left out, and the file then shows six lines.
+
+  `forwarders = []` is the empty list, written on purpose: the key is required in production, and the empty list says that no proxy stands before hera's own nginx, whose word on a client's address is the only one taken.
+
+  `positron_hosts` takes the names of the hosts whose every session is Positron work, each in quotes. A Positron item's text is then fetched on demand and never stored in a browser. A host left out, whose Positron sessions agent-deck does not group under Positron, has its text cached like any other.
+  - See: `cat ~/.local/share/agent-inbox/gateway.toml` shows seven lines and no angle bracket.
+  - If not: a placeholder left in the file stops the gateway at its start, with the key's name in `launchd.log`. A gateway of a commit from before the fifth row of D1 refuses the empty list there, with `forwarders must be a list of 1 to 4 IPv4 addresses, each once`; that is D1's, and the coordinator's to resolve, never a reason to write an address into the list.
+- [ ] **D5. Make the tag key**, in the login keychain: `security add-generic-password -s agent-inbox-tag-key -a "$USER" -T /usr/bin/security -w "$(head -c 32 /dev/urandom | base64)"`.
+  - See: no output. The key is made once and kept: it names every item's tag.
+  - If not: a refusal that says the item already exists in the keychain means an earlier trial made one; it may stand.
+- [ ] **D6. Switch hera** for the package, at hera's own screen, with the package's two options on. Both are off by default in nix-config: one is for the tools and the bundle's link, the other for the agent, and the nix-config session names the two. The agent starts at the switch.
+  - See: nothing asks anything on hera's screen. `tail -n 5 ~/.local/share/agent-inbox/gateway.log` shows `server.started` and then `server.listening` with the listener `loopback`; `cat ~/.local/share/agent-inbox/launchd.log` prints nothing.
+  - If the keychain asks: answer Always Allow, then `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`, until a start asks nothing.
+  - If `launchd.log` holds a sentence: it names the fault and the key. `index.html is not a file of the bundle` or `manifest.webmanifest is not a file of the bundle` is the bundle or `web_root`, the nix-config session's; `origin is required`, or another key's name, is D4; `the keychain would not give up the tag key` is D5. launchd tries again every 10 s, so correct the cause and read the log again.
+
+## E. The first checks, and hera's factor
+
+- [ ] **E1. The listener.** `lsof -nP -iTCP:7443 -sTCP:LISTEN`.
+  - See: one address, on loopback, and no other.
+  - If not: a second address means the gateway is not in the web mode; read D4's first line.
+- [ ] **E2. The page through the vhost.** On hera: `curl -s -D - -o /dev/null https://inbox.hera.lan/pair`.
+  - See: status `200`, a `Content-Security-Policy` header, and `Strict-Transport-Security: max-age=31536000`.
+  - If `502`: the gateway is not running, or `port` in D4 is not the port hera's vhost proxies to, 7443; compare the two. If `404` on every path, with `not_found`: hera's vhost does not send the gateway's own `Host`, `127.0.0.1:7443`; the nix-config session's. If a header is there that is neither the gateway's nor nginx's `Server` or `Date`: hera's nginx adds it, which the request forbids; report its name to the nix-config session.
+- [ ] **E3. The bundle that was built is the bundle that is served.** `curl -s https://inbox.hera.lan/build.json | cmp - ~/.local/share/agent-inbox-web/build.json && echo same`.
+  - See: `same`.
+  - If not: the gateway was not restarted on the new bundle; `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`, and tell the nix-config session. The agent's command waits on the bundle's store path, so a switch that brings a new bundle is meant to restart the agent by itself.
+- [ ] **E4. The forwarded address arrives.** `grep -c proxy.no_forwarded_address ~/.local/share/agent-inbox/gateway.log`, after E2.
+  - See: `0`.
+  - If not: something reached the loopback port without the vhost, or the vhost dropped the header. Send nothing to `127.0.0.1:7443` by hand; every check goes through the name.
+- [ ] **E5. The signed API refuses the unsigned.** `curl -s https://inbox.hera.lan/v1/sync`.
+  - See: a JSON refusal whose `code` is `signature_missing`.
+- [ ] **E6. Build and install hera's factor.** You build the helper yourself, with `swiftc`, as `gateway/README.md` says under "Hera's factor", "Touch ID or the Apple Watch (`localauth`)". The package does not build it, and the nix-config session recommends that it stay so: the helper needs no signing identity, no entitlement and no privacy grant, and the copy installed in the state directory is the one that runs. With "Use Apple Watch to unlock apps and your Mac" on in hera's System Settings and the Watch unlocked on your wrist, from the checkout: `swiftc -O ~/src/sys/agent-inbox/gateway/factor/hera_factor.swift -o "${TMPDIR:-/tmp}/hera-factor" && agent-inbox factor install "${TMPDIR:-/tmp}/hera-factor"`.
+  - See: the helper copied to `~/.local/share/agent-inbox/bin/hera-factor`, and a line `factor_helper_sha256 = "..."` added to `gateway.toml`.
+- [ ] **E7. The factor's first check, at hera's keyboard.** `~/.local/share/agent-inbox/bin/hera-factor "Test the agent inbox factor"; echo "exit $?"`. Run it twice: approve once, cancel once.
+  - See: the Watch asks. `exit 0` after the approval, `exit 1` after Cancel.
+  - If it exits 1 at once, with `No companion device was discovered.` or `Biometric accessory is not paired.`: the Watch is not found. Check the System Settings switch and the Watch. No browser can be paired until this check passes. The other factor is a YubiKey: `ykman otp info` first, since the next command replaces what slot 2 holds; then `ykman otp chalresp --touch --generate 2`, `factor = "yubikey"` in `gateway.toml`, and a restart.
+
+## F. The director's line, then the router copy, in that order
+
+The gateway types nothing into a session until a copy of the director's router is approved. The order matters: the live director is reloaded first, and only then is its commit approved. The other way round pauses the discussion path until the reloaded director has opened its stores.
+
+- [ ] **F1. Give your word in the director's pane** for the line `work/agent-inbox-r1-r8-on-main-7`, at `abe264a777681d92969d10dae91ef60ae1f66f46`, once the director has reviewed it. The director lands it on the conductor's main and reloads the bridge and the heartbeat together.
+  - See: the director reports the reload and the commit that is live. `git -C ~/.local/share/agent-deck/conductor rev-parse HEAD` prints that commit.
+  - If the commit is not the one above: the line was rebased at landing. Ask the coordinator to confirm the new id before F3.
+- [ ] **F2. Read the commit's markers.**
+
+  ```sh
+  git -C ~/.local/share/agent-deck/conductor grep -e '^APP_OPS' -e '^APP_ONE_TIME' HEAD -- director/discord_qna.py
+  git -C ~/.local/share/agent-deck/conductor grep -e '^APP_HANDOVER' HEAD -- director/direct_threads.py
+  ```
+
+  - See: `APP_OPS` naming `text` and `chat`, `APP_ONE_TIME = True`, and `APP_HANDOVER = True`.
+  - If one is missing: the live commit is not the line the inbox needs. Do not approve it; tell the coordinator.
+- [ ] **F3. Approve the live commit as the router copy.** `agent-inbox approve-router <the commit F1 printed>`.
+  - See: `No router copy is approved yet.`, the commit with its time and subject, the six `director/` files each with its SHA-256, and a question. Read the commit with git before `y`.
+  - If it warns that the commit lacks R1 and R2: answer no. If, just after approving, a page reads `Answers paused on router until you approve the refresh` or the same of `discussion`: the reload had not yet opened its store; it clears by itself within seconds, and no second approval is needed.
+
+## G. inbox-declare and the stewards' text
+
+- [ ] **G1. See that `inbox-declare` is on hera's `PATH`.** `inbox-declare --help; echo "exit $?"`.
+  - See: its flags, and `exit 0`. It asks tmux nothing and writes nothing.
+  - If not: the package did not place it; the nix-config session's.
+- [ ] **G2. Give your word for the stewards' text**, the agent-mail repository's branch `work/steward-s1-s4` at 128f79b, to the session that lands that repository's steward text. It lands with the real gateway, by your decision. Each steward reads it at its next fresh context.
+  - See: after a steward's next fresh context, `grep -h text_version ~/.local/share/agent-deck/conductor/*-steward/steward-state.json` shows `2` for it.
+  - If not: that steward has not begun a fresh context yet. Its questions still reach the inbox by the scanner's pass meanwhile. This check is taken from the design's section 12.3 and was not tried; the session that lands the text confirms it.
+- [ ] **G3. Hand the fleet's two paragraphs to nix-config**, `docs/fleet-question-instructions.md`, if they are not placed yet. They tell every session when to run `inbox-declare`.
+
+## H. Home Assistant
+
+The whole of it is `homeassistant/README.md` at `<commit>`, steps 1 to 10, on Home Assistant's host, and "Notifications through Home Assistant" in `gateway/README.md`. The by-hand tests of that README's "What John does first" come before the package. What follows is the order for the web mode and the values that are the web mode's own.
+
+- [ ] **H1. The package and its five secrets** (the package's steps 1 to 3 and 5). Copy `homeassistant/packages/agent_inbox.yaml` of `<commit>`, whose `link_re` holds `https://inbox.hera.lan`. In `secrets.yaml`: `agent_inbox_answer_url` is `https://inbox.hera.lan/v1/ha/answer`, `agent_inbox_report_url` is `https://inbox.hera.lan/v1/ha/report`; the webhook's id and the secret are made on Home Assistant's host; the notify action is the iPhone's.
+  - See: `grep -n -E 'replace-with|<hera|<iphone' CONFIG_DIR/secrets.yaml` prints nothing, and `grep -n 'link_re:' CONFIG_DIR/packages/agent_inbox.yaml` prints one line, which holds `inbox\.hera\.lan`.
+  - If the package's `link_re` still holds `inbox.vulcan.lan`: `<commit>` is from before the name changed. Do not paste it; tell the coordinator. A package with the old name refuses every link the gateway sends.
+  - If Home Assistant's configuration is rendered by Vulcan's NixOS module: the edits of steps 1, 3 and 5 are made there, by the Vulcan session and your switch. That is Home Assistant's own configuration, and the one thing of the inbox that may still touch Vulcan's repository.
+- [ ] **H2. Home Assistant trusts the name's certificate** (the package's step 4), with Home Assistant's own interpreter and `REQUESTS_CA_BUNDLE` as its service has it: `python3 -c 'import os, socket, ssl; c = ssl.create_default_context(cafile=os.environ["REQUESTS_CA_BUNDLE"]); s = c.wrap_socket(socket.create_connection(("inbox.hera.lan", 443)), server_hostname="inbox.hera.lan"); print(s.version())'`. It ends at hera's nginx, so it needs the vhost of C2 and no gateway behind it.
+  - See: `TLSv1.3`. Home Assistant already calls names under your CA, so the root is expected to be in the bundle; this shows it for this name.
+  - If `unable to get local issuer certificate`: the bundle lacks your root; the package's step 4 says how to name one that holds it. If the name does not resolve, or the connection is refused or times out: Home Assistant's host does not see B2's record, or does not reach hera's port 443.
+- [ ] **H3. Check who can read Home Assistant's files, check the configuration, restart Home Assistant, and try the script by hand** (the package's steps 6 to 8).
+  - See: the first call of step 8 puts a quiet notification, `Agent inbox check`, on the phone, and its `clear` removes it.
+  - If not: the package's step 8 names each cause.
+- [ ] **H4. Set the companion app to open links in Safari**, on the phone. A card's tap opens a page, and the phone's pairing lives in Safari's storage.
+  - See: at step J, a tap on a card opens Safari itself.
+  - If a tap opens a view inside the companion app: it shows `This browser is not paired.` there, since that view has storage of its own. Change the app's setting for links; if none does it, tell the coordinator.
+- [ ] **H5. The webhook's address, in hera's login keychain.** `security add-generic-password -s agent-inbox-ha-webhook -a agent-inbox -T /usr/bin/security -w`, and type the address at the prompt: the scheme, Home Assistant's host, its port where it has one, and `/api/webhook/<the webhook id of H1>`.
+  - See: no output.
+  - The transport is your choice, and "What John configures" in `gateway/README.md` gives the three: `https` with `ha_webhook_pin`, `https` verified, or `http` with `ha_webhook_http = true`. With a certificate issued by Vulcan's authority, the pinned transport is the one that works: the nix-config session reports that the packaged interpreter, in the agent's bare environment, loads the public roots of the default Nix profile alone, with no Vulcan root among them, so `https` verified does not verify such a certificate. A pin holds only while the certificate keeps its key: where a renewal makes a new key, every post is refused from then until the pin is changed and the gateway restarted.
+- [ ] **H6. The notifier's five keys**, added to `~/.local/share/agent-inbox/gateway.toml` together:
+
+  ```toml
+  ha_host = "<HA_addr>"
+  ha_secret_sha256 = "<64 lowercase hex, from the hashing line of the package's step 9, run on Home Assistant's host>"
+  ha_user_id = "<your Home Assistant user id>"
+  ha_watch_id = "<the Watch's sourceDeviceID>"
+  ha_iphone = "phone"
+  ```
+
+  and the pin's line, where H5 chose it. `ha_host` is `<HA_addr>`, Home Assistant's address as hera's nginx sees it, which is Vulcan's address as hera sees it. It is an IPv4 address and nothing else: a call that reaches hera over IPv6 is refused. It is the same address that the vhost's `/v1/ha/` location allows, reported by the nix-config session or measured by you at hera, and confirmed by you. `ha_watch_id = ""` is written where no Watch is told apart. `ha_iphone` is a name, not a device id: the browser paired under the name `phone` at step I1 is the phone, and a later pairing under the same name takes its place with no change here.
+  - See: nothing yet; H7 reads the file.
+- [ ] **H7. Restart the gateway**, at hera's screen: `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`.
+  - See: the keychain asks nothing for the new item, or is answered Always Allow and the restart repeated. `gateway.log` shows `server.started`; `launchd.log` stays empty.
+  - If `launchd.log` holds a sentence: it names the key or the rule and never the address. Home Assistant's path stays off until step I1 pairs a browser under the name `phone`; it then turns on by itself.
+
+## I. Pairing the phone's Safari and the Mac's browser
+
+Each pairing takes hera's factor twice and is confirmed at hera's terminal. The link is good once, for 5 minutes.
+
+- [ ] **I1. The phone, under the name `phone`.** At hera's terminal: `agent-inbox pair --name phone`. Approve the factor. The terminal shows a QR code and the link `https://inbox.hera.lan/pair#...` on its own line. Open it with the phone's camera, in Safari.
+  - See, on the phone: `Pair this browser`, one button. Tap it. The page shows `Confirm on hera:` and six digits.
+  - See, at the terminal: `Confirm on phone (web, no roster key): NNN NNN matches? [y/N]`. When the six digits are the phone's, `y`, then the factor again. `paired <device id>` ends it, and the phone shows the stream, its first line reading `Live` and the seconds since the last sync.
+  - If the digits differ, or the phone reads `Pairing failed: codes differ`: answer `N`. Another party used the code, or the page is not the one you opened. Run the command again.
+  - If the terminal says `no gateway serves ...`: the agent is not running; step D6.
+  - If the phone reads `Pairing lapsed: run agent-inbox pair again.`: the confirmation took more than 10 minutes.
+- [ ] **I2. The Mac's browser, under another name.** `agent-inbox pair --name "Mac Safari"`, or the browser's own name. Click the link, or paste it into the page's field, which reads `Paste the pairing link from agent-inbox pair on hera.` Use a browser profile with no extension that reads all sites.
+  - See: the same two sides, and `paired <device id>`.
+  - A second browser paired under the name `phone` becomes the phone: of the active devices that carry the name the newest pairing is the phone, and Home Assistant goes on notifying. So pair another browser under another name, unless it is to take the phone's place.
+- [ ] **I3. Read the roster.** `agent-inbox devices`.
+  - See: two lines, each `<device id>  active  web  <name>`, one named `phone`.
+  - If a line you did not make is there: `agent-inbox revoke <device id>`, and go to section K.
+
+## J. The first real question
+
+- [ ] **J1. Wait for a real session to ask a blocking question**, with the phone locked, or ask one of your sessions to ask you one.
+  - See, about 20 s after the question: a card on the phone and on the Watch, with the question and its buttons. It comes later while you are at that session's pane, or touched the page within the last minute.
+  - If no card comes within a minute and the page shows the item: on a paired page the first line names what is wrong, as `Notifications down since ...`, cut at the end where it is longer than the screen is wide; on hera, `grep -c ha.post_failed ~/.local/share/agent-inbox/gateway.log` counts refused posts, which are H5's address or transport. Nothing that was in the stream before step I1 ever gets a card; only what arrives after.
+- [ ] **J2. Tap the card.**
+  - See: Safari opens `https://inbox.hera.lan/item/...` on the question's own screen: its context, the question, and its options.
+  - If it reads `This browser is not paired.`: the tap opened another browser or a view of the companion app (H4), or Safari lost its storage. In the second case pair again as in I1, under the same name, and answer `y` when the terminal offers to revoke the older `phone`.
+- [ ] **J3. Answer by a tap on an option.**
+  - See: a strip with the answer and `Undo`, for 3 seconds, the hold's default. It stands at the top of an item's screen; after an answer given in the phone's list it lies over the foot of the list. Then the strip says how the answer ended, and the item leaves the stream. In the session's pane the answer is typed. The card on the phone and the Watch is withdrawn: replaced by a quiet line and then cleared, as far as iOS clears it.
+  - If the strip reads `Answers paused ...`: read the rest of the line. `on hera` is the kill switch (K1); `on router` or `on discussion` is F3; `too many in a short time` is the breaker, cleared at hera with `agent-inbox breaker reset`.
+- [ ] **J4. Answer the next question and undo it.** Tap an option, then `Undo` within the 3 seconds.
+  - See: nothing is typed in the session's pane, and the item is back in the stream.
+- [ ] **J5. Answer one from the Watch**, by a card's button.
+  - See: the answer typed in the session's pane, and the card withdrawn.
+  - If the card reads `Not sent: hera refused the answer`: Home Assistant's call was refused. Three refusals for the address or the secret within 10 minutes trip the breaker and pause every answer. The cause is `ha_host` against `<HA_addr>`, or the secret's hash; correct `gateway.toml`, restart, and `agent-inbox breaker reset`. Where the address that the vhost's `/v1/ha/` location allows is the wrong one, hera's nginx refuses the call before the gateway sees it; that is the nix-config session's to correct, and your switch.
+- [ ] **J6. Once, with the phone's Wi-Fi off and the tunnel up**, open the page.
+  - See: the stream, live.
+  - If the name does not resolve: the tunnel's DNS does not answer it; the page works at home meanwhile. If the page is refused with `403`, or the connection is refused: hera's vhost does not admit the tunnel's addresses, or does not listen on the address the tunnel reaches; the nix-config session's, by the request's questions on sources and addresses.
+
+## K. Stopping everything at once, and going back
+
+Each act is yours, at hera's terminal, and each stands alone. Take them in this order when something is wrong.
+
+- [ ] **K1. The kill switch.** `agent-inbox disable`.
+  - See: `kill switch on: every write is refused until agent-inbox enable`. From then no answer, reply or message is typed into any session, from a page or from a card. Pages still read, and say `Answers paused on hera`. It lasts across restarts and reads no `gateway.toml`.
+  - If the command cannot run: `touch ~/.local/share/agent-inbox/WRITES-DISABLED` does the same, unrecorded.
+- [ ] **K2. Revoke devices.** `agent-inbox devices`, then `agent-inbox revoke <device id>` for each, with no factor.
+  - See: `revoked <device id>`. That browser's signatures are refused at once and its open stream ends within 15 s. Revoking the last active device named `phone` also turns Home Assistant's path off.
+- [ ] **K3. Unload the agent, so that it stays stopped.** `launchctl bootout gui/$(id -u)/org.newartisans.agent-inbox`, then `launchctl disable gui/$(id -u)/org.newartisans.agent-inbox`.
+  - See: `lsof -nP -iTCP:7443 -sTCP:LISTEN` prints nothing, and the name answers 502. A later switch of hera loads a managed agent again unless the agent's option is turned off in nix-config; ask the nix-config session for that change, or roll back (K4).
+- [ ] **K4. Roll back the switch of hera**, by your usual rollback to the generation before D6, when the package itself is at fault.
+  - See: no agent `org.newartisans.agent-inbox` in `launchctl print gui/$(id -u)`. The state directory, the keychain items and `gateway.toml` stay as they are, and a later switch finds them.
+  - The vhost on hera, switched in at C2, stays through this rollback: with no gateway it answers 502 and opens nothing. To take the name down as well, roll back to the generation before C2, or ask the nix-config session to take the vhost out, and switch. Home Assistant's package may stay: its calls are refused or unanswered, and each tap ends in `Not sent`.
+- [ ] **K5. To resume**: the switch again, or `launchctl enable gui/$(id -u)/org.newartisans.agent-inbox` and your switch; then, once `gateway.log` shows `server.started`, `agent-inbox enable`.
+
+If hera's nginx or your CA is what is suspected, the order is the design's, read with hera's nginx where the design says Vulcan: fix it, revoke every device (K2), clear the site's data in each browser, and pair again.
+
+The director's line has a rollback of its own, in the director's record. One part of it has an order that matters: before the handover is reverted, the gateway is stopped by K1 and K3 and stays stopped until its copy is approved again at the reverted commit (`gateway/README.md`, "Rolling back").
+
+## What is not in the app yet
+
+At first use the app has:
+
+- pairing;
+- the stream of items, and an item's screen;
+- answering: by a button, by a key (a digit, Y, N or E on the selected row; on a risky or protected item a key arms the answer and Return confirms it), and on the phone by a swipe; Reply, No then chat, and a steward's condition;
+- Undo, for the answer's hold, 3 seconds;
+- the review of unsent answers: an answer given while hera cannot be reached waits on the device and goes by itself once hera answers again, within 10 minutes of its tap; an older one waits under `Not sent` for your Send or Discard;
+- Positron text shown on demand and never stored;
+- Home Assistant's cards on the phone and the Watch, with their buttons and a tap that opens the item in the browser.
+
+These arrive in later updates, each with the phase that brings it:
+
+- chat with a session (W3): until then No then chat sends the answer, and the chat's own screen shows only its heading and the way back;
+- the fleet dashboard, a session's pane and its detail (W4);
+- the history and its search (W5);
+- Health's screen (W5);
+- Settings beyond the theme (W5): the theme can be chosen, and the hold stays at its default, 3 seconds;
+- the keys `/`, `?` and `G` and the command palette (W5);
+- the installed Home Screen app and its offline rules (W5): until then the phone's client is Safari, and nothing is added to the Home Screen;
+- web push in a browser (W5): until then the Mac gets no notification, and the phone and the Watch get Home Assistant's;
+- the client-side answer journal and the device alarms;
+- the parity pass (W7), which settles what the reviews of the stream and answering parked; what of it you can meet is named below and under "What you give up for now".
+
+How the pages behave, as they were built:
+
+- **The waits.** So that a second press never answers a question other than the one you saw, controls wait after the page changes. After the list changes, a row's own buttons wait half a second. A row whose question changed waits one second. An item's options wait three tenths of a second after the item is drawn or changes. A control that waits is drawn disabled, a press inside a wait does nothing, and you simply press again. With a mouse, a row's button also acts only once the pointer has moved over that row since it came to its place.
+- **More than three options.** Such a row shows its first three answers and `More options`, which opens the item, where all of them are.
+- **Undo on the phone lies over the foot of the list**, by your decision of 2026-11-18. For its few seconds it can stand over the last row; the list scrolls clear of it. A press on the strip is the strip's and reaches no row.
+- **One line each for the list's heading and the freshness line.** Words longer than the screen is wide are cut at the end.
+- **A failed pairing's line lies over the top of the list** until the page is shown again.
+- **With the phone on its side**, an item's options stand under a room of fixed height that holds the Undo strip, so the strip moves no option.
+
+Three things of the packaging brief are not done by the nix-config session either, as of its report of 2026-11-17:
+
+- the refresh LaunchAgent (the brief's section 9), which is the native app's and is not packaged;
+- the fleet's two paragraphs, F1a and F1b of `docs/fleet-question-instructions.md` (the brief's section 5), which that session has not placed in the fleet's instructions: step G3 is still yours;
+- the harnesses' write permission for `inbox-declare` (the brief's section 5): that session has changed no harness's settings to allow writes to `~/.local/state/agent-inbox/`, and a harness that denies writes outside its project makes every declaration exit 4.
+
+## What you give up for now
+
+- **A copied browser key's use is not shown to you by the page.** Each browser holds one signing key that no script of the page can read, but a process that reads the browser's profile directory may copy it. The answer journal, which compares the answers hera attributes to a device with the ones that device signed, and the alarm for a device you did not pair, are not in the client yet. Until that update, an answer given with a copied key appears in no page as a warning. A browser profile on hera is within reach of every agent that runs as you there, so a browser on hera is the case this matters for most. The roster is read at the terminal meanwhile: `agent-inbox devices`.
+- **No Health screen.** The gateway's state is read at hera: `gateway.log`, `launchd.log`, and the checks of section E. The page's first line still says live or offline, and names paused answers and failed notifications. That line and the list's heading are cut to one line, and until Health is built the page shows the cut words whole nowhere.
+- **Large type on an upright phone can still move an item's options.** At the large type size, with the phone held upright, a notice or a failed pairing's line that comes or goes above an item moves its options down or up. It is parked for the parity pass (W7). Both lines are rare: when one comes or goes, wait for it before you press.
+- **A press aimed at Undo as the hold ends.** On the phone's list the strip lies over a row, and a press that arrives just as the strip's Undo goes may land on that row. It is parked for the parity pass (W7). Press Undo early in its 3 seconds.
+- **No history.** An item that is answered leaves the stream, and the app cannot show it again until the history arrives. The session's pane holds what was typed.
+- **No notification on the Mac.**
+- **Home Assistant's calls are taken over IPv4 only.** `ha_host` in `gateway.toml` is `<HA_addr>`, Vulcan's address as hera sees it, and an IPv4 address. A tap on a card's button that reaches hera over IPv6 is refused (H6, J5).
+- **A Home Assistant package pasted for the old origin gives no notifications.** A package whose `link_re` holds `inbox.vulcan.lan` refuses every notification the gateway sends. Paste the package of `<commit>` again, which holds `inbox.hera.lan` (H1), and restart Home Assistant (H3).
+- **The phone's Safari may lose its pairing.** Safari removes a site's stored data after about a week without a visit. The page then reads `This browser is not paired.`, and a card's tap lands there. Pair again under the name `phone` (I1); nothing else changes.
+
+What the web app gives up for good, against the native app, is in the design's section 1: Secure Enclave keys and Face ID on roster acts, the pinned certificate, opening an installed app from a Home Assistant notification, haptics, shake to undo and background refresh.
+
+## After each later update
+
+A new version of the page reaches you in three acts, and only the second and third are yours:
+
+1. The coordinator names a new commit, and the nix-config session pins and builds it.
+2. You switch hera. The agent's command waits on the bundle's store path, so the gateway restarts on the new bundle: a hold still pending at that moment is dropped as `Not sent: gateway restarted`, and open pages read offline for some seconds.
+3. You reload each open page. Check E3 shows that the new bundle is the one served.
+
+Nothing else is asked of you, unless the update's own note says one of these:
+
+- **The store's version rose.** The step is one-way: a rollback of hera to the generation before it leaves the gateway refusing its store. To keep a way back, stop the agent (K3) and copy `inbox.sqlite3`, with `inbox.sqlite3-wal` and `inbox.sqlite3-shm` where they stand, aside before the switch.
+- **The Home Assistant package changed.** Paste it again and restart Home Assistant (H1, H3).
+- **The director's line moved.** F1 to F3 again, in that order.
+- **Web push arrives.** `agent-inbox vapid new`; the key into the keychain item `agent-inbox-vapid-key`, made as H5's is; `push_contact = "mailto:<John's address>"` in `gateway.toml`, by your own hand; a restart; then the control in each browser's Settings. Web push stays off, and everything else works, while that key is absent.
+- **A new key of `gateway.toml`.** The note names it and its form; the gateway reads the file at its next start.

@@ -1,0 +1,2387 @@
+// Reply, the held Chat, and the other writes of an item (C3.3, "A Reply's and
+// a held Chat's text in the app"; S6.9, S9.5, C1.6): a text never queued and
+// never lost, the sheet's draft, and Mark read, Not a question, More, Drop
+// and a batch of notices read, each held with its line and its Undo. Groups
+// of tests, each named for where its tests come from.
+//
+// The first is the plan's own cases. Each of the others but the last is a
+// Swift file's tests translated, each under its Swift name, as
+// answerFlow.test.ts translates them: an item the Swift takes from a manifest
+// by id is the item of that id as the sample of that name serves it; a moment
+// is a number of milliseconds; the Swift's item handed to a write is the
+// version a screen's copies show of it; its connection is a boolean; and
+// hera's answers are scripted. The helpers are that file's, copied. The last
+// group is this client's own.
+//
+// Where the web test differs from the Swift's, each for a rule of the web's:
+// - The Swift's gateway is its fake, which takes a Reply, holds it, replays
+//   it and serves what became of it. Here each answer of hera's is scripted
+//   as the fake would give it (the 202 under the message id the request
+//   carried, `replayed` on a second send, the receipt the test names), and
+//   what a sync would bring is built as the Swift test reads it and handed to
+//   `itemsChanged` and `holdsChanged`. The Swift's lines that read the fake's
+//   own log (one hold of op `reply` or `chat` on the item) have no
+//   counterpart: this client has no fake to ask.
+// - There is one origin, so a lost call is one POST where the Swift counts
+//   two listeners'.
+// - The line of a write refused or undone while hera cannot be heard is
+//   `Offline`, where the Swift's is `Offline \u00B7 last synced 14:20`: the
+//   flow is told whether hera is heard and not when it last was.
+// - The drafts are a database, read with a wait: `sheetDraft` gives the draft
+//   the flow keeps, and for an item it keeps none for it looks in the store
+//   and at the item's answer, and the draft is there once that has ended
+//   (`settle`), where the Swift's store answers at once.
+// - After hera's 409 `item_changed` the flow reads the item again by its own
+//   call (`GET /v1/items/{id}`), which each such test scripts, where the
+//   Swift's flow is handed a closure the app sets.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7", the check mark "\u2713", the warning sign "\u26A0".
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import { digestOfItem } from "../../../src/core/digest";
+import { AnswerFlow, shownTitle } from "../../../src/core/item/answerFlow";
+import type { FlowDeps, FlowResult, HeldChat, WriteOp } from "../../../src/core/item/answerFlow";
+import { ItemCopies } from "../../../src/core/item/copies";
+import type { Shown } from "../../../src/core/item/copies";
+import { chatAction } from "../../../src/core/item/escapeAction";
+import { looksLikeCommand } from "../../../src/core/item/replyText";
+import type { SheetDraft } from "../../../src/core/item/sheetDraft";
+import type { Strip, StripTone } from "../../../src/core/item/strip";
+import { GatewayClient } from "../../../src/core/net/client";
+import { STORES, openDb, requested } from "../../../src/core/store/db";
+import { DraftStore } from "../../../src/core/store/drafts";
+import { Outbox } from "../../../src/core/store/outbox";
+import { decodeEvent } from "../../../src/core/wire/events";
+import type { Hold } from "../../../src/core/wire/events";
+import { isUuid } from "../../../src/core/wire/ids";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Answer, Escape, Item, ItemOption, Receipt } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { formatWireTime } from "../../../src/core/wire/time";
+import { TestClock, settle } from "../../support/clock";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { TestLocks } from "../../support/locks";
+import { fixture } from "../../support/node";
+import { itemEvent, refusal } from "../../support/pages";
+import { ScriptedFetch } from "../../support/scriptedFetch";
+import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const DEVICE = "7c1e2b9a40d3";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The items of the sample `name` as a sync serves them, in the order of its
+// events: each event's sample with the event's seq as its own and no context
+// (Fixtures.manifestItems).
+function manifest(name: string): Item[] {
+  return (parseJson(fixture(name)) as { events: { seq: number; item: string }[] }).events.map((entry) => {
+    const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
+    if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
+    return event.payload.item;
+  });
+}
+
+const STREAM = manifest("stream-basic"), DIALOGS = manifest("dialog-basic");
+
+// The item `id` of `items`, with the keys of `overrides` in place of its own.
+function from(items: Item[], id: string, overrides: Partial<Item> = {}): Item {
+  const found = items.find((one) => one.id === id);
+  if (found === undefined) throw new Error("the sample has no item " + id);
+  return { ...structuredClone(found), ...overrides };
+}
+
+// The item `id` of stream-basic, and of dialog-basic, with the keys of `overrides` in place of its own.
+const sample = (id: string, overrides: Partial<Item> = {}): Item => from(STREAM, id, overrides);
+const dialog = (id: string, overrides: Partial<Item> = {}): Item => from(DIALOGS, id, overrides);
+
+// The Swift tests' items, by their ids. Of dialog-basic: the routine router
+// card, ares-pipeline's, whose Reply goes via `router-text` and whose Chat
+// via `router-chat`; the risky permission dialog, ingest-worker-2's, whose
+// Chat is No, then chat; the steward's question; the Positron poll, withheld.
+// Of stream-basic: the same poll with neither escape, the two notices, and
+// the chat.
+const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:4e7a1c9b0d2f", STQ = "stq:ingest-steward:ingest-2", POSITRON = "qna:7d0e4b1c9a2f";
+const NOTICE = "page:0123456789abcdef0123456789abcdef", NOTICE2 = "page:00112233445566778899aabbccddeeff", CHAT = "chat:48d63b54-1793914207";
+// The chats hera names for a held Chat on the poll and on the dialog: their sessions'.
+const POLL_CHAT = "chat:0a1b2c3d-1794000000", PERMISSION_CHAT = "chat:c3d4e5f6-1794010000";
+
+// `of` with `escape` as its Reply's, and as its Chat's.
+const withReply = (of: Item, escape: Escape | null): Item => ({ ...of, escapes: { ...of.escapes, reply: escape } });
+const withChat = (of: Item, escape: Escape | null): Item => ({ ...of, escapes: { ...of.escapes, chat: escape } });
+// `of` as another session's: its asker's title is `title`, which the digest covers.
+const retitled = (of: Item, title: string | null): Item => ({ ...of, asker: { ...of.asker, title } });
+
+// The version of `of` a screen has shown: the first version a screen's copies keep of it.
+const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
+
+// Hold ids, and hera's 202 for the plan's cases.
+const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", H2 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", H3 = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
+const A = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
+const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer", target: "qna:2b3b5c56de32", answer_id: A, message_id: null, replayed: false,
+  receipt: { state: "held", code: null, text: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo", at: "2026-11-07T22:20:05.000Z" } };
+
+// The lines the cases name more than once.
+const NOT_SENT = "Not sent \u00B7 Send", UNCERTAIN = "Uncertain: check the session", OFFLINE = "Offline", RECORDED = "\u2713 Recorded";
+const ONE_LINE = "One line only: no line break or tab.", NEEDS_PANE = "Needs the pane for now", PANE = "Answer in the pane.";
+const CHANGED = "Item changed: look again.", TOO_LATE = "Too late to undo: already sent.", ASKS_COMMAND = "Send as a command?";
+const MISMATCH = "Not sent: the typed text did not match; nothing entered", UNCONFIRMED = "\u26A0 Unconfirmed: check the pane";
+const REPLIED = "Replied \u00B7 ares-pipeline \u00B7 Undo", CHAT_HELD = "Chat \u00B7 ares-pipeline \u00B7 Undo";
+const NO_THEN_CHAT = "No, then chat \u00B7 ingest-worker-2 \u00B7 Undo";
+const FAST_TESTS = "Run only the fast tests: pytest -q -m 'not slow'.";
+const POLL_DIGEST = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
+// What a proxy between the page and hera answers for a gateway it cannot reach: a page of its own, and no body of C0.6's.
+const BAD_GATEWAY = "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>";
+
+// The paths of the calls of the item `id`, and of the Undo of the hold `id`.
+const replyOf = (id: string): string => "/v1/items/" + id + "/reply";
+const chatOf = (id: string): string => "/v1/items/" + id + "/chat";
+const readOf = (id: string): string => "/v1/items/" + id + "/read";
+const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
+const wholeOf = (id: string): string => "/v1/items/" + id;
+const holdOf = (id: string): string => "/v1/holds/" + id;
+
+// The body of `request`, as the object its JSON spells, and as its text.
+const bodyOfRequest = (request: SentRequest): Record<string, unknown> => JSON.parse(new TextDecoder().decode(request.body)) as Record<string, unknown>;
+const textOf = (request: SentRequest): string => new TextDecoder().decode(request.body);
+
+// hera's 202 for a write other than an answer: the hold `holdId` of `op` on
+// `target`, due 3 s after T0, with no receipt, and the keys of `over` in
+// place of those.
+function accepted(holdId: string, op: string, target: string, over: Record<string, unknown> = {}): Scripted {
+  return { status: 202, json: { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op, target, answer_id: null, message_id: null, replayed: false,
+    receipt: null, ...over } };
+}
+
+// hera's 202 for a Reply or a held Chat (C3.3), as it answers each request:
+// the hold `holdId` of `op` on `target`, due 3 s after T0, under the message
+// id the request carried, with the held receipt whose line is `line`, and the
+// keys of `over` in place of those. A held Chat's names its chat in `over`.
+function takes(op: "reply" | "chat", target: string, holdId: string, line: string, over: Record<string, unknown> = {}): (request: SentRequest) => Scripted {
+  return (request) => ({ status: 202, json: { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op, target, answer_id: null,
+    message_id: bodyOfRequest(request).message_id, replayed: false, receipt: { state: "held", code: null, text: line, at: "2026-11-07T22:20:05.000Z" }, ...over } });
+}
+
+// hera's replay of a Reply or a held Chat it took before (C3.1): `takes`,
+// with `replayed` true and the receipt the write has come to.
+function replays(op: "reply" | "chat", target: string, holdId: string, receipt: Receipt, over: Record<string, unknown> = {}): (request: SentRequest) => Scripted {
+  return takes(op, target, holdId, "", { replayed: true, receipt, ...over });
+}
+
+// The 200 of `DELETE /v1/holds/{id}`.
+function cancelled(holdId: string, op: string, target: string): Scripted {
+  return { status: 200, json: { hold_id: holdId, state: "cancelled", op, target } };
+}
+
+// hera's refusal of `status`, with C0.6's body for `code` and `reason`.
+function refuses(status: number, code: string, reason: string): Scripted {
+  return { status, json: refusal(code, reason) };
+}
+
+// A flow over a scripted hera, a clock, and stores of its own.
+interface World {
+  f: ScriptedFetch;
+  clock: TestClock;
+  db: IDBDatabase;
+  outbox: Outbox;
+  drafts: DraftStore;
+  flow: AnswerFlow;
+  // What the flow reads at every write, changed between writes.
+  knobs: { offline: boolean; holdMs: number };
+}
+
+// A world of its own: a real client for the device 7c1e2b9a40d3 over the
+// scripted fetch, an outbox and drafts on `db`, a fresh database unless one
+// is given, a lock port, a hold of 3 s, hera heard, and the clock at T0 in
+// UTC. `over` stands in place of the flow's own dependencies.
+async function world(over: Partial<FlowDeps> = {}, db?: IDBDatabase): Promise<World> {
+  const f = new ScriptedFetch(), clock = new TestClock(T0), knobs = { offline: false, holdMs: 3000 };
+  const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+  const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout });
+  const store = db ?? await openDb(new IDBFactory());
+  const outbox = new Outbox(store, DEVICE), drafts = new DraftStore(store);
+  const flow = new AnswerFlow({ client, outbox, drafts, locks: new TestLocks().port(), holdMs: () => knobs.holdMs, offline: () => knobs.offline,
+    now: clock.now, timeZone: "UTC", deviceId: DEVICE, ...over });
+  await flow.start();
+  return { f, clock, db: store, outbox, drafts, flow, knobs };
+}
+
+// The body of the request `i` that `f` was sent.
+const bodyOf = (f: ScriptedFetch, i: number): Record<string, unknown> => bodyOfRequest(f.requests[i]!);
+
+// The bodies of the POSTs `f` was sent to `path`, in order; the message id of
+// each; and the paths of its DELETEs.
+const sentTo = (f: ScriptedFetch, path: string): Record<string, unknown>[] =>
+  f.requests.filter((request) => request.method === "POST" && request.path === path).map(bodyOfRequest);
+const idsTo = (f: ScriptedFetch, path: string): string[] => sentTo(f, path).map((body) => String(body.message_id));
+const deletes = (f: ScriptedFetch): string[] => f.requests.filter((request) => request.method === "DELETE").map((request) => request.path);
+const posts = (f: ScriptedFetch): SentRequest[] => f.requests.filter((request) => request.method === "POST");
+
+// Holds every request of `method` to `path` until `open` is called, then
+// answers each with `answer`: a test acts while a call is out, with no sleep.
+function gate(f: ScriptedFetch, method: string, path: string, answer: Scripted | ((request: SentRequest) => Scripted)): { open: () => void } {
+  let open: () => void = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  f.on(method, path, (request) => opened.then(() => (typeof answer === "function" ? answer(request) : answer)));
+  return { open: () => open() };
+}
+
+// Waits until `ready` holds, a turn of Node's loop at a time, so that a test
+// acts once a request has gone and while its answer is on its way, with no
+// sleep. The bound, 10 s of the machine's own time, only ends a test that
+// would hang.
+async function until(ready: () => boolean): Promise<void> {
+  const deadline = performance.now() + 10_000;
+  while (!ready()) {
+    if (performance.now() > deadline) throw new Error("waited 10 s");
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+// Waits until `f` has been sent `count` requests: the call is out, at its gate or answered.
+const arrived = (f: ScriptedFetch, count: number): Promise<void> => until(() => f.requests.length >= count);
+
+// The marks of `w`'s flow, as arrays; the line its bar reads for `id`; and the draft it keeps for `id`.
+const sending = (w: World): string[] => [...w.flow.marks.get().sending];
+const queued = (w: World): string[] => [...w.flow.marks.get().queued];
+const barLine = (w: World, id: string): string | undefined => w.flow.marks.get().sendingLines.get(id);
+const draftOf = (w: World, id: string): SheetDraft | null => w.flow.sheetDrafts.get().get(id) ?? null;
+
+// The draft `w` keeps for `id`, which the test needs there.
+function keptDraft(w: World, id: string): SheetDraft {
+  const kept = draftOf(w, id);
+  if (kept === null) throw new Error("no draft is kept for " + id);
+  return kept;
+}
+
+// The strip of an outcome or a refusal: `text` on `target` for 2 s from `w`'s now, with no Undo.
+function outcome(w: World, text: string, target: string, tone: StripTone = "neutral"): Strip {
+  return { text, undoable: false, tone, target, untilMs: w.clock.now() + 2000, holdId: null };
+}
+
+// C1.2's Answer of this device under `receipt`, with the keys of `over` in place of its own.
+function answerOfDevice(answerId: string | null, receipt: Receipt, over: Partial<Answer> = {}): Answer {
+  return { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", condition: null, text: null,
+    given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt, decision: null, ...over };
+}
+
+// The item `id` of stream-basic out of the stream, with the app's answer `answerId` standing at `state`, whose line is `text`.
+function settled(id: string, answerId: string | null, state: string, text: string | null): Item {
+  return sample(id, { stream: null, answer: answerOfDevice(answerId, { state, code: null, text, at: null }) });
+}
+
+// What the Swift's `answered` takes beside the answer's id, its text and its receipt's state.
+interface Answered { code?: string; line?: string; deviceId?: string; holdId?: string; on?: Item; path?: string }
+
+// `on`, the poll unless given, with this device's Reply `answerId` of `text`,
+// its receipt `state` (the Swift's `answered`): the answer is of the path
+// `text`, and names no choice.
+function answered(answerId: string, text: string | null, state: string, more: Answered = {}): Item {
+  const receipt: Receipt = { state, code: more.code ?? null, text: more.line ?? null, at: null };
+  return { ...(more.on ?? dialog(POLL)), answer: answerOfDevice(answerId, receipt, { path: more.path ?? "text", choice: null, text, given_at: formatWireTime(T0),
+    device_id: more.deviceId ?? DEVICE, hold_id: more.holdId ?? null }) };
+}
+
+// The hold `id` of `op` on `target`, placed by this device, in `state`, due 3 s from `w`'s now, with the keys of `over` in place of those.
+function hold(w: World, id: string, op: string, target: string, state: string, over: Partial<Hold> = {}): Hold {
+  return { hold_id: id, device_id: DEVICE, op, target, targets: null, state, due_at: formatWireTime(w.clock.now() + 3000), reason: null, ...over };
+}
+
+// Why hera dropped a hold: `text`, as the gateway's restart leaves it.
+function because(w: World, text: string): Pick<Hold, "reason"> {
+  return { reason: { code: "not_sent_restart", text, at: formatWireTime(w.clock.now()) } };
+}
+
+// hera's `server_time` `seconds` after `w`'s now, when the requests of a test began.
+const syncedAfter = (w: World, seconds: number): string => formatWireTime(w.clock.now() + seconds * 1000);
+
+// The line of a result that refuses, and of one that is uncertain; the hold of one that is held.
+const heldId = (result: FlowResult): string | null => (result.type === "held" ? result.holdId : null);
+const refusedWith = (line: string): FlowResult => ({ type: "refused", line });
+const notHeld = (result: FlowResult): HeldChat => ({ result, chatId: null, asksCommand: false });
+
+describe("Reply, the held Chat and the other writes: the plan's own cases", () => {
+  let f: ScriptedFetch;
+  let outbox: Outbox;
+  let drafts: DraftStore;
+  let db: IDBDatabase;
+  let flow: AnswerFlow;
+  let offline: boolean;
+  const sentBody = (i: number): Record<string, unknown> => bodyOf(f, i);
+  const REPLY = "/v1/items/qna:2b3b5c56de32/reply";
+  const replyable = item("c17-poll-r6");
+  // The Positron poll once its text is fetched: the sample `c17-positron`
+  // with the text set of the sample `positron-text`, and a Reply enabled.
+  const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+  const withheld = item("c17-positron");
+  const fetched = withReply({ ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } },
+    { enabled: true, via: "router-text", reason: null });
+
+  beforeEach(async () => {
+    offline = false;
+    ({ f, outbox, drafts, db, flow } = await world({ offline: () => offline }));
+  });
+
+  // Review Focus 4.
+  it("aPositronDraftStaysInMemoryAndGoesAtThePurge", async () => {
+    offline = true;
+    expect(await flow.reply(new ItemCopies().show(fetched), "Retry on gpu-3 instead")).toEqual({ type: "refused", line: "Not sent \u00B7 Send" });
+    expect(flow.sheetDraft(fetched, "reply")).toMatchObject({ text: "Retry on gpu-3 instead", positron: true, line: "Not sent \u00B7 Send" });
+    flow.keepTyping("Retry on gpu-3 instead, then report", fetched, "reply");
+    await settle();
+    for (const name of STORES) for (const record of await requested(db.transaction(name).objectStore(name).getAll())) expect(JSON.stringify(record), name).not.toContain("gpu-3");
+    flow.forgetPositronDrafts();
+    expect(flow.sheetDraft(fetched, "reply")).toBeNull();
+
+    // The same text on the personal item: its draft is no Positron item's, the store holds it, and the purge leaves it.
+    expect(await flow.reply(new ItemCopies().show(replyable), "Retry on gpu-3 instead")).toEqual({ type: "refused", line: "Not sent \u00B7 Send" });
+    expect(flow.sheetDraft(replyable, "reply")).toMatchObject({ text: "Retry on gpu-3 instead", positron: false, line: "Not sent \u00B7 Send" });
+    expect(await requested(db.transaction("drafts").objectStore("drafts").get("draft:qna:2b3b5c56de32"))).toBe("Retry on gpu-3 instead");
+    flow.forgetPositronDrafts();
+    expect(flow.sheetDraft(replyable, "reply")).toMatchObject({ text: "Retry on gpu-3 instead" });
+    expect(await drafts.get("qna:2b3b5c56de32")).toBe("Retry on gpu-3 instead");
+    expect(f.requests).toEqual([]);
+  });
+
+  it("offlineAReplyIsNeverQueued", async () => {
+    offline = true;
+    expect(await flow.reply(new ItemCopies().show(replyable), "Rename the columns only.")).toEqual({ type: "refused", line: "Not sent \u00B7 Send" });
+    expect([await outbox.all(), f.requests]).toEqual([[], []]);
+    offline = false; f.on("POST", REPLY, { fail: true });
+    expect(await flow.reply(new ItemCopies().show(replyable), "Rename the columns only.")).toEqual({ type: "refused", line: "Not sent \u00B7 Send" });
+    expect(await outbox.all()).toEqual([]);                                             // a lost Reply is not queued either
+    f.on("POST", REPLY, { status: 202, json: { ...ACCEPTED, op: "reply", answer_id: null, message_id: sentBody(0).message_id, replayed: true,
+      receipt: { state: "held", code: "reply", text: "Replied \u00B7 ares-pipeline \u00B7 Undo", at: "2026-11-07T22:20:06.000Z" } } });
+    expect((await flow.reply(new ItemCopies().show(replyable), "Rename the columns only.")).type).toBe("held");
+    expect(sentBody(1).message_id).toBe(sentBody(0).message_id);                         // the same text, the same digest: the same id
+    expect(isUuid(String(sentBody(0).message_id))).toBe(true);
+    expect(sentBody(1)).not.toHaveProperty("outbox");
+  });
+
+  it("aStewardsConditionTravelsOnTheAnswerCall", async () => {
+    const steward = new ItemCopies().show(item("steward-ready"));
+    expect(await flow.reply(steward, "only on the staging lock")).toEqual({ type: "refused", line: "Needs the pane for now" });   // no Reply call carries a letter
+    f.on("POST", "/v1/items/stq:ingest-steward:ingest-2/answer", { status: 202, json: { ...ACCEPTED, target: "stq:ingest-steward:ingest-2" } });
+    await flow.answer(steward, "A", "only on the staging lock", "screen");
+    expect(f.requests.length).toBe(1);
+    expect(sentBody(0)).toMatchObject({ choice: "A", condition: "only on the staging lock" });
+  });
+});
+
+describe("ReplyFlowContractTests.swift", () => {
+  // Held, undone, recorded
+
+  it("aReplyIsHeldUndoableAndRecorded", async () => {
+    const w = await world(), said = "Rename the columns only; keep the index as it is.";
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    expect(await w.flow.reply(show(dialog(POLL)), said)).toEqual({ type: "held", holdId: H });
+    expect(w.flow.strip.get()).toMatchObject({ text: REPLIED, undoable: true, holdId: H });
+    expect([sending(w), barLine(w, POLL)]).toEqual([[POLL], "Sending"]);
+    const sent = bodyOf(w.f, 0);
+    expect(sent).toEqual({ display_digest: POLL_DIGEST, hold_ms: 3000, message_id: sent.message_id, text: said });
+    expect(isUuid(String(sent.message_id))).toBe(true);
+    expect([await w.outbox.all(), draftOf(w, POLL), await w.drafts.get(POLL)]).toEqual([[], null, null]);
+    await w.clock.advance(3000);
+    // The poll answered, its receipt recorded, as a sync then shows it.
+    w.flow.itemsChanged([answered(String(sent.message_id), said, "recorded", { line: RECORDED, on: dialog(POLL, { stream: null, state: "answered" }) })], null);
+    expect([sending(w), w.flow.strip.get()?.text, draftOf(w, POLL)]).toEqual([[], RECORDED, null]);
+  });
+
+  it("undoingAReplyPutsTheTextBackUnderANewId", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "reply", POLL));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both, one migration."))).toBe(H);
+    const first = idsTo(w.f, replyOf(POLL))[0];
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    w.flow.holdsChanged([hold(w, H, "reply", POLL, "cancelled")], null);
+    const back = keptDraft(w, POLL);
+    expect(back).toMatchObject({ text: "Both, one migration.", line: null, form: "reply" });
+    expect(back.messageId).not.toBe(first);
+    expect([sending(w), await w.drafts.get(POLL)]).toEqual([[], "Both, one migration."]);
+  });
+
+  // Refused at the tap
+
+  // Review Focus 1. The lines of the Swift test on `ReplyText.refusal` alone
+  // are replyText.test.ts's, under the same name.
+  it("aLineBreakIsRefusedAtTheTapAndKept", async () => {
+    for (const said of ["Rename the columns\nonly", "a\u2028b", "a\u2029b", "a\tb", "a\rb"]) {
+      const w = await world();
+      expect(await w.flow.reply(show(dialog(POLL)), said), JSON.stringify(said)).toEqual(refusedWith(ONE_LINE));
+      expect(draftOf(w, POLL), JSON.stringify(said)).toMatchObject({ text: said, line: ONE_LINE });
+      expect(w.f.requests).toEqual([]);
+    }
+    const w = await world();
+    expect(await w.flow.reply(show(dialog(POLL)), "\u00E9".repeat(2001))).toEqual(refusedWith("Too long: at most 2000 characters."));
+    expect(await w.flow.reply(show(dialog(POLL)), "  ")).toEqual(refusedWith("Nothing to send."));
+    expect(draftOf(w, POLL)).toMatchObject({ text: "  ", line: "Nothing to send." });
+    expect(w.f.requests).toEqual([]);
+  });
+
+  // The check at the tap refuses hera's whole set, any control character or
+  // U+2028 or U+2029, with the same line, keeping every character. The lines
+  // of the Swift test on `ReplyText.refusal` alone are replyText.test.ts's.
+  it("everyControlCharacterIsRefusedAtTheTapAndKept", async () => {
+    for (const said of ["a\u0001b", "a\u001B[0mb", "a\u007Fb", "a\u0000b", "a\u0085b", "a\u009Fb", "a\u000Cb"]) {
+      const w = await world();
+      expect(await w.flow.reply(show(dialog(POLL)), said), JSON.stringify(said)).toEqual(refusedWith(ONE_LINE));
+      expect(draftOf(w, POLL)?.text, JSON.stringify(said)).toBe(said);
+      expect(w.f.requests).toEqual([]);
+    }
+  });
+
+  it("aStewardsReplyIsNotThisCall", async () => {
+    const w = await world();
+    expect(await w.flow.reply(show(dialog(STQ)), "A if green")).toEqual(refusedWith(NEEDS_PANE));
+    expect([w.f.requests, draftOf(w, STQ)?.text]).toEqual([[], "A if green"]);
+    const disabled = withReply(dialog(POLL), { enabled: false, via: null, reason: "Answer in Discord for now" });
+    expect(await w.flow.reply(show(disabled), "x")).toEqual(refusedWith("Answer in Discord for now"));
+    expect(w.f.requests).toEqual([]);
+  });
+
+  it("offlineAReplyIsNeverQueued", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(NOT_SENT));
+    expect([w.f.requests, await w.outbox.all(), queued(w), sending(w)]).toEqual([[], [], [], []]);
+    expect(draftOf(w, POLL)).toMatchObject({ text: "Both.", line: NOT_SENT });
+  });
+
+  it("aReplyWaitsOutAnAnswerQueuedForItsItem", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(dialog(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    w.knobs.offline = false;
+    const second = await w.flow.answer(show(dialog(POLL)), "2", null, "screen");
+    if (second.type !== "refused") throw new Error("a second answer was not refused");
+    expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(second.line));
+    expect([draftOf(w, POLL)?.text, idsTo(w.f, replyOf(POLL))]).toEqual(["Both.", []]);
+  });
+
+  // Lost
+
+  // Review Focus 2: hera takes the first call and its 202 is lost; the second
+  // Send goes under the same message id and is hera's replay.
+  it("aLostReplyGoesAgainUnderItsMessageId", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    expect(await w.flow.reply(show(dialog(POLL)), "Both, one migration.")).toEqual(refusedWith(NOT_SENT));
+    const kept = keptDraft(w, POLL);
+    expect([kept.line, await w.outbox.all(), sending(w)]).toEqual([NOT_SENT, [], []]);
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED, { replayed: true }));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both, one migration."))).toBe(H);
+    expect(idsTo(w.f, replyOf(POLL))).toEqual([kept.messageId, kept.messageId]);
+  });
+
+  // The kept message id stands for the same item, digest and text (CC-18), so
+  // a text John edits after a lost call goes under a new one, which hera,
+  // holding the first, refuses with its line, the edited text kept in the
+  // sheet; a sync that shows hera took the first leaves the edited one there.
+  it("anEditedTextAfterALostCallGoesUnderANewId", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    expect(await w.flow.reply(show(dialog(POLL)), "Both, one migration.")).toEqual(refusedWith(NOT_SENT));
+    const kept = keptDraft(w, POLL);
+    w.flow.keepTyping("Both, two migrations.", dialog(POLL), "reply");
+    expect(draftOf(w, POLL)?.messageId).not.toBe(kept.messageId);
+    w.f.on("POST", replyOf(POLL), refuses(409, "already_answered", "Already answered on this device: Both, one migration."));
+    const edited = await w.flow.reply(show(dialog(POLL)), "Both, two migrations.");
+    if (edited.type !== "refused") throw new Error("the edited text was not refused");
+    expect(edited.line.startsWith("Already answered")).toBe(true);
+    expect(draftOf(w, POLL)?.text).toBe("Both, two migrations.");
+    const ids = idsTo(w.f, replyOf(POLL));
+    expect([ids.length, ids[0]]).toEqual([2, kept.messageId]);
+    expect(ids[1]).not.toBe(kept.messageId);
+    w.flow.itemsChanged([answered(kept.messageId, "Both, one migration.", "held", { line: REPLIED, holdId: H })], null);
+    expect(draftOf(w, POLL)?.text).toBe("Both, two migrations.");
+  });
+
+  // The same rule when the sheet hands the edited text to the Send without a keystroke the flow saw.
+  it("aDifferentTextSentAfterALostCallGoesUnderANewId", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    await w.flow.reply(show(dialog(POLL)), "Both, one migration.");
+    const kept = keptDraft(w, POLL);
+    await w.flow.reply(show(dialog(POLL)), "Both, one migration.");
+    expect(draftOf(w, POLL)?.messageId).toBe(kept.messageId);
+    await w.flow.reply(show(dialog(POLL)), "Both, two migrations.");
+    expect(draftOf(w, POLL)?.messageId).not.toBe(kept.messageId);
+    expect(draftOf(w, POLL)?.text).toBe("Both, two migrations.");
+    const ids = idsTo(w.f, replyOf(POLL));
+    expect([ids[0], ids[1], ids[2] === kept.messageId]).toEqual([kept.messageId, kept.messageId, false]);
+  });
+
+  it("aReplyHeraTookWhileTheCallWasLostClearsItsDraft", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    expect(await w.flow.reply(show(dialog(POLL)), "Both, one migration.")).toEqual(refusedWith(NOT_SENT));
+    const kept = keptDraft(w, POLL);
+    expect([...w.flow.itemsToWatch]).toEqual([POLL]);
+    w.flow.itemsChanged([dialog(POLL)], null);
+    expect(draftOf(w, POLL)).toEqual(kept);
+    w.flow.itemsChanged([answered(kept.messageId, "Both, one migration.", "held")], null);
+    expect([draftOf(w, POLL), await w.drafts.get(POLL)]).toEqual([null, null]);
+  });
+
+  it("aLostReplyHeraThenRefusedComesBackWithItsLine", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    await w.flow.reply(show(dialog(POLL)), "Both, one migration.");
+    const kept = keptDraft(w, POLL);
+    w.flow.itemsChanged([answered(kept.messageId, "Both, one migration.", "refused", { code: "draft_mismatch", line: MISMATCH })], null);
+    const back = keptDraft(w, POLL);
+    expect(back).toMatchObject({ text: "Both, one migration.", line: MISMATCH });
+    expect(back.messageId).not.toBe(kept.messageId);
+  });
+
+  // Review Focus 2: an Undo tapped while the call was out, whose 202 is then
+  // lost, is honoured once a sync shows the hold.
+  it("anUndoDuringALostReplyCancelsTheHoldASyncShows", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", replyOf(POLL), { fail: true });
+    w.f.on("DELETE", holdOf(H), cancelled(H, "reply", POLL));
+    const replying = w.flow.reply(show(dialog(POLL)), "Both, one migration.");
+    await arrived(w.f, 1);
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    posted.open();
+    expect(await replying).toEqual({ type: "uncertain", line: OFFLINE });
+    const callId = idsTo(w.f, replyOf(POLL))[0]!;
+    expect([sending(w), draftOf(w, POLL)?.messageId, deletes(w.f)]).toEqual([[POLL], callId, []]);
+    // A sync shows hera took the Reply and holds it: the DELETE goes at once.
+    w.flow.itemsChanged([answered(callId, "Both, one migration.", "held", { line: REPLIED, holdId: H })], null);
+    await until(() => deletes(w.f).length === 1);
+    expect(deletes(w.f)).toEqual([holdOf(H)]);
+    await until(() => sending(w).length === 0);
+    w.flow.holdsChanged([hold(w, H, "reply", POLL, "cancelled")], null);
+    const back = keptDraft(w, POLL);
+    expect(back).toMatchObject({ text: "Both, one migration.", line: null });
+    expect(back.messageId).not.toBe(callId);
+  });
+
+  // A lost Reply's outcome shows on the strip, so that a sheet closed during the call does not end it silently.
+  it("aLostReplyShowsItsLineOnTheStrip", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    expect(await w.flow.reply(show(dialog(POLL)), "Both, one migration.")).toEqual(refusedWith(NOT_SENT));
+    expect(w.flow.strip.get()).toEqual(outcome(w, NOT_SENT, POLL));
+    await w.clock.advance(2000); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()).toBeNull();
+  });
+
+  // hera's refusal of a Reply shows its line on the strip, as an answer's does.
+  it("aRefusedReplyShowsHerasLineOnTheStrip", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
+    w.f.on("GET", wholeOf(POLL), { status: 200, json: { item: parseJson(fixture("c17-poll-r6")) } });
+    expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(CHANGED));
+    expect([w.flow.strip.get()?.text, draftOf(w, POLL)?.text, draftOf(w, POLL)?.line]).toEqual([CHANGED, "Both.", CHANGED]);
+  });
+
+  // hera's 2xx that cannot be read settles uncertain, and the flow keeps no
+  // text, since it may have been typed; the sheet closes on it.
+  it("anUnreadableReplyIsUncertainAndKeepsNoText", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { status: 202, json: {} });
+    w.flow.keepTyping("Both.", dialog(POLL), "reply");
+    expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([draftOf(w, POLL), await w.drafts.get(POLL), sending(w)]).toEqual([null, null, [POLL]]);
+    expect(w.flow.strip.get()).toEqual(outcome(w, UNCERTAIN, POLL, "warning"));
+  });
+
+  // A Reply John undid while its call was out, cancelled as soon as the 202
+  // came, is not held: the sheet keeps its text, back under a new id.
+  it("aReplyUndoneDuringItsCallIsNotHeld", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "reply", POLL));
+    const replying = w.flow.reply(show(dialog(POLL)), "Both.");
+    await arrived(w.f, 1);
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    posted.open();
+    expect(await replying).toEqual(refusedWith(NOT_SENT));
+    const first = idsTo(w.f, replyOf(POLL))[0];
+    expect([draftOf(w, POLL)?.text, sending(w), deletes(w.f)]).toEqual(["Both.", [], [holdOf(H)]]);
+    expect(draftOf(w, POLL)?.messageId).not.toBe(first);
+  });
+
+  // A Reply sent again under its id after hera took it on a lost call and its
+  // receipt became final is hera's replay, not a held Reply: the receipt's
+  // line, and the text back under a new id.
+  it("aReplayedReplyWhoseReceiptIsFinalIsNotHeld", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    await w.flow.reply(show(dialog(POLL)), "Both.");
+    const kept = keptDraft(w, POLL);
+    await w.clock.advance(3000);
+    w.f.on("POST", replyOf(POLL), replays("reply", POLL, H, { state: "refused", code: "draft_mismatch", text: MISMATCH, at: null }));
+    expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(MISMATCH));
+    expect(idsTo(w.f, replyOf(POLL))).toEqual([kept.messageId, kept.messageId]);
+    const back = keptDraft(w, POLL);
+    expect(back).toMatchObject({ text: "Both.", line: MISMATCH });
+    expect(back.messageId).not.toBe(kept.messageId);
+    expect(sending(w)).toEqual([]);
+  });
+
+  // hera's replay of a Reply whose final receipt does not put the text back,
+  // `recorded` or `unconfirmed`, is neither held nor refused. The text may be
+  // in the pane (C3.3), so the flow keeps no draft and answers uncertain, on
+  // which the sheet closes without saying the Reply was placed, and the strip
+  // reads the receipt's line.
+  it("aReplayedReplyWhoseReceiptKeepsTheTextClosesTheSheet", async () => {
+    for (const [state, line] of [["recorded", RECORDED], ["unconfirmed", UNCONFIRMED]] as const) {
+      const w = await world();
+      w.f.on("POST", replyOf(POLL), { fail: true });
+      await w.flow.reply(show(dialog(POLL)), "Both.");
+      const kept = keptDraft(w, POLL);
+      await w.clock.advance(3000);
+      w.f.on("POST", replyOf(POLL), replays("reply", POLL, H, { state, code: null, text: line, at: null }));
+      expect(await w.flow.reply(show(dialog(POLL)), "Both."), state).toEqual({ type: "uncertain", line });
+      expect(idsTo(w.f, replyOf(POLL)), state).toEqual([kept.messageId, kept.messageId]);
+      expect([draftOf(w, POLL), await w.drafts.get(POLL), sending(w)], state).toEqual([null, null, []]);
+      expect(w.flow.strip.get(), state).toMatchObject({ text: line, undoable: false });
+    }
+  });
+
+  // The same for a receipt `uncertain`, whether hera still keeps the replayed
+  // hold or no longer does (`due_at` null); and a receipt that carries no line
+  // leaves the device's own, `Uncertain: check the session`, on the strip, so
+  // that the sheet never closes on nothing.
+  it("aReplayedReplyWhoseReceiptIsUncertainClosesTheSheet", async () => {
+    const line = "\u26A0 Uncertain: check the pane";
+    const cases = [
+      { due: "2026-11-07T22:20:08.123Z", state: "uncertain", text: line, shown: line },
+      { due: null, state: "uncertain", text: line, shown: line },
+      { due: null, state: "recorded", text: null, shown: UNCERTAIN },
+    ];
+    for (const c of cases) {
+      const w = await world(), label = JSON.stringify(c);
+      w.f.on("POST", replyOf(POLL), { fail: true });
+      expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(NOT_SENT));
+      w.f.on("POST", replyOf(POLL), replays("reply", POLL, H, { state: c.state, code: null, text: c.text, at: null }, { due_at: c.due }));
+      expect(await w.flow.reply(show(dialog(POLL)), "Both."), label).toEqual({ type: "uncertain", line: c.shown });
+      expect([draftOf(w, POLL), await w.drafts.get(POLL), sending(w)], label).toEqual([null, null, []]);
+      expect(w.flow.strip.get(), label).toMatchObject({ text: c.shown, undoable: false });
+    }
+  });
+
+  // Receipts and holds
+
+  it("aRefusedReceiptPutsTheTextBackAndAnUnconfirmedOneDoesNot", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both, one migration."))).toBe(H);
+    const first = idsTo(w.f, replyOf(POLL))[0]!;
+    await w.clock.advance(3000);
+    w.flow.itemsChanged([answered(first, "Both, one migration.", "refused", { code: "draft_mismatch", line: MISMATCH })], null);
+    expect([w.flow.strip.get()?.text, sending(w)]).toEqual([MISMATCH, []]);
+    const back = keptDraft(w, POLL);
+    expect(back).toMatchObject({ text: "Both, one migration.", line: MISMATCH });
+    expect(back.messageId).not.toBe(first);
+
+    const g = await world();
+    g.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    expect(heldId(await g.flow.reply(show(dialog(POLL)), "Both, one migration."))).toBe(H);
+    await g.clock.advance(3000);
+    g.flow.itemsChanged([answered(idsTo(g.f, replyOf(POLL))[0]!, "Both, one migration.", "unconfirmed", { line: UNCONFIRMED })], null);
+    expect([g.flow.strip.get()?.text, g.flow.strip.get()?.tone, draftOf(g, POLL)]).toEqual([UNCONFIRMED, "warning", null]);
+  });
+
+  // A receipt `refused` with `changed`, the router's for a form with no text
+  // path, puts the text back with its line, as `draft_mismatch` does.
+  it("aChangedReceiptPutsTheTextBack", async () => {
+    const w = await world(), line = "That question changed or was answered locally. No input sent.";
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both, one migration."))).toBe(H);
+    await w.clock.advance(3000);
+    w.flow.itemsChanged([answered(idsTo(w.f, replyOf(POLL))[0]!, "Both, one migration.", "refused", { code: "changed", line })], null);
+    expect(keptDraft(w, POLL)).toMatchObject({ text: "Both, one migration.", line });
+    expect(sending(w)).toEqual([]);
+  });
+
+  // A receipt `uncertain` does not put the text back, since it may have been
+  // entered (C3.3), through a sync after a lost call as after a reload.
+  it("anUncertainReceiptDoesNotPutTheTextBack", async () => {
+    const line = "\u26A0 Uncertain: check the pane";
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    await w.flow.reply(show(dialog(POLL)), "Both, one migration.");
+    const kept = keptDraft(w, POLL);
+    w.flow.itemsChanged([answered(kept.messageId, "Both, one migration.", "uncertain", { line })], null);
+    expect(draftOf(w, POLL)).toBeNull();
+    const g = await world(), x = "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b";
+    expect(g.flow.sheetDraft(answered(x, "Both.", "uncertain", { line }), "reply")).toBeNull();
+    await settle();
+    expect(g.flow.sheetDraft(answered(x, "Both.", "uncertain", { line }), "reply")).toBeNull();
+  });
+
+  // A receipt `dropped` puts the text back with its line, whether it settles
+  // the write on its way, reaches a draft kept after a lost call, or is found
+  // after a reload.
+  it("aDroppedReceiptPutsTheTextBack", async () => {
+    const line = "Not sent: hera restarted";
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both."))).toBe(H);
+    w.flow.itemsChanged([answered(idsTo(w.f, replyOf(POLL))[0]!, "Both.", "dropped", { line, holdId: H })], null);
+    expect([draftOf(w, POLL)?.text, draftOf(w, POLL)?.line, sending(w)]).toEqual(["Both.", line, []]);
+
+    const g = await world();
+    g.f.on("POST", replyOf(POLL), { fail: true });
+    await g.flow.reply(show(dialog(POLL)), "Both.");
+    const kept = keptDraft(g, POLL);
+    g.flow.itemsChanged([answered(kept.messageId, "Both.", "dropped", { line })], null);
+    expect(draftOf(g, POLL)?.line).toBe(line);
+    expect(draftOf(g, POLL)?.messageId).not.toBe(kept.messageId);
+
+    const h = await world(), x = "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b";
+    h.flow.sheetDraft(answered(x, "Both.", "dropped", { line }), "reply");
+    await settle();
+    expect(h.flow.sheetDraft(answered(x, "Both.", "dropped", { line }), "reply")).toMatchObject({ text: "Both.", line });
+  });
+
+  // An Undo hera answers 404 `hold_not_found`, holding nothing for it, puts the text back.
+  it("anUndoHeraHoldsNothingForPutsTheTextBack", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    w.f.on("DELETE", holdOf(H), refuses(404, "hold_not_found", "Nothing to undo."));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both."))).toBe(H);
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([draftOf(w, POLL)?.text, sending(w)]).toEqual(["Both.", []]);
+  });
+
+  // A Reply hera refused, sent again once its item's digest changed, goes under a new message id.
+  it("aChangedDigestTakesANewId", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
+    w.f.on("GET", wholeOf(POLL), { status: 200, json: { item: parseJson(fixture("c17-poll-r6")) } });
+    await w.flow.reply(show(dialog(POLL)), "Both.");
+    const kept = keptDraft(w, POLL);
+    await w.flow.reply(show(retitled(dialog(POLL), "ares-pipeline-2")), "Both.");
+    const ids = idsTo(w.f, replyOf(POLL));
+    expect([ids.length, ids[0]]).toEqual([2, kept.messageId]);
+    expect(ids[1]).not.toBe(kept.messageId);
+  });
+
+  it("aDroppedHoldPutsTheTextBackWithItsReason", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both, one migration."))).toBe(H);
+    w.flow.holdsChanged([hold(w, H, "reply", POLL, "dropped", because(w, "Not sent: hera restarted"))], null);
+    expect(keptDraft(w, POLL)).toMatchObject({ text: "Both, one migration.", line: "Not sent: hera restarted" });
+    expect(sending(w)).toEqual([]);
+  });
+
+  it("aHeraRefusalKeepsTheIdAndShowsItsLine", async () => {
+    const w = await world(), reason = "hera unreachable: answer when it is back.";
+    w.f.on("POST", replyOf(POLL), refuses(503, "host_unreachable", reason));
+    expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(reason));
+    const kept = keptDraft(w, POLL);
+    expect([kept.line, kept.text, sending(w)]).toEqual([reason, "Both.", []]);
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both."))).toBe(H);
+    expect(idsTo(w.f, replyOf(POLL))).toEqual([kept.messageId, kept.messageId]);
+  });
+
+  // After a reload
+
+  it("aRefusedReplyFoundAfterARelaunchReopensItsText", async () => {
+    const x = "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b";
+    const refusedItem = answered(x, "Both, one migration.", "refused", { code: "draft_mismatch", line: MISMATCH });
+    const w = await world();
+    // The flow keeps no draft for the item, so it looks: the draft is there once it has.
+    expect(w.flow.sheetDraft(refusedItem, "reply")).toBeNull();
+    await settle();
+    const draft = keptDraft(w, POLL);
+    expect(draft).toMatchObject({ text: "Both, one migration.", line: MISMATCH, form: "reply", positron: false });
+    expect(draft.messageId).not.toBe(x);
+    expect(await w.drafts.get(POLL)).toBe("Both, one migration.");
+    expect(w.flow.sheetDraft(refusedItem, "reply")).toEqual(draft);
+    w.flow.keepTyping("", refusedItem, "reply");
+    expect([draftOf(w, POLL), await w.drafts.get(POLL)]).toEqual([null, null]);
+    // A text John cleared after it came back does not come back again.
+    w.flow.sheetDraft(refusedItem, "reply");
+    await settle();
+    expect(w.flow.sheetDraft(refusedItem, "reply")).toBeNull();
+
+    const theirs = answered(x, "Both.", "refused", { code: "draft_mismatch", line: MISMATCH, deviceId: "aaaaaaaaaaaa" });
+    const unconfirmed = answered(x, "Both.", "unconfirmed", { line: UNCONFIRMED });
+    for (const [it, form] of [[theirs, "reply"], [refusedItem, "noThenChat"], [unconfirmed, "reply"]] as const) {
+      const g = await world();
+      g.flow.sheetDraft(it, form);
+      await settle();
+      expect(g.flow.sheetDraft(it, form), form).toBeNull();
+    }
+  });
+
+  it("aDraftTypedOutlivesTheFlowInTheStore", async () => {
+    const w = await world();
+    w.flow.keepTyping("Rename only", dialog(POLL), "reply");
+    const typed = keptDraft(w, POLL);
+    expect([typed.line, await w.drafts.get(POLL)]).toEqual([null, "Rename only"]);
+    // A second flow over the database the first wrote, as after a reload.
+    const g = await world({}, w.db);
+    expect(g.flow.sheetDraft(dialog(POLL), "reply")).toBeNull();
+    await settle();
+    const read = keptDraft(g, POLL);
+    expect(read).toMatchObject({ text: "Rename only", form: "reply", line: null });
+    expect(read.messageId).not.toBe(typed.messageId);
+    expect(g.flow.sheetDraft(dialog(POLL), "noThenChat")).toBeNull();
+  });
+
+  // Positron (C1.6)
+
+  // Review Focus 4, the flow's part.
+  it("aPositronDraftStaysInMemoryAndGoesAtBackground", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    expect(await w.flow.reply(show(dialog(POLL, { positron: true })), "Both.")).toEqual(refusedWith(NOT_SENT));
+    expect([draftOf(w, POLL)?.positron, await w.drafts.get(POLL)]).toEqual([true, null]);
+    w.flow.forgetPositronDrafts();
+    expect(draftOf(w, POLL)).toBeNull();
+
+    const g = await world();
+    g.knobs.offline = true;
+    expect(await g.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(NOT_SENT));
+    expect([await g.drafts.get(POLL), draftOf(g, POLL)?.positron]).toEqual(["Both.", false]);
+    g.flow.forgetPositronDrafts();
+    expect([draftOf(g, POLL)?.text, await g.drafts.get(POLL)]).toEqual(["Both.", "Both."]);
+  });
+
+  // A draft's Positron flag is judged every time: once a sync shows its item
+  // Positron, the store's copy goes and the draft is in memory only, gone at
+  // the next purge. The Swift's lines on `isPositronNow` have no counterpart:
+  // the draft's own flag says it.
+  it("aDraftWhoseItemTurnsPositronLeavesTheStore", async () => {
+    const w = await world();
+    w.flow.keepTyping("Rename only", dialog(POLL), "reply");
+    expect([await w.drafts.get(POLL), draftOf(w, POLL)?.positron]).toEqual(["Rename only", false]);
+    w.flow.itemsChanged([dialog(POLL, { positron: true })], null);
+    expect([draftOf(w, POLL)?.positron, await w.drafts.get(POLL)]).toEqual([true, null]);
+    // A keystroke in the sheet still open, with the item it was opened on, keeps the draft out of the store.
+    w.flow.keepTyping("Rename only, please", dialog(POLL), "reply");
+    expect([draftOf(w, POLL)?.text, await w.drafts.get(POLL)]).toEqual(["Rename only, please", null]);
+    w.flow.forgetPositronDrafts();
+    expect([draftOf(w, POLL), await w.drafts.get(POLL)]).toEqual([null, null]);
+  });
+
+  // A Reply sent once its item is Positron leaves no earlier personal copy of the draft in the store.
+  it("aPositronReplyLeavesNoPersonalCopyInTheStore", async () => {
+    const w = await world();
+    w.flow.keepTyping("old text", dialog(POLL), "reply");
+    expect(await w.drafts.get(POLL)).toBe("old text");
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, "Replied \u00B7 Undo"));
+    expect(heldId(await w.flow.reply(show(dialog(POLL, { positron: true })), "new text"))).toBe(H);
+    expect([await w.drafts.get(POLL), draftOf(w, POLL)]).toEqual([null, null]);
+  });
+
+  // A Positron Reply hera took on a lost call stays in memory, out of the
+  // sheet, until its receipt is final: put back when refused, dropped once
+  // recorded, and gone at the purge either way. Where the draft is back in
+  // the sheet its item is watched still, as every draft's is here; the
+  // Swift's app feeds the sheet drafts' items beside `itemsToWatch`.
+  it("aPositronReplyHeraTookOnALostCallIsKeptUntilItsReceipt", async () => {
+    // The poll as a Positron item a sync serves answered: its text withheld from the answer.
+    const positron = (answerId: string, state: string, line: string | null = null): Item =>
+      answered(answerId, null, state, { on: dialog(POLL, { positron: true }), ...(line === null ? {} : { line }) });
+    for (const [final, back] of [["refused", true], ["recorded", false]] as const) {
+      const w = await world();
+      w.f.on("POST", replyOf(POLL), { fail: true });
+      expect(await w.flow.reply(show(dialog(POLL, { positron: true })), "Both.")).toEqual(refusedWith(NOT_SENT));
+      const kept = keptDraft(w, POLL);
+      w.flow.itemsChanged([positron(kept.messageId, "held")], null);
+      expect([draftOf(w, POLL), [...w.flow.itemsToWatch]], final).toEqual([null, [POLL]]);
+      w.flow.itemsChanged([positron(kept.messageId, "sending")], null);
+      expect([draftOf(w, POLL), [...w.flow.itemsToWatch]], final).toEqual([null, [POLL]]);
+      w.flow.itemsChanged([positron(kept.messageId, final, final === "refused" ? MISMATCH : RECORDED)], null);
+      expect(await w.drafts.get(POLL), final).toBeNull();
+      if (back) {
+        const draft = keptDraft(w, POLL);
+        expect(draft).toMatchObject({ text: "Both.", line: MISMATCH, positron: true });
+        expect(draft.messageId).not.toBe(kept.messageId);
+        expect([...w.flow.itemsToWatch]).toEqual([POLL]);
+      } else {
+        expect([draftOf(w, POLL), [...w.flow.itemsToWatch]]).toEqual([null, []]);
+      }
+    }
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    await w.flow.reply(show(dialog(POLL, { positron: true })), "Both.");
+    const kept = keptDraft(w, POLL);
+    w.flow.itemsChanged([positron(kept.messageId, "held")], null);
+    w.flow.forgetPositronDrafts();
+    expect([...w.flow.itemsToWatch]).toEqual([]);
+    w.flow.itemsChanged([positron(kept.messageId, "refused", MISMATCH)], null);
+    expect(w.flow.sheetDrafts.get().size).toBe(0);
+  });
+
+  // A purge while a Positron item's Reply is held leaves no text for its Undo to put back.
+  it("aPositronReplyUndoneAfterThePurgePutsNothingBack", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, "Replied \u00B7 Undo"));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "reply", POLL));
+    expect(heldId(await w.flow.reply(show(dialog(POLL, { positron: true })), "Both."))).toBe(H);
+    w.flow.forgetPositronDrafts();
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([sending(w), w.flow.sheetDrafts.get().size]).toEqual([[], 0]);
+  });
+
+  it("theShownTitleIsTheAskersUnlessWithheld", () => {
+    expect(shownTitle(dialog(POLL))).toBe("ares-pipeline");
+    expect(shownTitle(retitled(dialog(POLL), null))).toBeNull();
+    expect(shownTitle(dialog(POSITRON))).toBeNull();
+    // The Positron poll with its text, as the sample `positron-text` gives it.
+    expect(shownTitle({ ...retitled(dialog(POSITRON), "pos-train"), withheld: false })).toBe("pos-train");
+  });
+});
+
+describe("HeldChatFlowContractTests.swift", () => {
+  // The rule the Swift's fake gateway holds a No, then chat to: a text its
+  // composer would take as a command is asked about first (C11.1's
+  // `confirm_command`), and goes once the body says John confirmed it.
+  function asksFirst(target: string, holdId: string, chatId: string): (request: SentRequest) => Scripted {
+    const held = takes("chat", target, holdId, NO_THEN_CHAT, { chat_id: chatId });
+    return (request) => {
+      const body = bodyOfRequest(request);
+      const asks = typeof body.text === "string" && looksLikeCommand(body.text) && body.as_command !== true;
+      return asks ? refuses(422, "confirm_command", ASKS_COMMAND) : held(request);
+    };
+  }
+
+  // hera's 202 for Chat about this on the poll, and for No, then chat on the dialog.
+  const chatAbout = (holdId: string = H, over: Record<string, unknown> = {}): ((request: SentRequest) => Scripted) =>
+    takes("chat", POLL, holdId, CHAT_HELD, { chat_id: POLL_CHAT, ...over });
+  const noThenChat = (holdId: string = H, over: Record<string, unknown> = {}): ((request: SentRequest) => Scripted) =>
+    takes("chat", PERMISSION, holdId, NO_THEN_CHAT, { chat_id: PERMISSION_CHAT, ...over });
+
+  // Held
+
+  it("chatAboutThisIsHeldAndNamesItsChat", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(POLL), chatAbout());
+    const chat = await w.flow.heldChat(show(dialog(POLL)), null, false);
+    expect(chat).toEqual({ result: { type: "held", holdId: H }, chatId: POLL_CHAT, asksCommand: false });
+    expect(w.flow.strip.get()).toMatchObject({ text: CHAT_HELD, undoable: true });
+    expect([sending(w), barLine(w, POLL)]).toEqual([[POLL], "Sending"]);
+    const sent = sentTo(w.f, chatOf(POLL))[0]!;
+    expect(sent).toEqual({ as_command: false, display_digest: POLL_DIGEST, hold_ms: 3000, message_id: sent.message_id, text: null });
+    expect([await w.outbox.all(), draftOf(w, POLL), await w.drafts.get(POLL)]).toEqual([[], null, null]);
+    await w.clock.advance(3000);
+    w.flow.itemsChanged([answered(String(sent.message_id), null, "recorded", { line: RECORDED, path: "chat" })], null);
+    expect([sending(w), draftOf(w, POLL)]).toEqual([[], null]);
+  });
+
+  it("noThenChatIsHeldWithItsText", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), noThenChat());
+    w.f.on("DELETE", holdOf(H), cancelled(H, "chat", PERMISSION));
+    const chat = await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false);
+    expect(chat).toEqual({ result: { type: "held", holdId: H }, chatId: PERMISSION_CHAT, asksCommand: false });
+    expect(w.flow.strip.get()?.text).toBe(NO_THEN_CHAT);
+    const sent = sentTo(w.f, chatOf(PERMISSION))[0]!;
+    expect([sent.text, sent.as_command]).toEqual([FAST_TESTS, false]);
+    expect([draftOf(w, PERMISSION), await w.drafts.get(PERMISSION)]).toEqual([null, null]);
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    w.flow.holdsChanged([hold(w, H, "chat", PERMISSION, "cancelled")], null);
+    const back = keptDraft(w, PERMISSION);
+    expect(back).toMatchObject({ form: "noThenChat", text: FAST_TESTS, line: null });
+    expect(back.messageId).not.toBe(sent.message_id);
+    expect([sending(w), await w.drafts.get(PERMISSION)]).toEqual([[], FAST_TESTS]);
+  });
+
+  // A command
+
+  it("aCommandLikeTextAsksFirstThenGoesUnderTheSameId", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), asksFirst(PERMISSION, H, PERMISSION_CHAT));
+    expect(await w.flow.heldChat(show(dialog(PERMISSION)), "/compact", false)).toEqual({ result: refusedWith(ASKS_COMMAND), chatId: null, asksCommand: true });
+    const kept = keptDraft(w, PERMISSION);
+    expect([kept.form, kept.text, sending(w)]).toEqual(["noThenChat", "/compact", []]);
+    const confirmed = await w.flow.heldChat(show(dialog(PERMISSION)), "/compact", true);
+    expect(confirmed).toEqual({ result: { type: "held", holdId: H }, chatId: PERMISSION_CHAT, asksCommand: false });
+    const bodies = sentTo(w.f, chatOf(PERMISSION));
+    expect(bodies.map((body) => body.message_id)).toEqual([kept.messageId, kept.messageId]);
+    expect(bodies.map((body) => body.as_command)).toEqual([false, true]);
+  });
+
+  // The gate is hera's `looks_like_command`, the first character that is not
+  // blank, so that a command after a space asks first, as hera does, and
+  // John's Yes then goes as a command rather than being asked again for ever.
+  it("aCommandAfterASpaceAsksFirstAndKeepsJohnsYes", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), asksFirst(PERMISSION, H, PERMISSION_CHAT));
+    expect(await w.flow.heldChat(show(dialog(PERMISSION)), " /compact", false)).toEqual({ result: refusedWith(ASKS_COMMAND), chatId: null, asksCommand: true });
+    const confirmed = await w.flow.heldChat(show(dialog(PERMISSION)), " /compact", true);
+    expect([heldId(confirmed.result), confirmed.asksCommand]).toEqual([H, false]);
+    expect(sentTo(w.f, chatOf(PERMISSION)).map((body) => body.as_command)).toEqual([false, true]);
+    expect([looksLikeCommand("  !ls"), looksLikeCommand("\u200B/x"), looksLikeCommand("a /x"), looksLikeCommand("")]).toEqual([true, true, false, false]);
+  });
+
+  // The sheet, as it asks `Send as a command?`, clears the line it would show
+  // under the field, which would repeat the question and stay after it; the
+  // text and its message id stay, so that the Yes, or a later Send, goes
+  // under the same id.
+  it("cancellingTheCommandQuestionClearsTheSheetsLine", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), asksFirst(PERMISSION, H, PERMISSION_CHAT));
+    await w.flow.heldChat(show(dialog(PERMISSION)), "/compact", false);
+    const asked = keptDraft(w, PERMISSION);
+    expect(asked.line).toBe(ASKS_COMMAND);
+    w.flow.clearSheetLine(PERMISSION);
+    expect(keptDraft(w, PERMISSION)).toEqual({ ...asked, line: null });
+    expect(await w.drafts.get(PERMISSION)).toBe("/compact");
+    w.flow.clearSheetLine(POLL);
+    expect(draftOf(w, POLL), "an item with no draft gets none").toBeNull();
+  });
+
+  // `as_command` is true only for text that starts with `!` or `/` (C3.3), whatever the caller asks.
+  it("plainTextNeverGoesAsACommand", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), asksFirst(PERMISSION, H, PERMISSION_CHAT));
+    expect(heldId((await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, true)).result)).toBe(H);
+    expect(sentTo(w.f, chatOf(PERMISSION)).map((body) => body.as_command)).toEqual([false]);
+  });
+
+  // Never queued
+
+  it("aHeldChatIsNeverQueuedOffline", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    expect(await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false)).toEqual(notHeld(refusedWith(NOT_SENT)));
+    expect(draftOf(w, PERMISSION)).toMatchObject({ text: FAST_TESTS, line: NOT_SENT });
+    expect(await w.drafts.get(PERMISSION)).toBe(FAST_TESTS);
+    expect(await w.flow.heldChat(show(dialog(POLL)), null, false)).toEqual(notHeld(refusedWith(NOT_SENT)));
+    expect([draftOf(w, POLL), await w.drafts.get(POLL)]).toEqual([null, null]);
+    expect([w.f.requests, await w.outbox.all(), queued(w), sending(w)]).toEqual([[], [], [], []]);
+  });
+
+  // A No, then chat whose call came back with no answer keeps its text, and
+  // goes again under the same message id, which hera replays.
+  it("aLostNoThenChatGoesAgainUnderItsMessageId", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), { fail: true });
+    expect(await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false)).toEqual(notHeld(refusedWith(NOT_SENT)));
+    const kept = keptDraft(w, PERMISSION);
+    expect([kept.line, kept.form, await w.outbox.all(), sending(w)]).toEqual([NOT_SENT, "noThenChat", [], []]);
+    w.f.on("POST", chatOf(PERMISSION), noThenChat(H, { replayed: true }));
+    const again = await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false);
+    expect([heldId(again.result), again.chatId]).toEqual([H, PERMISSION_CHAT]);
+    expect(idsTo(w.f, chatOf(PERMISSION))).toEqual([kept.messageId, kept.messageId]);
+  });
+
+  // A Chat about this whose call came back with no answer, though hera took
+  // it, goes again on John's tap under the same message id while the item
+  // and its digest are unchanged (C3.3), so that hera replays its 202 with
+  // the chat and the hold; once a 202 has bound that id, the next Chat about
+  // this goes under a new one.
+  it("aLostChatAboutThisGoesAgainUnderItsMessageId", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(POLL), { fail: true });
+    expect(await w.flow.heldChat(show(dialog(POLL)), null, false)).toEqual(notHeld(refusedWith(NOT_SENT)));
+    expect([draftOf(w, POLL), await w.outbox.all(), sending(w)]).toEqual([null, [], []]);
+    w.f.on("POST", chatOf(POLL), chatAbout(H, { replayed: true }));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "chat", POLL));
+    const again = await w.flow.heldChat(show(dialog(POLL)), null, false);
+    expect([heldId(again.result), again.chatId]).toEqual([H, POLL_CHAT]);
+    const ids = idsTo(w.f, chatOf(POLL));
+    expect([ids.length, ids[0] === ids[1], isUuid(ids[0]!)]).toEqual([2, true, true]);
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    w.flow.holdsChanged([hold(w, H, "chat", POLL, "cancelled")], null);
+    expect(sending(w)).toEqual([]);
+    w.f.on("POST", chatOf(POLL), chatAbout(H2));
+    await w.flow.heldChat(show(dialog(POLL)), null, false);
+    const later = idsTo(w.f, chatOf(POLL));
+    expect(later.length).toBe(3);
+    expect(later[2]).not.toBe(ids[0]);
+  });
+
+  // A Chat about this that hera refused goes again under the same message id,
+  // since a refusal binds nothing (C3.1), and one whose item's digest changed
+  // goes under a new one.
+  it("aRefusedChatAboutThisGoesAgainUnderItsMessageIdUntilTheDigestChanges", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(POLL), refuses(409, "item_changed", CHANGED));
+    w.f.on("GET", wholeOf(POLL), { status: 200, json: { item: parseJson(fixture("c17-poll-r6")) } });
+    expect((await w.flow.heldChat(show(dialog(POLL)), null, false)).result).toEqual(refusedWith(CHANGED));
+    expect((await w.flow.heldChat(show(dialog(POLL)), null, false)).result).toEqual(refusedWith(CHANGED));
+    const changed = retitled(dialog(POLL), "ares-pipeline-2");
+    expect(await digestOfItem(changed)).not.toBe(await digestOfItem(dialog(POLL)));
+    expect((await w.flow.heldChat(show(changed), null, false)).result).toEqual(refusedWith(CHANGED));
+    const ids = idsTo(w.f, chatOf(POLL));
+    expect([ids.length, ids[0] === ids[1], ids[2] === ids[0]]).toEqual([3, true, false]);
+    expect([draftOf(w, POLL), sending(w)]).toEqual([null, []]);
+  });
+
+  // A refused No, then chat shows hera's line on the strip; Chat about this,
+  // which carries no sheet, leaves the line to the screen that asked, so that
+  // it is not shown twice.
+  it("aRefusedNoThenChatShowsItsLineOnTheStrip", async () => {
+    const w = await world();
+    for (const target of [PERMISSION, POLL]) {
+      w.f.on("POST", chatOf(target), refuses(409, "item_changed", CHANGED));
+      w.f.on("GET", wholeOf(target), { status: 200, json: { item: parseJson(fixture(target === POLL ? "c17-poll-r6" : "permission-r8")) } });
+    }
+    expect((await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false)).result).toEqual(refusedWith(CHANGED));
+    expect(w.flow.strip.get()?.text).toBe(CHANGED);
+    await w.clock.advance(2000); w.flow.tick(w.clock.now());
+    expect((await w.flow.heldChat(show(dialog(POLL)), null, false)).result).toEqual(refusedWith(CHANGED));
+    expect(w.flow.strip.get()).toBeNull();
+  });
+
+  // The item of a Chat about this whose call was lost is fed to the flow
+  // (`itemsToWatch`), so that a sync showing hera took it binds its id: once
+  // its hold has settled refused, the item open again with the same digest,
+  // the very next tap goes under a new message id and is placed.
+  it("aLostChatAboutThisHeraTookIsLearnedAndTheNextTapGoesAnew", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(POLL), { fail: true });
+    await w.flow.heldChat(show(dialog(POLL)), null, false);
+    expect([...w.flow.itemsToWatch]).toEqual([POLL]);
+    await w.clock.advance(3000);
+    w.flow.itemsChanged([answered(idsTo(w.f, chatOf(POLL))[0]!, null, "refused", { code: "draft_mismatch", line: MISMATCH, path: "chat" })], null);
+    expect([...w.flow.itemsToWatch]).toEqual([]);
+    w.f.on("POST", chatOf(POLL), chatAbout());
+    const again = await w.flow.heldChat(show(dialog(POLL)), null, false);
+    expect([heldId(again.result), again.chatId]).toEqual([H, POLL_CHAT]);
+    const ids = idsTo(w.f, chatOf(POLL));
+    expect([ids.length, ids[0] === ids[1]]).toEqual([2, false]);
+  });
+
+  // With no sync between, the next tap replays the call hera took, whose
+  // receipt is final: that is not a held Chat, so no chat is named to push,
+  // and its line shows; the tap after goes under a new id.
+  it("aReplayWhoseReceiptIsFinalIsNotHeld", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(POLL), { fail: true });
+    await w.flow.heldChat(show(dialog(POLL)), null, false);
+    await w.clock.advance(3000);
+    w.f.on("POST", chatOf(POLL), replays("chat", POLL, H, { state: "refused", code: "draft_mismatch", text: MISMATCH, at: null }, { chat_id: POLL_CHAT }));
+    expect(await w.flow.heldChat(show(dialog(POLL)), null, false)).toEqual(notHeld(refusedWith(MISMATCH)));
+    expect([w.flow.strip.get()?.text, sending(w)]).toEqual([MISMATCH, []]);
+    w.f.on("POST", chatOf(POLL), chatAbout(H2, { due_at: "2026-11-07T22:20:11.000Z" }));
+    expect(heldId((await w.flow.heldChat(show(dialog(POLL)), null, false)).result)).toBe(H2);
+    const ids = idsTo(w.f, chatOf(POLL));
+    expect([ids.length, ids[0] === ids[1], ids[2] === ids[0]]).toEqual([3, true, false]);
+  });
+
+  // A No, then chat sent again under its id once hera took it on a lost call
+  // and recorded it is hera's replay, whose receipt does not put the text
+  // back: neither held nor refused, so that the sheet closes on uncertain
+  // with no chat named to push and no draft kept, and the strip reads the
+  // receipt's line.
+  it("aReplayedNoThenChatHeraRecordedClosesTheSheet", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), { fail: true });
+    await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false);
+    expect(draftOf(w, PERMISSION)?.text).toBe(FAST_TESTS);
+    await w.clock.advance(3000);
+    w.f.on("POST", chatOf(PERMISSION), replays("chat", PERMISSION, H, { state: "recorded", code: null, text: RECORDED, at: null }, { chat_id: PERMISSION_CHAT }));
+    expect(await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false)).toEqual(notHeld({ type: "uncertain", line: RECORDED }));
+    expect([draftOf(w, PERMISSION), await w.drafts.get(PERMISSION), sending(w)]).toEqual([null, null, []]);
+    expect(w.flow.strip.get()).toMatchObject({ text: RECORDED, undoable: false });
+  });
+
+  // hera's `Send as a command?` is the sheet's to ask, so the strip, which
+  // says what became of the send once the sheet is closed, reads `Not sent
+  // \u00B7 Send` and never the question.
+  it("aCommandQuestionLeavesNotSentOnTheStrip", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), asksFirst(PERMISSION, H, PERMISSION_CHAT));
+    expect(await w.flow.heldChat(show(dialog(PERMISSION)), "/compact", false)).toEqual({ result: refusedWith(ASKS_COMMAND), chatId: null, asksCommand: true });
+    expect(w.flow.strip.get()).toEqual(outcome(w, NOT_SENT, PERMISSION));
+    expect([draftOf(w, PERMISSION)?.text, sending(w)]).toEqual(["/compact", []]);
+  });
+
+  // An Undo during a lost Chat about this, honoured once a sync shows its
+  // hold, binds the id hera took, so that the next tap goes under a new one.
+  it("anUndoneLostChatAboutThisBindsItsId", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", chatOf(POLL), { fail: true });
+    w.f.on("DELETE", holdOf(H), cancelled(H, "chat", POLL));
+    const chatting = w.flow.heldChat(show(dialog(POLL)), null, false);
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    posted.open();
+    await chatting;
+    // hera's two frames, the hold's and then the item's: the item names the message id beside the hold, and the hold alone is taken for no held Chat.
+    w.flow.holdsChanged([hold(w, H, "chat", POLL, "held")], null);
+    await settle();
+    expect(deletes(w.f)).toEqual([]);
+    w.flow.itemsChanged([answered(idsTo(w.f, chatOf(POLL))[0]!, null, "held", { holdId: H, path: "chat" })], null);
+    await until(() => deletes(w.f).length === 1);
+    await until(() => sending(w).length === 0);
+    w.flow.holdsChanged([hold(w, H, "chat", POLL, "cancelled")], null);
+    expect([...w.flow.itemsToWatch]).toEqual([]);
+    w.f.on("POST", chatOf(POLL), chatAbout(H2));
+    expect(heldId((await w.flow.heldChat(show(dialog(POLL)), null, false)).result)).toBe(H2);
+    const ids = idsTo(w.f, chatOf(POLL));
+    expect([ids.length, ids[0] === ids[1]]).toEqual([2, false]);
+  });
+
+  // A held Chat whose Undo John asked for while its call was out, cancelled
+  // as soon as the 202 came, is not held: no chat is named to push.
+  it("aHeldChatUndoneDuringItsCallIsNotHeld", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", chatOf(POLL), chatAbout());
+    w.f.on("DELETE", holdOf(H), cancelled(H, "chat", POLL));
+    const chatting = w.flow.heldChat(show(dialog(POLL)), null, false);
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    posted.open();
+    expect(await chatting).toEqual(notHeld(refusedWith(NOT_SENT)));
+    expect([sending(w), deletes(w.f)]).toEqual([[], [holdOf(H)]]);
+  });
+
+  // An Undo tapped while a Chat about this was out, whose 202 is then lost,
+  // takes the hold that a sync's item names under its message id, and undoes
+  // it. The Swift's flow takes it from the hold of op `chat` alone; here a
+  // hold alone is never a held Chat's, since every window of the browser is
+  // this device (the design, 7.8).
+  it("anUndoDuringALostHeldChatCancelsTheHoldASyncShows", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", chatOf(POLL), { fail: true });
+    w.f.on("DELETE", holdOf(H), cancelled(H, "chat", POLL));
+    const chatting = w.flow.heldChat(show(dialog(POLL)), null, false);
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    posted.open();
+    expect(await chatting).toEqual(notHeld({ type: "uncertain", line: OFFLINE }));
+    expect([sending(w), deletes(w.f)]).toEqual([[POLL], []]);
+    // A hold of another op on the poll, another device's, and this device's own of op `chat` with no item to name its message id, is not its own.
+    w.flow.holdsChanged([hold(w, H2, "reply", POLL, "held"), hold(w, H3, "chat", POLL, "held", { device_id: "0a1b2c3d4e5f" })], null);
+    w.flow.holdsChanged([hold(w, H, "chat", POLL, "held")], null);
+    await settle();
+    expect(deletes(w.f)).toEqual([]);
+    w.flow.itemsChanged([answered(idsTo(w.f, chatOf(POLL))[0]!, null, "held", { holdId: H, path: "chat" })], null);
+    await until(() => deletes(w.f).length === 1);
+    expect(deletes(w.f)).toEqual([holdOf(H)]);
+    await until(() => sending(w).length === 0);
+    w.flow.holdsChanged([hold(w, H, "chat", POLL, "cancelled")], null);
+    expect(draftOf(w, POLL)).toBeNull();
+  });
+
+  // Refused
+
+  it("aHeldChatOnAChangedViaKeepsTheText", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(PERMISSION), refuses(409, "item_changed", CHANGED));
+    w.f.on("GET", wholeOf(PERMISSION), { status: 200, json: { item: parseJson(fixture("permission-r8")) } });
+    expect(await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false)).toEqual(notHeld(refusedWith(CHANGED)));
+    expect(keptDraft(w, PERMISSION)).toMatchObject({ form: "noThenChat", text: FAST_TESTS, line: CHANGED });
+    expect(sending(w)).toEqual([]);
+  });
+
+  it("aViaThisCallDoesNotCarryNeedsThePane", async () => {
+    const w = await world();
+    expect(await w.flow.heldChat(show(dialog(STQ)), null, false)).toEqual(notHeld(refusedWith(NEEDS_PANE)));
+    const disabled = withChat(dialog(PERMISSION), { enabled: false, via: null, reason: "Answer in Discord for now" });
+    expect((await w.flow.heldChat(show(disabled), FAST_TESTS, false)).result).toEqual(refusedWith("Answer in Discord for now"));
+    expect([draftOf(w, PERMISSION)?.text, draftOf(w, STQ)]).toEqual([FAST_TESTS, null]);
+    expect((await w.flow.heldChat(show(dialog(PERMISSION)), "a\nb", false)).result).toEqual(refusedWith(ONE_LINE));
+    // A text that does not fit the item's via: a No, then chat sheet on what
+    // is now Chat about this keeps its text, and No, then chat with no text
+    // has nothing to send.
+    expect((await w.flow.heldChat(show(dialog(POLL)), FAST_TESTS, false)).result).toEqual(refusedWith(NEEDS_PANE));
+    expect([draftOf(w, POLL)?.form, draftOf(w, POLL)?.text]).toEqual(["noThenChat", FAST_TESTS]);
+    const other = await world();
+    expect((await other.flow.heldChat(show(dialog(PERMISSION)), null, false)).result).toEqual(refusedWith("Nothing to send."));
+    expect([other.flow.sheetDrafts.get().size, other.f.requests, w.f.requests]).toEqual([0, [], []]);
+  });
+
+  // Undo's outcome
+
+  // Whether an Undo took effect, waits, or was refused is a value the flow
+  // returns, so that a held Chat's screen goes back to its item only after an
+  // Undo that took effect or waits, and stays after `Too late to undo`.
+  it("undoSaysWhatBecameOfIt", async () => {
+    const w = await world();
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    w.f.on("POST", chatOf(POLL), chatAbout());
+    w.f.on("DELETE", holdOf(H), cancelled(H, "chat", POLL));
+    await w.flow.heldChat(show(dialog(POLL)), null, false);
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+
+    w.f.on("POST", chatOf(PERMISSION), noThenChat(H2));
+    await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false);
+    await w.clock.advance(4000);
+    expect(await w.flow.undo(), "past its hold, no Undo is offered").toEqual({ type: "nothing" });
+
+    const g = await world();
+    const posted = gate(g.f, "POST", chatOf(POLL), chatAbout());
+    g.f.on("DELETE", holdOf(H), cancelled(H, "chat", POLL));
+    const chatting = g.flow.heldChat(show(dialog(POLL)), null, false);
+    await arrived(g.f, 1);
+    expect(await g.flow.undo()).toEqual({ type: "waiting" });
+    posted.open();
+    await chatting;
+  });
+
+  // hera's `Too late to undo: already sent.` is the Undo's outcome, as the strip says.
+  it("undoTooLateIsRefusedWithHerasLine", async () => {
+    const w = await world();
+    w.f.on("POST", chatOf(POLL), chatAbout());
+    w.f.on("DELETE", holdOf(H), refuses(409, "hold_applied", TOO_LATE));
+    await w.flow.heldChat(show(dialog(POLL)), null, false);
+    expect(await w.flow.undo()).toEqual(refusedWith(TOO_LATE));
+    expect(w.flow.strip.get()?.text).toBe(TOO_LATE);
+  });
+
+  // Positron (C1.6)
+
+  // Review Focus 4's No, then chat half: a Positron item's No, then chat text
+  // is in memory only and goes at the purge.
+  it("aPositronNoThenChatDraftStaysInMemoryAndGoesAtBackground", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    expect((await w.flow.heldChat(show(dialog(PERMISSION, { positron: true })), FAST_TESTS, false)).result).toEqual(refusedWith(NOT_SENT));
+    expect([draftOf(w, PERMISSION)?.positron, await w.drafts.get(PERMISSION)]).toEqual([true, null]);
+    w.flow.forgetPositronDrafts();
+    expect(w.flow.sheetDrafts.get().size).toBe(0);
+  });
+
+  // Capabilities
+
+  // A copy that carries R8's one-time answers but not No, then chat: hera
+  // serves the permission dialog's answers and its Chat disabled, so the
+  // answers go and Chat is refused at the tap. The Swift's lines on the
+  // router copy's capabilities and their names are Health's (W5).
+  it("r8WithoutNoThenChatAnswersTheDialogAndDisablesItsChat", async () => {
+    const dialogItem = withChat(dialog(PERMISSION), { enabled: false, via: null, reason: NEEDS_PANE });
+    expect(chatAction(dialogItem)).toBe("none");
+    const w = await world();
+    expect((await w.flow.heldChat(show(dialogItem), FAST_TESTS, false)).result).toEqual(refusedWith(NEEDS_PANE));
+    expect(sentTo(w.f, chatOf(PERMISSION))).toEqual([]);
+    w.f.on("POST", answerOf(PERMISSION), { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    expect(heldId(await w.flow.answer(show(dialogItem), "1", null, "screen"))).toBe(H);
+  });
+
+  // Risk
+
+  it("aRiskyItemsHeldChatGoesFromTheScreen", async () => {
+    const w = await world();
+    expect(dialog(PERMISSION).risk.level).toBe("risky");
+    w.f.on("POST", chatOf(PERMISSION), noThenChat());
+    const chat = await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false);
+    expect([heldId(chat.result), chat.chatId]).toEqual([H, PERMISSION_CHAT]);
+    const sent = sentTo(w.f, chatOf(PERMISSION))[0]!;
+    expect(Object.keys(sent).sort()).toEqual(["as_command", "display_digest", "hold_ms", "message_id", "text"]);
+    expect(await w.outbox.all()).toEqual([]);
+  });
+});
+
+describe("AnswerFlowTests.swift", () => {
+  it("writesAreHeldToo", async () => {
+    const w = await world();
+    w.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
+    await w.flow.write({ type: "read" }, show(sample(POLL)));
+    expect([w.flow.strip.get()?.text, bodyOf(w.f, 0).reason]).toEqual(["Marked read \u00B7 ares-pipeline \u00B7 Undo", "read"]);
+    const offline = await world();
+    offline.knobs.offline = true;
+    expect(await offline.flow.write({ type: "noise" }, show(sample(POLL)))).toEqual(refusedWith(OFFLINE));
+    expect(offline.f.requests).toEqual([]);
+  });
+
+  it("refusedWritesLeaveSending", async () => {
+    const w = await world();
+    w.f.on("POST", readOf(CHAT), refuses(422, "use_done", "A chat leaves with Done for now."));
+    expect(await w.flow.write({ type: "read" }, show(sample(CHAT)))).toEqual(refusedWith("A chat leaves with Done for now."));
+    expect([w.flow.strip.get()?.text, sending(w)]).toEqual(["A chat leaves with Done for now.", []]);
+  });
+});
+
+describe("AnswerFlowContractTests.swift", () => {
+  // What every write reads
+
+  // The hold is the setting's at each tap, read through what the flow is
+  // given (`holdMs`), as hera's reach is (`offline`). The Swift's fourth
+  // write, a steward's Digest, is W4's: the hold of 0 is held here on a More.
+  it("theSettingVoiceOverAndTheConnectionReachEveryWrite", async () => {
+    const w = await world();
+    w.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
+    w.f.on("POST", readOf(NOTICE), accepted(H2, "read", NOTICE));
+    w.f.on("POST", answerOf(STQ), { status: 202, json: { ...ACCEPTED, hold_id: H3, target: STQ } });
+    w.f.on("POST", "/v1/items/" + STQ + "/more", accepted("5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e", "more", STQ));
+    await w.flow.write({ type: "read" }, show(sample(POLL)));
+    w.knobs.holdMs = 6000;
+    await w.flow.write({ type: "noise" }, show(sample(NOTICE)));
+    w.knobs.holdMs = 10_000;
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    w.knobs.holdMs = 0;
+    await w.flow.write({ type: "more" }, show(sample(STQ)));
+    expect(w.f.requests.map((_, i) => bodyOf(w.f, i).hold_ms)).toEqual([3000, 6000, 10_000, 0]);
+    w.knobs.offline = true;
+    expect(await w.flow.write({ type: "read" }, show(sample(CHAT)))).toEqual(refusedWith(OFFLINE));
+    expect(w.f.requests.length).toBe(4);
+  });
+
+  it("anOutcomeWaitsBehindANewerUndo", async () => {
+    const w = await world();
+    w.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, answer_id: null } });
+    w.f.on("POST", readOf(NOTICE), accepted(H2, "read", NOTICE));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const id = String(bodyOf(w.f, 0).answer_id);
+    await w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    const newer = w.flow.strip.get();
+    w.flow.itemsChanged([settled(POLL, id, "recorded", RECORDED)], null);
+    expect([w.flow.strip.get(), newer?.text, sending(w)]).toEqual([newer, "Marked read \u00B7 director \u00B7 Undo", [NOTICE]]);
+  });
+
+  // Holds that end (C2.3)
+
+  // The Swift's second write, a chat's Done for now, is W3's: its dropped
+  // hold with a reason is held here on a Mark read of the second notice.
+  it("holdsThatEndSettleTheirWrites", async () => {
+    const w = await world();
+    w.f.on("POST", readOf(NOTICE), accepted(H, "read", NOTICE));
+    expect(heldId(await w.flow.write({ type: "read" }, show(sample(NOTICE))))).toBe(H);
+    w.flow.holdsChanged([hold(w, H, "read", NOTICE, "held"), hold(w, A, "read", NOTICE, "applied")], null);
+    expect(sending(w), "a hold still held, and one this flow did not place, settle nothing").toEqual([NOTICE]);
+    w.flow.holdsChanged([hold(w, H, "read", NOTICE, "applied")], null);
+    expect(sending(w)).toEqual([]);
+
+    w.f.on("POST", readOf(NOTICE2), accepted(H2, "read", NOTICE2));
+    expect(heldId(await w.flow.write({ type: "read" }, show(sample(NOTICE2))))).toBe(H2);
+    expect(sending(w)).toEqual([NOTICE2]);
+    w.flow.holdsChanged([hold(w, H2, "read", NOTICE2, "dropped", because(w, "Not sent: gateway restarted"))], null);
+    expect([sending(w), w.flow.strip.get()]).toEqual([[], outcome(w, "Not sent: gateway restarted", NOTICE2)]);
+
+    const g = await world();
+    g.f.on("POST", readOf(NOTICE2), accepted(H, "read", NOTICE2));
+    expect(heldId(await g.flow.write({ type: "noise" }, show(sample(NOTICE2))))).toBe(H);
+    g.flow.holdsChanged([hold(g, H, "read", NOTICE2, "cancelled")], null);
+    expect([sending(g), g.flow.strip.get()]).toEqual([[], null]);
+  });
+
+  it("aHoldThatEndsBeforeIts202StillSettles", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", readOf(NOTICE), accepted(H, "read", NOTICE));
+    const writing = w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    await arrived(w.f, 1);
+    w.flow.holdsChanged([hold(w, H, "read", NOTICE, "applied")], null);
+    expect(sending(w)).toEqual([NOTICE]);
+    posted.open();
+    expect(await writing).toEqual({ type: "held", holdId: H });
+    expect(sending(w)).toEqual([]);
+  });
+
+  // Each write (C3.3; Appendix A)
+
+  // The five ops of this plan's `WriteOp`. The Swift's rows on Mark unread, a
+  // steward's Digest, `D-n undo` and a chat's Done for now are the plans'
+  // that make those writes (W5, W4, W5 and W3).
+  it("eachWriteCallsItsEndpointWithItsLine", async () => {
+    const notices = [NOTICE, NOTICE2];
+    const digest = await digestOfItem(sample(STQ));
+    const cases: [WriteOp, Item | null, string, string, string, string, string[]][] = [
+      [{ type: "read" }, sample(POSITRON), readOf(POSITRON), "{\"hold_ms\":3000,\"read\":true,\"reason\":\"read\"}", "Marked read \u00B7 Positron item \u00B7 Undo", POSITRON, [POSITRON]],
+      [{ type: "noise" }, sample(NOTICE), readOf(NOTICE), "{\"hold_ms\":3000,\"read\":true,\"reason\":\"noise\"}", "Noise \u00B7 director \u00B7 Undo", NOTICE, [NOTICE]],
+      [{ type: "more" }, sample(STQ), "/v1/items/" + STQ + "/more", "{\"hold_ms\":3000}", "More \u00B7 ingest-2 \u00B7 Undo", STQ, []],
+      [{ type: "drop" }, sample(STQ), "/v1/items/" + STQ + "/drop", "{\"confirmed\":true,\"display_digest\":\"" + digest + "\",\"hold_ms\":3000}", "Drop \u00B7 ingest-2 \u00B7 Undo", STQ, []],
+      [{ type: "readBatch", ids: notices }, null, "/v1/items/read", "{\"hold_ms\":3000,\"ids\":[\"" + NOTICE + "\",\"" + NOTICE2 + "\"]}", "Marked read: 2 notices \u00B7 Undo", NOTICE, notices],
+    ];
+    for (const [op, target, path, sent, line, heldTarget, marks] of cases) {
+      const w = await world(), holdOp = op.type === "noise" ? "read" : op.type === "readBatch" ? "read-batch" : op.type;
+      w.f.on("POST", path, accepted(H, holdOp, heldTarget, op.type === "readBatch" ? { targets: notices } : {}));
+      expect(await w.flow.write(op, target === null ? null : show(target)), op.type).toEqual({ type: "held", holdId: H });
+      const request = w.f.requests[0]!;
+      expect([request.method, request.path, textOf(request)], op.type).toEqual(["POST", path, sent]);
+      // The held strip names its hold.
+      expect(w.flow.strip.get(), op.type).toEqual({ text: line, undoable: true, tone: "neutral", target: heldTarget, untilMs: w.clock.now() + 3000, holdId: H });
+      expect(sending(w), op.type).toEqual(marks);
+    }
+  });
+
+  it("aWriteTheDeviceCannotMakeIsRefused", async () => {
+    const w = await world();
+    const needsPane = sample(STQ, { marks: { ...sample(STQ).marks, needs_pane: "Answer in the pane" } });
+    expect(await w.flow.write({ type: "drop" }, show(needsPane))).toEqual(refusedWith(PANE));
+    expect(await w.flow.write({ type: "read" }, null)).toEqual(refusedWith(PANE));
+    expect([w.f.requests, sending(w)]).toEqual([[], []]);
+    // A call that gets no answer shows the offline line for 2 s.
+    const g = await world();
+    g.f.on("POST", readOf(POLL), { fail: true });
+    expect(await g.flow.write({ type: "read" }, show(sample(POLL)))).toEqual(refusedWith(OFFLINE));
+    expect([sending(g), g.flow.strip.get()]).toEqual([[], outcome(g, OFFLINE, POLL)]);
+  });
+
+  // Undo (S6.6, C3.3)
+
+  it("undoTakesBackTheNewestWriteWhileItCan", async () => {
+    const w = await world();
+    w.f.on("POST", readOf(NOTICE), accepted(H, "read", NOTICE));
+    w.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, hold_id: H2 } });
+    w.f.on("DELETE", holdOf(H2), cancelled(H2, "answer", POLL));
+    await w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    expect(heldId(await w.flow.answer(show(sample(POLL)), "1", null, "screen"))).toBe(H2);
+    await w.flow.undo();
+    expect([w.f.requests.at(-1)?.path, sending(w), w.flow.strip.get()]).toEqual([holdOf(H2), [NOTICE], null]);
+    await w.clock.advance(3000);
+    await w.flow.undo();
+    expect(deletes(w.f), "a hold at its due time is not undone").toEqual([holdOf(H2)]);
+  });
+
+  // A refused Undo settles its write by hera's answer, so that nothing stays
+  // `sending`. 409 `hold_applied`: the hold took effect, and its items leave
+  // `sending` as an applied hold's do. 404 `hold_not_found`: hera holds
+  // nothing for it, and its items leave `sending`. The hold's later end
+  // changes nothing, nothing is left to undo, and the item takes an answer
+  // again. Any other refusal leaves the hold as it stands, for Undo to try
+  // again. The Swift's rows on a Done for now and a Digest are W3's and W4's.
+  it("aRefusedUndoSettlesTheWriteByHerasAnswer", async () => {
+    const notices = [NOTICE, NOTICE2];
+    const refusals = [[409, "hold_applied", TOO_LATE], [404, "hold_not_found", "Nothing to undo."]] as const;
+    const cases: [WriteOp, Item | null, string, string, string, string[]][] = [
+      [{ type: "read" }, sample(POLL), readOf(POLL), "read", POLL, [POLL]],
+      [{ type: "noise" }, sample(NOTICE), readOf(NOTICE), "read", NOTICE, [NOTICE]],
+      [{ type: "readBatch", ids: notices }, null, "/v1/items/read", "read-batch", NOTICE, notices],
+      // No marks.
+      [{ type: "more" }, sample(STQ), "/v1/items/" + STQ + "/more", "more", STQ, []],
+    ];
+    for (const [op, target, path, holdOp, held, marks] of cases) {
+      for (const [status, code, reason] of refusals) {
+        const w = await world(), label = op.type + " " + status;
+        w.f.on("POST", path, accepted(H, holdOp, held));
+        w.f.on("DELETE", holdOf(H), refuses(status, code, reason));
+        expect(await w.flow.write(op, target === null ? null : show(target)), label).toEqual({ type: "held", holdId: H });
+        expect(sending(w), label).toEqual(marks);
+        await w.flow.undo();
+        expect(w.flow.strip.get(), label).toEqual(outcome(w, reason, held));
+        expect(sending(w), label + ": its items leave sending").toEqual([]);
+        w.flow.holdsChanged([hold(w, H, holdOp, held, "applied")], null);
+        await w.flow.undo();
+        expect([sending(w), deletes(w.f).length], label + ": nothing is left to undo").toEqual([[], 1]);
+      }
+    }
+
+    // The item takes an answer again: nothing of the Mark read is left to refuse it.
+    const w = await world();
+    w.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
+    w.f.on("DELETE", holdOf(H), refuses(409, "hold_applied", TOO_LATE));
+    w.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, hold_id: H2 } });
+    await w.flow.write({ type: "read" }, show(sample(POLL)));
+    await w.flow.undo();
+    w.flow.holdsChanged([hold(w, H, "read", POLL, "applied")], null);
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H2 });
+
+    // Refused for a reason of the request's own: the hold stands, and the next Undo drops it.
+    const h = await world();
+    h.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
+    h.f.on("DELETE", holdOf(H), { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 1 s.", args: {}, retry_after_s: 1 } } });
+    await h.flow.write({ type: "read" }, show(sample(POLL)));
+    await h.flow.undo();
+    expect([sending(h), h.flow.strip.get()?.text]).toEqual([[POLL], "Too many requests: wait 1 s."]);
+    h.f.on("DELETE", holdOf(H), cancelled(H, "read", POLL));
+    await h.flow.undo();
+    expect([sending(h), deletes(h.f).length]).toEqual([[], 2]);
+  });
+
+  // A write settles once, whichever comes first of its hold's end and hera's
+  // refusal of its Undo: the later one leaves its item alone, even when a new
+  // answer has made the item `sending` again meanwhile.
+  it("aWriteSettlesOnceWhicheverWordComesFirst", async () => {
+    const ends = [["applied", 409, "hold_applied", TOO_LATE], ["dropped", 404, "hold_not_found", "Nothing to undo."]] as const;
+    for (const [state, status, code, reason] of ends) {
+      const w = await world();
+      w.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
+      w.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, hold_id: H2 } });
+      const deleting = gate(w.f, "DELETE", holdOf(H), refuses(status, code, reason));
+      await w.flow.write({ type: "read" }, show(sample(POLL)));
+      const undoing = w.flow.undo();
+      await arrived(w.f, 2);
+      w.flow.holdsChanged([hold(w, H, "read", POLL, state)], null);
+      expect(sending(w), state).toEqual([]);
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen"), state).toEqual({ type: "held", holdId: H2 });
+      deleting.open();
+      await undoing;
+      expect(sending(w), state + ": the answer stays sending until its receipt").toEqual([POLL]);
+    }
+  });
+
+  // An Undo asked before the 202 meets a hold that ended meanwhile: that end
+  // settles the write first. An applied hold's items leave `sending`, and its
+  // DELETE still goes, for hera's line on why it is too late. A dropped hold
+  // leaves nothing to undo, so no DELETE goes, and the strip says why it was
+  // not sent.
+  it("anEarlyEndSettlesAWriteWhoseUndoWaitsForIts202", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", readOf(NOTICE), accepted(H, "read", NOTICE));
+    w.f.on("DELETE", holdOf(H), refuses(409, "hold_applied", TOO_LATE));
+    const writing = w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [NOTICE]]);
+    w.flow.holdsChanged([hold(w, H, "read", NOTICE, "applied")], null);
+    posted.open();
+    expect(await writing).toEqual({ type: "held", holdId: H });
+    expect([sending(w), w.flow.strip.get()?.text, deletes(w.f)]).toEqual([[], TOO_LATE, [holdOf(H)]]);
+
+    const g = await world();
+    const held = gate(g.f, "POST", readOf(NOTICE), accepted(H, "read", NOTICE));
+    const dropping = g.flow.write({ type: "read" }, show(sample(NOTICE)));
+    await arrived(g.f, 1);
+    await g.flow.undo();
+    g.flow.holdsChanged([hold(g, H, "read", NOTICE, "dropped", because(g, "Not sent: gateway restarted"))], null);
+    held.open();
+    expect(await dropping).toEqual({ type: "held", holdId: H });
+    expect([sending(g), g.flow.strip.get()?.text, deletes(g.f)]).toEqual([[], "Not sent: gateway restarted", []]);
+  });
+
+  // A second Undo while one is under way undoes nothing older: the strip
+  // stops offering Undo at the first tap, and the write being undone keeps
+  // Undo's place until hera answers, before its 202 as after. Once that Undo
+  // has settled, the next takes the newest write still in its hold.
+  it("aSecondUndoWhileOneIsUnderWayUndoesNothingOlder", async () => {
+    const a = "11111111-2b4d-4e5f-8a9b-0c1d2e3f4a5b", b = "22222222-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
+    const w = await world();
+    w.f.on("POST", readOf(NOTICE), accepted(a, "read", NOTICE));
+    w.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, hold_id: b, receipt: null } });
+    w.f.on("DELETE", holdOf(a), cancelled(a, "read", NOTICE));
+    const deleting = gate(w.f, "DELETE", holdOf(b), cancelled(b, "answer", POLL));
+    await w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const first = w.flow.undo();
+    await arrived(w.f, 3);
+    expect(w.flow.strip.get(), "the strip stops offering Undo once one is under way").toBeNull();
+    await w.flow.undo();
+    deleting.open();
+    await first;
+    expect([deletes(w.f), sending(w)]).toEqual([[holdOf(b)], [NOTICE]]);
+    await w.flow.undo();
+    expect([deletes(w.f), sending(w)]).toEqual([[holdOf(b), holdOf(a)], []]);
+
+    const g = await world();
+    g.f.on("POST", readOf(NOTICE), accepted(a, "read", NOTICE));
+    g.f.on("DELETE", holdOf(b), cancelled(b, "answer", POLL));
+    const posted = gate(g.f, "POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, hold_id: b, receipt: null } });
+    await g.flow.write({ type: "read" }, show(sample(NOTICE)));
+    const answering = g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(g.f, 2);
+    await g.flow.undo();
+    await g.flow.undo();
+    posted.open();
+    expect(await answering).toEqual({ type: "held", holdId: b });
+    expect([deletes(g.f), sending(g)]).toEqual([[holdOf(b)], [NOTICE]]);
+  });
+
+  // The strip offers Undo only for a write that can still be undone: once
+  // its hold is applied, or dropped with no line to show, its Undo strip
+  // goes, so that no tap on it reaches an older write. The Swift's last
+  // write, a chat's Done for now, is W3's: its hold dropped with no reason is
+  // held here on a Not a question.
+  it("aSettledWriteTakesItsUndoStripWithIt", async () => {
+    const w = await world();
+    w.knobs.holdMs = 5000;
+    w.f.on("POST", readOf(NOTICE), accepted(H, "read", NOTICE, { due_at: "2026-11-07T22:20:10.000Z" }));
+    await w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    w.knobs.holdMs = 1000;
+    w.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, hold_id: H2, due_at: "2026-11-07T22:20:06.000Z" } });
+    expect(heldId(await w.flow.answer(show(sample(POLL)), "1", null, "screen"))).toBe(H2);
+    expect(w.flow.strip.get()?.undoable).toBe(true);
+    w.flow.holdsChanged([hold(w, H2, "answer", POLL, "applied")], null);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [NOTICE, POLL]]);
+    w.f.on("POST", readOf(NOTICE2), accepted(H3, "read", NOTICE2));
+    expect(heldId(await w.flow.write({ type: "noise" }, show(sample(NOTICE2))))).toBe(H3);
+    w.flow.holdsChanged([hold(w, H3, "read", NOTICE2, "dropped")], null);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [NOTICE, POLL]]);
+  });
+
+  // Each write on its way is tracked by itself, not by its item. A Mark read
+  // on an item whose answer is on its way, refused or accepted and settled,
+  // leaves the answer's `sending` mark and its receipt's tracking as they
+  // were, and a second answer is still refused with the answer's own line.
+  it("aWriteOnAnItemWithAnAnswerOnItsWayLeavesTheAnswerAlone", async () => {
+    const held = { state: "held", code: null, text: "Answered 1 \u00B7 Undo", at: null };
+    const w = await world();
+    w.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, answer_id: null, receipt: held } });
+    w.f.on("POST", readOf(POLL), refuses(409, "item_changed", CHANGED));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    const answerId = String(bodyOf(w.f, 0).answer_id);
+    expect(await w.flow.write({ type: "read" }, show(sample(POLL)))).toEqual(refusedWith(CHANGED));
+    expect(sending(w), "a refused Mark read leaves the answer's mark").toEqual([POLL]);
+    expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual(refusedWith("Answered 1 \u00B7 Undo"));
+    w.flow.itemsChanged([settled(POLL, answerId, "recorded", RECORDED)], null);
+    expect([sending(w), w.flow.strip.get()?.text], "the answer's receipt still settles it").toEqual([[], RECORDED]);
+
+    const g = await world();
+    g.f.on("POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, answer_id: null, receipt: held } });
+    g.f.on("POST", readOf(POLL), accepted(H2, "read", POLL));
+    await g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const id = String(bodyOf(g.f, 0).answer_id);
+    expect([heldId(await g.flow.write({ type: "read" }, show(sample(POLL)))), sending(g)]).toEqual([H2, [POLL]]);
+    expect(await g.flow.answer(show(sample(POLL)), "2", null, "screen"), "the first write's line").toEqual(refusedWith("Answered 1 \u00B7 Undo"));
+    g.flow.holdsChanged([hold(g, H2, "read", POLL, "applied")], null);
+    expect(sending(g), "the Mark read's hold applied, and the answer still waits for its receipt").toEqual([POLL]);
+    g.flow.itemsChanged([settled(POLL, id, "recorded", RECORDED)], null);
+    expect(sending(g), "the Mark read did not take the answer's tracking").toEqual([]);
+  });
+
+  // `op` on `target`, undone before its 202, and its request lost, with the
+  // DELETE of the hold H scripted; `reported` is reported while the call is
+  // out. The world, and what the write returned.
+  async function lostWriteAfterUndo(op: WriteOp, target: Item | null, path: string, reported: (w: World) => Hold[] = () => []): Promise<[World, FlowResult]> {
+    const w = await world();
+    const posted = gate(w.f, "POST", path, { fail: true });
+    w.f.on("DELETE", holdOf(H), cancelled(H, "read", POLL));
+    const writing = w.flow.write(op, target === null ? null : show(target));
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    w.flow.holdsChanged(reported(w), null);
+    posted.open();
+    return [w, await writing];
+  }
+
+  // Every held write that is not an answer takes the lost Undo's path. John
+  // undoes a Mark read, a Drop or a batch read before its 202, and the
+  // request is lost: hera may hold it, so the Undo waits for a sync, the
+  // items of a Mark read or a batch `sending` till then, and the strip says
+  // the device is offline. A held hold of the write's op on its target, the
+  // same ids for a batch, placed by this device, is taken and its DELETE goes
+  // at once, also when it was reported while the call was out; a hold of
+  // another op, another target, another batch or another device is not. A
+  // sync served at least 60 s after the request that brought no such hold
+  // drops it, with no DELETE. The Swift's case of a Digest, whose hold names
+  // a chat the device does not know, is W4's.
+  it("anUndoBeforeA202OfAnyWriteWhoseRequestIsLostWaitsForASync", async () => {
+    const held = (w: World, op: string, target: string, over: Partial<Hold> = {}): Hold => hold(w, H, op, target, "held", over);
+
+    const [w, result] = await lostWriteAfterUndo({ type: "read" }, sample(NOTICE), readOf(NOTICE));
+    expect([result, sending(w), deletes(w.f)]).toEqual([{ type: "uncertain", line: OFFLINE }, [NOTICE], []]);
+    expect(w.flow.strip.get()).toMatchObject({ text: OFFLINE, undoable: false });
+    w.flow.holdsChanged([held(w, "read", POLL), held(w, "unread", NOTICE), held(w, "read", NOTICE, { device_id: "0a1b2c3d4e5f" })], null);
+    await settle();
+    expect([sending(w), deletes(w.f)], "another target, op or device is not its hold").toEqual([[NOTICE], []]);
+    w.flow.holdsChanged([held(w, "read", NOTICE)], null);
+    await until(() => sending(w).length === 0);
+    expect(deletes(w.f)).toEqual([holdOf(H)]);
+
+    // Reported while the call was out: the DELETE goes once the Undo waits.
+    const [g] = await lostWriteAfterUndo({ type: "drop" }, sample(STQ), "/v1/items/" + STQ + "/drop", (one) => [held(one, "drop", STQ)]);
+    await until(() => deletes(g.f).length === 1);
+    expect([deletes(g.f), sending(g)]).toEqual([[holdOf(H)], []]);
+
+    // A batch's hold names its ids, in any order; another batch's is not its own.
+    const ids = [NOTICE, "page:fedcba9876543210fedcba9876543210"];
+    const [k] = await lostWriteAfterUndo({ type: "readBatch", ids }, null, "/v1/items/read");
+    k.flow.holdsChanged([held(k, "read-batch", NOTICE, { targets: [NOTICE] })], null);
+    await settle();
+    expect([deletes(k.f), sending(k)]).toEqual([[], ids]);
+    k.flow.holdsChanged([held(k, "read-batch", ids[1]!, { targets: [...ids].reverse() })], null);
+    await until(() => sending(k).length === 0);
+    expect(deletes(k.f)).toEqual([holdOf(H)]);
+
+    // No hold of it by a sync a minute on: it goes, with no DELETE.
+    const [m] = await lostWriteAfterUndo({ type: "read" }, sample(NOTICE), readOf(NOTICE));
+    m.flow.holdsChanged([], syncedAfter(m, 59));
+    expect(sending(m)).toEqual([NOTICE]);
+    m.flow.holdsChanged([], syncedAfter(m, 60));
+    expect([sending(m), deletes(m.f)]).toEqual([[], []]);
+  });
+
+  // hera took a write whose 2xx the device cannot read, so it is neither lost
+  // nor queued. It settles uncertain: C11.2's line for 2 s, with no Undo. A
+  // write with no receipt to wait for leaves `sending` at once. A DELETE's
+  // 2xx says the hold was dropped, read or not. These are the Swift's lines
+  // on a Mark read; its lines on an answer are answerFlow.test.ts's.
+  it("aTwoHundredTheDeviceCannotReadSettlesUncertain", async () => {
+    const w = await world();
+    w.f.on("POST", readOf(NOTICE), { status: 202, text: "" });
+    expect(await w.flow.write({ type: "read" }, show(sample(NOTICE)))).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([sending(w), w.flow.strip.get()], "the Mark read leaves sending at once").toEqual([[], outcome(w, UNCERTAIN, NOTICE, "warning")]);
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+
+    // A DELETE whose 200 cannot be read dropped the hold all the same.
+    const k = await world();
+    k.f.on("POST", readOf(NOTICE), accepted(H, "read", NOTICE));
+    k.f.on("DELETE", holdOf(H), { status: 200, text: "not json" });
+    await k.flow.write({ type: "read" }, show(sample(NOTICE)));
+    await k.flow.undo();
+    expect([sending(k), k.flow.strip.get(), deletes(k.f)]).toEqual([[], null, [holdOf(H)]]);
+  });
+
+  // For each item in `sending` the flow carries the line its bar reads, from
+  // the oldest write on its way to it: `Sending {key}` for an answer, and for
+  // any other write its own line, the device's at the tap, then the 202's
+  // `receipt.text`, without the ` \u00B7 Undo` the strip's button stands for.
+  // The line goes when the item leaves `sending`.
+  it("theFlowCarriesTheBarsLineForEachItemOnItsWay", async () => {
+    const w = await world();
+    const answeredGate = gate(w.f, "POST", answerOf(POLL), { status: 202, json: { ...ACCEPTED, answer_id: null, receipt: null } });
+    const receipt = { state: "held", code: null, text: "Marked read \u00B7 director (hera) \u00B7 Undo", at: null };
+    const marked = gate(w.f, "POST", readOf(NOTICE), accepted(H2, "read", NOTICE, { receipt }));
+    const answering = w.flow.answer(show(sample(POLL)), "2", null, "screen");
+    await arrived(w.f, 1);
+    const marking = w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    await arrived(w.f, 2);
+    expect([...w.flow.marks.get().sendingLines]).toEqual([[POLL, "Sending 2"], [NOTICE, "Marked read \u00B7 director"]]);
+    marked.open();
+    await marking;
+    expect(barLine(w, NOTICE), "the 202's receipt, without its Undo").toBe("Marked read \u00B7 director (hera)");
+    answeredGate.open();
+    await answering;
+    w.flow.holdsChanged([hold(w, H2, "read", NOTICE, "applied")], null);
+    expect([sending(w), [...w.flow.marks.get().sendingLines]]).toEqual([[POLL], [[POLL, "Sending 2"]]]);
+  });
+
+  // hera's replay of a write other than an answer whose hold it has pruned
+  // carries `due_at` null: the write is over, with no Undo and no countdown
+  // to a hold that ended long ago, and its items leave `sending`.
+  it("aReplayedWriteWhoseHoldIsGoneOffersNoUndo", async () => {
+    const w = await world();
+    w.f.on("POST", readOf(POLL), accepted(H, "read", POLL, { due_at: null, replayed: true }));
+    expect(await w.flow.write({ type: "read" }, show(sample(POLL)))).toEqual({ type: "held", holdId: H });
+    expect(w.flow.strip.get()).toMatchObject({ undoable: false, untilMs: w.clock.now() + 2000 });
+    expect([w.flow.strip.get()?.text.startsWith("Marked read"), sending(w)]).toEqual([true, []]);
+  });
+});
+
+describe("Reply, the held Chat and the other writes: this client's own", () => {
+  // The condition of a steward's letter is judged at the tap as hera judges
+  // it, so that one hera would refuse never leaves the device.
+  it("aConditionHeraWouldRefuseIsRefusedAtTheTap", async () => {
+    const w = await world(), steward = show(sample(STQ));
+    for (const [condition, line] of [["y".repeat(301), "Too long: at most 300 characters."], ["  ", "Nothing to send."], ["a\nb", ONE_LINE]] as const) {
+      expect(await w.flow.answer(steward, "A", condition, "screen"), line).toEqual(refusedWith(line));
+      expect(w.flow.strip.get(), line).toEqual(outcome(w, line, STQ));
+    }
+    expect([w.f.requests, sending(w), await w.outbox.all()]).toEqual([[], [], []]);
+    // Offline, a condition hera would refuse is not queued either.
+    w.knobs.offline = true;
+    expect(await w.flow.answer(steward, "A", "y".repeat(301), "screen")).toEqual(refusedWith("Too long: at most 300 characters."));
+    expect(await w.outbox.all()).toEqual([]);
+  });
+
+  // The strip shows a Reply's line in the frame of the tap, and the item is
+  // `sending` at once, before the digest is computed and anything is sent.
+  it("theReplysLineShowsAtTheTap", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    const replying = w.flow.reply(show(dialog(POLL)), "Both.");
+    expect(w.flow.strip.get()).toEqual({ text: REPLIED, undoable: true, tone: "neutral", target: POLL, untilMs: null, holdId: null });
+    expect([sending(w), w.f.requests.length]).toEqual([[POLL], 0]);
+    // A second Reply, and an answer, to the item on its way are refused with its line.
+    expect(await w.flow.answer(show(dialog(POLL)), "1", null, "screen")).toEqual(refusedWith(REPLIED));
+    expect(await replying).toEqual({ type: "held", holdId: H });
+    expect(w.f.requests.length).toBe(1);
+  });
+
+  // A Positron item's title is not named by the held line of a write on the
+  // item while its text is withheld.
+  it("aWithheldPositronItemsReplyIsRefusedAndItsTextStaysInMemory", async () => {
+    const w = await world();
+    const withheld = withReply(dialog(POSITRON), { enabled: true, via: "router-text", reason: null });
+    expect(shownTitle(withheld)).toBeNull();
+    // Withheld, the item has no document to digest: the Reply is refused, and its text is kept in memory only.
+    expect(await w.flow.reply(show(withheld), "Both.")).toEqual(refusedWith(PANE));
+    expect([draftOf(w, POSITRON)?.positron, await w.drafts.get(POSITRON), w.f.requests]).toEqual([true, null, []]);
+  });
+
+  // A Reply never waits in the outbox, whatever the item's risk, and neither
+  // does a Reply to a Positron item: both go at once while hera is heard.
+  it("aRiskyAndAPositronReplyGoAtOnceAndAreNeverQueued", async () => {
+    const risky = withReply(dialog(PERMISSION), { enabled: true, via: "router-text", reason: null });
+    for (const it of [risky, dialog(POLL, { positron: true })]) {
+      const w = await world();
+      w.f.on("POST", replyOf(it.id), takes("reply", it.id, H, "Replied \u00B7 Undo"));
+      expect(heldId(await w.flow.reply(show(it), "Both.")), it.id).toBe(H);
+      expect([await w.outbox.all(), queued(w)], it.id).toEqual([[], []]);
+      const lost = await world();
+      lost.f.on("POST", replyOf(it.id), { fail: true });
+      expect(await lost.flow.reply(show(it), "Both."), it.id).toEqual(refusedWith(NOT_SENT));
+      expect([await lost.outbox.all(), queued(lost), sending(lost)], it.id).toEqual([[], [], []]);
+    }
+  });
+
+  // A Reply whose request was never sent, its target refused before anything
+  // was signed, is refused at once with the text kept: nothing is marked
+  // uncertain, and its id is bound to nothing.
+  it("aReplyThatWasNeverSentKeepsItsText", async () => {
+    const w = await world({ client: { call: () => Promise.reject(new Error("never sent")) } });
+    expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith(PANE));
+    expect([keptDraft(w, POLL).text, keptDraft(w, POLL).line, sending(w)]).toEqual(["Both.", PANE, []]);
+    expect(w.flow.strip.get()).toEqual(outcome(w, PANE, POLL));
+  });
+
+  // A proxy's answer of 500 or more, which brings no body of C0.6's, is no
+  // refusal of hera's (the design, 7.5 and section 4): hera may have taken
+  // the text, so it is kept under its message id with `Not sent \u00B7 Send`,
+  // as after a call that got no answer, and goes again under that id, which
+  // hera replays. hera's own refusal keeps its line.
+  it("aProxysAnswerOfFiveHundredOrMoreKeepsTheTextUnderItsId", async () => {
+    const w = await world();
+    w.f.on("POST", replyOf(POLL), { status: 502, text: BAD_GATEWAY });
+    expect(await w.flow.reply(show(dialog(POLL)), "Both, one migration.")).toEqual(refusedWith(NOT_SENT));
+    const kept = keptDraft(w, POLL);
+    expect([kept.text, kept.line, sending(w), await w.outbox.all()]).toEqual(["Both, one migration.", NOT_SENT, [], []]);
+    expect(w.flow.strip.get()).toEqual(outcome(w, NOT_SENT, POLL));
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED, { replayed: true }));
+    expect(heldId(await w.flow.reply(show(dialog(POLL)), "Both, one migration."))).toBe(H);
+    expect(idsTo(w.f, replyOf(POLL))).toEqual([kept.messageId, kept.messageId]);
+
+    // A No, then chat's text likewise.
+    const c = await world();
+    c.f.on("POST", chatOf(PERMISSION), { status: 502, text: BAD_GATEWAY });
+    expect(await c.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false)).toEqual(notHeld(refusedWith(NOT_SENT)));
+    expect([keptDraft(c, PERMISSION).line, keptDraft(c, PERMISSION).form, sending(c)]).toEqual([NOT_SENT, "noThenChat", []]);
+
+    // Any other write is told `Offline`, as one whose call got no answer.
+    const r = await world();
+    r.f.on("POST", readOf(NOTICE), { status: 502, text: BAD_GATEWAY });
+    expect(await r.flow.write({ type: "read" }, show(sample(NOTICE)))).toEqual(refusedWith(OFFLINE));
+
+    // hera's own 500 is its word: the line is hera's.
+    const g = await world();
+    g.f.on("POST", replyOf(POLL), refuses(500, "internal", "Gateway error: nothing sent."));
+    expect(await g.flow.reply(show(dialog(POLL)), "Both.")).toEqual(refusedWith("Gateway error: nothing sent."));
+    expect(keptDraft(g, POLL).line).toBe("Gateway error: nothing sent.");
+  });
+
+  // After hera's 409 `item_changed` the flow reads the item again, and the
+  // sheet shows and sends against that copy while it is no older than the
+  // item it was opened on; hera's taking a write on the item lets it go.
+  it("afterItemChangedTheSheetShowsTheItemReadAgain", async () => {
+    const w = await world();
+    const now = { ...(parseJson(fixture("c17-poll-r6")) as Record<string, unknown>), rev: 3, ask: "Write both migrations now?" };
+    w.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
+    w.f.on("GET", wholeOf(POLL), { status: 200, json: { item: now } });
+    const opened = dialog(POLL);
+    expect(w.flow.sheetItem(opened)).toBe(opened);
+    expect(await w.flow.reply(show(opened), "Both.")).toEqual(refusedWith(CHANGED));
+    expect(w.f.requests.map((request) => request.method + " " + request.path)).toEqual(["POST " + replyOf(POLL), "GET " + wholeOf(POLL)]);
+    const read = w.flow.sheetItem(opened);
+    expect([read.rev, read.ask, keptDraft(w, POLL).text]).toEqual([3, "Write both migrations now?", "Both."]);
+    // A newer snapshot than the copy read stands for itself.
+    const newer = dialog(POLL, { rev: 4 });
+    expect(w.flow.sheetItem(newer)).toBe(newer);
+    // The Reply sent against the copy carries its digest, and hera's 202 lets the copy go.
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    expect(heldId(await w.flow.reply(show(read), "Both."))).toBe(H);
+    expect(sentTo(w.f, replyOf(POLL))[1]?.display_digest).toBe(await digestOfItem(read));
+    expect(w.flow.sheetItem(opened)).toBe(opened);
+
+    // A read that brings nothing leaves the item as the sheet has it, and a Positron copy goes at the purge.
+    const g = await world();
+    g.f.on("POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
+    g.f.on("GET", wholeOf(POLL), { fail: true });
+    await g.flow.reply(show(opened), "Both.");
+    expect(g.flow.sheetItem(opened)).toBe(opened);
+    g.f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...now, positron: true } } });
+    await g.flow.reply(show(opened), "Both.");
+    expect([g.flow.sheetItem(opened).positron, draftOf(g, POLL)?.positron, await g.drafts.get(POLL)]).toEqual([true, true, null]);
+    g.flow.forgetPositronDrafts();
+    expect([g.flow.sheetItem(opened), draftOf(g, POLL)]).toEqual([opened, null]);
+  });
+
+  // Chat via `conductor` or `discussion` types nothing, so nothing is held:
+  // hera names the chat, and the flow shows no strip and marks nothing.
+  it("aChatThatTypesNothingIsOpenedNotHeld", async () => {
+    const w = await world(), steward = dialog(STQ);
+    w.f.on("POST", chatOf(STQ), { status: 200, json: { chat_id: "chat:6f7a8b9c-1794003700", created: true } });
+    expect(await w.flow.openChat(steward)).toEqual({ type: "opened", chatId: "chat:6f7a8b9c-1794003700" });
+    expect([textOf(w.f.requests[0]!), w.flow.strip.get(), sending(w)]).toEqual(["{}", null, []]);
+    // hera's refusal is the line, as it stands; no answer at all is the offline line.
+    w.f.on("POST", chatOf(STQ), refuses(422, "chat_unavailable", "No chat for that session."));
+    expect(await w.flow.openChat(steward)).toEqual(refusedWith("No chat for that session."));
+    w.f.on("POST", chatOf(STQ), { fail: true });
+    expect(await w.flow.openChat(steward)).toEqual(refusedWith(OFFLINE));
+    expect(w.flow.strip.get()).toBeNull();
+    // A Chat that types into the session is no call of this kind, nor is one hera disabled.
+    expect(await w.flow.openChat(dialog(POLL))).toEqual(refusedWith(NEEDS_PANE));
+    expect(await w.flow.openChat(withChat(steward, { enabled: false, via: null, reason: "Answer in Discord for now" }))).toEqual(refusedWith("Answer in Discord for now"));
+    expect(posts(w.f).length).toBe(3);
+  });
+
+  // The pairing ended: every write is refused before anything is signed, the
+  // drafts go from the flow, and nothing more is written to the store.
+  it("aClosedFlowRefusesEveryWriteAndKeepsNoDraft", async () => {
+    const w = await world();
+    w.flow.keepTyping("Rename only", dialog(POLL), "reply");
+    expect(await w.drafts.get(POLL)).toBe("Rename only");
+    w.flow.close();
+    const revoked = refusedWith("This device was revoked.");
+    expect(w.flow.sheetDrafts.get().size).toBe(0);
+    expect(await w.flow.reply(show(dialog(POLL)), "Both.")).toEqual(revoked);
+    expect(await w.flow.heldChat(show(dialog(PERMISSION)), FAST_TESTS, false)).toEqual(notHeld(revoked));
+    expect(await w.flow.write({ type: "read" }, show(sample(NOTICE)))).toEqual(revoked);
+    expect(await w.flow.openChat(dialog(STQ))).toEqual(revoked);
+    w.flow.keepTyping("Both.", dialog(POLL), "reply");
+    expect(w.flow.sheetDraft(dialog(POLL), "reply")).toBeNull();
+    await settle();
+    expect([w.flow.sheetDrafts.get().size, w.f.requests, await w.drafts.get(POLL)]).toEqual([0, [], "Rename only"]);
+  });
+
+  // A reply that comes back for a call made before the pairing ended is dropped: nothing of it is kept or shown.
+  it("aReplysAnswerAfterThePairingEndedIsDropped", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", replyOf(POLL), takes("reply", POLL, H, REPLIED));
+    const replying = w.flow.reply(show(dialog(POLL)), "Both.");
+    await arrived(w.f, 1);
+    w.flow.close();
+    posted.open();
+    expect(await replying).toEqual(refusedWith("This device was revoked."));
+    expect([w.flow.strip.get(), sending(w), w.flow.sheetDrafts.get().size]).toEqual([null, [], 0]);
+  });
+
+  // John's typing wins over a draft the flow was still looking for in the store.
+  it("aKeystrokeBeforeTheStoredDraftIsReadKeepsTheKeystroke", async () => {
+    const w = await world();
+    w.flow.keepTyping("Rename only", dialog(POLL), "reply");
+    await settle();
+    const g = await world({}, w.db);
+    expect(g.flow.sheetDraft(dialog(POLL), "reply")).toBeNull();
+    g.flow.keepTyping("R", dialog(POLL), "reply");
+    await settle();
+    expect([draftOf(g, POLL)?.text, await g.drafts.get(POLL)]).toEqual(["R", "R"]);
+    // And a text he cleared while the look was out stays cleared.
+    const h = await world({}, w.db);
+    h.flow.keepTyping("Rename only", dialog(POLL), "reply");
+    await settle();
+    const k = await world({}, w.db);
+    k.flow.sheetDraft(dialog(POLL), "reply");
+    k.flow.keepTyping("", dialog(POLL), "reply");
+    await settle();
+    expect([draftOf(k, POLL), await k.drafts.get(POLL)]).toEqual([null, null]);
+  });
+
+  // A stored draft comes back only into the sheet its item now takes text
+  // in, and never over an answer whose receipt keeps the text.
+  it("aStoredDraftComesBackOnlyIntoItsItemsSheet", async () => {
+    const w = await world();
+    w.flow.keepTyping("Rename only", dialog(POLL), "reply");
+    await settle();
+    const g = await world({}, w.db);
+    g.flow.sheetDraft(dialog(POLL), "noThenChat");
+    await settle();
+    expect(draftOf(g, POLL)).toBeNull();
+    const recorded = answered("6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", "Rename only", "recorded", { line: RECORDED });
+    g.flow.sheetDraft(recorded, "reply");
+    await settle();
+    expect(draftOf(g, POLL)).toBeNull();
+    // The store's text, John's latest, is preferred to the text of the answer hera refused.
+    const refusedItem = answered("6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b", "Rename", "refused", { line: MISMATCH });
+    g.flow.sheetDraft(refusedItem, "reply");
+    await settle();
+    expect(draftOf(g, POLL)).toMatchObject({ text: "Rename only", line: MISMATCH });
+  });
+
+  // The store holds no text of a Positron item after each of this task's
+  // flows on one: a Reply refused offline, typed on, lost, and put back by
+  // an Undo.
+  it("noStoreHoldsAPositronItemsTextAfterItsFlows", async () => {
+    const w = await world(), positron = dialog(POLL, { positron: true });
+    w.knobs.offline = true;
+    await w.flow.reply(show(positron), "gpu-3 first");
+    w.flow.keepTyping("gpu-3 first, then gpu-4", positron, "reply");
+    w.knobs.offline = false;
+    w.f.on("POST", replyOf(POLL), { fail: true });
+    await w.flow.reply(show(positron), "gpu-3 first, then gpu-4");
+    w.f.on("POST", replyOf(POLL), takes("reply", POLL, H, "Replied \u00B7 Undo"));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "reply", POLL));
+    await w.flow.reply(show(positron), "gpu-3 first, then gpu-4");
+    await w.flow.undo();
+    expect(draftOf(w, POLL)).toMatchObject({ text: "gpu-3 first, then gpu-4", positron: true });
+    await settle();
+    for (const name of STORES) for (const record of await requested(w.db.transaction(name).objectStore(name).getAll())) expect(JSON.stringify(record), name).not.toContain("gpu-3");
+  });
+
+  // The Positron poll once its text is fetched: stream-basic's, with the text
+  // set of the sample `positron-text`, and a Reply enabled.
+  function fetchedPositron(): Item {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = sample(POSITRON);
+    return withReply({ ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } },
+      { enabled: true, via: "router-text", reason: null });
+  }
+
+  // C1.6, as AnswerFlow.swift's `withholdPositronTitles`: a line the device
+  // composed with the title of a Positron item it had fetched names no title
+  // of it once the text is purged, in the strip, in the bar's line of the
+  // write on its way and in the line a second answer is refused with; and a
+  // line withheld stays so, whatever hera's 202 reads.
+  it("aPositronTitleLeavesTheFlowsLinesAndTheStripAtThePurge", async () => {
+    const w = await world(), fetched = fetchedPositron();
+    const titled = "Marked read \u00B7 pos-train \u00B7 Undo", withheld = "Marked read \u00B7 Positron item \u00B7 Undo";
+    const read = gate(w.f, "POST", readOf(POSITRON), accepted(H, "read", POSITRON, { receipt: { state: "held", code: null, text: titled, at: null } }));
+    const marking = w.flow.write({ type: "read" }, show(fetched));
+    await arrived(w.f, 1);
+    expect(w.flow.strip.get()).toMatchObject({ text: titled, undoable: true, target: POSITRON });
+    expect(barLine(w, POSITRON)).toBe("Marked read \u00B7 pos-train");
+    expect(await w.flow.answer(show(fetched), "1", null, "screen")).toEqual(refusedWith(titled));
+    w.flow.withholdPositronTitles();
+    expect(w.flow.strip.get()).toMatchObject({ text: withheld, undoable: true, target: POSITRON });
+    expect(barLine(w, POSITRON)).toBe("Marked read \u00B7 Positron item");
+    expect(await w.flow.answer(show(fetched), "1", null, "screen")).toEqual(refusedWith(withheld));
+    read.open();
+    expect(await marking).toEqual({ type: "held", holdId: H });
+    expect(w.flow.strip.get()).toMatchObject({ text: withheld, undoable: true, holdId: H });
+    expect(barLine(w, POSITRON)).toBe("Marked read \u00B7 Positron item");
+
+    // A Reply's line names no title at all for an item whose title is not shown (C11.0).
+    const r = await world();
+    const replying = gate(r.f, "POST", replyOf(POSITRON), takes("reply", POSITRON, H2, "Replied \u00B7 Undo"));
+    const sent = r.flow.reply(show(fetched), "gpu-3 first");
+    await arrived(r.f, 1);
+    expect(r.flow.strip.get()?.text).toBe("Replied \u00B7 pos-train \u00B7 Undo");
+    r.flow.withholdPositronTitles();
+    expect(r.flow.strip.get()?.text).toBe("Replied \u00B7 Undo");
+    replying.open();
+    await sent;
+
+    // An outcome that shows the device's own line, of a write hera replays with no hold and no receipt, is withheld as the write's is.
+    const o = await world();
+    o.f.on("POST", readOf(POSITRON), accepted(H3, "read", POSITRON, { due_at: null, replayed: true }));
+    await o.flow.write({ type: "noise" }, show(fetched));
+    expect(o.flow.strip.get()).toEqual(outcome(o, "Noise \u00B7 pos-train \u00B7 Undo", POSITRON));
+    o.flow.withholdPositronTitles();
+    expect(o.flow.strip.get()).toEqual(outcome(o, "Noise \u00B7 Positron item \u00B7 Undo", POSITRON));
+
+    // A personal item's line, and a Positron item's that was composed while its text was withheld, stand.
+    const p = await world();
+    p.f.on("POST", readOf(POLL), { hang: true });
+    void p.flow.write({ type: "read" }, show(sample(POLL)));
+    await arrived(p.f, 1);
+    p.flow.withholdPositronTitles();
+    expect(p.flow.strip.get()?.text).toBe("Marked read \u00B7 ares-pipeline \u00B7 Undo");
+    expect(barLine(p, POLL)).toBe("Marked read \u00B7 ares-pipeline");
+  });
+
+  // The purge as the session makes it (C1.6): the flow forgets its Positron drafts and withholds its titles.
+  const purge = (w: World): void => {
+    w.flow.forgetPositronDrafts();
+    w.flow.withholdPositronTitles();
+  };
+
+  // C1.6: a read begun before a purge keeps nothing when it returns after
+  // it. The flow's own read of an item, after hera's 409 `item_changed` on a
+  // Reply, belongs to the tap that led to it: a purge that came since the
+  // tap, while the POST was out or while the read was, leaves the Positron
+  // copy unkept, so that the sheet of a hidden page draws no Positron words
+  // again. A Positron draft the purge could not yet know, of an item the
+  // read shows to be Positron's now, goes as the purge would have taken it.
+  // A personal item's copy is kept across a purge, as its draft is.
+  it("aPositronCopyReadAgainAcrossAPurgeIsNotKept", async () => {
+    const fetched = fetchedPositron(), stored = sample(POSITRON);
+    const whole: Scripted = { status: 200, json: { item: { ...fetched, rev: fetched.rev + 1 } } };
+    const paths = (w: World): string[] => w.f.requests.map((request) => request.method + " " + request.path);
+
+    // The purge while the read is out.
+    const w = await world();
+    w.f.on("POST", replyOf(POSITRON), refuses(409, "item_changed", CHANGED));
+    const reading = gate(w.f, "GET", wholeOf(POSITRON), whole);
+    const sent = w.flow.reply(show(fetched), "gpu-3 first");
+    await arrived(w.f, 2);
+    purge(w);
+    reading.open();
+    expect(await sent).toEqual(refusedWith(CHANGED));
+    expect(paths(w)).toEqual(["POST " + replyOf(POSITRON), "GET " + wholeOf(POSITRON)]);
+    expect(w.flow.sheetItem(stored), "the purge during the read").toBe(stored);
+    expect(draftOf(w, POSITRON)).toBeNull();
+
+    // The purge while the POST is out, the read begun after it.
+    const g = await world();
+    const posting = gate(g.f, "POST", replyOf(POSITRON), refuses(409, "item_changed", CHANGED));
+    g.f.on("GET", wholeOf(POSITRON), whole);
+    const posted = g.flow.reply(show(fetched), "gpu-3 first");
+    await arrived(g.f, 1);
+    purge(g);
+    posting.open();
+    expect(await posted).toEqual(refusedWith(CHANGED));
+    expect(paths(g)).toEqual(["POST " + replyOf(POSITRON), "GET " + wholeOf(POSITRON)]);
+    expect(g.flow.sheetItem(stored), "the purge during the POST").toBe(stored);
+    expect(draftOf(g, POSITRON)).toBeNull();
+
+    // With no purge since the tap the copy is kept, until the next purge.
+    const c = await world();
+    c.f.on("POST", replyOf(POSITRON), refuses(409, "item_changed", CHANGED));
+    c.f.on("GET", wholeOf(POSITRON), whole);
+    purge(c);                                                                           // an earlier purge is no purge of this tap
+    expect(await c.flow.reply(show(fetched), "gpu-3 first")).toEqual(refusedWith(CHANGED));
+    expect([c.flow.sheetItem(stored).withheld, c.flow.sheetItem(stored).rev, draftOf(c, POSITRON)?.positron]).toEqual([false, fetched.rev + 1, true]);
+    purge(c);
+    expect([c.flow.sheetItem(stored), draftOf(c, POSITRON)]).toEqual([stored, null]);
+
+    // A personal item the read shows to be Positron's now, across a purge: no copy, and its draft goes from memory and from the store.
+    const opened = dialog(POLL);
+    const now = { ...(parseJson(fixture("c17-poll-r6")) as Record<string, unknown>), rev: 3, ask: "Write both migrations now?" };
+    const t = await world();
+    const turning = gate(t.f, "POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
+    t.f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...now, positron: true } } });
+    const turned = t.flow.reply(show(opened), "Both.");
+    await arrived(t.f, 1);
+    await settle();
+    expect(await t.drafts.get(POLL), "the personal draft is mirrored while the call is out").toBe("Both.");
+    purge(t);
+    turning.open();
+    await turned;
+    await settle();
+    expect([t.flow.sheetItem(opened), draftOf(t, POLL), await t.drafts.get(POLL)]).toEqual([opened, null, null]);
+
+    // A personal item's copy is kept across a purge, and its draft with it.
+    const p = await world();
+    const personal = gate(p.f, "POST", replyOf(POLL), refuses(409, "item_changed", CHANGED));
+    p.f.on("GET", wholeOf(POLL), { status: 200, json: { item: now } });
+    const kept = p.flow.reply(show(opened), "Both.");
+    await arrived(p.f, 1);
+    purge(p);
+    personal.open();
+    await kept;
+    expect([p.flow.sheetItem(opened).rev, draftOf(p, POLL)?.text]).toEqual([3, "Both."]);
+  });
+
+  // A Reply's and a No, then chat's tap waits once before its call, for the
+  // digest, and sets the draft the call carries after that wait. A purge
+  // inside it finds no such draft to forget: so for text that is a Positron
+  // item's the write then goes under its message id and carries nothing, and
+  // a lost call, hera's refusal or an Undo puts nothing back, as after a
+  // purge that came once the POST was out (C1.6).
+  it("aPositronDraftIsNotSetAfterAPurgeThatCameInsideTheTap", async () => {
+    const fetched = fetchedPositron();
+
+    // The call lost.
+    const w = await world();
+    w.f.on("POST", replyOf(POSITRON), { fail: true });
+    w.flow.keepTyping("gpu-3 first", fetched, "reply");
+    const typed = keptDraft(w, POSITRON).messageId;
+    const sent = w.flow.reply(show(fetched), "gpu-3 first");
+    expect(w.f.requests, "the tap still waits for its digest").toEqual([]);
+    purge(w);
+    expect(draftOf(w, POSITRON)).toBeNull();
+    expect(await sent).toEqual(refusedWith(NOT_SENT));
+    expect([draftOf(w, POSITRON), sending(w), posts(w.f).length]).toEqual([null, [], 1]);
+    expect(idsTo(w.f, replyOf(POSITRON))[0], "the purged draft's id is not carried on").not.toBe(typed);
+
+    // hera's refusal.
+    const r = await world();
+    r.f.on("POST", replyOf(POSITRON), refuses(422, "not_answerable", NEEDS_PANE));
+    const refusedReply = r.flow.reply(show(fetched), "gpu-3 first");
+    purge(r);
+    expect(await refusedReply).toEqual(refusedWith(NEEDS_PANE));
+    expect(draftOf(r, POSITRON)).toBeNull();
+
+    // The Reply held, then undone.
+    const u = await world();
+    u.f.on("POST", replyOf(POSITRON), takes("reply", POSITRON, H, "Replied \u00B7 Undo"));
+    u.f.on("DELETE", holdOf(H), cancelled(H, "reply", POSITRON));
+    const held = u.flow.reply(show(fetched), "gpu-3 first");
+    purge(u);
+    expect(heldId(await held)).toBe(H);
+    expect(await u.flow.undo()).toEqual({ type: "undone" });
+    expect([draftOf(u, POSITRON), sending(u)]).toEqual([null, []]);
+
+    // A No, then chat's text on a Positron item, the call lost.
+    const n = await world(), positron = dialog(PERMISSION, { positron: true });
+    n.f.on("POST", chatOf(PERMISSION), { fail: true });
+    const chat = n.flow.heldChat(show(positron), FAST_TESTS, false);
+    purge(n);
+    expect(await chat).toEqual(notHeld(refusedWith(NOT_SENT)));
+    expect([draftOf(n, PERMISSION), posts(n.f).length]).toEqual([null, 1]);
+
+    // A draft that turned Positron, sent on a version shown before it did: nothing of it is set, in memory or in the store.
+    const t = await world();
+    t.f.on("POST", replyOf(POLL), { fail: true });
+    t.flow.keepTyping("Both.", dialog(POLL, { positron: true }), "reply");
+    const old = t.flow.reply(show(dialog(POLL)), "Both.");
+    purge(t);
+    expect(await old).toEqual(refusedWith(NOT_SENT));
+    await settle();
+    expect([draftOf(t, POLL), await t.drafts.get(POLL)]).toEqual([null, null]);
+
+    // A text whose digest cannot be computed is kept with its line, but not a Positron item's after such a purge.
+    const undigested = { ...fetched, ask: "Retry the shard \uD800" };
+    const d = await world();
+    expect(await d.flow.reply(show(undigested), "gpu-3 first")).toEqual(refusedWith(PANE));
+    expect(keptDraft(d, POSITRON).line).toBe(PANE);
+    const e = await world();
+    const failing = e.flow.reply(show(undigested), "gpu-3 first");
+    purge(e);
+    expect(await failing).toEqual(refusedWith(PANE));
+    expect([draftOf(e, POSITRON), e.f.requests]).toEqual([null, []]);
+
+    // A personal item's draft is set as ever: the purge is of Positron text alone.
+    const p = await world();
+    p.f.on("POST", replyOf(POLL), { fail: true });
+    const personal = p.flow.reply(show(dialog(POLL)), "Both.");
+    purge(p);
+    expect(await personal).toEqual(refusedWith(NOT_SENT));
+    await settle();
+    expect([keptDraft(p, POLL).text, keptDraft(p, POLL).line, await p.drafts.get(POLL)]).toEqual(["Both.", NOT_SENT, "Both."]);
+  });
+
+  // A live answer whose call was lost keeps its write while its entry waits
+  // in the outbox, and the write marks its item, so that the sheet looks for
+  // no earlier draft meanwhile. Once the entry has left the outbox another
+  // way than by this flow's own send or Undo, by John's Discard under the
+  // review or by another window's flush, the write is let go at the next
+  // reading of the outbox, and the item's sheet finds the draft an earlier
+  // visit left in the store.
+  it("aQueuedWriteIsLetGoOnceItsEntryHasLeftTheOutbox", async () => {
+    const lost = async (db?: IDBDatabase): Promise<World> => {
+      const w = await world({}, db);
+      w.f.on("POST", answerOf(POLL), { fail: true });
+      expect(await w.flow.answer(show(dialog(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+      return w;
+    };
+    const restored = async (w: World): Promise<string | undefined> => {
+      await w.drafts.set(POLL, "Rename only", { positron: false });                     // what an earlier visit left
+      expect(w.flow.sheetDraft(dialog(POLL), "reply")).toBeNull();
+      await settle();
+      await settle();
+      return draftOf(w, POLL)?.text;
+    };
+
+    // While the answer waits, its write marks the item: the sheet looks for nothing.
+    const waiting = await lost();
+    await waiting.clock.advance(700_000);
+    await waiting.flow.refreshQueued();
+    expect([queued(waiting), await restored(waiting)]).toEqual([[POLL], undefined]);
+
+    // Discarded from the review.
+    const w = await lost();
+    await w.clock.advance(700_000);
+    const review = await w.flow.review();
+    await w.flow.discardReviewed(review[0]!.id);
+    expect([queued(w), sending(w), await w.outbox.all()]).toEqual([[], [], []]);
+    expect(await restored(w)).toBe("Rename only");
+
+    // Sent by another window: the entry is gone at this window's next reading, past its Queued strip's 2 s.
+    const a = await lost();
+    const b = await world({}, a.db);
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    await b.flow.flush();
+    expect([posts(b.f).length, await a.outbox.all()]).toEqual([1, []]);
+    await a.clock.advance(2_000);
+    await a.flow.refreshQueued();
+    expect(await restored(a)).toBe("Rename only");
+  });
+
+  // The Undo's tap tells of the write it takes, by its answer's id and what
+  // it is to, before anything waits: the session counts a swipe answer's Undo
+  // by it (S5.6). An Undo that takes nothing tells of none.
+  it("anUndoTellsOfTheWriteItTakesAtTheTap", async () => {
+    const told: [string | null, string][] = [];
+    const w = await world({ onUndo: (answerId, target) => { told.push([answerId, target]); } });
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    expect(told).toEqual([]);
+    w.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    const undoing = gate(w.f, "DELETE", holdOf(H), cancelled(H, "answer", POLL));
+    await w.flow.answer(show(sample(POLL)), "1", null, "swipe", A);
+    const undone = w.flow.undo();
+    expect(told, "told at the tap, while the DELETE is out").toEqual([[A, POLL]]);
+    expect(await w.flow.undo(), "a second tap takes nothing").toEqual({ type: "nothing" });
+    undoing.open();
+    expect(await undone).toEqual({ type: "undone" });
+    expect(told).toEqual([[A, POLL]]);
+    // A write that is no answer has no answer id.
+    w.f.on("POST", readOf(NOTICE), accepted(H2, "read", NOTICE));
+    w.f.on("DELETE", holdOf(H2), cancelled(H2, "read", NOTICE));
+    await w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect(told).toEqual([[A, POLL], [null, NOTICE]]);
+  });
+});

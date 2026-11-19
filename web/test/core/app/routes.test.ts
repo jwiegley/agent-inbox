@@ -1,0 +1,263 @@
+// Routes, what history.state may keep, the title and the layout by width (the
+// design, section 8: E16, D17, P9). A path names a root or an opaque tag and
+// nothing else; history.state keeps the four identifiers of C0.5, the
+// client's own word for a screen and a screen's own number, each checked
+// before it is kept, and never a word of a session's or John's; the
+// title is the client's own words and a count; and a window's width gives one
+// of three layouts. The words planted in the second test are what a session or
+// John might have written: none of them may come back.
+import { describe, expect, it } from "vitest";
+import { layoutFor } from "../../../src/core/app/layout";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../../../src/core/app/routes";
+import type { HistoryPort } from "../../../src/core/app/routes";
+
+// A history that records what is written to it, each call as [how, state, unused, url].
+function recordedHistory(state: unknown): { history: HistoryPort; calls: unknown[][] } {
+  const calls: unknown[][] = [];
+  return {
+    calls,
+    history: {
+      state,
+      pushState: (...args) => void calls.push(["push", ...args]),
+      replaceState: (...args) => void calls.push(["replace", ...args]),
+    },
+  };
+}
+
+describe("routes", () => {
+  it("a path names a root or an opaque tag, and nothing else (E16)", () => {
+    expect(parseRoute("/")).toEqual({ name: "stream" });
+    for (const name of ["stream", "history", "fleet", "health", "settings", "pair"] as const) {
+      expect(parseRoute("/" + name)).toEqual({ name });
+      expect(routePath({ name })).toBe("/" + name);
+    }
+    expect(parseRoute("/item/4eb450bb3e22b520")).toEqual({ name: "item", tag: "4eb450bb3e22b520" });
+    expect(routePath({ name: "item", tag: "4eb450bb3e22b520" })).toBe("/item/4eb450bb3e22b520");
+    for (const bad of ["/item/4EB450BB3E22B520", "/item/4eb450bb3e22b52", "/item/4eb450bb3e22b520/", "/item/qna:2b3b5c56de32", "/item/",
+                       "/stream/", "/Stream", "/v1/sync", "/assets/a.js", "", "stream", "/item/4eb450bb3e22b520?x=1"]) expect(parseRoute(bad), bad).toBeNull();
+  });
+
+  it("a name every object inherits is no root, and item alone is no route", () => {
+    for (const bad of ["/constructor", "/__proto__", "/toString", "/item", "//", "/ ", "/stream\n"]) expect(parseRoute(bad), JSON.stringify(bad)).toBeNull();
+  });
+});
+
+describe("what history.state keeps", () => {
+  it("history.state keeps identifiers and a number, and drops every word (D17, P9)", () => {
+    const ids = { v: 1, item_id: "stq:nix-steward:nix-4", session_id: "48d63b54-1793914207", steward: "nix-steward", topic: "dev-fleet", scroll: 120 };
+    expect(cleanHistoryState(ids)).toEqual(ids);
+    expect(cleanHistoryState({ item_id: "Shall I pin nixpkgs?", session_id: "ares pipeline", steward: "nix", topic: "Dev Fleet", scroll: -1,
+                               ask: "Shall I?", title: "ares-pipeline", draft: "yes but", q: "search words", text: "x" })).toEqual({ v: 1 });
+    expect(cleanHistoryState({ scroll: 1.5 })).toEqual({ v: 1 });
+    for (const raw of [null, undefined, "stream", 7, []]) expect(cleanHistoryState(raw)).toEqual({ v: 1 });
+  });
+
+  it("a dropped key is absent, each key is judged alone, and v is 1 whatever was kept", () => {
+    const dropped = cleanHistoryState({ v: "Shall I?", item_id: "Shall I pin nixpkgs?", session_id: 7, steward: null, topic: ["dev-fleet"], scroll: "120", ask: "Shall I?" });
+    expect(Object.keys(dropped)).toEqual(["v"]);
+    expect(dropped.v).toBe(1);
+    expect(cleanHistoryState({ item_id: "qna:2b3b5c56de32", topic: "Dev Fleet", scroll: 0, draft: "yes but" })).toStrictEqual({ v: 1, item_id: "qna:2b3b5c56de32", scroll: 0 });
+    expect(cleanHistoryState({ scroll: Number.MAX_SAFE_INTEGER + 1 })).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState({ scroll: Number.NaN })).toStrictEqual({ v: 1 });
+  });
+
+  it("an identifier is read from the object's own keys, never from what it inherits", () => {
+    const inherited: unknown = Object.create({ item_id: "qna:2b3b5c56de32", scroll: 120 });
+    expect(cleanHistoryState(inherited)).toStrictEqual({ v: 1 });
+  });
+
+  // What W2 needs of the state (its plan's row N4): which screen an identifier is for.
+  it("the state's view is one of the client's two words", () => {
+    const pane = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" };
+    expect(cleanHistoryState(pane)).toEqual(pane);
+    expect(cleanHistoryState({ v: 1, view: "session" })).toEqual({ v: 1, view: "session" });
+    for (const view of ["Pane", "chat", "ares pipeline", 7, null]) expect(cleanHistoryState({ v: 1, view })).toEqual({ v: 1 });
+  });
+
+  it("a view that is dropped is absent, and one that is inherited is none", () => {
+    expect(cleanHistoryState({ view: "pane " })).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState({ view: ["pane"] })).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState(Object.create({ view: "pane" }) as unknown)).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState({ view: "session", scroll: 0, ask: "Shall I?" })).toStrictEqual({ v: 1, view: "session", scroll: 0 });
+  });
+});
+
+// The only three callers of pushState and replaceState under src (the policy
+// tests' scanTitleAndHistory): the page's shell hands in the browser's history.
+describe("what the page writes to the browser's history", () => {
+  it("aNewEntryIsARoutesPathAndAStateThatHoldsNothing (P9)", () => {
+    const { history, calls } = recordedHistory({ v: 1, item_id: "qna:2b3b5c56de32", ask: "Shall I?" });
+    pushRoute(history, { name: "fleet" });
+    pushRoute(history, { name: "item", tag: "4eb450bb3e22b520" });
+    expect(calls).toStrictEqual([["push", { v: 1 }, "", "/fleet"], ["push", { v: 1 }, "", "/item/4eb450bb3e22b520"]]);
+  });
+
+  // The pre-flight's ruling on N4: a screen pushed over another is an entry
+  // too, and its state goes through the same cleaning as one read back.
+  it("aScreenPushedIsARoutesPathAndAStateThatWasCleaned (P9)", () => {
+    const { history, calls } = recordedHistory({ v: 1, item_id: "qna:4a5b6c7d8e9f", scroll: 120 });
+    const route = { name: "item", tag: "4eb450bb3e22b520" } as const;
+    pushScreen(history, route, { v: 1, item_id: "qna:2b3b5c56de32" });
+    pushScreen(history, route, { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" });
+    // Whatever else is handed in is dropped: a word, a view of another name, an identifier out of form.
+    pushScreen(history, { name: "fleet" }, { v: 7, item_id: "Shall I pin nixpkgs?", session_id: "48d63b54-1793914207", view: "chat", ask: "Shall I?", title: "ares-pipeline" });
+    pushScreen(history, { name: "stream" }, "Shall I?");
+    pushScreen(history, { name: "stream" }, null);
+    expect(calls).toStrictEqual([
+      ["push", { v: 1, item_id: "qna:2b3b5c56de32" }, "", "/item/4eb450bb3e22b520"],
+      ["push", { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" }, "", "/item/4eb450bb3e22b520"],
+      ["push", { v: 1, session_id: "48d63b54-1793914207" }, "", "/fleet"],
+      ["push", { v: 1 }, "", "/stream"],
+      ["push", { v: 1 }, "", "/stream"],
+    ]);
+  });
+
+  // The fix wave's ruling R9 (the review's M29): a path names a root or an
+  // opaque tag (P9), and the tag is checked where the path is made, not left
+  // to every caller. A tag out of form, words a session wrote among them,
+  // makes no path, and so no entry of the history.
+  it("aTagOutOfFormMakesNoPathAndNoEntry (P9)", () => {
+    const { history, calls } = recordedHistory(null);
+    for (const tag of ["Retry the shard", "", "4EB450BB3E22B520", "4eb450bb3e22b52", "4eb450bb3e22b5200", "4eb450bb3e22b520/..", "4eb450bb3e22b520?ask=Shall+I", "../pair"]) {
+      const route = { name: "item", tag } as const;
+      expect(() => routePath(route), tag).toThrow(RangeError);
+      expect(() => pushRoute(history, route), tag).toThrow("a tag out of form");
+      expect(() => pushScreen(history, route, { v: 1, item_id: "qna:2b3b5c56de32" }), tag).toThrow("a tag out of form");
+    }
+    expect(calls).toStrictEqual([]);
+    expect(routePath({ name: "item", tag: "4eb450bb3e22b520" })).toBe("/item/4eb450bb3e22b520");
+  });
+
+  it("theEntryInPlaceKeepsItsPathAndOnlyWhatAStateMayKeep (P9)", () => {
+    const { history, calls } = recordedHistory({ item_id: "qna:2b3b5c56de32", ask: "Shall I?", scroll: 120, q: "search words" });
+    replaceWithPath(history, "/pair");
+    expect(calls).toStrictEqual([["replace", { v: 1, item_id: "qna:2b3b5c56de32", scroll: 120 }, "", "/pair"]]);
+    const fresh = recordedHistory(null);
+    for (const [given, written] of [["/stream", "/stream"], ["/", "/"], ["/pair#day6-mTEWr8OgGabwfPAjg", "/pair"], ["/stream?q=search%20words", "/stream"],
+      ["/history?q=a#b", "/history"], ["/item/4eb450bb3e22b520#x?y", "/item/4eb450bb3e22b520"]] as const) {
+      replaceWithPath(fresh.history, given);
+      expect(fresh.calls.at(-1), given).toStrictEqual(["replace", { v: 1 }, "", written]);
+    }
+  });
+});
+
+// The screens' review, U9 (ruling Q18): what a push comes to on the page as
+// it stands. The route keeps the tag of the item a pass began at, while the
+// pass moves the screen on to other items; so a push to the path already
+// shown is not always a push to the item already shown.
+describe("what a push comes to", () => {
+  const A = { name: "item", tag: "4eb450bb3e22b520" } as const, B = { name: "item", tag: "2805c8d5d9dfcc11" } as const;
+  const OPEN = { v: 1, item_id: "qna:2b3b5c56de32" }, PANE = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" };
+  const SESSION = { v: 1, session_id: "48d63b54-1793914207", view: "session" };
+  // The entry in front, as the root reads its state: the page's first, which holds nothing, and the one a row's open wrote.
+  const FIRST = cleanHistoryState(null), OPENED = cleanHistoryState(OPEN);
+
+  it("aPushToAnotherPathIsANewEntryAndNoNewPass", () => {
+    for (const front of [null, { tag: null }, { tag: A.tag }, { tag: B.tag }])
+      for (const state of [OPEN, PANE])
+        for (const entry of [FIRST, OPENED, cleanHistoryState(PANE)]) {
+          expect(pushStep({ name: "stream" }, A, state, front, entry)).toEqual({ entry: true, newPass: false });
+          expect(pushStep(B, A, state, front, entry)).toEqual({ entry: true, newPass: false });
+        }
+  });
+
+  it("aPushToThePathShownWritesNothingWhileItsItemIsTheOneInFront", () => {
+    expect(pushStep(A, A, OPEN, { tag: A.tag }, OPENED)).toEqual({ entry: false, newPass: false });
+    expect(pushStep(A, A, OPEN, { tag: A.tag }, FIRST)).toEqual({ entry: false, newPass: false });
+    // Before the item's screen has said what it shows, nothing is known to have moved on.
+    expect(pushStep(A, A, OPEN, null, OPENED)).toEqual({ entry: false, newPass: false });
+    // A root already shown gets no second entry either.
+    expect(pushStep({ name: "stream" }, { name: "stream" }, null, null, FIRST)).toEqual({ entry: false, newPass: false });
+  });
+
+  // The dead row: John opened A, the pass moved on to B, and he clicks A's row in the list beside it.
+  it("aPushToThePathShownStartsANewPassWhereThePassHasMovedOn", () => {
+    expect(pushStep(A, A, OPEN, { tag: B.tag }, OPENED)).toEqual({ entry: false, newPass: true });
+    // The pass has ended: no item is in front, and the row opens its item again.
+    expect(pushStep(A, A, OPEN, { tag: null }, OPENED)).toEqual({ entry: false, newPass: true });
+  });
+
+  // Open pane from the menu of the row the route names: a screen pushed over the item is an entry at the same path.
+  it("aScreenPushedOverTheItemShownIsAnEntryAtTheSamePath", () => {
+    for (const entry of [OPENED, FIRST]) {
+      expect(pushStep(A, A, PANE, { tag: A.tag }, entry)).toEqual({ entry: true, newPass: false });
+      expect(pushStep(A, A, PANE, { tag: B.tag }, entry)).toEqual({ entry: true, newPass: true });
+      expect(pushStep(A, A, SESSION, { tag: A.tag }, entry)).toEqual({ entry: true, newPass: false });
+      // A view that is none of the client's two words is no screen pushed over the item.
+      expect(pushStep(A, A, { v: 1, item_id: "qna:2b3b5c56de32", view: "chat" }, { tag: A.tag }, entry)).toEqual({ entry: false, newPass: false });
+    }
+  });
+
+  // The second review of slice I: the pane of item A is in front, pushed over
+  // A, and Open pane is chosen again from A's row menu in the list beside
+  // it. The screen asked for is the one in front: no second entry, or Back
+  // would have to be pressed twice. It is the very screen only where the
+  // entry in front names the same view of the same item and the same
+  // session; any other screen pushed over this one is an entry as before.
+  it("aScreenPushedOverTheItemThatIsAlreadyInFrontIsNoSecondEntry", () => {
+    const PANED = cleanHistoryState(PANE), SESSIONED = cleanHistoryState(SESSION);
+    expect(pushStep(A, A, PANE, { tag: A.tag }, PANED)).toEqual({ entry: false, newPass: false });
+    expect(pushStep(A, A, SESSION, { tag: A.tag }, SESSIONED)).toEqual({ entry: false, newPass: false });
+    // What is handed in is compared as it would be kept: a word beside the identifiers makes no other screen of it.
+    expect(pushStep(A, A, { ...PANE, ask: "Shall I?" }, { tag: A.tag }, PANED)).toEqual({ entry: false, newPass: false });
+    // The session's own screen over its pane, and the pane over the session's screen: another screen, an entry.
+    expect(pushStep(A, A, SESSION, { tag: A.tag }, PANED)).toEqual({ entry: true, newPass: false });
+    expect(pushStep(A, A, PANE, { tag: A.tag }, SESSIONED)).toEqual({ entry: true, newPass: false });
+    // The entry in front is the same item's and the same session's under another view: the pane is not in front, and is an entry.
+    expect(pushStep(A, A, PANE, { tag: A.tag }, cleanHistoryState({ ...PANE, view: "session" }))).toEqual({ entry: true, newPass: false });
+    // The pane of another item of the pass, or of another session, is in front: the pane asked for is not it.
+    const OTHER_ITEM = cleanHistoryState({ ...PANE, item_id: "qna:9f3c0d1e2a4b" }), OTHER_SESSION = cleanHistoryState({ ...PANE, session_id: "c3d4e5f6-1794010000" });
+    expect([OTHER_ITEM.item_id, OTHER_SESSION.session_id]).toEqual(["qna:9f3c0d1e2a4b", "c3d4e5f6-1794010000"]);
+    expect(pushStep(A, A, PANE, { tag: B.tag }, OTHER_ITEM)).toEqual({ entry: true, newPass: true });
+    expect(pushStep(A, A, PANE, { tag: A.tag }, OTHER_SESSION)).toEqual({ entry: true, newPass: false });
+  });
+});
+
+// The screens' review, N11 (ruling Q22): the way back from an item's screen.
+// An entry the page pushed has the list's entry, or the item's, under it, and
+// the browser's own Back is the way. An item opened by its link, a second
+// tab's, a pasted address or a notification's (D14), is the page's first
+// entry: nothing of the page lies before it, so the way back is the stream,
+// put in that entry's place. The page tells the two apart by what the entry's
+// state holds: every push of a screen on an item's route writes the id of its
+// item or the word of the screen pushed over it, and an entry the browser
+// made by loading the address holds neither.
+describe("the way back from an item's screen", () => {
+  it("anEntryThePagePushedGoesBackAndThePagesFirstGoesToTheStream", () => {
+    const { history, calls } = recordedHistory(null);
+    const item = { name: "item", tag: "4eb450bb3e22b520" } as const;
+    // What each push of a screen on an item's route writes, read back as the root reads an entry's state.
+    pushScreen(history, item, { v: 1, item_id: "qna:2b3b5c56de32" });                                               // a row's open, and a chat's
+    pushScreen(history, item, { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" });   // the pane, pushed over the item
+    pushScreen(history, item, { v: 1, session_id: "48d63b54-1793914207", view: "session" });                         // the session that asks
+    expect(calls.map((call) => wayBack(cleanHistoryState(call[1])))).toEqual(["back", "back", "back"]);
+    // An address loaded: no state, or the state that holds nothing which the load's own replace leaves.
+    expect([wayBack(cleanHistoryState(null)), wayBack(cleanHistoryState(undefined)), wayBack({ v: 1 })]).toEqual(["stream", "stream", "stream"]);
+    replaceWithPath(history, "/item/4eb450bb3e22b520#x");
+    expect(wayBack(cleanHistoryState(calls.at(-1)![1]))).toBe("stream");
+    // A number of a screen's own, and an identifier no push on an item's route writes alone, are no sign of a push.
+    expect([wayBack({ v: 1, scroll: 120 }), wayBack({ v: 1, session_id: "48d63b54-1793914207" }), wayBack({ v: 1, topic: "nix" })]).toEqual(["stream", "stream", "stream"]);
+  });
+});
+
+describe("the title", () => {
+  it("the title is the client's own words and a count", () => {
+    expect([pageTitle(null, false), pageTitle(9, false), pageTitle(9, true)]).toEqual(["Inbox", "Inbox (9)", "Positron item"]);
+  });
+
+  it("a Positron item's screen has its title before any count is known, and no count reads without one", () => {
+    expect([pageTitle(null, true), pageTitle(0, true), pageTitle(0, false)]).toEqual(["Positron item", "Positron item", "Inbox"]);
+  });
+});
+
+describe("the layout", () => {
+  it("three layouts by width (section 8)", () => {
+    expect([0, 320, 390, 699].map(layoutFor)).toEqual(["one", "one", "one", "one"]);
+    expect([700, 1099].map(layoutFor)).toEqual(["two", "two"]);
+    expect([1100, 1440].map(layoutFor)).toEqual(["three", "three"]);
+  });
+
+  it("a width between two whole pixels falls on its own side, and no width at all is one column", () => {
+    expect([699.5, 1099.5, Number.NaN].map(layoutFor)).toEqual(["one", "two", "one"]);
+  });
+});

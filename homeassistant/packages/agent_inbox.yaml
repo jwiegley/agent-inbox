@@ -47,7 +47,7 @@ script:
     variables:
       tag_re: '^[0-9a-f]{16}\Z'
       group_re: '^(?:[0-9a-f]{16}|health)\Z'
-      link_re: '^agentinbox://(?:item/[0-9a-f]{16}|stream)\Z'
+      link_re: '^https://inbox\.hera\.lan/(?:item/[0-9a-f]{16}|stream)\Z'
       level_re: '^(?:passive|active|time-sensitive)\Z'
       title_re: '^[^\x00-\x1f\x7f]{0,100}\Z'
       body_re: '^[^\x00-\x09\x0b-\x1f\x7f]{1,1500}\Z'

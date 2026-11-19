@@ -3,6 +3,7 @@ buttons, the fit rule and its fallback, the replacement and its lines, the summa
 against C7.2's vector or the Home Assistant package's own `problems` template."""
 import json
 import sys
+from functools import partial
 
 import pytest
 
@@ -10,10 +11,18 @@ from agent_inbox import ids
 from agent_inbox.devfleet import hapackage
 from agent_inbox.model import option
 from agent_inbox.notify import compose
-from agent_inbox.notify.compose import (buttons_served, carries_nonce, compose_clear, compose_item,
-                                        compose_replacement, compose_summary, encode, fits, line_or_not_sent,
-                                        replacement_text)
+from agent_inbox.notify.compose import buttons_served, carries_nonce, compose_clear, encode, fits
+from agent_inbox.vocab import positron_line
 from tests.helpers import contract_blocks, make_ctx, poll
+
+ORIGIN = "https://inbox.hera.lan"
+
+# The composer as this module calls it: for production's origin, whose links the package's own pattern takes (C7.2).
+compose_item = partial(compose.compose_item, origin=ORIGIN)
+compose_replacement = partial(compose.compose_replacement, origin=ORIGIN)
+compose_summary = partial(compose.compose_summary, origin=ORIGIN)
+replacement_text = partial(compose.replacement_text, origin=ORIGIN)
+line_or_not_sent = partial(compose.line_or_not_sent, origin=ORIGIN)
 
 KEY = bytes(range(32))
 TZ = "America/Los_Angeles"
@@ -64,7 +73,7 @@ def test_c7_2s_example_is_composed_from_d1(monkeypatch):
     monkeypatch.setattr(compose, "group_of", lambda session, key: "5d792aa5e3315692")   # H1: its group is given
     made = compose_item(D1(), level="active", key=KEY, tz=TZ, issue=lambda *button: next(given))
     assert made == json.loads(contract_blocks("7.2")[0]) and list(made) == list(json.loads(contract_blocks("7.2")[0]))
-    assert len(made["body"]) == 157 and len(encode(made)) == 1003 and fits(made)
+    assert len(made["body"]) == 157 and len(encode(made)) == 1023 and fits(made)
     assert buttons_served(made) == ["1", "2", "3", "open"] and carries_nonce(buttons_served(made))
     assert compose_clear("2805c8d5d9dfcc11") == json.loads(contract_blocks("7.2")[1])
 
@@ -179,7 +188,7 @@ def test_every_button_id_carries_the_items_tag_its_choice_and_a_nonce_of_its_own
     assert ids_ == [f"AINBOX:2805c8d5d9dfcc11:{n}:{n:022d}" for n in (1, 2, 3)]
     assert issue.calls == [("1", "answer", False, False), ("2", "answer", False, False), ("3", "answer", False, False)]
     assert made["buttons"][-1] == {"kind": "open", "id": None, "title": "Open", "auth": False, "destructive": False,
-                                   "placeholder": None, "uri": "agentinbox://item/2805c8d5d9dfcc11"}
+                                   "placeholder": None, "uri": "https://inbox.hera.lan/item/2805c8d5d9dfcc11"}
     assert made["level"] == "passive" and made["action_data"] == {"tag": "2805c8d5d9dfcc11"}
     later = body(ask(4))["buttons"][0]
     assert later == {"kind": "later", "id": "AINBOX:2805c8d5d9dfcc11:later:" + "L" * 22, "title": "Later", "auth": False,
@@ -208,7 +217,7 @@ def test_reply_mark_read_and_done_for_now_carry_their_choices_and_a_risky_answer
 @pytest.mark.parametrize("over", [
     {"ask": "x" * 1500},                                                          # the body passes 1,500 characters
     {"command": {"text": "printf 'a\tb'", "warning": None, "clipped": False}},     # a tab, which the script refuses
-    {"ask": "é" * 1380},                                    # a body of 1,490 characters, a webhook body of 3,716 bytes
+    {"ask": "é" * 1380},                                    # a body of 1,490 characters, a webhook body of 3,740 bytes
     {"command": {"text": "c" * 4096, "warning": None, "clipped": False}}])
 def test_an_item_that_does_not_fit_keeps_its_title_and_takes_later_and_open(over):
     issue = counter()
@@ -246,7 +255,7 @@ def test_a_replacement_keeps_the_tag_and_drops_the_buttons():
         "passive", [], text, "POLL · ares-pipeline · hera", "2805c8d5d9dfcc11")
     assert list(made) == list(json.loads(contract_blocks("7.2")[0]))
     assert (made["group"], made["url"], made["action_data"]) == (
-        "f10774211135067e", "agentinbox://item/2805c8d5d9dfcc11", {"tag": "2805c8d5d9dfcc11"})
+        "f10774211135067e", "https://inbox.hera.lan/item/2805c8d5d9dfcc11", {"tag": "2805c8d5d9dfcc11"})
     done = D1(kind="chat", reason={"code": "done_for_now", "text": "Done for now 14:21", "at": "2026-11-07T22:21:00.000Z"})
     assert replacement_text(done, "withdrawn", TZ) == "Done for now 14:21"          # it carries its own time
     quoted = D1(reason={"code": "default_applied", "text": "Default applied: a\tb, 17:00Z", "at": "2026-11-08T01:00:00.000Z"})
@@ -304,7 +313,7 @@ def unheld(item, text):
     return {**compose_replacement(item, "x", key=KEY), "body": text}
 
 
-@pytest.mark.parametrize("char, size", [("é", 3203), ("€", 4673), ("😀", 6143)], ids=["2 bytes", "3 bytes", "4 bytes"])
+@pytest.mark.parametrize("char, size", [("é", 3213), ("€", 4683), ("😀", 6153)], ids=["2 bytes", "3 bytes", "4 bytes"])
 def test_a_line_within_the_characters_and_past_the_bytes_takes_its_positron_form_or_not_sent(char, size):
     at = "2026-11-08T01:00:30.000Z"
     text = "Default applied: " + char * 1470 + ", 17:00Z"
@@ -348,10 +357,11 @@ def test_line_or_not_sent_is_the_one_rule_for_a_replacements_line():
 def test_the_summary():
     made = compose_summary(KEY, n=12, host="andoria-08", level="active")
     assert made == {"v": 1, "op": "notify", "title": "Agent inbox", "body": "12 blocking items from andoria-08",
-                    "level": "active", "tag": "52594a91128aeb51", "group": "8db04248183744a8", "url": "agentinbox://stream",
+                    "level": "active", "tag": "52594a91128aeb51", "group": "8db04248183744a8",
+                    "url": "https://inbox.hera.lan/stream",
                     "action_data": {"tag": "52594a91128aeb51"},
                     "buttons": [{"kind": "open", "id": None, "title": "Open", "auth": False, "destructive": False,
-                                 "placeholder": None, "uri": "agentinbox://stream"}]}
+                                 "placeholder": None, "uri": "https://inbox.hera.lan/stream"}]}
     assert compose_summary(KEY, n=1, host="hera", level="passive")["body"] == "1 blocking item from hera"
     assert compose_summary(KEY, n=2, host=None, level="passive")["body"] == "2 blocking items"
     assert compose_summary(KEY, n=1, host=None, level="passive")["body"] == "1 blocking item"
@@ -449,3 +459,92 @@ def test_the_package_is_unavailable_without_its_file_or_its_two_libraries(monkey
             with pytest.raises(hapackage.Unavailable, match=f"`{name}` cannot be imported"):
                 hapackage.problems({})
     assert hapackage.problems(compose_clear("2805c8d5d9dfcc11")) == []    # and with all three it renders again
+
+
+E_ACUTE = "\u00e9"                      # two bytes of UTF-8 and one character
+
+
+def at(origin, item=None, **kw):
+    return compose.compose_item(item or D1(), level="active", key=KEY, tz=TZ, issue=counter(),
+                                later=lambda: "L" * 22, origin=origin, **kw)
+
+
+def test_links_are_built_from_the_origin_and_with_none_they_are_the_native_apps():
+    made = at(ORIGIN)
+    assert made["url"] == made["buttons"][-1]["uri"] == "https://inbox.hera.lan/item/2805c8d5d9dfcc11"
+    assert compose.compose_replacement(D1(), "Not sent", key=KEY, origin=ORIGIN)["url"] == made["url"]
+    summary = compose.compose_summary(KEY, n=2, host=None, level="active", origin=ORIGIN)
+    assert summary["url"] == summary["buttons"][0]["uri"] == "https://inbox.hera.lan/stream"
+    assert at("http://127.0.0.1:7444")["url"] == "http://127.0.0.1:7444/item/2805c8d5d9dfcc11"
+    native = at(None)
+    assert native == compose.compose_item(D1(), level="active", key=KEY, tz=TZ, issue=counter(), later=lambda: "L" * 22)
+    assert native["url"] == native["buttons"][-1]["uri"] == "agentinbox://item/2805c8d5d9dfcc11"
+    assert compose.compose_summary(KEY, n=2, host=None, level="active")["url"] == "agentinbox://stream"
+    assert (len(encode(native)), len(encode(made))) == (1003, 1023)          # computed: the link stands twice
+    assert (compose.item_url("2805c8d5d9dfcc11"), compose.stream_url()) == (
+        "agentinbox://item/2805c8d5d9dfcc11", "agentinbox://stream")
+
+
+def test_the_fit_rule_measures_the_link_that_is_sent():
+    edge = D1(ask=E_ACUTE * 1000 + "x" * 44)                # computed: 3,000 bytes with the native link
+    assert len(encode(at(None, edge))) == 3000 and len(shown(at(None, edge))) == 4
+    longer = at(ORIGIN, edge)                               # 20 bytes more: it does not fit
+    assert shown(longer) == [LATER, OPEN] and longer["body"] == "Open it in the app to read it whole."
+    assert longer["url"].startswith(ORIGIN) and fits(longer)
+    room = D1(ask=E_ACUTE * 990 + "x" * 44)                 # computed: 3,000 bytes with production's link
+    assert len(encode(at(ORIGIN, room))) == 3000 and len(shown(at(ORIGIN, room))) == 4
+
+
+def test_a_replacements_line_is_measured_with_the_link_it_goes_out_under():
+    spare = lambda origin: 3000 - len(encode({**compose.compose_replacement(D1(), "x", key=KEY, origin=origin),
+                                              "body": ""}))
+    assert spare(None) == spare(ORIGIN) + 10                # the link stands once in a replacement
+    line = E_ACUTE * (spare(None) // 2) + "x" * (spare(None) % 2)
+    assert compose.line_or_not_sent(D1(), line) == line
+    assert compose.line_or_not_sent(D1(), line, ORIGIN) == "Not sent"
+    assert compose.replacement_text(D1(), "answered_in_pane", TZ, origin=ORIGIN, key="2") == (
+        "Not sent: already answered in the pane (2)")
+
+
+# P1 of the notifications' review (Task 1), as ruled: the origin's effect on a replacement's line is held at each
+# place where `replacement_text` hands the origin on, since a hand-off lost in a later move would post a body past
+# Home Assistant's 3,000 bytes. Each line below fills D1's replacement under the native link to its last byte, in
+# text of two bytes a character, so that under ORIGIN, whose link is 12 bytes longer, it cannot stand.
+def spare(origin):
+    """The bytes left for the line of D1's replacement under `origin`'s link."""
+    return 3000 - len(encode({**compose.compose_replacement(D1(), "x", key=KEY, origin=origin), "body": ""}))
+
+
+def filling(n):
+    """A text of `n` bytes of UTF-8 in two-byte characters, with one `x` where `n` is odd."""
+    return E_ACUTE * (n // 2) + "x" * (n % 2)
+
+
+def test_a_line_of_the_vocabulary_at_the_edge_stands_under_the_native_link_and_is_not_sent_under_the_origin():
+    line = lambda key, origin=None: compose.replacement_text(D1(), "answered_in_pane", TZ, origin=origin, key=key)
+    key = filling(spare(None) - len(line("").encode()))
+    assert line(key).endswith(f"({key})") and len(line(key).encode()) == spare(None) and len(line(key)) < 1500
+    assert line(key + "x") == "Not sent"                    # the edge: one byte more does not stand there either
+    assert line(key, ORIGIN) == "Not sent"                  # compose.py: the hand-off of a code that is no withdrawal
+
+
+def test_a_withdrawn_reason_at_the_edge_stands_under_the_native_link_and_takes_its_positron_form_under_the_origin():
+    at = "2026-11-08T01:00:30.000Z"
+    reason = lambda quoted: {"code": "default_applied", "text": f"Default applied: {quoted}, 17:00Z", "at": at}
+    closed = lambda quoted: D1(reason=reason(quoted))
+    line = lambda quoted, origin=None: compose.replacement_text(closed(quoted), "withdrawn", TZ, origin=origin)
+    quoted = filling(spare(None) - len(line("").encode()))
+    assert line(quoted) == closed(quoted)["reason"]["text"] and len(line(quoted).encode()) == spare(None)
+    assert len(line(quoted)) < 1500 and line(quoted + "x") == positron_line("default_applied", TZ, hhmm="17:00")
+    assert line(quoted, ORIGIN) == positron_line("default_applied", TZ, hhmm="17:00")   # the measure of the reason
+
+
+def test_a_positron_form_at_the_edge_stands_under_the_native_link_and_is_not_sent_under_the_origin():
+    at = "2026-11-08T01:00:30.000Z"
+    text = "Default applied 17:00Z: a\tb; your 2 was not applied"                 # a tab: it cannot go as it stands
+    closed = lambda key: D1(reason={"code": "not_applied", "text": text, "at": at}, answer={"choice": key})
+    line = lambda key, origin=None: compose.replacement_text(closed(key), "withdrawn", TZ, origin=origin)
+    key = filling(spare(None) - len(line("").encode()))
+    assert line(key) == positron_line("not_applied", TZ, hhmm="17:00", key=key)   # the form, which quotes the key
+    assert len(line(key).encode()) == spare(None) and len(line(key)) < 1500 and line(key + "x") == "Not sent"
+    assert line(key, ORIGIN) == "Not sent"                  # the fall-through: the form is measured there too

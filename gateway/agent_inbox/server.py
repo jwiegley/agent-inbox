@@ -4,8 +4,9 @@ its context, the recovery at its start of what a stop left in flight, and its se
 `build_context` makes the one context that every part shares: the store, the tag key read once, the TLS identity and
 its pin, the switches, the router copy's guard, the catalog, the transcripts, the engine's sources (which the context
 takes too, so that the fleet reads the stewards' files through the engine's reader), the engine, the holds, attached to
-the engine as its listener, the health with its notices, and, where gateway.toml holds its configuration, the notifier
-with the webhook's address, read once (C7.6).
+the engine as its listener, the health with its notices, and, where gateway.toml holds a carrier's configuration, Home
+Assistant's or web push's, the notifier, with the webhook's address and the VAPID key, each read once (C7.6, C7.10). In
+`loopback` mode (C0.1, CC-76) there is no TLS identity and no pin (`pin_of`).
 
 `startup` settles, before any hold is applied and before anything is served, what the stop left in flight, each thing
 from its owner's record and never by a new call (§4.7, UX-16), in this order:
@@ -31,9 +32,13 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
 4. Then the pending devices and rekeys past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
    the store pruned, the audit chain is verified, outside any transaction, a break logged as `audit.broken` with its
    seq and refusing nothing, and the router copy's files and stores are checked against it.
-5. Last, the notifier, where there is one, takes up the queue that the stop left (`Notifier.at_start`, C7.9); and
-   where there is none, what one left open is ended (`notifier.settle_unconfigured`). A failure there is logged as
-   `startup.notifier_failed`, and the start goes on.
+5. Last, the notifier, in the four parts of its start (`_start_notifier`), each where it applies: `home_assistant`,
+   where gateway.toml holds no key of Home Assistant's, what Home Assistant's notifier left open is ended
+   (`notifier.settle_unconfigured`); `push_key`, where there is a VAPID key, the subscriptions made under another
+   are removed (`push.adopt_key`, C7.10); `push_off`, where there is none, an open `push-down` is cleared, since
+   nothing is down while nothing is sent; and `queues`, where there is a notifier, it takes up the queues that the
+   stop left (`Notifier.at_start`, C7.9). Each part is tried whatever came of the others, and a failure of one is
+   logged as `startup.notifier_failed` by its name, `part`; the start goes on.
 Each settle of steps 2 and 3 is its owner's own, written as the owner writes its outcome, with the audit record of what
 the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`, made
 only for a call in flight at the stop, its `calling` record with no outcome after it (`audit.last_call`; an answer or
@@ -46,11 +51,12 @@ the items and messages that it took out of `sending`, and the devices and rekeys
 and, once the catalog has listed hera's sessions and the conductors (`first_listing`), serves one app, so one set of
 reads with one read budget for each device, on each of hera's two addresses that can be bound, trying one that cannot
 again every LISTEN_RETRY_S, and failing at once, before the recovery, when neither can (`api.app.start_listeners`,
-`api.app.check_bindable`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
+`api.app.check_bindable`), or in `loopback` mode on 127.0.0.1 alone, in plain HTTP, with no TLS identity made or read
+(C0.1, CC-76), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
 conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
-holds; the notifier's step, and the answer intake's look at what its tasks left (`api.ha.run`), where there is a
-notifier; the refresh results and the pending devices every minute;
+holds; the notifier's step, where there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
+where gateway.toml holds Home Assistant's keys; the refresh results and the pending devices every minute;
 compaction and pruning every hour; and the listeners' retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
 listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
 `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
@@ -78,19 +84,20 @@ from agent_inbox.api.app import Listeners, build_app, check_bindable, start_list
 from agent_inbox.audit import verify_chain
 from agent_inbox.builds import read_results
 from agent_inbox.clock import Clock
-from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_webhook
+from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_vapid_key, load_webhook
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, declared, discussion, router, steward
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
-from agent_inbox.health import Health
+from agent_inbox.health import Health, Notices
 from agent_inbox.holds import Holds
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.logrule import log_event, setup_logging
-from agent_inbox.notify import policy
+from agent_inbox.notify import policy, push
 from agent_inbox.notify.notifier import Notifier, settle_unconfigured
+from agent_inbox.notify.webpush import Vapid
 from agent_inbox.pairing import expire_pending, roster
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import find_turn
@@ -172,6 +179,13 @@ def tls_identity(cfg: Config, now: float) -> TlsPaths:
     return ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now)
 
 
+def pin_of(cfg: Config, now: float) -> str | None:
+    """The pin of the gateway's TLS identity (CC-2), the identity made where it is missing (`tls_identity`), in
+    `addresses` mode; None in `loopback` mode (C0.1, CC-76), where the gateway has no TLS identity, and nothing is made
+    or read."""
+    return None if cfg.listen == "loopback" else leaf_pin(tls_identity(cfg, now))
+
+
 def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | None = None) -> Context:
     """The gateway's one context over `cfg` (design §12.2): the state directory made mode 0700; the store; the tag key,
     read once, from the login keychain in production (`config.load_tag_key`); the TLS identity and the pin of its leaf
@@ -180,21 +194,31 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     through the approved copy (`_approved_copy_dir`); the engine's sources, which the context takes as its own too
     (CC-22: the fleet reads the stewards' files through them); the fleet collector, which the engine feeds (C3.7);
     the engine; the holds, the engine's listener; the health, with its notices (`Context.attach_health`); and the
-    notifier, where gateway.toml holds its configuration (C7.6): the webhook's address is read once
-    (`config.load_webhook`), beside the tag key and before the store is opened, so that an address that is refused
-    stops the start with no connection open. With no configuration there is no notifier, and the store forgets that
+    notifier, where gateway.toml holds a carrier's configuration, Home Assistant's (C7.6) or web push's (C7.10): the
+    webhook's address and the VAPID key are each read once (`config.load_webhook`, `config.load_vapid_key`), beside
+    the tag key and before the store is opened, so that an address that is refused, or a key that cannot be read,
+    stops the start with no connection open. The context's `vapid` is the key with `push_contact`
+    (`webpush.Vapid`), None without one; and there is a notifier where there is a webhook or a key, its push sender
+    made where there is a key (`push.PushSender`), so that web push alone is a whole configuration (C7.10). With
+    neither there is no notifier, and the store forgets that
     one was ever on, so that a later start with the keys turns it on afresh (C7.8); what else a notifier left in the
     store is the startup's to end (`_start_notifier`). Nothing is run: the context's
     subprocesses begin with the loops (`serve`). `clock` is the wall clock unless given. `tls` is the TLS identity of a
     caller that has made the state directory and the identity itself, as `serve` does, once each a start (the
-    coordinator's ruling on Task 38, in 40c): neither is made again here."""
+    coordinator's ruling on Task 38, in 40c): neither is made again here.
+
+    In `loopback` mode (C0.1, CC-76) there is no TLS identity: the state directory is made where `tls` is None, no
+    identity is made or read whatever `tls` is, and the context's pin is None."""
     clock = clock or Clock()
+    loopback = cfg.listen == "loopback"
     if tls is None:
         ensure_state_dir(cfg)
-        tls = tls_identity(cfg, clock.now())
+        if not loopback:
+            tls = tls_identity(cfg, clock.now())
     tag_key = load_tag_key(cfg)
     hook = load_webhook(cfg)
-    pin = leaf_pin(tls)
+    vapid_key = load_vapid_key(cfg)
+    pin = None if loopback else leaf_pin(tls)
     db = open_store(cfg.store_path, cfg.env)
     switches = Switches(db, cfg)
     ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, pin=pin, switches=switches,
@@ -210,10 +234,11 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))
-    if hook is None:
+    ctx.vapid = None if vapid_key is None else Vapid(vapid_key, cfg.push_contact)
+    if hook is None and ctx.vapid is None:
         policy.turn_off(db)
     else:
-        ctx.notifier = Notifier(ctx, hook)
+        ctx.notifier = Notifier(ctx, hook, push=None if ctx.vapid is None else push.PushSender(ctx, ctx.vapid))
     return ctx
 
 
@@ -494,20 +519,44 @@ def _verify_audit(ctx: Context) -> None:
 
 
 def _start_notifier(ctx: Context, now: float) -> None:
-    """The notifier, where there is one, takes up the queue that the stop left (`Notifier.at_start`, C7.9): each row
-    falls due, and rows other than clears raise `ha-unsent`, where the notifier is on as the last run left it. Where
-    there is none, gateway.toml holding no configuration for it, no step will ever run, so what a notifier left open
-    is ended here, once: Home Assistant's outage forgotten and `ha-down` cleared, an open `ha-refused` and `ha-limit`
-    settled, the queue dropped (`notifier.settle_unconfigured`; rulings-2c.md, 13). A failure of either is logged as
-    `startup.notifier_failed`, and the gateway serves all the same: the notifier's steps go on from the queue as it
-    stands, and a start without the keys tries again at the next."""
-    try:
-        if ctx.notifier is None:
-            settle_unconfigured(ctx, now)
-        else:
-            ctx.notifier.at_start(now)
-    except Exception as error:
-        log_event("startup.notifier_failed", error=type(error).__name__.lower())
+    """The notifier's start, in its parts, each where it applies and each tried whatever came of the others.
+
+    `home_assistant`: where gateway.toml holds no key of Home Assistant's, whether or not there is a notifier, no
+    step will ever post to Home Assistant, so what its notifier left open is ended here, once: Home Assistant's
+    outage forgotten and `ha-down` cleared, an open `ha-refused` and `ha-limit` settled, the queue dropped
+    (`notifier.settle_unconfigured`; rulings-2c.md, 13).
+
+    `push_key`: where there is a VAPID key, it is kept as the key that the subscriptions stand under, and those made
+    under another are removed (`push.adopt_key`; C7.10), before anything is sent to one.
+
+    `push_off`: where there is none, web push is not configured and there is no push sender, whose upkeep alone
+    brings `push-down` up to its condition: an open `push-down` is cleared here, `Running again`, as Home
+    Assistant's notice is where its keys are gone, since nothing is down while nothing is sent (S1 of the
+    whole-branch review; C7.10). Nothing is written while none is open, and the subscriptions stay as they are, each
+    with its own outage, for a start that finds `push_contact` again.
+
+    `queues`: where there is a notifier, it takes up the queues that the stop left (`Notifier.at_start`, C7.9): each
+    row falls due, and Home Assistant's rows other than clears raise `ha-unsent`, where the notifier is on as the
+    last run left it.
+
+    The parts are independent, one carrier's failure at the start being none of the other's (M6 and M13 of the
+    whole-branch review): each has a try of its own, a failure is logged as `startup.notifier_failed` with the
+    part's name, the parts after it are tried all the same, and the gateway serves: the notifier's steps go on from
+    the queues as they stand, and the next start tries again."""
+    parts: list[tuple[str, Callable[[], object]]] = []
+    if ctx.cfg.ha is None:
+        parts.append(("home_assistant", lambda: settle_unconfigured(ctx, now)))
+    if ctx.vapid is not None:
+        parts.append(("push_key", lambda: push.adopt_key(ctx.db, ctx.vapid.public_b64, now)))
+    else:
+        parts.append(("push_off", lambda: Notices(ctx).clear("push-down", now)))
+    if ctx.notifier is not None:
+        parts.append(("queues", lambda: ctx.notifier.at_start(now)))
+    for part, start in parts:
+        try:
+            start()
+        except Exception as error:
+            log_event("startup.notifier_failed", part=part, error=type(error).__name__.lower())
 
 
 async def _check_copy(ctx: Context, now: float) -> None:
@@ -540,18 +589,19 @@ async def serve(cfg: Config) -> None:
     of the same directory is AlreadyServing and touches nothing, not even the log of the one that serves; the store's
     environment, checked at once, so that a store of the other environment's is refused, WrongEnvironment, before the
     TLS identity or the tag key is made or read (the residual round's ruling on M29's README sentence); its log
-    (`logrule.setup_logging`); the TLS identity, made once; the context (`build_context`); and then `serve_context`
-    with the identity's leaf, until SIGTERM. Once it returns, what is still at work in the event loop, an applier the
+    (`logrule.setup_logging`); the TLS identity, made once, in `addresses` mode alone; the context (`build_context`);
+    and then `serve_context` with the identity's leaf, or in `loopback` mode with none, its listener plain HTTP (C0.1,
+    CC-76), until SIGTERM. Once it returns, what is still at work in the event loop, an applier the
     wind-down cut off among it, is cancelled and waited for, so that nothing touches the store once it is closed."""
     ensure_state_dir(cfg)
     with serve_lock(cfg):
         open_store(cfg.store_path, cfg.env).close()  # the store's environment, `store.WrongEnvironment` when not ours
         setup_logging(cfg.log_path)
         clock = Clock()
-        tls = tls_identity(cfg, clock.now())
+        tls = None if cfg.listen == "loopback" else tls_identity(cfg, clock.now())
         ctx = build_context(cfg, clock, tls=tls)
         try:
-            await serve_context(ctx, server_context(tls))
+            await serve_context(ctx, None if tls is None else server_context(tls))
         finally:
             rest = asyncio.all_tasks() - {asyncio.current_task()}
             for task in rest:
@@ -560,14 +610,15 @@ async def serve(cfg: Config) -> None:
             ctx.db.close()
 
 
-async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
+async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext | None) -> None:
     """Serve `ctx`, made by `build_context`, until SIGTERM or SIGINT: the app built first, so that every held op has its
     applier (`api.app.build_app`), with its streams' end at shutdown (`end_streams_at_shutdown`); a check that one of
     hera's addresses at least can be bound, before anything is recovered, so that a start that could serve nothing
     fails at once, an OSError, and launchd starts it again at no cost (`api.app.check_bindable`; M25 of the
     whole-branch review); the start's recovery (`startup`); the catalog's first listing of hera's sessions and the
     conductors (`first_listing`); then the app on each of hera's two addresses that can be bound, one app for both
-    (`api.app.start_listeners`), presenting `ssl_ctx`, logged as `server.started` with the recovery's counts; and the
+    (`api.app.start_listeners`), presenting `ssl_ctx`, or in `loopback` mode on 127.0.0.1 alone, in plain HTTP,
+    `ssl_ctx` None (C0.1, CC-76), logged as `server.started` with the recovery's counts; and the
     loops (see the module's docstring), among them the retry, every LISTEN_RETRY_S, of a listener whose address could
     not be bound (`_rebind`; the coordinator's ruling on M25 and M69). A stop is heard from before the startup, and a
     stop heard during it or during the first listing serves nothing. At a stop the listeners close
@@ -628,8 +679,9 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     catalog's three cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s
     (§10.7); the fleet collector's, agent-mail's `channels` every 60 s and its `doctor` every 300 s, the said reads
     still running closed at its end (C3.7; `fleet.FleetCollector.run`); the holds, each applied at its due time; the
-    notifier's step, where the context has a notifier (`Notifier.run`), and with it the answer intake's look at what
-    its tasks left, every `api.ha.LOOK_S` (`api.ha.run`); every minute the refresh script's results
+    notifier's step, where the context has a notifier (`Notifier.run`); the answer intake's look at what its tasks
+    left, every `api.ha.LOOK_S` (`api.ha.run`), only where gateway.toml holds Home Assistant's keys, a notifier of
+    web push alone having no intake; every minute the refresh script's results
     (C9.3) and the pending devices and rekeys past their 10 minutes (C6.3); every hour the log's compaction (C2.5) and
     the store's pruning (§12.9); and every LISTEN_RETRY_S each of `listeners` whose address could not be bound, tried
     again (`_rebind`)."""
@@ -652,6 +704,7 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
              "listeners": _rebind(stop, listeners)}
     if ctx.notifier is not None:
         loops["notifier"] = ctx.notifier.run(stop)
+    if ctx.cfg.ha is not None:
         loops["ha"] = ha.run(ctx, stop)
     return loops
 

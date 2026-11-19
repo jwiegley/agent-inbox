@@ -1,0 +1,325 @@
+// The fixtures of every end-to-end spec: the browser's profiles, which are
+// persistent contexts on directories of the run's own, their pages under no
+// service worker unless a spec's file allows one, and reading their
+// visibility from the test; the pairing of one with
+// no one at the terminal; and the guard, which fails a test whose page broke a
+// rule of the policy, asked another origin for anything, threw, or wrote an
+// error to the console. And what more than one spec needs beside them: the
+// one clock that paces the loads of a run against the gateway's limit by
+// address, the waits, and the trial of a markup sink with the report that the
+// guard keeps of it.
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { test as base, expect } from "@playwright/test";
+import type { BrowserContext, BrowserType, ConsoleMessage, Page, ViewportSize } from "@playwright/test";
+import { readEnv } from "./support/env";
+import { startPair, uniqueName } from "./support/gateway";
+
+export interface Profile { context: BrowserContext; deviceId: string }
+// `console` holds every message of the console whose type is `error`, in the
+// order they were written, whatever wrote them: the page's own code, or the
+// browser for an answer that refuses or a rule of the policy that it enforced.
+export interface Guard { violations: string[]; foreign: string[]; errors: string[]; console: string[] }
+
+// The guard of the test that runs now. A worker runs one test at a time, and
+// the worker's own profile outlives each test, so what a context sees goes to
+// whichever test is running, and to none between two tests.
+let current: Guard | null = null;
+
+// The console messages that count as a violation: the browser's own report of
+// a refused load or sink, and the page's line for a digest that differs (C5.1).
+const NAMED: readonly string[] = ["Content Security Policy", "Trusted Type", "C5.1:"];
+const BINDING = "inboxViolation";
+
+// A report of the page's own `securitypolicyviolation` event as watch() keeps
+// it in the guard: the directive and what was blocked. And the report of a
+// guarded sink that was given a string.
+const REPORT = /^[a-z-]+ \S*$/;
+export const SINK_REFUSED = "require-trusted-types-for trusted-types-sink";
+// An engine's own line in the console for a refusal of the policy: each names
+// the trusted value that a sink was not given, the policy that was not made,
+// or the policy itself.
+const REFUSAL = /Trusted(?:HTML|Script|ScriptURL|TypePolicy)\b|Trusted Type|Content Security Policy/;
+
+// The gateway gives one address 300 requests a minute, with bursts of 60
+// (gateway/README.md, "Limits"), and answers 429 beyond them; a page that was
+// loaded then is hera's refusal as text. Every test of a run comes from one
+// address. A load of the page is six requests at the most: the page, its
+// script, its style sheet, the sync, the stream and the worker's script. So a
+// load that is one of many in a row waits until 1,500 ms have passed since
+// the load before it, in which the address earns 7.5 requests, more than the
+// load spends.
+//
+// The clock is one for the worker, and the run has one worker
+// (playwright.config.ts): a worker loads this module once, whichever specs it
+// runs. `paced` moves it, and so does watch(), at every load of a page in a
+// context of these fixtures, paced or not: a paced load therefore keeps its
+// distance from the pairing of the worker's profile and from the last load of
+// the spec before it, as from the load before it in its own spec.
+const BETWEEN_LOADS_MS = 1_500;
+let lastLoadAt = 0;
+
+// Before a load of `page` (`goto` or `reload`) that is one of many in a row:
+// waits until BETWEEN_LOADS_MS have passed since the last load of the worker.
+export async function paced(page: Page): Promise<void> {
+  const wait = lastLoadAt + BETWEEN_LOADS_MS - Date.now();
+  if (wait > 0) await page.waitForTimeout(wait);
+  lastLoadAt = Date.now();
+}
+
+// Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`.
+async function watch(context: BrowserContext, origin: string): Promise<void> {
+  await context.exposeBinding(BINDING, (_source, directive: string, blocked: string) => {
+    current?.violations.push(directive + " " + blocked);
+  });
+  await context.addInitScript((binding) => {
+    document.addEventListener("securitypolicyviolation", (event) => {
+      const report: unknown = Reflect.get(window, binding);
+      if (typeof report === "function") report(event.violatedDirective, event.blockedURI);
+    });
+  }, BINDING);
+  context.on("console", (message) => {
+    const text = message.text();
+    if (NAMED.some((name) => text.includes(name))) current?.violations.push(text);
+    if (message.type() === "error") current?.console.push(text);
+  });
+  context.on("request", (request) => {
+    if (request.isNavigationRequest()) lastLoadAt = Date.now();
+    if (!URL.canParse(request.url()) || new URL(request.url()).origin !== origin) current?.foreign.push(request.url());
+  });
+  context.on("weberror", (thrown) => {
+    current?.errors.push(String(thrown.error()));
+  });
+}
+
+// The name, on a page's `window`, of what its `document.visibilityState` reads.
+export const VISIBILITY = "inboxE2eVisibility";
+
+// Every page of `context`, now and later, reads `document.visibilityState`
+// and `document.hidden` from a value that the test sets (setVisibility,
+// support/page.ts), `visible` at each load: a headless engine tells no page
+// that it is hidden. The two are redefined on the prototype, so that a
+// property a test puts on the document itself, and takes away again, still
+// reads as the test left it.
+async function settableVisibility(context: BrowserContext): Promise<void> {
+  await context.addInitScript((name) => {
+    Reflect.set(window, name, "visible");
+    Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get: (): unknown => Reflect.get(window, name) });
+    Object.defineProperty(Document.prototype, "hidden", { configurable: true, get: (): boolean => Reflect.get(window, name) === "hidden" });
+  }, VISIBILITY);
+}
+
+interface Opened { context: BrowserContext; close(): Promise<void> }
+
+// Whether a page of the fixtures' contexts may register the client's service
+// worker. `block` is every spec's, unless its file says otherwise: WebKit
+// hands the requests of a page that a worker controls to no route of a test,
+// though the worker listens for no fetch, so a test's interception would
+// silently not happen there. Under `block` Playwright answers the page's
+// registration itself, with a warning in the console and no worker, and the
+// page runs on without one, as it does in a browser that gives it none. A
+// spec whose subject is the worker asks for `allow` at the top of its file:
+// `test.use({ pageWorker: "allow" })`. It is an option of the worker's
+// scope, since the worker's own profile is opened with it, and Playwright
+// takes such an option for a whole file and for no group of tests: the
+// files that allow run in a worker of their own, after the others of their
+// project, with a profile that is paired for them.
+export type PageWorker = "allow" | "block";
+
+// A persistent context of the project's browser on a new directory under the
+// run's state directory, with the project's viewport and touch, headless, its
+// base URL the gateway's origin, and its pages' service worker allowed or
+// blocked. `close` closes it and removes the directory.
+async function open(browser: BrowserType, use: { viewport?: ViewportSize | null; hasTouch?: boolean }, kind: string, pageWorker: PageWorker): Promise<Opened> {
+  const env = readEnv();
+  const profiles = join(env.stateDir, "e2e-browsers");
+  mkdirSync(profiles, { recursive: true, mode: 0o700 });
+  const directory = mkdtempSync(join(profiles, kind + "-"));
+  const remove = (): void => rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  try {
+    const context = await browser.launchPersistentContext(directory, {
+      headless: true, baseURL: env.origin, viewport: use.viewport ?? null, hasTouch: use.hasTouch ?? false, serviceWorkers: pageWorker,
+    });
+    try {
+      await watch(context, env.origin);
+      await settableVisibility(context);
+    } catch (error) {
+      await context.close();
+      throw error;
+    }
+    return { context, close: async () => { await context.close(); remove(); } };
+  } catch (error) {
+    remove();
+    throw error;
+  }
+}
+
+// The browser's own line in the console for an answer of hera's that refuses,
+// the same in both engines: for 403, which is `device_pending` to each
+// question of a page that waits for the terminal, asked every 2 s, and
+// `device_revoked` to a device that was revoked; and for 401, which a pairing
+// code that hera does not know is answered with.
+export const FORBIDDEN_LINE = "Failed to load resource: the server responded with a status of 403 (Forbidden)";
+export const UNAUTHORIZED_LINE = "Failed to load resource: the server responded with a status of 401 (Unauthorized)";
+
+// Every `line` that the guard's `console` holds is taken out of it, and their
+// number given back: for a test whose own doing made hera refuse, which
+// names the line it expects. A line of anything else stays, and fails the test.
+export function takeLines(guard: Guard, line: string): number {
+  const kept = guard.console.filter((written) => written !== line);
+  const taken = guard.console.length - kept.length;
+  guard.console.splice(0, guard.console.length, ...kept);
+  return taken;
+}
+
+// The line of `pair-code` (C11.7): its first words, then the six digits as `239 620`.
+const CONFIRM = /^Confirm on hera: (\d{3} \d{3})$/;
+
+// How long a page has to go live, whether it was loaded paired or the
+// terminal has just confirmed it: the pending key asks hera every 2 s, and the
+// first sync and the stream follow its commit. And how long a page's service
+// worker has to become active.
+export const LIVE_WAIT_MS = 30_000;
+export const WORKER_WAIT_MS = 30_000;
+
+// The six digits that the page shows while hera waits, as `239 620`: the text of `pair-code` after its first words.
+export async function pairCode(page: Page): Promise<string> {
+  const line = page.getByTestId("pair-code");
+  await expect(line).toHaveText(CONFIRM);
+  return CONFIRM.exec((await line.textContent()) ?? "")?.[1] ?? "";
+}
+
+// The device id in Settings' block for this device, as the page shows it now; null while that block does not stand.
+export async function shownDeviceId(page: Page): Promise<string | null> {
+  const [id] = await page.getByTestId("this-device").getByTestId("device-id").allTextContents();
+  return id ?? null;
+}
+
+// Section 11's pairing with no one at the terminal: `pair --name <name>` is
+// started, and its link opened in a new page of `context`; the page's button
+// is pressed, which is Replace where the profile is paired already; the six
+// digits that the page shows and the six of the terminal's question must be
+// the same; the question is answered yes; and the page is awaited until it
+// runs as the device that the terminal printed and that device's first sync
+// has gone live. A pairing that fails on its way ends its process.
+//
+// The line's `live` alone would not show that: where the profile was paired
+// already, the pairing before goes on working, live, under the pairing's
+// screen until the page's next question to hera, up to 2 s after the terminal
+// has printed, takes the new device. So the page is first moved to Settings,
+// whose entry stands once the pairing's screen is gone, and Settings is read
+// until it shows the terminal's device: the page sets that and the state of
+// the new device's engine in one step, so the `live` awaited after it is the
+// new pairing's. The page is left on Settings.
+//
+// The pairing's own refusals are no fault of the test it runs in: each line
+// that this page's console wrote for a question refused while hera waited is
+// taken out of the guard's `console` again, one for one. Any other error of
+// the pairing's page stays there, and fails the test.
+export async function pairIn(context: BrowserContext, name: string): Promise<{ page: Page; deviceId: string }> {
+  const pairing = startPair(name);
+  try {
+    const page = await context.newPage();
+    let pending = 0;
+    const count = (message: ConsoleMessage): void => {
+      if (message.type() === "error" && message.text() === FORBIDDEN_LINE) pending += 1;
+    };
+    page.on("console", count);
+    await page.goto(await pairing.link());
+    await page.getByTestId("pair-button").or(page.getByTestId("pair-replace")).click();
+    const code = await pairCode(page);
+    expect(await pairing.shown(), "the terminal's comparison code is the page's").toBe(code);
+    const deviceId = await pairing.confirm();
+    await page.getByTestId("nav-settings").click({ timeout: LIVE_WAIT_MS });
+    await expect.poll(() => shownDeviceId(page), { message: "the page runs as the device that the terminal printed", timeout: LIVE_WAIT_MS }).toBe(deviceId);
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    page.off("console", count);
+    for (; pending > 0; pending -= 1) {
+      const at = current?.console.indexOf(FORBIDDEN_LINE) ?? -1;
+      if (at >= 0) current?.console.splice(at, 1);
+    }
+    return { page, deviceId };
+  } catch (error) {
+    pairing.kill();
+    throw error;
+  }
+}
+
+// The reports of the page's violation events that `guard` holds must be
+// exactly `reports`, in their order; they arrive a moment after the page's
+// code has run, so they are awaited. Everything the guard holds of violations
+// is then taken out of it, and the console's lines among it are given back:
+// an engine may write a line of its own for a refusal, beside the event. The
+// engine's lines for those refusals leave the guard's `console` with them; an
+// error of the console that is no refusal of the policy stays there.
+export async function takeViolations(guard: Guard, reports: readonly string[]): Promise<string[]> {
+  await expect.poll(() => guard.violations.filter((line) => REPORT.test(line)), "the reports of the page's violations").toEqual(reports);
+  guard.console.splice(0, guard.console.length, ...guard.console.filter((line) => !REFUSAL.test(line)));
+  return guard.violations.splice(0).filter((line) => !REPORT.test(line));
+}
+
+// In the page, given to page.evaluate: markup, as a string, assigned to an
+// element that was made here and is never attached. The name of what was
+// thrown, or `assigned`. It is what no source of the client may do.
+export function assignMarkup(): string {
+  const made = document.createElement("div");
+  try {
+    made.innerHTML = "<b>bold</b>";
+    return "assigned";
+  } catch (thrown) {
+    return thrown instanceof Error ? thrown.name : String(thrown);
+  }
+}
+
+export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profile: Profile; pageWorker: PageWorker }>({
+  // No worker over a page, unless the spec's file allows it (PageWorker, above).
+  pageWorker: ["block", { option: true, scope: "worker" }],
+
+  // The worker's own profile, paired once, before the first test that uses it.
+  profile: [async ({ playwright, browserName, pageWorker }, use, worker) => {
+    const opened = await open(playwright[browserName], worker.project.use, "profile", pageWorker);
+    try {
+      const paired = await pairIn(opened.context, uniqueName("pw"));
+      await paired.page.close();
+      await use({ context: opened.context, deviceId: paired.deviceId });
+    } finally {
+      await opened.close();
+    }
+  }, { scope: "worker" }],
+
+  // On every test. Whatever is left in one of the four lists fails the test,
+  // unless the test emptied the list itself after asserting on it.
+  guard: [async ({}, use) => {
+    const guard: Guard = { violations: [], foreign: [], errors: [], console: [] };
+    current = guard;
+    try {
+      await use(guard);
+    } finally {
+      current = null;
+    }
+    expect(guard, "the page broke its policy, asked another origin, threw, or wrote an error to the console")
+      .toEqual({ violations: [], foreign: [], errors: [], console: [] });
+  }, { auto: true }],
+
+  // A new page of the worker's profile. The guard is named so that it is torn down after the page.
+  page: async ({ profile, guard }, use) => {
+    const page = await profile.context.newPage();
+    try {
+      await use(page);
+    } finally {
+      await page.close();
+    }
+  },
+
+  // A profile of the test's own, unpaired, closed and removed after the test.
+  fresh: async ({ playwright, browserName, guard, pageWorker }, use, info) => {
+    const opened = await open(playwright[browserName], info.project.use, "fresh", pageWorker);
+    try {
+      await use(opened.context);
+    } finally {
+      await opened.close();
+    }
+  },
+});
+
+export { expect };

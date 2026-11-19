@@ -1,0 +1,1928 @@
+/* The base of the look (the look-and-feel addendum, sections 2 to 4 and 11):
+   the reset, the type, the focus ring and the classes every screen shares.
+   Every colour, size of type and radius here is a token of tokens.css, which
+   main.tsx imports first; lengths are rem, but the 1px of a border and of
+   what is hidden, the 2px of the focus ring and of the ring of a row arrived
+   at, and the 3px of the bar at the start of a quote, of the strip, of a
+   panel's command and proposal and of a blocking row; nothing is fetched.
+   test/policy/look.test.ts scans this sheet, and test/policy/sheets.test.ts
+   pins what each class must hold. */
+
+/* The reset. Every box is measured by its border. */
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+/* The blocks of text have no margin of the browser's: space is a component's own. */
+body,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+ul,
+ol,
+pre,
+figure {
+  margin: 0;
+}
+
+/* A list that carries a class is a component's, and is drawn without markers;
+   a list with none is prose, and keeps them. */
+ul[class],
+ol[class] {
+  padding: 0;
+  list-style: none;
+}
+
+/* A control is set in the type of what holds it, and not in the browser's own. */
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+/* The page never scrolls (3.2): each pane scrolls by itself. The root's size
+   of type is never set, so that 1rem is the reader's. */
+html {
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg);
+}
+
+/* The type (2.3): rows and controls are the body's; prose, labels and
+   headings say their own. */
+body {
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-3);
+  line-height: 1.45;
+  font-weight: 400;
+}
+
+/* Numerals keep their columns in every time. */
+time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The focus ring (2.4), inside the control's own edge. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Visually hidden: not drawn, and still read out. */
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The label style (2.3): run headings, table heads, section heads. The
+   capitals are the sheet's alone; the text stays as it was written. */
+.label {
+  font-size: var(--fs-2);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+/* The display treatment (11): the brand's name and a root heading's name, and
+   nowhere else. Its size is the place's own. */
+.display {
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  line-height: 1.3;
+  color: var(--text-strong);
+}
+
+/* A time, an age, a count or a position: tabular numerals, at the line's end. */
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* Pane text, a command, an id. */
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+}
+
+/* An icon (9): drawn by Icon.tsx in the colour of what holds it. Its size is
+   a class: 1.25rem as it stands, 1rem inside a tag, 1.5rem in the navigation.
+   A row never squeezes one. */
+.icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+}
+
+.icon--tag {
+  width: 1rem;
+  height: 1rem;
+}
+
+.icon--nav {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+/* A badge (4.2): a count, on the fill of its tone. It is not drawn at zero,
+   and its unit is inside it, hidden and read out. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-1);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge[data-tone="attention"] {
+  background-color: var(--attention);
+  color: var(--on-accent);
+}
+
+.badge[data-tone="danger"] {
+  background-color: var(--danger);
+  color: var(--on-danger);
+}
+
+/* The one navigation (3.1): one element, never moved, which these rules lay
+   out three ways. As it stands it is a bar across the foot: five equal tabs,
+   the icon over the label, and no brand. */
+.nav {
+  grid-area: nav;
+  display: flex;
+  background-color: var(--surface);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+  z-index: var(--z-bar);
+}
+
+/* The bar is not drawn while the phone's keyboard is open (3.3). */
+:root[data-keyboard="open"] .nav {
+  display: none;
+}
+
+/* The brand: the mark, and beside it the name. Where it is drawn it is as tall as a bar. */
+.nav-brand {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+}
+
+.nav-brand-name {
+  display: none;
+  font-size: var(--fs-3);
+}
+
+.nav-list {
+  display: flex;
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* An entry's badge is placed against its item. */
+.nav-item {
+  flex: 1;
+  position: relative;
+}
+
+.nav-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 3.25rem;
+  font-size: var(--fs-1);
+  text-decoration: none;
+  border-radius: var(--r-2);
+  color: var(--text);
+}
+
+.nav-entry .icon {
+  color: var(--accent);
+}
+
+/* The current root's entry: the soft fill, the stronger text and, so that it
+   is not told by colour alone, a ring inside its edge; in dark, the glow. */
+.nav-entry[aria-current="page"] {
+  background-color: var(--accent-soft);
+  color: var(--text-strong);
+  box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 0.875rem -0.375rem light-dark(transparent, var(--accent));
+}
+
+/* In the bar and the rail a count sits at its icon's upper right, and a click
+   on it is the entry's. It is no wider than what is left of its entry after
+   its start, so that a count of three digits ends at the entry's edge and
+   not in the next entry. */
+.nav .badge {
+  position: absolute;
+  top: var(--s-2);
+  inset-inline-start: calc(50% + var(--s-3));
+  max-width: calc(50% - var(--s-3));
+  pointer-events: none;
+}
+
+/* From 700: a rail at the page's side, the mark above the entries. A keyboard
+   takes nothing of a rail, so it stays. */
+@media (min-width: 700px) {
+  .nav {
+    flex-direction: column;
+    border-top: 0;
+    border-inline-end: 1px solid var(--line);
+    padding-bottom: 0;
+  }
+
+  :root[data-keyboard="open"] .nav {
+    display: flex;
+  }
+
+  .nav-brand {
+    display: flex;
+  }
+
+  .nav-list {
+    flex-direction: column;
+    flex: none;
+    gap: var(--s-2);
+    padding: var(--s-2);
+  }
+
+  .nav-item {
+    flex: none;
+  }
+
+  .nav-entry {
+    min-height: 3.5rem;
+  }
+}
+
+/* From 1,100: the head of the sidebar. The brand has its name, and an entry
+   is one line: the icon, the label, and the count as its last cell. */
+@media (min-width: 1100px) {
+  .nav-brand {
+    justify-content: flex-start;
+    gap: var(--s-4);
+    padding: 0 calc(var(--s-2) + var(--s-5));
+  }
+
+  .nav-brand-name {
+    display: inline;
+  }
+
+  .nav-entry {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: var(--s-4);
+    min-height: 2.75rem;
+    padding: 0 var(--s-5);
+    font-size: var(--fs-3);
+  }
+
+  .nav .badge {
+    top: 50%;
+    inset-inline-start: auto;
+    inset-inline-end: var(--s-5);
+    translate: 0 -50%;
+  }
+}
+
+/* The frame (3.2). The app's root is the one box the page stands in: fixed,
+   as tall as what the phone's keyboard leaves (3.3; the whole window where
+   viewport.ts has set nothing), and never scrolling. It is a grid of the
+   navigation and the panes; as it stands, one pane over the bar at the foot.
+   --inset-b is the bottom inset that a pinned part and a screen's last
+   scroller add. It is nothing here, where the navigation at the foot takes
+   the inset itself and an open keyboard covers the home indicator; so the
+   inset is added once. */
+.app {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--vvt, 0px);
+  height: var(--vvh, 100dvh);
+  overflow: hidden;
+  display: grid;
+  grid-template: "main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr);
+  --inset-b: 0px;
+}
+
+/* A pane: a column whose bar and pinned parts keep their height, and whose
+   one scroller takes the rest. */
+.col {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The one child of a pane that scrolls. Its scroll is its own: none is handed
+   on to the page, so nothing pulls to refresh and the page has no rubber band. */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The last scroller of a screen with no pinned part under it. */
+.scroll--last {
+  padding-bottom: var(--inset-b);
+}
+
+/* The list's pane: nothing above the list's scroller changes height while
+   rows can be pressed, so that nothing moves a row under a finger or a
+   pointer but a drawing of the list itself. What passes over the list
+   takes no room from it: the pane is a grid of one column whose last row is
+   the scroller's, and the notice line (4.9), a failed pairing's line and,
+   under 700, the undo strip (4.11) stand in that row with the scroller,
+   laid over it as the pill is laid over the rows (stream.css). And what
+   stands above the scroller for good, the bar with the list's heading and
+   the freshness line, is one line always, whatever its words (below). Each
+   part that is pinned in this pane says its row. */
+.col--list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.col--list > .bar {
+  grid-row: 1;
+}
+
+.col--list > .freshness {
+  grid-row: 2;
+  white-space: nowrap;
+}
+
+/* The list's head is one line always: a second line of the heading or of
+   the freshness line would move every row, and their words change while
+   the list stands, the heading's with hera's counts and the line's with
+   each thing that goes amiss. The heading's name stands whole, and what
+   follows it, which keeps the space before it, is cut at its end; each
+   segment of the freshness line gives way and is cut at its end. The words
+   are in the page whole, for a reader's software, and the line's segments
+   stand whole on Health (4.10). */
+.col--list > .bar > .root-title {
+  display: flex;
+  align-items: baseline;
+}
+
+.col--list > .bar > .root-title > .display {
+  flex: none;
+  white-space: nowrap;
+}
+
+.col--list > .bar > .root-title > .root-title-rest {
+  flex: 1;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col--list > .freshness > .freshness-seg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col--list > .scroll,
+.col--list > .notice,
+.col--list > .failed,
+.col--list > .strip {
+  grid-area: 3 / 1;
+}
+
+/* The notice over the list: at its top, under the freshness line, on the
+   pane's own ground and with a rule under it, so that it reads whatever is
+   under it. */
+.col--list > .notice {
+  align-self: start;
+  z-index: var(--z-notice);
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+/* A failed pairing's line over the list, laid as the notice is, which
+   passes over it where both stand; the pill stands over it. */
+.col--list > .failed {
+  align-self: start;
+  z-index: var(--z-bar);
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+/* The strip over the list: at the pane's foot, over the navigation, which
+   takes the bottom inset. A menu of the list's own stands over it. */
+.col--list > .strip {
+  align-self: end;
+  z-index: var(--z-bar);
+}
+
+/* The room the list's scroller keeps at its foot for the strip, always, with
+   a strip or without: as tall as the strip at its tallest, which is its
+   padding, a control's least height, the space under it and the bar of the
+   hold. So the list's last rows can be scrolled clear of the strip, and a
+   row that is brought into view is brought clear of it. */
+.col--list > .scroll--last {
+  padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+  scroll-padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+}
+
+/* A bar: Back where the screen was pushed, the heading or the title, then
+   the actions. Its 3rem is its content's, and the top inset is added to it. */
+.bar {
+  flex: none;
+  box-sizing: content-box;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 3rem;
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding-top: env(safe-area-inset-top);
+  padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
+  z-index: var(--z-bar);
+}
+
+/* The title of a pushed screen: one line, cut with an ellipsis. */
+.bar-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A bar's actions: icon buttons, at its end. */
+.bar-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-inline-start: auto;
+}
+
+/* The root heading (11): the root's name in the display treatment, and the
+   rest of a heading that carries counts in its own case. It wraps and never
+   shrinks: nothing here holds it to one line; the list's pane does, where a
+   second line would move the rows (.col--list, above). Its own size is the name's, so
+   that its line is no taller than the name. */
+.root-title {
+  flex: 1;
+  min-width: 0;
+  padding-block: var(--s-3);
+  font-size: var(--fs-6);
+  line-height: 1.3;
+}
+
+/* The glow is behind the name, and in dark alone. */
+.root-title .display {
+  font-size: var(--fs-6);
+  text-shadow: 0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent));
+}
+
+.root-title-rest {
+  font-size: var(--fs-3);
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The freshness line (4.10): one line under the list's bar, its words after
+   a dot. The dot is solid while the state is live; in every other state it
+   is a ring, and the line is in the attention colour with its own words: a
+   shape and a word, and not a colour alone. */
+.freshness {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding-block: var(--s-2);
+  padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.freshness-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--attention);
+}
+
+.freshness[data-state="live"] .freshness-dot {
+  background-color: var(--ok);
+  border-color: var(--ok);
+}
+
+.freshness:not([data-state="live"]) {
+  color: var(--attention);
+}
+
+/* With no pairing in force nothing is wrong: the line keeps its own muted
+   colour, says in its own words that the browser is not paired, and is drawn
+   no dot. This rule has the weight of the one above and stands after it. */
+.freshness[data-state="unpaired"] {
+  color: var(--text-muted);
+}
+
+/* The alarms' segment. */
+.freshness-seg[data-kind="alarm"] {
+  color: var(--danger);
+}
+
+/* The cover (4.15): one opaque element over everything, with the mark at its
+   centre, drawn only while the root says the page is hidden. */
+.cover {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-cover);
+  background-color: var(--bg);
+  color: var(--line-strong);
+}
+
+.app[data-covered="true"] .cover {
+  display: grid;
+  place-items: center;
+}
+
+/* From 700: the rail, the list and the detail, side by side. A rail takes
+   nothing of the foot, so what is pinned there adds the inset. */
+@media (min-width: 700px) {
+  .app {
+    grid-template: "nav list detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr);
+    --inset-b: env(safe-area-inset-bottom);
+  }
+
+  .col--list {
+    grid-area: list;
+    background-color: var(--surface);
+    border-inline-end: 1px solid var(--line);
+  }
+
+  /* Beside a detail the strip is the detail's: the list keeps no room for
+     one, and its notice stands on the list's ground. What the scroller
+     keeps at its foot is the bottom inset alone, and a row that is brought
+     into view is brought clear of that too: the two measures are one in
+     each rule, since the keys count a row as seen only above the scroller's
+     padding (the stream's inView). */
+  .col--list > .scroll--last {
+    padding-bottom: var(--inset-b);
+    scroll-padding-bottom: var(--inset-b);
+  }
+
+  .col--list > .notice {
+    background-color: var(--surface);
+  }
+
+  .col--list > .failed {
+    background-color: var(--surface);
+  }
+
+  .col--detail {
+    grid-area: detail;
+  }
+}
+
+/* From 1,100: the sidebar's column is the navigation over the pane sidebar. */
+@media (min-width: 1100px) {
+  .app {
+    grid-template: "nav list detail" auto "side list detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr);
+  }
+
+  .col--side {
+    grid-area: side;
+    background-color: var(--surface);
+    border-inline-end: 1px solid var(--line);
+  }
+}
+
+/* A button (4.1): every act. A fill, a boundary and a label, at least 2.75rem
+   each way; where it has an icon, the icon is before the label. A label
+   wraps and is never cut: nothing here holds one to a line. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4);
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  padding: var(--s-4) var(--s-5);
+  font-size: var(--fs-3);
+  font-weight: 600;
+  line-height: 1.45;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background-color: var(--raised);
+  color: var(--text-strong);
+}
+
+.btn-label {
+  overflow-wrap: anywhere;
+}
+
+/* The recommended act: the accent's fill and no boundary. The page's focus
+   ring is the accent's too, and inside the edge, where this fill would hide
+   it: here it is the strong text's, and outside. */
+.btn--primary {
+  background-color: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+
+.btn--primary:focus-visible {
+  outline-color: var(--text-strong);
+  outline-offset: 2px;
+}
+
+/* A risky act, and every option of a risky or protected item. */
+.btn--danger {
+  color: var(--danger);
+  border-color: var(--danger);
+  background-color: color-mix(in srgb, var(--danger) 12%, var(--raised));
+}
+
+/* An act that stands back: no boundary and no fill. */
+.btn--quiet {
+  border-color: transparent;
+  background-color: transparent;
+}
+
+/* A square that holds an icon alone; its name is its aria-label. */
+.btn--icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+
+/* The control of a row of a list: as wide as the list, from its start, with no frame. */
+.btn--row {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: start;
+  border-color: transparent;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+/* Under a pointer, where the device has one that hovers: the soft fill; the
+   recommended act keeps its own; a risky one deepens its tint. Nothing is
+   animated. These rules stand before the states', which have their weight:
+   a pressed or an armed button under the pointer keeps the fill of its state. */
+@media (hover: hover) {
+  .btn:hover {
+    background-color: var(--accent-soft);
+  }
+
+  .btn--primary:hover {
+    background-color: var(--accent);
+  }
+
+  .btn--danger:hover {
+    background-color: color-mix(in srgb, var(--danger) 22%, var(--raised));
+  }
+}
+
+/* Pressed: the soft fill and, so that it is not told by colour alone, a ring inside the edge. */
+.btn[aria-pressed="true"] {
+  background-color: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+/* Disabled, and busy, which is disabled too: the button's own look at half
+   strength. The attribute says it, and its reason stands under it where there
+   is one. It is still what a tap lands on, and it does nothing with the tap:
+   were it no target, the tap would fall to what lies behind it, and a second
+   tap on a row's busy button would open the row. So under a pointer that
+   hovers it takes the hover's fill, at half strength as the rest of it. */
+.btn:disabled {
+  opacity: 0.5;
+}
+
+/* Armed by the keyboard (4.1): the danger's fill under its own text. The
+   confirming control beside it and the words read out are the item's own. */
+.btn[data-armed="true"] {
+  background-color: var(--danger);
+  color: var(--on-danger);
+  border-color: var(--danger);
+}
+
+/* The disclosure's icon points down while what its control opens is open. */
+[aria-expanded="true"] > .icon[data-icon="disclose"] {
+  rotate: 90deg;
+}
+
+/* A tag (4.2): a small label, and no control. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-1);
+  padding: 0.0625rem var(--s-3);
+  border-radius: var(--r-2);
+  background-color: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+/* The kind of a row's item. Its capitals are the sheet's alone. */
+.tag--kind {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* A tag that can lie on a selected row, or on a row of a table, has an opaque
+   fill: the soft fill laid over the surface, so that the row's own fill never
+   shows through it. */
+.row .tag,
+.table .tag {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)) var(--surface);
+}
+
+/* A state's tag: the state's colour on its own 18% tint, with its word. The
+   tint is opaque, so nothing is laid over it; these rules stand after the one
+   above, whose weight they have. */
+.tag[data-tone] {
+  background-image: none;
+}
+
+.tag[data-tone="ok"] {
+  color: var(--ok);
+  background-color: color-mix(in srgb, var(--ok) 18%, var(--surface));
+}
+
+.tag[data-tone="attention"] {
+  color: var(--attention);
+  background-color: color-mix(in srgb, var(--attention) 18%, var(--surface));
+}
+
+.tag[data-tone="danger"] {
+  color: var(--danger);
+  background-color: color-mix(in srgb, var(--danger) 18%, var(--surface));
+}
+
+.tag[data-tone="working"] {
+  color: var(--working);
+  background-color: color-mix(in srgb, var(--working) 18%, var(--surface));
+}
+
+.tag[data-tone="info"] {
+  color: var(--info);
+  background-color: color-mix(in srgb, var(--info) 18%, var(--surface));
+}
+
+/* The dot before a status word of the fleet: solid in the status's colour,
+   and a ring for idle alone. The word is always beside it. */
+.tag-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  border: 1px solid currentColor;
+  background-color: currentColor;
+}
+
+.tag[data-dot="running"] .tag-dot {
+  color: var(--ok);
+}
+
+.tag[data-dot="working"] .tag-dot {
+  color: var(--working);
+}
+
+.tag[data-dot="waiting"] .tag-dot {
+  color: var(--attention);
+}
+
+.tag[data-dot="error"] .tag-dot {
+  color: var(--danger);
+}
+
+.tag[data-dot="idle"] .tag-dot {
+  background-color: transparent;
+  color: var(--text-muted);
+}
+
+/* A chip (4.2): a short answer to tap. A button drawn as a pill, still
+   2.75rem tall, which keeps its width in its row. */
+.chip {
+  border-radius: var(--r-pill);
+  padding: 0 var(--s-5);
+  flex: none;
+}
+
+/* The row of chips scrolls sideways inside itself, and hands its scroll to nothing. */
+.chips {
+  display: flex;
+  gap: var(--s-3);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+}
+
+/* A field (4.5): where text is typed. A well, where a button is raised: the
+   page's own fill inside a boundary. Its type is 1rem at every width, which
+   keeps iOS from zooming on focus, and its focus is the page's ring alone. */
+.field {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: var(--s-4) var(--s-5);
+  font-size: var(--fs-4);
+  line-height: 1.45;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background-color: var(--bg);
+  color: var(--text-strong);
+}
+
+/* Disabled: the field's own look at half strength. */
+.field:disabled {
+  opacity: 0.5;
+}
+
+/* A field's label stands over it; and a value that is only read has one over it too. */
+.field-label {
+  display: block;
+  margin-bottom: var(--s-2);
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+}
+
+/* The status line under a field, or under a disabled button: the cap, what
+   the server said, the reason. */
+.field-status {
+  margin-top: var(--s-2);
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+}
+
+/* Invalid, or over its cap: the line says so in its words, and in the danger's colour. */
+.field-status[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* A row of the quick replies' editor (8): a field, and after it its icon
+   buttons. The field takes what the buttons leave. */
+.edit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.edit-row > .field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A segmented control (4.7): a choice of two to four that is always in view.
+   A group of buttons joined under one edge, with a divider before each but
+   the first. The pressed one has the soft fill and the ring of any pressed
+   button and, alone of them, the heavier weight; the others are lighter than
+   a button is. Each is still 2.75rem tall. */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  overflow: hidden;
+}
+
+.seg > .btn {
+  border: 0;
+  border-radius: 0;
+  border-inline-start: 1px solid var(--line-strong);
+  font-weight: 400;
+}
+
+.seg > .btn:first-child {
+  border-inline-start: 0;
+}
+
+.seg > .btn[aria-pressed="true"] {
+  font-weight: 600;
+}
+
+/* A setting (2.2): its name, in the label style, over its control. */
+.setting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-5) var(--s-6);
+}
+
+/* A menu (4.7): the panel an icon button opens, raised over the page; its
+   items are row buttons, one under another. Where it stands is its opener's
+   to say. Nothing of an item shows outside its corners. */
+.menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 13.75rem;
+  overflow: hidden;
+  background-color: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  box-shadow: var(--shadow-pop);
+  z-index: var(--z-menu);
+}
+
+/* An item that destroys something says so in its words, and in the danger's colour. */
+.menu [data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* A card (4.3): a thing that stands alone, and never holds a card. Its parts
+   stand one under another, with a space between each and the next. */
+.card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background-color: var(--raised);
+  padding: var(--s-5) var(--s-6);
+}
+
+.card > * + * {
+  margin-top: var(--s-4);
+}
+
+/* An id or a fingerprint in a card breaks where it must. */
+.card .mono {
+  overflow-wrap: anywhere;
+}
+
+/* A card that is a pane's own content keeps off the pane's edges. */
+.scroll > .card {
+  margin: var(--s-5) var(--s-6);
+}
+
+/* A quote (4.4): text that is pinned, quoted or attributed. A bar at its
+   start and no frame; its label, where it has one, is an element of the
+   label style inside it. The bar's colour is the tone's: what waits on John,
+   a risk or an error, a settled line. The words say which. */
+.quote {
+  border-inline-start: 3px solid var(--line-strong);
+  padding: var(--s-3) var(--s-5);
+  overflow-wrap: anywhere;
+}
+
+.quote[data-tone="attention"] {
+  border-inline-start-color: var(--attention);
+}
+
+.quote[data-tone="danger"] {
+  border-inline-start-color: var(--danger);
+}
+
+.quote[data-tone="ok"] {
+  border-inline-start-color: var(--ok);
+}
+
+/* A quote that sits on a bar. */
+.quote--raised {
+  background-color: var(--raised);
+  border-radius: var(--r-1);
+}
+
+/* The pairing screen (the design, 5.2): the root's own child, with no pane
+   and no navigation. It takes the whole of the root's grid at every width
+   and is its own scroller; with no bar over it and no navigation under it,
+   it adds the top inset and the bottom one itself. The freshness line is at
+   its top, and under that the pairing card. */
+.pair {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Under 700 the card is the page: it has no frame and no fill of its own,
+   and keeps clear of the screen's sides. */
+.pair > .card {
+  border-color: transparent;
+  border-radius: 0;
+  background-color: transparent;
+  padding-inline: max(var(--s-6), env(safe-area-inset-left)) max(var(--s-6), env(safe-area-inset-right));
+}
+
+/* From 700 it is a card again, at the page's centre. */
+@media (min-width: 700px) {
+  .pair > .card {
+    max-width: 28rem;
+    margin: 4rem auto;
+    border-color: var(--line);
+    border-radius: var(--r-3);
+    background-color: var(--raised);
+    padding-inline: var(--s-6);
+  }
+}
+
+/* The comparison code, in the line that says where to confirm it. */
+.pair-code {
+  font-size: var(--fs-5);
+  font-weight: 600;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The two answers to the question of replacing a pairing, side by side. */
+.pair-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+}
+
+/* A failed pairing's line on a paired page: a pinned part of the list, and
+   of the one pane under 700, under the freshness line and in its measure. It
+   keeps its height over the pane's scroller, and so stands over the
+   navigation at the foot: the root's grid has no place for it. In the
+   list's own pane it is laid over the list's top, and takes no room from
+   the rows (.col--list, above). */
+.col > .failed {
+  flex: none;
+  margin: 0;
+  padding-block: var(--s-2);
+  padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
+}
+
+/* A sheet (4.6): a native dialog, which its caller opens modally, so the
+   browser makes it modal and draws its backdrop. As it stands it is a sheet
+   at the foot: its foot is placed at the end of what the phone's keyboard
+   leaves, by its top and its translate, so that it rides the keyboard as the
+   root does (3.3), and it is at most 85% of the root's height, not of the
+   window's; past that it scrolls in itself. It adds the bottom inset itself,
+   and none while the keyboard is open and covers the home indicator. No rule
+   here gives it a display: a dialog that is not open is not drawn. */
+.sheet {
+  position: fixed;
+  margin: 0;
+  inset-inline: 0;
+  top: calc(var(--vvt, 0px) + var(--vvh, 100dvh));
+  bottom: auto;
+  translate: 0 -100%;
+  width: 100%;
+  max-width: none;
+  max-height: calc(var(--vvh, 100dvh) * 0.85);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background-color: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-4) var(--r-4) 0 0;
+  box-shadow: var(--shadow-sheet);
+  padding: var(--s-5) var(--s-6) calc(var(--s-5) + env(safe-area-inset-bottom));
+  z-index: var(--z-sheet);
+}
+
+:root[data-keyboard="open"] .sheet {
+  padding-bottom: var(--s-5);
+}
+
+/* The scrim behind it is the dialog's own backdrop. */
+.sheet::backdrop {
+  background-color: var(--scrim);
+}
+
+/* Its head: the title, and at its end the button that closes it. */
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+
+.sheet-title {
+  min-width: 0;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.sheet-body {
+  margin-top: var(--s-4);
+}
+
+/* Its actions at the foot: each as wide as the sheet, one under another. */
+.sheet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-top: var(--s-5);
+}
+
+/* From 700 a sheet is a dialog at the page's centre, 12% from the top, and
+   its actions are a row at its end. */
+@media (min-width: 700px) {
+  .sheet {
+    inset-inline: auto;
+    left: 50%;
+    top: 12%;
+    translate: -50% 0;
+    width: min(35rem, 92vw);
+    max-height: 76%;
+    border-radius: var(--r-3);
+    box-shadow: var(--shadow-pop);
+    padding-bottom: var(--s-5);
+  }
+
+  .sheet-actions {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+}
+
+/* The notice line (4.9): one passing line for what belongs to no single
+   thing on screen, a pinned part of the list under the freshness line. It is
+   in the page from the start and takes no room while it is empty; in the
+   list's pane it is laid over the list, and takes no room there with words
+   either (.col--list, above). At most four lines of its text, then it
+   scrolls in itself: its box is measured without its padding, so that the
+   four lines are the text's. */
+.notice {
+  flex: none;
+  box-sizing: content-box;
+  font-size: var(--fs-2);
+  line-height: 1.45;
+  padding: var(--s-3) var(--s-6);
+  max-height: calc(4 * 1.45em);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+/* Empty, the notice shows nothing and takes no pointer: it has neither
+   padding nor edge, and so no height. It is not taken out of the page, as
+   `display: none` would take it, for the reason the strip is not (below):
+   a reader's software is told of a line that comes into a region it knows. */
+.notice:empty {
+  border: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+/* Its tone, beside its words: what was done, and what John should know. */
+.notice[data-tone="success"] {
+  color: var(--ok);
+}
+
+.notice[data-tone="warning"] {
+  color: var(--attention);
+}
+
+/* The undo strip (4.11): the write just made, Undo for the hold, then the
+   outcome. In the page from the start, and no room while it is empty; in the
+   list's pane it is laid over the list's foot, and takes no room there with
+   a line either (.col--list, above). A raised row with a bar at its start in
+   the colour of its tone: the line, the Undo button at its end and, under
+   them, the bar of the hold. */
+.strip {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3) var(--s-4);
+  border-inline-start: 3px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background-color: var(--raised);
+  padding: var(--s-3) var(--s-5);
+}
+
+/* Empty, the strip shows nothing and takes no pointer: it has neither
+   padding nor edge, and so no height. It is not taken out of the page, as
+   `display: none` would take it: a reader's software is told of a line that
+   comes into a region it already knows, and would not be told of the first
+   line of one that was not there. */
+.strip:empty {
+  border: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+.strip[data-tone="success"] {
+  border-inline-start-color: var(--ok);
+}
+
+.strip[data-tone="warning"] {
+  border-inline-start-color: var(--attention);
+}
+
+/* The line names what was sent: up to two lines of it, beside the button. */
+.strip-line {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* The hold's countdown: a native progress, on a line of its own under the
+   others, whose value the component moves as a property. It is never the
+   only sign of the hold: the Undo button stands over it. The page draws its
+   two parts itself, since an engine's own bar differs by engine and by
+   theme, and Chromium's in dark showed no value at all: the element gives up
+   the engine's look and is the track, in the line colour; the engine's bar
+   inside it adds nothing to that; and the value is the accent. The two
+   parts are the engines' own pseudo-elements, which WebKit and Chromium
+   name alike, each in a rule of its own. */
+.strip progress {
+  flex: none;
+  display: block;
+  width: 100%;
+  height: 0.25rem;
+  appearance: none;
+  border: 0;
+  background-color: var(--line);
+}
+
+.strip progress::-webkit-progress-bar {
+  background-color: transparent;
+}
+
+.strip progress::-webkit-progress-value {
+  background-color: var(--accent);
+}
+
+/* The pinned answer panel (4.12): the question and its answers, fixed at the
+   foot of the item. It keeps its height under the pane's scroller, has a
+   rule over it, and adds the bottom inset; what it holds is no wider than a
+   column of reading. Its parts stand one under another, with a space
+   between each and the next, in the one order: the question, the command,
+   the default line, the step, the proposal slot, the options. */
+.panel {
+  flex: none;
+  background-color: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b));
+}
+
+.panel > * {
+  max-width: var(--w-read);
+}
+
+.panel > * + * {
+  margin-top: var(--s-4);
+}
+
+/* The question: whole up to six lines, then it scrolls in its own region. */
+.panel-question {
+  font-size: var(--fs-5);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-strong);
+  max-height: calc(6 * 1.3em);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+/* The command, or the protected action, of a risky item: a quote in the
+   mono face with the danger's bar. It is whole, both ends on screen: it keeps
+   its own line breaks, breaks a long word where it must, and nothing here
+   sets a height on it or hides what does not fit. */
+.panel-command {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-inline-start: 3px solid var(--danger);
+  padding: var(--s-3) var(--s-5);
+}
+
+/* The default line; a deadline is in the attention's colour, beside its words. */
+.panel-default {
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+}
+
+.panel-default[data-tone="attention"] {
+  color: var(--attention);
+}
+
+/* The step of a question that is one of several. */
+.panel-step {
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The proposal slot (4.12, 13): a named place between the step and the
+   options, reserved for a session's proposal. It holds nothing today and
+   takes no room while it is empty, so that nothing moves when it is filled.
+   Its bar is the strong line's and never the accent's, so that it cannot
+   read as the recommended option. */
+.panel-proposal {
+  border-inline-start: 3px solid var(--line-strong);
+  padding: var(--s-3) var(--s-5);
+}
+
+.panel-proposal:empty {
+  display: none;
+}
+
+/* A proposal's text: whole up to four lines, then it scrolls in its own region. */
+.panel-proposal-text {
+  line-height: 1.55;
+  max-height: calc(4 * 1.55em);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The options: one under another; two of them side by side at equal width;
+   and one under another again in large type, each at full width. An option's
+   label starts at its start, whole, on as many lines as it needs. A row is
+   as tall as what it holds at the width it has now: where a row's height
+   were left to `auto`, WebKit would keep the height the row was first drawn
+   with when the window's width changes, and a label that then wraps would
+   stand outside its button. */
+.panel-options {
+  display: grid;
+  gap: var(--s-3);
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: min-content;
+}
+
+.panel-options[data-style="sideBySide"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.app[data-type="large"] .panel-options[data-style="sideBySide"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.panel-options .btn {
+  justify-content: flex-start;
+  text-align: start;
+}
+
+/* The reason a disabled option is disabled, under it. */
+.option-reason {
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+}
+
+/* A row (4.3): one thing in a list. A li whose main control is a row button;
+   at least 4rem tall, a rule under it and no frame. Its parts are these
+   classes, and where each stands in the row is its screen's sheet's. A swipe
+   across a row is the row's own, and a scroll along the list the browser's. */
+.row {
+  position: relative;
+  min-height: 4rem;
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid var(--line);
+  touch-action: pan-y;
+}
+
+/* The name: one line, cut with an ellipsis. */
+.row-name {
+  min-width: 0;
+  font-size: var(--fs-3);
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The host, after its middle dot. A row's parts stand inside the row's
+   control, a button, and a button's weight is 600: the name keeps it, and
+   the host, the age, the line and the marks each say their own, so that the
+   name is told from the line by its weight. */
+.row-host {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* The age, at the far end. */
+.row-age {
+  font-size: var(--fs-1);
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* The row's line: two lines of it, and a long word broken where it must be. */
+.row-line {
+  font-size: var(--fs-3);
+  font-weight: 400;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* A mark: a quiet word. A deadline is in the attention's colour, with the
+   clock before its words, and the risky mark in the danger's. */
+.row-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-2);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.row-mark[data-tone="attention"] {
+  color: var(--attention);
+}
+
+.row-mark[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* The dot of a row not yet opened. It is hidden from a reader of the page:
+   the state is in the row's description. */
+.row-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  background-color: var(--accent);
+}
+
+/* The row's own buttons, at its end. They are hidden by their opacity alone
+   and never taken out of the page, so that Tab reaches them always; they are
+   shown while the focus is anywhere in the row and, further down, under a
+   pointer that hovers. While they are not shown they take no pointer: a tap
+   on the end of a row, where they stand unseen over its age, is the row's,
+   and opens it. Each rule that shows them gives the pointer back. */
+.row-actions {
+  position: absolute;
+  inset-inline-end: var(--s-5);
+  top: var(--s-4);
+  display: flex;
+  gap: var(--s-2);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.row:focus-within .row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* A row of the blocking run: a bar at its start, besides the run's heading. */
+.row[data-run="blocking"] {
+  border-inline-start: 3px solid var(--attention);
+}
+
+/* The selected row: the soft fill; its control says that it is the current one. */
+.row[data-selected="true"] {
+  background-color: var(--accent-soft);
+}
+
+/* A dimmed row: every text of it muted, a mark in its tone among them. This
+   rule has a tone's weight and stands after the tones'. The words of why are
+   the row's own. */
+.row[data-dimmed="true"] * {
+  color: var(--text-muted);
+}
+
+/* A row that leaves fades out. */
+.row[data-departing="true"] {
+  opacity: 0;
+  transition: opacity var(--t-2) var(--ease);
+}
+
+/* The row a link arrived at (6): a ring inside its edge, for four seconds. */
+.row[data-arrived="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The row under the finger moves by the root's --swipe, which viewport.ts
+   alone writes (3.3, 14). */
+.row[data-swiping="true"] {
+  translate: var(--swipe, 0px) 0;
+}
+
+/* A run heading (4.3), a section's head of the fleet and a day's head of the
+   history: one element of this class and the label style. It stays at the
+   top of its scroller while its run is under it. */
+.run-head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background-color: var(--surface);
+  padding: var(--s-3) var(--s-5);
+}
+
+.run-head-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The blocking run's count is in the attention's colour; the heading's own words say which run it is. */
+.run-head[data-run="blocking"] .run-head-count {
+  color: var(--attention);
+}
+
+/* A table (4.8): a real table. As it stands its cells are laid one under
+   another, a row of the table as a row of a list; from 700 it is a table,
+   its rows at least 2.75rem tall with a rule under each. */
+.table {
+  display: block;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table td {
+  display: block;
+  padding: var(--s-2) var(--s-5);
+  font-size: var(--fs-3);
+}
+
+/* A head cell: the label style on the surface, kept at the top of its
+   scroller. A head that sorts holds a row button, which brings its own
+   padding; one that does not takes that padding itself. */
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding: 0;
+  background-color: var(--surface);
+  text-align: start;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.table th:not([aria-sort]) {
+  padding: var(--s-4) var(--s-5);
+}
+
+/* A sorting head's button reads as the head it is in, and its icon stands
+   after its label: the button draws the icon first, and the row is turned. */
+.table th .btn {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  font-size: var(--fs-2);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: inherit;
+}
+
+/* The head the table is sorted by: the stronger text, and the one part of
+   its icon that says which way. */
+.table th[aria-sort="ascending"],
+.table th[aria-sort="descending"] {
+  color: var(--text-strong);
+}
+
+.table th[aria-sort="ascending"] .icon [data-part="down"] {
+  display: none;
+}
+
+.table th[aria-sort="descending"] .icon [data-part="up"] {
+  display: none;
+}
+
+/* A head the table is not sorted by shows no icon, until the focus is in it
+   or, further down, a pointer is over it. */
+.table th[aria-sort="none"] .icon {
+  opacity: 0;
+}
+
+.table th[aria-sort="none"]:focus-within .icon {
+  opacity: 1;
+}
+
+/* The selected row; it says so in its attribute for a reader of the page. */
+.table tr[data-selected="true"] {
+  background-color: var(--accent-soft);
+}
+
+/* A grey row: one last read some time ago, which says when in its own words. */
+.table tr[data-grey="true"] td {
+  color: var(--text-muted);
+}
+
+@media (min-width: 700px) {
+  .table {
+    display: table;
+  }
+
+  .table td {
+    display: table-cell;
+    height: 2.75rem;
+    padding: var(--s-3) var(--s-5);
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+/* A chat's messages (4.13): rows, not bubbles. A session's message is a row
+   as wide as the list, with no frame and no fill; John's is a tinted block
+   at the end. Entries stand 1.25rem apart. */
+.msg + .msg {
+  margin-block-start: var(--s-7);
+}
+
+.msg-name {
+  font-size: var(--fs-3);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.msg-time {
+  font-size: var(--fs-1);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The text: prose in a column of reading, a long word broken where it must be. */
+.msg-text {
+  font-size: var(--fs-4);
+  line-height: 1.55;
+  max-width: var(--w-read);
+  overflow-wrap: anywhere;
+}
+
+/* The question a message ends with. */
+.msg-ask {
+  font-weight: 600;
+}
+
+/* Pane text in a message: the pane's colours and face. It keeps its lines
+   and scrolls sideways in itself, handing that scroll to nothing. */
+.msg pre {
+  padding: var(--s-4) var(--s-5);
+  border-radius: var(--r-2);
+  background-color: var(--pane-bg);
+  color: var(--pane-fg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  line-height: 1.45;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+/* John's message: at the end, no wider than four fifths of the list, the
+   soft fill, plain text with its line breaks. The tint tells whose it is,
+   and so does where it stands. */
+.msg[data-from="john"] .msg-text {
+  width: fit-content;
+  max-width: 80%;
+  margin-inline-start: auto;
+  background-color: var(--accent-soft);
+  border-radius: var(--r-3) var(--r-3) var(--r-1) var(--r-3);
+  padding: var(--s-4) var(--s-5);
+  white-space: pre-wrap;
+}
+
+/* The delivery line under John's message: the gateway's own line, at the
+   end; beside it, when they are offered, Undo and Send again. Its tone is
+   beside its words: held or unconfirmed, and refused. */
+.msg-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-2) var(--s-3);
+  font-size: var(--fs-2);
+  text-align: end;
+  color: var(--text-muted);
+}
+
+.msg-delivery[data-tone="attention"] {
+  color: var(--attention);
+}
+
+.msg-delivery[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* Its buttons are small in their type and their sides, and as tall as any button. */
+.msg-delivery .btn {
+  padding: 0 var(--s-4);
+  font-size: var(--fs-2);
+}
+
+/* A divider, and a muted line: its words at the centre, a rule to each side. */
+.msg-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  font-size: var(--fs-1);
+  color: var(--text-muted);
+}
+
+.msg-divider::before,
+.msg-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+
+/* The live line: the working dot, and what the session is doing, in words. */
+.msg-live {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--fs-2);
+  color: var(--working);
+}
+
+/* The working dot: with the strip's bar, the one mark that moves. It moves
+   its opacity alone, and for a reader who asked for less motion not at all. */
+.working-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  background-color: var(--working);
+  animation: working calc(var(--t-2) * 8) var(--ease) infinite alternate;
+}
+
+@keyframes working {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0.35;
+  }
+}
+
+/* The pane as a log (4.14). The wrap takes what its column leaves and places
+   the pill; the as-of line and the box stand in it one under the other. */
+.pane-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The box: it scrolls both ways in itself and hands its scroll to nothing.
+   The browser does not move it when its text changes: where it stands is the
+   screen's own rule. It takes the focus, and the page's ring. */
+.pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  background-color: var(--pane-bg);
+  color: var(--pane-fg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  padding: var(--s-4) var(--s-5);
+}
+
+/* The one pre, with its one text: every line as the pane has it, no line folded. */
+.pane pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  line-height: 1.45;
+  white-space: pre;
+  tab-size: 8;
+  user-select: text;
+}
+
+.pane ::selection {
+  background-color: var(--pane-sel);
+}
+
+/* The line over the box that says when the pane was read. */
+.pane-as-of {
+  flex: none;
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The pill: a button with this class beside its own, which floats at the
+   lower end of the wrap, over the box and never inside it, while the box is
+   not at its foot. Its rules stand after the button's, whose weight they
+   have. Under a pointer it keeps its fill, where a button takes the soft
+   one; and the focus ring is the strong text's, outside its edge, as the
+   recommended button's is, since the accent's fill would hide the page's. */
+.pill {
+  position: absolute;
+  inset-inline-end: var(--s-5);
+  bottom: var(--s-5);
+  z-index: var(--z-pill);
+  background-color: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  box-shadow: var(--shadow-pop);
+}
+
+.pill:focus-visible {
+  outline-color: var(--text-strong);
+  outline-offset: 2px;
+}
+
+/* A key, in the key help (7). */
+kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  padding: 0 var(--s-3);
+}
+
+/* Empty (4.15): one short sentence in the place of the content. Loading is
+   the same element with the words of the thing that loads, as a status:
+   nothing is drawn in the place of what is not there yet, and nothing turns. */
+.empty {
+  color: var(--text-muted);
+  font-size: var(--fs-3);
+  padding: var(--s-8) var(--s-6);
+}
+
+/* Under a pointer, where the device has one that hovers: a row shows its
+   own buttons, a head the table is not sorted by shows its icon, and the pill
+   keeps its fill. A row's own control takes no fill there: on a row the soft
+   fill says that it is the selected one, the row the keys act on, and a row
+   under the pointer is told from it by its buttons alone. */
+@media (hover: hover) {
+  .row:hover .row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .row > .btn--row:hover {
+    background-color: transparent;
+  }
+
+  .table th[aria-sort="none"]:hover .icon {
+    opacity: 1;
+  }
+
+  .pill:hover {
+    background-color: var(--accent);
+  }
+}
+
+/* For a reader who asked for less motion (2.4): nothing is animated. A rule
+   that gives something a transition says here what that transition becomes,
+   a cross-fade of --t-1 or none; this block stays the sheet's last, and the
+   test holds every rule in it to that. The floor is marked important so that
+   no rule above, whatever it selects by, brings an animation back: the
+   working dot stands still. The strip's countdown is motion too, and is not
+   drawn. A row that leaves is a cross-fade; and the row under the finger
+   does not slide, so that its buttons appear in place. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+  }
+
+  .strip progress {
+    display: none;
+  }
+
+  .row[data-departing="true"] {
+    transition: opacity var(--t-1) var(--ease);
+  }
+
+  .row[data-swiping="true"] {
+    translate: none;
+  }
+}

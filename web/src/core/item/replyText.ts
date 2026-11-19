@@ -1,0 +1,114 @@
+// The text of a Reply, of a No, then chat and of a steward's condition,
+// judged at the tap as the gateway judges it (C3.3, CC-24, CC-50; hera's
+// `sanitize.one_line`), so that a text hera would refuse is refused on the
+// device with every character kept. The text is sent as John typed it: hera
+// trims it and makes each run of spaces one. ReplyText.swift, carried; the
+// condition's check is this client's.
+//
+// Every length is counted in code points (`for (const c of text)`), as hera
+// counts, never in UTF-16 units.
+import { conditionTooLong, nothingToSend, oneLine, replyTooLong } from "../lines";
+
+// The most a Reply's or a No, then chat's text holds, in code points (C3.3).
+export const REPLY_LIMIT = 2000;
+
+// The most code points a text may have as typed, before anything is taken
+// out of it (hera's `_RAW_LIMIT`).
+export const REPLY_RAW_LIMIT = 16_000;
+
+// The most a steward's condition holds, in code points (C3.3).
+export const CONDITION_LIMIT = 300;
+
+// The code points hera's sanitizer removes, C0.4's forbidden set as
+// `sanitize._FORBIDDEN` prints it, each range by its first and last: every
+// control but TAB and LF, every format character of Unicode 16.0 (the
+// bidirectional and zero-width ones and the soft hyphen among them), and the
+// whole Tags block.
+const REMOVED: ReadonlyArray<readonly [number, number]> = [
+  [0x0000, 0x0008], [0x000B, 0x001F], [0x007F, 0x009F], [0x00AD, 0x00AD], [0x0600, 0x0605], [0x061C, 0x061C],
+  [0x06DD, 0x06DD], [0x070F, 0x070F], [0x0890, 0x0891], [0x08E2, 0x08E2], [0x180E, 0x180E], [0x200B, 0x200F],
+  [0x202A, 0x202E], [0x2060, 0x2064], [0x2066, 0x206F], [0xFEFF, 0xFEFF], [0xFFF9, 0xFFFB], [0x110BD, 0x110BD],
+  [0x110CD, 0x110CD], [0x13430, 0x1343F], [0x1BCA0, 0x1BCA3], [0x1D173, 0x1D17A], [0xE0000, 0xE007F],
+];
+
+// A character that is not white space, as Unicode's property White_Space has
+// it: what is left of a text once hera strips its ends begins with one.
+const NOT_WHITE_SPACE = /\P{White_Space}/u;
+
+// What makes a text more than one line, as hera's `one_line` reads it: a
+// control character (Unicode category Cc: LF, CR, TAB, VT, FF, NEL, ESC, DEL
+// and the rest), U+2028 or U+2029.
+const BREAKS_THE_LINE = /[\p{Cc}\u2028\u2029]/u;
+
+// Whether hera's sanitizer removes `codePoint` (REMOVED).
+export function isRemoved(codePoint: number): boolean {
+  return REMOVED.some(([first, last]) => first <= codePoint && codePoint <= last);
+}
+
+// `text` as hera's `sanitize` leaves it, but for its credential masks: CRLF
+// and CR made LF, then the removed set taken out. The masks are not modelled,
+// and they change a value's length (hera puts a mask that says how long the
+// value was in its place, or between its first and last four characters from
+// 16 on), so a text that holds a credential near the limit may be judged
+// differently at the tap than on hera: hera's refusal then shows, with the
+// same line.
+export function sanitized(text: string): string {
+  let kept = "";
+  for (const c of text.replace(/\r\n?/g, "\n")) if (!isRemoved(c.codePointAt(0) ?? 0)) kept += c;
+  return kept;
+}
+
+// Whether `text` has more than `most` code points. A text of no more UTF-16
+// units than that has no more code points either, and the count stops once it
+// is past `most`, so a long paste costs no more to refuse than a short one.
+function longerThan(text: string, most: number): boolean {
+  if (text.length <= most) return false;
+  let count = 0;
+  for (const _ of text) {
+    count += 1;
+    if (count > most) return true;
+  }
+  return false;
+}
+
+// Why `text` cannot be sent against `limit`, or null when it can, in the
+// gateway's order: more than 16,000 code points as typed, `tooLong`; with
+// hera's removed set taken out (`sanitized`), nothing but white space,
+// `Nothing to send.`, and above `limit` code points, `tooLong`; then, as
+// typed, anything that breaks the line, `One line only: no line break or
+// tab.`
+function refusal(text: string, limit: number, tooLong: string): string | null {
+  if (longerThan(text, REPLY_RAW_LIMIT)) return tooLong;
+  const clean = sanitized(text);
+  if (!NOT_WHITE_SPACE.test(clean)) return nothingToSend;
+  if (longerThan(clean, limit)) return tooLong;
+  if (BREAKS_THE_LINE.test(text)) return oneLine;
+  return null;
+}
+
+// Why a Reply's or a No, then chat's `text` cannot be sent, or null when it
+// can: `refusal` against 2,000, its too-long line `Too long: at most 2000
+// characters.`
+export function replyRefusal(text: string): string | null {
+  return refusal(text, REPLY_LIMIT, replyTooLong);
+}
+
+// Why a steward's condition cannot be sent, or null when it can: `refusal`
+// against 300, its too-long line `Too long: at most 300 characters.` Empty
+// and too long are hera's own refusals of a condition, in hera's order. The
+// one line is held here as a Reply's is: hera refuses a condition of more
+// than one line as 400 `malformed`, which says nothing of the line break,
+// keeps a TAB and drops any other control, where the device refuses each at
+// the tap with the line that says why.
+export function conditionRefusal(text: string): string | null {
+  return refusal(text, CONDITION_LIMIT, conditionTooLong);
+}
+
+// Whether a session's composer would take `text` as a command, as hera's
+// `looks_like_command` reads the text its sanitizer returned, for every tool
+// alike (C3.4): its first character that is not white space, once hera's
+// removed set is taken out, is `!` or `/`.
+export function looksLikeCommand(text: string): boolean {
+  const first = NOT_WHITE_SPACE.exec(sanitized(text))?.[0];
+  return first === "!" || first === "/";
+}

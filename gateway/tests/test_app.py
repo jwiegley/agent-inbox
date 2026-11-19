@@ -27,7 +27,7 @@ from agent_inbox.pairing import approve_device, comparison_code, lookup_key, ros
 from agent_inbox.sigs import parse_sig_headers
 from agent_inbox.tlsid import ensure_tls, server_context
 from agent_inbox.vocab import GatewayError
-from tests.helpers import recording_sites, sign_headers
+from tests.helpers import as_loopback, forwarded, recording_sites, sign_headers
 
 PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 NOW = 1794090005
@@ -715,6 +715,91 @@ def test_a_port_that_another_listener_holds_on_hera_s_address_fails_the_precheck
         assert refused.value.errno == errno.EADDRINUSE
         assert str(refused.value.strerror).startswith("neither of hera's addresses can be bound (lan 127.0.0.1: ")
     check_bindable(dataclasses.replace(ctx.cfg, lan="127.0.0.1", wg="192.0.2.1", port=port))  # free again
+
+
+# The loopback mode (C0.1, CC-1, CC-76): one plain HTTP listener, on 127.0.0.1, named `loopback`; a listener is TLS
+# exactly in the addresses mode.
+
+def test_the_loopback_mode_names_one_listener_on_127_0_0_1(tmp_path, store):
+    ctx = as_loopback(app_ctx(tmp_path, store))
+    assert api_app._listeners_of(ctx.cfg) == {"loopback": "127.0.0.1"}
+
+
+@pytest.mark.parametrize("loopback", [True, False])
+def test_a_listener_is_tls_exactly_in_the_addresses_mode(tmp_path, store, loopback):      # Review Focus 5
+    ctx = app_ctx(tmp_path, store)
+    paths = ensure_tls(tmp_path / "tls", ("127.0.0.1", "10.6.0.1"), float(NOW))
+    wrong = server_context(paths) if loopback else None       # a TLS context in loopback mode; none in addresses mode
+    if loopback:
+        as_loopback(ctx)
+    cfg = dataclasses.replace(ctx.cfg, port=0)  # no fixed port, should the refusal ever be lost
+    async def go():
+        with pytest.raises(ValueError):
+            listeners = await start_listeners(build_app(ctx), cfg, wrong)
+            await listeners.cleanup()  # reached only where nothing was refused: no listener is left behind
+    run(go())
+
+
+def test_a_loopback_request_names_its_listener_loopback(tmp_path, store):
+    ctx = app_ctx(tmp_path, store)
+    d = enrol(ctx)                              # enrolled first: Conventions
+    as_loopback(ctx)
+    seen = []
+    async def echo(request):
+        seen.append(listener_of(request))
+        return json_response({})
+    async def go():
+        async with client_for(with_routes(ctx, ("GET", "/v1/where", echo))) as c:
+            r = await signed(c, "GET", "/v1/where", keyid=d + ".sig", scalar=1, created=NOW)
+            assert r.status == 200
+    run(go())
+    assert seen == ["loopback"]
+
+
+def test_the_loopback_address_that_cannot_be_bound_fails_the_precheck_by_its_own_name(tmp_path, store):
+    ctx = as_loopback(app_ctx(tmp_path, store))
+    with socket.socket() as other:  # another process's listener, on the port the gateway is configured to take
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        with pytest.raises(OSError) as refused:
+            check_bindable(dataclasses.replace(ctx.cfg, port=port))
+        assert refused.value.errno == errno.EADDRINUSE
+        assert str(refused.value.strerror).startswith("hera's loopback address cannot be bound (loopback 127.0.0.1: ")
+    check_bindable(dataclasses.replace(ctx.cfg, port=port))  # free again
+
+
+def test_a_loopback_listener_whose_port_is_held_is_logged_by_its_name_and_serves_plain_http_once_bound(tmp_path, store):
+    # The retry is the addresses mode's own (M25 and M69), with no TLS context: the one listener, `loopback`, is logged
+    # by that name while its port is held and once it is bound, and then answers in plain HTTP.
+    ctx = as_loopback(app_ctx(tmp_path, store))
+    setup_logging(tmp_path / "gateway.log")
+    other = socket.socket()  # another process's listener, on the port the gateway is configured to take
+    other.bind(("127.0.0.1", 0))
+    other.listen()
+    port = other.getsockname()[1]
+    cfg = dataclasses.replace(ctx.cfg, port=port)
+    async def go():
+        try:
+            listeners = await start_listeners(build_app(ctx), cfg, None)
+        finally:
+            other.close()  # the port free
+        try:
+            assert (listeners.missing, listeners.addresses) == (["loopback"], [])
+            await listeners.retry()
+            assert (listeners.missing, listeners.addresses) == ([], [("127.0.0.1", port)])
+            async with aiohttp.ClientSession() as session:
+                # The request as hera's nginx hands it on (C0.7, CC-77): one with no forwarded address would be logged
+                # too, as `proxy.no_forwarded_address`, this gateway being production's.
+                async with session.post(f"http://127.0.0.1:{port}/v1/breaker/reset", data=b"{}",
+                                        headers=forwarded("192.168.1.50")) as r:
+                    assert await refused(r) == (401, "signature_missing")
+        finally:
+            await listeners.cleanup()
+    run(go())
+    lines = map(json.loads, (tmp_path / "gateway.log").read_text().splitlines())
+    assert [(line["event"], line.get("listener"), line.get("error")) for line in lines] == [
+        ("server.listener_failed", "loopback", "eaddrinuse"), ("server.listening", "loopback", None)]
 
 
 # M38 of the whole-branch review (the coordinator's ruling): what a request may take before authentication is bounded.

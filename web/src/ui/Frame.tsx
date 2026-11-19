@@ -1,0 +1,179 @@
+// The frame of a paired page (the design, section 8; the look-and-feel
+// addendum, 3.2): the panes that the layout gives, each a column of the
+// app's grid. From 1,100 CSS pixels the sidebar, the list and the detail; from
+// 700 the list and the detail; under 700 one pane, the one the route shows.
+// A pane is a bar, then its pinned parts, then the one child that scrolls,
+// which holds what the pane shows: so a pane scrolls by itself, and the page
+// never does. The list's bar, and the one pane's under 700, holds the
+// heading of the route's root, which on the stream's root carries the
+// stream's counts, and the freshness line stands under it;
+// directly under that, the notice line (4.9), which is there from the start
+// and takes no room while it is empty; and under that, the line of a pairing
+// that failed on this paired page, while there is one. The undo strip (4.11)
+// is on every paired screen, and takes no room while it is empty: under 700
+// it is the last of what is pinned in the one pane, which on an item is the
+// top of the item; from 700 it stands at the top of the detail column, under
+// that column's bar, and the list has none.
+//
+// In the list's pane neither of the two takes room from the list, with
+// words or without, and neither does a failed pairing's line: the sheet lays
+// the notice and that line over the top of the list's scroller and the strip
+// over its foot, where the scroller keeps a room for it always (base.css,
+// `.col--list`). Each of them comes, changes and goes while rows can be
+// pressed, and a part that took its room over the scroller would move every
+// row under the finger at each step, with no drawing of the list and so no
+// wait of the list's stillness. What stands above the list's scroller for
+// good, its bar with the heading and the freshness line, the sheet holds to
+// one line whatever its words. So the frame puts no part between the list's
+// bar and its scroller whose height can change while the list stands, but
+// through that sheet. The roots' entries
+// are not here: they are the one navigation's (Nav.tsx), which the app draws
+// beside the frame, so the sidebar holds only what a root puts there, which
+// is nothing yet. The list's scroller holds the stream on the routes
+// `stream` and `item`; in one column the stream is the route `stream`'s
+// pane. The detail's holds Settings' own: the theme's setting, and under it
+// this device. An item's screen is the detail's whole: it draws its own bar
+// and has its own scroller over its pinned panel, so the frame gives it the
+// pane and what it pins there, the strip among it, and draws no bar of its
+// own over it. The other screens are the later plans'.
+import type { ComponentChildren, VNode } from "preact";
+import type { InboxApp } from "../core/app/inboxApp";
+import type { Layout } from "../core/app/layout";
+import { NAV, rootOf } from "../core/app/nav";
+import type { Route } from "../core/app/routes";
+import type { ThemeController } from "../core/app/theme";
+import type { NoticeBoard } from "../core/notice";
+import type { Theme } from "../core/store/settings";
+import { titleRest } from "../core/stream/screen";
+import { signalOf } from "./cells";
+import { Notice } from "./look/Notice";
+import { RootHeading } from "./look/RootHeading";
+import { ThemeSetting } from "./settings/ThemeSetting";
+import { ThisDevice } from "./settings/ThisDevice";
+
+export interface FrameProps {
+  app: InboxApp;
+  // The theme on the page, whose choice Settings shows and changes.
+  theme: ThemeController;
+  // The page's one notice board, whose notice the frame draws under the freshness line.
+  notices: NoticeBoard;
+  layout: Layout;
+  route: Route;
+  // The freshness line, which the app draws and the frame places. It keeps a clock, and nothing else here does.
+  freshness: ComponentChildren;
+  // The line of a pairing that failed on this paired page, which the app
+  // draws and the frame places; nothing while there is none. It is pinned in
+  // the list, and in the one pane under 700, over the scroller: the root's
+  // grid has no place for it, and would put it under the navigation at the foot.
+  failed?: ComponentChildren;
+  // The undo strip, which the app draws and the frame places: once, in the
+  // one pane under 700 and in the detail from there.
+  strip?: ComponentChildren;
+  // The stream's screen, which the app draws and the frame places in the
+  // list's scroller; nothing while no pairing's session stands. It keeps
+  // listeners and timers, and nothing else here does.
+  stream?: ComponentChildren;
+  // The stream's title, inboxTitle's line, whose counts the stream's heading
+  // carries after its name; null before a session stands.
+  streamTitle?: string | null;
+  // The item's screen, on the route `item`: the app draws it, around what the
+  // frame pins under a bar, and the frame gives it the detail's pane whole.
+  // It is handed `pinned`: the freshness line, the notice, a failed
+  // pairing's line and the strip in the one pane under 700, and the strip
+  // alone beside a list, which has the others. Nothing while no pairing's
+  // session stands.
+  item?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
+}
+
+// The routes whose screen stands in the detail (section 8's table); every other route's stands in the list.
+const IN_DETAIL: readonly Route["name"][] = ["item", "health", "settings"];
+
+// One pane. `head` is what its bar holds, `pinned` what stands between the
+// bar and the scroller, and `children` what scrolls. No screen has a pinned
+// part at its foot yet, so the scroller is the pane's last and takes the
+// bottom inset. The list's pane is the sheet's grid, in which the notice and
+// the strip among what is pinned are laid over the scroller, and each other
+// pinned part says its row.
+function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?: ComponentChildren; pinned?: ComponentChildren; children?: ComponentChildren }): VNode {
+  return (
+    <section class={"col col--" + props.which} data-testid={props.testid}>
+      <header class="bar">{props.head}</header>
+      {props.pinned}
+      <div class="scroll scroll--last">{props.children}</div>
+    </section>
+  );
+}
+
+export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item }: FrameProps): VNode {
+  // The heading of the route's root, by the label its entry in the navigation
+  // shows. The pairing route is no root's, and has none. The stream's root
+  // has its own test id, and after its name what follows the name in the
+  // stream's title: the unread count, and each unreachable host's.
+  const root = rootOf(route.name);
+  const label = NAV.find((entry) => entry.root === root)?.label;
+  const rest = typeof streamTitle === "string" ? titleRest(streamTitle) : null;
+  const heading = label === undefined ? null
+    : root === "stream" ? <RootHeading name={label} rest={rest} testid="stream-title" />
+    : <RootHeading name={label} />;
+  // A choice of theme. The controller puts it on the page at once and then
+  // keeps it; where the settings cannot be read or written it rejects, and
+  // the rejection is dropped: the page stays as chosen, and the next load
+  // reads the store.
+  const choose = (choice: Theme): void => {
+    theme.choose(choice).catch(() => undefined);
+  };
+  // What the detail holds for now, on Settings: the theme's setting, and under it this device.
+  const detail = route.name === "settings" ? (
+    <>
+      <ThemeSetting theme={signalOf(theme.theme).value} onChoose={choose} />
+      <ThisDevice app={app} />
+    </>
+  ) : null;
+  // What is pinned under the bar of the list, and of the one pane under 700:
+  // the freshness line, directly under it the notice line, and then a failed pairing's.
+  const pinned = (
+    <>
+      {freshness}
+      <Notice view={signalOf(notices.view).value} />
+      {failed}
+    </>
+  );
+  // The detail as an item's screen fills it: the pane, and in it the screen whole.
+  const itemScreen = route.name === "item" && typeof item === "function" ? item : null;
+  const itemPane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
+    <section class="col col--detail" data-testid="detail">
+      {screen(under)}
+    </section>
+  );
+  if (layout === "one") {
+    // The one pane has all that is pinned, and the strip the last of it.
+    const all = (
+      <>
+        {pinned}
+        {strip}
+      </>
+    );
+    if (itemScreen !== null) return itemPane(itemScreen, all);
+    const inDetail = IN_DETAIL.includes(route.name);
+    return (
+      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all}>
+        {inDetail ? detail : route.name === "stream" ? stream : null}
+      </Pane>
+    );
+  }
+  // Beside the detail the list keeps the stream while an item is open in it.
+  const listed = route.name === "stream" || route.name === "item" ? stream : null;
+  return (
+    <>
+      {layout === "three" && <Pane which="side" testid="sidebar" />}
+      <Pane which="list" testid="list" head={heading} pinned={pinned}>
+        {listed}
+      </Pane>
+      {itemScreen !== null ? itemPane(itemScreen, strip ?? null) : (
+        <Pane which="detail" testid="detail" pinned={strip}>
+          {detail}
+        </Pane>
+      )}
+    </>
+  );
+}

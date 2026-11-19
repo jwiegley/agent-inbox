@@ -1,0 +1,626 @@
+// What a row offers without being opened (S5.6): its swipes, its menu, and
+// the key a digit, Y or N answers on the selected row (section 8). A test
+// under a Swift test's name is that test translated, from the file its block
+// names: an item the Swift takes from a stream by id is the wire sample of
+// that id here, as the samples stream-basic and dialog-basic list them, and
+// VoiceOver's name of an action is any screen reader's. `swipes` and
+// `aRiskyRowOffersOnlyOpenToEverySwipeAndKey` hold the plan's own lines, the
+// first before the Swift's. The other tests are this client's own.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7", the star "\u2605", the dash of the second option "\u2014".
+import { describe, expect, it } from "vitest";
+import { paneSession } from "../../../src/core/item/canAct";
+import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
+import type { Settings } from "../../../src/core/store/settings";
+import type { TimingRecord } from "../../../src/core/store/timing";
+import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
+import { NO_MARKS } from "../../../src/core/stream/local";
+import type { LocalState } from "../../../src/core/stream/local";
+import { ROW_BUTTONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer } from "../../../src/core/stream/rowActions";
+import type { RowAction, RowActions, RowKey } from "../../../src/core/stream/rowActions";
+import { KNOWN } from "../../../src/core/wire/enums";
+import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
+import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { fixture, webSample } from "../../support/node";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The routine poll with three enabled options, the first recommended, which most cases change one thing of.
+function poll(overrides: Partial<Item> = {}): Item {
+  return item("c17-poll", overrides);
+}
+
+const POLL_ID = "qna:2b3b5c56de32";
+const NOTICE = "notice-stall", NOTICE_ID = "page:0123456789abcdef0123456789abcdef";
+const CHAT = "chat-discussion", CHAT_ID = "chat:48d63b54-1793914207";
+const YESNO = "prose-yesno";
+const STEWARD = "steward-ready";
+const POSITRON = "c17-positron";
+
+// The sample at another level of risk, with its marks changed, without a session that asks it, or with its Chat replaced.
+function atRisk(name: string, level: string, overrides: Partial<Item> = {}): Item {
+  return item(name, { risk: { ...item(name).risk, level }, ...overrides });
+}
+function marked(name: string, change: Partial<Item["marks"]>, overrides: Partial<Item> = {}): Item {
+  return item(name, { marks: { ...item(name).marks, ...change }, ...overrides });
+}
+function unasked(name: string, overrides: Partial<Item> = {}): Item {
+  return item(name, { asker: { ...item(name).asker, session_id: null }, ...overrides });
+}
+function withChat(name: string, chat: Escape | null): Item {
+  return item(name, { escapes: { ...item(name).escapes, chat } });
+}
+
+function option(key: string, label: string | null, extra: { recommended?: boolean; enabled?: boolean } = {}): ItemOption {
+  return { key, label, description: null, recommended: extra.recommended ?? false, enabled: extra.enabled ?? true, disabled_reason: null };
+}
+
+// The options numbered 1 to `count`, `Option 1` and on, the one at `recommended` starred.
+function numbered(count: number, recommended = 0): ItemOption[] {
+  return Array.from({ length: count }, (_, n) => option(String(n + 1), "Option " + String(n + 1), { recommended: n + 1 === recommended }));
+}
+
+function answer(key: string, title: string, label: string, recommended = false): RowAction {
+  return { type: "answer", key, title, label, recommended };
+}
+
+function actions(of: Item, local: LocalState = NO_MARKS, fullSwipe = true): RowActions {
+  return rowActions(of, local, fullSwipe, false);
+}
+
+function queued(...ids: string[]): LocalState {
+  return { ...NO_MARKS, queued: new Set(ids) };
+}
+function sending(...ids: string[]): LocalState {
+  return { ...NO_MARKS, sending: new Set(ids) };
+}
+
+const OPEN: RowAction = { type: "open" };
+const READ: RowAction = { type: "read" };
+const MORE: RowAction = { type: "more" };
+const DONE_FOR_NOW: RowAction = { type: "doneForNow" };
+const CHAT_ACTION: RowAction = { type: "chat" };
+const OPEN_PANE: RowAction = { type: "openPane" };
+const NOT_A_QUESTION: RowAction = { type: "notAQuestion" };
+const COPY_ID: RowAction = { type: "copyId" };
+
+// The poll's three answers, the full swipe offered: the recommended first option titled with its label and the star.
+const POLL_ANSWERS: RowAction[] = [
+  answer("1", "1 \u00B7 File (2) only \u2605", "File (2) only", true), answer("2", "2", "Both files \u2014 one migration"),
+  answer("3", "3", "Neither: leave caf\u00E9 as is"),
+];
+
+// A routine yes/no the device can act on, which no sample is: the poll, with its kind and its options replaced.
+function yesno(options: ItemOption[] = [option("1", "Yes"), option("2", "No")]): Item {
+  return poll({ kind: "yesno", options });
+}
+
+describe("RowTests.swift", () => {
+  it("swipes", () => {
+    const a = rowActions(item("c17-poll"), NO_MARKS, true, false);
+    expect(a.leading).toEqual([
+      { type: "answer", key: "1", title: "1 \u00B7 File (2) only \u2605", label: "File (2) only", recommended: true },
+      { type: "answer", key: "2", title: "2", label: "Both files \u2014 one migration", recommended: false },
+      { type: "answer", key: "3", title: "3", label: "Neither: leave caf\u00E9 as is", recommended: false }]);
+    expect([a.leadingFullSwipe, a.trailing, a.trailingFullSwipe]).toEqual([true, [{ type: "read" }], false]);
+    expect(a.menu.map((m) => m.type)).toEqual(["answer", "answer", "answer", "read", "openPane", "notAQuestion", "copyId"]);
+    const off = rowActions(item("c17-poll"), NO_MARKS, false, false);
+    expect([off.leadingFullSwipe, off.leading[0]]).toEqual([false, { type: "answer", key: "1", title: "1", label: "File (2) only", recommended: true }]);
+    const notice = rowActions(item("notice-stall"), NO_MARKS, true, false);
+    expect([notice.leading, notice.trailing, notice.trailingFullSwipe]).toEqual([[{ type: "open" }], [{ type: "read" }], true]);
+
+    // The Swift's own lines beyond these.
+    expect(a.leading.slice(0, 2).map(rowActionName)).toEqual(["Answer 1: File (2) only, recommended", "Answer 2: Both files \u2014 one migration"]);
+    for (const name of [YESNO, "d3-permission", "c17-steward", POSITRON]) {
+      const risky = actions(item(name));
+      expect([risky.leading, risky.leadingFullSwipe], name).toEqual([[OPEN], false]);
+    }
+    const chat = actions(item(CHAT));
+    expect([chat.trailing[0], chat.trailingFullSwipe]).toEqual([DONE_FOR_NOW, false]);
+    for (const withheld of [withheldForm(item(NOTICE)), withheldForm(item(CHAT))]) {
+      const none = actions(withheld);
+      expect([none.leadingFullSwipe, none.trailingFullSwipe], withheld.id).toEqual([false, false]);
+    }
+    const many = actions(poll({ options: numbered(6, 5) }));
+    expect(many.leading).toEqual([answer("5", "5 \u00B7 Option 5 \u2605", "Option 5", true), answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), MORE]);
+    expect(a.menu.slice(-3)).toEqual([OPEN_PANE, NOT_A_QUESTION, COPY_ID]);
+  });
+});
+
+describe("RowContractTests.swift", () => {
+  // The half of the Swift test on the row's menu, which offers Open pane only
+  // for the session that asks the item; its half on the session itself is in
+  // row.test.ts, under the same name.
+  it("anItemHasAPaneOnlyThroughTheSessionThatAsksIt", () => {
+    expect(actions(item(CHAT)).menu).toContainEqual(OPEN_PANE);
+    const noAsker = unasked(CHAT);
+    expect([noAsker.chat?.session_id, paneSession(noAsker)]).toEqual(["48d63b54-1793914207", null]);
+    expect(actions(noAsker).menu).not.toContainEqual(OPEN_PANE);
+  });
+
+  it("everyActionHasItsVoiceOverName", () => {
+    expect(rowActionName(answer("1", "1 \u00B7 File \u2605", "File (2) only", true))).toBe("Answer 1: File (2) only, recommended");
+    expect(rowActionName(answer("B", "B", "wait"))).toBe("Answer B: wait");
+    const names: [RowAction, string][] = [
+      [MORE, "More options"], [OPEN, "Open"], [READ, "Mark read"], [DONE_FOR_NOW, "Done for now"], [CHAT_ACTION, "Chat"],
+      [OPEN_PANE, "Open pane"], [NOT_A_QUESTION, "Not a question"], [COPY_ID, "Copy id"],
+    ];
+    for (const [action, name] of names) expect(rowActionName(action), name).toBe(name);
+  });
+
+  // Leading swipe
+
+  it("withoutTheFullSwipeTheAnswersFollowTheProducersOrderTitledByKey", () => {
+    const a = actions(poll(), NO_MARKS, false);
+    expect(a.leading).toEqual([
+      answer("1", "1", "File (2) only", true), answer("2", "2", "Both files \u2014 one migration"),
+      answer("3", "3", "Neither: leave caf\u00E9 as is"),
+    ]);
+    expect(a.leadingFullSwipe).toBe(false);
+  });
+
+  it("theFullSwipeMovesTheRecommendedOptionFirstAndTitlesItWithItsLabel", () => {
+    const third = poll({ options: [option("1", "One"), option("2", "Two"), option("3", "Three", { recommended: true })] });
+    expect(actions(third).leading).toEqual([answer("3", "3 \u00B7 Three \u2605", "Three", true), answer("1", "1", "One"), answer("2", "2", "Two")]);
+    expect(actions(third).leadingFullSwipe).toBe(true);
+    expect(actions(third, NO_MARKS, false).leading, "the setting off: the producer's order, no star in a title").toEqual([
+      answer("1", "1", "One"), answer("2", "2", "Two"), answer("3", "3", "Three", true),
+    ]);
+    const first = poll({ options: [option("1", "One", { recommended: true }), option("2", "Two"), option("3", "Three")] });
+    expect(actions(first).leading).toEqual([answer("1", "1 \u00B7 One \u2605", "One", true), answer("2", "2", "Two"), answer("3", "3", "Three")]);
+    const plain = poll({ options: [option("1", "One"), option("2", "Two")] });
+    expect([actions(plain).leading, actions(plain).leadingFullSwipe]).toEqual([[answer("1", "1", "One"), answer("2", "2", "Two")], false]);
+  });
+
+  it("aYesNoIsAnsweredLikeAPoll", () => {
+    expect(hasUnknownValues(yesno())).toBe(false);
+    expect([actions(yesno()).leading, actions(yesno()).leadingFullSwipe]).toEqual([[answer("1", "1", "Yes"), answer("2", "2", "No")], false]);
+    const steward = actions(item(STEWARD));
+    expect(steward.leading).toEqual([answer("A", "A \u00B7 seed backlog \u2605", "seed backlog", true), answer("B", "B", "wait")]);
+    expect(steward.leadingFullSwipe).toBe(true);
+  });
+
+  it("moreOpensTheItemOnlyWhenEnabledOptionsRunPastThree", () => {
+    const four = poll({ options: numbered(4) });
+    expect(actions(four).leading).toEqual([answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), answer("3", "3", "Option 3"), MORE]);
+    const fourthRecommended = poll({ options: numbered(4, 4) });
+    expect(actions(fourthRecommended).leading).toEqual([
+      answer("4", "4 \u00B7 Option 4 \u2605", "Option 4", true), answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), MORE,
+    ]);
+    expect(actions(fourthRecommended, NO_MARKS, false).leading).toEqual([
+      answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), answer("3", "3", "Option 3"), MORE,
+    ]);
+    expect(actions(poll({ options: numbered(3) })).leading).not.toContainEqual(MORE);
+  });
+
+  // The coordinator's ruling Q27. A row's own buttons stand at its end, over
+  // the end of its first line, and what is left of that line before them is
+  // the row's own control, which opens it. A row of more than three options
+  // drew one button more than any other row, More options in its words, and
+  // its buttons then ran back across the whole first line, to the row's
+  // start. Such a row's buttons are a row of three options' now, in number
+  // and in place: its first three answers, then its other edge's, and one
+  // last button, which every row has. That last button is the row's menu's;
+  // on a row of more than three options it is More options, which opens the
+  // item, where every option is.
+  it("aRowOfMoreThanThreeOptionsHasTheButtonsOfARowOfThree", () => {
+    const three = rowButtons(actions(poll({ options: numbered(3) })));
+    expect(three).toEqual({ actions: [answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), answer("3", "3", "Option 3"), READ], last: "menu" });
+    for (const count of [4, 6, 7]) {
+      const many = rowButtons(actions(poll({ options: numbered(count) })));
+      // The first three answers by their keys, Mark read, and More options as the last.
+      expect(many, String(count)).toEqual({ actions: three.actions, last: "more" });
+      expect(many.actions, String(count)).not.toContainEqual(MORE);
+    }
+    // With the fourth option recommended, the full swipe's answer stands first, as the swipe has it; still three answers.
+    expect(rowButtons(actions(poll({ options: numbered(7, 4) })))).toEqual({
+      actions: [answer("4", "4 \u00B7 Option 4 \u2605", "Option 4", true), answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), READ], last: "more" });
+    // The other edge's Chat stands with Mark read, on a row of seven options as on one of three: six buttons, and never more.
+    const chatty = (count: number): Item => ({ ...withChat("c17-poll", { enabled: true, via: "conductor", reason: null }), options: numbered(count) });
+    expect(rowButtons(actions(chatty(3))).actions.map((action) => action.type)).toEqual(["answer", "answer", "answer", "read", "chat"]);
+    expect(rowButtons(actions(chatty(7)))).toEqual({ actions: rowButtons(actions(chatty(3))).actions, last: "more" });
+    for (const of of [poll(), poll({ options: numbered(7) }), chatty(3), chatty(7), item("d3-permission"), item(STEWARD), item(NOTICE), item(CHAT)])
+      expect(rowButtons(actions(of)).actions.length + 1, of.id).toBeLessThanOrEqual(ROW_BUTTONS_MOST);
+    expect(rowButtons(actions(chatty(7))).actions.length + 1).toBe(ROW_BUTTONS_MOST);
+    // A row that offers Open alone has Open, and the menu's button last; a chat's Done for now is no button of its row.
+    expect(rowButtons(actions(item("d3-permission")))).toEqual({ actions: [OPEN, READ], last: "menu" });
+    expect(rowButtons(actions(item(CHAT)))).toEqual({ actions: [OPEN, CHAT_ACTION], last: "menu" });
+  });
+
+  it("aDisabledOptionIsNeverOfferedAndDoesNotCount", () => {
+    const skipped = poll({
+      options: [option("1", "One"), option("2", "Two", { enabled: false }), option("3", "Three"), option("4", "Four"), option("5", "Five")],
+    });
+    expect(actions(skipped).leading).toEqual([answer("1", "1", "One"), answer("3", "3", "Three"), answer("4", "4", "Four"), MORE]);
+    const three = poll({ options: [option("1", "One", { enabled: false }), option("2", "Two"), option("3", "Three"), option("4", "Four")] });
+    expect(actions(three).leading).toEqual([answer("2", "2", "Two"), answer("3", "3", "Three"), answer("4", "4", "Four")]);
+  });
+
+  it("aRecommendedOptionThatIsDisabledIsNeverCommittedByASwipe", () => {
+    const disabledFirst = poll({ options: [option("1", "One", { recommended: true, enabled: false }), option("2", "Two"), option("3", "Three")] });
+    const a = actions(disabledFirst);
+    expect([a.leading, a.leadingFullSwipe]).toEqual([[answer("2", "2", "Two"), answer("3", "3", "Three")], false]);
+  });
+
+  it("onlyAnOpenQuestionOrOneRefusedWhileStillInTheStreamIsSwipeAnswerable", () => {
+    const answers = actions(poll()).leading;
+    expect(answers).toHaveLength(3);
+    const states = [...KNOWN.itemState].sort();
+    expect(states).toHaveLength(15);
+    for (const state of states) {
+      const a = actions(poll({ state }));
+      const answerable = state === "open" || state === "refused";
+      expect(a.leading, state).toEqual(answerable ? answers : [OPEN]);
+      expect(a.leadingFullSwipe, state).toBe(answerable);
+    }
+    const gone = actions(poll({ state: "refused", stream: null }));
+    expect([gone.leading, gone.leadingFullSwipe], "refused and out of the stream").toEqual([[OPEN], false]);
+  });
+
+  it("anItemThatIsNotAPollOrYesNoOffersOnlyOpen", () => {
+    for (const kind of ["chat", "notice"]) {
+      const a = actions(poll({ kind }));
+      expect([a.leading, a.leadingFullSwipe], kind).toEqual([[OPEN], false]);
+    }
+  });
+
+  // The Swift's last two cases, a router card with no row id and one with no
+  // fingerprint, are items the native device cannot act on. The gateway's
+  // document stands for both (S9: the router is there by its row id alone,
+  // and a null fingerprint goes in as null), so the device can act on them
+  // here, and their rows offer the poll's answers; the item with no document
+  // is the one with no options at all, which takes their place among the
+  // cases that offer Open alone.
+  it("anItemTheDeviceCannotActOnOffersOnlyOpen", () => {
+    const cannot: [string, Item][] = [
+      ["re-reading", marked("c17-poll", { rereading: true })],
+      ["needs the pane", marked("c17-poll", { needs_pane: "Needs the pane for now" })],
+      ["unknown source", poll({ source: "voice" })],
+      ["unknown context format", poll({ context_format: "html" })],
+      ["every option disabled", poll({ options: poll().options!.map((one) => option(one.key, one.label ?? "", { enabled: false })) })],
+      ["no options", poll({ options: [] })],
+      ["withheld", withheldForm(poll())],
+      ["no document: an item that is not withheld and has no options at all", poll({ options: null })],
+    ];
+    for (const [name, one] of cannot) {
+      const a = actions(one);
+      expect([a.leading, a.leadingFullSwipe], name).toEqual([[OPEN], false]);
+    }
+    const steward = actions(item("c17-steward"));
+    expect([steward.leading, steward.leadingFullSwipe], "a steward that has not read S2 and S3").toEqual([[OPEN], false]);
+    const can: [string, Item][] = [
+      ["a router card with no row id", poll({ native: { ...poll().native, router_id: null } })],
+      ["a router card with no fingerprint", poll({ fingerprint: null })],
+    ];
+    for (const [name, one] of can) {
+      const a = actions(one);
+      expect([a.leading, a.leadingFullSwipe], name).toEqual([POLL_ANSWERS, true]);
+    }
+  });
+
+  it("aRiskyOrProtectedItemOffersOnlyOpenWhateverItsOptions", () => {
+    const risky = item(YESNO);
+    expect(risky.options?.every((one) => one.enabled)).toBe(true);
+    const cases: [string, Item][] = [["risky", risky], ["protected", atRisk("c17-poll", "protected")], ["unknown level", atRisk("c17-poll", "critical")]];
+    for (const [name, one] of cases) {
+      const a = actions(one);
+      expect([a.leading, a.leadingFullSwipe], name).toEqual([[OPEN], false]);
+    }
+  });
+
+  it("aPositronItemIsSwipeAnsweredOnlyOnceItsTextIsLoaded", () => {
+    const withheld = actions(atRisk(POSITRON, "routine"));
+    expect([withheld.leading, withheld.leadingFullSwipe, withheld.trailingFullSwipe]).toEqual([[OPEN], false, false]);
+    const loaded = atRisk(POSITRON, "routine", {
+      withheld: false, asker: { ...item(POSITRON).asker, title: "positron-session" }, ask: "Push?",
+      options: [option("1", "Push", { recommended: true }), option("2", "Hold")],
+    });
+    expect(actions(loaded).leading).toEqual([answer("1", "1 \u00B7 Push \u2605", "Push", true), answer("2", "2", "Hold")]);
+    expect(actions(loaded).leadingFullSwipe).toBe(true);
+    const guarded = actions(item(POSITRON, { withheld: false, ask: "Push?", options: [option("1", "Push")] }));
+    expect([guarded.leading, guarded.leadingFullSwipe], "protected stays protected").toEqual([[OPEN], false]);
+  });
+
+  it("aSwipeKeepsTheGatewaysBytesAndNeedsNoLabelToOfferAnOption", () => {
+    const label = " **Both** `files` [a](b)\u2028\u{1D538} ";
+    const odd = actions(poll({ options: [option("1", label, { recommended: true }), option("2", "Two")] }));
+    expect(odd.leading[0]).toEqual(answer("1", "1 \u00B7 " + label + " \u2605", label, true));
+    expect(rowActionName(odd.leading[0]!)).toBe("Answer 1: " + label + ", recommended");
+    const unlabelled = poll({ options: [option("7", null)] });
+    expect(actions(unlabelled).leading).toEqual([answer("7", "7", "7")]);
+  });
+
+  // Trailing swipe
+
+  it("theTrailingSwipeIsReadOrDoneForNowThenChatWhereItIsEnabled", () => {
+    expect(actions(poll()).trailing).toEqual([READ]);
+    const held = withChat("c17-poll", { enabled: true, via: "router-chat", reason: null });
+    expect(actions(held).trailing, "a held Chat goes from the item screen").toEqual([READ]);
+    const byConductor = withChat("c17-poll", { enabled: true, via: "conductor", reason: null });
+    expect(actions(byConductor).trailing).toEqual([READ, CHAT_ACTION]);
+    expect(actions(withChat("c17-poll", { enabled: false, via: null, reason: "Needs the pane for now" })).trailing).toEqual([READ]);
+    expect(actions(item(STEWARD)).trailing).toEqual([READ, CHAT_ACTION]);
+    expect(actions(item(NOTICE)).trailing).toEqual([READ]);
+    expect(actions(item(CHAT)).trailing).toEqual([DONE_FOR_NOW, CHAT_ACTION]);
+    expect(actions(item("prose-page")).trailing, "a prose page is a chat but no chat: item").toEqual([READ]);
+  });
+
+  it("theTrailingFullSwipeClosesOnlyANoticeOrAChatWithNoOpenQuestion", () => {
+    expect(actions(item(NOTICE)).trailingFullSwipe).toBe(true);
+    expect(actions(item("clio-notice")).trailingFullSwipe).toBe(true);
+    expect(actions(item(NOTICE), NO_MARKS, false).trailingFullSwipe, "the setting is about answers").toBe(true);
+    expect(actions(item(CHAT, { ask: null })).trailingFullSwipe).toBe(true);
+    expect(actions(item(CHAT)).trailingFullSwipe, "a chat whose question John has not answered").toBe(false);
+    const prosePage = marked("prose-page", { needs_pane: null }, { ask: null });
+    expect([prosePage.kind, actions(prosePage).trailingFullSwipe], "a chat by kind, but no chat: item").toEqual(["chat", false]);
+    for (const name of ["c17-poll", YESNO, STEWARD]) expect(actions(item(name)).trailingFullSwipe, name).toBe(false);
+  });
+
+  it("noFullSwipeEitherWayForWhatTheDeviceCannotActOn", () => {
+    const chat = item(CHAT);
+    const cases: [string, Item][] = [
+      ["risky", atRisk(NOTICE, "risky")],
+      ["protected", atRisk(NOTICE, "protected")],
+      ["unknown risk level", atRisk(NOTICE, "critical")],
+      ["needs the pane", marked(NOTICE, { needs_pane: "Needs the pane for now" })],
+      ["unknown source", item(NOTICE, { source: "voice" })],
+      ["withheld", withheldForm(item(NOTICE))],
+      ["a withheld chat", withheldForm(chat)],
+      ["a risky chat", atRisk(CHAT, "risky", { ask: null })],
+      ["a chat that needs the pane", marked(CHAT, { needs_pane: "Answer in the pane" }, { ask: null })],
+      ["a chat with an unknown route", item(CHAT, { ask: null, chat: { ...chat.chat!, route: "carrier" } })],
+    ];
+    for (const [name, one] of cases) {
+      const a = actions(one);
+      expect([a.leadingFullSwipe, a.trailingFullSwipe], name).toEqual([false, false]);
+    }
+  });
+
+  // A row whose answer is on its way
+
+  it("aRowWhoseItemIsSendingOrQueuedOffersNoAnswerAndNoFullSwipe", () => {
+    const chatClosing = item(CHAT, { ask: null });
+    expect([actions(poll()).leadingFullSwipe, actions(item(NOTICE)).trailingFullSwipe, actions(chatClosing).trailingFullSwipe]).toEqual([true, true, true]);
+    const onItsWay: [string, LocalState][] = [["sending", sending(POLL_ID, NOTICE_ID, CHAT_ID)], ["queued", queued(POLL_ID, NOTICE_ID, CHAT_ID)]];
+    for (const [name, local] of onItsWay) {
+      for (const fullSwipe of [true, false]) {
+        const a = actions(poll(), local, fullSwipe);
+        expect([a.leading, a.leadingFullSwipe, a.trailing, a.trailingFullSwipe], name).toEqual([[OPEN], false, [READ], false]);
+        expect(a.menu, name).toEqual([OPEN, READ, OPEN_PANE, NOT_A_QUESTION, COPY_ID]);
+        expect(a.menu.some((one) => one.type === "answer"), name).toBe(false);
+      }
+      const notice = actions(item(NOTICE), local);
+      expect([notice.trailing, notice.trailingFullSwipe], name).toEqual([[READ], false]);
+      const chat = actions(chatClosing, local);
+      expect([chat.trailing, chat.trailingFullSwipe], name).toEqual([[DONE_FOR_NOW, CHAT_ACTION], false]);
+    }
+    // The marks of other items change nothing.
+    const others: LocalState = { ...NO_MARKS, sending: new Set([NOTICE_ID]), queued: new Set([CHAT_ID]), notSent: { blocking: 1, rest: 1 }, opened: new Set([POLL_ID]) };
+    expect(actions(poll(), others)).toEqual(actions(poll()));
+  });
+
+  it("aRowInAnUnreachableHostsGroupOffersOpenAndNoFullSwipe", () => {
+    const chatClosing = item(CHAT, { ask: null });
+    for (const fullSwipe of [true, false]) {
+      const a = rowActions(poll(), NO_MARKS, fullSwipe, true);
+      expect([a.leading, a.leadingFullSwipe, a.trailing, a.trailingFullSwipe]).toEqual([[OPEN], false, [READ], false]);
+      expect(a.menu).toEqual([OPEN, READ, OPEN_PANE, NOT_A_QUESTION, COPY_ID]);
+    }
+    const notice = rowActions(item(NOTICE), NO_MARKS, true, true);
+    expect([notice.trailing, notice.trailingFullSwipe]).toEqual([[READ], false]);
+    const chat = rowActions(chatClosing, NO_MARKS, true, true);
+    expect([chat.trailing, chat.trailingFullSwipe]).toEqual([[DONE_FOR_NOW, CHAT_ACTION], false]);
+    expect(rowActions(poll(), NO_MARKS, true, false)).toEqual(actions(poll()));
+  });
+
+  // The menu
+
+  it("theMenuIsBothSwipesThenOpenPaneNotAQuestionAndCopyId", () => {
+    const swipes = actions(poll());
+    expect(swipes.menu).toEqual([...swipes.leading, ...swipes.trailing, OPEN_PANE, NOT_A_QUESTION, COPY_ID]);
+    expect(swipes.menu).toHaveLength(7);
+    expect(actions(item(YESNO)).menu).toEqual([OPEN, READ, OPEN_PANE, NOT_A_QUESTION, COPY_ID]);
+    expect(actions(item(NOTICE)).menu, "a notice is not a question to report").toEqual([OPEN, READ, OPEN_PANE, COPY_ID]);
+    // The Swift offers a chat's row Not a question too. It is a Mark read with the reason `noise`, and hera refuses
+    // every read of a `chat:` item (422 `use_done`: a chat leaves with Done for now), so here the row does not
+    // offer what can only be refused (the fix wave's ruling R6, the review's M8).
+    expect(actions(item(CHAT)).menu, "a chat leaves with Done for now").toEqual([OPEN, DONE_FOR_NOW, CHAT_ACTION, OPEN_PANE, COPY_ID]);
+    // Every chat among the samples, and beside them a question whose Chat opens one: that one is no chat, and keeps it.
+    for (const name of ["chat-discussion", "chat-dialogs", "chat-handover", "declared-chat", "prose-chat"])
+      expect(actions(item(name)).menu.some((action) => action.type === "notAQuestion"), name).toBe(false);
+    expect(actions(item("prose-yesno-chat")).menu.some((action) => action.type === "notAQuestion")).toBe(true);
+    const gateway = item(NOTICE, { asker: { ...item(NOTICE).asker, session_id: null, title: null } });
+    expect(actions(gateway).menu, "the gateway's own notice has no pane").toEqual([OPEN, READ, COPY_ID]);
+    const sessionless = actions(unasked("c17-poll"));
+    expect(sessionless.menu).toEqual([...sessionless.leading, READ, NOT_A_QUESTION, COPY_ID]);
+    const many = actions(poll({ options: numbered(6, 5) }));
+    expect(many.menu.slice(0, 4)).toEqual([answer("5", "5 \u00B7 Option 5 \u2605", "Option 5", true), answer("1", "1", "Option 1"), answer("2", "2", "Option 2"), MORE]);
+  });
+});
+
+describe("EscapeActionContractTests.swift", () => {
+  // A row offers Chat only where Chat types nothing into the session's form,
+  // an unheld Chat or a chat's own: a held Chat types into a menu or a dialog,
+  // so it goes from the item screen, where the form is shown whole (S6.7).
+  it("aRowOffersChatOnlyWhereItTypesNothing", () => {
+    const trailing = (name: string): RowAction[] => actions(item(name)).trailing;
+    expect(trailing("c17-poll-r6"), "the poll's Chat about this is held").toEqual([READ]);
+    expect(trailing("permission-r8"), "the permission dialog's No, then chat is held").toEqual([READ]);
+    expect(trailing("prose-yesno-chat"), "the prose yes/no's Chat goes by the conductor").toEqual([READ, CHAT_ACTION]);
+    expect(trailing("prose-chat"), "the prose chat's own").toEqual([DONE_FOR_NOW, CHAT_ACTION]);
+  });
+});
+
+describe("MeasureContractTests.swift", () => {
+  // 50 records of full-swipe answers, the first `corrected` of them corrected, as timing.test.ts makes them.
+  function answers(corrected: number): TimingRecord[] {
+    return Array.from({ length: 50 }, (_, n) => ({
+      item_id: "qna:" + n.toString(16).padStart(12, "0"), kind: "poll", source: "menu", risk: "routine", opened_at: "1970-01-01T00:00:00.000Z",
+      active_ms: 0, max_scroll_percent: 0, outcome: "answered", key: "1", path: "swipe", full_swipe: true, corrected: n < corrected,
+    }));
+  }
+
+  // The rule's answer is what a row takes as `fullSwipeEnabled`: at exactly
+  // 2% the routine poll's leading swipe still commits its recommended option,
+  // with one correction more it does not, `on` and `off` decide it alone, and
+  // an answer already on its way keeps the swipe off whatever the rule says.
+  it("theRulesAnswerGovernsARowsLeadingFullSwipe", () => {
+    const leadingFullSwipe = (setting: Settings["full_swipe"], corrected: number, local: LocalState = NO_MARKS): boolean =>
+      rowActions(poll(), local, fullSwipeEnabled({ ...DEFAULT_SETTINGS, full_swipe: setting }, answers(corrected)), false).leadingFullSwipe;
+    expect([leadingFullSwipe("automatic", 1), leadingFullSwipe("automatic", 2)]).toEqual([true, false]);
+    expect([leadingFullSwipe("on", 50), leadingFullSwipe("off", 0)]).toEqual([true, false]);
+    expect(leadingFullSwipe("on", 0, sending(POLL_ID))).toBe(false);
+    expect(leadingFullSwipe("on", 0, queued(POLL_ID))).toBe(false);
+  });
+});
+
+describe("the key a digit, Y or N answers on the selected row (section 8)", () => {
+  const choose = (index: number): RowKey => ({ type: "choose", index });
+  const YES: RowKey = { type: "yes" };
+  const NO: RowKey = { type: "no" };
+  const keyOf = (of: Item, key: RowKey): string | null => rowKeyAnswer(of, NO_MARKS, false, key);
+
+  it("aRiskyRowOffersOnlyOpenToEverySwipeAndKey", () => {
+    for (const name of ["d3-permission", "permission-r8", "prose-yesno", "declared-poll", "c17-positron"]) {
+      const a = rowActions(item(name), NO_MARKS, true, false);
+      expect([a.leading, a.leadingFullSwipe, a.trailingFullSwipe], name).toEqual([[{ type: "open" }], false, false]);
+      for (const key of [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }] as const) expect(rowKeyAnswer(item(name), NO_MARKS, false, key), name).toBeNull();
+    }
+    // And a routine item is refused the same way while its answer is on its way, queued, or its host is unreachable:
+    const poll = item("c17-poll"), id = poll.id;
+    for (const [local, down] of [[{ ...NO_MARKS, sending: new Set([id]) }, false], [{ ...NO_MARKS, queued: new Set([id]) }, false], [NO_MARKS, true]] as const) {
+      expect(rowActions(poll, local, true, down).leading).toEqual([{ type: "open" }]);
+      expect(rowKeyAnswer(poll, local, down, { type: "choose", index: 0 })).toBeNull();
+    }
+    expect(rowKeyAnswer(poll, NO_MARKS, false, { type: "choose", index: 1 })).toBe("2");
+    expect(rowKeyAnswer(poll, NO_MARKS, false, { type: "choose", index: 3 })).toBeNull();
+    expect(rowKeyAnswer(poll, NO_MARKS, false, { type: "yes" })).toBeNull();           // a poll has no yes
+  });
+
+  // Each way a row comes to offer Open alone, made of the routine poll and of
+  // the routine yes/no, which answer every key below as they stand. A level of
+  // risk, or any other value, that this build does not know is never read as
+  // routine.
+  it("aRowThatOffersOnlyOpenAnswersNoKey", () => {
+    const closed: [string, (base: Item) => Item][] = [
+      ["an unknown level of risk", (base) => ({ ...base, risk: { ...base.risk, level: "critical" } })],
+      ["risky", (base) => ({ ...base, risk: { ...base.risk, level: "risky" } })],
+      ["protected", (base) => ({ ...base, risk: { ...base.risk, level: "protected" } })],
+      ["an unknown source", (base) => ({ ...base, source: "voice" })],
+      ["a superseded snapshot", (base) => ({ ...base, superseded: true })],
+      ["needs the pane", (base) => ({ ...base, marks: { ...base.marks, needs_pane: "Answer in the pane" } })],
+      ["re-reading", (base) => ({ ...base, marks: { ...base.marks, rereading: true } })],
+      ["withheld", withheldForm],
+      ["no document", (base) => ({ ...base, options: null })],
+      ["answered", (base) => ({ ...base, state: "answered" })],
+      ["refused and out of the stream", (base) => ({ ...base, state: "refused", stream: null })],
+    ];
+    for (const base of [poll(), yesno()]) {
+      expect([keyOf(base, choose(0)), keyOf(base, choose(1))], base.kind).toEqual(["1", "2"]);
+      for (const [name, close] of closed) {
+        const one = close(base);
+        expect(actions(one).leading, name).toEqual([OPEN]);
+        for (const key of [choose(0), choose(1), YES, NO]) expect(keyOf(one, key), name).toBeNull();
+      }
+    }
+    expect([keyOf(yesno(), YES), keyOf(yesno(), NO)]).toEqual(["1", "2"]);
+    expect(keyOf(poll({ kind: "hold" }), choose(0)), "a kind this build does not know").toBeNull();
+    expect(keyOf(poll({ state: "refused" }), choose(0)), "refused while still in the stream").toBe("1");
+  });
+
+  // The digit is the number the option carries, whatever the swipe moved
+  // first and however many options the swipe shows; among a steward's
+  // letters it is the option's place in the producer's order.
+  it("aDigitIsTheOptionsOwnNumberWhateverTheSwipeShows", () => {
+    const six = poll({ options: numbered(6, 5) });
+    expect(actions(six).leading[0]).toEqual(answer("5", "5 \u00B7 Option 5 \u2605", "Option 5", true));
+    expect([0, 1, 2, 3, 4, 5, 6, -1].map((index) => keyOf(six, choose(index)))).toEqual(["1", "2", "3", "4", "5", "6", null, null]);
+    expect(keyOf(six, choose(0.5)), "no place").toBeNull();
+    const steward = item(STEWARD);
+    expect([keyOf(steward, choose(0)), keyOf(steward, choose(1)), keyOf(steward, choose(2))], "a steward's letters, by place").toEqual(["A", "B", null]);
+    // The setting of the full swipe is about the swipe: a key answers the same with it off.
+    expect(rowActions(six, NO_MARKS, false, false).leadingFullSwipe).toBe(false);
+    expect(keyOf(six, choose(4))).toBe("5");
+  });
+
+  // The fix wave's ruling R1 (the review's S2). Pi's goal draft is served as
+  // a routine yes/no keyed 1 and 3: the pane's row 2, `Continue chatting`, is
+  // an escape and no option. On the selected row, where no label is on
+  // screen, 2 answers nothing and 3 answers the option the pane numbers 3.
+  it("aDigitAnswersTheOptionThatCarriesItsNumberAndNothingAtAGap", () => {
+    const draft = decodeItem(parseJson(webSample("pi-goal-draft")));
+    expect(actions(draft).leading).toEqual([answer("1", "1", "Confirm \u2014 create this goal now \u2605"), answer("3", "3", "Cancel \u2014 discard this draft")]);
+    expect([0, 1, 2, 3].map((index) => keyOf(draft, choose(index)))).toEqual(["1", null, "3", null]);
+    expect([keyOf(draft, YES), keyOf(draft, NO)]).toEqual(["1", "3"]);
+    // Numbers out of order, and a number among letters: by number, never by place.
+    const swapped = poll({ options: [option("2", "Second"), option("1", "First")] });
+    expect([0, 1, 2].map((index) => keyOf(swapped, choose(index)))).toEqual(["1", "2", null]);
+    const mixed = poll({ options: [option("A", "A letter"), option("3", "Three"), option("02", "Two, padded")] });
+    expect([0, 1, 2, 3].map((index) => keyOf(mixed, choose(index)))).toEqual([null, null, "3", null]);
+    // A disabled option's own number answers nothing, and no other option takes it.
+    const off = poll({ options: [option("1", "One"), option("3", "Three", { enabled: false })] });
+    expect([0, 1, 2].map((index) => keyOf(off, choose(index)))).toEqual(["1", null, null]);
+  });
+
+  it("aDisabledOptionAnswersNoKeyAndKeepsItsPlace", () => {
+    const skipped = poll({ options: [option("1", "One"), option("2", "Two", { enabled: false }), option("3", "Three")] });
+    expect([keyOf(skipped, choose(0)), keyOf(skipped, choose(1)), keyOf(skipped, choose(2))]).toEqual(["1", null, "3"]);
+    const notReady = item("c17-steward");
+    expect([keyOf(notReady, choose(0)), keyOf(notReady, choose(1))], "a steward that has not read S2 and S3").toEqual([null, null]);
+  });
+
+  it("yAndNAnswerAYesNoByMeaningWhereverItsOptionsStand", () => {
+    expect([keyOf(yesno(), YES), keyOf(yesno(), NO)]).toEqual(["1", "2"]);
+    const noFirst = yesno([option("1", "No, keep it"), option("2", "Yes")]);
+    expect([keyOf(noFirst, YES), keyOf(noFirst, NO)]).toEqual(["2", "1"]);
+    const cancel = yesno([option("1", "Proceed"), option("3", "cancel")]);
+    expect([keyOf(cancel, YES), keyOf(cancel, NO)]).toEqual(["1", "3"]);
+    // A digit answers a yes/no by place too.
+    expect([keyOf(noFirst, choose(0)), keyOf(noFirst, choose(1))]).toEqual(["1", "2"]);
+  });
+
+  // The fix wave's ruling R5 (the review's M6): what refuses is read by the gateway's four words, Deny and Reject among them.
+  it("yAndNReadDenyAndRejectAsRefusing", () => {
+    const allow = yesno([option("1", "Allow once"), option("2", "Deny")]);
+    expect([keyOf(allow, YES), keyOf(allow, NO)]).toEqual(["1", "2"]);
+    const rejectFirst = yesno([option("1", "Reject"), option("3", "Approve")]);
+    expect([keyOf(rejectFirst, YES), keyOf(rejectFirst, NO)]).toEqual(["3", "1"]);
+    // Two refusing words are no plain yes/no.
+    const both = yesno([option("1", "Deny"), option("2", "Cancel")]);
+    expect([keyOf(both, YES), keyOf(both, NO)]).toEqual([null, null]);
+  });
+
+  it("yAndNAnswerNothingWhereTheMeaningIsNotPlain", () => {
+    const unplain: [string, Item][] = [
+      ["a poll", poll({ options: [option("1", "Yes"), option("2", "No")] })],
+      ["no option refuses", yesno([option("1", "Yes"), option("2", "Nope")])],
+      ["both refuse", yesno([option("1", "No"), option("2", "Cancel")])],
+      ["three options", yesno([option("1", "Yes"), option("2", "No"), option("3", "Later")])],
+      ["one option", yesno([option("1", "No")])],
+    ];
+    for (const [name, one] of unplain) expect([keyOf(one, YES), keyOf(one, NO)], name).toEqual([null, null]);
+    const noDisabled = yesno([option("1", "Yes"), option("2", "No", { enabled: false })]);
+    expect([keyOf(noDisabled, YES), keyOf(noDisabled, NO)], "a disabled No").toEqual(["1", null]);
+    for (const [local, down] of [[sending(POLL_ID), false], [queued(POLL_ID), false], [NO_MARKS, true]] as const)
+      expect([rowKeyAnswer(yesno(), local, down, YES), rowKeyAnswer(yesno(), local, down, NO)]).toEqual([null, null]);
+  });
+
+  // Every key the row answers is an answer of the item's own, enabled, on a row whose leading edge offers answers.
+  it("aKeyAnswersOnlyWhereTheRowsSwipeOffersAnAnswer", () => {
+    for (const name of ["c17-poll", "c17-poll-r6", "c17-positron", "c17-positron-r6", "c17-steward", "steward-ready", "steward-nix-ready", "clio-menu",
+      "d3-permission", "permission-r8", "prose-yesno", "prose-yesno-chat", "declared-poll", "declared-poll-routine", "declared-menu", "notice-stall",
+      "clio-notice", "page-held", "chat-discussion", "prose-chat", "prose-page", "answered", "withdrawn-pane", "history-decision"]) {
+      const one = item(name);
+      const offersAnswers = actions(one).leading.some((action) => action.type === "answer");
+      const keys = [0, 1, 2, 3].map((index) => keyOf(one, choose(index))).concat([keyOf(one, YES), keyOf(one, NO)]).filter((key) => key !== null);
+      if (!offersAnswers) expect(keys, name).toEqual([]);
+      for (const key of keys) expect(one.options?.find((o) => o.key === key)?.enabled, name).toBe(true);
+    }
+    expect([0, 1, 2].map((index) => keyOf(item("declared-poll-routine"), choose(index)))).toEqual(["A", "B", "C"]);
+  });
+});

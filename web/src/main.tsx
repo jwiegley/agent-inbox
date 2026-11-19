@@ -1,0 +1,186 @@
+// The page's start, in the one order that holds (the design, 5.2, 6.1 and
+// 7.3): the Trusted Types policy before anything else; the build's stamp;
+// the database; the theme John chose, on the root before anything of the app
+// is drawn (the look's addendum, 2.2); the app over the browser's own network,
+// clock and storage; the page's one notice board over the browser's timers
+// (the look's addendum, 4.9); the pairing code out of the URL; the mount; what
+// the page tells the session in force of itself (its input, its second, its
+// putting away); then the app's start; and only then the worker, registered
+// through the policy.
+
+// The tokens come before every other sheet: the others are written on them (the look-and-feel addendum, 2).
+import "./styles/tokens.css";
+import { render } from "preact";
+import { InboxApp } from "./core/app/inboxApp";
+import { codeFromLocation } from "./core/app/pairLink";
+import { parseRoute, replaceWithPath } from "./core/app/routes";
+import { ThemeController } from "./core/app/theme";
+import { storeCouldNotBeRead } from "./core/lines";
+import { faultReport } from "./core/net/sync";
+import { NoticeBoard } from "./core/notice";
+import { openDb } from "./core/store/db";
+import { SettingsStore } from "./core/store/settings";
+import { isBundleId } from "./core/wire/ids";
+import { makeInboxPolicy } from "./policy";
+import type { TrustedTypesLike } from "./policy";
+import { browserChannel, browserLocks, registerWorker, watchInput } from "./ports";
+import "./styles/base.css";
+import "./styles/chat.css";
+import "./styles/stream.css";
+import "./styles/item.css";
+import { App } from "./ui/App";
+import { browserThemePort } from "./ui/theme";
+
+// How often the session in force is ticked while the page is visible.
+const TICK_MS = 1_000;
+
+// Whether `value` is a policy factory, as far as this page uses one.
+function isPolicyFactory(value: unknown): value is TrustedTypesLike {
+  return typeof value === "object" && value !== null && "createPolicy" in value && typeof value.createPolicy === "function";
+}
+
+// The browser's policy factory, in an engine that has Trusted Types.
+function trustedTypesOf(global: object): TrustedTypesLike | undefined {
+  const factory: unknown = Reflect.get(global, "trustedTypes");
+  return isPolicyFactory(factory) ? factory : undefined;
+}
+
+// The browser's storage manager when it can be asked both questions of 5.4;
+// null in a browser, or on an origin, that gives the page none.
+function storageOf(browser: Navigator): { persist(): Promise<boolean>; persisted(): Promise<boolean> } | null {
+  const storage = browser.storage;
+  return typeof storage?.persist === "function" && typeof storage.persisted === "function" ? storage : null;
+}
+
+// Resolves once `ms` have passed; rejects, and leaves no timer behind, when `signal` aborts first.
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const aborted = (): void => {
+      window.clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", aborted);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+// The browser's timers, as core/ takes them: a timer's id is whatever setTimer gave.
+function setTimer(fn: () => void, ms: number): unknown {
+  return window.setTimeout(fn, ms);
+}
+
+function clearTimer(id: unknown): void {
+  if (typeof id === "number") window.clearTimeout(id);
+}
+
+// Everything after the policy and the stamp. `bundle` is the build's id, and
+// `policy` the one policy, which alone makes the worker's URL.
+async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<void> {
+  const root = document.getElementById("app") ?? document.body;
+  let db: IDBDatabase;
+  try {
+    db = await openDb();
+  } catch {
+    // A browser that gives the page no storage: the one line, and nothing is
+    // started. No choice of theme can be read, so the page keeps the system's scheme.
+    render(<p data-testid="storage-failed">{storeCouldNotBeRead}</p>, root);
+    return;
+  }
+  // The stored choice is on the root, and the two theme-color metas with it,
+  // before the mount: nothing of the app is drawn in another scheme. Until the
+  // database has answered the page shows its bare background in the system's
+  // scheme, since nothing synchronous may hold the choice (7.3, 6.1).
+  const theme = new ThemeController(browserThemePort(document), new SettingsStore(db));
+  await theme.start();
+  const now = (): number => Date.now();
+  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const app = new InboxApp({
+    db,
+    fetch,
+    origin: location.origin,
+    bundle,
+    timeZone,
+    now,
+    sleep,
+    setTimeout: setTimer,
+    clearTimeout: clearTimer,
+    storage: storageOf(navigator),
+    // One pairing at a time for the browser, across its tabs and windows
+    // (7.8), one tab's flush of the outbox, and one voice for presence, which
+    // the tabs keep in step over the channel.
+    locks: browserLocks(),
+    channel: browserChannel(),
+    // C5.1's check runs against the development gateway only, and an end-to-end test that sees this line fails.
+    onDigestMismatch: (itemId) => console.error("C5.1: display digest differs: " + itemId),
+    // A fault of the engine is written once, as an error: its kind and the error's name, and nothing hera sent.
+    onFault: (kind, error) => console.error(faultReport(kind, error)),
+  });
+
+  // 5.2 step 3: the code is read and the fragment is gone from the URL, and
+  // so from the browser's history, before anything else reads the URL. Only
+  // the route `/pair` has a code to read: on any other route a fragment is
+  // nothing of the pairing's, and goes from the URL unread.
+  const fragment = location.hash;
+  const hadFragment = location.href.includes("#");
+  const onPair = parseRoute(location.pathname)?.name === "pair";
+  const code = codeFromLocation(location.pathname, fragment);
+  if (hadFragment) replaceWithPath(history, location.pathname);
+
+  // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
+  const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
+  render(<App app={app} theme={theme} notices={notices} now={now} timeZone={timeZone} />, root);
+  document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
+  // A page restored from the back-forward cache was frozen with its stream,
+  // and that stream is not to be trusted: the app is told the page was
+  // hidden, and then what it is now, so that a page shown again syncs again
+  // (the look's addendum, 12.1 row 3). A first load's `pageshow` is not
+  // persisted, and is the start's own business below.
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    app.setVisible(false);
+    app.setVisible(document.visibilityState === "visible");
+  });
+  window.addEventListener("online", () => app.online());
+  // What the session of the pairing in force hears of the page beside its
+  // visibility, which the app tells it (the design, section 8). A key or a
+  // pointer going down, and a field's change of text, which comes without a
+  // key where it is dictated or pasted, are John's input (watchInput of
+  // ports.ts): presence's touch, and the start of the ten idle minutes after
+  // which Positron text goes. A page that is put away or frozen drops that
+  // text at once, as a hidden one does. And once a second, while the page is
+  // visible, the session's tick.
+  watchInput(document, () => app.session.get()?.inputNoted());
+  window.addEventListener("pagehide", () => app.session.get()?.purge());
+  document.addEventListener("freeze", () => app.session.get()?.purge());
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") app.session.get()?.tick(now());
+  }, TICK_MS);
+  await app.start(document.visibilityState === "visible");
+
+  // The worker, registered through the one policy (6.1: P2, E11). Under the
+  // header the URL is a guarded sink, which takes the policy's own value and
+  // no string; the DOM's types still say string, so this is the one cast under
+  // src. The page never passes a URL of its own making. A browser that will
+  // not register the worker runs the page without one: nothing here needs it.
+  // A registration that fails is written once, as an error: the error's name
+  // and no more (registerWorker, ports.ts). It sets no fault and shows no line.
+  if ("serviceWorker" in navigator)
+    void registerWorker(navigator.serviceWorker, policy.scriptUrl() as unknown as string, (line) => console.error(line));
+
+  // Nothing is sent before the tap: a code is only offered. A pairing link
+  // whose fragment held no code reads as pasted text that is no pairing link.
+  if (code !== null) await app.offerCode(code);
+  else if (hadFragment && onPair) await app.pairing.paste(fragment);
+}
+
+const policy = makeInboxPolicy(trustedTypesOf(globalThis));
+const bundle = document.querySelector('meta[name="inbox-bundle"]')?.getAttribute("content") ?? "";
+if (!isBundleId(bundle)) throw new Error("unstamped build");
+void boot(bundle, policy);

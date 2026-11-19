@@ -1,0 +1,323 @@
+// What the pinned panel offers under the question (S6.4, S6.8): the item's
+// answers, or the line that stands in their place. AnswerBar.swift, carried.
+//
+// Every string from the item is as the gateway sent it (C0.4): a key, a label
+// and a reason are never trimmed, normalized or re-wrapped. Only a button of
+// the bar or of its sheet cuts a description, to its first line (S6.3).
+import { sameServedDigest } from "../digest";
+import * as L from "../lines";
+import type { LocalState } from "../stream/local";
+import { hasUnknownValues } from "../wire/item";
+import type { Answer, Escape, Item, ItemOption } from "../wire/item";
+import { deviceCanAct, isRefusing } from "./canAct";
+import { chatAction, replyAction } from "./escapeAction";
+
+// One option as a button: on the answer bar, in its "More options" sheet, and
+// in the scrolling Options block (S6.2 to S6.4).
+export interface OptionButton {
+  // The router's number or the steward's letter, which the answer carries wherever the button stands (S6.2).
+  key: string;
+  // The option's label, or its key when the item gives it none.
+  label: string;
+  // The option's description: its first line on the bar and in the sheet
+  // (S6.3), the whole of it in the Options block (C1.2). Null when the option
+  // has none.
+  detail: string | null;
+  // Filled, with a star, and read as "recommended" (S6.2).
+  recommended: boolean;
+  enabled: boolean;
+  // The gateway's line under a disabled option (C11).
+  disabledReason: string | null;
+}
+
+// Reply, Chat or More: a way out of a form other than an option (S6.4, S6.9).
+export interface EscapeButton {
+  title: string;
+  enabled: boolean;
+  // Why it is disabled; null while it is enabled.
+  reason: string | null;
+}
+
+// How the bar lays out its option buttons (S6.2).
+//
+// - sideBySide: two buttons, side by side.
+// - stacked: one, three or four buttons, stacked as two-line buttons.
+// - fullWidth: at the large size, whatever the count: stacked at full width,
+//   with the context behind a Context button.
+export type PanelStyle = "sideBySide" | "stacked" | "fullWidth";
+
+// The size of type the item screen lays out for (S6.2): `large` from 200%
+// text (section 8), where the native rule begins at AX3.
+export type TypeSize = "standard" | "large";
+
+// The size for a root font of `rootFontPx` CSS pixels: 32 or more, twice the
+// 16 a browser starts from, is `large`.
+export function typeSizeFor(rootFontPx: number): TypeSize {
+  return rootFontPx >= 32 ? "large" : "standard";
+}
+
+// - options: a poll's or a yes/no's options, then its escapes. `moreSheet`
+//   lists every option when there are more than four and the bar shows four
+//   of them; `more` is a steward's More. `armed` is set for a risky or
+//   protected item, on which a key arms an answer and Return confirms it
+//   (S6.7).
+// - stewardNotReady: a steward question whose steward has not read S2 and S3:
+//   its options disabled under `reason`, laid out in `style` as the options'
+//   bar would lay them out, with More, which answers nothing (S6.4, C1.2).
+// - needsPane: no answers: `Answer in the pane`, with `reason`, the Pane
+//   button and Not a question (S6.4).
+// - notice: Next, and Chat where the session can take one (S6.4).
+// - settled: an item still in the stream whose answer has settled where John
+//   must look, or that is being read again; or an item whose write is on its
+//   way, or whose answer waits in the outbox, by the device's own marks: the
+//   line stands in place of the answers.
+// - resolved: an item that left the stream while John read it: the line in
+//   place of the answers, with Next as the primary button (S6.8).
+// - changed: the item changed on screen: the panel reads changedShowNewVersion,
+//   and the answers stay disabled until John takes the new version (S6.8).
+// - loading: a Positron item whose text is not fetched yet (C1.6): nothing
+//   can be answered from what the device holds.
+export type AnswerBar =
+  | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
+      more: EscapeButton | null; style: PanelStyle; armed: boolean }
+  | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
+  | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null } | { type: "settled"; line: string }
+  | { type: "resolved"; line: string } | { type: "changed" } | { type: "loading" };
+
+// `option` as a button that shows `detail`. An option without a label shows its key.
+export function optionButton(option: ItemOption, detail: string | null): OptionButton {
+  return { key: option.key, label: option.label ?? option.key, detail, recommended: option.recommended, enabled: option.enabled,
+    disabledReason: option.disabled_reason };
+}
+
+// Any line break of Unicode's, CR LF as one.
+const LINE_BREAK = /\r\n|[\n\r\u000B\u000C\u0085\u2028\u2029]/;
+
+// `text` up to its first line break, the break left out. What stands before it is kept as it is.
+function firstLine(text: string): string {
+  const end = text.search(LINE_BREAK);
+  return end === -1 ? text : text.slice(0, end);
+}
+
+// `option` as the bar and its sheet show it: its description cut to the first line (S6.3).
+function barButton(option: ItemOption): OptionButton {
+  return optionButton(option, option.description === null ? null : firstLine(option.description));
+}
+
+// The options the bar shows, in the producer's order (S6.2) but for two
+// rules: past four, the first three, then the first recommended option when
+// it is not among them, else the fourth (S6.4); and with `refusingFirst`,
+// which a risky or protected yes/no sets, the refusing option goes first, its
+// key unchanged (S6.4).
+function barButtons(options: readonly ItemOption[], refusingFirst: boolean): OptionButton[] {
+  let shown = [...options];
+  const fourth = options[3];
+  if (options.length > 4 && fourth !== undefined) {
+    const recommended = options.findIndex((option) => option.recommended);
+    shown = [...options.slice(0, 3), (recommended >= 3 ? options[recommended] : undefined) ?? fourth];
+  }
+  if (refusingFirst) {
+    const refusing = shown.findIndex(isRefusing);
+    if (refusing > 0) shown.unshift(...shown.splice(refusing, 1));
+  }
+  return shown.map(barButton);
+}
+
+// How `buttons` are laid out at the size `size` (S6.2): at the large size
+// stacked at full width, else two side by side and any other number stacked.
+function styleOf(buttons: readonly OptionButton[], size: TypeSize): PanelStyle {
+  if (size === "large") return "fullWidth";
+  return buttons.length === 2 ? "sideBySide" : "stacked";
+}
+
+// The item's answer when it is the app's and has not settled, held or on its
+// way to the owner (C1.2): the answer the device's `sending` mark stands for
+// once a sync shows it. An answer that has settled, or one from elsewhere, is
+// not.
+function appAnswerOnItsWay(item: Item): Answer | null {
+  const answer = item.answer;
+  if (answer === null || answer.by !== "app") return null;
+  return answer.receipt.state === "held" || answer.receipt.state === "sending" ? answer : null;
+}
+
+// `escape` as a button titled `title`: enabled only when the gateway enables
+// it and the app carries it out, `carried`; an enabled one the app does not
+// carry out reads `Needs the pane for now`, and a disabled one the gateway's
+// reason.
+function escapeButton(escape: Escape, title: string, carried: boolean): EscapeButton {
+  if (!escape.enabled) return { title, enabled: false, reason: escape.reason };
+  if (!carried) return { title, enabled: false, reason: L.needsThePaneForNow };
+  return { title, enabled: true, reason: null };
+}
+
+// `item`'s Reply: enabled exactly when replyAction gives it an action.
+function replyButton(item: Item): EscapeButton | null {
+  const escape = item.escapes.reply;
+  if (escape === null) return null;
+  return escapeButton(escape, escape.via === "steward-condition" ? L.replyWithCondition : L.reply, replyAction(item) !== "none");
+}
+
+// `item`'s Chat: enabled exactly when chatAction gives it an action.
+function chatButton(item: Item): EscapeButton | null {
+  const escape = item.escapes.chat;
+  if (escape === null) return null;
+  return escapeButton(escape, escape.via === "no-then-chat" ? L.chatAfterNo : L.chatAction, chatAction(item) !== "none");
+}
+
+// `item`'s More, which goes by the conductor.
+function moreButton(item: Item): EscapeButton | null {
+  const escape = item.escapes.more;
+  return escape === null ? null : escapeButton(escape, L.more, escape.via === "conductor");
+}
+
+// True for a risky or a protected item, which is answered only by a deliberate tap on the item screen (S6.7).
+function isRiskyOrProtected(item: Item): boolean {
+  return item.risk.level === "risky" || item.risk.level === "protected";
+}
+
+// The line an item reads on once it has left the stream or settled: the gateway's reason, else its receipt's line.
+function settledLine(item: Item): string {
+  return item.reason?.text ?? item.answer?.receipt.text ?? "";
+}
+
+// The bar of `item`, by the first rule that applies (S6.4, S6.8, C1.2, CC-12).
+// `shownVersion` is the version the screen shows, null before it shows one,
+// and `local` the device's own marks.
+//
+// 0. Rule 7's first half, before every other: an item the flow has a write on
+//    its way to, in `local.sending`, is `settled` on the line the flow carries
+//    for it, `local.sendingLines`: `Sending {key}` for an answer, and the
+//    write's own line without its Undo for any other held write, whose Undo
+//    is the strip's. Without a carried line, it reads `Sending {key}` with
+//    the key of the app's answer the item names while that answer is held or
+//    on its way, else `Sending`. hera takes an item whose write is held out
+//    of the stream (C1.4), so this comes before rule 1, which would read it
+//    resolved on a receipt's line whose Undo has no control.
+// 1. Out of the stream: `resolved`, on the gateway's reason, else on its
+//    receipt's line, with Next as the primary button (S6.8), the device's
+//    marks or not.
+// 2. A shown version that hera served with another digest than the item's:
+//    `changed`, the device's marks or not, so that John sees the new version
+//    (S6.8).
+// 3. An item the device cannot act on (deviceCanAct, the one source of these
+//    conditions for every path to an answer): a value this build does not
+//    know needs the pane, with C11.1's `Answer in the pane.`; the gateway's
+//    `needs_pane` mark needs it with the mark's line; a withheld item is
+//    `loading`; and an item with no document to digest needs the pane with
+//    `Answer in the pane.` again.
+// 4. `uncertain` or `not_applied`: `settled`, on the gateway's reason, else
+//    on its receipt's line. Being re-read: `settled`, on `Changed in the
+//    pane: re-reading`.
+// 5. A notice: `notice`, with its Chat, enabled as rule 8 enables an options
+//    bar's.
+// 6. A steward question whose options are all disabled: `stewardNotReady`,
+//    under its first option's reason, in the style its options would take.
+// 7. Queued, in place of the answers the item would otherwise offer: one in
+//    `local.queued` is `settled` on `Queued: sends when hera answers`, and
+//    one whose answer waits under the review line on its line there,
+//    `local.reviewLines`. The row offers no answer, and a second answer would
+//    be refused.
+// 8. Otherwise `options`. Past four options the buttons are the first three,
+//    then the first recommended option when it is not among them, else the
+//    fourth, and the sheet lists them all. A risky or protected yes/no puts
+//    its refusing option first, its key unchanged. Reply is `Reply (letter,
+//    condition)` for a steward's condition, Chat is `Chat (No, then chat)`
+//    for that `via`, and a steward question has More. Reply is enabled
+//    exactly when replyAction gives it an action: a steward's condition or
+//    the router's free text (C1.2). Chat is enabled exactly when chatAction
+//    gives it one: the conductor or a discussion, Chat about this or No, then
+//    chat (C1.2, C3.3). More is enabled only when the gateway enables it and
+//    its `via` is the conductor. An enabled escape the app does not carry
+//    out, a `via` the contracts list for it or none, shows disabled with
+//    `Needs the pane for now`; a disabled one keeps the gateway's reason. A
+//    `via` outside the escape's own list is a value this build does not
+//    know, which rule 3 has sent to the pane.
+export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize, local: LocalState): AnswerBar {
+  if (local.sending.has(item.id))
+    return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(appAnswerOnItsWay(item)?.choice ?? null) };
+  if (item.stream === null) return { type: "resolved", line: settledLine(item) };
+  if (shownVersion !== null && !sameServedDigest(shownVersion, item)) return { type: "changed" };
+  if (!deviceCanAct(item)) {
+    if (hasUnknownValues(item)) return { type: "needsPane", reason: L.answerInThePane };
+    if (item.marks.needs_pane !== null) return { type: "needsPane", reason: item.marks.needs_pane };
+    if (item.withheld) return { type: "loading" };
+    return { type: "needsPane", reason: L.answerInThePane };
+  }
+  if (item.state === "uncertain" || item.state === "not_applied") return { type: "settled", line: settledLine(item) };
+  if (item.marks.rereading) return { type: "settled", line: L.changedInThePane };
+  if (item.kind === "notice") return { type: "notice", chat: chatButton(item) };
+
+  const options = item.options ?? [];
+  const isSteward = item.source === "steward";
+  const more = isSteward ? moreButton(item) : null;
+  const buttons = barButtons(options, item.kind === "yesno" && isRiskyOrProtected(item));
+  const first = options[0];
+  if (isSteward && first !== undefined && options.every((option) => !option.enabled))
+    return { type: "stewardNotReady", reason: first.disabled_reason ?? L.answerInThePane, buttons, more, style: styleOf(buttons, size) };
+  if (local.queued.has(item.id)) return { type: "settled", line: local.reviewLines.get(item.id) ?? L.queued };
+  return { type: "options", buttons, moreSheet: options.length > 4 ? options.map(barButton) : null, reply: replyButton(item), chat: chatButton(item),
+    more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item) };
+}
+
+// The line above `bar`'s options for `item` while hera cannot be reached,
+// `offline`: C11.7's `Offline: sends within 10 min of reconnecting` for an
+// answer that may wait in the outbox, routine and not a Positron item's, and
+// C11.1's `risky_outbox` line for any other, which the flow refuses offline
+// (S9.5). Null for a bar that offers no options, and while hera is heard.
+export function offlineLine(bar: AnswerBar, item: Item, offline: boolean): string | null {
+  if (!offline || bar.type !== "options") return null;
+  return item.risk.level === "routine" && !item.positron ? L.offlineSends : L.riskyOutbox;
+}
+
+// The option buttons the panel shows on an options bar (S6.2, S6.4, S6.7):
+// the bar's, and with them the option a key has armed, `armedKey`, when only
+// the sheet of every option lists it, in its place in the producer's order. A
+// digit arms an option past the four the bar shows as it arms one of them,
+// and the panel shows the option Return would answer. Every other bar has
+// none.
+export function optionButtons(bar: AnswerBar, armedKey: string | null): OptionButton[] {
+  if (bar.type !== "options") return [];
+  const sheet = bar.moreSheet;
+  if (armedKey === null || sheet === null || bar.buttons.some((button) => button.key === armedKey)) return bar.buttons;
+  const place = sheet.findIndex((button) => button.key === armedKey);
+  const armed = sheet[place];
+  if (armed === undefined) return bar.buttons;
+  // The bar's buttons stand in the sheet's order, the producer's: the armed option goes after those before it there.
+  const before = bar.buttons.filter((shown) => {
+    const at = sheet.findIndex((button) => button.key === shown.key);
+    return at !== -1 && at < place;
+  }).length;
+  return [...bar.buttons.slice(0, before), armed, ...bar.buttons.slice(before)];
+}
+
+// Whether the panel offers its Context button, which opens the context in a
+// sheet (S6.2): at the large size, where the bar is laid out at full width
+// and the panel may cover the context; and whenever the window is short,
+// `compactHeight`, as a phone's is in landscape, where a panel of a few
+// options leaves the context almost no room. Only an options bar offers it.
+export function offersContext(bar: AnswerBar, compactHeight: boolean): boolean {
+  return bar.type === "options" && (bar.style === "fullWidth" || compactHeight);
+}
+
+// Whether the pinned panel keeps the bar under its scrolling region, never in
+// it: a bar that offers Next, one whose answer has settled, one whose question
+// has left the stream, and a notice's.
+//
+// A panel offered less height than it wants, at the large size or with the
+// keyboard up, scrolls what does not fit (S6.2), and a Next inside that region
+// would be cut at its edge. Such a bar is a line and one row of buttons, so
+// the panel gives it its own height first, and the question and the command
+// over it take what is left and scroll there. Every other bar scrolls with
+// the panel, as a bar of options does when it is taller than the screen.
+export function standsUnderTheScroll(bar: AnswerBar): boolean {
+  switch (bar.type) {
+    case "settled":
+    case "resolved":
+    case "notice": return true;
+    case "options":
+    case "stewardNotReady":
+    case "needsPane":
+    case "changed":
+    case "loading": return false;
+  }
+}

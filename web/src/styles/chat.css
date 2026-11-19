@@ -1,0 +1,40 @@
+/* The chat's own classes (the look-and-feel addendum, 4.13 and section 8),
+   which main.tsx imports after base.css: this sheet stands on the tokens and
+   on the base's classes, and holds no colour, size of type or radius of its
+   own. It holds the quick replies' strip; the rest of a chat is the chat's
+   own task's to add here. test/policy/look.test.ts scans this sheet, and
+   test/policy/sheets.test.ts pins what each class must hold. */
+
+/* The quick replies' strip (8): John's own short replies, a row of chips
+   directly above the composer. It scrolls sideways inside itself and hands
+   its scroll to nothing; with no reply it is empty, and takes no room. Each
+   chip keeps its own height, at the middle of the row: a short reply's is
+   not stretched to the height of one whose reply wraps beside it. */
+.replies {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-3) var(--s-6);
+}
+
+.replies:empty {
+  display: none;
+}
+
+/* In large type the strip wraps, and nothing of it is off screen. */
+.app[data-type="large"] .replies {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+/* A chip of the strip shows its reply whole, so that every word a tap sends
+   is on screen: it grows with its text, which wraps inside it. */
+.replies .chip {
+  height: auto;
+  max-width: 80%;
+  padding-block: var(--s-2);
+  white-space: normal;
+}

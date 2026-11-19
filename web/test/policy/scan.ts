@@ -1,0 +1,863 @@
+// The source scans of the policy tests: pure functions over a file's text or
+// bytes, so that each is itself tested on planted text (sources.test.ts,
+// copy.test.ts, deps.test.ts, index.test.ts, look.test.ts). A file is named by its path from web/, with "/". A scan is
+// the quick sign of a broken rule, never the proof: the proofs are the built
+// bundle's own test, the compile of core/ without the DOM library, and the
+// headers the gateway sends. It is there to stop an honest change that
+// forgets a rule, not a writer who hides one, and every change is read by a
+// reviewer: where a rule is known not to see a spelling, its comment says
+// `Not seen:` and which (ruled on 2026-11-16).
+//
+// Where a rule is about what the code is, and not about a word in it, the file
+// is read by TypeScript's own parser (the pinned development dependency): a
+// JSX child, an attribute's value, a module specifier.
+import ts from "typescript";
+
+export interface Finding { file: string; line: number; rule: string }
+
+// A rule and what it looks for; the expression is global, to find every place.
+interface Rule { readonly rule: string; readonly pattern: RegExp }
+
+// The rule of a token: the token itself wherever it begins a word, a comment
+// included, so that `eval(` is found and a function named `retrieval(` is not.
+function token(text: string): Rule {
+  return { rule: text, pattern: new RegExp("(?<![\\w$])" + text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g") };
+}
+
+function lineAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = text.indexOf("\n"); i !== -1 && i < index; i = text.indexOf("\n", i + 1)) line += 1;
+  return line;
+}
+
+// One finding for each place a rule's expression matches, in the order of the lines.
+function findAll(file: string, text: string, rules: readonly Rule[]): Finding[] {
+  const findings: Finding[] = [];
+  for (const { rule, pattern } of rules)
+    for (const match of text.matchAll(pattern)) findings.push({ file, line: lineAt(text, match.index), rule });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// The kinds of file there are under src: TypeScript with and without JSX,
+// which the parsed rules read, and a style sheet, which the rules by word
+// read. The build would bundle a file of another kind (.js, .jsx, .mjs, .mts
+// and more) and no parsed rule would have read it, so such a file is itself a
+// finding, on its first line (rule `kind`).
+const KINDS: readonly string[] = [".ts", ".tsx", ".css"];
+
+export function scanKind(file: string): Finding[] {
+  return KINDS.some((kind) => file.endsWith(kind)) ? [] : [{ file, line: 1, rule: "kind" }];
+}
+
+// The file as TypeScript's parser reads it: with JSX in a .tsx file, without it in any other.
+function parse(file: string, text: string): ts.SourceFile {
+  return ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+}
+
+// P1: no HTML and no code from a string. A timer is a sink only when its first
+// argument is a string, so each timer has three tokens, one for each quote.
+const QUOTES = ['"', "'", "`"];
+const SINKS: readonly Rule[] = [
+  ...["innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML", "document.write", "DOMParser",
+    "createContextualFragment", "srcdoc", "eval(", "new Function"].map(token),
+  // The ways to markup from a string that the design's list did not name.
+  ...["setHTMLUnsafe", "parseHTMLUnsafe", "execCommand"].map(token),
+  ...["setTimeout(", "setInterval("].flatMap((timer) => QUOTES.map((quote) => token(timer + quote))),
+  token("import("),                                                     // E28: no part of the build loads later
+  // 7.3: nothing is stored but in IndexedDB. Each is a word wherever it stands, so that a quoted key,
+  // an alias of window or of the document, and the cookie store are found as the plain spelling is.
+  ...["localStorage", "sessionStorage", "cookie"].map(token),
+  // 6.1: classes only. The style attribute and the handlers by setAttribute (`srcdoc` is found by its
+  // own token, and `href` by scanHref), and an element's style assigned whole. A member of the style,
+  // and the whole of it as text (`cssText`), are scanStyleWrite's.
+  // Not seen: setAttributeNS, the method named as a quoted key, and an attribute's name in parentheses.
+  { rule: "setAttribute", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`](?:style|on\w+)["'`]/gi },
+  { rule: ".style=", pattern: /(?:\.\s*style|\[\s*["'`]style["'`]\s*\])\s*\+?=(?!=)/g },
+  // Node's types are in the program for the tests' sake; nothing under src may lean on them. The two
+  // words are found in every file, of whatever kind, and in a comment; scanCode finds the names as code.
+  { rule: "node", pattern: /\b(?:from|import)\s*\(?\s*["']node:/g },
+  { rule: "node", pattern: /(?<![\w$])process\./g },
+  { rule: "node", pattern: /(?<![\w$])Buffer(?![\w$])/g },
+];
+// 6.1: classes only. The token is the plain spelling of the prop, wherever it is written;
+// scanCode finds the prop itself, however it is spaced.
+const STYLE: Rule = token("style=");
+
+// The names Node gives a program and a browser does not. Each is found as a
+// word of the code, an identifier or a quoted key, in a file the parser reads;
+// `process.` and `Buffer` are found by word as well (SINKS), in every file.
+const NODE_WORDS = new Set(["process", "Buffer", "setImmediate", "clearImmediate", "__dirname", "__filename"]);
+
+// Whether a JSX tag names an element of the page, and not a component. A
+// component is a member of something (`L.Row`, `this.Row`) or a plain name
+// that begins with a capital and holds no dash; every other tag, a name with
+// a namespace among them, is an element. Not seen: an element under a
+// capitalised alias (`const Tag = "a"`), which reads as a component here.
+function isIntrinsic(tag: ts.JsxTagNameExpression): boolean {
+  if (ts.isPropertyAccessExpression(tag) || tag.kind === ts.SyntaxKind.ThisKeyword) return false;
+  return !ts.isIdentifier(tag) || /^[a-z]/.test(tag.text) || tag.text.includes("-");
+}
+
+// Whether an object spread onto an element could give it an href or a style:
+// any object that is not written out there, and one written out that holds
+// either name, a spread of its own, or a key that is computed.
+function couldCarryHrefOrStyle(spread: ts.Expression): boolean {
+  if (!ts.isObjectLiteralExpression(spread)) return true;
+  return spread.properties.some((member) => {
+    if (ts.isSpreadAssignment(member) || member.name === undefined || ts.isComputedPropertyName(member.name)) return true;
+    const name = ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name) ? member.name.text : null;
+    return name === null || name === "href" || name === "style";
+  });
+}
+
+// What only the parsed code shows, in a .ts or .tsx file: a name of Node's
+// (rule `node`); a `style` prop, however it is spaced (rule `style=`); and a
+// spread onto an element of the page that could carry an href or a style past
+// the rules that look for `href=` and `style=` (rule `spread`; a spread onto
+// a component is that component's props, and what it gives an element stands
+// in its own file).
+function scanCode(file: string, text: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const at = (node: ts.Node, rule: string): void => {
+    findings.push({ file, line: lineAt(text, node.getStart(source)), rule });
+  };
+  const visit = (node: ts.Node): void => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && NODE_WORDS.has(node.text)) at(node, "node");
+    else if (ts.isJsxAttribute(node) && node.name.getText(source) === "style") at(node, STYLE.rule);
+    else if (ts.isJsxSpreadAttribute(node) && isIntrinsic(node.parent.parent.tagName) && couldCarryHrefOrStyle(node.expression)) at(node, "spread");
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
+// At most one finding of a rule for a line where both the words and the parsed code show it.
+export function scanSinks(file: string, text: string): Finding[] {
+  const byWord = findAll(file, text, file.endsWith(".tsx") ? [...SINKS, STYLE] : SINKS);
+  const byCode = scanCode(file, text).filter((found) => !byWord.some((other) => other.line === found.line && other.rule === found.rule));
+  return [...byWord, ...byCode].sort((a, b) => a.line - b.line);
+}
+
+// The words after which a "/" begins a regular expression and does not divide.
+const BEFORE_A_REGEX = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do",
+  "else", "yield", "await"]);
+
+// The text with every comment, and the inside of every string, template and
+// regular expression, made spaces. Line breaks and the quotes stay where they
+// were, so an index or a line of the result is the text's own, and the code
+// inside a template's ${...} is kept as code. This reads TypeScript without
+// JSX, which is what core/ holds.
+function codeOf(text: string): string {
+  const out = text.split("");
+  const blank = (from: number, to: number): void => {
+    for (let i = from; i < to && i < out.length; i += 1) if (out[i] !== "\n") out[i] = " ";
+  };
+  const end = text.length;
+  // One number for each template the scan is inside: the braces open in its current ${...}.
+  const templates: number[] = [];
+  // Whether the code just before stands where a value is expected, so that a "/" begins a regular expression.
+  let valueExpected = true;
+
+  // Blanks a template's text from `from` to its closing quote or its next ${, and returns the index after that.
+  const templateText = (from: number): number => {
+    let i = from;
+    while (i < end) {
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === "`") {
+        blank(from, i);
+        templates.pop();
+        valueExpected = false;
+        return i + 1;
+      } else if (text[i] === "$" && text[i + 1] === "{") {
+        blank(from, i);
+        valueExpected = true;
+        return i + 2;
+      } else i += 1;
+    }
+    blank(from, end);
+    return end;
+  };
+
+  let i = 0;
+  while (i < end) {
+    const c = text[i] ?? "";
+    const next = text[i + 1];
+    if (c === "/" && next === "/") {
+      const stop = text.indexOf("\n", i);
+      blank(i, stop === -1 ? end : stop);
+      i = stop === -1 ? end : stop;
+    } else if (c === "/" && next === "*") {
+      const stop = text.indexOf("*/", i + 2);
+      blank(i, stop === -1 ? end : stop + 2);
+      i = stop === -1 ? end : stop + 2;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < end && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+      blank(i + 1, j);
+      i = j + 1;
+      valueExpected = false;
+    } else if (c === "`") {
+      templates.push(0);
+      i = templateText(i + 1);
+    } else if (c === "/" && valueExpected) {
+      // A regular expression ends at the first "/" outside a class, on its own line.
+      let j = i + 1;
+      let inClass = false;
+      while (j < end && text[j] !== "\n" && (inClass || text[j] !== "/")) {
+        if (text[j] === "\\") j += 1;
+        else if (text[j] === "[") inClass = true;
+        else if (text[j] === "]") inClass = false;
+        j += 1;
+      }
+      if (j < end && text[j] === "/") {
+        blank(i + 1, j);
+        i = j + 1;
+      } else i += 1;                                                    // no end on the line: it divided after all
+      valueExpected = false;
+    } else if (/[\w$]/.test(c)) {
+      let j = i + 1;
+      while (j < end && /[\w$]/.test(text[j] ?? "")) j += 1;
+      valueExpected = BEFORE_A_REGEX.has(text.slice(i, j));
+      i = j;
+    } else {
+      const depth = templates.length - 1;
+      if (c === "{" && depth >= 0) templates[depth] = (templates[depth] ?? 0) + 1;
+      if (c === "}" && depth >= 0) {
+        if (templates[depth] === 0) {
+          i = templateText(i + 1);
+          continue;
+        }
+        templates[depth] = (templates[depth] ?? 0) - 1;
+      }
+      if (!/\s/.test(c)) valueExpected = c !== ")" && c !== "]";
+      i += 1;
+    }
+  }
+  return out.join("");
+}
+
+// A module specifier is the string after `from`, after a bare `import`, or in `import(`.
+const SPECIFIER = /(?<![.\w$])(?:from\s*|import\s*\(?\s*)(["'])/g;
+const DOM_NAME = /(?<![\w$])(?:document|window)(?![\w$])/g;
+
+// 7.1: a file under src/core imports only core's own files and names nothing
+// of the DOM. The proof is the compile under tsconfig.core.json.
+export function scanCore(file: string, text: string): Finding[] {
+  if (!file.startsWith("src/core/")) return [];
+  const code = codeOf(text);
+  const findings: Finding[] = [];
+  for (const match of code.matchAll(SPECIFIER)) {
+    const from = match.index + match[0].length;
+    const specifier = text.slice(from, text.indexOf(match[1] ?? "", from));
+    if (!specifier.startsWith("./") && !specifier.startsWith("../")) findings.push({ file, line: lineAt(text, match.index), rule: "bare-import" });
+  }
+  for (const match of code.matchAll(DOM_NAME)) findings.push({ file, line: lineAt(text, match.index), rule: "dom" });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// P7: the modules a file under src may name that are not the project's own.
+// Vite bundles whatever a source file imports, so this list, and not
+// package.json's, is what holds a package out of the bundle.
+export const RUN_TIME_IMPORTS: readonly string[] = ["preact", "preact/hooks", "preact/jsx-runtime", "@preact/signals"];
+
+// Whether a call is `require(...)` or `import(...)`.
+function asksForAModule(call: ts.CallExpression): boolean {
+  return call.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(call.expression) && call.expression.text === "require");
+}
+
+// Every module a parsed file asks for, by any of the ways there are (import
+// and export declarations, `import x = require()`, a call of `import()` or
+// `require()`, a type's `import()`): `asked` is given the specifier, which is
+// undefined where there is none to read, and the node that asks.
+function eachModuleAsked(source: ts.SourceFile, asked: (specifier: ts.Node | undefined, at: ts.Node) => void): void {
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) asked(node.moduleSpecifier, node);
+    else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) asked(node.moduleSpecifier, node);
+    else if (ts.isExternalModuleReference(node)) asked(node.expression, node);
+    else if (ts.isCallExpression(node) && asksForAModule(node)) asked(node.arguments[0], node);
+    else if (ts.isImportTypeNode(node)) asked(ts.isLiteralTypeNode(node.argument) ? node.argument.literal : undefined, node);
+    node.forEachChild(visit);
+  };
+  visit(source);
+}
+
+// Every module a .ts or .tsx file asks for (eachModuleAsked): the specifier as
+// it is written, null for one that is no plain string and so cannot be read,
+// and the line the specifier stands on.
+function modulesAsked(file: string, text: string): { name: string | null; line: number }[] {
+  const source = parse(file, text);
+  const found: { name: string | null; line: number }[] = [];
+  eachModuleAsked(source, (specifier, at) => {
+    const name = specifier !== undefined && ts.isStringLiteralLike(specifier) ? specifier.text : null;
+    found.push({ name, line: lineAt(text, (specifier ?? at).getStart(source)) });
+  });
+  return found;
+}
+
+// P7: every module a .ts or .tsx file under src asks for (modulesAsked) is one
+// of RUN_TIME_IMPORTS or a relative path. A specifier that is no plain string
+// cannot be read and is a finding too. The finding is on the specifier's line.
+// Where a relative path leads is scanOutsideImport's.
+// Not seen: `import.meta.glob`, and a style sheet's `@import` of a package
+// (which scanCss finds as a fetch).
+export function scanImports(file: string, text: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+  return modulesAsked(file, text)
+    .filter(({ name }) => name === null || !(RUN_TIME_IMPORTS.includes(name) || name.startsWith("./") || name.startsWith("../")))
+    .map(({ line }) => ({ file, line, rule: "import" }));
+}
+
+// Where a relative specifier leads from the file that names it, as a path
+// from web/ with "/"; null when it climbs out of web/ itself.
+function resolveFrom(file: string, specifier: string): string | null {
+  const parts = file.split("/").slice(0, -1);
+  for (const part of specifier.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") parts.push(part);
+    else if (parts.pop() === undefined) return null;
+  }
+  return parts.join("/");
+}
+
+// The look plan's Review Focus 5: no .ts or .tsx file under src asks for a
+// module outside src, by any of the ways there are, so that nothing of the
+// tests or of the gallery (test/, e2e/) can reach the bundle. A relative
+// specifier is resolved from its file; the finding is on the specifier's
+// line (rule `outside-import`). A specifier that is not relative, or is no
+// plain string, is scanImports' to judge.
+// Not seen: `import.meta.glob`, and a path that a link in the file system
+// leads out of src.
+export function scanOutsideImport(file: string, text: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  eachModuleAsked(source, (specifier) => {
+    if (specifier === undefined || !ts.isStringLiteralLike(specifier)) return;
+    const name = specifier.text;
+    if (name !== "." && name !== ".." && !name.startsWith("./") && !name.startsWith("../")) return;
+    const target = resolveFrom(file, name);
+    if (target === null || !(target === "src" || target.startsWith("src/")))
+      findings.push({ file, line: lineAt(text, specifier.getStart(source)), rule: "outside-import" });
+  });
+  return findings;
+}
+
+// P8: the service worker never reads the key, never calls the API, and holds
+// nothing of core/ but the push payload's type and check. In the worker's one
+// file, every module asked for (modulesAsked) but `./core/push`, spelt so, is
+// a finding (rule `worker-import`), a package as much as a file of core/; and
+// so is `importScripts`, a worker's own way to load a script. The name of the
+// browser's database and the API's prefix are findings wherever they stand, a
+// comment included (rule `worker-reach`).
+// Not seen: the database reached through an alias or a name built from parts,
+// and a path built from parts (`"/v" + "1/"`).
+const WORKER_FILE = "src/sw.ts";
+const WORKER_MAY_IMPORT = "./core/push";
+const WORKER_LOADS: Rule = { rule: "worker-import", pattern: /(?<![\w$])importScripts(?![\w$])/g };
+const WORKER_REACH: readonly Rule[] = [
+  { rule: "worker-reach", pattern: /(?<![\w$])indexedDB(?![\w$])/g },
+  { rule: "worker-reach", pattern: /\/v1\//g },
+];
+
+export function scanWorker(file: string, text: string): Finding[] {
+  if (file !== WORKER_FILE) return [];
+  const imports = modulesAsked(file, text).filter(({ name }) => name !== WORKER_MAY_IMPORT).map(({ line }) => ({ file, line, rule: "worker-import" }));
+  return [...imports, ...findAll(file, text, [WORKER_LOADS, ...WORKER_REACH])].sort((a, b) => a.line - b.line);
+}
+
+// P3: an href is assigned in one file, where the link rule is: as a member, or by setAttribute.
+// Not seen: setAttributeNS, and the method named as a quoted key.
+const HREF: readonly Rule[] = [
+  { rule: "href", pattern: /(?:\.\s*href|\[\s*["'`]href["'`]\s*\])\s*=(?!=)/g },
+  { rule: "href", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`]href["'`]/gi },
+];
+
+export function scanHref(file: string, text: string): Finding[] {
+  return file === "src/core/markdown/links.ts" ? [] : findAll(file, text, HREF);
+}
+
+// P3, and W2's Review Focus 5: scanHref lets `<a href={path}>` be, so a
+// component could give an anchor an address an agent wrote. In a .tsx file an
+// attribute named `href`, on an element or on a component, with a namespace
+// before it or none, is a finding (rule `jsx-href`) unless its whole value is
+// one call of `routePath`, written in the attribute itself: a path of the
+// page's own routes. An address from a text is set by links.ts alone, through
+// a ref. The finding is on the attribute's line.
+// Not seen: an href given by a spread onto a component or by `h("a", { href })`
+// (onto an element a spread is scanCode's finding), another function under
+// the name `routePath`, and what the call is given.
+const ROUTE_PATH = "routePath";
+
+function isRoutePathCall(value: ts.JsxAttributeValue | undefined): boolean {
+  if (value === undefined || !ts.isJsxExpression(value) || value.expression === undefined) return false;
+  const call = value.expression;
+  return ts.isCallExpression(call) && ts.isIdentifier(call.expression) && call.expression.text === ROUTE_PATH;
+}
+
+export function scanJsxHref(file: string, text: string): Finding[] {
+  if (!file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxAttribute(node)) {
+      const name = ts.isIdentifier(node.name) ? node.name.text : node.name.name.text;
+      if (name === "href" && !isRoutePathCall(node.initializer)) findings.push({ file, line: lineAt(text, node.getStart(source)), rule: "jsx-href" });
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
+// The design's section 8 (W2-28): a click is on a real control, which the
+// keyboard reaches and a reader of the page hears as one. In a .tsx file an
+// attribute named `onClick`, in any case and with `Capture` after it or not,
+// on an element of the page that is not a `button`, an `a`, an `input` or a
+// `summary`, is a finding (rule `click-not-a-control`), on the attribute's
+// line. A component takes the name as a prop of its own, and the element it
+// gives it to stands in its own file.
+// Not seen: a handler given by `h("div", { onClick })`, by a spread that is
+// written out, or by addEventListener; another element given a control's
+// role (`role="button"`); and an element under a capitalised alias, which
+// reads as a component.
+const CLICKED: readonly string[] = ["button", "a", "input", "summary"];
+const CLICK_NAME = /^onclick(?:capture)?$/i;
+
+export function scanClicks(file: string, text: string): Finding[] {
+  if (!file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxAttribute(node)) {
+      const name = ts.isIdentifier(node.name) ? node.name.text : node.name.name.text;
+      const tag = node.parent.parent.tagName;
+      const control = ts.isIdentifier(tag) && CLICKED.includes(tag.text);
+      if (CLICK_NAME.test(name) && isIntrinsic(tag) && !control) findings.push({ file, line: lineAt(text, node.getStart(source)), rule: "click-not-a-control" });
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
+// W2's Review Focus 1: an answer is given the item that was shown, a
+// `Shown<Item>`, and digests that object; one module makes such an item, and a
+// stored item is none. So in every other .ts or .tsx file a cast whose type
+// names `Shown`, alone or within another type (`x as Shown<Item>`, however it
+// is spaced, `<Shown<Item>>x`, `x as Shown<Item>[]`), is a finding (rule
+// `shown-cast`), on the line that names the type. The type where nothing is
+// cast to it, a parameter's or a variable's, is none.
+// Not seen: the type under another name (an alias, an import renamed, a
+// type's `import()`), and a value that reaches the type without a cast (from
+// `any`, or through a function that is typed to return it).
+const SHOWN_FILE = "src/core/item/copies.ts";
+const SHOWN_TYPE = "Shown";
+
+// The first place a type names `Shown`, in the type itself or in a part of it; undefined when it names it nowhere.
+function shownIn(type: ts.Node): ts.Node | undefined {
+  if (ts.isTypeReferenceNode(type)) {
+    const name = ts.isIdentifier(type.typeName) ? type.typeName : type.typeName.right;
+    if (name.text === SHOWN_TYPE) return name;
+  }
+  return type.forEachChild(shownIn);
+}
+
+export function scanShownCast(file: string, text: string): Finding[] {
+  if (file === SHOWN_FILE || !(file.endsWith(".ts") || file.endsWith(".tsx"))) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
+      const named = shownIn(node.type);
+      if (named !== undefined) findings.push({ file, line: lineAt(text, named.getStart(source)), rule: "shown-cast" });
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
+// P9: nothing a session or John wrote reaches the title, a URL or
+// history.state. The title is assigned in one module, where it is pageTitle's
+// value; an entry of the history is written in the routes' module alone, whose
+// functions give it a route's path and a state that cleanHistoryState made.
+// `title` is the document's alone, a session's title being a member of many
+// objects; pushState and replaceState are found as members of anything, so
+// that an alias of the history is found and a function of the name is not.
+// Not seen: the title where another token stands between `document` and the
+// member (`(document).title`, `document!.title`, `window["document"].title`),
+// and pushState or replaceState taken out of the history by a destructuring.
+const TITLE_FILE = "src/ui/App.tsx";
+const HISTORY_FILE = "src/core/app/routes.ts";
+const TITLE: Rule = { rule: "title", pattern: /(?<![\w$])document\s*(?:\.\s*title|\[\s*["'`]title["'`]\s*\])\s*(?:[-+*\/%&|^]|\?\?|\|\||&&)?=(?!=)/g };
+const HISTORY: Rule = { rule: "history", pattern: /\.\s*(?:pushState|replaceState)(?![\w$])|\[\s*["'`](?:pushState|replaceState)["'`]\s*\]/g };
+
+export function scanTitleAndHistory(file: string, text: string): Finding[] {
+  return findAll(file, text, [...(file === TITLE_FILE ? [] : [TITLE]), ...(file === HISTORY_FILE ? [] : [HISTORY])]);
+}
+
+// 7.6 item 5: the served digest is read in one place, to be compared with the
+// page's own and never sent back: sent back it would be accepted, and would
+// have bound nothing. The rule is on the name itself, in any form it can take
+// (a member, a key, a binding of a destructuring, a string, a comment), since a
+// read needs none of them in particular. The name may stand in three files,
+// and in each no oftener than this: once in digest.ts, its one comparison;
+// three times in the decoder, the type's member and the line that reads the
+// key; and seven times in endpoints.ts, which reads no served value and gives
+// the digest the page computed the wire's key on its way out: the types of the
+// three bodies that carry it, the three functions that build them from a
+// digest handed in, and Drop's body. Each place beyond those is a finding, so
+// the flow and the outbox build a body by those functions and never spell the
+// name. (An item spread whole into another object carries the value without
+// the name; no scan of words sees that.)
+// Not seen: the name spelt with an escape in place of one of its characters,
+// and a key built from parts (`"display" + "_digest"`).
+const DIGEST_NAME = /(?<![\w$])display_digest(?![\w$])/g;
+const DIGEST_PLACES: Readonly<Record<string, number>> = { "src/core/digest.ts": 1, "src/core/wire/item.ts": 3, "src/core/net/endpoints.ts": 7 };
+
+export function scanDigestRead(file: string, text: string): Finding[] {
+  const allowed = Object.hasOwn(DIGEST_PLACES, file) ? DIGEST_PLACES[file] ?? 0 : 0;
+  return findAll(file, text, [{ rule: "digest-read", pattern: DIGEST_NAME }]).slice(allowed);
+}
+
+// 6.1 and the look-and-feel addendum's 3.3 and 14: script writes a style in
+// one file, on the root, by setProperty of three custom properties. So a
+// member of an element's style is named nowhere else (rule `style-write`:
+// `.style.` or `.style[`, however it is spaced, with `?.`, or with the style
+// as a quoted key); in that file a `setProperty(` names one of the three as a
+// plain string in either quote (rule `style-property`); and no file makes a
+// sheet from script: a style element, by createElement, by Preact's `h` or by
+// JSX, a constructed sheet, a rule inserted, a style's whole text (rule
+// `style-element`). The rules are by word, a comment included. A style sheet
+// is not read: it writes nothing from script, and `.style.` in one is two
+// classes. The style assigned whole, and the style attribute, are scanSinks',
+// which holds in the one file as in every other.
+// Not seen: the style under another name (`const s = el.style; s.height = h`);
+// in the one file, a style written by another way than setProperty, and which
+// element it is written on; setProperty named as a quoted key; a style element
+// made by createElementNS or under a capitalised alias.
+export const STYLE_WRITE_FILE = "src/ui/viewport.ts";
+export const STYLE_PROPERTIES = ["--vvh", "--vvt", "--swipe"] as const;
+
+const STYLE_MEMBER: Rule = { rule: "style-write", pattern: /(?:\.\s*style|\[\s*["'`]style["'`]\s*\])\s*(?:\?\.|\.|\[)/g };
+const SET_PROPERTY = /(?<![\w$])setProperty\s*\(/g;
+// What follows `setProperty(` where it is one of the three: the name, in one quote, and the comma after it.
+const ALLOWED_PROPERTY = new RegExp("^\\s*([\"'])(?:" + STYLE_PROPERTIES.join("|") + ")\\1\\s*,");
+const STYLE_ELEMENT: readonly Rule[] = [
+  { rule: "style-element", pattern: /(?<![\w$])(?:createElement|h)\s*\(\s*["'`]style["'`]/gi },
+  { rule: "style-element", pattern: /<style(?![\w-])/g },
+  { rule: "style-element", pattern: /(?<![\w$])new\s+CSSStyleSheet(?![\w$])/g },
+  ...["adoptedStyleSheets", "insertRule(", "cssText"].map((text) => ({ ...token(text), rule: "style-element" })),
+];
+
+export function scanStyleWrite(file: string, text: string): Finding[] {
+  if (file.endsWith(".css")) return [];
+  if (file !== STYLE_WRITE_FILE) return findAll(file, text, [STYLE_MEMBER, ...STYLE_ELEMENT]);
+  const findings = findAll(file, text, STYLE_ELEMENT);
+  for (const match of text.matchAll(SET_PROPERTY))
+    if (!ALLOWED_PROPERTY.test(text.slice(match.index + match[0].length))) findings.push({ file, line: lineAt(text, match.index), rule: "style-property" });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// A style sheet's text with every comment, and the inside of every quoted
+// string, made spaces. Line breaks and the quotes stay where they were, so an
+// index or a line of the result is the text's own.
+function sheetOf(text: string): string {
+  const out = text.split("");
+  const blank = (from: number, to: number): void => {
+    for (let i = from; i < to && i < out.length; i += 1) if (out[i] !== "\n") out[i] = " ";
+  };
+  const end = text.length;
+  let i = 0;
+  while (i < end) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "*") {
+      const stop = text.indexOf("*/", i + 2);
+      blank(i, stop === -1 ? end : stop + 2);
+      i = stop === -1 ? end : stop + 2;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < end && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+      blank(i + 1, j);
+      i = j + 1;
+    } else i += 1;
+  }
+  return out.join("");
+}
+
+// What a sheet says, as the scan reads it: each declaration, with its property
+// in lower case, its value with white space collapsed, and the index its
+// property begins at; and each at-rule's own text (`@media (min-width:
+// 700px)`, `@import url(x.css)`) with its index.
+interface Declaration { property: string; value: string; at: number }
+interface AtRule { text: string; at: number }
+
+// The sheet is split at `{`, `}` and `;`. What ends at `{` is a selector or an
+// at-rule that opens a block; what begins with `@` is an at-rule; anything
+// else with a colon is a declaration, whose value is what follows its first
+// colon. So a selector, a property's name and a comment are never judged as a
+// value. Not seen: a `;` or a brace in a url() without quotes, which splits
+// what holds it (and is itself the finding `css-fetch`).
+function readSheet(code: string): { declarations: Declaration[]; atRules: AtRule[] } {
+  const declarations: Declaration[] = [];
+  const atRules: AtRule[] = [];
+  let from = 0;
+  for (let i = 0; i <= code.length; i += 1) {
+    const c = i === code.length ? "}" : code[i];
+    if (c !== "{" && c !== "}" && c !== ";") continue;
+    const raw = code.slice(from, i);
+    const at = from + raw.length - raw.trimStart().length;
+    const part = raw.trim();
+    from = i + 1;
+    if (part.startsWith("@")) atRules.push({ text: part.replace(/\s+/g, " "), at });
+    else if (c !== "{" && part.indexOf(":") > 0) {
+      const colon = part.indexOf(":");
+      declarations.push({ property: part.slice(0, colon).trim().toLowerCase(), value: part.slice(colon + 1).replace(/\s+/g, " ").trim(), at });
+    }
+  }
+  return { declarations, atRules };
+}
+
+// The one sheet that may hold a colour (the look-and-feel addendum, 2 and 10.1).
+const TOKENS_FILE = "src/styles/tokens.css";
+
+// W2-28: sizes are rem. The five properties, each with its sides and its two
+// axes; and a length in px, which may be 1px, or none at all (0px), and no other.
+const PX_PROPERTY = /^(?:font-size|line-height|(?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap)$/;
+const PX_LENGTH = /(?<![\w.#])(\d*\.?\d+)px(?![\w-])/gi;
+
+// A colour written out: `#` and 3, 4, 6 or 8 hex digits as a whole word; a
+// colour function (`color-mix(` and `light-dark(` are none: they make a colour
+// of others, which are read in their turn); and a colour's name as a whole
+// word, where a hyphen is a part of a word, so that `var(--text-red)` holds none.
+// Not seen: the named colours beyond these eighteen, and the system's colours
+// (`Canvas`, `GrayText`).
+const COLOUR_NAMES = "aqua black blue fuchsia gray grey green lime maroon navy olive orange purple red silver teal white yellow".split(" ");
+const COLOUR = new RegExp("#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\\w-])"
+  + "|(?<![\\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\("
+  + "|(?<![\\w-])(?:" + COLOUR_NAMES.join("|") + ")(?![\\w(-])", "i");
+
+// The type's sizes, the corners and the three scales (2.3, 2.4).
+const FONT_SIZE = /^(?:var\(--fs-[1-6]\)|inherit)$/;
+const RADIUS_PROPERTY = /^border-(?:(?:top|bottom|start|end)-(?:left|right|start|end)-)?radius$/;
+const RADIUS_PART = /^(?:0|var\(--r-[a-z0-9-]+\))$/;
+const SCALES: Readonly<Record<string, readonly string[]>> = {
+  "font-weight": ["400", "600", "700", "inherit"],
+  "line-height": ["1", "1.3", "1.45", "1.55", "inherit"],
+  "letter-spacing": ["0.04em", "0.08em", "normal"],
+};
+
+// The rules a declaration breaks, each once, whatever it holds twice.
+function declarationRules(file: string, { property, value }: Declaration): string[] {
+  const broken: string[] = [];
+  if (PX_PROPERTY.test(property) && [...value.matchAll(PX_LENGTH)].some((match) => Number(match[1]) !== 0 && Number(match[1]) !== 1)) broken.push("px-size");
+  if (file !== TOKENS_FILE && COLOUR.test(value)) broken.push("colour-literal");
+  if (property === "font-size" && !FONT_SIZE.test(value)) broken.push("type-literal");
+  if (RADIUS_PROPERTY.test(property) && !value.split(/[\s/]+/).every((part) => RADIUS_PART.test(part))) broken.push("radius-literal");
+  const scale = Object.hasOwn(SCALES, property) ? SCALES[property] : undefined;
+  if (scale !== undefined && !scale.includes(value)) broken.push("off-scale");
+  return broken;
+}
+
+// The sheets (the look-and-feel addendum, 2 and 10.1; the look plan's Global
+// Constraints), for a .css file, over its text with comments and quoted text
+// removed. W2-28's two rules: one of the five sizes in px other than 0 and
+// 1px (rule `px-size`); and `url(` and `@import`, wherever they stand, since
+// nothing is fetched but the bundle (rule `css-fetch`). And the look's: a
+// colour written out in any sheet but the tokens' (rule `colour-literal`); a
+// `font-size` that is not one of `var(--fs-1)` to `var(--fs-6)` or `inherit`
+// (rule `type-literal`); a `border-radius`, or one corner's, with a part that
+// is not `0` or a `var(--r-...)` (rule `radius-literal`); a `font-weight`, a
+// `line-height` or a `letter-spacing` outside its scale (rule `off-scale`);
+// and an `@media` that names `max-width`, the widths being written from the
+// narrow up (rule `max-width-query`). The tokens' file is let off the colour
+// rule alone. A finding is on the line its declaration, or its at-rule, begins.
+// Not seen: a size of type, a weight or a line height given by the `font`
+// shorthand; a width held from above by a range (`(width < 700px)`); and a
+// token's name given a value outside the tokens' file (`--fs-3: 2rem`, or a
+// `--r-` of the sheet's own).
+export function scanCss(file: string, text: string): Finding[] {
+  if (!file.endsWith(".css")) return [];
+  const code = sheetOf(text);
+  const { declarations, atRules } = readSheet(code);
+  const findings = findAll(file, code, [{ rule: "css-fetch", pattern: /(?<![\w-])url\(/gi }, { rule: "css-fetch", pattern: /@import(?![\w-])/gi }]);
+  for (const declaration of declarations)
+    for (const rule of declarationRules(file, declaration)) findings.push({ file, line: lineAt(text, declaration.at), rule });
+  for (const { text: rule, at } of atRules)
+    if (/^@media(?![\w-])/i.test(rule) && /(?<![\w-])max-width(?![\w-])/i.test(rule)) findings.push({ file, line: lineAt(text, at), rule: "max-width-query" });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// One finding for each line that holds a byte outside 0x20 to 0x7E other than LF.
+export function scanAscii(file: string, bytes: Uint8Array): Finding[] {
+  const findings: Finding[] = [];
+  let line = 1;
+  for (const byte of bytes) {
+    if (byte === 0x0a) line += 1;
+    else if ((byte < 0x20 || byte > 0x7e) && findings.at(-1)?.line !== line) findings.push({ file, line, rule: "ascii" });
+  }
+  return findings;
+}
+
+// The index, as it is written and as the build emits it (P5, P10, 6.1):
+// nothing inline, nothing from another origin, nothing loaded ahead. HTML
+// reads the names of its elements and attributes without regard to case, so
+// every expression here does too.
+const HTML: readonly Rule[] = [
+  { rule: "style", pattern: /<style\b|\sstyle\s*=/gi },
+  { rule: "handler", pattern: /\son[a-z]+\s*=/gi },
+  { rule: "origin", pattern: /https?:\/\//gi },
+  { rule: "base", pattern: /<base\b/gi },
+  { rule: "iframe", pattern: /<iframe\b/gi },
+  { rule: "srcdoc", pattern: /srcdoc/gi },
+  { rule: "data:", pattern: /data:/gi },
+  { rule: "modulepreload", pattern: /modulepreload/gi },
+];
+
+export function scanHtml(file: string, text: string): Finding[] {
+  return findAll(file, text, HTML);
+}
+
+// Every script element of an HTML text: its opening tag and what stands
+// directly after it, up to the next tag, so that a script with a body of its
+// own does not read as one that only names its source.
+export function scriptsOf(html: string): string[] {
+  return html.match(/<script\b[^>]*>[^<]*/gi) ?? [];
+}
+
+// The words and the three characters app/scripts/check-copy.sh forbids, found
+// as its grep finds them: anywhere in a line, whatever the case.
+const CHEER = ["ai summary", "great job", "awesome", "oops", "all caught up", "inbox zero", "\u2728", "\u{1F389}", "\u{1F916}"];
+// The attributes whose value is shown or read out.
+const SHOWN_ATTRIBUTES = new Set(["aria-label", "title", "placeholder", "alt", "label"]);
+const LETTER = /\p{L}/u;
+
+// Whether an expression only wraps another: parentheses, `as`, `satisfies`, `!`.
+function isWrapper(node: ts.Node): node is ts.ParenthesizedExpression | ts.AsExpression | ts.SatisfiesExpression | ts.NonNullExpression {
+  return ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node);
+}
+
+// The string and template literals an expression may come to as it stands:
+// the expression itself, either arm of a conditional, either side of `&&`,
+// `||`, `??` and `+`, through any parentheses, and a literal that a member is
+// read from or a method called on (`"Paste".trim()`). A string that is
+// compared, or given to a function, is not one of them: it is not what is shown.
+function literalsOf(node: ts.Expression): ts.Expression[] {
+  if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) return [node];
+  if (isWrapper(node) || ts.isCallExpression(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+    return literalsOf(node.expression);
+  if (ts.isConditionalExpression(node)) return [...literalsOf(node.whenTrue), ...literalsOf(node.whenFalse)];
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken
+      || operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.PlusToken)
+      return [...literalsOf(node.left), ...literalsOf(node.right)];
+  }
+  return [];
+}
+
+// The operators that compare, and those that assign.
+const COMPARISONS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.LessThanToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanEqualsToken]);
+const ASSIGNMENTS = new Set([ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken]);
+
+// Every string and template literal anywhere in an expression, a function's
+// argument and a member of an array or an object among them, but one that is
+// itself the operand of a comparison, through any parentheses: that one is
+// asked about and not shown. A literal of a type is no literal of the code.
+function literalsIn(node: ts.Node): ts.Node[] {
+  const found: ts.Node[] = [];
+  const visit = (inner: ts.Node, compared: boolean): void => {
+    if (ts.isTypeNode(inner)) return;
+    if ((ts.isStringLiteralLike(inner) || ts.isTemplateExpression(inner)) && !compared) found.push(inner);
+    if (isWrapper(inner)) visit(inner.expression, compared);
+    else if (ts.isBinaryExpression(inner) && COMPARISONS.has(inner.operatorToken.kind)) {
+      visit(inner.left, true);
+      visit(inner.right, true);
+    } else inner.forEachChild((child) => visit(child, false));
+  };
+  visit(node, false);
+  return found;
+}
+
+// The name of a member as it is written, `x.title` or `x["title"]`; null for any other expression.
+function memberName(node: ts.Expression): string | null {
+  if (isWrapper(node)) return memberName(node.expression);
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
+  return null;
+}
+
+// The literals a written-out object gives, when it is spread onto a tag, to a
+// shown attribute (as that attribute's value would be read) or to `children`
+// (as a child in braces would be). An object that is not written out there is
+// not read: onto an element it is the spread rule's finding (scanCode).
+function literalsOfASpread(spread: ts.Expression): ts.Node[] {
+  if (isWrapper(spread)) return literalsOfASpread(spread.expression);
+  if (!ts.isObjectLiteralExpression(spread)) return [];
+  return spread.properties.flatMap((member) => {
+    if (ts.isSpreadAssignment(member)) return literalsOfASpread(member.expression);
+    if (!ts.isPropertyAssignment(member) || !(ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name))) return [];
+    if (member.name.text === "children") return literalsOf(member.initializer);
+    return SHOWN_ATTRIBUTES.has(member.name.text) ? literalsIn(member.initializer) : [];
+  });
+}
+
+// The places where a .tsx file shows words of its own, each as an index into
+// the text: a text run among an element's children that holds a letter, at
+// that letter; a string literal in braces as a child, also behind a condition
+// (literalsOf); for a shown attribute, a bare string as its value and every
+// literal anywhere in a value in braces but the operand of a comparison
+// (literalsIn); a literal assigned to a member that is named as a shown
+// attribute is (`el.title = "..."`); and a literal that a written-out object
+// spread onto a tag gives a shown attribute or `children`.
+//
+// Not seen: the DOM's own name for a shown attribute where it differs from the
+// attribute's (`ariaLabel`), a variable of such a name, `children` written as
+// an attribute, and a literal in an array or given to a function as a child.
+function shownLiterals(file: string, text: string): number[] {
+  const source = parse(file, text);
+  const places: number[] = [];
+  const add = (literals: readonly ts.Node[]): void => {
+    for (const literal of literals) places.push(literal.getStart(source));
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxText(node)) {
+      const letter = node.text.search(LETTER);
+      if (letter !== -1) places.push(node.getFullStart() + letter);
+    } else if (ts.isJsxExpression(node) && node.expression !== undefined && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
+      add(literalsOf(node.expression));
+    } else if (ts.isJsxAttribute(node) && SHOWN_ATTRIBUTES.has(node.name.getText(source)) && node.initializer !== undefined) {
+      const value = node.initializer;
+      if (ts.isStringLiteral(value)) add([value]);
+      else if (ts.isJsxExpression(value) && value.expression !== undefined) add(literalsIn(value.expression));
+    } else if (ts.isJsxSpreadAttribute(node)) {
+      add(literalsOfASpread(node.expression));
+    } else if (ts.isBinaryExpression(node) && ASSIGNMENTS.has(node.operatorToken.kind) && SHOWN_ATTRIBUTES.has(memberName(node.left) ?? "")) {
+      add(literalsOf(node.right));
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return places;
+}
+
+// At most one finding of each rule for a line. `cheer` holds in every file;
+// `literal` holds in a .tsx file under src/ui, where every line John reads is
+// a member of core/lines.ts, and a line that says `copy-ok:` and why is let be.
+export function scanCopy(file: string, text: string): Finding[] {
+  const ui = file.startsWith("src/ui/") && file.endsWith(".tsx");
+  const lines = text.split("\n");
+  const literal = new Set(ui ? shownLiterals(file, text).map((place) => lineAt(text, place)) : []);
+  const findings: Finding[] = [];
+  lines.forEach((content, index) => {
+    const lower = content.toLowerCase();
+    if (CHEER.some((word) => lower.includes(word))) findings.push({ file, line: index + 1, rule: "cheer" });
+    if (literal.has(index + 1) && !content.includes("copy-ok:")) findings.push({ file, line: index + 1, rule: "literal" });
+  });
+  return findings;
+}

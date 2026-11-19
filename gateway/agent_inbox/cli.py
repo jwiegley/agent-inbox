@@ -19,24 +19,24 @@ from pathlib import Path
 from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
-from agent_inbox.config import Config, StatePaths, load_config, record_factor_helper_sha256
-from agent_inbox.devfleet import fakeha, fleet
+from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
+from agent_inbox.devfleet import fakeha, fakepush, fleet, review
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
-from agent_inbox.limits import make_kill_switch
+from agent_inbox.limits import Switches, make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
-                                 revoke_device, roster)
+                                 phone_id, revoke_device, roster)
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import PATHSPECS, _blob, _hashes, approve, router_status
-from agent_inbox.sanitize import sanitize
-from agent_inbox.server import AlreadyServing, serve, serving
+from agent_inbox.routercopy import DEV_REPO, PATHSPECS, _blob, _hashes, approve, repo_of, router_status
+from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
+from agent_inbox.server import AlreadyServing, pin_of, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
-from agent_inbox.tlsid import ensure_tls, leaf_pin
-from agent_inbox.vocab import REPORT_LINES, GatewayError, error_body, pair_confirm_prompt
+from agent_inbox.vocab import (PHONE_REVOKED, REFUSALS, REPORT_LINES, GatewayError, error_body,
+                               pair_confirm_prompt)
 
 Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
@@ -98,12 +98,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command that `argv` names on the gateway.toml of its environment, or, for a command that reads none,
-    `disable`, `enable` and `devices`, on its state directory's paths alone. A gateway.toml that cannot be read, as
-    one not there, or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not listed or
-    one whose address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`);
-    so is a store that is the other environment's (`store.WrongEnvironment`), which no command acts on; and so,
-    before anything is read or made, is a `--state-dir` that is the other environment's own state directory
-    (`config.StatePaths.of`; M29's second half, the residual round's ruling)."""
+    `disable`, `enable`, `devices` and `vapid new`, on its state directory's paths alone. A gateway.toml that cannot
+    be read, as one not there, or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not
+    listed or one whose address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is
+    (`_config_refused`); so is a store that is the other environment's (`store.WrongEnvironment`), which no command
+    acts on; and so, before anything is read or made, is a `--state-dir` that is the other environment's own state
+    directory (`config.StatePaths.of`; M29's second half, the residual round's ruling)."""
     args = build_parser().parse_args(argv)
     try:
         paths = StatePaths.of(args.env, args.state_dir)
@@ -183,17 +183,27 @@ def factor_install(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-@command("pair", "pair a device, or with --rekey register an enrolled device's new roster key",
+@command("pair", "pair a device, or with --rekey register an enrolled device's new roster key; in the web mode, pair "
+         "a browser under --name",
          (("--name",), {"required": True, "help": "the device, as hera's factor names it"}),
          (("--rekey",), {"metavar": "DEVICE", "help": "the active device whose roster key is replaced (C6.4)"}))
 def pair(args: argparse.Namespace, cfg: Config) -> int:
     """Pair a device, or rekey one (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for
     the device's request until the code expires, then the comparison code, which John confirms at the terminal and
     with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
-    factor is asked for when its device is not active, and so is any pairing while no gateway serves the state
+    factor is asked for when its device is not active, or is a web device, which has no roster key to replace
+    whatever mode the store is served in, and so is any pairing while no gateway serves the state
     directory (`server.serving`), since the device's request reaches the store only through one. A factor helper
     refused for its SHA-256 is recorded in the audit as `factor-mismatch`. A second device is confirmed here and
-    approved on an enrolled one within 10 minutes of its request (C6.4)."""
+    approved on an enrolled one within 10 minutes of its request (C6.4).
+
+    In the web mode, `listen = "loopback"`, it pairs a browser (C6.1's web link): `--name` is the device's name, kept
+    as the sanitizer leaves it with each run of whitespace one space, and one that keeps nothing visible is refused
+    before the factor, as is one that is then longer than WEB_NAME_MOST characters, and as `--rekey` is, a web
+    device having no roster key. The link is the web link, a development
+    gateway's loopback link on the line after it where its origin is another, and no TLS identity is made
+    (`server.pin_of`). The terminal's confirmation makes the browser active, and then each older active web device of
+    its name is offered for revocation (`_offer_older`), which changes no exit."""
     db = open_store(cfg.store_path, cfg.env)
     try:
         return _pair(db, cfg, args.name, args.rekey)
@@ -202,9 +212,26 @@ def pair(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> int:
-    if rekey is not None and not any(d["device_id"] == rekey and d["state"] == "active" for d in roster(db)):
-        print(f"no active device {rekey} to rekey", file=sys.stderr)
-        return 1
+    web = cfg.listen == "loopback"
+    if web:
+        name = pairing_name(name)  # the device's name, which the code's row keeps (C6.2)
+        if not name:
+            print("--name must hold something visible", file=sys.stderr)
+            return 1
+        if len(name) > WEB_NAME_MOST:
+            print(f"--name must be at most {WEB_NAME_MOST} characters", file=sys.stderr)
+            return 1
+        if rekey is not None:
+            print("a web device has no roster key: --rekey is the native app's", file=sys.stderr)
+            return 1
+    if rekey is not None:
+        device = next((d for d in roster(db) if d["device_id"] == rekey and d["state"] == "active"), None)
+        if device is None:
+            print(f"no active device {rekey} to rekey", file=sys.stderr)
+            return 1
+        if device["platform"] == "web":  # one paired while this store served the web mode (C6.4)
+            print("a web device has no roster key: --rekey is the native app's", file=sys.stderr)
+            return 1
     # The device's request reaches the store only through a gateway that serves it: none asks nothing and issues no
     # code, rather than waiting the code out (F17 of the whole-branch review, ruled by the coordinator).
     try:
@@ -222,9 +249,8 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
         print("hera's factor was not given: nothing paired", file=sys.stderr)
         return 1
     now = time.time()
-    pin = leaf_pin(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now))
-    ticket = issue_pair_code(db, cfg, pin, now, rekey=rekey)
-    _show_link(ticket.url)
+    ticket = issue_pair_code(db, cfg, pin_of(cfg, now), now, rekey=rekey, name=name if web else None)
+    _show_links(ticket.urls)
     used = _wait_for_device(db, ticket)
     if used is None:
         print("the code expired: run agent-inbox pair again", file=sys.stderr)
@@ -250,6 +276,8 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
         return 1
     if device["state"] == "active":
         print(f"paired {device_id}")
+        if web:
+            _offer_older(db, cfg, device)
     else:
         print(f"confirmed {device_id}: approve it from an enrolled device within 10 minutes of its request")
     return 0
@@ -268,12 +296,13 @@ def _record_factor_mismatch(db: sqlite3.Connection, cfg: Config, found: str | No
         print(f"the refusal could not be recorded in {cfg.store_path}: {_why(err)}", file=sys.stderr)
 
 
-def _show_link(url: str) -> None:
-    """The link as a QR code, when qrencode can draw it, then the link itself on its own line in any case (C6.1),
-    for a device without a camera, such as the Simulator. Both are flushed before the wait that follows, as output
-    to a pipe is otherwise held back."""
+def _show_links(urls: tuple[str, ...]) -> None:
+    """The first link as a QR code, when qrencode can draw it, then every link on its own line, in their order, in any
+    case (C6.1), for a device without a camera, such as the Simulator: the one link of `addresses` mode, or the web
+    link and, for a development gateway whose origin is another, its loopback link after it. All are flushed before
+    the wait that follows, as output to a pipe is otherwise held back."""
     try:
-        drawn = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-", url], stdout=subprocess.PIPE,
+        drawn = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-", urls[0]], stdout=subprocess.PIPE,
                                encoding="utf-8", timeout=QRENCODE_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError, ValueError):  # missing, too slow, or not UTF-8
         drawn = None
@@ -281,7 +310,7 @@ def _show_link(url: str) -> None:
         print(drawn.stdout, end="")
     else:
         print("qrencode could not draw the QR code: open the link on the device", file=sys.stderr)
-    print(url, flush=True)
+    print("\n".join(urls), flush=True)
 
 
 def _wait_for_device(db: sqlite3.Connection, ticket: PairTicket) -> tuple[str, str] | None:
@@ -294,16 +323,70 @@ def _wait_for_device(db: sqlite3.Connection, ticket: PairTicket) -> tuple[str, s
         time.sleep(1)
 
 
+def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
+    """After a browser is paired (C6.1; the design of 2026-11-16, 5.3): for each other device of the roster that is
+    active, of platform `web` and of `device`'s name, the oldest paired first, ask `Revoke the older <name> (<device
+    id>, paired <its paired_at>)? [y/N] `, so that a browser paired again after its key was lost leaves no dead entry
+    behind. On `y` or `yes` the device is revoked as `agent-inbox revoke` revokes one, with no factor, and `revoked
+    <id>` is printed; where it was the device that gateway.toml's `ha_iphone` names, Home Assistant's path is off
+    from then (C7.7), web push going on where a browser holds a subscription, and stderr says so
+    (`_say_ha_iphone_revoked`). Anything else, the end of input included, leaves the device as it is.
+
+    Where `ha_iphone` holds a pairing's name and that name is `device`'s, the phone's browser paired again, the
+    older entry was the phone until `device` became active beside it, and `device`, the newer pairing, has been the
+    phone from that moment (`pairing.phone`): the older one's revocation here is none of the phone's, nothing is
+    said on stderr, and nothing changes for Home Assistant's path whether it is revoked or left."""
+    ha_iphone = None if cfg.ha is None else cfg.ha.iphone
+    older = [other for other in roster(db)
+             if other["device_id"] != device["device_id"] and other["state"] == "active"
+             and other["platform"] == "web" and other["name"] == device["name"]]
+    for other in sorted(older, key=lambda entry: entry["paired_at"]):  # a timestamp's text sorts as its time does
+        older_id = other["device_id"]
+        try:
+            answer = input(f"Revoke the older {other['name']} ({older_id}, paired {other['paired_at']})? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in CONFIRMATIONS:
+            continue
+        named = phone_id(db, ha_iphone)
+        revoke_device(db, older_id, "terminal", time.time(), ha_iphone=ha_iphone)
+        print(f"revoked {older_id}")
+        _say_ha_iphone_revoked(cfg, older_id, named, phone_id(db, ha_iphone))
+
+
+def _say_ha_iphone_revoked(cfg: Config, device_id: str, named: str | None, left: str | None) -> None:
+    """After the terminal has revoked `device_id`, by `agent-inbox revoke` or by `pair`'s offer (C3.6, C6.1): where it
+    is the device that gateway.toml's `ha_iphone` named, `named` being that device's id as it was read just before
+    the revocation (`pairing.phone_id`), stderr says its row of C11.13 (`vocab.PHONE_REVOKED`). Where the key holds
+    the device's id: `<id> was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key
+    names an active device`. Where it holds a pairing's name, and no active device carries the name any longer,
+    `left`, what the key names after the revocation, being None: `<id> was the phone, which ha_iphone names as
+    <name>: Home Assistant's notifications are off until a browser is paired under that name`, which is what is
+    true then, no change of the key being needed. Where an older active device of the name is left, it is the
+    phone from then and the path stays on, so nothing is said. The line is of Home Assistant's path, which is the
+    one that device carries; one act has one answer, whichever command did it (M3 of the whole-branch review).
+    Nothing is said of any other device, or with no configuration of Home Assistant's."""
+    if cfg.ha is None or device_id != named:
+        return
+    name = cfg.ha.phone_name
+    if name is None or left is None:
+        print(PHONE_REVOKED["id" if name is None else "name"].format(id=device_id, name=name), file=sys.stderr)
+
+
 @command("revoke", "revoke a device at hera, which needs no factor",
          (("device",), {"metavar": "DEVICE", "help": "the device's id"}))
 def revoke(args: argparse.Namespace, cfg: Config) -> int:
     """Revoke DEVICE as the terminal (C3.6, design §13.8): print `revoked <id>` and return 0, or say that there is no
-    such device and return 1. Where gateway.toml holds the notifier's configuration, the revocation is told which
-    device is its iPhone, whose nonces and queue go with it (C7.7)."""
+    such device and return 1. Where gateway.toml holds the notifier's configuration, the revocation is told what
+    names its iPhone, the key's device id or its pairing's name, whose nonces and queue go with it (C7.7); and where
+    DEVICE is that one, stderr says that Home Assistant's path is off, in the line that `pair`'s offer has for the
+    same act (`_say_ha_iphone_revoked`)."""
     db = open_store(cfg.store_path, cfg.env)
+    ha_iphone = None if cfg.ha is None else cfg.ha.iphone
     try:
-        device = revoke_device(db, args.device, "terminal", time.time(),
-                               ha_iphone=None if cfg.ha is None else cfg.ha.iphone)
+        named = phone_id(db, ha_iphone)
+        device = revoke_device(db, args.device, "terminal", time.time(), ha_iphone=ha_iphone)
+        left = phone_id(db, ha_iphone)
     except GatewayError as err:
         if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
             raise
@@ -312,6 +395,7 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     finally:
         db.close()
     print(f"revoked {device['device_id']}")
+    _say_ha_iphone_revoked(cfg, device["device_id"], named, left)
     return 0
 
 
@@ -334,6 +418,17 @@ def devices(args: argparse.Namespace, cfg: StatePaths) -> int:
         listed = roster(db)
     for device in listed:
         print(f"{device['device_id']}  {device['state']}  {device['platform']}  {' '.join(device['name'].split())}")
+    return 0
+
+
+@command("vapid new", "print a new VAPID key for web push, for John to store; nothing is written", reads_config=False)
+def vapid_new(args: argparse.Namespace, cfg: StatePaths) -> int:
+    """Print a new VAPID key (C7.10; CC-87), its one line on stdout, and on stderr where John stores it and what a new
+    key ends; return 0. Nothing is read and nothing written: no gateway.toml, no store, no keychain and no file, so the
+    key is in no place until John puts it in one."""
+    print(new_vapid_key_text())
+    print("Store it as the keychain item agent-inbox-vapid-key, or for the development gateway as the file vapid-key, "
+          "mode 0600, in its state directory. A new key ends every web push subscription.", file=sys.stderr)
     return 0
 
 
@@ -411,16 +506,63 @@ def _record_kill_switch(cfg: StatePaths, on: bool, now: float) -> None:
         db.close()
 
 
-@command("approve-router", "approve a commit of the conductor's repository as the router copy",
+@command("breaker reset", "clear the tripped breaker at hera, after hera's factor")
+def breaker_reset(args: argparse.Namespace, cfg: Config) -> int:
+    """Clear the tripped breaker as the terminal (C3.6, CC-83; the design of 2026-11-16, 16.3 item 1): the reset that
+    a web device's gateway has, since a web device has no roster key, and it stands in both listener modes. In this
+    order: a breaker that is not tripped is said on stderr by its refusal's line, the factor not asked, and returns 1;
+    hera's factor, without which the breaker stays tripped, 1; then the reset, recorded as the terminal's with no
+    signature (`Switches.reset_breaker`), `breaker reset: tripped since <since> for <cause>` printed, and 0. It needs
+    no gateway serving: one that serves follows the reset by the count of resets that the store keeps, before it
+    next counts anything toward a trip, whether or not it had read the breaker tripped (`Switches`). A
+    factor helper refused for its SHA-256 is recorded in the audit as `factor-mismatch`, as `pair` records it. The
+    kill switch and the paused paths stay as they are."""
+    db = open_store(cfg.store_path, cfg.env)
+    try:
+        return _breaker_reset(db, cfg)
+    finally:
+        db.close()
+
+
+def _breaker_reset(db: sqlite3.Connection, cfg: Config) -> int:
+    switches, not_tripped = Switches(db, cfg), REFUSALS["breaker_not_tripped"][1]
+    was = switches.breaker()
+    if not was["tripped"]:
+        print(not_tripped, file=sys.stderr)
+        return 1
+    factor = factor_for(cfg, on_mismatch=partial(_record_factor_mismatch, db, cfg))
+    if not factor.confirm("Reset the agent inbox's breaker"):
+        print("hera's factor was not given: the breaker stays tripped", file=sys.stderr)
+        return 1
+    try:
+        switches.reset_breaker(time.time(), by="terminal")
+    except GatewayError as err:
+        if err.code != "breaker_not_tripped":  # the terminal's reset is refused for nothing else
+            raise
+        print(not_tripped, file=sys.stderr)  # a device cleared it while the factor was asked
+        return 1
+    print(f"breaker reset: tripped since {was['since']} for {was['cause']}")
+    return 0
+
+
+@command("approve-router", "approve a commit of the review's repository as the router copy",
          (("commit",), {"metavar": "COMMIT", "nargs": "?", "default": "HEAD",
-                        "help": "the commit to approve (default: the conductor's HEAD)"}))
+                        "help": "the commit to approve (default: the HEAD of the review's repository: the conductor's, "
+                                "or in development the stand-in once one stands)"}))
 def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     """Approve COMMIT as the router copy, as the terminal (design §12.1, §16.0): show the approved copy and the commits
     and files changed since it, up to COMMIT, ask `Approve <commit>? [y/N]`, and on a yes approve it. Print `approved
     <commit>` and return 0, or say why not and return 1. The terminal may approve any commit with the six files; the
     phone only the HEAD that its review shows, while no file's diff is one the sanitizer altered, of which the review
-    here warns."""
-    return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve, PATHSPECS,
+    here warns. The repository is `routercopy.repo_of`'s: the conductor's, or in development the stand-in for it once
+    `dev-fleet review` has made one, which holds every commit of the conductor's by its id, and whose HEAD is then
+    the commit approved where none is given."""
+    try:
+        repo = repo_of(cfg)
+    except GitFailed as err:  # whether a stand-in stands could not be told: nothing is read in its place
+        print(f"cannot read {cfg.state_dir / DEV_REPO}: {err}", file=sys.stderr)
+        return 1
+    return _approve_commit(cfg, args.commit, repo, "router copy", "", router_status, approve, PATHSPECS,
                            files_at=_copy_files, lacking=_lacking_r1r2)
 
 
@@ -801,16 +943,29 @@ def dev_fleet_register(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(register)
 
 
+MENU_FORMS = ("esc", "form", "seven")  # `dev-fleet menu`'s flags, each the form of its name (`devfleet.fleet.FORMS`)
+
+
 @command("dev-fleet menu", "open a fresh menu or permission dialog on a fixture session that has answered its own",
          (("title",), {"help": "the fixture session: dev-menu or dev-permission"}),
          (("--esc",), {"action": "store_true", "help": "dev-permission's dialog with a No row that takes no text, its "
-                                                       "label ending (esc), where its own is an input row"}))
+                                                       "label ending (esc), where its own is an input row"}),
+         (("--form",), {"action": "store_true", "help": "dev-menu's two-question form in place of its menu, a tab for "
+                                                        "each question and then the review"}),
+         (("--seven",), {"action": "store_true", "help": "dev-menu's menu of seven options in place of its menu, "
+                                                         "which stands in for the tools that ask more than four"}))
 def dev_fleet_menu(args: argparse.Namespace, cfg: Config) -> int:
     """Open a fresh menu on the fixture session `title` (`devfleet.fleet.rearm_menu`): a new call in its transcript and
-    its pane started again, with `--esc` in the form whose No row takes no text. Print `<title>: a fresh menu is open`
-    and return 0, or say why not on stderr and return 1."""
+    its pane started again, with `--esc` in the form whose No row takes no text, with `--form` as a two-question form
+    and with `--seven` as a menu of seven options. Print `<title>: a fresh menu is open` and return 0, or say why not
+    on stderr and return 1; two of the flags together are refused so, `dev-fleet menu takes one form at most: --esc,
+    --form, --seven`, before anything is written."""
     def rearm() -> int:
-        fleet.rearm_menu(cfg, args.title, form="esc" if args.esc else None)
+        forms = [form for form in MENU_FORMS if getattr(args, form)]
+        if len(forms) > 1:
+            raise fleet.FleetError("dev-fleet menu takes one form at most: "
+                                   + ", ".join(f"--{form}" for form in MENU_FORMS))
+        fleet.rearm_menu(cfg, args.title, form=forms[0] if forms else None)
         print(f"{args.title}: a fresh menu is open")
         return 0
     return _dev_fleet(rearm)
@@ -1038,6 +1193,63 @@ def dev_fleet_tap(args: argparse.Namespace, cfg: Config) -> int:
         print(json.dumps({"status": status, "response": response, "fallback": fallback}))
         return 0 if status in (0, 202) else 1
     return _dev_fleet(tap)
+
+
+@command("dev-fleet push", "serve the fixture fleet's fake push service in the foreground until Ctrl-C, or with one "
+         "of its flags make a subscription of its own, set what it answers, or print what it took",
+         (("--new",), {"action": "store_true",
+                       "help": "print a new subscription of the fake's as one line of JSON, to stub a browser's "
+                               "PushManager.subscribe with, and serve nothing"}),
+         (("--port",), {"type": _whole, "metavar": "N",
+                        "help": "with --new, the port its endpoint names, where 7446 is the default"}),
+         (("--answer",), {"type": _whole, "metavar": "STATUS", "choices": fakepush.ANSWERS,
+                          "help": "what the fake answers from now on, until it is told otherwise: 201, 404, 410 or "
+                                  "429"}),
+         (("--retry-after",), {"type": _count, "metavar": "S",
+                               "help": "with --answer 429, the seconds of its Retry-After header"}),
+         (("--calls",), {"action": "store_true",
+                         "help": "print what the fake took, one line of JSON for each call, oldest first"}))
+def dev_fleet_push(args: argparse.Namespace, cfg: Config) -> int:
+    """The fleet's fake push service (`devfleet.fakepush`; C4.6, CC-92). With none of its three flags it serves the
+    fake on 127.0.0.1:7446, in a terminal of its own until Ctrl-C, and returns 0 then; where the port is taken it
+    says so on stderr and returns 1. With one of them it serves nothing, needs no running fake, and returns 0:
+    - `--new` prints a new subscription of the fake's (`fakepush.new_subscription`) as one line of JSON,
+      `{"endpoint", "p256dh", "auth"}`, its endpoint on `--port` or else on 7446;
+    - `--answer STATUS` sets what the fake answers from now on (`fakepush.answer_with`), with `--retry-after S` the
+      seconds that a 429 carries, and prints nothing;
+    - `--calls` prints the fake's record (`fakepush.calls`), one line of JSON for each call, nothing where none.
+    Two of the three together, `--retry-after` without `--answer` and `--port` without `--new` are each said on
+    stderr, and the return is 1; production's configuration is refused before the flags are looked at."""
+    def push() -> int:
+        fleet._development(cfg)
+        if sum((args.new, args.answer is not None, args.calls)) > 1:
+            raise fleet.FleetError("dev-fleet push takes one of --new, --answer and --calls")
+        if args.retry_after is not None and args.answer is None:
+            raise fleet.FleetError("dev-fleet push: --retry-after goes with --answer")
+        if args.port is not None and not args.new:
+            raise fleet.FleetError("dev-fleet push: --port goes with --new")
+        if args.new:
+            return _print_json(fakepush.new_subscription(cfg, port=fakepush.PORT if args.port is None else args.port))
+        if args.answer is not None:
+            fakepush.answer_with(cfg, args.answer, args.retry_after)
+        elif args.calls:
+            for call in fakepush.calls(cfg):
+                print(json.dumps(call))
+        else:
+            with suppress(KeyboardInterrupt):
+                asyncio.run(fakepush.serve(cfg))
+        return 0
+    return _dev_fleet(push)
+
+
+@command("dev-fleet review", "add one commit to development's own stand-in for the conductor's repository, on the "
+         "approved commit, for the router review to show")
+def dev_fleet_review(args: argparse.Namespace, cfg: Config) -> int:
+    """A change for the router review (`devfleet.review.change`; C4.6, CC-94): one commit more in the stand-in under
+    the state directory, on what is approved, and nothing written in the conductor's repository. Print what it made,
+    `{"repo", "base", "parent", "head", "file", "line"}`, as one line of JSON and return 0, or say why not on stderr
+    and return 1."""
+    return _dev_fleet(lambda: _print_json(review.change(cfg)))
 
 
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")

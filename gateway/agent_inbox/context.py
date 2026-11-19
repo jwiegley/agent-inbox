@@ -11,7 +11,7 @@ from agent_inbox.bus import Bus
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config
 from agent_inbox.executors.locks import SessionLocks
-from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.limits import AddressLimiter, DeviceRequests, Switches
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import Turn
 from agent_inbox.readers.routerstore import RouterRow
@@ -19,11 +19,13 @@ from agent_inbox.readers.run import RunResult, TextResult, run_json, run_text
 from agent_inbox.routercopy import CopyGuard
 
 if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
+    from agent_inbox.api.static import Bundle
     from agent_inbox.engine import Engine
     from agent_inbox.fleet import FleetCollector
     from agent_inbox.health import Health
     from agent_inbox.holds import Holds
     from agent_inbox.notify.notifier import Notifier
+    from agent_inbox.notify.webpush import Vapid
     from agent_inbox.sources import Sources
 
 
@@ -33,7 +35,9 @@ class Context:
     db: sqlite3.Connection
     clock: Clock
     tag_key: bytes  # the key of C7.1's tags
-    pin: str  # the leaf certificate's pin (CC-2), the comparison code's last line (C6.3)
+    # The leaf certificate's pin (CC-2), the comparison code's last line (C6.3); None in `loopback` mode, where the
+    # gateway has no TLS identity (C0.1).
+    pin: str | None
     switches: Switches
     addresses: AddressLimiter  # requests per source address, before authentication (§12.7 check 0)
     copy: CopyGuard | None = None  # the router copy's checks and C10.1's router_copy (§12.1)
@@ -77,6 +81,22 @@ class Context:
     # (`api.ha.settle_left`). Neither outlives the process: a start settles what a stop left from the store.
     ha_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
     ha_unsettled: dict[str, str] = field(default_factory=dict)
+    # True once a production gateway in `loopback` mode took a request that carried no forwarded address (C0.7,
+    # CC-77), which hera's nginx before it never sends: logged once, as `proxy.no_forwarded_address`, when it turns,
+    # and it stays so until the next start. A browser's own request, which carries `Sec-Fetch-Site` and no `Origin`
+    # that is gateway.toml's `origin`, and a call of `/v1/ha/*` never turn it (`api.app._client`): a dropped header
+    # shows at the client's first POST, and a GET alone shows nothing.
+    unforwarded: bool = False
+    # The web client's bundle, which the static routes serve (C0.7, CC-78): None in `addresses` mode, which serves
+    # none; in `loopback` mode `api.app.build_app` gives a context without one the bundle under `web_root`.
+    bundle: Bundle | None = None
+    # The signed requests of each device, which `loopback` mode counts once a request is verified (C3.1, CC-77); in
+    # `addresses` mode nothing is taken of it.
+    device_requests: DeviceRequests = field(default_factory=DeviceRequests)
+    # Web push's key and its contact (C7.10, CC-87): what a browser subscribes under and what signs each push's
+    # token. None while web push is not configured: a browser's read of its subscription and its making of one
+    # then answer `push_off` (`api.push`).
+    vapid: Vapid | None = None
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

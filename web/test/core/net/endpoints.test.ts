@@ -1,0 +1,308 @@
+// The item reads and an item's writes as the endpoints build them (C3.1 to
+// C3.3, CC-16's presence): what goes to hera, byte for byte, under which key,
+// with which journal id, and how the answer is read. A test under a Swift
+// test's name is that test translated, from the file its block names; the
+// others are this client's own. No test reaches a network: where a call is
+// made, fetch is the scripted stand-in.
+import { describe, expect, it } from "vitest";
+import { canonicalBytes } from "../../../src/core/canonical";
+import { encodeQuery } from "../../../src/core/crypto/query";
+import { GatewayClient, GatewayError } from "../../../src/core/net/client";
+import {
+  IDS_LIMIT, answer, answerBody, cancelHold, drop, heldChat, heldChatBody, markRead, markReadBatch, more, openChat, presence, readItem,
+  readItemByTag, readItems, reply, replyBody,
+} from "../../../src/core/net/endpoints";
+import type { AnswerBody, Endpoint } from "../../../src/core/net/endpoints";
+import { utf8 } from "../../../src/core/wire/hex";
+import { decodeItem } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { TestClock } from "../../support/clock";
+import { GENERATOR_B64URL, scalarOneKey } from "../../support/keys";
+import { fixture } from "../../support/node";
+import { ScriptedFetch } from "../../support/scriptedFetch";
+
+const text = (e: Endpoint<unknown>): string => new TextDecoder().decode(canonicalBytes(e.body));
+const D = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const POLL = "qna:2b3b5c56de32";
+const STQ = "stq:ingest-steward:ingest-2";
+const CHAT = "chat:48d63b54-1793914207";
+const HOLD = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
+const ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
+const REPLY_ID = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f";
+const CHAT_ID = "5a9c2e7b-3d1f-4a6e-8b0c-9d2e4f6a8b1c";
+
+// Vector S1's body (C12; C3.3 prints the same), 250 bytes.
+const S1_BODY = '{"answer_id":"0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10","choice":"1","condition":null,"display_digest":"' + D + '","given_at":"2026-11-07T22:20:05.123Z","hold_ms":3000,"outbox":false,"path":"screen"}';
+const s1: AnswerBody = { answer_id: ANSWER_ID, choice: "1", condition: null, display_digest: D, given_at: "2026-11-07T22:20:05.123Z", hold_ms: 3000,
+  outbox: false, path: "screen" };
+
+// An endpoint on one line: method, path and query as sent, the body's canonical JSON, the key, and its journal entry.
+function shape(e: Endpoint<unknown>): string {
+  const query = encodeQuery(e.query);
+  const body = e.body === null ? "" : " " + text(e);
+  const journal = e.journal === null ? "" : " journal " + e.journal.kind + " " + e.journal.id;
+  return e.method + " " + e.path + (query === "" ? "" : "?" + query) + body + " " + e.signWith + journal;
+}
+
+// The RangeError a call is refused with before it is built; anything else fails the test.
+function outOfForm(build: () => unknown): RangeError {
+  try {
+    build();
+  } catch (error) {
+    if (error instanceof RangeError) return error;
+    throw error;
+  }
+  throw new Error("it was built");
+}
+
+describe("the item reads and an item's writes (C3.2, C3.3)", () => {
+  it("theAnswerCallIsVectorS1", () => {
+    const body: AnswerBody = { answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", choice: "1", condition: null, display_digest: D,
+      given_at: "2026-11-07T22:20:05.123Z", hold_ms: 3000, outbox: false, path: "screen" };
+    const e = answer("qna:2b3b5c56de32", body, body.answer_id);
+    expect([e.method, e.path, e.signWith, e.query]).toEqual(["POST", "/v1/items/qna:2b3b5c56de32/answer", "sig", []]);
+    expect(e.journal).toEqual({ id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: "answer" });
+    expect(text(e)).toBe('{"answer_id":"0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10","choice":"1","condition":null,"display_digest":"' + D + '","given_at":"2026-11-07T22:20:05.123Z","hold_ms":3000,"outbox":false,"path":"screen"}');
+  });
+
+  it("theItemReadsAreC32s", () => {
+    expect([readItem("stq:nix-steward:nix-4").method, readItem("stq:nix-steward:nix-4").path]).toEqual(["GET", "/v1/items/stq:nix-steward:nix-4"]);
+    expect(encodeQuery(readItems(["qna:2b3b5c56de32", "stq:nix-steward:nix-4"]).query)).toBe("ids=qna:2b3b5c56de32,stq:nix-steward:nix-4");
+    expect(encodeQuery(readItemByTag("4eb450bb3e22b520").query)).toBe("tag=4eb450bb3e22b520");
+    expect(() => readItems([])).toThrow(RangeError);
+    expect(() => readItems(Array.from({ length: 51 }, (_, i) => "qna:" + String(i).padStart(12, "0")))).toThrow(RangeError);
+    for (const bad of ["../x", "qna:2B3B5C56DE32", "Shall I pin nixpkgs?", ""]) expect(() => readItem(bad), bad).toThrow(RangeError);
+    expect(() => readItemByTag("4EB450BB3E22B520")).toThrow(RangeError);
+  });
+
+  it("theOtherWritesAreC33sEveryKeyPresent", () => {
+    const M = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f";
+    expect(text(reply("qna:2b3b5c56de32", { message_id: M, text: "Rename the columns only.", display_digest: D, hold_ms: 3000 }, M)))
+      .toBe('{"display_digest":"' + D + '","hold_ms":3000,"message_id":"' + M + '","text":"Rename the columns only."}');
+    expect(text(heldChat("qna:2b3b5c56de32", { message_id: M, display_digest: D, text: null, as_command: false, hold_ms: 0 }, M)))
+      .toBe('{"as_command":false,"display_digest":"' + D + '","hold_ms":0,"message_id":"' + M + '","text":null}');
+    expect(reply("qna:2b3b5c56de32", { message_id: M, text: "x", display_digest: D, hold_ms: 0 }, M).journal).toEqual({ id: M, kind: "message" });
+    expect(text(openChat("stq:nix-steward:nix-4"))).toBe("{}");
+    expect(text(more("stq:nix-steward:nix-4", 3000))).toBe('{"hold_ms":3000}');
+    expect(text(drop("stq:nix-steward:nix-4", D, 3000))).toBe('{"confirmed":true,"display_digest":"' + D + '","hold_ms":3000}');
+    expect(text(markRead("qna:2b3b5c56de32", true, "noise", 3000))).toBe('{"hold_ms":3000,"read":true,"reason":"noise"}');
+    expect(text(markRead("qna:2b3b5c56de32", false, null, 3000))).toBe('{"hold_ms":3000,"read":false,"reason":null}');
+    expect(text(markReadBatch(["page:" + "a".repeat(32)], 3000))).toBe('{"hold_ms":3000,"ids":["page:' + "a".repeat(32) + '"]}');
+    const undo = cancelHold("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b");
+    expect([undo.method, undo.path, undo.body]).toEqual(["DELETE", "/v1/holds/6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", null]);
+    expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
+    expect(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.000Z" }).decode(null)).toBeNull();
+  });
+
+  // The coordinator's ruling on the digest's name: a body that carries the
+  // digest is built here, from the digest handed in beside what else it says,
+  // so that the flow and the outbox never spell the wire's key.
+  it("aBodyThatCarriesTheDigestIsBuiltFromTheDigestHandedIn", () => {
+    expect(answerBody({ answer_id: ANSWER_ID, choice: "1", condition: null, given_at: "2026-11-07T22:20:05.123Z", hold_ms: 3000, outbox: false,
+      path: "screen" }, D)).toEqual(s1);
+    expect(replyBody({ message_id: REPLY_ID, text: "Rename the columns only.", hold_ms: 3000 }, D))
+      .toEqual({ message_id: REPLY_ID, text: "Rename the columns only.", display_digest: D, hold_ms: 3000 });
+    expect(heldChatBody({ message_id: CHAT_ID, text: null, as_command: false, hold_ms: 0 }, D))
+      .toEqual({ message_id: CHAT_ID, display_digest: D, text: null, as_command: false, hold_ms: 0 });
+    // A body holds the keys its call names and no other, whatever else the object it was built from held.
+    const wide = { answer_id: ANSWER_ID, choice: "1", condition: null, given_at: "2026-11-07T22:20:05.123Z", hold_ms: 3000, outbox: false,
+      path: "screen" as const, title: "pos-train" };
+    expect(text(answer(POLL, answerBody(wide, D), ANSWER_ID))).toBe(S1_BODY);
+  });
+
+  it("anIdOutOfFormReachesNoTarget", () => {
+    const M = REPLY_ID;
+    const bad = ["../x", "qna:2B3B5C56DE32", "Shall I pin nixpkgs?", "", POLL + "/answer", POLL + "?x=1", POLL + "\n", "%71na:2b3b5c56de32"];
+    for (const id of bad) {
+      const calls: (() => unknown)[] = [
+        () => readItem(id), () => readItems([POLL, id]), () => answer(id, s1, ANSWER_ID),
+        () => reply(id, { message_id: M, text: "x", display_digest: D, hold_ms: 0 }, M),
+        () => heldChat(id, { message_id: M, display_digest: D, text: null, as_command: false, hold_ms: 0 }, M),
+        () => openChat(id), () => more(id, 0), () => drop(id, D, 0), () => markRead(id, true, "read", 0),
+      ];
+      for (const [index, call] of calls.entries()) {
+        const error = outOfForm(call);
+        // The error says what was out of form and holds nothing of it.
+        if (id !== "") expect(error.message, String(index)).not.toContain(id);
+        expect(error.message, String(index)).toMatch(/^an? [a-z ]+ out of form$/);
+      }
+    }
+    for (const id of ["", "6F1C0A3E-2B4D-4E5F-8A9B-0C1D2E3F4A5B", HOLD + "/x", "6f1c0a3e-2b4d-1e5f-8a9b-0c1d2e3f4a5b", POLL])
+      expect(outOfForm(() => cancelHold(id)).message, id).toBe("a hold id out of form");
+    for (const tag of ["", "4EB450BB3E22B520", "4eb450bb3e22b52", "4eb450bb3e22b5200", "4eb450bb3e22b520&state=open", POLL])
+      expect(outOfForm(() => readItemByTag(tag)).message, tag).toBe("a tag out of form");
+    // Every family of C0.5 goes into a path as it is.
+    for (const id of [POLL, CHAT, "stq:nix-steward:nix-4", "page:" + "a".repeat(32), "ask:" + ANSWER_ID, "menu:48d63b54-1793914207", "pipe:scanner-silent:1"])
+      expect(readItem(id).path).toBe("/v1/items/" + id);
+  });
+
+  it("theRowsOnScreenAreAtMostFiftyAndABatchAtMostTwoHundred", () => {
+    const ids = (count: number): string[] => Array.from({ length: count }, (_, i) => "page:" + String(i).padStart(32, "0"));
+    expect(IDS_LIMIT).toBe(50);
+    expect(readItems(ids(50)).query).toEqual([["ids", ids(50).join(",")]]);
+    expect(outOfForm(() => readItems(ids(51))).message).toBe("1 to 50 ids are read at once");
+    expect(outOfForm(() => readItems([])).message).toBe("1 to 50 ids are read at once");
+    const batch = markReadBatch(ids(200), 3000);
+    expect([batch.method, batch.path, batch.query, batch.journal]).toEqual(["POST", "/v1/items/read", [], null]);
+    expect(batch.body).toEqual({ hold_ms: 3000, ids: ids(200) });
+    expect(outOfForm(() => markReadBatch(ids(201), 3000)).message).toBe("at most 200 ids are marked read at once");
+  });
+
+  it("eachCallReadsItsOwnAnswer", () => {
+    const accepted = parseJson('{"hold_id": "' + HOLD + '", "due_at": "2026-11-07T22:20:08.123Z", "op": "answer", "target": "' + POLL
+      + '", "answer_id": "' + ANSWER_ID + '", "message_id": null, "replayed": false}');
+    const held = { hold_id: HOLD, due_at: "2026-11-07T22:20:08.123Z", op: "answer", target: POLL, answer_id: ANSWER_ID, message_id: null,
+      replayed: false, receipt: null, chat_id: null };
+    const writes = [answer(POLL, s1, ANSWER_ID), reply(POLL, { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 0 }, REPLY_ID),
+      heldChat(POLL, { message_id: CHAT_ID, display_digest: D, text: null, as_command: false, hold_ms: 0 }, CHAT_ID), more(STQ, 0), drop(STQ, D, 0),
+      markRead(POLL, true, "read", 0), markReadBatch([], 0)];
+    for (const write of writes) {
+      expect(write.decode(accepted), write.path).toEqual(held);
+      expect([write.method, write.signWith, write.query, write.byParts], write.path).toEqual(["POST", "sig", [], undefined]);
+    }
+    expect(cancelHold(HOLD).decode(parseJson('{"hold_id": "' + HOLD + '", "state": "cancelled", "op": "answer", "target": "' + POLL + '"}')))
+      .toEqual({ hold_id: HOLD, state: "cancelled", op: "answer", target: POLL });
+    expect(openChat(STQ).decode({ chat_id: "chat:5e6f7a8b-1794003600", created: true })).toEqual({ chat_id: "chat:5e6f7a8b-1794003600", created: true });
+    const poll = decodeItem(parseJson(fixture("c17-poll")));
+    expect(readItem(POLL).decode({ item: parseJson(fixture("c17-poll")) })).toEqual({ item: poll });
+    expect(readItemByTag("4eb450bb3e22b520").decode({ item: parseJson(fixture("c17-poll")) })).toEqual({ item: poll });
+    expect(readItems([POLL]).decode({ items: [parseJson(fixture("c17-poll")), { id: 7 }] })).toEqual({ items: [poll, null] });
+    // The rows on screen are read part by part, so that one row costs no other; an item read alone is checked whole.
+    expect([readItems([POLL]).byParts, readItem(POLL).byParts, readItemByTag("4eb450bb3e22b520").byParts]).toEqual([true, undefined, undefined]);
+    // Only an answer, a Reply and a held Chat sign under an id of their own.
+    expect([more(STQ, 0).journal, drop(STQ, D, 0).journal, markRead(POLL, true, "read", 0).journal, openChat(STQ).journal, cancelHold(HOLD).journal,
+      presence({ foreground: false, touched_at: null }).journal, readItem(POLL).journal, readItems([POLL]).journal,
+      readItemByTag("4eb450bb3e22b520").journal]).toEqual([null, null, null, null, null, null, null, null, null]);
+  });
+
+  it("aTornRowOfTheRowsOnScreenCostsTheCallNothingElse", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout });
+    const torn = JSON.stringify({ ...(parseJson(fixture("c17-positron")) as object), ask: "cut \ud83d" });
+    const answerText = '{"items": [' + torn + ", " + fixture("c17-poll") + "]}";
+    f.on("GET", "/v1/items", { status: 200, text: answerText });
+    expect((await client.call(readItems(["qna:7d0e4b1c9a2f", POLL]))).items.map((item) => item?.id ?? null)).toEqual([null, POLL]);
+    expect(f.requests[0]?.query).toBe("ids=qna:7d0e4b1c9a2f," + POLL);
+    // The same value in an item read alone refuses that answer, as any 2xx that cannot be read.
+    f.on("GET", "/v1/items/" + POLL, { status: 200, text: '{"item": ' + torn + "}" });
+    const failed: unknown = await client.call(readItem(POLL)).then(() => null, (error: unknown) => error);
+    expect(failed instanceof GatewayError && failed.kind).toBe("decoding");
+  });
+});
+
+describe("WireModelsTests.swift", () => {
+  it("answerBodyIsS1", () => {
+    const bytes = canonicalBytes(answer(POLL, s1, ANSWER_ID).body);
+    expect(bytes.length).toBe(250);
+    expect(new TextDecoder().decode(bytes)).toBe('{"answer_id":"0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10","choice":"1","condition":null,"display_digest":"3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a","given_at":"2026-11-07T22:20:05.123Z","hold_ms":3000,"outbox":false,"path":"screen"}');
+  });
+});
+
+describe("WireModelsContractTests.swift", () => {
+  // The bodies of this plan's calls; the Swift test's other bodies (a message,
+  // a resend, a decision's undo, a chat opened by its session, the approvals,
+  // the refresh and the revocation) are owed by the plans that build their calls.
+  it("everyBodyWritesEveryKeyItsCallNames", () => {
+    const digest = "d".repeat(64);
+    const uuid = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
+    const given = "2026-11-07T22:20:05.123Z";
+    expect(text(answer(POLL, answerBody({ answer_id: uuid, choice: "A", condition: "only after 18:00", given_at: given, hold_ms: 0, outbox: true,
+      path: "keyboard" }, digest), uuid)))
+      .toBe('{"answer_id":"' + uuid + '","choice":"A","condition":"only after 18:00","display_digest":"' + digest + '",'
+        + '"given_at":"2026-11-07T22:20:05.123Z","hold_ms":0,"outbox":true,"path":"keyboard"}');
+    expect(text(answer(POLL, answerBody({ answer_id: uuid, choice: "2", condition: null, given_at: given, hold_ms: 6000, outbox: false,
+      path: "swipe" }, digest), uuid)))
+      .toBe('{"answer_id":"' + uuid + '","choice":"2","condition":null,"display_digest":"' + digest + '",'
+        + '"given_at":"2026-11-07T22:20:05.123Z","hold_ms":6000,"outbox":false,"path":"swipe"}');
+    expect(text(more(STQ, 3000))).toBe('{"hold_ms":3000}');
+    expect(text(drop(STQ, digest, 6000))).toBe('{"confirmed":true,"display_digest":"' + digest + '","hold_ms":6000}');
+    expect(text(markRead(POLL, true, "noise", 3000))).toBe('{"hold_ms":3000,"read":true,"reason":"noise"}');
+    expect(text(markRead(POLL, false, null, 0))).toBe('{"hold_ms":0,"read":false,"reason":null}');
+    expect(text(markReadBatch(["page:0123456789abcdef0123456789abcdef", "pipe:scanner-silent:1"], 3000)))
+      .toBe('{"hold_ms":3000,"ids":["page:0123456789abcdef0123456789abcdef","pipe:scanner-silent:1"]}');
+    expect(text(markReadBatch([], 0))).toBe('{"hold_ms":0,"ids":[]}');
+    // Text is sent as the person wrote it: leading and trailing white space and combining marks stay (C0.4).
+    expect(canonicalBytes(answer(POLL, answerBody({ answer_id: uuid, choice: "A", condition: " e\u0301 ", given_at: given, hold_ms: 0, outbox: false,
+      path: "screen" }, digest), uuid).body))
+      .toEqual(utf8('{"answer_id":"' + uuid + '","choice":"A","condition":" e\u0301 ","display_digest":"' + digest + '",'
+        + '"given_at":"2026-11-07T22:20:05.123Z","hold_ms":0,"outbox":false,"path":"screen"}'));
+    expect(text(openChat(STQ))).toBe("{}");
+    expect(text(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }))).toBe('{"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"}');
+    expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
+  });
+});
+
+describe("DialogWireContractTests.swift", () => {
+  it("replyAndHeldChatBodiesAreC33s", () => {
+    const sent = reply(POLL, replyBody({ message_id: REPLY_ID, text: "Rename the columns only; keep the index as it is.", hold_ms: 3000 }, D), REPLY_ID);
+    expect(text(sent)).toBe('{"display_digest":"' + D + '","hold_ms":3000,"message_id":"' + REPLY_ID
+      + '","text":"Rename the columns only; keep the index as it is."}');
+    const chat = heldChat(POLL, heldChatBody({ message_id: CHAT_ID, text: null, as_command: false, hold_ms: 3000 }, D), CHAT_ID);
+    expect(text(chat)).toBe('{"as_command":false,"display_digest":"' + D + '","hold_ms":3000,"message_id":"' + CHAT_ID + '","text":null}');
+  });
+
+  it("theDialogCallsKeepTheirShape", () => {
+    const sent = reply("qna:2b3b5c56de32", { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 0 }, REPLY_ID);
+    expect([sent.method, sent.path]).toEqual(["POST", "/v1/items/qna:2b3b5c56de32/reply"]);
+    expect(sent.journal).toEqual({ id: REPLY_ID, kind: "message" });
+    const chat = heldChat("qna:4e7a1c9b0d2f", { message_id: CHAT_ID, display_digest: D, text: "Run only the fast tests.", as_command: false, hold_ms: 0 },
+      CHAT_ID);
+    expect(chat.path).toBe("/v1/items/qna:4e7a1c9b0d2f/chat");
+    expect(chat.journal).toEqual({ id: CHAT_ID, kind: "message" });
+  });
+
+  // Review Focus 3 of the dialog's plan: a Reply's and a held Chat's ids reach
+  // the journal before they are sent, whatever hera then answers.
+  it("replyAndHeldChatIdsAreJournalled", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const journalled: string[] = [];
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout, journal: { record: async (id, kind) => { journalled.push(kind + " " + id); } } });
+    f.on("POST", "/v1/items/qna:2b3b5c56de32/reply", { status: 202, text: '{"hold_id":"6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b","due_at":"2026-11-07T22:20:08.123Z","op":"reply","target":"qna:2b3b5c56de32","answer_id":null,"message_id":"' + REPLY_ID + '","replayed":false,"receipt":null}' });
+    f.on("POST", "/v1/items/qna:4e7a1c9b0d2f/chat", { status: 422, text: '{"error":{"code":"chat_unavailable","reason":"Chat with this session in the pane for now.","args":{},"retry_after_s":null}}' });
+    const held = await client.call(reply("qna:2b3b5c56de32", { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 0 }, REPLY_ID));
+    expect([held.op, held.message_id, held.receipt]).toEqual(["reply", REPLY_ID, null]);
+    const refused: unknown = await client.call(heldChat("qna:4e7a1c9b0d2f", { message_id: CHAT_ID, display_digest: D, text: null, as_command: false,
+      hold_ms: 0 }, CHAT_ID)).then(() => null, (error: unknown) => error);
+    expect(refused instanceof GatewayError && refused.refusal?.error.code).toBe("chat_unavailable");
+    expect(journalled).toEqual(["message " + REPLY_ID, "message " + CHAT_ID]);
+  });
+});
+
+describe("GatewayClientContractTests.swift", () => {
+  // The rows of this plan's thirteen calls. The Swift's column of what may be
+  // sent again has none here, as in client.test.ts; and its table has no row
+  // for a Reply, a held Chat or the read by a tag, which are this client's own.
+  it("everyCallOfC31", () => {
+    const digest = "a".repeat(64);
+    const calls: [string, string][] = [
+      [shape(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" })),
+        'POST /v1/presence {"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"} sig'],
+      [shape(presence({ foreground: false, touched_at: null })), 'POST /v1/presence {"foreground":false,"touched_at":null} sig'],
+      [shape(readItems(["qna:7d0e4b1c9a2f", CHAT])), "GET /v1/items?ids=qna:7d0e4b1c9a2f,chat:48d63b54-1793914207 sig"],
+      [shape(readItem(STQ)), "GET /v1/items/stq:ingest-steward:ingest-2 sig"],
+      [shape(readItemByTag("4eb450bb3e22b520")), "GET /v1/items?tag=4eb450bb3e22b520 sig"],
+      [shape(answer(POLL, s1, ANSWER_ID)), "POST /v1/items/qna:2b3b5c56de32/answer " + S1_BODY + " sig journal answer " + ANSWER_ID],
+      [shape(cancelHold(HOLD)), "DELETE /v1/holds/6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b sig"],
+      [shape(reply(POLL, { message_id: REPLY_ID, text: "x", display_digest: digest, hold_ms: 3000 }, REPLY_ID)),
+        'POST /v1/items/qna:2b3b5c56de32/reply {"display_digest":"' + digest + '","hold_ms":3000,"message_id":"' + REPLY_ID + '","text":"x"} sig journal message '
+        + REPLY_ID],
+      [shape(more(STQ, 3000)), 'POST /v1/items/stq:ingest-steward:ingest-2/more {"hold_ms":3000} sig'],
+      [shape(drop(STQ, digest, 3000)),
+        'POST /v1/items/stq:ingest-steward:ingest-2/drop {"confirmed":true,"display_digest":"' + digest + '","hold_ms":3000} sig'],
+      [shape(markRead(POLL, true, "noise", 3000)), 'POST /v1/items/qna:2b3b5c56de32/read {"hold_ms":3000,"read":true,"reason":"noise"} sig'],
+      [shape(markReadBatch(["page:0123456789abcdef0123456789abcdef"], 0)),
+        'POST /v1/items/read {"hold_ms":0,"ids":["page:0123456789abcdef0123456789abcdef"]} sig'],
+      [shape(heldChat(POLL, { message_id: CHAT_ID, display_digest: digest, text: null, as_command: false, hold_ms: 3000 }, CHAT_ID)),
+        'POST /v1/items/qna:2b3b5c56de32/chat {"as_command":false,"display_digest":"' + digest + '","hold_ms":3000,"message_id":"' + CHAT_ID
+        + '","text":null} sig journal message ' + CHAT_ID],
+      [shape(openChat(STQ)), "POST /v1/items/stq:ingest-steward:ingest-2/chat {} sig"],
+    ];
+    for (const [made, expected] of calls) expect(made).toBe(expected);
+  });
+});

@@ -1,0 +1,384 @@
+// P1, P3, 6.1, 7.1, 7.3, 7.6 item 5, E28 and the ASCII rule, read from the sources:
+// each scan of scan.ts is tried on planted text first, then run on the project.
+// The look's two scans of the sources (style written from script, and an
+// import that leaves src) are tried on planted text in look.test.ts and run
+// on the project here, with the rest.
+import { describe, expect, it } from "vitest";
+import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
+import { scanAscii, scanCore, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanShownCast, scanSinks, scanStyleWrite, scanTitleAndHistory,
+  scanWorker } from "./scan";
+import type { Finding } from "./scan";
+
+// Every file under src, named from web/ as the scans expect.
+const sources = listFiles("src").map((f) => "src/" + f);
+
+describe("the scans, on planted text", () => {
+  it("each sink of P1 is found on its line, and clean text has none", () => {
+    const planted = ["a.innerHTML = b", "x.outerHTML", "el.insertAdjacentHTML('beforeend', s)", "<p dangerouslySetInnerHTML={x} />",
+      "document.write(s)", "new DOMParser()", "r.createContextualFragment(s)", "f.srcdoc = s", "eval(s)", "new Function(s)",
+      'setTimeout("x", 1)', "setInterval(`x`, 1)", 'await import("./x")', "localStorage.a = 1", "sessionStorage.getItem(k)", "document.cookie"];
+    planted.forEach((line, i) => expect(scanSinks("src/x.ts", "ok()\n" + line + "\n"), line).toEqual([expect.objectContaining({ line: 2 })]));
+    expect(scanSinks("src/ui/x.tsx", '<p style="color:red" />')).toHaveLength(1);
+    expect(scanSinks("src/x.ts", 'import { a } from "./a";\nsetTimeout(() => f(), 1);\nconst important = 1;\n')).toEqual([]);
+    for (const line of ['import { readFileSync } from "node:fs";', "const home = process.env.HOME;", "Buffer.from(x)"])
+      expect(scanSinks("src/ui/x.tsx", line), line).toEqual([expect.objectContaining({ rule: "node" })]);
+    expect(scanSinks("src/x.ts", "const processed = 1; // the process of pairing")).toEqual([]);
+  });
+
+  it("a sink's rule is its token, each timer has its three, and style= is held in a .tsx file only", () => {
+    expect(scanSinks("src/x.ts", "a.innerHTML = b")).toEqual([{ file: "src/x.ts", line: 1, rule: "innerHTML" }]);
+    expect(scanSinks("src/x.ts", 'await import("./x")')).toEqual([{ file: "src/x.ts", line: 1, rule: "import(" }]);
+    for (const timer of ["setTimeout", "setInterval"])
+      for (const quote of ['"', "'", "`"])
+        expect(scanSinks("src/x.ts", timer + "(" + quote + "x" + quote + ", 1)")).toEqual([{ file: "src/x.ts", line: 1, rule: timer + "(" + quote }]);
+    expect(scanSinks("src/ui/x.tsx", '<p style="color:red" />')).toEqual([{ file: "src/ui/x.tsx", line: 1, rule: "style=" }]);
+    expect(scanSinks("src/styles/base.css", 'a[style="x"] { color: red; }')).toEqual([]);
+    expect(scanSinks("src/x.ts", "const view = new ArrayBuffer(8); retrieval(x); reimport(y); subprocess.run();")).toEqual([]);
+    expect(scanSinks("src/x.ts", "ok();\n// never innerHTML\n")).toEqual([{ file: "src/x.ts", line: 2, rule: "innerHTML" }]);
+    expect(scanSinks("src/x.ts", 'export { x } from "node:path";')).toEqual([expect.objectContaining({ rule: "node" })]);
+  });
+
+  it("core may import only its own files and names nothing of the DOM", () => {
+    expect(scanCore("src/core/a.ts", 'import { h } from "preact";')).toEqual([expect.objectContaining({ rule: "bare-import" })]);
+    expect(scanCore("src/core/a.ts", 'export { x } from "@preact/signals";')).toHaveLength(1);
+    expect(scanCore("src/core/a.ts", "const t = document.title;")).toEqual([expect.objectContaining({ rule: "dom" })]);
+    expect(scanCore("src/core/a.ts", "window.addEventListener('x', f)")).toHaveLength(1);
+    expect(scanCore("src/core/a.ts", 'import { x } from "../wire/item";\n// the document of C5.1\nconst documentTitle = 1;')).toEqual([]);
+  });
+
+  it("core's scan reads code only: no comment, no string, no regular expression, and a template's own code", () => {
+    const core = "src/core/a.ts";
+    expect(scanCore(core, 'import {\n  a,\n  b,\n} from "preact/hooks";\n')).toEqual([{ file: core, line: 4, rule: "bare-import" }]);
+    expect(scanCore(core, 'import "preact/debug";')).toEqual([{ file: core, line: 1, rule: "bare-import" }]);
+    expect(scanCore(core, 'import type { Item } from "./wire/item";\nexport * from "../lines";\n')).toEqual([]);
+    expect(scanCore(core, 'export const hint = \'Copied from "hera"\';\nconst n = Array.from("abc");\n')).toEqual([]);
+    expect(scanCore(core, '/* import { h } from "preact";\n   window.close() */\nconst a = "the window", b = \'a document\';\n')).toEqual([]);
+    expect(scanCore(core, "const quote = /[\"'`]/g, slash = /https?:\\/\\//;\nconst t = window.name;\n")).toEqual([{ file: core, line: 2, rule: "dom" }]);
+    expect(scanCore(core, "const half = total / 2; // a window\nconst w = total / window.innerWidth;\n")).toEqual([{ file: core, line: 2, rule: "dom" }]);
+    expect(scanCore(core, "const s = `the document ${document.title} of the window`;\n")).toEqual([{ file: core, line: 1, rule: "dom" }]);
+    expect(scanCore(core, "const s = `a ${ok ? `window ${n}` : \"document\"} b`;\nconst after = window;\n")).toEqual([{ file: core, line: 2, rule: "dom" }]);
+    expect(scanCore("src/ui/a.tsx", 'import { h } from "preact";\nconst t = document.title;\n')).toEqual([]);
+  });
+
+  it("an href is assigned in one file, and the served digest is read in one", () => {
+    expect(scanHref("src/ui/a.tsx", "a.href = u")).toHaveLength(1);
+    expect(scanHref("src/ui/a.tsx", 'a["href"]=u')).toHaveLength(1);
+    expect(scanHref("src/core/markdown/links.ts", "a.href = u")).toEqual([]);
+    expect(scanHref("src/ui/a.tsx", "<a href={path}>")).toEqual([]);
+    expect(scanDigestRead("src/core/item/answerFlow.ts", "send(item.display_digest)")).toHaveLength(1);
+    expect(scanDigestRead("src/core/x.ts", 'item["display_digest"]')).toHaveLength(1);
+    expect(scanDigestRead("src/core/digest.ts", "item.display_digest")).toEqual([]);
+    expect(scanDigestRead("src/core/wire/item.ts", 'display_digest: hex64(raw, "display_digest", path)')).toEqual([]);
+  });
+
+  it("an href compared is not an href assigned, and each finding names its file, line and rule", () => {
+    expect(scanHref("src/ui/a.tsx", "ok();\na . href=u")).toEqual([{ file: "src/ui/a.tsx", line: 2, rule: "href" }]);
+    expect(scanHref("src/ui/a.tsx", "if (a.href === u || a.href == v) ok();")).toEqual([]);
+    expect(scanDigestRead("src/core/x.ts", "ok();\nsend(item?.display_digest)")).toEqual([{ file: "src/core/x.ts", line: 2, rule: "digest-read" }]);
+  });
+
+  // P4 of the closing wave: the sinks the design's list did not name, the two
+  // attributes by the ways a scan of `x=` does not see, and the storage and
+  // Node rules by word. (`cssText` is the look's rule now, with the other ways
+  // to a sheet from script: scanStyleWrite's `style-element`, in look.test.ts.)
+  it("theSinksOfTheClosingWaveAreFound", () => {
+    const file = "src/ui/x.ts";
+    const cases: [string, string][] = [
+      ["el.setHTMLUnsafe(s)", "setHTMLUnsafe"], ["shadow.setHTMLUnsafe(s)", "setHTMLUnsafe"], ["Document.parseHTMLUnsafe(s)", "parseHTMLUnsafe"],
+      ['document.execCommand("insertHTML", false, s)', "execCommand"],
+      ['el.setAttribute("style", s)', "setAttribute"], ["el.setAttribute('onclick', s)", "setAttribute"], ['el.setAttribute( "onLoad" , s)', "setAttribute"],
+      ["el.setAttribute(`STYLE`, s)", "setAttribute"], ['el?.setAttribute("onpointerdown", s)', "setAttribute"], ['el.setAttribute("srcdoc", s)', "srcdoc"],
+      ["el.style = s", ".style="], ['el["style"] = s', ".style="], ["el.style += s", ".style="], ["el . style=s", ".style="],
+      ['document["cookie"] = s', "cookie"], ["const jar = d.cookie;", "cookie"], ["cookieStore.set(name, value)", "cookie"],
+      ["w.localStorage.setItem(k, v)", "localStorage"], ['w["sessionStorage"].getItem(k)', "sessionStorage"],
+      ["const env = globalThis.process?.env;", "node"], ['const p = globalThis["process"];', "node"], ["const { env } = process;", "node"],
+      ["const { Buffer } = globalThis;", "node"], ["setImmediate(f);", "node"], ["clearImmediate(t);", "node"], ["const here = __dirname;", "node"],
+      ["const self = __filename;", "node"],
+    ];
+    for (const [line, rule] of cases) expect(scanSinks(file, "ok();\n" + line + "\n"), line).toEqual([{ file, line: 2, rule }]);
+    for (const line of ['el.setAttribute("data-theme", theme);', 'el.setAttribute("aria-label", line);', "const s = el.getAttribute('style');",
+      "if (el.style === s || el.style == t) ok();", "const styles = 1, restyle = 2;", 'root.style.setProperty("--vvh", px);',
+      "const processed = 1, subprocess = 2; // setImmediate and the process of Node", "const s = 'the process';"])
+      expect(scanSinks(file, line), line).toEqual([]);
+  });
+
+  // PR1 of the residual round: the parsed rules read a .ts or .tsx file and
+  // no other, and the build bundles more kinds than those. So the kind of a
+  // file under src is a rule of its own, and the two words of Node that the
+  // base found in every file are found in every file again.
+  it("aFileOfAnotherKindUnderSrcIsAFinding", () => {
+    for (const file of ["src/ui/x.js", "src/ui/x.jsx", "src/ui/x.mjs", "src/core/x.cjs", "src/x.mts", "src/x.cts", "src/ui/x.json", "src/ui/x.svg",
+      "src/ui/x.html", "src/styles/x.scss", "src/ui/x.TS", "src/ui/x.ts.bak", "src/ui/x.tsx~", "src/ui/ts", "src/x"])
+      expect(scanKind(file), file).toEqual([{ file, line: 1, rule: "kind" }]);
+    for (const file of ["src/main.tsx", "src/core/lines.ts", "src/core/wire/item.d.ts", "src/styles/base.css"]) expect(scanKind(file), file).toEqual([]);
+  });
+
+  it("theTwoWordsOfNodeAreFoundInEveryFileUnderSrc", () => {
+    for (const file of ["src/ui/x.js", "src/ui/x.jsx", "src/ui/x.mjs", "src/x.mts", "src/x.cts", "src/styles/x.css", "src/ui/x.ts", "src/ui/x.tsx"]) {
+      for (const line of ["const home = process.env.HOME;", "Buffer.from(x)", "const b = new Buffer(8);", "globalThis.process.exit(1);"])
+        expect(scanSinks(file, "ok();\n" + line + "\n"), file + ": " + line).toEqual([{ file, line: 2, rule: "node" }]);
+      expect(scanSinks(file, "const view = new ArrayBuffer(8); subprocess.run(); const processed = 1;"), file).toEqual([]);
+    }
+    // By word, as at the wave's base: a comment that names either is a finding too, and each word is one.
+    expect(scanSinks("src/x.ts", "ok();\n// the Buffer of Node\n")).toEqual([{ file: "src/x.ts", line: 2, rule: "node" }]);
+    expect(scanSinks("src/x.ts", "ok();\nprocess.stdout.write(Buffer.from(x));\n"))
+      .toEqual([{ file: "src/x.ts", line: 2, rule: "node" }, { file: "src/x.ts", line: 2, rule: "node" }]);
+  });
+
+  it("anHrefOrAStyleThroughASpreadOntoAnElementIsFound", () => {
+    const ui = "src/ui/x.tsx";
+    const found = [{ file: ui, line: 2, rule: "spread" }];
+    for (const line of ["<a {...props}>{L.open}</a>", "<a {...{ href: u }} />", "<p {...{ style: s }} />", '<a {...{ "href": u }} />', "<a {...{ href }} />",
+      "<p {...{ ...rest }} />", "<p {...{ [name]: value }} />", "<a {...(ok ? one : other)} />", "<my-link {...props} />", "<p class={L.row} {...rest} />",
+      "<a {...{ get href() { return u; } }} />", "<svg:a {...props} />"])
+      expect(scanSinks(ui, "ok();\n" + line + "\n"), line).toEqual(found);
+    for (const line of ["<Row {...props} />", "<L.Row {...props} />", '<p {...{ class: "row", id: FIELD_ID }} />', "const next = { ...now, ...part };",
+      "<p>{rows.map((row) => <Row {...row} />)}</p>"])
+      expect(scanSinks(ui, line), line).toEqual([]);
+    expect(scanSinks("src/ui/x.ts", "const view = <T,>(x: T) => ({ ...x });")).toEqual([]);
+    // The style prop itself, however it is spaced: the token `style=` sees the plain spelling alone.
+    for (const line of ['<p style="color:red" />', "<p style = {s} />", "<p style\n  ={s} />", "<Row style={{ color }} />"])
+      expect(scanSinks(ui, line), line).toEqual([{ file: ui, line: 1, rule: "style=" }]);
+    expect(scanSinks(ui, "const style = pick(styles);\n<p class={style} />")).toEqual([]);
+  });
+
+  it("setAttributeWithAnHrefIsAnHrefAssigned", () => {
+    const ui = "src/ui/a.tsx";
+    for (const line of ['a.setAttribute("href", u)', "a.setAttribute('href', u)", "a.setAttribute(`href`, u)", 'a.setAttribute( "HREF" , u)', 'a?.setAttribute("href", u)'])
+      expect(scanHref(ui, "ok();\n" + line + "\n"), line).toEqual([{ file: ui, line: 2, rule: "href" }]);
+    expect(scanHref("src/core/markdown/links.ts", 'a.setAttribute("href", u)')).toEqual([]);
+    for (const line of ['a.getAttribute("href")', 'a.setAttribute("hreflang", l)', 'a.setAttribute("data-href", u)']) expect(scanHref(ui, line), line).toEqual([]);
+  });
+
+  // P9: the title is the client's own words and a count, and an entry of the
+  // history holds a route's path and a cleaned state, each written in one place.
+  it("theTitleIsAssignedInOneModuleAndTheHistoryWrittenInOne", () => {
+    const ui = "src/ui/a.tsx";
+    for (const line of ["document.title = s;", "document . title=s;", 'document["title"] = s;', "document.title += s;", "document.title ??= s;",
+      "window.document.title = item.ask;"])
+      expect(scanTitleAndHistory(ui, "ok();\n" + line + "\n"), line).toEqual([{ file: ui, line: 2, rule: "title" }]);
+    expect(scanTitleAndHistory("src/ui/App.tsx", "document.title = title;")).toEqual([]);
+    for (const line of ['history.pushState({ ask }, "", "/stream?q=" + ask);', 'history.replaceState(state, "", path);', "window.history.pushState(s, t, u);",
+      'history["pushState"](s, t, u);', "h?.replaceState(s, t, u);", "const push = history . pushState;"])
+      expect(scanTitleAndHistory(ui, "ok();\n" + line + "\n"), line).toEqual([{ file: ui, line: 2, rule: "history" }]);
+    expect(scanTitleAndHistory("src/core/app/routes.ts", 'history.pushState(cleanHistoryState(null), "", routePath(route));')).toEqual([]);
+    for (const line of ["if (document.title === s) ok();", "const t = document.title;", "copy.asker.title = null;", "history.back();",
+      "const kept = cleanHistoryState(history.state);", "client.send(pushState());", "export function pushState(): Endpoint<PushState> {}"])
+      expect(scanTitleAndHistory(ui, line), line).toEqual([]);
+  });
+
+  // The one-read rule (7.6 item 5; P3 of the closing wave): the name is found in
+  // any form, and the three files that may hold it hold it no oftener than they
+  // do. The third never reads the served value: it gives the page's own digest
+  // the wire's key in a request body (W2's pre-flight ruling 1).
+  it("theServedDigestsNameIsFoundInEveryFormOutsideItsThreeFiles", () => {
+    const flow = "src/core/item/answerFlow.ts";
+    const found = [{ file: flow, line: 2, rule: "digest-read" }];
+    for (const line of ["const { display_digest } = item;", "const { display_digest: served } = item;", "const { id, display_digest = none } = item;",
+      'const KEY = "display_digest"; send(item[KEY]);', "const KEY = 'display_digest';", "const KEY = `display_digest`;",
+      "send({ id, display_digest: served });", "send(item?.display_digest);", "send(item . display_digest);", 'send(item["display_digest"]);',
+      "function pick(item: Pick<Item, \"display_digest\">) {}", "// the display_digest goes back as it came", "type Body = { display_digest: string };"])
+      expect(scanDigestRead(flow, "ok();\n" + line + "\n"), line).toEqual(found);
+    expect(scanDigestRead(flow, "ok();\nconst pick = ({ display_digest }: Item): string => display_digest;\n")).toEqual([...found, ...found]);
+    expect(scanDigestRead("src/ui/item/Row.tsx", "ok();\n<p>{item.display_digest}</p>\n")).toEqual([{ file: "src/ui/item/Row.tsx", line: 2, rule: "digest-read" }]);
+    for (const line of ["const displayDigest = await digestOfItem(item);", "const display_digests = 1;", "const my_display_digest = 1;", "send({ digest });"])
+      expect(scanDigestRead(flow, line), line).toEqual([]);
+    // digest.ts holds the name once, in its one comparison; the decoder thrice, in the type and in the line that reads the key.
+    const digest = "src/core/digest.ts", decoder = "src/core/wire/item.ts";
+    expect(scanDigestRead(digest, "return computed !== item.display_digest;\n")).toEqual([]);
+    expect(scanDigestRead(digest, "return computed !== item.display_digest;\nsend(item.display_digest);\nconst { display_digest } = item;\n"))
+      .toEqual([{ file: digest, line: 2, rule: "digest-read" }, { file: digest, line: 3, rule: "digest-read" }]);
+    const decoded = 'interface Item {\n  display_digest: string;\n}\nconst item = { display_digest: str(raw, "display_digest", path) };\n';
+    expect(scanDigestRead(decoder, decoded)).toEqual([]);
+    expect(scanDigestRead(decoder, decoded + "ok();\nsend(item.display_digest);\n")).toEqual([{ file: decoder, line: 6, rule: "digest-read" }]);
+    // endpoints.ts holds it seven times: in the three bodies' types, in the three functions that build them, and in Drop's body.
+    const calls = "src/core/net/endpoints.ts";
+    const bodies = ["Answer", "Reply", "HeldChat"].map((name) => "interface " + name + "Body { display_digest: string }\n"
+      + "function body(digest: string): " + name + "Body { return { display_digest: digest }; }\n").join("")
+      + "const dropped = { confirmed: true, display_digest: digest };\n";
+    expect(scanDigestRead(calls, bodies)).toEqual([]);
+    expect(scanDigestRead(calls, bodies + "send(item.display_digest);\n")).toEqual([{ file: calls, line: 8, rule: "digest-read" }]);
+    // And the file as it stands holds it exactly so often, none of them a member read off an item or a body.
+    const standing = readText(calls);
+    expect(standing.match(/(?<![\w$])display_digest(?![\w$])/g)).toHaveLength(7);
+    expect(standing).not.toMatch(/[.[]\s*["'`]?display_digest/);
+  });
+
+  // P8: the worker imports nothing but the push payload's type and check,
+  // which a later plan gives it, and reaches neither the key's database nor a
+  // call of the API. The two words are found wherever they stand, a comment
+  // included; the scan is of the worker's file and of no other.
+  it("theWorkerImportsNothingOfCoreButThePushCheck", () => {
+    const worker = "src/sw.ts";
+    expect(scanWorker(worker, 'ok();\nimport { x } from "./core/digest";\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
+    expect(scanWorker(worker, 'ok();\nimport "./core/wire/item";\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
+    expect(scanWorker(worker, 'import { checkPush } from "./core/push";')).toEqual([]);
+    expect(scanWorker(worker, 'ok();\nindexedDB.open("inbox")\n')).toEqual([{ file: worker, line: 2, rule: "worker-reach" }]);
+    expect(scanWorker(worker, 'ok();\nfetch("/v1/sync")\n')).toEqual([{ file: worker, line: 2, rule: "worker-reach" }]);
+    // Every way to ask for a module, as the import scan reads them, and a package as much as a file of core.
+    for (const line of ['export { x } from "./core/digest";', 'export * from "./core/lines";', 'import type { Item } from "./core/wire/item";',
+      'import { render } from "preact";', 'import { checkPush } from "./core/push/check";', 'import { checkPush } from "./core/push.ts";',
+      'const digest = await import("./core/digest");', 'import digest = require("./core/digest");', 'let item: import("./core/wire/item").Item;'])
+      expect(scanWorker(worker, "ok();\n" + line + "\n"), line).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
+    for (const line of ['import type { PushPayload } from "./core/push";', 'export { checkPush } from "./core/push";', "export {};",
+      'const BUNDLE = "__INBOX_BUNDLE_ID__";', 'self.addEventListener("install", (event) => event.waitUntil(caches.open("inbox-" + BUNDLE)));',
+      "const indexedDBs = 1; // the version v1 of /v10/"])
+      expect(scanWorker(worker, line), line).toEqual([]);
+    expect(scanWorker(worker, 'ok();\nimportScripts("/assets/more.js");\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
+    expect(scanWorker(worker, "ok();\n// never indexedDB, and no call under /v1/\n"))
+      .toEqual([{ file: worker, line: 2, rule: "worker-reach" }, { file: worker, line: 2, rule: "worker-reach" }]);
+    // The page's own files may do all of it: the rule is the worker's.
+    expect(scanWorker("src/main.tsx", 'import { openDb } from "./core/store/db";\nindexedDB.open("inbox");\nfetch("/v1/sync");\n')).toEqual([]);
+  });
+
+  // What W2 needs of the scans (its plan's row N5; its Review Focus 1 and 5).
+  // An answer takes the item that was shown, which one module makes: a cast to
+  // that type anywhere else would let a stored item through.
+  it("onlyCopiesMakesAShownItem", () => {
+    expect(scanShownCast("src/core/item/answerFlow.ts", "flow.answer(item as Shown<Item>, key)")).toEqual([expect.objectContaining({ rule: "shown-cast" })]);
+    expect(scanShownCast("src/ui/item/Panel.tsx", "const s = stored as  Shown <Item>;")).toHaveLength(1);
+    expect(scanShownCast("src/core/item/copies.ts", "return frozen as Shown<Item>;")).toEqual([]);
+    expect(scanShownCast("src/core/item/answerFlow.ts", "answer(shown: Shown<Item>, key: string): Promise<FlowResult>")).toEqual([]);
+  });
+
+  it("aCastToAShownItemIsFoundHoweverItIsWritten", () => {
+    const flow = "src/core/item/answerFlow.ts";
+    for (const line of ["flow.answer(item as unknown as Shown<Item>, key);", "const s = stored  as  Shown < Item >;", "const s = <Shown<Item>>stored;",
+      "const all = stored as Shown<Item>[];", "const all = stored as readonly Shown<Item>[];", "const by = kept as Map<string, Shown<Item>>;",
+      "const s = stored as copies.Shown<Item>;", "const s = stored as Shown;", "const s = (stored as Shown<Item>)!;"])
+      expect(scanShownCast(flow, "ok();\n" + line + "\n"), line).toEqual([{ file: flow, line: 2, rule: "shown-cast" }]);
+    // The finding is on the line that names the type.
+    expect(scanShownCast(flow, "ok();\nconst s = stored as\n  Shown<Item>;\n")).toEqual([{ file: flow, line: 3, rule: "shown-cast" }]);
+    expect(scanShownCast("src/ui/item/Panel.tsx", "ok();\nconst row = <Row item={stored as Shown<Item>} />;\n")).toEqual([{ file: "src/ui/item/Panel.tsx", line: 2, rule: "shown-cast" }]);
+    // The type where nothing is cast to it, a cast to another type, a word, a comment and a string.
+    for (const line of ["function digest(shown: Shown<Item>): Promise<string> { return digestOfItem(shown); }", "const copy: Shown<Item> = copies.show(item);",
+      "const kept = raw as Item;", "const s = stored as ShownItem;", "const s = stored as Unshown<Item>;", "const shown = stored satisfies Shown<Item>;",
+      "// never `stored as Shown<Item>`: only copies.ts makes one", 'const hint = "item as Shown<Item>";', "import type { Shown } from \"./copies\";"])
+      expect(scanShownCast(flow, line), line).toEqual([]);
+    expect(scanShownCast("src/styles/item.css", ".as Shown<Item> { margin: 0; }")).toEqual([]);
+  });
+
+  // An address is set in one place (core/markdown/links.ts, scanHref); what a
+  // component writes as an attribute is a route of the page's own.
+  it("anHrefInTheUiIsARouteOrGoesThroughLinks", () => {
+    expect(scanJsxHref("src/ui/markdown/Markdown.tsx", "<a href={span.dest}>")).toEqual([expect.objectContaining({ rule: "jsx-href" })]);
+    expect(scanJsxHref("src/ui/a.tsx", '<a href="https://example.com">')).toHaveLength(1);
+    expect(scanJsxHref("src/ui/a.tsx", "<a href={target.href}>")).toHaveLength(1);
+    expect(scanJsxHref("src/ui/a.tsx", "<a href={path}>")).toHaveLength(1);
+    expect(scanJsxHref("src/ui/App.tsx", '<a href={routePath({ name: "settings" })}>')).toEqual([]);
+    expect(scanJsxHref("src/ui/markdown/Markdown.tsx", "<a ref={(el) => el && setLinkTarget(el, target)}>")).toEqual([]);
+    expect(scanJsxHref("src/core/x.ts", "const href = 1;")).toEqual([]);
+  });
+
+  it("anHrefAttributeIsFoundHoweverItIsWritten", () => {
+    const ui = "src/ui/a.tsx";
+    for (const line of ["<a href = {path}>{L.open}</a>", "<a href={ path } />", "<a href />", "<a href={`/item/${tag}`} />", '<a href={"/stream"} />',
+      "<a href={ok ? routePath(route) : path} />", "<a href={(routePath(route))} />", "<a href={routes.routePath(route)} />", "<a href={routePath} />",
+      "<a href={routePath(route) + query} />", "<Link href={path} />", "<svg:a xlink:href={path} />", "<a class={L.row} data-testid={id} href={path} />"])
+      expect(scanJsxHref(ui, "ok();\n" + line + "\n"), line).toEqual([{ file: ui, line: 2, rule: "jsx-href" }]);
+    // The attribute on a line of its own is found on that line.
+    expect(scanJsxHref(ui, "<a\n  class={L.row}\n  href={path}\n/>")).toEqual([{ file: ui, line: 3, rule: "jsx-href" }]);
+    expect(scanJsxHref(ui, "<a\n  href={routePath({ name: entry.root })}\n  onClick={go}\n/>")).toEqual([]);
+    for (const line of ["<a href={routePath(route)} />", "<a href={ routePath ( route ) } />", "<a hreflang={lang} data-href={path} />", "const href = path;",
+      "const props = { href: path };", "if (a.href === path) ok();"])
+      expect(scanJsxHref(ui, line), line).toEqual([]);
+  });
+
+  it("a byte outside printable ASCII and LF is found", () => {
+    const bytes = (s: string) => new TextEncoder().encode(s);
+    for (const bad of ["a\tb", "a\r\n", "caf\u00e9", "a\u200bb", "x\u00a0y"]) expect(scanAscii("f", bytes(bad)), JSON.stringify(bad)).toHaveLength(1);
+    expect(scanAscii("f", bytes('const dot = "\\u00B7";\n'))).toEqual([]);
+    expect(scanAscii("f", bytes("ok\n\u00b7 and \u00b7\nok\n\tx\n"))).toEqual([{ file: "f", line: 2, rule: "ascii" }, { file: "f", line: 4, rule: "ascii" }]);
+    expect(scanAscii("f", new Uint8Array([0x7f]))).toHaveLength(1);
+    expect(scanAscii("f", new Uint8Array([0x20, 0x7e, 0x0a]))).toEqual([]);
+  });
+});
+
+describe("the project's own sources", () => {
+  // PR1 of the residual round: nothing under src is of a kind the scans below
+  // do not read. (Proved by a planted src/ui/x.js holding a bare import, which
+  // every other gate let through.)
+  it("everyFileUnderSrcIsOfAKindTheScansRead", () => {
+    expect(sources).toContain("src/styles/base.css");
+    expect(sources.flatMap((file) => scanKind(file))).toEqual([]);
+  });
+
+  it("the sources are clean", () => {
+    expect(sources).toContain("src/main.tsx");
+    expect(sources).toContain("src/sw.ts");
+    const findings: Finding[] = [];
+    for (const file of sources) {
+      const text = readText(file);
+      findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
+        ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text),
+        ...scanShownCast(file, text), ...scanJsxHref(file, text));
+    }
+    expect(findings).toEqual([]);
+  });
+
+  // P7 of the closing wave: the page's start reads its fragment's code through
+  // codeFromLocation, which knows the route; the fragment's own reading is
+  // named nowhere but in the file that holds both.
+  it("theFragmentsCodeIsReadThroughTheRoutesRuleAlone", () => {
+    const named = sources.filter((file) => /(?<![\w$])codeFromFragment(?![\w$])/.test(readText(file)));
+    expect(named).toEqual(["src/core/app/pairLink.ts"]);
+    expect(readText("src/main.tsx")).toContain("codeFromLocation(location.pathname, ");
+  });
+
+  // Playwright's report of a run, test-results/ and playwright-report/, is a
+  // tool's output as dist/ is, and no file of the project's: a test that
+  // failed leaves the page as it stood there, with whatever the page showed.
+  // (Proved by a planted test-results/planted/error-context.md holding U+00B7.)
+  //
+  // The pictures of the screenshot matrix are a tool's output too (the look
+  // plan's row C9): a file of e2e/screenshots itself whose name ends `.png`,
+  // which git ignores. The table beside them is the project's, and is read.
+  // (Proved by the matrix's own pictures, which failed this test until they
+  // were left out; and by a planted e2e/screenshots/planted.txt,
+  // e2e/screenshots/more/planted.png and e2e/planted.png, each holding U+00B7
+  // and each still found.)
+  //
+  // The app's four icons are the project's own files and are pictures (W5's
+  // row N17): each is left out by its path, and what scripts/make-icons.mjs
+  // drew into it is held by test/icons.test.ts. The manifest beside them is
+  // text, and is read. (Proved by the four files, which failed this test
+  // until they were left out; and by a planted public/icons/planted.png,
+  // public/icons/more/icon-192.png and public/planted.txt, each holding
+  // U+00B7 and each still found.)
+  it("every file this project writes is ASCII", () => {
+    const notOurs = ["node_modules/", "dist/", "test-results/", "playwright-report/", "test/fixtures/"];
+    const shot = /^e2e\/screenshots\/[^/]+\.png$/;
+    const icons = ["public/icons/icon-192.png", "public/icons/icon-512.png", "public/icons/icon-maskable-512.png", "public/icons/apple-touch-icon.png"];
+    const ours = listFiles(webRoot).filter((f) => !notOurs.some((directory) => f.startsWith(directory)) && f !== "package-lock.json" && !shot.test(f)
+      && !icons.includes(f));
+    expect(ours).toContain("package.json");
+    expect(ours).toContain("e2e/smoke.spec.ts");
+    expect(ours).toContain("e2e/screenshots/README.md");
+    expect(ours).toContain("public/manifest.webmanifest");
+    expect(ours).toContain("scripts/make-icons.mjs");
+    expect(listFiles(webRoot).filter((f) => icons.includes(f))).toHaveLength(4);     // each name left out is a file that is there
+    expect(ours.flatMap((f) => scanAscii(f, readBytes(f)))).toEqual([]);
+  });
+
+  it("core compiles without the DOM library", () => {
+    const done = run(nodePath, ["node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.core.json"], { cwd: webRoot });
+    expect(done.stdout + done.stderr).toBe("");
+    expect(done.status).toBe(0);
+  }, 120000);
+
+  // A package's types, or a reference to a library, could bring the DOM's names
+  // back into that compile and leave it passing: the program is read as well.
+  // The worker's one file is of that program too (Task 26): its scope has a name in the worker's library alone.
+  it("core's program is core's own files and TypeScript's libraries, the DOM's not among them", () => {
+    const done = run(nodePath, ["node_modules/typescript/bin/tsc", "-p", "tsconfig.core.json", "--listFilesOnly"], { cwd: webRoot });
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    const files = done.stdout.split("\n").filter((f) => f !== "");
+    const libraries = files.filter((f) => /\/node_modules\/typescript\/lib\/lib\.[a-z0-9.]+\.d\.ts$/.test(f));
+    expect(libraries.some((f) => f.endsWith("/lib.webworker.d.ts"))).toBe(true);
+    expect(libraries.filter((f) => f.includes("/lib.dom."))).toEqual([]);
+    const own = files.filter((f) => !f.includes("/node_modules/") && (f.includes("/src/core/") || f.endsWith("/src/sw.ts")));
+    expect(own.some((f) => f.endsWith("/src/core/observe.ts"))).toBe(true);
+    expect(own.filter((f) => !f.includes("/src/core/")).map((f) => f.slice(f.lastIndexOf("/src/")))).toEqual(["/src/sw.ts"]);
+    expect(files.filter((f) => !libraries.includes(f) && !own.includes(f))).toEqual([]);
+  }, 120000);
+});

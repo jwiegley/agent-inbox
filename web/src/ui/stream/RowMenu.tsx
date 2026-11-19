@@ -1,0 +1,91 @@
+// A row's menu (S5.6; the look-and-feel addendum, 4.7): what the native long
+// press gave, both swipes' actions and then Open pane, Not a question and
+// Copy id, each a row button under its own words. The actions are core's
+// (stream/rowActions.ts), and so is each one's name; what an action does is
+// the screen's, which is handed each press with its click's own count. It is the look's panel, and where it stands is its row's to
+// say (stream.css). It is a function of its props and keeps nothing. Which
+// of its items takes the focus as it opens is said here (menuFocus): the
+// first that starts no write.
+//
+// A chat's Done for now is the chat's own screen's, and is drawn nowhere
+// here: neither as an item of the menu nor as a button of the row.
+import type { VNode } from "preact";
+import { more } from "../../core/lines";
+import { rowActionName, startsWrite } from "../../core/stream/rowActions";
+import type { RowAction } from "../../core/stream/rowActions";
+import type { IconName } from "../icons";
+import { Button } from "../look/Button";
+
+// What `data-action` says of an action, on a row's button and on a menu's
+// item: `answer:<key>` for an answer, and one word for any other.
+export function actionCode(action: RowAction): string {
+  switch (action.type) {
+    case "answer": return "answer:" + action.key;
+    case "more": return "more";
+    case "open": return "open";
+    case "read": return "read";
+    case "chat": return "chat";
+    case "openPane": return "pane";
+    case "notAQuestion": return "noise";
+    case "copyId": return "copy";
+    case "doneForNow": return "done";
+  }
+}
+
+// The actions of `actions` that a row and its menu draw: all but a chat's Done for now.
+export function drawnActions(actions: readonly RowAction[]): RowAction[] {
+  return actions.filter((action) => action.type !== "doneForNow");
+}
+
+// Whether an action starts a write to hera is core's to say (rowActions.ts),
+// since the list's stillness reads it too; the rows' drawings take it here.
+export { startsWrite };
+
+// The item of the menu of `actions` that takes the focus as the menu opens,
+// by its code: the first that starts no write, so that a key which reaches
+// the menu before John has looked at it, as a Return held on More would,
+// presses no answer, no Mark read, no Chat and no Not a question. Every menu
+// of a row ends with Copy id, so there is one; null for a menu of writes
+// alone, which then takes no focus.
+export function menuFocus(actions: readonly RowAction[]): string | null {
+  const first = drawnActions(actions).find((action) => !startsWrite(action));
+  return first === undefined ? null : actionCode(first);
+}
+
+// The look's icon for an action that has one (the addendum, section 9).
+export function actionIcon(action: RowAction): IconName | undefined {
+  switch (action.type) {
+    case "read": return "check";
+    case "chat": return "chat";
+    case "openPane": return "pane";
+    case "copyId": return "copy";
+    default: return undefined;
+  }
+}
+
+export interface RowMenuProps {
+  // The row's menu, as rowActions gives it.
+  actions: readonly RowAction[];
+  // The row's writes wait (Row's `busy`): the items that start one wait.
+  busy: boolean;
+  // A press on an item, with the count of its click (the event's `detail`).
+  onAct: (action: RowAction, clicks: number) => void;
+}
+
+export function RowMenu({ actions, busy, onAct }: RowMenuProps): VNode {
+  const focus = menuFocus(actions);
+  return (
+    <div class="menu" role="group" aria-label={more} data-testid="row-menu">
+      {drawnActions(actions).map((action) => {
+        const code = actionCode(action);
+        // The item that takes the focus as the menu opens says so, for the screen that puts the focus there.
+        const data: Readonly<Record<string, string>> = code === focus ? { action: code, focus: "true" } : { action: code };
+        return (
+          <Button key={code} variants={["row"]} icon={actionIcon(action)} testid="menu-item" data={data} busy={busy && startsWrite(action)} onClick={(event) => onAct(action, event.detail)}>
+            {rowActionName(action)}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}

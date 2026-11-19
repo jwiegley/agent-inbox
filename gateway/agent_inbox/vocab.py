@@ -13,7 +13,8 @@ from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
 REPLY_MOST = 2000
 
 # C11.1: each code's status and the first line of its row. The row of `device_pending` has a second line,
-# DEVICE_PENDING_APPROVE, and the row of `already_answered` has six, which are `_WINNER_LINES`.
+# DEVICE_PENDING_APPROVE, the row of `breaker_tripped` a second, BREAKER_TRIPPED_WEB, and the row of
+# `already_answered` has six, which are `_WINNER_LINES`.
 REFUSALS: dict[str, tuple[int, str]] = {
     "malformed": (400, "Malformed request."),
     "ha_action": (400, "Notification answer refused: its action is not the inbox's."),
@@ -57,6 +58,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "nonce_invalid": (409, "That button no longer works."),
     "nonce_used": (409, "That button was already used."),
     "nonce_expired": (409, "That button has expired."),
+    "push_off": (409, "Web push is not set up on hera."),  # C7.10: a call of web push while it is not configured
     "resync": (410, "Too far behind: reloading."),
     "too_large": (413, "Request too large."),
     "idempotency_mismatch": (422, "That answer was already sent with different content."),
@@ -85,6 +87,10 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "unknown_commit": (422, "Unknown commit."),
     "review_altered": (422, "Masked or invisible content in the diff: approve it at hera's terminal."),
     "invalid_hold": (422, "The hold must be 0 to 10 seconds."),
+    # C7.10: a subscription whose endpoint's host is outside the allow-list, and a test asked of a device that holds
+    # no subscription.
+    "push_host_refused": (422, "This browser's push service is not one hera sends to."),
+    "no_subscription": (422, "Web push is not on for this browser."),
     "rate_limited": (429, "Too many requests: wait {n} s."),
     "device_rate": (429, "Too many answers in a minute: wait a moment."),
     "refresh_too_soon": (429, "A refresh was asked for in the last 6 hours."),
@@ -97,6 +103,10 @@ REFUSALS: dict[str, tuple[int, str]] = {
 }
 # The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
 DEVICE_PENDING_APPROVE = "Approve this device from an enrolled one."
+# The second line of `breaker_tripped`'s row, the web mode's (C0.7): a web device has no roster key, so no device
+# clears the breaker there, and the line names the reset that there is, the terminal's (C3.6, CC-83).
+BREAKER_TRIPPED_WEB = ("Answers paused: too many in a short time. "
+                       "Reset it at hera's terminal: agent-inbox breaker reset.")
 
 # The lines of `not_answerable` and `needs_pane` without their closing period, which is how an item's own fields carry
 # them: the reason of a disabled escape (C1.2's own example) and `marks.needs_pane`. Each is taken from its refusal, so
@@ -255,6 +265,7 @@ NOTICE_ASKS: dict[str, str] = {
     "ha-limit": "Home Assistant's limit: {n} of 500 today",
     "ha-refused": "Notification answer refused: {what}",
     "ha-unsent": "Gateway restarted with {n} unsent notifications",
+    "push-down": "Web push down since {time}",  # C7.10: every device that holds a push subscription is in its outage
 }
 # C11.8: the ask of a notice whose `{n}` is 1, for each check whose row gives that form.
 NOTICE_ASKS_ONE: dict[str, str] = {
@@ -299,8 +310,9 @@ AUTOMATION_LINES: tuple[str, str] = ("Not sent: hera did not answer", "Not sent:
 # row's own order: the title's kind label; the title, with and without the asker's title, the second and the fourth
 # for a risky or protected item; an option of the body's options line, the second for the recommended one; the body's
 # default line; a Positron item's body; the body of an item that does not fit; an answer button, the third and the
-# fourth for the recommended option; the other buttons; the summary's title; and the summary's body, the first two
-# when all its items are on one host and none is Positron's.
+# fourth for the recommended option; the other buttons; the summary's title; the summary's body, the first two when
+# all its items are on one host and none is Positron's; and the body of a web push test (C7.10), whose title is the
+# summary's.
 NOTIFICATION: dict[str, tuple[str, ...]] = {
     "kind": ("POLL", "YES/NO", "CHAT", "NOTICE"),
     "title": ("{kind} · {title} · {host}", "{kind} ! · {title} · {host}", "{kind} · {host}", "{kind} ! · {host}"),
@@ -314,6 +326,17 @@ NOTIFICATION: dict[str, tuple[str, ...]] = {
     "summary_title": ("Agent inbox",),
     "summary": ("{n} blocking items from {host}", "1 blocking item from {host}", "{n} blocking items",
                 "1 blocking item"),
+    "push_test": ("Notifications are on for this browser.",),
+}
+# C11.13, the terminal's line once it has revoked the device that is the notifier's phone, by `agent-inbox revoke`
+# or by `pair`'s offer (C3.6, C6.1), in the table's row order: the first where gateway.toml's `ha_iphone` holds that
+# device's id, and the second where it holds a pairing's name (C7.6). `{id}` is the revoked device's id and `{name}`
+# the name as the key holds it.
+PHONE_REVOKED: dict[str, str] = {
+    "id": "{id} was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key names an "
+          "active device",
+    "name": "{id} was the phone, which ha_iphone names as {name}: Home Assistant's notifications are off until a "
+            "browser is paired under that name",
 }
 # C11.11's first row by the item's kind: the `{kind}` of a notification's title.
 KIND_LABELS: dict[str, str] = {"poll": "POLL", "yesno": "YES/NO", "chat": "CHAT", "notice": "NOTICE"}
@@ -421,11 +444,15 @@ def roster_guard_words(guard: str, platform: str) -> str:
 
 def pair_confirm_prompt(shown: str, name: str, platform: str, guard: str, was: str | None = None) -> str:
     """`Confirm on Mac (macos, roster key: login password, was Apple Watch): 239 620 matches? [y/N] `: `was` is the
-    guard a rekey replaces, named only when it differs from `guard`."""
-    key = roster_guard_words(guard, platform)
-    if was is not None and was != guard:
-        key += f", was {roster_guard_words(was, platform)}"
-    return f"Confirm on {' '.join(name.split())} ({platform}, roster key: {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
+    guard a rekey replaces, named only when it differs from `guard`. For the guard `none`, a `web` device's, which
+    has no roster key and no rekey (C6.3): `Confirm on Phone Safari (web, no roster key): 239 620 matches? [y/N] `."""
+    if guard == "none":
+        key = "no roster key"
+    else:
+        key = f"roster key: {roster_guard_words(guard, platform)}"
+        if was is not None and was != guard:
+            key += f", was {roster_guard_words(was, platform)}"
+    return f"Confirm on {' '.join(name.split())} ({platform}, {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
 
 
 def line(template: str, tz: str, **args: object) -> str:
@@ -471,20 +498,24 @@ def already_answered_line(winner: dict, device_names: dict[str, str], tz: str, *
     return line(template, tz, **values)
 
 
-def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None) -> tuple[int, dict]:
+def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None, *,
+               web: bool = False) -> tuple[int, dict]:
     """The status and the body of C0.6 for `err`, with `err.extra` beside `error`. `args` repeats `err.args_`, save a
     Positron item's title and default (`args.positron` true): C1.6 lets a Positron item's words out in four calls
     only, and a refusal is none of them (the coordinator's ruling on Task 3). `reason` is the code's line of REFUSALS
     filled from those same args, a Positron item's `{title}` reading `Positron item`, so that neither word reaches a
     line either (the coordinator's ruling on Task 12). A `device_pending` that awaits only an enrolled device's
     approval (C6.4) takes the line for that, and an `already_answered` with a `winner` takes the winner's own line,
-    naming a device by `device_names`. A code that REFUSALS lacks, or a line with a placeholder that has no value, is
-    a KeyError."""
+    naming a device by `device_names`. With `web`, for a gateway in the web mode (C0.7), a `breaker_tripped` takes
+    its row's second line, BREAKER_TRIPPED_WEB, and every other code its line as ever. A code that REFUSALS lacks,
+    or a line with a placeholder that has no value, is a KeyError."""
     status, template = REFUSALS[err.code]
     args, positron = err.args_, err.args_.get("positron")
     shown = {name: value for name, value in args.items() if not (positron and name in _POSITRON_WORDS)}
     if err.code == "device_pending" and tuple(args.get("awaiting") or ()) == ("device",):
         template = DEVICE_PENDING_APPROVE
+    if err.code == "breaker_tripped" and web:
+        template = BREAKER_TRIPPED_WEB
     winner = err.extra.get("winner")
     if err.code == "already_answered" and winner:
         reason = already_answered_line(winner, device_names or {}, tz, **shown)

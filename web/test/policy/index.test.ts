@@ -1,0 +1,69 @@
+// P10 and P5, read from the index as it is written: no translation invited,
+// one module script, nothing inline and nothing from another origin; the two
+// theme-color metas of 9.1, which hold the tokens' two page colours; and the
+// two links of 9.1, the manifest's and the touch icon's.
+import { describe, expect, it } from "vitest";
+import { parseTokens } from "../support/css";
+import { readText } from "../support/node";
+import { scanHtml, scriptsOf } from "./scan";
+
+describe("index.html (P10, P5)", () => {
+  it("the index invites no translation and loads one module (P10, P5)", () => {
+    const html = readText("index.html");
+    expect(html).toMatch(/<html lang="en" translate="no">/);
+    expect(html).toContain('<meta charset="utf-8">');
+    expect(html).toContain('<meta name="google" content="notranslate">');
+    expect(html).toContain('<meta name="inbox-bundle" content="__INBOX_BUNDLE_ID__">');
+    expect(html.split("__INBOX_BUNDLE_ID__").length).toBe(2);                 // once
+    expect(scriptsOf(html)).toEqual(['<script type="module" src="/src/main.tsx">']);
+    expect(html).toContain("<title>Inbox</title>");
+    expect(scanHtml("index.html", html)).toEqual([]);
+  });
+
+  // The foundation's index held no link at all. It holds two since the
+  // manifest (9.1): the manifest's and the touch icon's, in that order, each
+  // a path of the gateway's own origin, and no third in any case of its
+  // letters. A style sheet is the build's to link, and nothing is loaded ahead.
+  it("theIndexLinksTheManifestAndTheTouchIconAndNothingElse", () => {
+    const html = readText("index.html");
+    expect(html.match(/<link\b[^>]*>/g)).toEqual(['<link rel="manifest" href="/manifest.webmanifest">', '<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">']);
+    expect(html.match(/<link\b/gi)).toHaveLength(2);
+    expect(html.indexOf("<link")).toBeGreaterThan(html.indexOf("<head>"));
+    expect(html.lastIndexOf("<link")).toBeLessThan(html.indexOf("</head>"));
+    // A third link is found, whatever its case.
+    for (const planted of ['<link rel="stylesheet" href="/x.css">', '<LINK rel="icon" href="/icons/icon-192.png">'])
+      expect(html.replace("</head>", planted + "\n</head>").match(/<link\b/gi), planted).toHaveLength(3);
+  });
+
+  it("the two theme-color metas are the tokens' page colours (9.1, A2.2)", () => {
+    const html = readText("index.html");
+    const t = parseTokens(readText("src/styles/tokens.css"));
+    expect(html).toContain('<meta name="theme-color" media="(prefers-color-scheme: light)" content="' + t.light["--bg"] + '">');
+    expect(html).toContain('<meta name="theme-color" media="(prefers-color-scheme: dark)" content="' + t.dark["--bg"] + '">');
+    expect(html.match(/name="theme-color"/g)).toHaveLength(2);
+  });
+
+  // HTML reads the names of its elements and attributes without regard to
+  // case, so what the index may not hold is found in any case (P5 of the
+  // closing wave; the same two functions read the index the build emits).
+  it("whatTheIndexMayNotHoldIsFoundWhateverTheCaseOfItsLetters", () => {
+    const clean = readText("index.html");
+    const planted = (line: string): string => clean.replace("<body>\n", "<body>\n" + line + "\n");
+    expect(planted("<p>")).not.toBe(clean);
+    const cases: [string, string][] = [
+      ["<style>p{}</style>", "style"], ["<STYLE>p{}</STYLE>", "style"], ['<p style="color:red">', "style"], ['<p STYLE = "color:red">', "style"],
+      ['<body onload="x()">', "handler"], ['<body onLoad="x()">', "handler"], ['<img src="/a.png"\nONERROR="x()">', "handler"],
+      ['<img src="https://cdn.example/a.png">', "origin"], ['<img src="HTTP://cdn.example/a.png">', "origin"],
+      ['<base href="/x/">', "base"], ['<BASE href="/x/">', "base"], ['<iframe src="/x">', "iframe"], ['<IFrame src="/x">', "iframe"],
+      ['<img src="data:image/png;base64,AAAA">', "data:"], ['<img src="DATA:image/png;base64,AAAA">', "data:"],
+      ['<link rel="modulepreload" href="/assets/a.js">', "modulepreload"], ['<link rel="ModulePreload" href="/assets/a.js">', "modulepreload"],
+    ];
+    // Each is found on the line it was planted at; a name on a line of its own is found from the white space before it.
+    for (const [line, rule] of cases)
+      expect(scanHtml("index.html", planted(line)), line).toEqual([{ file: "index.html", line: 15, rule }]);
+    expect(scanHtml("index.html", planted('<iframe SrcDoc="x">')).map((f) => f.rule)).toEqual(["iframe", "srcdoc"]);
+    for (const line of ["<script>window.x = 1;</script>", "<SCRIPT>window.x = 1;</SCRIPT>", '<Script src="/x.js"></Script>'])
+      expect(scriptsOf(planted(line)), line).toHaveLength(2);
+    expect(scriptsOf(planted("<SCRIPT>window.x = 1;</SCRIPT>"))[0]).toBe("<SCRIPT>window.x = 1;");
+  });
+});

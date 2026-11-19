@@ -1,0 +1,79 @@
+// The notice line's rules (the look-and-feel addendum, 4.9): one passing
+// line for what belongs to no single thing on screen. A notice stays until
+// the next replaces it, and none is queued behind another. One in the success
+// tone lapses four seconds after it was shown, and only if it is still the
+// notice shown then; the same words shown again are another notice, with
+// four seconds of their own. One tied to a condition goes when the condition
+// ends, unless a newer one replaced it. A refusal's line is given to `show`
+// as the gateway wrote it.
+//
+// What is never given to the board is every caller's rule (12.2): an outcome
+// that has a home (the strip, a message's delivery line, a field's status
+// line) is drawn there, and not repeated here.
+import { Cell } from "./observe";
+
+// The strip's three: `neutral` in the text's colour, `success` in the ok's, `warning` in the attention's.
+export type Tone = "neutral" | "success" | "warning";
+
+// What the line shows: `text` is null while there is no notice, and the tone is then `neutral`.
+export interface NoticeView { text: string | null; tone: Tone }
+
+// How long a notice in the success tone is shown.
+export const SUCCESS_LAPSE_MS = 4_000;
+
+// The view while there is no notice.
+const NONE: NoticeView = { text: null, tone: "neutral" };
+
+export class NoticeBoard {
+  // The notice shown. Each notice is a view of its own, so that the one shown is told from another of the same words.
+  readonly view = new Cell<NoticeView>(NONE);
+  readonly #setTimeout: (fn: () => void, ms: number) => unknown;
+  readonly #clearTimeout: (id: unknown) => void;
+  // The timer of the success shown, while there is one.
+  #lapse: { readonly id: unknown } | null = null;
+
+  constructor(deps: { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (id: unknown) => void }) {
+    this.#setTimeout = deps.setTimeout;
+    this.#clearTimeout = deps.clearTimeout;
+  }
+
+  // Shows a notice in place of whatever is shown.
+  show(text: string, tone: Tone): void {
+    this.#put(text, tone);
+  }
+
+  // Shows a notice tied to a condition. The function returned ends the
+  // condition: it removes the notice, and only if it is still the one shown.
+  showWhile(text: string, tone: Tone): () => void {
+    const shown = this.#put(text, tone);
+    return () => this.#remove(shown);
+  }
+
+  // Removes whatever is shown.
+  clear(): void {
+    this.#replace(NONE);
+  }
+
+  // Puts a notice in place of whatever is shown, and gives the view it is shown as.
+  #put(text: string, tone: Tone): NoticeView {
+    const shown: NoticeView = { text, tone };
+    this.#replace(shown);
+    if (tone === "success") this.#lapse = { id: this.#setTimeout(() => this.#remove(shown), SUCCESS_LAPSE_MS) };
+    return shown;
+  }
+
+  // Removes `shown` if it is still the notice shown; a newer one stays. A
+  // success that lapses is removed by its own timer, which has run by then.
+  #remove(shown: NoticeView): void {
+    if (this.view.get() === shown) this.#replace(NONE);
+  }
+
+  // The one place the view changes. What was shown takes its timer with it, so that none outlives its notice.
+  #replace(next: NoticeView): void {
+    if (this.#lapse !== null) {
+      this.#clearTimeout(this.#lapse.id);
+      this.#lapse = null;
+    }
+    this.view.set(next);
+  }
+}

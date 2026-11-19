@@ -9,9 +9,12 @@ or the keychain.
 - **Its webhook** (`app`, `serve`), `http://127.0.0.1:7445/api/webhook/<id>`, POST only, takes a body as the
   package's script takes it (`hapackage.problems`), answers 200 whatever the result, as Home Assistant's webhook
   does, and for a body with problems posts the script's own `invalid_call` report (`hapackage.refusal_payload`) and
-  shows nothing. A body is read as JSON only where the request's Content-Type holds `json`, as the webhook's
-  trigger gives the script `trigger.json` only then: under any other type it is no call (C7.2). The served fake
-  answers first and reports afterwards, as the webhook answers at once and the script runs from there (`serve`).
+  shows nothing. A body's link is read by the configuration's origin (`link_re`), `<origin>/item/<tag>` or
+  `<origin>/stream`, and with no origin as the native app's, since the package's own pattern takes production's
+  origin alone (C7.2); every other pattern is the package's own. A body is read as JSON only where the request's
+  Content-Type holds `json`, as the webhook's trigger gives the script `trigger.json` only then: under any other
+  type it is no call (C7.2). The served fake answers first and reports afterwards, as the webhook answers at once
+  and the script runs from there (`serve`).
 - **Its record**, `<state>/fleet/ha/calls.jsonl` (`record`, `calls`), one line for each call
   (`{"at", "call", "problems"}`), each tap (`{"at", "tap": {"tag", "button", "action", "watch"}, "status", "response",
   "fallback"}`) and each report (`{"at", "report": {"kind", "detail"}, "status", "response"}`). It holds nonces, as
@@ -23,7 +26,8 @@ or the keychain.
   `rest_command` does, as JSON only where its content type is `application/json` (`_body`); **a report** (`report`)
   posts C7.4's body as the package would (`hapackage.report_payload`). Both carry the header secret and go to the
   gateway's LAN listener, its certificate verified against the development `ca.pem` as `rest_command` verifies it
-  (CC-2), or through the `post` a test gives.
+  (CC-2); to a gateway in `loopback` mode, which has no certificate, in plain HTTP to its one listener,
+  `http://127.0.0.1:<port>` (C4.6, CC-82); or through the `post` a test gives.
 - **What is written here by hand**, from C7.3, and not rendered from the package: which taps the automation keeps
   (`tap`: every button's but Later's and Open's, where the automation asks its condition), its reading of the
   response (`_fallback`) and the tag of its line (`standing`). `tests/test_fakeha.py` holds these to C7.3, and the
@@ -50,7 +54,7 @@ import aiohttp
 from aiohttp import web
 
 from agent_inbox.clock import ts
-from agent_inbox.config import WEBHOOK_FILE, Config, parse_webhook, replace_file
+from agent_inbox.config import LOOPBACK, WEBHOOK_FILE, Config, parse_webhook, replace_file
 from agent_inbox.devfleet import fleet, hapackage
 from agent_inbox.devfleet.fleet import FleetError
 from agent_inbox.vocab import AUTOMATION_LINES
@@ -105,6 +109,13 @@ def _rendered(render: Callable, *given: object):
         return render(*given)
     except hapackage.Unavailable as err:
         raise FleetError(f"the fake Home Assistant cannot run: {err}") from err
+
+
+def link_re(cfg: Config) -> str:
+    """The pattern the fake reads a body's link by (C4.6): that of the links which a gateway of this configuration
+    composes, under its `origin`, or the native app's where it has none (`hapackage.link_re_for`). It stands in the
+    place of the package's own, which takes production's origin alone (C7.2)."""
+    return hapackage.link_re_for(cfg.origin)
 
 
 def ready(cfg: Config) -> None:
@@ -211,9 +222,12 @@ def _secret(cfg: Config) -> str:
 
 async def _post(cfg: Config, path: str, payload: str, secret: str, post) -> Reply:
     """Post `payload`, a `rest_command`'s rendered payload, to the gateway's `path` as the package's `rest_command`
-    does: as JSON, with the header secret, to the LAN listener, its certificate verified against the development
-    `ca.pem`, 20 s at most; or through `post`, a test's client (`TestClient.post`). The status and the body, None
-    where it is no JSON object served as JSON (`_body`); `(None, None)` where no response came."""
+    does: as JSON, with the header secret, 20 s at most. In `addresses` mode to the LAN listener over TLS, its
+    certificate verified against the development `ca.pem`, a FleetError where there is none yet; in `loopback` mode
+    to the one listener, `http://127.0.0.1:<port>`, in plain HTTP, since that gateway makes no certificate: no
+    `ca.pem` is read and none verified (C4.6, CC-82); or through `post`, a test's client (`TestClient.post`). The
+    status and the body, None where it is no JSON object served as JSON (`_body`); `(None, None)` where no response
+    came."""
     data, headers = payload.encode("utf-8"), {SECRET_HEADER: secret, "Content-Type": "application/json"}
     if post is not None:
         try:
@@ -221,14 +235,16 @@ async def _post(cfg: Config, path: str, payload: str, secret: str, post) -> Repl
             return reply.status, await _body(reply)
         except (aiohttp.ClientError, OSError, TimeoutError):
             return None, None
-    ca = cfg.tls_dir / "ca.pem"
-    if not ca.is_file():
-        raise FleetError(f"no {ca}: the development gateway makes its certificate at its first start")
-    verified = ssl.create_default_context(cafile=ca)
+    if cfg.listen == "loopback":
+        address, tls = f"http://{LOOPBACK}:{cfg.port}{path}", {}  # plain HTTP: no context is given, and none is made
+    else:
+        ca = cfg.tls_dir / "ca.pem"
+        if not ca.is_file():
+            raise FleetError(f"no {ca}: the development gateway makes its certificate at its first start")
+        address, tls = f"https://{cfg.lan}:{cfg.port}{path}", {"ssl": ssl.create_default_context(cafile=ca)}
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_S)) as session:
-            async with session.post(f"https://{cfg.lan}:{cfg.port}{path}", data=data, headers=headers,
-                                    ssl=verified) as reply:
+            async with session.post(address, data=data, headers=headers, **tls) as reply:
                 return reply.status, await _body(reply)
     except (aiohttp.ClientError, OSError, TimeoutError):
         return None, None
@@ -326,19 +342,21 @@ async def report(cfg: Config, kind: str, detail: str = "", post=None) -> int:
 
 def app(cfg: Config, report: Report) -> web.Application:
     """The fake's webhook, at the path of the address in `ha-webhook-url` (`prepare`), POST only. A body is read as
-    the script reads it (`hapackage.problems`), recorded, and answered 200 whatever the result; one with problems is
-    reported, `report` given the script's own `invalid_call` body, and shows nothing. A body that is not a JSON
-    object, and any body of a request whose Content-Type does not hold `json`, which Home Assistant's webhook does
-    not read as JSON, is recorded with `call` null and the problem `call`, and reported as any other. A POST to any
-    other id is answered 200 and not recorded, as Home Assistant answers one. `report` may be a coroutine function
-    or a plain one, and has returned, a coroutine's work done, before the 200 goes: a `report` whose work is to
-    follow the answer, as the script's follows the webhook's, starts it and returns (`serve`)."""
+    the script reads it (`hapackage.problems`), its link by this configuration's origin (`link_re`), recorded, and
+    answered 200 whatever the result; one with problems is reported, `report` given the script's own `invalid_call`
+    body, made with the same pattern, and shows nothing. A body that is not a JSON object, and any body of a request
+    whose Content-Type does not hold `json`, which Home Assistant's webhook does not read as JSON, is recorded with
+    `call` null and the problem `call`, and reported as any other. A POST to any other id is answered 200 and not
+    recorded, as Home Assistant answers one. `report` may be a coroutine function or a plain one, and has returned, a
+    coroutine's work done, before the 200 goes: a `report` whose work is to follow the answer, as the script's
+    follows the webhook's, starts it and returns (`serve`)."""
     fleet._development(cfg)
     _, address = prepare(cfg)
     try:
         path = parse_webhook(address).path
     except ValueError as err:
         raise FleetError(f"{cfg.state_dir / WEBHOOK_FILE}: {err}; remove it and dev-fleet ha makes it again") from None
+    pattern = link_re(cfg)
 
     async def webhook(request: web.Request) -> web.Response:
         if not secrets.compare_digest(request.path.encode(), path.encode()):
@@ -347,10 +365,10 @@ def app(cfg: Config, report: Report) -> web.Application:
         if "json" in request.headers.get("Content-Type", ""):
             with suppress(ValueError, RecursionError):
                 call = json.loads(await request.read())
-        problems = hapackage.problems(call)
+        problems = hapackage.problems(call, pattern)
         record(cfg, {"at": ts(time.time()), "call": call if isinstance(call, dict) else None, "problems": problems})
         if problems:
-            told = report(json.loads(hapackage.refusal_payload(call)))
+            told = report(json.loads(hapackage.refusal_payload(call, pattern)))
             if inspect.isawaitable(told):
                 await told
         return web.Response()
@@ -363,7 +381,8 @@ def app(cfg: Config, report: Report) -> web.Application:
 async def serve(cfg: Config) -> None:
     """Serve the fake's webhook on 127.0.0.1's `PORT` until cancelled, as `dev-fleet ha` does until Ctrl-C. Its
     reports go to the gateway's `/v1/ha/report` as the package's do (`_post`), and one that gets no answer, or that
-    finds no certificate because no gateway has started yet, is let go, as the script lets it (`continue_on_error`).
+    finds no certificate because no gateway in `addresses` mode has started yet, is let go, as the script lets it
+    (`continue_on_error`).
 
     A report goes after the webhook has answered the call it is about, as Home Assistant's webhook answers at once
     and the script runs from there: the handler starts the report as a task of its own and answers without waiting

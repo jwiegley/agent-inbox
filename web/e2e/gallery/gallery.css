@@ -1,0 +1,41 @@
+/* The gallery's own page (the look plan's Task 11): where its sections
+   stand, and nothing of the look. Every colour, size of type and radius on
+   the page is the app's sheets'; this sheet sets none, and its lengths are
+   the tokens of space. The app's page never scrolls, so the gallery scrolls
+   in a box of its own. A state that is a page stands in the app's own fixed
+   root, over this box. */
+.gallery {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  padding: var(--s-6);
+}
+
+/* Every icon: its three sizes and then its name, a line to each, in as many columns as fit. */
+.gallery-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: var(--s-4) var(--s-6);
+}
+
+.gallery-icon {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+/* Several things of one state, side by side, on as many lines as they need. */
+.gallery-set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+/* A narrow place, for what must wrap or scroll inside itself. */
+.gallery-narrow {
+  width: 16rem;
+}

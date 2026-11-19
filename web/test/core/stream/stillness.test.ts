@@ -1,0 +1,715 @@
+// The stillness of the stream's list (S5.7; the screens' review, U13, U1, U2
+// and U17): a control that starts a write takes nothing for a settle time
+// after its row came to its place. The tests are this plan's own, over a real
+// StreamModel, DrawnStream and streamScreen on the wire samples, drawn as the
+// stream's screen draws them; the clock is a number the test moves.
+import { describe, expect, it } from "vitest";
+import { DrawnStream } from "../../../src/core/stream/drawn";
+import { NO_MARKS } from "../../../src/core/stream/local";
+import type { LocalState } from "../../../src/core/stream/local";
+import { StreamModel } from "../../../src/core/stream/model";
+import { offeredWrites, rowActions } from "../../../src/core/stream/rowActions";
+import { streamScreen } from "../../../src/core/stream/screen";
+import type { ScreenRow } from "../../../src/core/stream/screen";
+import { CHANGED_SETTLE_MS, LIST_SETTLE_MS, menuStands, placesIn, placesOf, RowStillness } from "../../../src/core/stream/stillness";
+import type { RowPress } from "../../../src/core/stream/stillness";
+import { decodeHealth } from "../../../src/core/wire/health";
+import type { Health } from "../../../src/core/wire/health";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item, ItemOption } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { T0 } from "../../support/keys";
+import { fixture } from "../../support/node";
+
+const LA = "America/Los_Angeles";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+const POLL = "qna:2b3b5c56de32", SECOND = "qna:aaaaaaaaaaaa", THIRD = "qna:bbbbbbbbbbbb", NOTICE = "page:0123456789abcdef0123456789abcdef", CLIO_MENU = "qna:c1c2c3c4c5c6";
+const counts = { unread: 3, blocking: 3, rest: 0, badge: 3, check: 0, unreachable: {} };
+// clio unreachable, as a sync serves it.
+const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":1,"blocking_items":1}]}'));
+
+// Three routine polls one after the other in the blocking run, each with the same three options.
+const first = item("c17-poll");
+const second = item("c17-poll", { id: SECOND, tag: "aaaaaaaaaaaaaaaa", since: "2026-11-07T22:09:10.000Z" });
+const third = item("c17-poll", { id: THIRD, tag: "bbbbbbbbbbbbbbbb", since: "2026-11-07T22:10:10.000Z" });
+
+// A press by a pointer on one of the row's own buttons, and the others.
+const CLICK: RowPress = { by: "button", clicks: 1 }, MENU: RowPress = { by: "menu", clicks: 1 }, SWIPED: RowPress = { by: "swipe", clicks: 1 };
+const RELEASE: RowPress = { by: "swipe", clicks: 0 }, KEY: RowPress = { by: "key" };
+
+// The writes a row offers, as the rows' writes tell the stillness of them
+// (rowWrites.ts): of the item the row is drawn from, under no mark of the
+// device's and with the full swipe on.
+const writesOf = (row: Extract<ScreenRow, { type: "item" }>): string[] => offeredWrites(rowActions(row.item, NO_MARKS, true, row.grouped));
+
+// The list as the stream's screen draws it: a model, what the screen draws of
+// it, and the stillness the screen keeps, noted at each drawing.
+class List {
+  readonly model = new StreamModel(() => T0);
+  readonly drawn = new DrawnStream();
+  readonly still = new RowStillness();
+  open = new Set<string>();
+  // The Positron copies with their text that the rows hold, by item id.
+  copies = new Map<string, Item>();
+  now = T0;
+  // Where the pointer was last put: each move of it is to a point it was not at.
+  #x = 0;
+
+  // The model takes `items`, and the screen draws them at the clock's time, with a finger down on the list or with none.
+  update(items: Item[], local: LocalState = NO_MARKS, health: Health | null = null, fingerDown = false): void {
+    this.model.update(items, counts, health, local);
+    this.drawn.update(this.model, fingerDown, () => null);
+    this.draw();
+  }
+
+  // One drawing, as the age's tick or a row's fade makes one: the rows as they stand.
+  draw(): void {
+    const screen = streamScreen({ view: this.model.view.get(), drawn: this.drawn, local: NO_MARKS, rowCopies: this.copies, openGroups: this.open, synced: true, lastSyncedMs: T0,
+      nowMs: this.now, timeZone: LA });
+    this.still.note(placesOf(screen, (id) => this.drawn.digestMovesOf(id), writesOf), this.now, placesIn(screen));
+  }
+
+  // The clock moves on by `ms`.
+  pass(ms: number): void {
+    this.now += ms;
+  }
+
+  // The pointer really moves, over the row of the item `id`: it comes into the list from beside it, where it is first seen.
+  hover(id: string): void {
+    if (this.#x === 0) this.still.pointer(null, 0, 300);
+    this.#x += 1;
+    this.still.pointer(id, this.#x, 300);
+  }
+
+  takes(id: string, press: RowPress): boolean {
+    return this.still.takes(id, press, this.now);
+  }
+
+  waiting(id: string): boolean {
+    return this.still.waiting(id, this.now);
+  }
+
+  changed(id: string): boolean {
+    return this.still.changed(id, this.now);
+  }
+}
+
+// A list of `items`, drawn and left alone until every wait has had its time,
+// the pointer having passed over each of its rows.
+function settled(items: Item[], health: Health | null = null): List {
+  const list = new List();
+  list.update(items, NO_MARKS, health);
+  list.pass(5_000);
+  list.draw();
+  for (const one of items) list.hover(one.id);
+  return list;
+}
+
+describe("the list's stillness after its own rows move (U13)", () => {
+  // The review's probe (row-leaves-394): a press of the first row's `1` marks
+  // its item sending, the row leaves in the same drawing, and the second row
+  // stands where it was with its own `1` under the pointer.
+  it("aSecondPressWhereARowStoodIsNotTakenByTheRowThatMovedUp", () => {
+    const list = settled([first, second, third]);
+    expect([list.takes(POLL, CLICK), list.waiting(POLL)]).toEqual([true, false]);
+    // The press: the item is sending, and the list is drawn without its row.
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    expect(list.model.displayedIds).toEqual([SECOND, THIRD]);
+    // At once, and for the whole of the settle time, the rows that moved up take no press that starts a write, by a button, the menu or a swipe.
+    for (const ms of [0, 1, 300, LIST_SETTLE_MS - 1]) {
+      const at = new List();
+      at.update([first, second, third]);
+      at.pass(5_000);
+      at.draw();
+      at.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+      at.pass(ms);
+      for (const id of [SECOND, THIRD]) {
+        at.hover(id);
+        expect(at.waiting(id), id + " " + ms).toBe(true);
+        for (const press of [CLICK, MENU, SWIPED, RELEASE, { by: "button", clicks: 0 }] as const) expect(at.takes(id, press), id + " " + ms + " " + press.by).toBe(false);
+      }
+    }
+    // Once the time has passed they take one again: the menu's and a swipe's as they are, and a button's once the pointer has moved over its row.
+    list.pass(LIST_SETTLE_MS);
+    expect([SECOND, THIRD].map((id) => [list.waiting(id), list.takes(id, MENU), list.takes(id, SWIPED), list.takes(id, RELEASE)])).toEqual([[false, true, true, true], [false, true, true, true]]);
+    list.hover(SECOND);
+    list.hover(THIRD);
+    expect([list.takes(SECOND, CLICK), list.takes(THIRD, CLICK)]).toEqual([true, true]);
+    // The row that left takes nothing, and reads as waiting: it is not drawn.
+    expect([list.waiting(POLL), list.takes(POLL, CLICK), list.takes(POLL, KEY)]).toEqual([true, false, false]);
+  });
+
+  it("aRowThatDidNotMoveIsNotHeldWhileNoRowLeavesAndADrawingThatMovesNothingHoldsNone", () => {
+    const list = settled([first, second]);
+    // A row comes at the list's end: the rows above it stand where they stood, and none has left, so they are not held.
+    list.update([first, second, third]);
+    expect([list.waiting(POLL), list.waiting(SECOND), list.waiting(THIRD), list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, false, true, true, true]);
+    // A drawing that moves nothing, as the age's tick, a fade or a Positron copy makes one, holds nothing; nor does an update that leaves each row its place.
+    list.draw();
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, opened: new Set([POLL]) });
+    expect([list.waiting(POLL), list.waiting(SECOND), list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, false, true, true]);
+    // A wait that runs is not begun again by a drawing made meanwhile.
+    list.pass(LIST_SETTLE_MS - 100);
+    list.draw();
+    expect(list.waiting(THIRD)).toBe(true);
+    list.pass(100);
+    expect(list.waiting(THIRD)).toBe(false);
+  });
+
+  // The coordinator's ruling Q8b, for what the closing end-to-end pass found:
+  // where the list is longer than its scroller and scrolled to its end, the
+  // row that leaves takes its height out of the list, the browser brings the
+  // scroller back by it, and a row above, whose place in the list is what it
+  // was, stands under the pointer where the row that left stood. So whenever
+  // a row of the drawing before is gone, every row that stays is held as one
+  // that has just come to its place, the rows above it among them.
+  it("aRowThatLeavesHoldsEveryRowThatStaysTheRowsAboveItAmongThem", () => {
+    const list = settled([first, second, third]);
+    expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, CLICK)])).toEqual([[false, true], [false, true]]);
+    // The last row leaves at John's own answer. The rows above it keep their places in the list; at once, and for
+    // the whole of the settle time, they take no press that starts a write, by a button, the menu or a swipe.
+    for (const ms of [0, 1, 300, LIST_SETTLE_MS - 1]) {
+      const at = settled([first, second, third]);
+      at.update([first, second, third], { ...NO_MARKS, sending: new Set([THIRD]) });
+      expect(at.model.displayedIds).toEqual([POLL, SECOND]);
+      at.pass(ms);
+      for (const id of [POLL, SECOND]) {
+        at.hover(id);
+        expect(at.waiting(id), id + " " + ms).toBe(true);
+        for (const press of [CLICK, MENU, SWIPED, RELEASE, { by: "button", clicks: 0 }] as const) expect(at.takes(id, press), id + " " + ms + " " + press.by).toBe(false);
+      }
+    }
+    // The pointer rests on the second row as the third leaves. A key on the selected row is not held by a row's
+    // place, here as wherever a row moves.
+    list.still.pointer(SECOND, 640, 120);
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([THIRD]) });
+    expect([list.waiting(SECOND), list.takes(POLL, KEY), list.takes(SECOND, KEY)]).toEqual([true, true, true]);
+    expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS);
+    // Once the time has passed the menu and a swipe are taken again. A pointer's click on one of the row's own
+    // buttons is not, though the pointer had moved over the row before the other left, and however long it rests:
+    // the move an engine makes up at the point it rests at is none.
+    list.pass(LIST_SETTLE_MS);
+    expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, MENU), list.takes(id, SWIPED), list.takes(id, RELEASE), list.takes(id, CLICK)]))
+      .toEqual([[false, true, true, true, false], [false, true, true, true, false]]);
+    list.pass(60_000);
+    list.draw();
+    list.still.pointer(SECOND, 640, 120);
+    list.still.pointer(SECOND, 640, 120);
+    expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, false]);
+    // A real move of the pointer over a row, and that row answers; the other still takes no click.
+    list.still.pointer(SECOND, 641, 120);
+    expect([list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, true]);
+
+    // Whatever took the row away: at hera's word the item is no longer of the stream.
+    const heras = settled([first, second, third]);
+    heras.update([first, second]);
+    expect([POLL, SECOND].map((id) => [heras.waiting(id), heras.takes(id, CLICK), heras.takes(id, MENU), heras.takes(id, RELEASE)]))
+      .toEqual([[true, false, false, false], [true, false, false, false]]);
+    // A row in the middle: the rows above it as the rows below it.
+    const middle = settled([first, second, third]);
+    middle.update([first, second, third], { ...NO_MARKS, sending: new Set([SECOND]) });
+    expect([middle.waiting(POLL), middle.waiting(THIRD), middle.takes(POLL, CLICK), middle.takes(THIRD, CLICK)]).toEqual([true, true, false, false]);
+    // A row that leaves as another comes, the list as long as it was: every row is held.
+    const swapped = settled([first, second]);
+    swapped.update([first, third]);
+    expect([swapped.waiting(POLL), swapped.waiting(THIRD), swapped.takes(POLL, CLICK)]).toEqual([true, true, false]);
+
+    // An arrival alone is not widened: a row that comes at the list's end is held, and no row whose place stayed.
+    const arrival = settled([first, second]);
+    arrival.update([first, second, third]);
+    expect([arrival.waiting(POLL), arrival.waiting(SECOND), arrival.waiting(THIRD), arrival.takes(POLL, CLICK), arrival.takes(SECOND, CLICK)]).toEqual([false, false, true, true, true]);
+    // And a row that comes above moves the rows under it, as before, and holds no row above it.
+    const above = settled([first, third]);
+    above.update([first, second, third]);
+    expect([above.waiting(POLL), above.waiting(SECOND), above.waiting(THIRD), above.takes(POLL, CLICK)]).toEqual([false, true, true, true]);
+  });
+
+  // A row kept after its item left, under a pointer that was down, is no
+  // item's row, and holds its place until it has faded: the list loses its
+  // height when the kept row goes, not when the item left. So the rows that
+  // stay are held at both: when the item's row gives way to the kept one,
+  // and again when the kept row is gone, which the stillness knows by the
+  // count of the list's places (placesIn).
+  it("aKeptRowThatGoesHoldsTheRowsAboveItAsItsItemsLeavingDid", () => {
+    const list = settled([first, second, third]);
+    // hera resolves the last item while a pointer is down on the list: its row is kept where it was.
+    list.model.update([first, second], counts, null, NO_MARKS);
+    const tickets = list.drawn.update(list.model, true, () => third);
+    list.draw();
+    expect(tickets).toHaveLength(1);
+    expect(list.drawn.isKeeping).toBe(true);
+    expect([list.waiting(POLL), list.waiting(SECOND), list.takes(SECOND, CLICK)]).toEqual([true, true, false]);
+    // The kept row reads its reason while the rows above it settle, and the pointer moves over them again.
+    list.pass(2_000);
+    list.draw();
+    list.hover(POLL);
+    list.hover(SECOND);
+    expect([list.waiting(POLL), list.waiting(SECOND), list.takes(POLL, CLICK), list.takes(SECOND, CLICK)]).toEqual([false, false, true, true]);
+    // A drawing in which the kept row still stands holds nothing.
+    list.draw();
+    expect([list.waiting(SECOND), list.takes(SECOND, CLICK)]).toEqual([false, true]);
+    // The kept row goes: no item's row left with it, and each row above keeps its place, but the list is a row
+    // shorter. Every row that stays is held as one that has just come to its place.
+    for (const ticket of tickets) list.drawn.expire(ticket, false);
+    list.draw();
+    expect(list.drawn.isKeeping).toBe(false);
+    expect([POLL, SECOND].map((id) => [list.waiting(id), list.takes(id, CLICK), list.takes(id, MENU), list.takes(id, RELEASE), list.takes(id, KEY)]))
+      .toEqual([[true, false, false, false, true], [true, false, false, false, true]]);
+    list.pass(LIST_SETTLE_MS);
+    expect([list.waiting(SECOND), list.takes(SECOND, MENU), list.takes(SECOND, CLICK)]).toEqual([false, true, false]);
+    list.hover(SECOND);
+    expect(list.takes(SECOND, CLICK)).toBe(true);
+    // The count is the list's places as placesOf counts them: the filter's bar, a group's row and the rows inside it while it is open, and the outbox's row.
+    const counted = new List();
+    counted.model.update([first, item("clio-menu"), item("notice-stall")], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 0 } });
+    counted.drawn.update(counted.model, false, () => null);
+    const screen = (open: string[]) => streamScreen({ view: counted.model.view.get(), drawn: counted.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), synced: true,
+      lastSyncedMs: T0, nowMs: T0, timeZone: LA });
+    expect([placesIn(screen([])), placesIn(screen(["unreachable-blocking-clio"]))]).toEqual([4, 5]);
+  });
+
+  // Every way a row comes to a place holds it: a row that comes back, an
+  // arrival above, the outbox's row and the filter's bar appearing, a group
+  // opened above; and the first drawing of the list, whose rows have stood nowhere.
+  it("everyWayARowComesToItsPlaceHoldsIt", () => {
+    const fresh = new List();
+    fresh.update([first, second]);
+    expect([fresh.waiting(POLL), fresh.waiting(SECOND), fresh.takes(POLL, CLICK)]).toEqual([true, true, false]);
+    fresh.pass(LIST_SETTLE_MS);
+    fresh.hover(POLL);
+    expect([fresh.waiting(POLL), fresh.takes(POLL, CLICK)]).toEqual([false, true]);
+
+    // John's own answer undone: the row comes back to its place and the rows below go down.
+    const back = settled([first, second, third]);
+    back.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    back.pass(5_000);
+    back.draw();
+    back.update([first, second, third]);
+    expect([POLL, SECOND, THIRD].map((id) => back.waiting(id))).toEqual([true, true, true]);
+
+    // The outbox's row heads the run: every row under it moves down.
+    const outbox = settled([first, second]);
+    outbox.update([first, second], { ...NO_MARKS, notSent: { blocking: 1, rest: 0 } });
+    expect([outbox.waiting(POLL), outbox.waiting(SECOND)]).toEqual([true, true]);
+
+    // The filter's bar comes over the list, though the filter hides no row.
+    const filtered = settled([first, second]);
+    filtered.model.setFilter({ kinds: ["poll"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    filtered.drawn.update(filtered.model, false, () => null);
+    filtered.draw();
+    expect([filtered.model.displayedIds, filtered.waiting(POLL), filtered.waiting(SECOND)]).toEqual([[POLL, SECOND], true, true]);
+
+    // A group opened above a row moves it down, and the rows inside it are drawn for the first time.
+    const notice = item("notice-stall");
+    const grouped = settled([first, item("clio-menu"), notice], down);
+    expect([grouped.waiting(NOTICE), grouped.waiting(CLIO_MENU)]).toEqual([false, true]);
+    grouped.open = new Set(["unreachable-blocking-clio"]);
+    grouped.draw();
+    expect([grouped.waiting(POLL), grouped.waiting(CLIO_MENU), grouped.waiting(NOTICE)]).toEqual([false, true, true]);
+    grouped.pass(LIST_SETTLE_MS);
+    expect([grouped.waiting(CLIO_MENU), grouped.waiting(NOTICE)]).toEqual([false, false]);
+  });
+
+  // The later clicks of a double click start no write, wherever they land and
+  // however long the row has stood; a count that is no number is none either.
+  it("theLaterClicksOfADoubleClickStartNoWrite", () => {
+    const list = settled([first, second]);
+    for (const by of ["button", "menu", "swipe"] as const) {
+      expect([0, 1].map((clicks) => list.takes(POLL, { by, clicks })), by).toEqual([true, true]);
+      for (const clicks of [2, 3, Number.NaN]) expect(list.takes(POLL, { by, clicks }), by + " " + clicks).toBe(false);
+    }
+  });
+
+  // A key on the selected row is its item's, wherever the row stands: the
+  // selection is cleared when its row leaves (selection.ts), so the key needs
+  // no hold of a place.
+  it("aKeyOnTheSelectedRowIsNotHeldByItsPlace", () => {
+    const list = settled([first, second, third]);
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    expect([list.waiting(SECOND), list.takes(SECOND, KEY), list.takes(THIRD, KEY)]).toEqual([true, true, true]);
+  });
+
+  it("theScreenIsDrawnAgainWhenTheFirstWaitHasHadItsTime", () => {
+    const list = settled([first, second, third]);
+    expect(list.still.waitsFor(list.now)).toBeNull();
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS);
+    list.pass(120);
+    expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS - 120);
+    // A later wait leaves the first its end.
+    list.update([first, second, third]);
+    list.pass(100);
+    expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS - 100);
+    list.pass(LIST_SETTLE_MS);
+    expect(list.still.waitsFor(list.now)).toBeNull();
+  });
+
+  // The page's clock is the device's, and may be set back: a wait then begins
+  // again at the next drawing and lasts its length, never the length of the step.
+  it("aClockSetBackHoldsNoRowLongerThanTheSettleTime", () => {
+    const list = settled([first, second]);
+    list.pass(-3_600_000);
+    expect([list.waiting(POLL), list.takes(POLL, CLICK), list.still.waitsFor(list.now)]).toEqual([true, false, LIST_SETTLE_MS]);
+    list.draw();
+    expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS);
+    list.pass(LIST_SETTLE_MS);
+    expect([list.waiting(POLL), list.takes(POLL, CLICK), list.still.waitsFor(list.now)]).toEqual([false, true, null]);
+  });
+
+  // The review's finding U1 (ruling Q9), as its refuter amended the fix: no
+  // holder for a pointer that hovers. One of the row's own buttons, pressed
+  // by a pointer, acts only if the pointer has really moved over that row
+  // since the row came to its place, and the settle time has passed; a row
+  // that slid under a pointer at rest takes no click, however long it has
+  // stood there.
+  it("aRowsOwnButtonTakesAPointersClickOnlyOnceThePointerHasMovedOverTheRowAtItsPlace", () => {
+    const list = settled([first, second, third]);
+    expect([POLL, SECOND, THIRD].map((id) => list.takes(id, CLICK))).toEqual([true, true, true]);
+    // The pointer rests on the first row's `1`; John's answer takes the row away, and the second row slides under it.
+    list.still.pointer(POLL, 640, 120);
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    list.pass(60_000);
+    list.draw();
+    expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(THIRD, CLICK)]).toEqual([false, false, false]);
+    // The move an engine makes up after the layout changed is at the point the pointer was at: it is no move.
+    list.still.pointer(SECOND, 640, 120);
+    list.still.pointer(SECOND, 640, 120);
+    expect(list.takes(SECOND, CLICK)).toBe(false);
+    // A real move over that row, by a pixel: its buttons take a click, and the row the pointer was not over still takes none.
+    list.still.pointer(SECOND, 641, 120);
+    expect([list.takes(SECOND, CLICK), list.takes(THIRD, CLICK)]).toEqual([true, false]);
+    // A move over what is no row of the list arms none; nor does one over a row that is not drawn.
+    list.still.pointer(null, 700, 400);
+    list.still.pointer(POLL, 701, 400);
+    expect([list.takes(THIRD, CLICK), list.takes(POLL, CLICK)]).toEqual([false, false]);
+  });
+
+  it("theKeyboardTheMenuAndASwipeNeedNoMoveOfThePointer", () => {
+    const list = new List();
+    list.update([first, second]);
+    list.pass(LIST_SETTLE_MS);
+    // No pointer was ever seen: a press by the keyboard on the focused button (a click of count 0), an item of the menu, and a swipe's are taken.
+    expect([{ by: "button", clicks: 0 }, MENU, SWIPED, RELEASE, KEY].map((press) => list.takes(POLL, press as RowPress))).toEqual([true, true, true, true, true]);
+    expect(list.takes(POLL, CLICK)).toBe(false);
+  });
+
+  it("aMoveBeforeTheSettleTimeHasPassedStillWaitsAndADrawingThatMovesNothingKeepsIt", () => {
+    const list = settled([first, second, third]);
+    list.update([first, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    list.hover(SECOND);
+    list.pass(LIST_SETTLE_MS - 1);
+    expect(list.takes(SECOND, CLICK)).toBe(false);
+    list.pass(1);
+    expect(list.takes(SECOND, CLICK)).toBe(true);
+    // The age's tick, a fade, a Positron copy: a drawing in which no row moved leaves the row as the pointer left it.
+    list.draw();
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, sending: new Set([POLL]), opened: new Set([SECOND]) });
+    expect(list.takes(SECOND, CLICK)).toBe(true);
+    // The first row comes back: every row moved, and each needs the pointer anew.
+    list.update([first, second, third]);
+    list.pass(60_000);
+    list.draw();
+    expect([POLL, SECOND, THIRD].map((id) => list.takes(id, CLICK))).toEqual([false, false, false]);
+  });
+
+  // The first place a pointer is seen at is no move from anywhere: it arms nothing by itself.
+  it("theFirstSightOfThePointerIsNoMove", () => {
+    const list = new List();
+    list.update([first, second]);
+    list.pass(LIST_SETTLE_MS);
+    list.still.pointer(POLL, 640, 120);
+    expect(list.takes(POLL, CLICK)).toBe(false);
+    list.still.pointer(POLL, 640, 121);
+    expect(list.takes(POLL, CLICK)).toBe(true);
+  });
+
+  it("thePlacesCountDownTheListAsItIsDrawn", () => {
+    const list = new List();
+    list.model.update([first, item("clio-menu"), item("notice-stall")], counts, down, { ...NO_MARKS, notSent: { blocking: 1, rest: 0 } });
+    list.drawn.update(list.model, false, () => null);
+    const screen = (open: string[]) => streamScreen({ view: list.model.view.get(), drawn: list.drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set(open), synced: true,
+      lastSyncedMs: T0, nowMs: T0, timeZone: LA });
+    // The outbox's row, the poll, the group's row, and the notice of the other run.
+    // Each row with the writes it offers: the poll its three answers, Mark read and Not a question, the notice Mark read alone.
+    const POLL_WRITES = ["answer:1", "answer:2", "answer:3", "read", "notAQuestion"];
+    expect(placesOf(screen([]), () => 0, writesOf)).toEqual([{ id: POLL, place: 1, moves: 0, writes: POLL_WRITES }, { id: NOTICE, place: 3, moves: 0, writes: ["read"] }]);
+    // The group open: its row, and then the row inside it, which answers nothing while its host is unreachable. Each row with the number of times its version has moved.
+    expect(placesOf(screen(["unreachable-blocking-clio"]), (id) => (id === CLIO_MENU ? 2 : 0), writesOf)).toEqual([
+      { id: POLL, place: 1, moves: 0, writes: POLL_WRITES }, { id: CLIO_MENU, place: 3, moves: 2, writes: ["read", "notAQuestion"] },
+      { id: NOTICE, place: 4, moves: 0, writes: ["read"] }]);
+    expect(LIST_SETTLE_MS).toBe(500);
+  });
+});
+
+// The same item under a newer version: other words under the same keys, as a
+// form's next step comes, with the digest hera serves for them.
+const NEWER: Partial<Item> = { rev: first.rev + 1, ask: "Drop the staging tables too?", display_digest: "a".repeat(64) };
+
+// The review's findings U2 and U17 (ruling Q10), the smaller course: a row
+// keeps drawing the newest words, and when its identity moves because the
+// served digest changed, its writes are withheld from every way to them for
+// CHANGED_SETTLE_MS, by time alone.
+describe("a row whose version changed under John (U2, U17)", () => {
+  it("aRowDrawnAnewForAChangedDigestTakesNoWriteByAnyWayForItsSettleTime", () => {
+    for (const ms of [0, 1, LIST_SETTLE_MS, CHANGED_SETTLE_MS - 1]) {
+      const list = settled([first, second]);
+      expect([list.changed(POLL), list.waiting(POLL)]).toEqual([false, false]);
+      list.update([{ ...first, ...NEWER }, second]);
+      expect(list.drawn.keyOf(POLL)).toBe(POLL + "#1");
+      list.pass(ms);
+      list.draw();
+      // The pointer moves over the row, and is over it still: no way to a write is released by that, nor by anything but time.
+      list.hover(POLL);
+      expect([list.changed(POLL), list.waiting(POLL)], String(ms)).toEqual([true, true]);
+      for (const press of [CLICK, { by: "button", clicks: 0 }, MENU, SWIPED, RELEASE, KEY] as const) expect(list.takes(POLL, press), ms + " " + press.by).toBe(false);
+      // The row beside it changed nothing, and takes what it took.
+      expect([list.changed(SECOND), list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(SECOND, KEY)], String(ms)).toEqual([false, false, true, true]);
+    }
+    const list = settled([first, second]);
+    list.update([{ ...first, ...NEWER }, second]);
+    list.pass(CHANGED_SETTLE_MS);
+    expect([list.changed(POLL), list.waiting(POLL)]).toEqual([false, false]);
+    expect([CLICK, MENU, SWIPED, RELEASE, KEY].map((press) => list.takes(POLL, press))).toEqual([true, true, true, true, true]);
+    expect(CHANGED_SETTLE_MS).toBe(1_000);
+  });
+
+  // A change with the same digest, a mark of the device's own, and a change
+  // of place alone hold nothing under this rule: the place has its own.
+  it("aChangeWithTheSameDigestOrOfPlaceAloneHoldsNothingUnderThisRule", () => {
+    const list = settled([first, second, third]);
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, opened: new Set([POLL]), queued: new Set([SECOND]) });
+    expect([POLL, SECOND].map((id) => [list.changed(id), list.waiting(id), list.takes(id, CLICK), list.takes(id, KEY)])).toEqual([[false, false, true, true], [false, false, true, true]]);
+    // The row above leaves: the place's rule holds the rows that moved, and a key is taken.
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], { ...NO_MARKS, sending: new Set([POLL]) });
+    expect([list.changed(SECOND), list.waiting(SECOND), list.takes(SECOND, KEY)]).toEqual([false, true, true]);
+    // Moved under a finger, a row is drawn anew under a new identity, and that is no change of its version.
+    list.update([{ ...first, rev: first.rev + 1 }, second, third], NO_MARKS, null, true);
+    expect([list.drawn.keyOf(SECOND), list.drawn.digestMovesOf(SECOND), list.changed(SECOND), list.takes(SECOND, KEY)]).toEqual([SECOND + "#1", 0, false, true]);
+    // A row drawn for the first time has changed from nothing.
+    const fresh = new List();
+    fresh.update([first]);
+    expect([fresh.changed(POLL), fresh.takes(POLL, KEY)]).toEqual([false, true]);
+  });
+
+  it("theDrawnStreamNotesEachMoveOfAnItemsServedDigest", () => {
+    const list = new List();
+    expect(list.drawn.digestMovesOf(POLL)).toBe(0);
+    list.update([first, second]);
+    expect([list.drawn.digestMovesOf(POLL), list.drawn.digestMovesOf(SECOND)]).toEqual([0, 0]);
+    list.update([{ ...first, ...NEWER }, second]);
+    list.update([{ ...first, ...NEWER, rev: first.rev + 2 }, second]);
+    expect([list.drawn.digestMovesOf(POLL), list.drawn.digestMovesOf(SECOND)]).toEqual([1, 0]);
+    list.update([{ ...first, ...NEWER, rev: first.rev + 3, display_digest: "b".repeat(64) }, second]);
+    expect(list.drawn.digestMovesOf(POLL)).toBe(2);
+    // An item that left and is drawn again begins anew, as its row's identity does.
+    list.update([second]);
+    list.update([{ ...first, ...NEWER }, second]);
+    expect([list.drawn.digestMovesOf(POLL), list.drawn.keyOf(POLL), list.changed(POLL)]).toEqual([0, POLL + "#0", false]);
+  });
+
+  it("eachChangeBeginsTheTimeAgainAndTheScreenIsDrawnAgainAtEachEnd", () => {
+    const list = settled([first, second, third]);
+    list.update([{ ...first, ...NEWER }, second, third]);
+    expect(list.still.waitsFor(list.now)).toBe(CHANGED_SETTLE_MS);
+    list.pass(700);
+    list.draw();
+    expect(list.changed(POLL)).toBe(true);
+    // A second change, 700 ms after the first: the time begins again.
+    list.update([{ ...first, ...NEWER, display_digest: "b".repeat(64) }, second, third]);
+    list.pass(700);
+    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, 300]);
+    // A row that moves meanwhile ends its own wait first, and the screen is drawn again then.
+    list.update([{ ...first, ...NEWER, display_digest: "b".repeat(64) }, second, third], { ...NO_MARKS, sending: new Set([SECOND]) });
+    list.pass(100);
+    expect(list.still.waitsFor(list.now)).toBe(200);
+    list.pass(200);
+    expect([list.changed(POLL), list.waiting(THIRD), list.still.waitsFor(list.now)]).toEqual([false, true, 200]);
+    list.pass(200);
+    expect([list.waiting(THIRD), list.still.waitsFor(list.now)]).toEqual([false, null]);
+    // A clock set back holds the changed row no longer than its settle time: both of its times begin again, and the place's ends first.
+    list.update([{ ...first, ...NEWER }, third], { ...NO_MARKS, sending: new Set([SECOND]) });
+    list.pass(-60_000);
+    list.draw();
+    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, LIST_SETTLE_MS]);
+    list.pass(LIST_SETTLE_MS);
+    expect([list.changed(POLL), list.still.waitsFor(list.now)]).toEqual([true, CHANGED_SETTLE_MS - LIST_SETTLE_MS]);
+    list.pass(CHANGED_SETTLE_MS - LIST_SETTLE_MS);
+    expect([list.changed(POLL), list.waiting(POLL), list.still.waitsFor(list.now)]).toEqual([false, false, null]);
+  });
+
+  // The second review of slice T: a row drawn anew for a changed version
+  // that also moves place within its second, as a row above it leaves or
+  // comes in, stays withheld for the whole second. The move of place begins
+  // the place's own, shorter wait, which is over well before; it does not
+  // take the changed version's time away, or a key would answer the new
+  // words 600 ms after they came.
+  it("aChangedRowThatAlsoMovesPlaceStaysWithheldForTheWholeSecond", () => {
+    const changedSecond: Item = { ...second, rev: second.rev + 1, ask: "Drop the staging tables too?", display_digest: "c".repeat(64) };
+    const PRESSES: RowPress[] = [KEY, { by: "button", clicks: 0 }, MENU, CLICK, SWIPED, RELEASE];
+    const moves: [string, Item[], Item[], Item[]][] = [
+      ["the row above leaves", [first, second, third], [first, changedSecond, third], [changedSecond, third]],
+      ["a row comes in above", [second, third], [changedSecond, third], [first, changedSecond, third]]];
+    for (const [name, before, changed, moved] of moves) {
+      const list = settled(before);
+      // The version changes at t0.
+      list.update(changed);
+      expect([list.changed(SECOND), list.drawn.digestMovesOf(SECOND)], name).toEqual([true, 1]);
+      // 400 ms on, the row moves place, and the pointer moves over it there.
+      list.pass(400);
+      const place = list.still.waitsFor(list.now);
+      list.update(moved);
+      list.hover(SECOND);
+      expect([place, list.still.waitsFor(list.now)], name).toEqual([CHANGED_SETTLE_MS - 400, LIST_SETTLE_MS]);
+      // At t0 + 999 the place's own wait is long over, and the row is withheld still: no key, no keyboard click, no menu, no button and no swipe.
+      list.pass(CHANGED_SETTLE_MS - 400 - 1);
+      list.draw();
+      expect([list.changed(SECOND), list.waiting(SECOND), list.still.waitsFor(list.now)], name).toEqual([true, true, 1]);
+      expect(PRESSES.map((press) => list.takes(SECOND, press)), name).toEqual(PRESSES.map(() => false));
+      // It is released at t0 + 1,000.
+      list.pass(1);
+      expect([list.changed(SECOND), list.waiting(SECOND), list.still.waitsFor(list.now)], name).toEqual([false, false, null]);
+      expect(PRESSES.map((press) => list.takes(SECOND, press)), name).toEqual(PRESSES.map(() => true));
+    }
+  });
+
+  // The menu of a row is the menu of the version it was opened on: once the
+  // row is drawn for a newer one, it stands no more, and is shut.
+  it("aRowsOpenMenuStandsOnlyForTheVersionItWasOpenedOn", () => {
+    const list = settled([first, second]);
+    const menu = { id: POLL, moves: list.drawn.digestMovesOf(POLL) };
+    expect(menuStands(menu, list.still.movesOf(POLL))).toBe(true);
+    list.update([{ ...first, rev: first.rev + 1 }, second], { ...NO_MARKS, opened: new Set([POLL]) });
+    expect(menuStands(menu, list.still.movesOf(POLL))).toBe(true);
+    list.update([{ ...first, ...NEWER }, second]);
+    expect([list.still.movesOf(POLL), menuStands(menu, list.still.movesOf(POLL))]).toEqual([1, false]);
+    // Time brings it back for no one: the menu was shut.
+    list.pass(60_000);
+    list.draw();
+    expect(menuStands(menu, list.still.movesOf(POLL))).toBe(false);
+    expect(menuStands({ id: SECOND, moves: 0 }, list.still.movesOf(SECOND))).toBe(true);
+  });
+
+  // N2 (ruling Q14): a menu whose row left was hidden and never shut, so
+  // that when the item came back, refused or undone, the menu opened again by
+  // itself and took the focus. A menu whose row is not drawn stands no more:
+  // it is shut, and the row that comes back, at the count it left with, has none.
+  it("aMenuWhoseRowIsNoLongerDrawnStandsNoMore", () => {
+    const list = settled([first, second]);
+    const menu = { id: POLL, moves: list.drawn.digestMovesOf(POLL) };
+    expect(menuStands(menu, list.still.movesOf(POLL))).toBe(true);
+    // John answers the row from its menu: its item is sending, and the row is gone.
+    list.update([first, second], { ...NO_MARKS, sending: new Set([POLL]) });
+    expect([list.still.movesOf(POLL), menuStands(menu, list.still.movesOf(POLL))]).toEqual([null, false]);
+    // hera refuses, and the row is back as it was: a menu that had been kept would stand again, unasked.
+    list.update([first, second]);
+    expect([list.still.movesOf(POLL), menu.moves]).toEqual([0, 0]);
+    // The same for a row in a group that is shut, and one the filter hides.
+    const grouped = settled([first, item("clio-menu")], down);
+    expect(menuStands({ id: CLIO_MENU, moves: 0 }, grouped.still.movesOf(CLIO_MENU))).toBe(false);
+  });
+});
+
+// The screens' fix wave, slice T's finding (the residual round's D1): a row
+// whose offered writes GROW in place. A routine Positron item's row is drawn
+// withheld, with Open where its answers will stand; when its text arrives the
+// answers take that spot. The served digest has not moved and the row has not
+// moved, so neither rule above holds them.
+describe("a row whose writes grow in place (D1)", () => {
+  const POSITRON = "qna:7d0e4b1c9a2f";
+  // The Positron poll, routine, as a sync serves it, withheld; and the copy a fetch brings, with its text.
+  const withheld = item("c17-positron", { risk: { ...item("c17-positron").risk, level: "routine" } });
+  const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+  const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+  const PRESSES = [CLICK, { by: "button", clicks: 0 }, MENU, SWIPED, RELEASE, KEY] as const;
+
+  // The row as it is drawn before its text has come: it offers Open, Mark read and Not a question, and no answer.
+  function waitingForItsText(): List {
+    const list = settled([withheld, second]);
+    expect([list.waiting(POSITRON), list.takes(POSITRON, CLICK), list.takes(POSITRON, KEY)]).toEqual([false, true, true]);
+    return list;
+  }
+
+  it("theAnswersThatTakeOpensPlaceAsARowsTextArrivesAreHeld", () => {
+    for (const ms of [0, 1, 300, LIST_SETTLE_MS - 1]) {
+      const list = waitingForItsText();
+      // The text arrives: the same row, at the same place, of the same served digest, drawn with its answers.
+      list.copies = new Map([[POSITRON, fetched]]);
+      list.draw();
+      expect([list.drawn.keyOf(POSITRON), list.drawn.digestMovesOf(POSITRON), list.changed(POSITRON)], String(ms)).toEqual([POSITRON + "#0", 0, false]);
+      list.pass(ms);
+      list.draw();
+      // The pointer rests where Open was, and moves there: nothing releases the answers but time. A key is held as well: the row's words are new.
+      list.hover(POSITRON);
+      expect(list.waiting(POSITRON), String(ms)).toBe(true);
+      for (const press of PRESSES) expect(list.takes(POSITRON, press), ms + " " + press.by).toBe(false);
+      // The row beside it grew nothing, and takes what it took.
+      expect([list.waiting(SECOND), list.takes(SECOND, CLICK), list.takes(SECOND, KEY)], String(ms)).toEqual([false, true, true]);
+    }
+    // Once the time has passed: the menu, a swipe and a key as they are, and a button once the pointer has moved over the row as it now is.
+    const list = waitingForItsText();
+    list.copies = new Map([[POSITRON, fetched]]);
+    list.draw();
+    expect(list.still.waitsFor(list.now)).toBe(LIST_SETTLE_MS);
+    list.pass(LIST_SETTLE_MS);
+    list.draw();
+    expect([list.waiting(POSITRON), list.takes(POSITRON, CLICK), list.still.waitsFor(list.now)]).toEqual([false, false, null]);
+    expect([MENU, SWIPED, RELEASE, KEY, { by: "button", clicks: 0 } as const].map((press) => list.takes(POSITRON, press))).toEqual([true, true, true, true, true]);
+    list.hover(POSITRON);
+    expect(list.takes(POSITRON, CLICK)).toBe(true);
+  });
+
+  // A row whose writes shrink, or stay as they were, holds nothing under
+  // this rule: nothing new stands under the pointer that could be pressed.
+  it("aRowWhoseWritesShrinkOrStayHoldsNothingUnderThisRule", () => {
+    const list = waitingForItsText();
+    list.copies = new Map([[POSITRON, fetched]]);
+    list.draw();
+    list.pass(LIST_SETTLE_MS);
+    list.draw();
+    list.hover(POSITRON);
+    expect(PRESSES.map((press) => list.takes(POSITRON, press))).toEqual([true, true, true, true, true, true]);
+    // The same writes, drawn again and again, as the age's tick draws them, and under a newer copy of the same options.
+    list.pass(1);
+    list.draw();
+    list.copies = new Map([[POSITRON, { ...fetched, rev: fetched.rev + 1, context: "Shard 12 failed twice." }]]);
+    list.draw();
+    expect([list.waiting(POSITRON), ...PRESSES.map((press) => list.takes(POSITRON, press))]).toEqual([false, true, true, true, true, true, true]);
+    // The text goes, at a purge: the answers go, and Open stands where they stood. Mark read and Not a question, which stay, are not held.
+    list.copies = new Map();
+    list.draw();
+    expect([list.waiting(POSITRON), ...PRESSES.map((press) => list.takes(POSITRON, press))]).toEqual([false, true, true, true, true, true, true]);
+    // And it comes back: they are held anew.
+    list.pass(60_000);
+    list.copies = new Map([[POSITRON, fetched]]);
+    list.draw();
+    expect([list.waiting(POSITRON), ...PRESSES.map((press) => list.takes(POSITRON, press))]).toEqual([true, false, false, false, false, false, false]);
+    // A clock set back holds them no longer than the settle time.
+    list.pass(-3_600_000);
+    list.draw();
+    expect([list.waiting(POSITRON), list.takes(POSITRON, KEY)]).toEqual([true, false]);
+    list.pass(LIST_SETTLE_MS);
+    list.draw();
+    expect([list.waiting(POSITRON), list.takes(POSITRON, KEY), list.takes(POSITRON, MENU)]).toEqual([false, true, true]);
+  });
+
+  // One more answer among those a row already offers is held with the rest of
+  // the row's writes: an option hera enables takes a place beside the others.
+  it("anOptionThatIsEnabledInPlaceHoldsTheRowsWrites", () => {
+    const [one, two, three] = first.options!;
+    const narrow = { ...first, options: [one!, two!, { ...three!, enabled: false, disabled_reason: "Not yet" }] };
+    const list = settled([narrow, second]);
+    expect(list.takes(POLL, CLICK)).toBe(true);
+    // The same digest, as a test may have it: only what the row offers has changed.
+    list.update([first, second]);
+    expect([list.drawn.digestMovesOf(POLL), list.changed(POLL), list.waiting(POLL), list.takes(POLL, CLICK), list.takes(POLL, KEY)]).toEqual([0, false, true, false, false]);
+    // And one that is disabled in place holds nothing.
+    const other = settled([first, second]);
+    other.update([narrow, second]);
+    expect([other.waiting(POLL), other.takes(POLL, CLICK), other.takes(POLL, KEY)]).toEqual([false, true, true]);
+  });
+});
