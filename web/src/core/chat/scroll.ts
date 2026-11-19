@@ -1,0 +1,294 @@
+// Where a chat's list stands as John reads it, and what brings its end into
+// sight (the system design's S7.2; the design, section 8). Three parts.
+//
+// `ChatScroll` is ChatScroll.swift, rule for rule. The list runs over the
+// chat's pinned bottom, the pinned questions and the composer, and what
+// shows of it grows and shrinks as the keyboard, the pinned panels and the
+// composer do. A list that stands at its end keeps its newest message in
+// sight through all of that: when a message joins, a delivery line changes,
+// the keyboard comes up or goes, a question is pinned or a panel collapses,
+// it is brought to its end again. A list John has scrolled back to read is
+// left where he reads, whatever joins. The list goes to its end, from
+// wherever it stood, when the chat opens with nothing unread and at John's
+// own acts; a chat with an unread agent message opens at the first of them.
+//
+// `ChatList` is the browser's rule around that one, and this client's own.
+// The native screen is told when John's finger moves the list or the list
+// still coasts from it; a browser tells of no such phases, only of scroll
+// events, which read alike whoever caused them. The native Mac build put a
+// scroll target back after a scroll by wheel, so that a click missed Send
+// again; `ChatList` is built against that. Every scroll event the screen
+// cannot prove its own is John's; a move that keeps the list at its end is
+// answered only while he does not scroll; and no move is kept for later.
+//
+// The place kept (`anchorOf`, `keepPlace`) is for a list that does not stand
+// at its end when what lies above what John reads changes height.
+//
+// The screen keeps one `ChatList` while it shows a chat, tells it what
+// happens, and makes the moves it answers with, each at once or not at all;
+// it decides nothing of this itself. Every number here is in CSS pixels.
+
+// One measure of the list, as its screen takes it at each change.
+export interface Measure {
+  // How many entries the list holds.
+  listed: number;
+  // The height of all the list draws.
+  contentHeight: number;
+  // The height of the list that shows, over the pinned bottom and under the bars.
+  visibleHeight: number;
+  // How far the list is scrolled, its `scrollTop`: from the top of what it draws to the top of what shows.
+  offset: number;
+}
+
+// Within this many pixels of its end a list stands at it.
+export const SLACK_PX = 8;
+
+// The offset at which the end of what the list draws is at the lower edge of
+// what shows; 0 for a list that shows whole.
+export function endOffset(m: Measure): number {
+  return Math.max(0, m.contentHeight - m.visibleHeight);
+}
+
+// Whether the list stands at its end: its newest entry in sight over the
+// pinned bottom, within SLACK_PX. A list that shows whole does, and so does
+// one pulled past its end. A list that holds no entry stands nowhere, so
+// that the entries drawn into it are not taken to their end before the
+// opening says where reading resumes.
+export function standsAtEnd(m: Measure): boolean {
+  return m.listed > 0 && m.offset >= endOffset(m) - SLACK_PX;
+}
+
+// Whether the list is left past its end, a gap under its newest entry, as
+// when what shows grew under it.
+function isPastEnd(m: Measure): boolean {
+  return m.offset > endOffset(m) + SLACK_PX;
+}
+
+// A move of the list the screen makes: to the message of this `message_id`,
+// its top at the top of what shows; or to the list's end, the end of what it
+// draws at the lower edge of what shows.
+export type Move = { type: "message"; id: string } | { type: "end" };
+
+export class ChatScroll {
+  #standsAtEnd = false;
+
+  // Whether the list stands at its end, by John's last act or the last
+  // measure, so that it is kept there. A move to the end that is still under
+  // way leaves it true.
+  get standsAtEnd(): boolean {
+    return this.#standsAtEnd;
+  }
+
+  // The chat opened, or its screen shows again: the list goes to where
+  // reading resumes, the first agent message John has not seen,
+  // `firstUnread`, else its end (S7.2).
+  opened(firstUnread: string | null): Move {
+    this.#standsAtEnd = firstUnread === null;
+    return firstUnread === null ? { type: "end" } : { type: "message", id: firstUnread };
+  }
+
+  // John took the composer's focus, sent a message, took a chip or tapped
+  // Send again: the list goes to its end, from wherever he read, and stands
+  // there.
+  johnActed(): Move {
+    this.#standsAtEnd = true;
+    return { type: "end" };
+  }
+
+  // The list's measure changed from `old` to `next`; `johnScrolls` while he
+  // moves the list or it still coasts from him. Answers the move that keeps a
+  // list at its end there, null where none is owed.
+  //
+  // While John scrolls, the list stands where its measure says and nothing
+  // else moves it. Otherwise a change of the offset alone is the screen's own
+  // move, or the list settling: one that reaches the end leaves the list
+  // standing there, and one that does not, as a move still under way, changes
+  // nothing. A change of what the list draws or of how much of it shows is
+  // followed where the list stood at its end before it: it is brought to its
+  // end again when the change left it short of it or past it.
+  //
+  // The list stood at its end by what is kept here; or, when it kept its
+  // offset through the change, by `old`: a chat that shows whole opens at an
+  // unread message without moving, so that nothing is measured after its
+  // opening. Entries drawn where there were none, and a list that moved as
+  // its entries changed, are the opening's own move to that message, which is
+  // left as it is.
+  measured(old: Measure, next: Measure, johnScrolls: boolean): Move | null {
+    if (johnScrolls) {
+      this.#standsAtEnd = standsAtEnd(next);
+      return null;
+    }
+    const laidOut = next.listed !== old.listed || next.contentHeight !== old.contentHeight || next.visibleHeight !== old.visibleHeight;
+    if (!laidOut) {
+      if (standsAtEnd(next)) this.#standsAtEnd = true;
+      return null;
+    }
+    const stood = this.#standsAtEnd || (standsAtEnd(old) && old.offset === next.offset);
+    if (!stood) {
+      this.#standsAtEnd = standsAtEnd(next);
+      return null;
+    }
+    this.#standsAtEnd = true;
+    return standsAtEnd(next) && !isPastEnd(next) ? null : { type: "end" };
+  }
+}
+
+// For this long after John's last scroll he still scrolls: a wheel's or a
+// touch's momentum sends its scroll events for a while after the input that
+// began it, and a browser names no end of it.
+export const USER_SCROLL_QUIET_MS = 200;
+
+// A scroll of John's that leaves the offset under this asks for earlier
+// messages. The list's adapter reads it by name; nothing here does.
+export const EARLIER_AT_PX = 200;
+
+// What tells of a scroll of John's before the scroll event it causes: a
+// wheel, a touch that began, moved or was lifted (one that was cancelled is
+// lifted too), a key that scrolls, a pointer on the scrollbar.
+export type ScrollInput = "wheel" | "touchstart" | "touchmove" | "touchend" | "key" | "pointer";
+
+export class ChatList {
+  readonly #now: () => number;
+  readonly #scroll = new ChatScroll();
+  // The last measure the list was given, a copy of its own; none before the first.
+  #last: Measure | null = null;
+  // The time of John's last scroll; none before his first.
+  #johnAt: number | null = null;
+  #touchDown = false;
+  // The offset the screen's last move left, until its scroll event comes or
+  // anything of John's does; none otherwise. A move that left the offset
+  // where it was has no scroll event: its offset then stays until the next
+  // event, which is the screen's own only if it reads that very offset.
+  #own: number | null = null;
+
+  // `now` is the page's clock, in milliseconds.
+  constructor(now: () => number) {
+    this.#now = now;
+  }
+
+  // Whether the list stands at its end, so that it is kept there (`ChatScroll`).
+  get standsAtEnd(): boolean {
+    return this.#scroll.standsAtEnd;
+  }
+
+  // Whether John scrolls: while a touch is down, and until
+  // USER_SCROLL_QUIET_MS have passed since his last scroll. A clock that
+  // reads before his last scroll was set back: the time begins anew from what
+  // it reads now, so that it never lasts longer than itself.
+  get johnScrolls(): boolean {
+    if (this.#touchDown) return true;
+    if (this.#johnAt === null) return false;
+    const now = this.#now();
+    if (now < this.#johnAt) this.#johnAt = now;
+    return now - this.#johnAt < USER_SCROLL_QUIET_MS;
+  }
+
+  // The chat opened, or its screen shows again, `firstUnread` the first agent
+  // message John has not seen (`ChatScroll.opened`). The move is answered
+  // while the measure lists an entry, null while it lists none: a chat opened
+  // at its end goes there once its entries are drawn, by `laidOut`, and
+  // nothing takes a list drawn later to an unread message, so the screen
+  // calls this when the list is first drawn listed.
+  open(firstUnread: string | null, measure: Measure): Move | null {
+    const move = this.#scroll.opened(firstUnread);
+    this.#last = { ...measure };
+    return measure.listed > 0 ? move : null;
+  }
+
+  // John focused the composer, sent, took a chip or tapped Send again
+  // (`ChatScroll.johnActed`). The screen makes this move whatever
+  // `johnScrolls` says: it is his own act, and it comes after his tap was
+  // delivered.
+  act(): Move {
+    return this.#scroll.johnActed();
+  }
+
+  // John's input that scrolls, noted before the scroll it causes. A touch
+  // that began is down until one is lifted. Every kind is a scroll of John's
+  // now, and takes away the offset the screen's last move left: the scroll
+  // event that follows is his, though it reads that offset.
+  input(kind: ScrollInput): void {
+    if (kind === "touchstart") this.#touchDown = true;
+    if (kind === "touchend") this.#touchDown = false;
+    this.#johnAt = this.#now();
+    this.#own = null;
+  }
+
+  // A scroll event, the list measured as it then stands. It is the screen's
+  // own only when the screen's last move left an offset that nothing of
+  // John's took away since, the measure's offset equals it, and John does not
+  // scroll. Every other scroll event is John's, whatever caused it, a clamp
+  // after content shrank among them: it is a scroll of his now. Taking a
+  // scroll of the screen's for John's can only leave the list unfollowed;
+  // taking John's for the screen's is the native defect, and this cannot.
+  //
+  // The screen's own event says where its move left the list, the offset
+  // alone: a change of what the list draws or shows that its measure carries
+  // besides is `laidOut`'s to judge, whose answer the screen can make, where
+  // an answer given here would be lost. John's event only reads where the
+  // list stands, by the measure whole.
+  scrolled(measure: Measure): "own" | "johns" {
+    const last = this.#last ?? measure;
+    const own = this.#own !== null && measure.offset === this.#own && !this.johnScrolls;
+    this.#own = null;
+    if (own) {
+      const moved = { ...last, offset: measure.offset };
+      this.#scroll.measured(last, moved, false);
+      this.#last = moved;
+      return "own";
+    }
+    this.#johnAt = this.#now();
+    this.#scroll.measured(last, measure, true);
+    this.#last = { ...measure };
+    return "johns";
+  }
+
+  // A change of what the list draws or of how much of it shows: a commit, a
+  // resize of the list or of its content. Answers the move that keeps a list
+  // at its end there (`ChatScroll.measured`), which is null whenever John
+  // scrolls. The screen makes the move at once or not at all: nothing is kept
+  // here to make later, and the next change is judged afresh from where the
+  // list then stands.
+  laidOut(measure: Measure): Move | null {
+    const move = this.#scroll.measured(this.#last ?? measure, measure, this.johnScrolls);
+    this.#last = { ...measure };
+    return move;
+  }
+
+  // The screen made a move: `offsetAfter` is the offset it left, as read back
+  // from the list, and `measure` the list as it then stands.
+  applied(offsetAfter: number, measure: Measure): void {
+    this.#own = offsetAfter;
+    this.#last = { ...measure };
+  }
+}
+
+// A row of the list, in the list's content coordinates: 0 is the top of what
+// the list draws.
+export interface RowBox { id: string; top: number; bottom: number }
+
+// What John reads: a row, and its top less the offset, which is where its top
+// stands under the top of what shows (negative for a row that begins above
+// it).
+export interface Anchor { id: string; delta: number }
+
+// The row that holds the place of a list scrolled to `offset`: the first of
+// `rows`, in the list's order, whose bottom is below the offset, so the first
+// of which anything shows. Null for a list that draws no row, or none so far
+// down.
+export function anchorOf(rows: readonly RowBox[], offset: number): Anchor | null {
+  const row = rows.find((one) => one.bottom > offset);
+  return row === undefined ? null : { id: row.id, delta: row.top - offset };
+}
+
+// The offset that puts the anchor's row where it was, now that the list
+// draws `rows`: its top less the anchor's delta. Null when the list at
+// `offset` has it there already, so that nothing is assigned; when the row is
+// no longer drawn; and when there is no anchor.
+export function keepPlace(anchor: Anchor | null, rows: readonly RowBox[], offset: number): number | null {
+  if (anchor === null) return null;
+  const row = rows.find((one) => one.id === anchor.id);
+  if (row === undefined) return null;
+  const kept = row.top - anchor.delta;
+  return kept === offset ? null : kept;
+}
