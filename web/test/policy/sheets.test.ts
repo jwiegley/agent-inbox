@@ -714,6 +714,32 @@ describe("base.css", () => {
     expectDecls(chat, ".chat-line", { "flex": "none", "height": "1.45em", "line-height": "1.45", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
   });
 
+  // The chat's list as its scroll measures it, and the chat at the three
+  // widths (section 8; the chat plan's Task 16). The list is the box its
+  // entries are measured in: a row's place is its element's offset in the
+  // list's content, which holds only while the list is positioned. At every
+  // width the chat fills its pane and a message is a row as wide as the
+  // list, whose text is at most a column of reading wide: that is the
+  // base's, and the chat's sheet gives no entry a width. In large type the
+  // chat's own chips wrap as John's replies do. The app's root is as tall as
+  // what an on-screen keyboard leaves, and the base's panel adds the bottom
+  // inset: the chat's sheet says neither again, and nothing of it stands
+  // under a condition of width. Nothing of the chat is animated: its sheet
+  // names no animation and no transition, and the working dot's is the
+  // base's, which a reader who asked for less motion does not get.
+  it("theChatsListIsTheBoxItsRowsAreMeasuredInAndTheChatIsOneLayoutAtEveryWidth", () => {
+    expectDecls(chat, ".chat > .chat-list", { "position": "relative", "overflow-anchor": "none" });
+    expectDecls(base, ".msg-text", { "max-width": "var(--w-read)" });
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--w-read")).toBe("46rem");
+    const own = rules(chat);
+    expect(own.filter((one) => /\.chat-list|\.msg(?![\w-])/.test(one.selector) && Object.keys(one.decls).some((property) => /^(?:width|max-width|min-width)$/.test(property)))).toEqual([]);
+    expectDecls(chat, '.app[data-type="large"] .chat-bottom > .chips', { "flex-wrap": "wrap", "overflow-x": "visible" });
+    expectDecls(base, ".app", { "height": "var(--vvh, 100dvh)" });
+    expect(own.filter((one) => one.media !== null)).toEqual([]);
+    expect(own.filter((one) => Object.keys(one.decls).some((property) => /^(?:animation|transition|scroll-behavior)/.test(property)))).toEqual([]);
+    expect(own.filter((one) => Object.values(one.decls).some((value) => value.includes("--vvh") || value.includes("dvh")))).toEqual([]);
+  });
+
   // The chat's pinned bottom (3.2; section 8; the chat plan's Task 15): the
   // screen's last row, which keeps its own height under the list. Its parts
   // stand one under another: the chat's own chips, laid as John's own

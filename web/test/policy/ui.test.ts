@@ -6,9 +6,26 @@
 // a control and the two widths; and the undo strip is a live region that is
 // in the page from the start. Each scan is tried on planted text first, then
 // run on the project.
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { listFiles, readText } from "../support/node";
-import { scanClicks, scanCss } from "./scan";
+import { scanChatScroll, scanClicks, scanCss } from "./scan";
+
+// The layout effects of the function `name` of a component's file, in the
+// order they are declared: each as its text, and how many arguments it is
+// given, one for an effect with no list of dependencies.
+function layoutEffectsOf(file: string, name: string): { text: string; args: number }[] {
+  const source = ts.createSourceFile(file, readText(file), ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const effects: { text: string; args: number }[] = [];
+  const visit = (node: ts.Node, inside: boolean): void => {
+    const here = inside || (ts.isFunctionDeclaration(node) && node.name?.text === name);
+    if (here && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "useLayoutEffect")
+      effects.push({ text: node.getText(source), args: node.arguments.length });
+    node.forEachChild((child) => visit(child, here));
+  };
+  visit(source, false);
+  return effects;
+}
 
 describe("what section 8 asks of every control", () => {
   it("aClickIsOnARealControl", () => {
@@ -68,5 +85,51 @@ describe("what section 8 asks of every control", () => {
     const components = listFiles("src/ui").filter((f) => f.endsWith(".ts") || f.endsWith(".tsx")).map((f) => "src/ui/" + f);
     expect(components.flatMap((f) => readText(f).match(/\.commit\(/g) ?? [])).toHaveLength(1);
     expect(readText("src/ui/chat/tap.ts").match(/takeAtTap\(/g)).toHaveLength(1);
+  });
+
+  // The chat plan's Review Focus 4: the chat's list moves by one adapter,
+  // at once, and nothing else of the chat's components or of its sheet
+  // scrolls it, animates a scroll or keeps a move for later (the scan, tried
+  // on planted text in sources.test.ts, run here over the chat's own files).
+  // The adapter hears each way John scrolls, and watches the list and what
+  // it holds for a change of size; the sheet turns the browser's own
+  // anchoring off, since the place kept is the adapter's.
+  it("theChatsScrollIsOneAdapterThatKeepsNothingForLater", () => {
+    const files = listFiles("src/ui/chat").map((f) => "src/ui/chat/" + f).concat("src/styles/chat.css");
+    expect(files).toContain("src/ui/chat/listScroll.ts");
+    expect(files.flatMap((f) => scanChatScroll(f, readText(f)))).toEqual([]);
+    const adapter = readText("src/ui/chat/listScroll.ts");
+    expect(adapter).toMatch(/\.scrollTop = /);
+    expect(adapter).toContain("new ResizeObserver(");
+    for (const kind of ["scroll", "wheel", "touchstart", "touchmove", "touchend", "touchcancel", "pointerdown", "keydown"]) expect(adapter, kind).toContain('"' + kind + '"');
+    // The adapter assigns the offset in one place, and holds no clock of its own: the time John still scrolls for is core's.
+    expect(adapter.match(/\.scrollTop = /g)).toHaveLength(1);
+    expect(adapter).not.toMatch(/USER_SCROLL_QUIET_MS|Date\.now|performance\.now/);
+    const css = readText("src/styles/chat.css");
+    for (const needed of ["overflow-anchor: none"]) expect(css, needed).toContain(needed);
+  });
+
+  // The record of what the list drew is written first, in the list's first
+  // layout effect, which is given no list of dependencies; the list's scroll
+  // is attached in an effect of its own, and told of the commit in a later
+  // one, which runs after every render too and says first where a chat that
+  // is first drawn listed opens. So a move the scroll makes for a commit is
+  // made over a record that already holds what that commit drew.
+  it("theListRecordsWhatItDrewThenTellsItsScroll", () => {
+    const effects = layoutEffectsOf("src/ui/chat/MessageList.tsx", "MessageList");
+    expect(effects[0]).toEqual({ text: "useLayoutEffect(() => { drawn.commit(entries, listed); })", args: 1 });
+    const attaching = effects.filter((effect) => effect.text.includes("attachListScroll("));
+    const telling = effects.filter((effect) => /\.committed\(\)/.test(effect.text));
+    expect([attaching.length, telling.length, effects.length]).toEqual([1, 1, 3]);
+    const told = telling[0]!;
+    // The record first, then the scroll's adapter, then what the scroll is told.
+    expect([effects.indexOf(attaching[0]!), effects.indexOf(told)]).toEqual([1, 2]);
+    expect(told.args).toBe(1);
+    // Where the chat opens is said before the commit is told, in that one effect, and nowhere else in the components.
+    expect(told.text.indexOf(".opened(firstUnread)")).toBeGreaterThan(-1);
+    expect(told.text.indexOf(".committed()")).toBeGreaterThan(told.text.indexOf(".opened(firstUnread)"));
+    const components = listFiles("src/ui").filter((f) => f.endsWith(".ts") || f.endsWith(".tsx")).map((f) => "src/ui/" + f);
+    expect(components.flatMap((f) => readText(f).match(/\.opened\(firstUnread\)/g) ?? [])).toHaveLength(1);
+    expect(components.flatMap((f) => readText(f).match(/attachListScroll\(/g) ?? [])).toHaveLength(2);    // the adapter's own declaration, and the list's one call
   });
 });

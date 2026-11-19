@@ -18,6 +18,9 @@
 //   stands, in the tone of its state, then Undo and Send again where the
 //   list's controls say they stand.
 // - A divider and a muted line are their words, centred.
+// - Every entry's element says which message it stands for, a divider and a
+//   muted line as a message does: the list's scroll finds an entry's row by
+//   that id (listScroll.ts).
 // - A message whose text is withheld draws its name and its time alone.
 //
 // Which form a text takes, what a folded message shows, where a question is
@@ -118,7 +121,7 @@ function Johns({ message, controls, busy, onUndo, onSendAgain }: { message: Chat
 
 export function Message(props: MessageProps): VNode {
   const { entry } = props;
-  if (entry.type !== "message") return <p class="msg-divider" data-testid={entry.type}>{entry.text}</p>;
+  if (entry.type !== "message") return <p class="msg-divider" data-testid={entry.type} data-message-id={entry.id}>{entry.text}</p>;
   const message = entry.message;
   if (message.from === "john") return <Johns message={message} controls={props.controls} busy={props.busy} onUndo={props.onUndo} onSendAgain={props.onSendAgain} />;
   const agents = message.from === "agent";

@@ -10,7 +10,7 @@
 // run it, and what is read from their text is wiring.
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
-import { chatEntries, foldedPreview } from "../../src/core/chat/entries";
+import { chatEntries, entryId, foldedPreview } from "../../src/core/chat/entries";
 import type { ChatEntry } from "../../src/core/chat/entries";
 import type { RowControls } from "../../src/core/chat/listControls";
 import type { ChatView } from "../../src/core/chat/model";
@@ -267,6 +267,8 @@ describe("a message in each of its forms (4.13)", () => {
     for (const entry of [divider!, muted]) {
       const [line] = drawn(entry) as [El];
       expect([line.tag, line.props.class, line.props["data-testid"], line.children], entry.type).toEqual(["p", "msg-divider", entry.type, [entry.type === "muted" ? muted.text : "Session restarted 22:10: new conversation"]]);
+      // It says which message it stands for, as a message does: the list's scroll finds each entry's row by that id.
+      expect(line.props["data-message-id"], entry.type).toBe(entry.type === "muted" ? "m-3000" : "m-1009");
     }
   });
 
@@ -309,6 +311,22 @@ describe("the chat's list", () => {
     // Without a live line the end follows the last entry; and a list that stands at its end says so.
     expect((region().nodes[0] as El).children.map((el) => (el as El).props["data-testid"]).slice(-2)).toEqual(["message", "chat-end"]);
     expect((region({ atEnd: true }).nodes[0] as El).props["data-at-end"]).toBe("true");
+  });
+
+  // The list's scroll measures a row for each entry (ui/chat/listScroll.ts),
+  // and finds it by the id its element carries: every entry's element is a
+  // child of the list and says its entry's id, in the list's order, and no
+  // other part of the list says one.
+  it("everyEntrysElementIsAChildOfTheListThatCarriesItsEntrysId", () => {
+    const entries = chatEntries(prose, "UTC");
+    expect(entries.map((entry) => entry.type)).toContain("divider");
+    const { nodes } = region({ entries, liveLine: "Working: reading the checksums" });
+    const [list] = nodes as [El];
+    const children = list.children as El[];
+    expect(children.slice(0, entries.length).map((el) => el.props["data-message-id"])).toEqual(entries.map((entry) => entryId(entry)));
+    expect(children.slice(entries.length).map((el) => [el.props["data-testid"], el.props["data-message-id"]])).toEqual([["live-line", undefined], ["chat-end", undefined]]);
+    const unloaded = region({ entries: [], unloaded: "Offline: opens when hera answers" });
+    expect(all(unloaded.nodes, (el) => el.props["data-message-id"] !== undefined)).toEqual([]);
   });
 
   it("eachMessageIsHandedItsOwnControlsItsOwnTapAndWhetherJohnOpenedIt", () => {
@@ -364,6 +382,37 @@ describe("the chat's list", () => {
     expect(screen).toContain("const offered = controls.drawn(entries, strip, id);");
     expect(screen).not.toMatch(/offersUndoOfHold|delivery\.resend/);
     expect(list).not.toMatch(/offersUndoOfHold|delivery\.resend/);
+  });
+
+  // The wiring of the list's scroll, read from the list's text and the
+  // screen's: one adapter for the record of where the list stands, attached
+  // to the list's element and let go with it; John's acts take the list to
+  // its end through it; and what it tells the screen goes to core's own
+  // hands. What the adapter does with an element is held by cases that run
+  // it (listScroll.test.ts), and what it is told to do by core's
+  // (core/chat/scroll.test.ts).
+  it("theListsScrollIsOneAdapterForTheRecordAndTheScreenHandsItsWordsOn", () => {
+    const list = readText("src/ui/chat/MessageList.tsx"), screen = readText("src/ui/chat/ChatScreen.tsx");
+    expect(list.match(/attachListScroll\(el, list, \{/g)).toHaveLength(1);
+    expect(list).toContain('rows: () => rowBoxes(el.querySelectorAll<HTMLElement>(":scope > *")),');
+    // The adapter is the record's: made anew for another chat's or another session's record, and its listeners and its observer go with it.
+    expect(list).toMatch(/return \(\) => \{\n\s+made\.dispose\(\);\n\s+if \(held\.current === made\) held\.current = null;\n\s+\};\n\s+\}, \[list, listRef, held\]\);/);
+    expect(list).toContain("const first = useMemo(() => new FirstListed(), [list]);");
+    expect(list).toContain("if (first.drawn(listed)) scroll.opened(firstUnread);\n    scroll.committed();");
+    // What the adapter tells is handed on as the latest drawing's props have it.
+    for (const told of ["onNearTop: () => latest.current.onNearTop(),", "onStanding: (atEnd) => latest.current.onStanding(atEnd),"])
+      expect(list, told).toContain(told);
+    // The screen: John's acts go to the list's end by the adapter, and by nothing else.
+    expect(screen).toContain("const toEnd = (): void => scroll.current?.acted();");
+    expect(screen.match(/\.acted\(\)/g)).toHaveLength(1);
+    expect(screen.match(/toEnd\(\);/g)).toHaveLength(5);
+    // Where reading resumes is the model's word; earlier messages are the model's to read; and whether the list stands at its end is drawn from what the adapter said of this record.
+    expect(screen).toContain("firstUnread={view?.firstUnreadId ?? null}");
+    expect(screen).toContain("onNearTop={() => void model?.loadEarlier()}");
+    expect(screen).toContain("const standing = useMemo(() => signal(false), [list]);");
+    expect(screen).toContain("atEnd={standing.value}");
+    expect(screen).toMatch(/onStanding=\{\(atEnd\) => \{\n\s+standing\.value = atEnd;\n\s+\}\}/);
+    expect(screen).toContain("list={list} scroll={scroll}");
   });
 });
 

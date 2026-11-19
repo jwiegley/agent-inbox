@@ -19,9 +19,14 @@
 //   that a message names what John had read and never what the model holds
 //   by then (7.7);
 // - where the list stands (chat/scroll.ts): the record is made here, with
-//   the page's clock, and says whether the list stands at its end. Nothing
-//   tells it of a scroll yet, and nothing moves the list: that is the list's
-//   adapter's, which this screen does not have yet;
+//   the page's clock. The list's own adapter (listScroll.ts), which the list
+//   attaches to its element, tells the record of every scroll and makes the
+//   moves it answers with; this screen moves nothing. It hands the list
+//   where reading resumes, as the model says; asks the model for earlier
+//   messages when John scrolls near the top; draws whether the list stands
+//   at its end as the adapter last said of this record; and takes the list
+//   to its end at John's own acts, his focus in the composer, a send, a chip
+//   and Send again, through the adapter (S7.2);
 // - the list's write controls (chat/listControls.ts): which of Undo and Send
 //   again stands under a message, and whether they wait, asked in each
 //   drawing; every write the list starts is begun through that record, inside
@@ -62,7 +67,7 @@
 //
 // Every record here is a session's own chat's: a session that is replaced,
 // and a pass that moves on to another chat, begin with new ones.
-import { useSignal } from "@preact/signals";
+import { signal, useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { KeyAction } from "../../core/app/keyMap";
@@ -88,6 +93,7 @@ import type { ChatTaker } from "../keys";
 import { ChatBar } from "./ChatBar";
 import { ChatBottom } from "./ChatBottom";
 import { ConfirmDialog } from "./ConfirmDialog";
+import type { ListScroll } from "./listScroll";
 import { MessageList } from "./MessageList";
 import { atTap } from "./tap";
 
@@ -221,6 +227,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // The record of what the list drew, where the list stands, and the list's write controls: a session's own chat's, each.
   const drawn = useMemo(() => new DrawnList(), [session, id]);
   const list = useMemo(() => new ChatList(now), [session, id, now]);
+  // Whether the list stands at its end, as its scroll last said of that record; and the list's scroll, which the list puts here while its element stands.
+  const standing = useMemo(() => signal(false), [list]);
+  const scroll = useRef<ListScroll | null>(null);
   const controls = useMemo(() => new ListControls({
     now,
     setTimeout: (fn, ms) => window.setTimeout(fn, ms),
@@ -284,10 +293,8 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const ownList = signalOf(session.settings).value.quick_replies;
   const replies = view === null ? NO_REPLIES : ownReplies(view, false, ownList, sending);
 
-  // The list goes to its end at John's own act (S7.2). The move is the
-  // list's adapter's, which this screen does not have yet: until it does,
-  // nothing moves.
-  const toEnd = (): void => undefined;
+  // The list goes to its end at John's own act (S7.2): the move is the list's adapter's.
+  const toEnd = (): void => scroll.current?.acted();
   // Whether this screen still shows the chat a press was made on: asked once a write of that press has its answer.
   const shows = (): boolean => stands.current && page.current.session === session && page.current.chat.id === id;
   // Goes on from the chat (S5.7): back, where it was pushed over an item's screen, and else on through the pass.
@@ -393,9 +400,13 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   return (
     <ChatRegion id={id} listed={listed} positron={view?.positron ?? chat.positron} bottom={view?.bottom.type} writing={writing.value} title={title} tag={chat.tag}
       onBack={props.onBack} onPane={props.onPane} pinned={props.pinned}>
-      <MessageList drawn={drawn} entries={entries} listed={listed} liveLine={view?.liveLine ?? null} unloaded={view !== null && !view.listed ? view.line : null}
-        name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={list.standsAtEnd} rows={offered.rows} waits={offered.waits}
-        onUndo={undo} onSendAgain={sendAgain} listRef={listEl} />
+      <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
+        liveLine={view?.liveLine ?? null} unloaded={view !== null && !view.listed ? view.line : null}
+        name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.waits}
+        onUndo={undo} onSendAgain={sendAgain} listRef={listEl} onNearTop={() => void model?.loadEarlier()}
+        onStanding={(atEnd) => {
+          standing.value = atEnd;
+        }} />
       {model !== null && view !== null && (
         <ChatBottom view={view} replies={replies} sending={sending} composerRef={composer} tapWord={tapWord} onSend={send}
           onTyped={(text) => {

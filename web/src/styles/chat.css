@@ -89,9 +89,15 @@
 /* The list: the pane's one scroller (.scroll of base.css), which keeps its
    scroll to itself. The browser's own anchoring is off: the place kept when
    what lies above what John reads changes height is the screen's own, so
-   that every engine does the same. Entries stand 1.25rem apart. */
+   that every engine does the same. The list is positioned, so that an
+   entry's offset is its place in what the list draws: the list's scroll
+   measures each row by it (ui/chat/listScroll.ts). Entries stand 1.25rem
+   apart. At every width the list fills its pane and a message is a row as
+   wide as the list, its text at most a column of reading wide (base.css):
+   nothing here differs by width. */
 .chat > .chat-list {
   grid-row: 6;
+  position: relative;
   overflow-anchor: none;
   padding: var(--s-5) var(--s-6) 0;
 }
@@ -149,6 +155,12 @@
 .chat-bottom > .chips {
   flex: none;
   padding: var(--s-3) var(--s-6);
+}
+
+/* In large type the chips wrap, as the replies' strip does, and none is off screen. */
+.app[data-type="large"] .chat-bottom > .chips {
+  flex-wrap: wrap;
+  overflow-x: visible;
 }
 
 /* The composer and Send beside it, on the composer's last line. The field

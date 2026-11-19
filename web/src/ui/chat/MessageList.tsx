@@ -13,17 +13,34 @@
 // control that sends reads the record through the tap's helper (tap.ts) and
 // never the model.
 //
+// Where the list stands (S7.2; section 8). The list attaches its scroll's
+// one adapter (listScroll.ts) to its element, for the record of where the
+// list stands that the screen hands it (core/chat/scroll.ts), and lets it go
+// with that record. After every render that reached the DOM, once the record
+// of what was drawn is written, a later effect tells the scroll: first
+// where the chat opens, in the first drawing of a listed chat, and of one
+// listed anew; then that the list was drawn anew, at which the adapter keeps
+// the place John reads at and keeps a list at its end there. The rows the
+// adapter measures are the list's children that carry an entry's id. What
+// the adapter says, that John scrolled near the top and whether the list
+// stands at its end, goes to the screen as its latest drawing has it;
+// nothing here moves the list.
+//
 // The list keeps which folded messages John opened whole, for as long as its
 // record stands, a session's own chat. Everything else it draws is handed to
 // it: which controls stand under a message and whether they wait is core's
-// (chat/listControls.ts), and where the list stands is the screen's to say.
+// (chat/listControls.ts), and whether the list stands at its end is the
+// screen's to say, as the adapter told it.
 import { signal } from "@preact/signals";
-import type { Ref, VNode } from "preact";
-import { useLayoutEffect, useMemo } from "preact/hooks";
+import type { Ref, RefObject, VNode } from "preact";
+import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type { DrawnList, ShownAtTap } from "../../core/chat/drawn";
 import { entryId } from "../../core/chat/entries";
 import type { ChatEntry } from "../../core/chat/entries";
 import type { RowControls } from "../../core/chat/listControls";
+import type { ChatList } from "../../core/chat/scroll";
+import { FirstListed, attachListScroll, rowBoxes } from "./listScroll";
+import type { ListScroll } from "./listScroll";
 import { Message } from "./Message";
 import { atTap } from "./tap";
 
@@ -92,24 +109,62 @@ export function ListRegion(props: ListRegionProps): VNode {
   );
 }
 
-export interface MessageListProps extends Omit<ListRegionProps, "opened" | "onShowMore" | "sendAgain"> {
+export interface MessageListProps extends Omit<ListRegionProps, "opened" | "onShowMore" | "sendAgain" | "listRef"> {
   // The record of what the list drew, a session's own chat's.
   drawn: DrawnList;
   // Whether a page of the chat's messages has come.
   listed: boolean;
   // Send again under the message of that id, with what the list had drawn at the tap.
   onSendAgain: (messageId: string, tap: ShownAtTap | null) => void;
+  // The record of where the list stands, a session's own chat's, which the list's scroll tells and obeys.
+  list: ChatList;
+  // The first agent message John has not seen, at which the list opens; null where it opens at its end.
+  firstUnread: string | null;
+  // John scrolled near the list's top: earlier messages are asked for.
+  onNearTop: () => void;
+  // Whether the list stands at its end, as its scroll says after each step.
+  onStanding: (atEnd: boolean) => void;
+  // The list's element, for the list's scroll and for the screen that asks whether the list has the focus.
+  listRef: RefObject<HTMLDivElement>;
+  // Where the screen finds the list's scroll, for John's acts: the list puts it there while its element stands.
+  scroll: { current: ListScroll | null };
 }
 
 export function MessageList(props: MessageListProps): VNode {
-  const { drawn, entries, listed } = props;
+  const { drawn, entries, listed, list, firstUnread, listRef, scroll: held } = props;
   // The folded messages John opened whole, kept for the record they were drawn into: another chat, or another session's, begins with none.
   const opened = useMemo(() => signal<ReadonlySet<string>>(NONE_OPENED), [drawn]);
+  // The latest of what the screen gave, for what the list's scroll tells between drawings.
+  const latest = useRef(props);
+  latest.current = props;
   // The record of what the DOM holds: after every render, the values this render drew from.
   useLayoutEffect(() => { drawn.commit(entries, listed); });
+  // The list's scroll: one adapter for the record of where the list stands, on the list's element, let go with either.
+  const first = useMemo(() => new FirstListed(), [list]);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el === null) return undefined;
+    const made = attachListScroll(el, list, {
+      rows: () => rowBoxes(el.querySelectorAll<HTMLElement>(":scope > *")),
+      onNearTop: () => latest.current.onNearTop(),
+      onStanding: (atEnd) => latest.current.onStanding(atEnd),
+    });
+    held.current = made;
+    return () => {
+      made.dispose();
+      if (held.current === made) held.current = null;
+    };
+  }, [list, listRef, held]);
+  // What the scroll is told, after every render and after the record: where a chat first drawn listed opens, then that the list was drawn anew.
+  useLayoutEffect(() => {
+    const scroll = held.current;
+    if (scroll === null) return;
+    if (first.drawn(listed)) scroll.opened(firstUnread);
+    scroll.committed();
+  });
   return (
     <ListRegion entries={entries} liveLine={props.liveLine} unloaded={props.unloaded} name={props.name} timeZone={props.timeZone} origin={props.origin} atEnd={props.atEnd}
-      opened={opened.value} rows={props.rows} waits={props.waits} onUndo={props.onUndo} listRef={props.listRef}
+      opened={opened.value} rows={props.rows} waits={props.waits} onUndo={props.onUndo} listRef={listRef}
       onShowMore={(messageId) => {
         opened.value = new Set([...opened.value, messageId]);
       }}
