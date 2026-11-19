@@ -55,4 +55,18 @@ describe("what section 8 asks of every control", () => {
     expect(strip).toMatch(/aria-live="polite"/);
     expect(strip).toMatch(/role="status"/);
   });
+
+  // The design, 7.7 point 2: what a message names is read from the list as
+  // last committed to the DOM. The chat's list hands the record the two
+  // values each render drew from, in a layout effect with no dependency list,
+  // which so runs after every render of the list that reached the DOM; and
+  // one helper takes the record's value, once, in the tap's own event.
+  it("theListRecordsWhatItDrewAfterEveryRender", () => {
+    const list = readText("src/ui/chat/MessageList.tsx");
+    expect(list.split("\n").filter((line) => line.trim() === "useLayoutEffect(() => { drawn.commit(entries, listed); });")).toHaveLength(1);
+    // The record is written nowhere else in the components, and no other effect of the list's writes it.
+    const components = listFiles("src/ui").filter((f) => f.endsWith(".ts") || f.endsWith(".tsx")).map((f) => "src/ui/" + f);
+    expect(components.flatMap((f) => readText(f).match(/\.commit\(/g) ?? [])).toHaveLength(1);
+    expect(readText("src/ui/chat/tap.ts").match(/takeAtTap\(/g)).toHaveLength(1);
+  });
 });

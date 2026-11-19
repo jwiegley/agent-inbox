@@ -7,7 +7,7 @@ import { decl, expectDecls, rules } from "../support/css";
 import { readText } from "../support/node";
 
 const base = readText("src/styles/base.css");
-// The chat's own sheet, which main.tsx imports after the base: the quick replies' strip, for now.
+// The chat's own sheet, which main.tsx imports after the base: the quick replies' strip, and where the parts of the chat's screen stand.
 const chat = readText("src/styles/chat.css");
 
 // The condition of the block that holds what changes for a reader who asked for less motion (2.4).
@@ -679,6 +679,39 @@ describe("base.css", () => {
     // The chat's sheet, the stream's and the item's stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
     expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css"]);
+  });
+
+  // The chat's screen (the pre-flight's D5): its list holds controls that
+  // start a write, Undo and Send again under a message of John's, and a list
+  // away from its end keeps its place by its top. So nothing that stands
+  // above the list may change the list's box while it comes, steps or goes:
+  // the screen is a grid whose rows are named by what stands in them, and the
+  // strip's row is a room of one height always, the strip at its tallest,
+  // the measure the list's pane keeps at its scroller's foot for it. The
+  // strip is laid over that room. And the line under the composer has the
+  // room of one line always, cut at its end, so that neither the composer nor
+  // Send moves when it comes or goes.
+  it("nothingAboveTheChatsListTakesRoomFromItAndTheLineUnderTheComposerKeepsItsRoom", () => {
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    expectDecls(chat, ".chat", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
+      "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr)" });
+    for (const [part, row] of [[".bar", "1"], [".freshness", "2"], [".notice", "3"], [".failed", "4"], [".strip", "5"], [".chat-list", "6"]] as const)
+      expectDecls(chat, ".chat > " + part, { "grid-row": row });
+    // The room is the one the list's pane keeps for the strip, and the item's screen with the context behind: the strip's padding twice, a control's least height, the space under it, and the bar of the hold.
+    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + room + ")");
+    expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toBe("auto auto auto auto calc(" + room + ") minmax(0, 1fr)");
+    // The strip stands at the top of its room, over the list's head where it is ever taller than the room, and no rule of the chat's gives it a height, a margin or a place by which it would take room again.
+    expectDecls(chat, ".chat > .strip", { "align-self": "start", "z-index": "var(--z-bar)" });
+    const own = rules(chat);
+    for (const rule of own.filter((one) => /\.strip(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // The list is the pane's scroller, which keeps its scroll to itself (base.css), and the browser's own anchoring is off: the place kept is the screen's own.
+    expectDecls(chat, ".chat > .chat-list", { "overflow-anchor": "none" });
+    expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    // The screen's rows, and what stands above the list, are the same at every width: no rule of them stands under a condition.
+    expect(own.filter((one) => one.media !== null && (one.selector === ".chat" || /^\.chat > \.(?:bar|freshness|notice|failed|strip)(?![\w-])/.test(one.selector)))).toEqual([]);
+    // The line under the composer: one line's room, whatever it holds.
+    expectDecls(chat, ".chat-line", { "flex": "none", "height": "1.45em", "line-height": "1.45", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
   });
 
   // The countdown bar is motion (4.11): for a reader who asked for less it is

@@ -1,0 +1,136 @@
+// The write controls of a chat's list (the system design's S7.7 and S6.6):
+// under a message of John's, Undo while the strip's Undo is that message's
+// hold, and Send again where hera offers it; and when those controls take a
+// tap. `ChatView.undoable(_:)` of ChatView.swift, carried, which the native
+// screen kept in its view; the wait and the one write at a time are this
+// client's own.
+//
+// The stillness. The two controls stand in one place, at the end of the line
+// under a message. When a message's hold ends and hera holds it unsent, Send
+// again comes where Undo stood a moment before; when a message is sent, its
+// Undo comes at the list's end, where the Send again of the message before
+// it may have stood. So no write control of the list takes a tap for
+// SETTLE_MS after the controls the list offers changed, their first drawing
+// among them, so that a tap meant for what stood under the finger never acts
+// on what took its place; and none takes one while a write of the list's is
+// under way, so that one tap starts one write.
+//
+// The screen keeps one record while it shows a chat, asks it in each drawing
+// what stands under each message and whether the controls wait (`drawn`),
+// draws that, and begins every write of the list's through it (`run`). The
+// record says when to draw again (`changes`): when a wait has had its time,
+// and when a write begins and ends.
+import { offersUndoOfHold } from "../item/strip";
+import type { Strip } from "../item/strip";
+import { Cell } from "../observe";
+import type { ChatMessage } from "../wire/events";
+import type { ChatEntry } from "./entries";
+import { BottomStill } from "./still";
+
+// The controls under one message.
+export interface RowControls { undo: boolean; sendAgain: boolean }
+
+const NO_CONTROLS: RowControls = { undo: false, sendAgain: false };
+
+// What stands under `message` in the chat `chatId` while the flow's strip is
+// `strip`. Only a message of John's that carries a delivery has a control.
+//
+// - Undo: the message is in its hold, and the strip offers the Undo of that
+//   very hold, of a write to this chat. The strip's Undo undoes John's newest
+//   write, so only then does it undo this message (S6.6).
+// - Send again: hera offers it, `delivery.resend` (C2.2), which is true only
+//   for a message held before anything was typed.
+export function rowControls(message: ChatMessage, strip: Strip | null, chatId: string): RowControls {
+  const delivery = message.delivery;
+  if (message.from !== "john" || delivery === null) return NO_CONTROLS;
+  const undo = delivery.state === "in_hold" && strip !== null && strip.target === chatId && offersUndoOfHold(strip, delivery.hold_id);
+  return { undo, sendAgain: delivery.resend };
+}
+
+// What a drawing of the list is told: the controls under each message that
+// has one, by its `message_id`, and whether every one of them waits.
+export interface ListDrawn { rows: ReadonlyMap<string, RowControls>; waits: boolean }
+
+// What the record is given: the page's clock, in milliseconds, and its timers.
+export interface ListControlsDeps {
+  now: () => number;
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
+}
+
+export class ListControls {
+  // Moves on whenever the list is to be drawn again for the controls' sake.
+  readonly changes = new Cell<number>(0);
+
+  readonly #deps: ListControlsDeps;
+  // The clock of the wait: the bottom's rule (still.ts), kept for the list.
+  readonly #still: BottomStill;
+  // Which message offered which control at the last drawing, as one text.
+  #face = "[]";
+  // A write of the list's is under way.
+  #busy = false;
+  // The timer by which the list is drawn again once the wait has had its time.
+  #settling: { id: unknown } | null = null;
+  #gone = false;
+
+  constructor(deps: ListControlsDeps) {
+    this.#deps = deps;
+    this.#still = new BottomStill(deps.now);
+  }
+
+  // A drawing of the list `entries` of the chat `chatId`, the flow's strip
+  // being `strip`: what stands under each message, and whether the controls
+  // wait. Controls that are not the ones last drawn begin the wait anew; a
+  // list left with none has nothing to hold. The list is told to draw again
+  // once the wait is over, by one timer, which is set again while a later
+  // change still holds the controls.
+  drawn(entries: readonly ChatEntry[], strip: Strip | null, chatId: string): ListDrawn {
+    const rows = new Map<string, RowControls>();
+    for (const entry of entries) {
+      if (entry.type !== "message") continue;
+      const offered = rowControls(entry.message, strip, chatId);
+      if (offered.undo || offered.sendAgain) rows.set(entry.message.message_id, offered);
+    }
+    const face = JSON.stringify([...rows].map(([id, offered]) => [id, offered.undo, offered.sendAgain]));
+    if (face !== this.#face) {
+      this.#face = face;
+      if (rows.size > 0) this.#still.moved();
+    }
+    const settling = rows.size > 0 && this.#still.waits();
+    if (settling && this.#settling === null && !this.#gone) {
+      this.#settling = { id: this.#deps.setTimeout(() => {
+        this.#settling = null;
+        this.#tell();
+      }, Math.max(0, this.#still.until - this.#deps.now())) };
+    }
+    return { rows, waits: settling || this.#busy };
+  }
+
+  // Begins `write`, a write that a control of the list starts, unless the
+  // controls wait or another write of the list's is under way: then nothing
+  // is begun. The controls are held from here, before anything is waited
+  // for, until the write has its answer, whatever that is; what the write
+  // throws is the caller's.
+  async run(write: () => Promise<unknown>): Promise<void> {
+    if (this.#gone || this.#busy || this.#still.waits()) return;
+    this.#busy = true;
+    this.#tell();
+    try {
+      await write();
+    } finally {
+      this.#busy = false;
+      this.#tell();
+    }
+  }
+
+  // The screen has gone: no timer is kept, no write is begun, and nothing is told.
+  gone(): void {
+    this.#gone = true;
+    if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
+    this.#settling = null;
+  }
+
+  #tell(): void {
+    if (!this.#gone) this.changes.set(this.changes.get() + 1);
+  }
+}

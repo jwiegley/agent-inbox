@@ -257,7 +257,7 @@ export interface ItemScreenState {
   model: boolean;
   // A screen pushed over the item covers it.
   covered: boolean;
-  // The item shown is a chat, whose screen is a later plan's: this one draws no control of the item's.
+  // The item shown is a chat, whose own screen stands in this one's place (ui/chat/ChatScreen.tsx): this one draws no control of the item's.
   chat: boolean;
   // A write of the screen's own that leaves its item on screen is under way.
   busy: boolean;

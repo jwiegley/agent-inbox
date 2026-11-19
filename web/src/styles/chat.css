@@ -1,8 +1,9 @@
-/* The chat's own classes (the look-and-feel addendum, 4.13 and section 8),
-   which main.tsx imports after base.css: this sheet stands on the tokens and
-   on the base's classes, and holds no colour, size of type or radius of its
-   own. It holds the quick replies' strip; the rest of a chat is the chat's
-   own task's to add here. test/policy/look.test.ts scans this sheet, and
+/* The chat's own classes (the look-and-feel addendum, 3.2, 4.13 and section
+   8), which main.tsx imports after base.css: this sheet stands on the tokens
+   and on the base's classes, and holds no colour, size of type or radius of
+   its own. It holds the quick replies' strip, and where the parts of the
+   chat's screen stand: how a bar, a message, a button and the strip look is
+   base.css's. test/policy/look.test.ts scans this sheet, and
    test/policy/sheets.test.ts pins what each class must hold. */
 
 /* The quick replies' strip (8): John's own short replies, a row of chips
@@ -37,4 +38,109 @@
   max-width: 80%;
   padding-block: var(--s-2);
   white-space: normal;
+}
+
+/* The chat's screen: the detail's whole. Its list holds controls that start
+   a write, Undo and Send again under a message of John's, and a list away
+   from its end keeps its place by its top: so nothing that stands above the
+   list may change the list's box while it comes, steps or goes. The screen
+   is a grid whose rows are named by what stands in them. The bar is one
+   height. The undo strip's row is a room of one height always, the strip at
+   its tallest (the room the list's pane keeps at its scroller's foot for it,
+   base.css, and the item's screen with the context behind, item.css): the
+   strip is laid over that room, and none of its steps, its coming, the bar
+   of its hold, its Undo's going, the outcome and its emptying, moves a
+   message. The freshness line, the notice and a failed pairing's line, which
+   the frame pins here in the one pane, keep their rows above it. The list
+   takes the rest. */
+.chat {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr);
+}
+
+.chat > .bar {
+  grid-row: 1;
+}
+
+.chat > .freshness {
+  grid-row: 2;
+}
+
+.chat > .notice {
+  grid-row: 3;
+}
+
+.chat > .failed {
+  grid-row: 4;
+}
+
+/* The strip at the top of its room. A strip whose line wraps is taller than
+   the room, and then lies over the list's head and takes nothing from it. */
+.chat > .strip {
+  grid-row: 5;
+  align-self: start;
+  z-index: var(--z-bar);
+}
+
+/* The list: the pane's one scroller (.scroll of base.css), which keeps its
+   scroll to itself. The browser's own anchoring is off: the place kept when
+   what lies above what John reads changes height is the screen's own, so
+   that every engine does the same. Entries stand 1.25rem apart. */
+.chat > .chat-list {
+  grid-row: 6;
+  overflow-anchor: none;
+  padding: var(--s-5) var(--s-6) 0;
+}
+
+.chat-list > * + * {
+  margin-block-start: var(--s-7);
+}
+
+/* The list's end: its lower margin, as an element of its own, which the end
+   of what the list draws is measured by. */
+.chat-list > .chat-end {
+  height: var(--s-5);
+  margin-block-start: 0;
+}
+
+/* The parts of one message, one under another: the head, the text, and
+   under it Show more or the delivery line. */
+.chat-list .msg > * + * {
+  margin-block-start: var(--s-2);
+}
+
+/* A message's head: the session's name, the time and the mark on one line,
+   which wraps where it must. */
+.msg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-4);
+}
+
+/* Text that is shown as sent: it keeps its line breaks, and wraps. */
+.msg-plain {
+  white-space: pre-wrap;
+}
+
+/* A folded message's first lines: each is one line, cut at its end. */
+.chat-list .msg[data-folded="true"] > .msg-text > p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The line under the composer, about the last send or the connection: the
+   room of one line always, whatever it holds, cut at its end, so that neither
+   the composer nor Send moves when it comes or goes. */
+.chat-line {
+  flex: none;
+  height: 1.45em;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

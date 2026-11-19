@@ -1,0 +1,171 @@
+// The write controls of a chat's list (the system design's S7.7 and S6.6):
+// which of Undo and Send again stands under a message of John's, and that
+// neither takes a tap for the settle time after the controls of the list
+// changed, nor while a write of the list's is under way.
+//
+// `ChatView.undoable(_:)` of ChatView.swift is the first case's rule, which
+// the native screen kept in its view; no Swift test names it. The wait and
+// the one write at a time are this client's own (the pre-flight's rule of
+// stillness), and no Swift test names them.
+import { describe, expect, it } from "vitest";
+import { chatEntries } from "../../../src/core/chat/entries";
+import { ListControls, rowControls } from "../../../src/core/chat/listControls";
+import type { Strip } from "../../../src/core/item/strip";
+import { SETTLE_MS } from "../../../src/core/settle";
+import type { ChatMessage } from "../../../src/core/wire/events";
+import { handover } from "../../support/chat";
+import { TestClock, settle } from "../../support/clock";
+
+const CHAT = "chat:e6f7a8b9-1794060000";
+const HOLD = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
+
+// John's message of the handover chat, hera's `Held: nothing sent` with Send again, and the agent's first.
+const held = handover[2]!;
+const agents = handover[0]!;
+
+// That message while its hold runs, as the chat lists it from hera's 202 on.
+function inHold(holdId: string | null = HOLD): ChatMessage {
+  return { ...held, delivery: { ...held.delivery!, state: "in_hold", line: "Sending in 5 s", hold_id: holdId, resend: false } };
+}
+
+// The flow's strip for a message to the chat, in the hold `holdId`.
+function strip(over: Partial<Strip> = {}): Strip {
+  return { text: "Message to archive-migrate \u00B7 Undo", undoable: true, tone: "neutral", target: CHAT, untilMs: null, holdId: HOLD, ...over };
+}
+
+function controls(clock: TestClock): ListControls {
+  return new ListControls({ now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+}
+
+const entriesOf = (messages: readonly ChatMessage[]) => chatEntries(messages, "UTC");
+
+describe("the write controls under John's messages", () => {
+  it("undoStandsUnderAMessageInItsHoldWhileTheStripOffersThatHoldsUndo", () => {
+    expect(rowControls(inHold(), strip(), CHAT)).toEqual({ undo: true, sendAgain: false });
+    // No strip; a strip that offers no Undo, as an outcome's; one of another hold; one hera has not named a hold for; and one of another chat's write.
+    for (const other of [null, strip({ undoable: false }), strip({ holdId: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" }), strip({ holdId: null }), strip({ target: "chat:48d63b54-1793914207" })])
+      expect(rowControls(inHold(), other, CHAT), JSON.stringify(other)).toEqual({ undo: false, sendAgain: false });
+    // A message that names no hold, and one that has left its hold though it still names one.
+    expect(rowControls(inHold(null), strip({ holdId: null }), CHAT).undo).toBe(false);
+    expect(rowControls({ ...inHold(), delivery: { ...inHold().delivery!, state: "sending" } }, strip(), CHAT).undo).toBe(false);
+  });
+
+  it("sendAgainStandsWhereHeraOffersIt", () => {
+    expect([held.delivery?.state, held.delivery?.resend]).toEqual(["held_unsent", true]);
+    expect(rowControls(held, null, CHAT)).toEqual({ undo: false, sendAgain: true });
+    expect(rowControls({ ...held, delivery: { ...held.delivery!, resend: false } }, null, CHAT)).toEqual({ undo: false, sendAgain: false });
+  });
+
+  it("onlyAMessageOfJohnsHasAControl", () => {
+    expect(rowControls(agents, strip(), CHAT)).toEqual({ undo: false, sendAgain: false });
+    // A sender this build does not know, though the message carries a delivery; and a message of John's that carries none.
+    expect(rowControls({ ...inHold(), from: "robot" }, strip(), CHAT)).toEqual({ undo: false, sendAgain: false });
+    expect(rowControls({ ...held, delivery: null }, strip(), CHAT)).toEqual({ undo: false, sendAgain: false });
+  });
+});
+
+describe("the stillness of the list's write controls", () => {
+  it("aListWithNoWriteControlWaitsForNothing", () => {
+    const clock = new TestClock(), list = controls(clock);
+    const drawn = list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT);
+    expect([drawn.waits, drawn.rows.size, clock.pending, list.changes.get()]).toEqual([false, 0, 0, 0]);
+  });
+
+  it("theControlsWaitASettleTimeFromTheirFirstDrawing", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    const first = list.drawn(entriesOf(handover), null, CHAT);
+    expect([...first.rows]).toEqual([[held.message_id, { undo: false, sendAgain: true }]]);
+    expect([first.waits, clock.pending]).toEqual([true, 1]);
+    // Drawn again meanwhile, the same controls still wait, and to the same end.
+    await clock.advance(SETTLE_MS - 1);
+    expect([list.drawn(entriesOf(handover), null, CHAT).waits, list.changes.get(), clock.pending]).toEqual([true, 0, 1]);
+    // Once the time is over the list is told to draw again, and nothing waits.
+    await clock.advance(1);
+    expect([list.changes.get(), clock.pending]).toEqual([1, 0]);
+    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(false);
+    expect(clock.pending).toBe(0);
+  });
+
+  // The hold of a message ends and hera holds it unsent: Send again comes
+  // where Undo stood a moment ago, and a tap that was meant for Undo sends
+  // nothing again.
+  it("sendAgainThatTakesUndosPlaceWaits", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    const sent = [handover[0]!, handover[1]!, inHold()];
+    expect([...list.drawn(entriesOf(sent), strip(), CHAT).rows]).toEqual([[held.message_id, { undo: true, sendAgain: false }]]);
+    await clock.advance(SETTLE_MS);
+    expect(list.drawn(entriesOf(sent), strip(), CHAT).waits).toBe(false);
+    const after = list.drawn(entriesOf(handover.slice(0, 3)), null, CHAT);
+    expect([...after.rows]).toEqual([[held.message_id, { undo: false, sendAgain: true }]]);
+    expect(after.waits).toBe(true);
+    let wrote = 0;
+    await list.run(() => { wrote += 1; return Promise.resolve(); });
+    expect(wrote).toBe(0);
+    await clock.advance(SETTLE_MS);
+    expect(list.drawn(entriesOf(handover.slice(0, 3)), null, CHAT).waits).toBe(false);
+    await list.run(() => { wrote += 1; return Promise.resolve(); });
+    expect(wrote).toBe(1);
+  });
+
+  it("aChangeInsideTheWaitBeginsItAnew", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    list.drawn(entriesOf(handover), null, CHAT);
+    await clock.advance(200);
+    // A second message with a control joins the list.
+    const second = { ...held, message_id: "9f0a1b2c-3d4e-4f5a-8b6c-7d8e9f0a1b2c", seq: held.seq + 10 };
+    expect(list.drawn(entriesOf([...handover, second]), null, CHAT).waits).toBe(true);
+    await clock.advance(SETTLE_MS - 200);
+    expect(list.drawn(entriesOf([...handover, second]), null, CHAT).waits).toBe(true);
+    await clock.advance(200);
+    expect(list.drawn(entriesOf([...handover, second]), null, CHAT).waits).toBe(false);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("controlsThatAllGoLeaveNothingToWait", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    list.drawn(entriesOf(handover), null, CHAT);
+    await clock.advance(SETTLE_MS);
+    const gone = list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT);
+    expect([gone.waits, gone.rows.size, clock.pending]).toEqual([false, 0, 0]);
+  });
+});
+
+describe("a write of the list's", () => {
+  it("holdsEveryControlUntilItHasItsAnswerAndASecondIsNotBegun", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    list.drawn(entriesOf(handover), null, CHAT);
+    await clock.advance(SETTLE_MS);
+    const before = list.changes.get();
+    let answer: () => void = () => undefined;
+    const begun: string[] = [];
+    const first = list.run(() => { begun.push("first"); return new Promise<void>((resolve) => { answer = resolve; }); });
+    // Held from the tap itself, before anything is waited for, and the list is told to draw so.
+    expect([begun, list.drawn(entriesOf(handover), null, CHAT).waits, list.changes.get()]).toEqual([["first"], true, before + 1]);
+    await list.run(() => { begun.push("second"); return Promise.resolve(); });
+    expect(begun).toEqual(["first"]);
+    answer();
+    await first;
+    expect([list.drawn(entriesOf(handover), null, CHAT).waits, list.changes.get()]).toEqual([false, before + 2]);
+  });
+
+  it("thatFailsLetsTheControlsGoAllTheSame", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    list.drawn(entriesOf(handover), null, CHAT);
+    await clock.advance(SETTLE_MS);
+    await expect(list.run(() => Promise.reject(new Error("no answer")))).rejects.toThrow("no answer");
+    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(false);
+  });
+
+  it("aListThatHasGoneKeepsNoTimerBeginsNoWriteAndTellsNoOne", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    list.drawn(entriesOf(handover), null, CHAT);
+    expect(clock.pending).toBe(1);
+    list.gone();
+    expect(clock.pending).toBe(0);
+    await clock.advance(SETTLE_MS);
+    let wrote = 0;
+    await list.run(() => { wrote += 1; return Promise.resolve(); });
+    await settle();
+    expect([wrote, list.changes.get()]).toEqual([0, 0]);
+  });
+});

@@ -18,7 +18,10 @@
 // - a screen pushed over the item, the pane of the session that asks it or
 //   that session itself: the entry's own state names it, the item stays as
 //   it is beneath it with its clock stopped, and a later plan draws it
-//   (Later.tsx), as it draws a chat, whose item opens at this route too;
+//   (Later.tsx);
+// - a chat, which is an item and opens at this route too: the chat's own
+//   screen is drawn in this one's place (ui/chat/ChatScreen.tsx), under this
+//   screen's model and in its pass;
 // - how far the context was scrolled, for the time log, and the context's
 //   own top at each new item;
 // - the focus's way into the menu and back, and the control that opened
@@ -82,6 +85,7 @@ import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
+import { ChatScreen } from "../chat/ChatScreen";
 import { itemScreenKey, takerOf, takesItsKeys } from "../keys";
 import type { ItemScreenState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
@@ -429,8 +433,19 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // A screen pushed over the item, by its word. Until a later plan draws it, its heading and the way back.
   if (covering !== undefined) return <Later view={covering} heading={covering === "pane" ? L.pane : view?.title ?? ""} back={L.close} onBack={back} pinned={props.pinned} />;
   const screen = view?.screen ?? null;
-  // A chat is an item, and opens here by its tag; its screen is a later plan's.
-  if (screen !== null && screen.item.kind === "chat") return <Later view="chat" heading={L.chatAction} back={L.inbox} onBack={back} pinned={props.pinned} />;
+
+  // The pane of the session that asks the item, and that session itself, each pushed over the item by its word.
+  const asking = screen === null ? null : paneSession(screen.item);
+  const pane = asking === null || shownId === null ? null : (): void => props.over({ v: 1, item_id: shownId, session_id: asking, view: "pane" });
+  const asker = asking === null ? null : (): void => props.over({ v: 1, session_id: asking, view: "session" });
+
+  // A chat is an item, and opens here by its tag: its own screen is drawn in
+  // this one's place (ui/chat/ChatScreen.tsx), for the chat as this screen's
+  // model shows it, in the pass this screen walks.
+  if (screen !== null && screen.item.kind === "chat") {
+    return <ChatScreen session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} push={props.push} over={props.over}
+      onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} />;
+  }
 
   // A write that leaves its item on screen: the controls that start one wait from the press until it has its answer.
   const during = async (write: () => Promise<unknown>): Promise<void> => {
@@ -517,11 +532,6 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       case "drop": return void over.open(view, { kind: "drop" }, from);
     }
   };
-
-  // The pane of the session that asks the item, and that session itself, each pushed over the item by its word.
-  const asking = screen === null ? null : paneSession(screen.item);
-  const pane = asking === null || shownId === null ? null : (): void => props.over({ v: 1, item_id: shownId, session_id: asking, view: "pane" });
-  const asker = asking === null ? null : (): void => props.over({ v: 1, session_id: asking, view: "session" });
 
   const actions: BarActions = {
     answer: (key) => void current?.tapOption(key),
