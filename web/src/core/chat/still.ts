@@ -1,9 +1,11 @@
 // The stillness of a chat's bottom: one clock for everything that stands
 // under the chat's list, the pinned questions, the chips, the composer and
-// what is under it. A control there that starts a write takes nothing for
-// SETTLE_MS after the bottom last moved, so that a tap meant for what stood
-// under the finger a moment ago never acts on what took its place: when one
-// thing comes, goes or changes there, everything that remains is held.
+// what is under it, and for the confirmation that hera's answer lays over
+// them, whose Send is such a control too. A control there that starts a
+// write takes nothing for SETTLE_MS after the bottom last moved, so that a
+// tap meant for what stood under the finger a moment ago never acts on what
+// took its place: when one thing comes, goes or changes there, everything
+// that remains is held.
 //
 // Whoever changes the bottom says so (`moved`), and whoever is about to
 // start a write, or draws a control that would, asks (`waits`). The chat's

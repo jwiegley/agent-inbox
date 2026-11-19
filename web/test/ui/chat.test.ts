@@ -542,7 +542,8 @@ describe("the chat's pinned bottom", () => {
 
   it("theConfirmationIsASheetThatAsksInHerasWordsAndOpensOnCancel", () => {
     const done: string[] = [];
-    const dialog = (prompt: NonNullable<ChatView["prompt"]>) => ConfirmDialog({ prompt, onSend: () => done.push("send"), onCancel: () => done.push("cancel") });
+    const dialog = (prompt: NonNullable<ChatView["prompt"]>, waits: boolean = false) => ConfirmDialog({ prompt, waits, onSend: () => done.push("send"),
+      onCancel: () => done.push("cancel") });
     const given = (node: { props: unknown }): Record<string, unknown> => node.props as Record<string, unknown>;
     const command = dialog({ type: "command" });
     // The look's one sheet, of a kind of its own, named, which opens with the focus on Cancel, so that Return confirms nothing; Escape, the scrim and Close cancel.
@@ -561,6 +562,12 @@ describe("the chat's pinned bottom", () => {
     const control = expand(given(dialog({ type: "control", name: "pause", effect: "pause ingest-steward: it stops nudging and offering" })).children);
     expect([byTestId(control, "confirm").props["data-prompt"], textOf(byTestId(control, "confirm-question"))]).toEqual([
       "control", "Confirm: pause ingest-steward: it stops nudging and offering."]);
+    // hera's answer brought the sheet, no press of John's: its Send waits with the bottom, drawn as waiting, and is free once the
+    // view says the wait is over. Cancel starts no write and never waits: the focus the sheet opens with has a control to stand on.
+    const state = (of: Node[]): unknown[] => [held(byTestId(of, "confirm-cancel")), held(byTestId(of, "confirm-send"))];
+    expect(state(expand(given(dialog({ type: "command" }, true)).actions))).toEqual([[undefined, undefined], [true, "true"]]);
+    expect(state(expand(given(dialog({ type: "control", name: "pause", effect: "pause" }, true)).actions))).toEqual([[undefined, undefined], [true, "true"]]);
+    expect(state(acts)).toEqual([[undefined, undefined], [undefined, undefined]]);
   });
 
   // The screen's wiring of the bottom, read from its text: each press goes
@@ -579,7 +586,8 @@ describe("the chat's pinned bottom", () => {
     expect(screen).toMatch(/chatKey\(action, \{ bottom: view\?\.bottom\.type \?\? null, over: over\.kind\(\) \}, \{\n\s+send,\n\s+sendAndNext,\n\s+next: goOn,/);
     expect(screen).toContain("tapWord={tapWord} onSend={send}");
     // A confirmation's Send takes no tap: the message keeps what its first tap took (7.7 point 4).
-    expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} onSend={() => void writes.run(() => model.confirmPrompt())} onCancel={() => model.cancelPrompt()} />");
+    // It waits with the bottom: whether it does is the view's word in this drawing, core's, and no effect's.
+    expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits} onSend={() => void writes.run(() => model.confirmPrompt())}\n          onCancel={() => model.cancelPrompt()} />");
     // The leaving and Not a question are core's one function, as is where the chat goes on to, which writes no entry of the history.
     expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "leave", goOn);');
     expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "notAQuestion", goOn);');

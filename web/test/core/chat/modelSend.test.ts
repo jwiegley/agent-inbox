@@ -30,7 +30,11 @@
 // - The controls of the chat's bottom that start a write, a chip and Done
 //   for now, take nothing for SETTLE_MS after the bottom moved (the
 //   pre-flight's D4): a test moves the clock on before it taps one
-//   (`settled`). Send is John's own text's, and is not held.
+//   (`settled`). Send is John's own text's, and is not held. A
+//   confirmation's Send is held from the moment hera asks, since hera's
+//   answer brings it and no press of John's (the standing rule of
+//   stillness): a test moves the clock on before it confirms, and before a
+//   confirm that must send nothing for a reason of its own.
 // - The connection's line is the session's to compose (D13), and is stubbed.
 // - John's own edit of the composer is `typed`, where the Swift sets `draft`.
 // - A text that stays with John after a send that may have reached hera, and
@@ -352,6 +356,7 @@ describe("the plan's own cases", () => {
     expect(view(model).prompt).toEqual({ type: "control", name: "pause", effect });
     expect(view(model)).toMatchObject({ draft: "pause", line: null });
     f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await settled();
     await model.confirmPrompt();
     const [first, second] = [sentBody(-2), sentBody(-1)];
     expect([first.confirm, first.as_command]).toEqual([null, false]);
@@ -365,6 +370,7 @@ describe("the plan's own cases", () => {
     const sent = posts().length;
     model.cancelPrompt();
     expect(view(model)).toMatchObject({ prompt: null, draft: "pause" });
+    await settled();
     await model.confirmPrompt();
     expect(posts().length).toBe(sent);
   });
@@ -391,6 +397,58 @@ describe("the plan's own cases", () => {
     expect(view(model).waits).toBe(false);
     await model.leave();
     expect(posts().map((request) => request.path)).toEqual([POST, "/v1/chats/" + CHAT + "/done"]);
+  });
+
+  // The standing rule of stillness, for the one control that hera's answer
+  // brings and no press of John's: the confirmation's Send takes nothing for
+  // a settle time after hera asked, so that the second tap of a double tap
+  // on Send confirms nothing he has not read.
+  it("aConfirmationInsideTheWaitHerasQuestionBeginsSendsNothing", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();                                                  // the first listing has had its time
+    model.typed("/compact");
+    expect(view(model)).toMatchObject({ bottom: { type: "send" }, waits: false });
+    f.on("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
+    await model.send(tap(model));
+    // hera asks: the question stands, and the bottom's controls wait from this moment.
+    expect(view(model)).toMatchObject({ prompt: { type: "command" }, draft: "/compact", waits: true });
+    expect(model.still.until).toBe(T0 + 2 * SETTLE_MS);
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await model.confirmPrompt();
+    expect([posts().length, view(model).prompt, view(model).draft]).toEqual([1, { type: "command" }, "/compact"]);
+    await clock.advance(SETTLE_MS - 1);
+    await model.confirmPrompt();
+    expect([posts().length, view(model).prompt, view(model).waits]).toEqual([1, { type: "command" }, true]);
+    // Cancel starts no write and is not held: the question goes, and the text stays.
+    model.cancelPrompt();
+    expect(view(model)).toMatchObject({ prompt: null, draft: "/compact" });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("aConfirmationAfterItsWaitSends", async () => {
+    const effect = "pause ingest-steward: it stops nudging and offering";
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    model.typed("/pause");
+    f.on("POST", POST, inTurn(
+      refuses(422, "confirm_control", "Confirm: pause ingest-steward: it stops nudging and offering.", { control: "pause", effect }),
+      refuses(422, "confirm_command", "Send as a command?"), { status: 202, json: ACCEPTED }));
+    await model.send(tap(model));
+    expect(view(model)).toMatchObject({ prompt: { type: "control", name: "pause", effect }, waits: true });
+    // The wait has had its time: the view says so by itself, and the confirmation sends.
+    await settled();
+    expect(view(model)).toMatchObject({ prompt: { type: "control", name: "pause", effect }, waits: false });
+    await model.confirmPrompt();
+    expect([posts().length, sentBody(-1).confirm, sentBody(-1).message_id]).toEqual([2, "pause", sentBody(0).message_id]);
+    // hera asks again, another question in the first one's place: the wait begins anew.
+    expect(view(model)).toMatchObject({ prompt: { type: "command" }, waits: true });
+    await model.confirmPrompt();
+    expect(posts()).toHaveLength(2);
+    await settled();
+    expect(view(model).waits).toBe(false);
+    await model.confirmPrompt();
+    expect([posts().length, sentBody(-1).confirm, sentBody(-1).as_command, sentBody(-1).shown_message_id]).toEqual([3, "pause", true, "m-2004"]);
+    expect(view(model)).toMatchObject({ prompt: null, draft: "", bottom: { type: "next" } });
   });
 
   // The pre-flight's D11: what a send came to is read by the flow's one rule.
@@ -856,6 +914,7 @@ describe("ChatModelTests.swift", () => {
     m.typed("pause");
     await m.send(tap(m));
     expect([view(m).prompt, view(m).draft]).toEqual([{ type: "control", name: "pause", effect }, "pause"]);
+    await settled();
     await m.confirmPrompt();
     const sent = sentBodies();
     expect([sent.length, sent[1]!.message_id, sent[1]!.confirm]).toEqual([2, sent[0]!.message_id, "pause"]);
@@ -1023,6 +1082,7 @@ describe("ChatModelContractTests.swift", () => {
     model.typed("/compact");
     await model.send(tap(model));
     expect([view(model).prompt, view(model).draft, view(model).line, view(model).entries]).toEqual([{ type: "command" }, "/compact", null, []]);
+    await settled();
     await model.confirmPrompt();
     const sent = sentBodies();
     expect(sent).toHaveLength(2);
@@ -1038,8 +1098,10 @@ describe("ChatModelContractTests.swift", () => {
     const model = await open(item("chat-discussion"));
     model.typed("/pause");
     await model.send(tap(model));
+    await settled();
     await model.confirmPrompt();
     expect(view(model).prompt).toEqual({ type: "command" });
+    await settled();
     await model.confirmPrompt();
     const sent = sentBodies();
     expect(sent).toHaveLength(3);
@@ -1055,6 +1117,7 @@ describe("ChatModelContractTests.swift", () => {
     await model.send(tap(model));
     expect(view(model).prompt).toEqual({ type: "control", name: "pause", effect });
     model.cancelPrompt();
+    await settled();
     await model.confirmPrompt();
     expect([view(model).prompt, posts().length, view(model).draft, view(model).entries]).toEqual([null, 1, "pause", []]);
   });
@@ -1071,6 +1134,7 @@ describe("ChatModelContractTests.swift", () => {
     expect(sent).toHaveLength(2);
     expect([view(model).prompt, sent[1]!.text, sent[1]!.as_command]).toEqual([null, "compact it, please", false]);
     // The confirmation no longer stands: confirming now sends nothing.
+    await settled();
     await model.confirmPrompt();
     expect(posts()).toHaveLength(2);
   });
@@ -1363,6 +1427,7 @@ describe("ChatModelContractTests.swift", () => {
     model.typed("/compact");
     await model.send(tap(model));
     f.on("POST", TALK_POST, { fail: true });
+    await settled();
     await model.confirmPrompt();
     // The outbox keeps no confirmation, so the message stays with John.
     expect(await outbox.all()).toEqual([]);
@@ -1590,6 +1655,7 @@ describe("ChatModelContractTests.swift", () => {
     expect(drawn.takeAtTap()?.shown_message_id).toBe("m-2004");
     expect(view(model).prompt).toEqual({ type: "command" });
     f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await settled();                                                                       // the confirmation's Send has waited its time
     await model.confirmPrompt();
     const [first, second] = [sentBody(-2), sentBody(-1)];
     expect([first.as_command, first.shown_message_id]).toEqual([false, "m-2002"]);
@@ -1623,6 +1689,7 @@ describe("ChatModelContractTests.swift", () => {
     talk.typed("/compact");
     await talk.send(tap(talk));
     f.on("POST", TALK_POST, { fail: true });
+    await settled();
     await talk.confirmPrompt();
     expect([view(talk).draft, view(talk).line]).toEqual(["/compact", NOT_SENT]);
     incoming(talk, message("m-1001", 1001, { at: time(3) }));

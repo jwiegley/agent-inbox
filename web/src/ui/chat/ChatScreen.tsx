@@ -40,7 +40,9 @@
 //   says of itself;
 // - what stands over the chat (chat/over.ts): the confirmation hera asks
 //   for, which the model opens and this screen draws while core's record
-//   says so, and which is cancelled when the root is covered;
+//   says so, and which is cancelled when the root is covered. Its Send
+//   waits with the bottom, as the model's view says in each drawing: hera's
+//   answer brings the confirmation, and no press of John's;
 // - where the chat goes on to (chat/goOn.ts): back, where it was pushed over
 //   an item's screen, and else on through the pass the item's screen walks.
 //   Leaving the chat writes through the model and goes on at once; a send
@@ -409,8 +411,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
           }}
           onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onPane={props.onPane} />
       )}
-      {model !== null && stood.prompt !== null && (
-        <ConfirmDialog prompt={stood.prompt} onSend={() => void writes.run(() => model.confirmPrompt())} onCancel={() => model.cancelPrompt()} />
+      {model !== null && view !== null && stood.prompt !== null && (
+        <ConfirmDialog prompt={stood.prompt} waits={view.waits} onSend={() => void writes.run(() => model.confirmPrompt())}
+          onCancel={() => model.cancelPrompt()} />
       )}
     </ChatRegion>
   );

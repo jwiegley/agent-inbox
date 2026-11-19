@@ -75,9 +75,11 @@
 // The stillness. The model owns the one clock of the chat's bottom
 // (still.ts): it says that the bottom moved at its first drawing, when the
 // chat becomes listed or stops being so, when the chips' words come, go or
-// change, and when what stands under the composer becomes another control,
-// but for John's own typing; `view.waits` says that the controls that start
-// a write wait, and the model sets the view again once they no longer do.
+// change, when what stands under the composer becomes another control, but
+// for John's own typing, and when hera asks for a confirmation, which comes
+// over the bottom by hera's answer and no press of his; `view.waits` says
+// that the controls that start a write wait, the confirmation's Send among
+// them, and the model sets the view again once they no longer do.
 //
 // The view is one value, set whole, once for each change.
 import { stripTitle } from "../item/answerFlow";
@@ -616,11 +618,13 @@ export class ChatModel {
   // again, under its id, with `as_command` true or `confirm` the control's
   // name, beside whatever he confirmed for it before, and with the tap it
   // was first sent with, whatever the list has drawn since (the design, 7.7
-  // point 4). Nothing while no confirmation is open, and while a message is
-  // on its way.
+  // point 4). Nothing while no confirmation is open, while a message is on
+  // its way, and while the bottom's controls wait (still.ts): the question
+  // came by hera's answer, a moment after John's tap on Send or on a chip,
+  // and a tap that was already on its way confirms nothing he has not read.
   async confirmPrompt(): Promise<void> {
     const asked = this.#prompt, pending = this.#pending;
-    if (this.#closed || asked === null || pending === null || this.#posting) return;
+    if (this.#closed || asked === null || pending === null || this.#posting || this.still.waits()) return;
     this.#prompt = null;
     this.#pending = null;
     await this.#submit(asked.type === "command" ? { ...pending, asCommand: true } : { ...pending, confirm: asked.name });
@@ -891,10 +895,16 @@ export class ChatModel {
     else this.#setSendLine(error.reason);
   }
 
-  // Asks `question` about `message`, which waits for the answer.
+  // Asks `question` about `message`, which waits for the answer. The
+  // question comes over the bottom's controls, with a Send of its own where
+  // theirs stood: that is a move of the bottom, from which everything that
+  // starts a write there waits its time, the question's own Send first
+  // (`confirmPrompt`). The clock's watchers are told, the model among them,
+  // which sets the view with the question and its wait at once.
   #ask(question: ChatPrompt, message: Outgoing): void {
     this.#pending = message;
     this.#prompt = question;
+    this.still.moved();
   }
 
   // Keeps a message hera did not take. A personal chat's waits in the

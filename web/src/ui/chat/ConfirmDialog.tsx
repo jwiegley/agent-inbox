@@ -12,6 +12,13 @@
 // took (the design, 7.7 point 4). Cancel, Escape, the scrim and the close
 // button send nothing, and the composer keeps its text.
 //
+// The sheet comes by hera's answer, a moment after John's tap on Send or on
+// a chip, and no press of his opens it; under 700 pixels its Send stands
+// where the bottom's controls stood. So its Send waits with the bottom
+// (core/chat/still.ts): while the view says the bottom's controls wait it
+// is drawn as waiting and takes no press, and the model takes none either.
+// Cancel starts no write and does not wait.
+//
 // Whether it stands, and that it goes under the root's cover, is core's
 // record's (core/chat/over.ts): the screen draws it while that record says
 // so. Once it has closed the browser gives the focus back to what had it.
@@ -25,17 +32,19 @@ import { Button } from "../look/Button";
 export interface ConfirmDialogProps {
   // What hera asks John to confirm.
   prompt: ChatPrompt;
+  // The bottom's controls that start a write wait, as the chat's view says: Send waits with them.
+  waits: boolean;
   // John confirmed: the message goes again, confirmed.
   onSend: () => void;
   // Cancel, Escape, the scrim and the close button: nothing is sent.
   onCancel: () => void;
 }
 
-export function ConfirmDialog({ prompt, onSend, onCancel }: ConfirmDialogProps): VNode {
+export function ConfirmDialog({ prompt, waits, onSend, onCancel }: ConfirmDialogProps): VNode {
   return (
     <Sheet kind="confirm" title={L.confirm} opener={null} focus="confirm-cancel" onClose={onCancel} actions={[
       <Button key="cancel" testid="confirm-cancel" onClick={onCancel}>{L.cancel}</Button>,
-      <Button key="send" variants={["danger"]} testid="confirm-send" onClick={onSend}>{L.send}</Button>,
+      <Button key="send" variants={["danger"]} testid="confirm-send" busy={waits} onClick={onSend}>{L.send}</Button>,
     ]}>
       <div data-testid="confirm" data-prompt={prompt.type}>
         <p data-testid="confirm-question">{promptQuestion(prompt)}</p>
