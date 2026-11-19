@@ -15,11 +15,15 @@
 // every scroll event the screen cannot prove its own is John's, a move
 // refused while he scrolls is never made later, and a list that does not
 // stand at its end keeps what he reads where it was. No Swift test names
-// them. The last is this client's own, what those leave open.
+// them. The last is this client's own, what those leave open, and the two
+// places where the rule goes beyond the plan's words, each for what the
+// end-to-end run found after Send again: John's own act ends his scroll,
+// and the browser's bound of the offset, which a layout must prove, is no
+// scroll of his.
 //
 // Time is the test's clock, moved by hand; nothing here sleeps.
 import { beforeEach, describe, expect, it } from "vitest";
-import { ChatList, ChatScroll, EARLIER_AT_PX, SLACK_PX, USER_SCROLL_QUIET_MS, anchorOf, endOffset, keepPlace, standsAtEnd } from "../../../src/core/chat/scroll";
+import { BOUND_WITHIN_PX, ChatList, ChatScroll, EARLIER_AT_PX, SLACK_PX, USER_SCROLL_QUIET_MS, anchorOf, boundBy, endOffset, keepPlace, standsAtEnd } from "../../../src/core/chat/scroll";
 import type { Measure, RowBox, ScrollInput } from "../../../src/core/chat/scroll";
 import { TestClock } from "../../support/clock";
 
@@ -571,20 +575,139 @@ describe("this client's own", () => {
     expect(list.laidOut(at(1793, 2000, 207))).toBeNull();            // judged once
   });
 
-  // Only the offset its last layout left is a bound. An event that reads
-  // another offset is John's; so is one that comes while he scrolls, or after
-  // an input of his; and so is one that finds the list as a move or an
-  // earlier scroll event left it, with no layout since.
+  // A bound is proved by the two measures of the layout that found it, and
+  // by nothing else: the list draws or shows otherwise, the offset it had
+  // lies beyond its new end, and the offset it has is that end.
+  it("aBoundIsALayoutThatLeftTheOffsetBeyondTheNewEndAndFoundItAtThatEnd", () => {
+    expect(BOUND_WITHIN_PX).toBe(1);
+    expect(boundBy(at(1400), at(1300, 1900, 600, 11))).toBe(true);     // content shrank: from 1400 to the new end, 1300
+    expect(boundBy(at(1400), at(1373, 2000, 627))).toBe(true);         // more of the list shows
+    expect(boundBy(at(1400), at(0, 500, 600, 3))).toBe(true);          // what is left shows whole: its end is its top
+    expect(boundBy(at(900), at(800, 1400, 600, 8))).toBe(true);        // a list read at 900 whose new end is 800
+    expect(boundBy(at(1400, 2000, 600, 13), at(1300, 1900, 600, 13))).toBe(true);   // the height of what it draws alone
+    expect(boundBy(at(1400), at(900))).toBe(false);                    // the offset moved and nothing else did: no layout's doing
+    expect(boundBy(at(1400), at(1400))).toBe(false);
+    expect(boundBy(at(1450), at(1400))).toBe(false);                   // pulled past its end and let go, as a phone's list springs back: nothing was laid out
+    expect(boundBy(at(1400), at(1400, 2000, 600, 13))).toBe(false);    // drawn anew, the offset at its end as before
+    expect(boundBy(at(1400), at(1400, 2100, 600, 13))).toBe(false);    // content grew
+    expect(boundBy(at(1400), at(1400, 2000, 400))).toBe(false);        // less of the list shows
+    expect(boundBy(at(1000), at(1000, 1600, 600, 9))).toBe(false);     // the offset it had is the new end, not beyond it
+    expect(boundBy(at(900), at(900, 1600, 600, 9))).toBe(false);       // short of the new end
+    expect(boundBy(at(1400), at(1250, 1900, 600, 11))).toBe(false);    // beyond the new end before, but not at it now: something else moved it
+    expect(boundBy(at(900), at(700, 1400, 600, 8))).toBe(false);
+    // The heights are whole pixels and the offset may hold a fraction: under a pixel from the end is at it, a pixel is not.
+    expect(boundBy(at(1400), at(1299.5, 1900, 600, 11))).toBe(true);
+    expect(boundBy(at(1400), at(1300.5, 1900, 600, 11))).toBe(true);
+    expect(boundBy(at(1400), at(1299, 1900, 600, 11))).toBe(false);
+    expect(boundBy(at(1400), at(1301, 1900, 600, 11))).toBe(false);
+    expect(boundBy(at(1300.5, 1900, 600, 11), at(1300.5, 1900, 600, 12))).toBe(true);   // a fraction beyond the end as the heights give it
+  });
+
+  // Review Focus 4, the reviewer's probe of Task 21. John scrolls back with
+  // no input the list hears: a match found in the page, the focus brought
+  // into sight, a key pressed outside the list. A commit that changed
+  // nothing reads his offset before its scroll event comes. That commit
+  // proves no bound, the event is his, and the list stands where he reads:
+  // the message that joins later moves nothing. Taken for the browser's
+  // bound, the event left the rule believing the list at its end, and the
+  // next message that joined, at any time, took the list from where he read.
+  it("aScrollOfJohnsThatACommitReadBeforeItsEventIsStillJohns", async () => {
+    const list = listAtEnd();
+    expect(list.laidOut(at(900))).toBeNull();                        // a commit that changed nothing reads the new offset first
+    expect(list.scrolled(at(900))).toBe("johns");
+    expect([list.standsAtEnd, list.johnScrolls]).toEqual([false, true]);
+    await clock.advance(5_000);
+    expect(list.laidOut(at(900, 2100, 600, 13))).toBeNull();         // a message joins: he is left where he reads
+    expect(list.standsAtEnd).toBe(false);
+    // The same where an input was heard, and its scroll event comes after the quiet time, a commit before it.
+    const late = listAtEnd();
+    late.input("wheel");
+    await clock.advance(USER_SCROLL_QUIET_MS + 50);
+    expect(late.laidOut(at(900))).toBeNull();
+    expect(late.scrolled(at(900))).toBe("johns");
+    expect(late.standsAtEnd).toBe(false);
+    await clock.advance(5_000);
+    expect(late.laidOut(at(900, 2100, 600, 13))).toBeNull();
+    // And where the commit that read it is the browser's word of a size, once and again.
+    const twice = listAtEnd();
+    expect(twice.laidOut(at(1400))).toBeNull();
+    expect(twice.laidOut(at(900))).toBeNull();
+    expect(twice.laidOut(at(900))).toBeNull();
+    expect(twice.scrolled(at(900))).toBe("johns");
+    expect(twice.standsAtEnd).toBe(false);
+  });
+
+  // The same scroll after a bound that was proved and whose event is still
+  // owed: the commit that reads another offset takes the bound away, so the
+  // event that comes is John's wherever it reads, at the bound's offset too.
+  it("aLayoutThatReadsAnotherOffsetTakesTheBoundAway", async () => {
+    const list = listAtEnd();
+    expect(list.laidOut(at(1300, 1900, 600, 11))).toBeNull();        // a bound, its event owed
+    expect(list.laidOut(at(900, 1900, 600, 11))).toBeNull();         // a commit that changed nothing reads another offset
+    expect(list.scrolled(at(900, 1900, 600, 11))).toBe("johns");
+    expect(list.standsAtEnd).toBe(false);
+    await clock.advance(5_000);
+    expect(list.laidOut(at(900, 2000))).toBeNull();
+    const back = listAtEnd();
+    expect(back.laidOut(at(1300, 1900, 600, 11))).toBeNull();
+    expect(back.laidOut(at(900, 1900, 600, 11))).toBeNull();
+    expect(back.scrolled(at(1300, 1900, 600, 11))).toBe("johns");    // back at the bound's offset: the bound is gone
+    expect(back.johnScrolls).toBe(true);
+  });
+
+  // A commit that changed nothing, or the browser's word of a size, often
+  // comes between a bound and its scroll event: it reads the same offset, and
+  // the event is still the bound's.
+  it("aLayoutThatReadsTheBoundsOffsetAgainLeavesItsEventOwed", () => {
+    const list = listAtEnd();
+    expect(list.laidOut(at(1300, 1900, 600, 11))).toBeNull();
+    expect(list.laidOut(at(1300, 1900, 600, 11))).toBeNull();        // the same list, read again
+    expect(list.laidOut(at(1300, 1900, 600, 11))).toBeNull();
+    expect(list.scrolled(at(1300, 1900, 600, 11))).toBe("bound");
+    expect([list.standsAtEnd, list.johnScrolls]).toEqual([true, false]);
+    expect(list.laidOut(at(1300, 2000))).toEqual({ type: "end" });
+  });
+
+  // Only the offset at which a layout proved a bound is one. An event that
+  // reads another offset is John's, and what comes after it too; so is one
+  // that comes while he scrolls, after an input of his however late, after a
+  // move, after the chat opened anew; so is one after a layout that drew the
+  // list anew at the offset it had; and so is one that finds the list as a
+  // move or an earlier scroll event left it.
   it("aScrollEventIsABoundOnlyAtTheOffsetItsLastLayoutLeft", async () => {
     const other = listAtEnd();
     expect(other.laidOut(at(1300, 1900, 600, 11))).toBeNull();
     expect(other.scrolled(at(1250, 1900, 600, 11))).toBe("johns");   // another offset
     expect(other.scrolled(at(1250, 1900, 600, 11))).toBe("johns");   // and again: a scroll event's measure is no layout's
+    await clock.advance(10_000);
+    expect(other.scrolled(at(1300, 1900, 600, 11))).toBe("johns");   // and at the bound's offset after it: his scroll took the bound away
     const scrolling = listAtEnd();
     scrolling.input("wheel");
     expect(scrolling.laidOut(at(1300, 1900, 600, 11))).toBeNull();
     expect(scrolling.scrolled(at(1300, 1900, 600, 11))).toBe("johns");   // while he scrolls
     expect(scrolling.johnScrolls).toBe(true);
+    const during = listAtEnd();
+    during.input("wheel");
+    expect(during.laidOut(at(1300, 1900, 600, 11))).toBeNull();      // laid out while he scrolls: no bound is proved then
+    await clock.advance(10_000);
+    expect(during.scrolled(at(1300, 1900, 600, 11))).toBe("johns");  // however late its event comes
+    const after = listAtEnd();
+    expect(after.laidOut(at(1300, 1900, 600, 11))).toBeNull();       // a bound, its event owed
+    after.input("key");
+    await clock.advance(10_000);
+    expect(after.scrolled(at(1300, 1900, 600, 11))).toBe("johns");   // an input of his since, however long ago
+    const anew = listAtEnd();
+    expect(anew.laidOut(at(1400, 2000, 600, 13))).toBeNull();        // drawn anew at the offset it had: nothing bound it
+    expect(anew.scrolled(at(1400, 2000, 600, 13))).toBe("johns");
+    const opened = listAtEnd();
+    expect(opened.laidOut(at(1300, 1900, 600, 11))).toBeNull();
+    expect(opened.open(null, at(1300, 1900, 600, 11))).toEqual({ type: "end" });
+    expect(opened.scrolled(at(1300, 1900, 600, 11))).toBe("johns");  // the chat opened anew since
+    const put = listAtEnd();
+    expect(put.laidOut(at(1300, 1900, 600, 11))).toBeNull();
+    expect(put.laidOut(at(1300, 2000))).toEqual({ type: "end" });
+    put.applied(1400, at(1400));
+    expect(put.scrolled(at(1300, 2000))).toBe("johns");              // a move since, and not at the offset it left
     const moved = listAtEnd();
     expect(moved.laidOut(at(1400, 2100))).toEqual({ type: "end" });
     moved.applied(1500, at(1500, 2100));
@@ -592,6 +715,34 @@ describe("this client's own", () => {
     await clock.advance(10_000);
     expect(moved.scrolled(at(1500, 2100))).toBe("johns");            // as a move left it, an input since
     expect(moved.scrolled(at(1500, 2100))).toBe("johns");            // as a scroll event of his left it
+  });
+
+  // The move's own scroll event takes a bound away with it: the two cannot
+  // both be owed at two offsets, and what reads the bound's after is John's.
+  it("aMovesOwnEventTakesTheBoundAway", () => {
+    const list = listAtEnd();
+    expect(list.laidOut(at(1400, 2109, 600, 13))).toEqual({ type: "end" });
+    list.applied(1509, at(1509, 2109, 600, 13));
+    expect(list.laidOut(at(1436, 2036, 600, 13))).toBeNull();        // a bound, while the move's event is owed
+    expect(list.scrolled(at(1509, 2036, 600, 13))).toBe("own");
+    expect(list.scrolled(at(1436, 2036, 600, 13))).toBe("johns");
+  });
+
+  // A bound's event that comes while John scrolls is his. With every input
+  // of his taking the bound away, only a clock set back makes him scroll
+  // with a bound still owed.
+  it("aBoundsEventThatComesWhileJohnScrollsIsJohns", () => {
+    let now = clock.now();
+    const list = new ChatList(() => now);
+    list.open(null, at(0));
+    list.applied(1400, at(1400));
+    expect(list.scrolled(at(1400))).toBe("own");
+    list.input("wheel");
+    now += 10_000;
+    expect(list.laidOut(at(1300, 1900, 600, 11))).toBeNull();        // a bound, he long at rest
+    now -= 60_000;
+    expect(list.johnScrolls).toBe(true);
+    expect(list.scrolled(at(1300, 1900, 600, 11))).toBe("johns");
   });
 
   it("theFirstMeasureIsJudgedAgainstItself", () => {

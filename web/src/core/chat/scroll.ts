@@ -18,10 +18,19 @@
 // events, which read alike whoever caused them. The native Mac build put a
 // scroll target back after a scroll by wheel, so that a click missed Send
 // again; `ChatList` is built against that. Every scroll event is John's
-// unless the screen can prove it its own move's, or the browser's bound of
-// the offset that a layout has already judged; a move that keeps the list at
-// its end is answered only while he does not scroll; and no move is kept for
-// later.
+// unless the screen can prove it its own: its own move's, or the browser's
+// bound of the offset after a layout that left the list beyond its new end,
+// which that layout judged; a move that keeps the list at its end is
+// answered only while he does not scroll; and no move is kept for later.
+//
+// Two places go beyond the chat plan's words, which are `every scroll event
+// the screen cannot prove its own is John's` and say nothing of an act of
+// his: the bound is a second kind of event the screen takes for its own, by
+// a proof of its own (`boundBy`), and John's own act ends his scroll
+// (`ChatList.act`). Both were made for what the chat's end-to-end cases
+// found after Send again, the list short of its end in both engines; each
+// is the coordinator's to reverse, and the port ledger's row of
+// ChatScrollTests.swift names both.
 //
 // The place kept (`anchorOf`, `keepPlace`) is for a list that does not stand
 // at its end when what lies above what John reads changes height.
@@ -64,6 +73,31 @@ export function standsAtEnd(m: Measure): boolean {
 // when what shows grew under it.
 function isPastEnd(m: Measure): boolean {
   return m.offset > endOffset(m) + SLACK_PX;
+}
+
+// Whether `next` draws or shows otherwise than `old`: another count of
+// entries, another height of what the list draws, or of what shows. The
+// offset is no part of it.
+function laysOutOtherwise(old: Measure, next: Measure): boolean {
+  return next.listed !== old.listed || next.contentHeight !== old.contentHeight || next.visibleHeight !== old.visibleHeight;
+}
+
+// An offset this near the end is at it, for `boundBy`: a browser gives the
+// two heights the end is counted from in whole pixels and the offset with a
+// fraction of one, on a screen of more than one device pixel a CSS pixel or
+// a page that is zoomed.
+export const BOUND_WITHIN_PX = 1;
+
+// Whether the browser bound the offset when the list went from `old` to
+// `next`, by the two measures alone: `next` draws or shows otherwise than
+// `old`; the offset `old` had lies beyond the end of `next`, so it can no
+// longer be and the browser has moved it, for which a scroll event is owed;
+// and the offset of `next` is that end, where a browser puts it, so nothing
+// else moved the list besides. An offset that changed with no such change,
+// or that came to stand anywhere else, is no bound, whoever moved it.
+export function boundBy(old: Measure, next: Measure): boolean {
+  const end = endOffset(next);
+  return laysOutOtherwise(old, next) && old.offset > end && Math.abs(next.offset - end) < BOUND_WITHIN_PX;
 }
 
 // A move of the list the screen makes: to the message of this `message_id`,
@@ -120,8 +154,7 @@ export class ChatScroll {
       this.#standsAtEnd = standsAtEnd(next);
       return null;
     }
-    const laidOut = next.listed !== old.listed || next.contentHeight !== old.contentHeight || next.visibleHeight !== old.visibleHeight;
-    if (!laidOut) {
+    if (!laysOutOtherwise(old, next)) {
       if (standsAtEnd(next)) this.#standsAtEnd = true;
       return null;
     }
@@ -162,9 +195,11 @@ export class ChatList {
   // where it was has no scroll event: its offset then stays until the next
   // event, which is the screen's own only if it reads that very offset.
   #own: number | null = null;
-  // Whether the last measure was a layout's (`laidOut`), with no move and no
-  // scroll event judged since.
-  #laid = false;
+  // The offset at which a layout found the list bound by the browser
+  // (`boundBy`), while John did not scroll, until anything of his comes, a
+  // move is made, or a layout or a scroll event reads another offset; none
+  // otherwise. The scroll event that reads this very offset is the bound's.
+  #bound: number | null = null;
 
   // `now` is the page's clock, in milliseconds.
   constructor(now: () => number) {
@@ -197,7 +232,7 @@ export class ChatList {
   open(firstUnread: string | null, measure: Measure): Move | null {
     const move = this.#scroll.opened(firstUnread);
     this.#last = { ...measure };
-    this.#laid = false;
+    this.#bound = null;
     return measure.listed > 0 ? move : null;
   }
 
@@ -219,32 +254,44 @@ export class ChatList {
 
   // John's input that scrolls, noted before the scroll it causes. A touch
   // that began is down until one is lifted. Every kind is a scroll of John's
-  // now, and takes away the offset the screen's last move left: the scroll
-  // event that follows is his, though it reads that offset.
+  // now, and takes away the offset the screen's last move left and the one a
+  // bound left: the scroll event that follows is his, though it reads that
+  // offset, however late it comes.
   input(kind: ScrollInput): void {
     if (kind === "touchstart") this.#touchDown = true;
     if (kind === "touchend") this.#touchDown = false;
     this.#johnAt = this.#now();
     this.#own = null;
+    this.#bound = null;
   }
 
   // A scroll event, the list measured as it then stands. It is the screen's
   // own only when the screen's last move left an offset that nothing of
   // John's took away since, the measure's offset equals it, and John does not
-  // scroll. It is the browser's own bound when it finds the list at the very
-  // offset its last layout left, with no move and no scroll event judged
-  // since, and John does not scroll: content shrank, or more of the list
-  // came to show, the browser brought the offset back inside it, and
-  // `laidOut` was told of the list so and judged it, so the event tells of
-  // no scroll since. Nothing is noted for it. Taken for John's, it would
-  // begin his quiet time, in which what grows next at the list's end is not
-  // followed, and the list would stand short of its end from then on: as
-  // after Send again, where the message it is sent from loses its line and
-  // its control a moment before the new message's line comes. Every other
-  // scroll event is John's, whatever caused it: it is a scroll of his now.
-  // Taking a scroll of the screen's for John's can only leave the list
-  // unfollowed; taking John's for the screen's is the native defect, and
-  // this cannot.
+  // scroll.
+  //
+  // It is the browser's own bound only when a layout proved one (`boundBy`,
+  // in `laidOut`), the measure's offset is the very offset that layout read,
+  // and John does not scroll: content shrank, or more of the list came to
+  // show, the browser brought the offset back to the list's new end, and
+  // `laidOut` was told of the list so and judged it, standing at its end. The
+  // event then tells of no scroll since, and nothing is noted for it. Taken
+  // for John's, it would begin his quiet time, in which what grows next at
+  // the list's end is not followed, and the list would stand short of its end
+  // from then on: as after Send again, where the message it is sent from
+  // loses its line and its control a moment before the new message's line
+  // comes.
+  //
+  // Every other scroll event is John's, whatever caused it: it is a scroll of
+  // his now. Among them is the event of a scroll that no input told of (a
+  // match found in the page, the focus brought into sight, a key pressed
+  // outside the list) whose offset a commit read before the event came: that
+  // commit proved no bound, since an offset that moved by itself is none, so
+  // the event is his and the list stands where its measure says. Taking a
+  // scroll of the screen's for John's can only leave the list unfollowed;
+  // taking John's for the screen's is the native defect, and neither proof
+  // can: each holds only at an offset the screen itself judged, a move's or
+  // a bound's at the list's end, with nothing of John's heard since.
   //
   // The screen's own event, and the bound's, each say where the offset
   // stands and no more: a change of what the list draws or shows that the
@@ -257,20 +304,20 @@ export class ChatList {
     const last = this.#last ?? measure;
     const scrolls = this.johnScrolls;
     const own = this.#own !== null && measure.offset === this.#own && !scrolls;
-    const bound = this.#laid && this.#last !== null && measure.offset === this.#last.offset && !scrolls;
+    const bound = this.#bound !== null && measure.offset === this.#bound && !scrolls;
     this.#own = null;
     if (own) {
       const moved = { ...last, offset: measure.offset };
       this.#scroll.measured(last, moved, false);
       this.#last = moved;
-      this.#laid = false;
+      this.#bound = null;
       return "own";
     }
     if (bound) return "bound";
     this.#johnAt = this.#now();
     this.#scroll.measured(last, measure, true);
     this.#last = { ...measure };
-    this.#laid = false;
+    this.#bound = null;
     return "johns";
   }
 
@@ -280,10 +327,20 @@ export class ChatList {
   // scrolls. The screen makes the move at once or not at all: nothing is kept
   // here to make later, and the next change is judged afresh from where the
   // list then stands.
+  //
+  // A layout that proves a bound (`boundBy`) while John does not scroll
+  // leaves its offset for the bound's scroll event. A later layout that
+  // reads that same offset leaves it too, the event still being owed: a
+  // commit that changed nothing, or the browser's word of a size, often
+  // comes before it. One that reads any other offset takes it away, since
+  // something moved the list since and no layout says what.
   laidOut(measure: Measure): Move | null {
-    const move = this.#scroll.measured(this.#last ?? measure, measure, this.johnScrolls);
+    const old = this.#last ?? measure;
+    const scrolls = this.johnScrolls;
+    const move = this.#scroll.measured(old, measure, scrolls);
+    if (!scrolls && boundBy(old, measure)) this.#bound = measure.offset;
+    else if (measure.offset !== this.#bound) this.#bound = null;
     this.#last = { ...measure };
-    this.#laid = true;
     return move;
   }
 
@@ -292,7 +349,7 @@ export class ChatList {
   applied(offsetAfter: number, measure: Measure): void {
     this.#own = offsetAfter;
     this.#last = { ...measure };
-    this.#laid = false;
+    this.#bound = null;
   }
 }
 

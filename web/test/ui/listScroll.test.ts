@@ -391,6 +391,26 @@ describe("the measure and the moves", () => {
     expect(s.nearTop).toEqual([]);
   });
 
+  // Review Focus 4. John scrolls back with no input the list hears, as by a
+  // match found in the page, and a commit that changed nothing, then the
+  // browser's word of a size, read his offset before its scroll event comes:
+  // the event is his, the list stands where he reads, and a message that
+  // joins later assigns nothing.
+  it("aScrollNoInputToldOfThatACommitReadFirstLeavesTheListWhereJohnReads", async () => {
+    const s = stage();
+    s.scroll.opened(null);
+    s.el.fire("scroll");
+    s.el.johnTo(900);
+    s.scroll.committed();
+    s.observer.observation();
+    s.el.fire("scroll");
+    expect([s.list.standsAtEnd, s.standing.at(-1), s.list.johnScrolls]).toEqual([false, false, true]);
+    await s.clock.advance(5_000);
+    s.el.lay(messages(21));
+    s.scroll.committed();
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1), s.moved]).toEqual([[1420], 900, false, false, [1420]]);
+  });
+
   it("aScrollOfJohnsNearTheTopAsksForEarlierMessagesAndSaysWhereTheListStands", () => {
     const s = stage();
     s.scroll.opened(null);
