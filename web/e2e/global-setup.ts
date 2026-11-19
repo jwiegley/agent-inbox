@@ -7,7 +7,7 @@
 // the directory before it throws.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENV_VARIABLE } from "./support/env";
+import { ENV_VARIABLE, writeEnv } from "./support/env";
 import type { E2eEnv } from "./support/env";
 import { buildGallery } from "./support/gallery";
 import { freePort, repoRoot, startFleet, startServe, stopGateway, webRoot } from "./support/gateway";
@@ -60,17 +60,18 @@ export default async function globalSetup(): Promise<void> {
     writeFileSync(join(stateDir, "gateway.toml"), 'listen = "loopback"\nport = ' + String(port) + "\n", { mode: 0o600 });
 
     // 4. The fixture fleet, and 5. the gateway, awaited until it serves the bundle.
-    if (fleet) startFleet(stateDir, commit);
+    const loopPid = fleet ? startFleet(stateDir, commit) : 0;
     const servePid = await startServe(stateDir, origin, bundle);
 
-    // 6. What the workers read.
+    // 6. What the workers read. The loop's process is named so that a test can hold the loop still, and start the
+    // fleet again with a loop of its own, whose process it then writes here in the first one's place.
     const env: E2eEnv = {
       origin, port, stateDir, repoRoot, bundle, galleryDir, servePid, fleet,
       // Where the development gateway keeps the fleet's files and its tmux server (gateway/README.md): made by `dev-fleet up`.
-      fleetDir: join(stateDir, "fleet"), tmuxDir: join(stateDir, "tmux"),
+      fleetDir: join(stateDir, "fleet"), tmuxDir: join(stateDir, "tmux"), loopPid,
     };
     const file = join(stateDir, "e2e-env.json");
-    writeFileSync(file, JSON.stringify(env) + "\n", { mode: 0o600 });
+    writeEnv(file, env);
     process.env[ENV_VARIABLE] = file;
   } catch (error) {
     try {

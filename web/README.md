@@ -163,7 +163,11 @@ variable the setup refuses, naming it and `INBOX_E2E_NO_FLEET`; with
 `INBOX_E2E_NO_FLEET=1` no fleet is started and no commit is asked for, which
 serves the tests that need no fleet. The teardown stops `serve` and the fleet's loop (SIGTERM, then
 SIGKILL after 10 s), brings the fleet's tmux server down and removes the
-state directory, the browsers' profiles under it included. After a run no
+state directory, the browsers' profiles under it included. It reads the
+run's file again before it stops the loop, since a test may have started the
+fleet again with a loop of its own (below, "The chat's harness"), and it
+stops that one, by its process id and only while `ps` shows that process to
+be this run's loop. After a run no
 process of it is left and no `/tmp/aiw-*`: `pgrep -f 'aiw-'` prints nothing.
 
 Every page a test opens is `http://127.0.0.1:<port>` of that gateway, which
@@ -228,13 +232,16 @@ being replaced still shows; the page is left on Settings.
 the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
 `revoke`, a tripped breaker reset at the terminal (`resetBreaker`), the
 gateway stopped and continued (`pauseGateway`, `resumeGateway`), hera's own
-check of a raw signature (`verifyRaw`) and a device name used once
-(`uniqueName`). `readEnv()` (`e2e/support/env.ts`)
+check of a raw signature (`verifyRaw`), a device name used once
+(`uniqueName`), and the tool begun and not awaited (`inboxSoon`). `readEnv()` (`e2e/support/env.ts`)
 gives what the setup wrote of the run: the origin and the port, the state
 directory, the bundle's id, the gallery's directory, whether the fleet is up
-(`fleet`), and the two directories of the fleet under the state directory,
+(`fleet`), the two directories of the fleet under the state directory,
 `fleetDir` (its `fleet`, the fleet's files) and `tmuxDir` (its `tmux`, the
-fleet's own tmux server), which are there only while the fleet is up.
+fleet's own tmux server), which are there only while the fleet is up, and
+`loopPid`, the process of the fleet's loop as it runs now, 0 without a
+fleet: the setup's, until a test starts the fleet again and writes its new
+loop's there (`writeEnv`).
 
 **No service worker over a test's page.** The contexts of the fixtures,
 `profile` and `fresh`, are opened with Playwright's `serviceWorkers: "block"`,
@@ -398,6 +405,103 @@ page goes offline and comes back; a hidden page stops its stream and shows
 its cover; a test's clock is its own; and the dump of a paired page names
 the nine stores, the key by its type, the title and the URL, while a page
 without the database gets none.
+
+**The chat's harness** (`e2e/support/chat.ts`, and what
+`e2e/support/fleet.ts` gained for the chat's specs; its proof is
+`e2e/chat-harness.spec.ts`, in the four projects). **`AGENT_INBOX_DIALOG_COMMIT`
+must name a router copy that carries the handover**, one whose Health reads
+`R1 R2 R6 R8 Handover` (`gateway/README.md`, "The development gateway",
+step 2), as `abe264a777681d92969d10dae91ef60ae1f66f46`: what a message
+names is judged by hera only while the copy carries that marker (C8.9).
+`theApprovedCopyCarriesTheHandover`, the first test of a project, reads the
+copy's capabilities from a sync (`capabilities(page)`) and fails with
+`AGENT_INBOX_DIALOG_COMMIT names a router copy without the handover: see row
+X9 of the chat plan` where it does not.
+
+What the chat's specs meet in the fleet, beside its limits above:
+
+- **A session is bound once for a fleet.** `bind(title, { channel })` is
+  `dev-fleet bind`: a thread's discussion without a thread, or with
+  `channel` one with a main-channel surface. A session bound without it is
+  refused `--channel` until the fleet is started again (`gateway/README.md`,
+  "The development gateway", step 5); bound with it, a second bind without
+  it is taken (seen).
+- **A later message is posted only under a main-channel discussion that
+  stands under the session's last request.** `later(title, text)` is
+  `dev-fleet later`, and on a `dev-prose` that a test has written to since
+  the bind, or that was bound without `channel`, the session says the text
+  and the command fails, `no main-channel discussion stands under that
+  request`, which `later` throws: seen so after this file's own message.
+  With `unposted` the session says the text and nothing is posted, on any
+  fleet. `laterSoon(title, text)` is the unposted saying and then a pass, as
+  processes that the test's next line does not wait for; its promise
+  resolves once both have ended. A text that ends with a question mark is
+  paged by that pass as a prose question, a message of its own in the chat.
+- **The loop is held still by a signal.** `pauseLoop()` and `resumeLoop()`
+  send SIGSTOP and SIGCONT to the loop's process, as the run's file names it
+  (`loopPid`) and only while `ps` shows that process to be the run's loop: a
+  loop ends by itself on a pass that fails, and its id may be another
+  process's later. Held, the loop scans and ticks nothing. A loop stopped
+  in the middle of a pass may hold what another command of the fleet waits
+  for, which no test here has tried: a test holds it for a moment, and lets
+  it go on in a `finally`.
+- **The fleet is started again as new by `restartFleet()`**: the loop ended,
+  by its id, and awaited; `dev-fleet reset`; and a new loop started, its id
+  written into the run's file, so that the teardown stops that one. The new
+  loop is a child of the worker that started it and runs on after that
+  worker has ended (seen: a file of a worker of its own held it still and
+  let it go on). The gateway keeps its store through a reset: the chat of
+  `dev-prose` keeps the old fleet's messages, and the new fleet's join
+  them. A reset undoes what every spec before it left in the fleet, and
+  the specs after it meet a fleet as new behind a gateway that is not, so
+  only the last ordinary file of a project makes one.
+- **hera's ids are small in a new fleet.** A message of the agent's is `m-`
+  and a seq of hera's event log, which begins at 1: the first two of
+  `dev-prose` in a run are `m-5` and `m-15`. So a test invents no `m-` id
+  with a small number.
+
+The helpers of `e2e/support/chat.ts`: `chatRow(page, title)` is the row of
+a session's chat, the last of that title whose kind is `chat`;
+`openChat(page, title)` opens it by the row's own control and waits until
+the chat's screen is listed (`chat` with `data-listed`), and
+`openSessionChat(page, itemTitle)` opens the chat of the session that asks
+an item's question, from that item's menu. `say(page, text)` fills the
+composer and presses Send, which is one typed operation of the device;
+`own(page)` is John's newest message in the list, and `agentIds(page)` the
+ids of the agent's messages, in the document's order.
+`recordTaps(context)` has every page of a context record its taps, by an
+init script that is added once for the context, and empties what a page
+that is open has recorded: at each click inside Send, a chip, one of
+John's own replies or Send again, in the capture phase at the document and
+so before the page's own listener, the page notes the id of the last agent
+message its document holds at that moment, or null; `taps(page)` reads the
+list. A test calls `recordTaps` at its start, before its page is loaded.
+`longChat(page, { before, after })` makes the chat that the page reads
+long, by `alter` on the read of a chat's messages: hera's own page, with
+that many agent messages of the test's put before hera's and after them,
+each of six lines, their ids from `m-800000001` and from `m-900000001` on
+(`BEFORE_FROM`, `AFTER_FROM`), their times a second apart before hera's
+oldest and after hera's newest. Each carries a seq below hera's lowest, so
+that the mark of the last message seen stays what it would be; a new
+fleet's lowest is 5, which leaves no room for thirty seqs of their own, and
+the oldest then share 0, the list ordering by time first. It gives back the
+function that ends the route. `wheel(page, deltaY)` turns the wheel over
+the middle of the chat's list, in the desktop projects, and
+`touchScroll(page, deltaY)` draws a finger along it in the phone ones;
+`listTop(page)` is the list's offset and `box(locator)` where an element
+stands.
+
+**WebKit's touch scroll is dispatched events.** In Chromium `touchScroll`
+is the engine's own touch, through a DevTools session: a touch down, ten
+moves a frame apart, a rest of 150 ms so that the lift is no flick, and the
+lift; the engine scrolls by it, by 15 CSS pixels less than the finger's way
+(seen: 385 for 400, 135 for 150). Playwright's WebKit has no such door:
+there the list is sent `touchstart`, `touchmove` and `touchend` events, and
+its offset is moved by a tenth of the way after each move, as the engine
+would move it, so the page hears a touch and then that touch's scroll
+events, and the list moves by the whole way. Neither is a finger on a
+phone: whether the list keeps still under John's own touch scroll in iOS
+Safari is John's row.
 
 **The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
 `e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"

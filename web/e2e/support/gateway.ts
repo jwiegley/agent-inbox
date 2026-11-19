@@ -1,17 +1,22 @@
 // Everything the end-to-end tests need of the gateway's processes: the command
-// line tool run once, `serve` and the fixture fleet's loop started and stopped
-// for a run, `pair` driven through its pipes, and the gateway's own check of a
-// raw signature. Every child runs with TMUX removed, so that the fixture
-// fleet's tmux is its own, under the run's state directory, and never the
-// caller's. Nothing here names a port: the one port is the free one that the
-// global setup found, and a spec reads it from readEnv().
+// line tool run once, awaited or not, `serve` and the fixture fleet's loop
+// started and stopped for a run, the loop held still, stopped and started
+// again by a test, `pair` driven through its pipes, and the gateway's own
+// check of a raw signature. Every child runs with TMUX removed, so that the
+// fixture fleet's tmux is its own, under the run's state directory, and never
+// the caller's. Nothing here names a port: the one port is the free one that
+// the global setup found, and a spec reads it from readEnv().
+//
+// A process is signalled by its own id alone, never by a name: serve's and
+// the loop's, as the setup's own children or as the id that the run's file
+// names, and that id only while `ps` shows it to be this run's loop.
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { test } from "@playwright/test";
-import { readEnv } from "./env";
+import { envPath, readEnv, writeEnv } from "./env";
 
 // This file is web/e2e/support/gateway.ts.
 export const webRoot: string = resolve(import.meta.dirname, "../..");
@@ -25,6 +30,9 @@ const COMMAND_WAIT_MS = 120_000;
 const SERVE_WAIT_MS = 60_000;
 const PAIR_WAIT_MS = 30_000;
 const KILL_AFTER_MS = 10_000;
+// The fleet's loop, as the tool is asked for it; and how often a process that was told to end is looked for.
+const LOOP: readonly string[] = ["dev-fleet", "run"];
+const GONE_POLL_MS = 100;
 
 export interface Done { status: number; stdout: string; stderr: string }
 
@@ -56,6 +64,21 @@ export function runInbox(stateDir: string, args: readonly string[], options: { i
 // `gateway/bin/agent-inbox --env dev --state-dir <stateDir>` and `args`, for the run's own gateway.
 export function inbox(args: string[], options: { input?: string } = {}): Done {
   return runInbox(readEnv().stateDir, args, options);
+}
+
+// The same command, begun and not awaited: the caller's next line runs while
+// it does, and the promise resolves once it has ended, with its status and
+// what it printed. It has no standard input, and is ended after 120 s as an
+// awaited one is; one that could not be run at all rejects.
+export function inboxSoon(args: readonly string[]): Promise<Done> {
+  return new Promise((ended, failed) => {
+    const child = spawn(AGENT_INBOX, inboxArgs(readEnv().stateDir, args), { env: childEnv(), stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_WAIT_MS });
+    let stdout = "", stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; });
+    child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
+    child.once("error", failed);
+    child.once("close", (status) => { ended({ status: status ?? -1, stdout, stderr }); });
+  });
 }
 
 // A port that was free a moment ago: bound at 0 on 127.0.0.1 and let go.
@@ -104,13 +127,16 @@ function tail(stateDir: string, name: string, lines: number): string {
 // tests bring it up: the commit approved as the router copy at the terminal,
 // which reads the conductor repository's git objects and writes nothing there,
 // then the fleet's panes and stores, then its loop, left running.
-export function startFleet(stateDir: string, commit: string): void {
+// The process id of the loop is given back, for the run's file.
+export function startFleet(stateDir: string, commit: string): number {
   const approved = runInbox(stateDir, ["approve-router", commit], { input: "y\n" });
   if (approved.status !== 0 || !approved.stdout.trimEnd().endsWith("approved " + commit))
     throw new Error("approve-router did not end with `approved " + commit + "`; it printed:\n" + said(approved));
   const up = runInbox(stateDir, ["dev-fleet", "up"]);
   if (up.status !== 0) throw new Error("dev-fleet up failed; it printed:\n" + said(up));
-  running.fleetLoop = leftRunning(stateDir, ["dev-fleet", "run"], FLEET_OUTPUT);
+  const loop = leftRunning(stateDir, LOOP, FLEET_OUTPUT);
+  running.fleetLoop = loop;
+  return loop.pid ?? 0;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -154,14 +180,91 @@ async function stop(child: ChildProcess | null): Promise<void> {
   clearTimeout(last);
 }
 
-// The run's processes stopped: serve and the fleet's loop, then the fleet's own tmux server.
-export async function stopGateway(stateDir: string, fleet: boolean): Promise<void> {
-  await Promise.all([stop(running.serve), stop(running.fleetLoop)]);
+// Whether the process `pid` is the loop of the fleet under `stateDir`, running
+// or stopped by a signal: `ps` shows its command line, which names the state
+// directory and then the loop. A loop that has ended, a process that has
+// ended and waits for its parent, and another process that was since given
+// the same id are each no.
+function isLoop(pid: number, stateDir: string): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  const shown = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: COMMAND_WAIT_MS });
+  if (shown.error !== undefined) throw shown.error;
+  return shown.status === 0 && shown.stdout.includes(inboxArgs(stateDir, LOOP).join(" "));
+}
+
+// The loop of the process id `pid` ended, where it is the fleet's under
+// `stateDir` still: continued first, since a test may have left it stopped,
+// then SIGTERM, and SIGKILL after 10 s. The loop need be no child of this
+// process: a test's worker starts one, and the teardown ends it.
+async function stopLoop(pid: number, stateDir: string): Promise<void> {
+  if (!isLoop(pid, stateDir)) return;
+  process.kill(pid, "SIGCONT");
+  process.kill(pid, "SIGTERM");
+  const killAt = Date.now() + KILL_AFTER_MS;
+  let killed = false;
+  while (isLoop(pid, stateDir)) {
+    if (!killed && Date.now() >= killAt) {
+      process.kill(pid, "SIGKILL");
+      killed = true;
+    }
+    await sleep(GONE_POLL_MS);
+  }
+}
+
+// The run's processes stopped: serve and the fleet's loop, then the fleet's
+// own tmux server. The loop is the setup's own child and, where a test
+// started the fleet again, the one that the run's file names since
+// (`loopPid`, which the teardown reads from the file as it stands then).
+export async function stopGateway(stateDir: string, fleet: boolean, loopPid: number = 0): Promise<void> {
+  const own = running.fleetLoop;
+  await Promise.all([stop(running.serve), stop(own), own?.pid === loopPid ? undefined : stopLoop(loopPid, stateDir)]);
   running.serve = null;
   running.fleetLoop = null;
   if (!fleet) return;
   const down = runInbox(stateDir, ["dev-fleet", "down"]);
   if (down.status !== 0) throw new Error("dev-fleet down failed; it printed:\n" + said(down));
+}
+
+// The process id of the fleet's loop as the run's file names it, where that
+// process is the loop still. A loop ends by itself on a pass that fails
+// (gateway/README.md, "The development gateway", step 3), and then nothing
+// is signalled: the tail of what it printed is thrown.
+function runningLoop(): number {
+  const env = readEnv();
+  if (!isLoop(env.loopPid, env.stateDir))
+    throw new Error("the fleet's loop does not run (process " + String(env.loopPid) + ")\n" + tail(env.stateDir, FLEET_OUTPUT, 20));
+  return env.loopPid;
+}
+
+// The fleet's loop stopped where it stands, scanning and ticking nothing, and
+// let go on again: the scanner's stand-in and the discussion worker's are
+// still for as long. A loop that is stopped in the middle of a pass may hold
+// what another command of the fleet waits for, so a test holds it briefly.
+export function pauseLoop(): void {
+  process.kill(runningLoop(), "SIGSTOP");
+}
+
+export function resumeLoop(): void {
+  process.kill(runningLoop(), "SIGCONT");
+}
+
+// The fleet's loop ended, by its process id as the run's file names it and by
+// nothing else, and awaited until it is gone: before a `dev-fleet reset`,
+// which a loop must not run beside (gateway/README.md, step 8).
+export async function endLoop(): Promise<void> {
+  const env = readEnv();
+  await stopLoop(env.loopPid, env.stateDir);
+}
+
+// The fleet's loop started again, as the setup starts it, and its process id
+// written into the run's file, so that the teardown and every later
+// pauseLoop find this loop. It is a child of the worker that calls this, and
+// outlives it: the worker waits for no word of it.
+export function startLoop(): void {
+  const env = readEnv();
+  const loop = leftRunning(env.stateDir, LOOP, FLEET_OUTPUT);
+  loop.unref();
+  writeEnv(envPath(), { ...env, loopPid: loop.pid ?? 0 });
 }
 
 // A running `pair --name <name>`, with pipes. Each wait is at most 30 s and

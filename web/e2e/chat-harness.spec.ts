@@ -1,0 +1,99 @@
+// The proof of what the chat's end-to-end tests stand on beyond W2's harness
+// (support/chat.ts, and what support/fleet.ts gained for them): the router
+// copy that the run approved carries the handover, without which no test of
+// what a message names means anything (the chat plan's row X9); a prose
+// question of the fleet is a chat's row, and its chat opens listed; the
+// recorder of taps reads the document at a sending click, before the page's
+// own listener hears it; the fleet's loop is held still and let go on; and a
+// chat is made long enough to scroll, by hera's own page with messages of the
+// test's put beside hera's, and is then scrolled as John scrolls it, by the
+// wheel in the desktop projects and by a touch in the phone ones.
+//
+// The run has one fleet, which the four projects use one after another: the
+// one message this file sends, in each project, is typed into dev-prose's
+// pane, and the test that sends it ends once the pane holds it.
+import { expect, test } from "./fixtures";
+import {
+  agentIds, BEFORE_FROM, box, capabilities, chatRow, listTop, longChat, openChat, own, recordTaps, say, taps, touchScroll, wheel,
+} from "./support/chat";
+import { readEnv } from "./support/env";
+import { pauseLoop, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
+import { ACT_WAIT_MS, openStream, ROW_WAIT_MS } from "./support/page";
+
+// The line of the first test where the approved copy lacks the handover (the chat plan's row X9).
+const NO_HANDOVER = "AGENT_INBOX_DIALOG_COMMIT names a router copy without the handover: see row X9 of the chat plan";
+// The session whose prose question is a chat's row.
+const PROSE = "dev-prose";
+// How many messages of the test's own stand before hera's in the long chat.
+const BEFORE = 30;
+// How far the long chat is scrolled back, in CSS pixels: a wheel's notches, or a finger's way.
+const SCROLLED_PX = 400;
+
+test.beforeEach(() => {
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
+});
+
+test("theApprovedCopyCarriesTheHandover", async ({ page }) => {
+  await openStream(page);
+  const carried = await capabilities(page);
+  expect(carried["handover"], NO_HANDOVER).toBe(true);
+  expect(carried).toMatchObject({ r1: true, r2: true, r6: true, r8: true, handover: true });
+});
+
+test("aProseQuestionIsAChatsRow", async ({ page }) => {
+  await openStream(page);
+  await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await openChat(page, PROSE);
+  // The chat lists the question that made it a row: a message of the agent's that carries what it asks. It is the
+  // chat's last message only in a fleet that nothing has written to: after a project that sent this file's message,
+  // the last is the session's reply to it, which asks nothing.
+  const asking = page.locator('[data-testid="message"][data-from="agent"]').filter({ has: page.getByTestId("message-ask") });
+  await expect(asking.first()).toBeVisible();
+});
+
+test("theTapsRecorderSeesTheDomAtTheClick", async ({ page, profile }, info) => {
+  // The recorder first, and the page loaded after it: a document takes the recorder as it is made.
+  await recordTaps(profile.context);
+  await openStream(page);
+  await openChat(page, PROSE);
+  expect(await taps(page), "no tap before the test's own").toEqual([]);
+  const listed = await agentIds(page);
+  expect(listed.length, "the chat lists a message of the agent's").toBeGreaterThan(0);
+  const typed = typedIn(PROSE);
+  const text = "The harness asks nothing, " + info.project.name;
+  await say(page, text);
+  expect(await taps(page), "the one tap, and the newest agent message the document listed at it").toEqual([listed.at(-1)]);
+  await expect(own(page).getByTestId("message-text")).toHaveText(text, { timeout: ACT_WAIT_MS });
+  // The message is the test's one write: it ends once the session's pane holds it.
+  await typedOnce(PROSE, typed, "> " + text);
+});
+
+test("theLoopHoldsStillAndGoesOn", () => {
+  pauseLoop();
+  resumeLoop();
+  scan();
+});
+
+test("aLongChatScrolls", async ({ page }, info) => {
+  await openStream(page);
+  const restore = await longChat(page, { before: BEFORE, after: 0 });
+  try {
+    await openChat(page, PROSE);
+    const list = page.getByTestId("chat-list");
+    expect(await page.getByTestId("message").count(), "the messages the chat lists").toBeGreaterThan(BEFORE);
+    expect((await agentIds(page)).slice(0, BEFORE), "the test's own messages stand first, in their order")
+      .toEqual(Array.from({ length: BEFORE }, (_, at) => "m-" + String(BEFORE_FROM + at)));
+    const heights = await list.evaluate((element) => ({ whole: element.scrollHeight, shown: element.clientHeight }));
+    expect(heights.whole, "the list holds more than it shows").toBeGreaterThan(heights.shown);
+    expect((await box(list)).height, "the list's box is what it shows").toBeGreaterThanOrEqual(heights.shown);
+    // And it scrolls as John scrolls it, by a wheel or by a finger: back, from where it opened, or on where it opened at its top.
+    const from = await listTop(page);
+    const by = from >= SCROLLED_PX ? -SCROLLED_PX : SCROLLED_PX;
+    if (info.project.name.endsWith("-phone")) await touchScroll(page, by);
+    else await wheel(page, by);
+    if (by < 0) await expect.poll(() => listTop(page), "the list was scrolled back").toBeLessThan(from);
+    else await expect.poll(() => listTop(page), "the list was scrolled on").toBeGreaterThan(from);
+  } finally {
+    await restore();
+  }
+});
