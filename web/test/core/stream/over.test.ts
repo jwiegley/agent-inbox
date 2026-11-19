@@ -4,7 +4,7 @@
 // screen opens and shuts them there and draws what it says. The tests are
 // this plan's own.
 import { describe, expect, it } from "vitest";
-import { StreamOver } from "../../../src/core/stream/over";
+import { focusGoesBack, StreamOver } from "../../../src/core/stream/over";
 
 // A record over rows whose versions have moved as `moves` says, by item id; a row that is not drawn is not in it.
 function overOf(moves: Map<string, number>): { over: StreamOver; changes: () => number } {
@@ -99,5 +99,14 @@ describe("what stands over the list", () => {
     // A row's menu is no sheet.
     over.toggleMenu(A, 0);
     expect([over.drawn(true, "one").menu, over.covers()]).toEqual([A, true]);
+  });
+
+  // Once what stood over the list has shut, the control that opened it takes the focus back only where the shutting left the focus nowhere. The screen comes
+  // to give it back a frame after the shut, once the page is painted, and by then John may have put the focus elsewhere: by a J in that frame, which gives a
+  // row the focus (seen in a whole end-to-end run: the row lost it to the Filter's button, the selection staying on a row that then took no digit), or by
+  // the press that shut a panel, on another control.
+  it("theOpenerTakesTheFocusBackOnlyWhereTheShuttingLeftItNowhere", () => {
+    expect(focusGoesBack("nowhere")).toBe(true);
+    expect(focusGoesBack("elsewhere")).toBe(false);
   });
 });

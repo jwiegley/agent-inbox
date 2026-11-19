@@ -28,6 +28,22 @@ import { standsAsSheet } from "./screen";
 import { menuStands } from "./stillness";
 import type { OpenMenu } from "./stillness";
 
+// Where the focus stands as the screen comes to give it back to the control
+// that opened what stood over the list: `nowhere` while no element of the
+// page has it, the control that had it having gone with what shut; else
+// `elsewhere`, that control itself among the rest.
+export type FocusAtShut = "nowhere" | "elsewhere";
+
+// Whether the control that opened what stood over the list takes the focus
+// back: only where the shutting left the focus nowhere. The screen comes to
+// it once the page is painted, a frame after the shut, and a focus that was
+// put elsewhere in that frame is John's: a row's, by a key that selected it
+// (the selection would else stay on a row that takes no digit, the focus on
+// the Filter's button), or that of a control he pressed to shut a panel.
+export function focusGoesBack(where: FocusAtShut): boolean {
+  return where === "nowhere";
+}
+
 // What a drawing shows over the list: whether the filter is open, whether the review is, and the id of the item whose row's menu is open, null for none.
 export interface StreamOverDrawn { filter: boolean; review: boolean; menu: string | null }
 

@@ -753,11 +753,13 @@ leave:
   inside that frame: the row took the focus and lost it to the Filter's
   button 0.3 ms later, the selection staying on the row. Alone the case
   won that race by 2 ms (Done's click at 2,532.0 ms of the page's clock,
-  the button focused at 2,545.8, J at 2,547.9). A key that gives a row the
-  focus now ends what that control was owed (`focusRow`,
-  `src/ui/stream/StreamScreen.tsx`), and the case presses J at once after
-  Done, with nothing awaited between, which failed in both desktop
-  projects before the change.
+  the button focused at 2,545.8, J at 2,547.9). That control now takes the
+  focus back only where the shutting left the focus nowhere
+  (`focusGoesBack`, `src/core/stream/over.ts`, read off the page in
+  `src/ui/stream/StreamScreen.tsx`): a row that a key gave the focus keeps
+  it, and so does a control that was pressed to shut a panel. The case
+  presses J at once after Done, with nothing awaited between, which failed
+  in both desktop projects before the change.
 - **Two keepalives in a row need a fleet that is still for 30 s.** Spike
   S2's `framesArriveOneByOneWithinASecond` waits for two comment chunks one
   after the other, and a round of hera's stream sends the comment only
@@ -1418,7 +1420,7 @@ the plan's text wherever the two differ:
 The waits among them, with their constants, are under "The waits a spec
 respects" (above).
 
-**How it is held.** `npm test` runs 2,067 tests in 91 files, the Swift
+**How it is held.** `npm test` runs 2,068 tests in 91 files, the Swift
 tests that W2 translated among them, each under its Swift name:
 `test/PORT-LEDGER.md` has a row for each Swift test file, and is closed for
 this phase, which is to say that every row still `part` names each test it
