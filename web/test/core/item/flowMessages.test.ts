@@ -669,16 +669,18 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     await turnsWhileOut(lost, { fail: true });
     expect([chat.back, lost.flow.takeTextsBack(CHAT), lost.flow.strip.get()]).toEqual([[[WORDS, NOT_SENT, M]], [], outcome(lost, NOT_SENT, CHAT)]);
 
-    // A purge of Positron text that came while the call was out: the text went with it, and nothing gives it back (C1.6).
+    // A purge of Positron text that came while the call was out takes nothing of John's own words (D2): the text is given back all the same,
+    // in memory, and no store holds it.
     const purged = await world(), there = opened(purged, CHAT);
     await turnsWhileOut(purged, refuses(422, "empty_text", NOTHING_TO_SEND), () => purged.flow.forgetPositronDrafts());
-    expect([there.back, purged.flow.takeTextsBack(CHAT), await purged.drafts.get(CHAT), await purged.outbox.all()]).toEqual([[], [], null, []]);
+    expect([there.back, purged.flow.takeTextsBack(CHAT), await purged.drafts.get(CHAT), await purged.outbox.all()]).toEqual([[[WORDS, NOT_SENT, M]], [], null,
+      []]);
 
-    // The same purge, and hera's 202: the hold's Undo puts nothing back either.
+    // The same purge, and hera's 202: the hold's Undo puts the text back as it does with no purge.
     const undone = await world(), here = opened(undone, CHAT);
     undone.f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
     await turnsWhileOut(undone, { status: 202, json: { ...ACCEPTED, due_at: "2026-11-07T22:20:08.000Z" } }, () => undone.flow.forgetPositronDrafts());
-    expect([await undone.flow.undo(), here.back]).toEqual([{ type: "undone" }, []]);
+    expect([await undone.flow.undo(), here.back, await undone.drafts.get(CHAT)]).toEqual([{ type: "undone" }, [[WORDS, null, null]], null]);
     // With no purge, the Undo of such a hold reaches the chat's open composer, in memory.
     const kept = await world(), open = opened(kept, CHAT);
     kept.f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
@@ -699,15 +701,17 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect([late.flow.takeTextsBack(CHAT), late.flow.strip.get()?.text]).toEqual([[], TO_ARCHIVE]);
   });
 
-  // The pre-flight's D2: at every purge the flow drops what it keeps for the
-  // composer of a Positron chat, and a tracked message hold of such a chat
-  // puts no text back from then on; its line reads as the chat withheld. A
-  // personal chat's hold is left as it is.
-  it("thePurgeTakesWhatTheFlowKeepsOfAPositronChat", async () => {
+  // The pre-flight's D2, as John reversed it (J40): John's own words for a
+  // Positron chat stay in memory through a purge. The flow keeps what it
+  // holds for the composer of a Positron chat, and a tracked message hold of
+  // such a chat puts its text back after a purge as before one; only its
+  // line reads as the chat withheld, the title being hera's text. No store
+  // holds any of it. A personal chat's hold is left as it is.
+  it("thePurgeLeavesWhatTheFlowKeepsOfAPositronChatsMessages", async () => {
     const entry = record(M, CHAT, WORDS, clock.now()) as unknown as OutboxEntry;
     flow.messagesTurnedPositron([entry]);
     flow.forgetPositronDrafts();
-    expect(flow.takeTextsBack(CHAT)).toEqual([]);
+    expect([flow.takeTextsBack(CHAT), flow.takeTextsBack(CHAT), await drafts.get(CHAT)]).toEqual([[{ text: WORDS, id: M }], [], null]);
 
     const calls = { count: 0 };
     f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
@@ -716,9 +720,9 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     flow.forgetPositronDrafts();
     flow.withholdPositronTitles();
     expect(flow.strip.get()).toEqual({ text: "Message to Positron item \u00B7 Undo", undoable: true, tone: "neutral", target: CHAT, untilMs: T0 + 3000, holdId: H });
-    expect([await flow.undo(), calls.count, flow.strip.get()]).toEqual([{ type: "undone" }, 0, null]);
+    expect([await flow.undo(), calls.count, flow.strip.get()]).toEqual([{ type: "undone" }, 1, null]);
 
-    // A message taken out of the outbox for a chat held as Positron while a purge comes: the purge took it, and nothing keeps it.
+    // A message taken out of the outbox for a chat held as Positron while a purge comes: it is kept for the chat's next composer all the same.
     let made: GatedOutbox | null = null;
     const t = await world({}, { outbox: (db) => (made = new GatedOutbox(db, DEVICE)) }), gated = made!;
     await queue(tapOf(handover), gated);
@@ -730,9 +734,10 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     t.flow.forgetPositronDrafts();
     take.open();
     await flushing;
-    expect([t.f.requests, await gated.all(), t.flow.takeTextsBack(CHAT), t.flow.strip.get()]).toEqual([[], [], [], null]);
+    expect([t.f.requests, await gated.all(), t.flow.takeTextsBack(CHAT), await t.drafts.get(CHAT), t.flow.strip.get()]).toEqual([[], [],
+      [{ text: WORDS, id: M }], null, outcome(t, NOT_SENT, CHAT)]);
 
-    // A chat that turns Positron inside the hold: the flow watches its snapshot, and the purge then takes the hold's text too.
+    // A chat that turns Positron inside the hold: the flow watches its snapshot, its line is withheld at the purge, and its Undo still puts the text back.
     const g = await world();
     g.f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
     g.flow.track(held(H, CHAT), item("chat-handover"), () => { calls.count += 1; });
@@ -741,7 +746,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     g.flow.forgetPositronDrafts();
     g.flow.withholdPositronTitles();
     expect(g.flow.strip.get()?.text).toBe("Message to Positron item \u00B7 Undo");
-    expect([await g.flow.undo(), calls.count]).toEqual([{ type: "undone" }, 0]);
+    expect([await g.flow.undo(), calls.count]).toEqual([{ type: "undone" }, 2]);
 
     // A personal chat is untouched by a purge.
     const p = await world();
@@ -750,7 +755,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     p.flow.forgetPositronDrafts();
     p.flow.withholdPositronTitles();
     expect(p.flow.strip.get()?.text).toBe(TO_ARCHIVE);
-    expect([await p.flow.undo(), calls.count]).toEqual([{ type: "undone" }, 1]);
+    expect([await p.flow.undo(), calls.count]).toEqual([{ type: "undone" }, 3]);
   });
 
   // A hold hera drops runs no cancel: the message stays in its chat as its

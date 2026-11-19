@@ -442,11 +442,10 @@ class TrackedWrite {
   positronText = false;
   // For the hold of a chat's message or of its Send again, which the flow
   // tracks and did not place as an item's write (`track`): what runs once
-  // when the hold ends cancelled on an Undo, null once it has run and once
-  // a purge has taken a Positron chat's text, which nothing puts back from
-  // then on; and whether its chat is a Positron chat, by the chat it was
-  // tracked with or by what the flow has learned of it since. Null for any
-  // other write.
+  // when the hold ends cancelled on an Undo, null once it has run; and
+  // whether its chat is a Positron chat, by the chat it was tracked with or
+  // by what the flow has learned of it since, which words its line once
+  // Positron text is purged. Null for any other write.
   message: { onCancel: (() => void) | null; positron: boolean } | null = null;
 
   // An answer unless `op` says otherwise, on the items it marks unless `opTargets` names others.
@@ -684,9 +683,9 @@ export class AnswerFlow {
   // The composer of each chat a screen has open, by chat id (`chatOpened`).
   readonly #composers = new Map<string, TakeBack>();
   // The texts kept for the composer a chat opens next, by chat id, oldest
-  // first, in memory only (`takeTextsBack`): each with its message id, and
-  // with whether it is a Positron chat's, which the purge then takes (C1.6).
-  readonly #textsBack = new Map<string, (TextBack & { positron: boolean })[]>();
+  // first, in memory only (`takeTextsBack`), each with its message id. They
+  // are John's own words, and a purge of Positron text leaves them.
+  readonly #textsBack = new Map<string, TextBack[]>();
   // The ids of the outbox's messages whose POST is out, each until what came
   // back for it has been dealt with (`sendMessage`).
   readonly #messagesOut = new Set<string>();
@@ -743,7 +742,7 @@ export class AnswerFlow {
   // a sync showing that the item is a Positron item now reaches its entry;
   // and each chat with a message in a hold the flow tracks, so that a sync
   // showing that the chat is a Positron chat now reaches the hold, whose
-  // text the next purge then takes (`track`).
+  // line the next purge then words as the chat withheld (`track`).
   // Whoever feeds `itemsChanged` feeds their snapshots beside those of the
   // items in `sending`.
   get itemsToWatch(): ReadonlySet<string> {
@@ -1042,23 +1041,21 @@ export class AnswerFlow {
   // an Undo or a refused receipt after it puts no Positron text back. It is
   // counted, so that what a tap begun before it reads or sets after it is
   // not kept either: the copy its read brings (`readItemAgain`) and the
-  // draft its call would carry (`carry`). Of a Positron chat, what the flow
-  // keeps for the composer the chat opens next goes too (`takeTextsBack`),
-  // and the hold of a message to one calls no cancel from now on, so that
-  // its Undo, or hera's word that it holds nothing of it, puts no text back
-  // (`track`); a message of the outbox whose call is out gives nothing back
-  // when its chat turned meanwhile (`sendMessage`). A personal chat's are
-  // left as they are.
+  // draft its call would carry (`carry`).
+  //
+  // A chat's messages are left as they are, a Positron chat's too: they are
+  // John's own typed words, which stay in memory through a purge and never
+  // reach a store (John's decision of 2026-11-18 on a Positron chat's text
+  // across a hide). So what the flow keeps for the composer a chat opens
+  // next stays (`takeTextsBack`), the hold of a message still puts its text
+  // back on an Undo (`track`), and a message of the outbox whose chat turned
+  // while its call was out is given back as before (`sendMessage`). What a
+  // purge takes of a chat is hera's text: the title in the flow's lines
+  // (`withholdPositronTitles`).
   forgetPositronDrafts(): void {
     this.#changing(() => {
       this.#purges += 1;
       for (const write of [...this.#writes, ...this.#onTheirWay]) if (write.sheet?.positron === true) write.sheet = null;
-      for (const write of this.#writes) if (write.message?.positron === true) write.message.onCancel = null;
-      for (const [chatId, texts] of [...this.#textsBack]) {
-        const personal = texts.filter((one) => !one.positron);
-        if (personal.length > 0) this.#textsBack.set(chatId, personal);
-        else this.#textsBack.delete(chatId);
-      }
       for (const [itemId, draft] of [...this.#drafts]) if (draft.positron) this.#drafts.delete(itemId);
       this.#taken.clear();
       for (const [itemId, read] of [...this.#reread]) if (read.positron) this.#reread.delete(itemId);
@@ -1112,9 +1109,9 @@ export class AnswerFlow {
   // handed to `onFault`.
   //
   // The line names the chat's title as an item's does, and reads as the
-  // chat withheld once Positron text is purged. From that purge on, the hold
-  // of a message to a Positron chat calls no `onCancel`: the text went with
-  // the purge, and nothing puts it back (C1.6). The chat is a Positron chat
+  // chat withheld once Positron text is purged: the title is hera's text.
+  // The message's text is John's own, and a purge leaves the hold as it is,
+  // `onCancel` with it (`forgetPositronDrafts`). The chat is a Positron chat
   // by `chat` as handed here, or by a sync that shows it so while the hold
   // is tracked (`itemsToWatch`).
   track(accepted: HoldAccepted, chat: Item, onCancel: () => void): void {
@@ -1171,7 +1168,7 @@ export class AnswerFlow {
   takeTextsBack(chatId: string): TextBack[] {
     const kept = this.#textsBack.get(chatId) ?? [];
     this.#textsBack.delete(chatId);
-    return kept.map(({ text, id }) => ({ text, id }));
+    return [...kept];
   }
 
   // Moves each message of the outbox that no longer goes by itself at
@@ -3171,19 +3168,19 @@ export class AnswerFlow {
   // snapshot may take the entry out of the outbox: the flow is then handed
   // it and sets it aside (`messagesTurnedPositron`). hera's 202 keeps it
   // sent; a refusal or no answer gives its text back to the composer, once,
-  // in memory. A purge of Positron text that came since the send began took
-  // what a Positron chat's message keeps here: nothing of it is given back
-  // then, by a refusal, by no answer or by its hold's Undo (C1.6).
+  // in memory, and its hold's Undo puts it back there, whether or not a
+  // purge of Positron text came since the send began: the words are John's
+  // own (`forgetPositronDrafts`).
   async #sendMessage(entry: OutboxEntry, passedOver: Set<string>): Promise<Sent> {
     const went = (result: FlowResult, goOn: boolean, passOver: string | null = null): Sent => ({ result, goOn, passOver });
     if (this.#closed) return went(refused(L.deviceRevoked), false);
-    const { id, target, text } = entry, purgesAtSend = this.#purges;
+    const { id, target, text } = entry;
     if (text === null) {
       await this.#leave(id);
       return went(refused(L.nothingToSend), true);
     }
     if (await this.#heldAsPositron(target)) {
-      await this.#withdraw(entry, text, purgesAtSend);
+      await this.#withdraw(entry, text);
       return went(refused(L.notSentSend), true);
     }
     // Built before the entry is marked: an entry that has no call was never sent, and no send of it is said tried.
@@ -3205,7 +3202,7 @@ export class AnswerFlow {
     // its text then goes back to the composer now, once.
     const gaveBackIfTurned = (): boolean => {
       if (!this.#turnedWhileOut.has(id)) return false;
-      if (this.#purges === purgesAtSend) this.#giveBack([{ text, id }], target);
+      this.#giveBack([{ text, id }], target);
       return true;
     };
     // hera took the message: it leaves the outbox. One the outbox no longer
@@ -3222,10 +3219,10 @@ export class AnswerFlow {
           const accepted = reply.value;
           await tookFromOutbox();
           const turned = this.#turnedWhileOut.has(id);
-          // The Undo puts the text back, but for a chat that turned Positron's before a purge that came since the send began.
+          // The Undo puts the text back: into the chat's open composer, else its stored draft, which a chat held as Positron never has.
           const putBack = (): void => void this.putTextBack(text, target, null, true).catch((error: unknown) => this.#fault(error));
-          this.#trackMessage(accepted, L.messageTo(entry.title), turned ? L.messageTo(L.positronItem) : null, turned,
-            turned && this.#purges !== purgesAtSend ? () => undefined : putBack, !this.#undoStripIsLive(null));
+          this.#trackMessage(accepted, L.messageTo(entry.title), turned ? L.messageTo(L.positronItem) : null, turned, putBack,
+            !this.#undoStripIsLive(null));
           return went({ type: "held", holdId: accepted.hold_id }, true);
         }
         case "refused": {
@@ -3297,16 +3294,14 @@ export class AnswerFlow {
   // has said it does not hold it: it is taken out of the outbox and the
   // draft written after, the text held here between the two. One whose time
   // ran out may be with hera, and waits in the outbox for its chat's
-  // composer, as does one the store could not move. A purge of Positron
-  // text that comes while the move is under way takes what the move would
-  // then keep in memory of a Positron chat (`withdraw`).
+  // composer, as does one the store could not move.
   async #moveBack(entry: OutboxEntry, text: string, line: string, heras: boolean): Promise<void> {
-    const { id, target } = entry, purges = this.#purges;
-    if (await this.#heldAsPositron(target)) return this.#withdraw(entry, text, purges);
+    const { id, target } = entry;
+    if (await this.#heldAsPositron(target)) return this.#withdraw(entry, text);
     if (!this.#composers.has(target)) {
       const moved = await this.#moveToDraft(id);
       if (moved === "moved" || moved === "gone") return;
-      if (moved === "positron") return this.#withdraw(entry, text, purges);
+      if (moved === "positron") return this.#withdraw(entry, text);
       // A composer that opened meanwhile takes it; else only hera's refusal lets a message tried into a stored draft.
       if (!this.#composers.has(target) && !(heras && moved === "tried")) {
         if (!this.#closed) this.#leftWaiting.set(id, target);
@@ -3320,39 +3315,38 @@ export class AnswerFlow {
     // message whose time ran out as its composer closed is kept here for
     // the composer the chat opens next, since a send of it may have been
     // tried.
-    if (!heras) this.#keepFor(target, { text, id, positron: false });
-    else if (!(await this.#toStoredDraft(text, target, line, id)) && this.#purges === purges) this.#giveBack([{ text, id }], target);
+    if (!heras) this.#keepFor(target, { text, id });
+    else if (!(await this.#toStoredDraft(text, target, line, id))) this.#giveBack([{ text, id }], target);
   }
 
   // Takes `entry`, a message whose chat is held as Positron, out of the
   // outbox, and gives its text `text` back to the chat's composer in memory
   // (`giveBack`). One the store cannot remove stays, unsent, and leaves at a
   // later flush; one the cache's own write removed meanwhile comes back
-  // through `messagesTurnedPositron`, once. `purges` is the flow's count of
-  // purges when the move began: a purge of Positron text that came since
-  // took the text, which leaves the outbox and is kept nowhere (C1.6).
-  async #withdraw(entry: OutboxEntry, text: string, purges: number): Promise<void> {
-    if ((await this.#takeMessage(entry.id)) !== null && this.#purges === purges) this.#giveBack([{ text, id: entry.id }], entry.target);
+  // through `messagesTurnedPositron`, once. A purge of Positron text that
+  // comes meanwhile changes nothing: the words are John's own.
+  async #withdraw(entry: OutboxEntry, text: string): Promise<void> {
+    if ((await this.#takeMessage(entry.id)) !== null) this.#giveBack([{ text, id: entry.id }], entry.target);
   }
 
   // Gives `texts`, messages that waited in the outbox for the chat
   // `chatId`, Positron's now, back to its composer, oldest first, in memory
   // only (C1.6, C3.4): into its open composer, with `Not sent \u00B7 Send`
   // under it and each with its id, else kept here until the chat's composer
-  // takes them as it loads (`takeTextsBack`) or the next purge of Positron
-  // text. The strip reads `Not sent \u00B7 Send` for 2 s, unless a newer
-  // write's Undo strip is live: nothing about a write is silent. Nothing is
-  // sent again by itself: John sends the text by hand.
+  // takes them as it loads (`takeTextsBack`). The strip reads `Not sent
+  // \u00B7 Send` for 2 s, unless a newer write's Undo strip is live: nothing
+  // about a write is silent. Nothing is sent again by itself: John sends the
+  // text by hand.
   #giveBack(texts: readonly TextBack[], chatId: string): void {
     if (this.#closed || texts.length === 0) return;
     // A composer puts each text before what it holds, so the newest goes first and they read oldest first.
     const kept = [...texts].reverse().filter((one) => !this.#handTo(chatId, one.text, L.notSentSend, one.id)).reverse();
-    for (const one of kept) this.#keepFor(chatId, { ...one, positron: true });
+    for (const one of kept) this.#keepFor(chatId, one);
     this.#say(L.notSentSend, "neutral", chatId);
   }
 
   // Keeps `one` for the composer the chat `chatId` opens next, after what is kept for it.
-  #keepFor(chatId: string, one: TextBack & { positron: boolean }): void {
+  #keepFor(chatId: string, one: TextBack): void {
     this.#textsBack.set(chatId, [...(this.#textsBack.get(chatId) ?? []), one]);
   }
 
@@ -3395,7 +3389,7 @@ export class AnswerFlow {
     if (await this.#heldAsPositron(chatId)) return false;
     if (this.#closed || this.#handTo(chatId, text, line, id)) return true;
     if (await this.#store(chatId, kept === null ? text : text + "\n" + kept, false)) return true;
-    if (!this.#closed && !this.#handTo(chatId, text, line, id)) this.#keepFor(chatId, { text, id, positron: false });
+    if (!this.#closed && !this.#handTo(chatId, text, line, id)) this.#keepFor(chatId, { text, id });
     return true;
   }
 
