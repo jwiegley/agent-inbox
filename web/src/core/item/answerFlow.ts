@@ -112,12 +112,13 @@
 // then. Text that comes back, on an Undo, on hera's refusal, when a
 // message's 600 s are over or when its chat turns Positron, goes to the
 // chat's open composer (`chatOpened`), else to the chat's stored draft where
-// it may be stored, else it is kept here, in memory, for the composer the
-// chat opens next (`takeTextsBack`). A text that comes back out of the
-// outbox comes with its message id, so that the same text sent again goes
-// under it and is a replay to hera of a send that arrived unseen (C3.1); a
-// stored draft keeps no id, so a message a send of which was tried never
-// moves to one by its age: it waits in the outbox for its chat's composer.
+// it may be stored and the store takes it, else it is kept here, in memory,
+// for the composer the chat opens next (`takeTextsBack`). A text that comes
+// back out of the outbox comes with its message id, so that the same text
+// sent again goes under it and is a replay to hera of a send that arrived
+// unseen (C3.1); a stored draft keeps no id, so a message a send of which
+// was tried never moves to one by its age: it waits in the outbox for its
+// chat's composer.
 //
 // Who says a chat is Positron's when a message of it is sent or put back
 // (C3.4: nothing goes to a Positron chat from the outbox; C1.6: nothing of
@@ -216,8 +217,11 @@ export type WriteOp = { type: "read" } | { type: "noise" } | { type: "more" } | 
 // back from a hold undone, whose id hera has bound.
 export type TakeBack = (text: string, line: string | null, id: string | null) => void;
 
-// A text the flow keeps for the composer a chat opens next, with the message id it waited in the outbox under (`takeTextsBack`).
-export interface TextBack { text: string; id: string }
+// A text the flow keeps for the composer a chat opens next
+// (`takeTextsBack`), with the message id it waited in the outbox under: null
+// for a text that came back from a hold undone, whose id hera has bound, and
+// which the store of drafts did not take.
+export interface TextBack { text: string; id: string | null }
 
 // The device's own marks of its writes (stream/local.ts takes them as they
 // are): the items with a write on its way and the line each one's bar reads,
@@ -287,6 +291,12 @@ const BATCH_OP = "read-batch";
 // or of its Send again (`track`), whatever word hera's 202 gives it: such a
 // write settles by its hold's end.
 const MESSAGE_OP = "message";
+
+// How many ends of holds that named no write of the flow's are kept, the
+// newest of them, once nothing waits for a 202 (`keepEarlyEnd`): the hold of
+// a message a chat sent itself is tracked only when its 202 is in hand
+// (`track`), and its end may have come before that.
+const ENDS_KEPT = 32;
 
 const NO_FLOW_MARKS: FlowMarks = { sending: new Set(), queued: new Set(), sendingLines: new Map(), reviewLines: new Map(), notSent: { blocking: 0, rest: 0 } };
 
@@ -606,9 +616,12 @@ export class AnswerFlow {
   // What the strip reads once Positron text is purged, null for a strip whose
   // line names no title of a Positron item the device had fetched.
   #shownWithheld: string | null = null;
-  // Holds that ended before the 202 that names them came back, kept while a
-  // write waits for its 202: with a short hold the stream can bring the
-  // hold's end before the answer to the call that placed it.
+  // The ends of holds that named no write of the flow's when they came, by
+  // hold id, the newest last: with a short hold the stream can bring a
+  // hold's end before the 202 that names it, to the write that waits for
+  // that 202 or to the chat whose model then hands it over (`track`). Every
+  // one is kept while a write waits for its 202 or a message of the outbox
+  // is on its way, and the newest 32 otherwise (`keepEarlyEnd`).
   readonly #earlyEnds = new Map<string, Hold>();
   // The holds the flow has learned are its own, from a 202 or by taking one
   // for a write whose hold it did not know: a later write never takes one of
@@ -1085,10 +1098,13 @@ export class AnswerFlow {
   // it in hand. The strip reads `Message to {title} \u00B7 Undo` until the
   // hold's `due_at`, the flow's `undo` reaches it, and `holdsChanged` settles
   // it, as for a write of the flow's own; the hold is the flow's from the
-  // 202 on, and is never taken from a hold's frame. `onCancel` runs once,
-  // when the hold ends cancelled on John's Undo: by hera's answer to the
-  // DELETE, its 404 among them, which says hera holds nothing of it, or by
-  // the hold's end, whichever comes first. A hold hera drops calls nothing,
+  // 202 on, and is never taken from a hold's frame. An end of the hold that
+  // the stream brought before the 202 was handed here, as it does of a hold
+  // of 0 s, settles it at once, as it would have after: a hold that has
+  // applied offers no Undo and shows nothing (`keepEarlyEnd`). `onCancel`
+  // runs once, when the hold ends cancelled on John's Undo: by hera's answer
+  // to the DELETE, its 404 among them, which says hera holds nothing of it,
+  // or by the hold's end, whichever comes first. A hold hera drops calls nothing,
   // before it applied or after: the strip shows the drop's reason for 2 s,
   // and the message stays in its chat as its delivery says (C2.3). A replay
   // whose hold hera keeps no longer (`due_at` null) is over: there is
@@ -1138,7 +1154,10 @@ export class AnswerFlow {
   // it, before what the draft keeps, on a line of its own; else nothing
   // keeps it, as for a Positron chat, whose text goes with its model (C1.6).
   // It comes back with no message id: hera has bound the one it went under.
-  // A closed flow writes nothing.
+  // Where the store does not take the draft's write, the text is kept in
+  // memory for the composer the chat opens next (`takeTextsBack`), so that
+  // a store that cannot write loses none of John's words. A closed flow
+  // writes nothing and keeps nothing.
   async putTextBack(text: string, chatId: string, line: string | null, storable: boolean): Promise<void> {
     if (this.#closed || this.#handTo(chatId, text, line, null)) return;
     if (storable) await this.#toStoredDraft(text, chatId, line, null);
@@ -1147,7 +1166,8 @@ export class AnswerFlow {
   // The texts the flow keeps for the chat `chatId`, no composer of which was
   // open to take them, oldest first, each with the message id it waited in
   // the outbox under, and each handed out once: the chat's model takes them
-  // as it loads, with `Not sent \u00B7 Send`.
+  // as it loads, with `Not sent \u00B7 Send`. One with no id came back from
+  // a hold undone, and the store of drafts did not take it (`putTextBack`).
   takeTextsBack(chatId: string): TextBack[] {
     const kept = this.#textsBack.get(chatId) ?? [];
     this.#textsBack.delete(chatId);
@@ -1458,7 +1478,9 @@ export class AnswerFlow {
   // way its item leaves `sending`. A settled write's Undo strip goes with it.
   // The hold of a chat's message that the flow tracks (`track`) settles the
   // same way, its cancel running when it ends cancelled; and hera's drop of
-  // one that had applied shows its reason likewise.
+  // one that had applied shows its reason likewise. An end that names no
+  // write of the flow's is kept for the 202 that may yet name its hold
+  // (`keepEarlyEnd`).
   //
   // A held hold the flow has not learned is its own is never taken for an
   // answer, a Reply or a held Chat, nor kept for one whose call is out: the
@@ -1502,7 +1524,7 @@ export class AnswerFlow {
             const why = hold.reason?.text ?? null;
             if (why !== null && !this.#undoStripIsLive(null)) this.#showOutcome(why, "neutral", hold.target);
           }
-          if (this.#keepsEarlyEnds()) this.#earlyEnds.set(hold.hold_id, hold);
+          this.#keepEarlyEnd(hold);
         }
       }
       if (serverMs !== null) this.#dropUnheld(serverMs);
@@ -1912,20 +1934,41 @@ export class AnswerFlow {
     if (!this.#undoStripIsLive(null)) this.#showOutcome(write.line, "neutral", accepted.target, heras === null ? write.withheldLine : null);
   }
 
-  // The end kept for the hold `holdId`, which is then kept no longer, or
-  // null; and none is kept once no write waits for its 202.
+  // The end kept for the hold `holdId`, which is then kept no longer, or null.
   #takeEarlyEnd(holdId: string): Hold | null {
     const early = this.#earlyEnds.get(holdId) ?? null;
     this.#earlyEnds.delete(holdId);
-    if (!this.#keepsEarlyEnds()) this.#earlyEnds.clear();
+    this.#trimEarlyEnds();
     return early;
   }
 
-  // Whether a hold's end that names no write of the flow's is kept for the
-  // 202 that may yet name it: while a write waits for its 202, and while a
-  // message of the outbox is on its way, whose hold the flow tracks only
-  // once its 202 is in hand.
-  #keepsEarlyEnds(): boolean {
+  // Keeps `hold`, an end that names no write the flow tracks, for the 202
+  // that may yet name its hold, as the newest of those kept. That 202 is a
+  // write's own, or one a chat's model hands over once it has it (`track`):
+  // the flow tracks no write for a message a chat sends by `call`, so with a
+  // hold of 0 s the end comes first as a rule, at a moment when nothing here
+  // waits for a 202. A closed flow keeps none.
+  #keepEarlyEnd(hold: Hold): void {
+    if (this.#closed) return;
+    this.#earlyEnds.delete(hold.hold_id);
+    this.#earlyEnds.set(hold.hold_id, hold);
+    this.#trimEarlyEnds();
+  }
+
+  // Lets go of the oldest ends kept beyond the newest 32, but of none while
+  // a 202 is awaited here, which any of them may be the end of.
+  #trimEarlyEnds(): void {
+    if (this.#keepsEveryEnd()) return;
+    for (const holdId of [...this.#earlyEnds.keys()]) {
+      if (this.#earlyEnds.size <= ENDS_KEPT) return;
+      this.#earlyEnds.delete(holdId);
+    }
+  }
+
+  // Whether every end that names no write of the flow's is kept: while a
+  // write waits for its 202, and while a message of the outbox is on its
+  // way, whose hold the flow tracks only once its 202 is in hand.
+  #keepsEveryEnd(): boolean {
     return this.#messagesOut.size > 0 || this.#writes.some((write) => write.awaitsAcceptance);
   }
 
@@ -2579,11 +2622,13 @@ export class AnswerFlow {
   // Positron item's the store keeps nothing, and lets go of what it held.
   // What a look into the store would bring for the item is older than this
   // from now on, so its looks end. A write the store refuses, as every write
-  // is once the pairing has ended, leaves the draft in memory. The promise
-  // given settles when the store has answered, either way.
-  #store(itemId: string, text: string | null, positron: boolean): Promise<void> {
+  // is once the pairing has ended, leaves a sheet's draft in memory, where
+  // the flow keeps it anyway. The promise given settles when the store has
+  // answered, and says whether it took the write: a chat's text has no
+  // other place here, and is kept by whoever asked (`toStoredDraft`).
+  #store(itemId: string, text: string | null, positron: boolean): Promise<boolean> {
     for (const [key, look] of [...this.#looks]) if (look.itemId === itemId) this.#looks.delete(key);
-    return this.#deps.drafts.set(itemId, text, { positron }).catch(() => undefined);
+    return this.#deps.drafts.set(itemId, text, { positron }).then(() => true, () => false);
   }
 
   // `itemId`'s item is a Positron item now: its draft, and the text each
@@ -3223,16 +3268,19 @@ export class AnswerFlow {
   // Tracks hera's 202 `accepted` for a chat's message, whose hold the flow
   // did not place as an item's write (`track`): a write of its own, under
   // `line` and, once Positron text is purged, `withheldLine`, whose hold is
-  // known from the start and taken as a tap's 202 is (`accept`). The strip
-  // shows it only when `takesStrip`: a flush's message leaves a newer
-  // write's live Undo strip alone.
+  // known from the start and taken as a tap's 202 is (`accept`), the end
+  // that came before it among what is taken (`keepEarlyEnd`). The strip
+  // shows it only when `takesStrip`, since a flush's message leaves a newer
+  // write's live Undo strip alone, and never for a hold whose end is known
+  // already: nothing of it is left to undo, and its line takes no other
+  // write's Undo off the strip.
   #trackMessage(accepted: HoldAccepted, line: string, withheldLine: string | null, positron: boolean, onCancel: () => void, takesStrip: boolean): void {
     if (this.#closed) return;
     this.#changing(() => {
       const write = new TrackedWrite([], null, null, accepted.target, MESSAGE_OP, [accepted.target]);
       write.withheldLine = withheldLine;
       write.message = { onCancel, positron };
-      this.#begin(write, line, takesStrip);
+      this.#begin(write, line, takesStrip && !this.#earlyEnds.has(accepted.hold_id));
       this.#accept(write, accepted);
     });
   }
@@ -3331,6 +3379,12 @@ export class AnswerFlow {
   // write and sweeps it (the head of this file). A composer that opened
   // while the store was read holds the draft as it read it, and takes the
   // text itself, with `line` and `id`.
+  //
+  // A store that does not take the write, its quota reached or its
+  // transaction aborted, has kept nothing, and the text is in no outbox by
+  // now: the composer that opened meanwhile takes it, else it is kept here,
+  // in memory, for the composer the chat opens next (`takeTextsBack`), a
+  // personal chat's as just asked. A flow closed meanwhile keeps nothing.
   async #toStoredDraft(text: string, chatId: string, line: string | null, id: string | null): Promise<boolean> {
     let kept: string | null = null;
     try {
@@ -3340,7 +3394,8 @@ export class AnswerFlow {
     }
     if (await this.#heldAsPositron(chatId)) return false;
     if (this.#closed || this.#handTo(chatId, text, line, id)) return true;
-    await this.#store(chatId, kept === null ? text : text + "\n" + kept, false);
+    if (await this.#store(chatId, kept === null ? text : text + "\n" + kept, false)) return true;
+    if (!this.#closed && !this.#handTo(chatId, text, line, id)) this.#keepFor(chatId, { text, id, positron: false });
     return true;
   }
 

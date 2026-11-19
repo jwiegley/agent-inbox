@@ -48,7 +48,7 @@ import type { Shown } from "../../../src/core/item/copies";
 import type { Strip, StripTone } from "../../../src/core/item/strip";
 import * as L from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
-import { chatDone } from "../../../src/core/net/endpoints";
+import { chatDone, postMessage } from "../../../src/core/net/endpoints";
 import { LOCK_OUTBOX } from "../../../src/core/ports";
 import { Cache } from "../../../src/core/store/cache";
 import { committed, openDb, requested } from "../../../src/core/store/db";
@@ -339,6 +339,22 @@ class GatedDrafts extends DraftStore {
     const kept = await super.get(id);
     if (this.reading !== null) await this.reading;
     return kept;
+  }
+}
+
+// Drafts whose write a test can stop: while `full`, a write rejects, as that
+// of a store that cannot write (its quota, a transaction aborted), once the
+// gate set for it has opened; `asked` counts the writes asked of them.
+class FullDrafts extends DraftStore {
+  full = false;
+  stuck: Promise<void> | null = null;
+  asked = 0;
+
+  override async set(id: string, text: string | null, of: { positron: boolean }): Promise<void> {
+    this.asked += 1;
+    if (!this.full) return super.set(id, text, of);
+    if (this.stuck !== null) await this.stuck;
+    throw new Error("the store of drafts cannot write");
   }
 }
 
@@ -789,6 +805,114 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect([flow.strip.get(), await outbox.all()]).toEqual([null, []]);
     flow.holdsChanged([hold(w, H, "message", CHAT, "dropped", because(w, why))], null);
     expect(flow.strip.get()).toEqual(outcome(w, why, CHAT));
+  });
+
+  // A chat's model sends its own message by `call`, and the flow tracks no
+  // write for it until the model has the 202 in hand (`track`). With a hold
+  // of 0 s the stream brings the hold's end before that, which is then the
+  // ordinary order: the end is kept, so that no Undo is offered of a hold
+  // that has applied, nothing watches its chat on, and the drop hera may
+  // still tell of it shows its reason. A hold that ended dropped or
+  // cancelled before it was tracked settles as it would have after; a hold
+  // with nothing left to undo leaves another write's live Undo strip alone;
+  // and the ends kept are the newest 32, whatever came since.
+  it("aHoldThatEndsBeforeItIsTrackedStillSettles", async () => {
+    const calls = { count: 0 }, why = "Not sent: a menu or a draft is open in the session";
+    const cancel = (): void => {
+      calls.count += 1;
+    };
+    const posted = gate(f, "POST", POST, { status: 202, json: { ...ACCEPTED, due_at: "2026-11-07T22:20:05.000Z" } });
+    const posting = flow.call(() => postMessage(CHAT, { message_id: M, text: WORDS, as_command: false, confirm: null, hold_ms: 0, shown_message_id: null }, M));
+    await arrived(f, 1);
+    flow.holdsChanged([hold(w, H, "message", CHAT, "held"), hold(w, H, "message", CHAT, "applied")], null);
+    posted.open();
+    const reply = await posting;
+    if (reply.type !== "accepted") throw new Error("hera's 202 did not read as one");
+    flow.track(reply.value, item("chat-handover"), cancel);
+    expect([flow.strip.get(), [...flow.itemsToWatch], (await flow.undo()).type, deletes()]).toEqual([null, [], "nothing", []]);
+    flow.holdsChanged([hold(w, H, "message", CHAT, "dropped", because(w, why))], null);
+    expect([flow.strip.get(), calls.count]).toEqual([outcome(w, why, CHAT), 0]);
+    await clock.advance(2000);
+    flow.tick(clock.now());
+
+    // Dropped before it was tracked: its reason, and no cancel. Cancelled, as by an Undo in another window: its cancel runs.
+    flow.holdsChanged([hold(w, G, "message", CHAT, "dropped", because(w, why))], null);
+    flow.track(held(G, CHAT, { due_at: "2026-11-07T22:20:12.000Z" }), item("chat-handover"), cancel);
+    expect([flow.strip.get(), calls.count, (await flow.undo()).type]).toEqual([outcome(w, why, CHAT), 0, "nothing"]);
+    flow.holdsChanged([hold(w, B, "message", CHAT, "cancelled")], null);
+    flow.track(held(B, CHAT, { due_at: "2026-11-07T22:20:12.000Z" }), item("chat-handover"), cancel);
+    expect([calls.count, [...flow.itemsToWatch], (await flow.undo()).type, deletes()]).toEqual([1, [], "nothing", []]);
+
+    const g = await world();
+    g.f.on("POST", doneOf(CHAT), accepted(G, "done", CHAT));
+    expect(heldId(await g.flow.write({ type: "done", chat: item("chat-handover") }, null))).toBe(G);
+    const offered = g.flow.strip.get();
+    g.flow.holdsChanged([hold(g, H, "message", CHAT, "applied")], null);
+    g.flow.track(held(H, CHAT), item("chat-handover"), cancel);
+    expect([offered?.undoable, offered?.holdId, g.flow.strip.get()]).toEqual([true, G, offered]);
+
+    const k = await world();
+    const others = (count: number): Hold[] => Array.from({ length: count }, (_, i) =>
+      hold(k, "9b2d4f60-7a1c-4e3b-8d5f-" + String(i).padStart(12, "0"), "read", NOTICE, "applied"));
+    k.flow.holdsChanged([hold(k, H, "message", CHAT, "applied"), ...others(31)], null);
+    k.flow.track(held(H, CHAT), item("chat-handover"), cancel);
+    expect(k.flow.strip.get(), "the newest 32").toBeNull();
+    k.flow.holdsChanged([hold(k, G, "message", CHAT, "applied"), ...others(32)], null);
+    k.flow.track(held(G, CHAT), item("chat-handover"), cancel);
+    expect(k.flow.strip.get(), "an end older than those").toMatchObject({ text: TO_ARCHIVE, undoable: true, holdId: G });
+  });
+
+  // A store of drafts that does not take the write (its quota, a transaction
+  // aborted) loses nothing of John's: the text is kept here, in memory, for
+  // the composer the chat opens next, with its id where it came out of the
+  // outbox and with none where it came back from a hold undone, and a
+  // composer that opened while the store was asked takes it at once. It is a
+  // personal chat's, which a purge leaves; and a closed flow keeps nothing.
+  it("aTextTheStoreOfDraftsDoesNotTakeIsKeptForTheChatsNextComposer", async () => {
+    let made: FullDrafts | null = null;
+    const g = await world({}, { drafts: (db) => (made = new FullDrafts(db)) }), full = made!;
+    full.full = true;
+    // hera's own refusal of a message a send of which was tried, with no composer open: out of the outbox, and in no stored draft.
+    await queue(tapOf(handover), g.outbox);
+    g.f.on("POST", POST, refuses(413, "text_too_long", "Too long: at most 4000 characters."));
+    await g.flow.flush();
+    expect([await g.outbox.all(), await g.drafts.get(CHAT), g.flow.strip.get()]).toEqual([[], null, outcome(g, "Too long: at most 4000 characters.", CHAT)]);
+    // A text put back, as on an Undo, after it.
+    await g.flow.putTextBack("Size least.", CHAT, null, true);
+    g.flow.forgetPositronDrafts();
+    expect([g.flow.takeTextsBack(CHAT), g.flow.takeTextsBack(CHAT), g.faults]).toEqual([[{ text: WORDS, id: M }, { text: "Size least.", id: null }], [], []]);
+
+    // The Undo of a message the flush sent puts its text back the same way.
+    await queueMessage(g);
+    g.f.on("POST", messagesOf(TALK), accepted(H, "message", TALK, { message_id: A }));
+    g.f.on("DELETE", holdOf(H), cancelled(H, "message", TALK));
+    await g.flow.flush();
+    const asked = full.asked;
+    expect(await g.flow.undo()).toEqual({ type: "undone" });
+    await until(() => full.asked > asked);
+    await settle();
+    expect([g.flow.takeTextsBack(TALK), await g.drafts.get(TALK), g.faults]).toEqual([[{ text: "Keep it greppable.", id: null }], null, []]);
+
+    // A composer that opened while the store was asked takes the text, with its line, and nothing is kept beside it.
+    const first = latch();
+    full.stuck = first.shut;
+    const putting = g.flow.putTextBack("Came back.", OTHER, NOT_SENT, true);
+    await until(() => full.asked > asked + 1);
+    const chat = opened(g, OTHER);
+    first.open();
+    await putting;
+    expect([chat.back, g.flow.takeTextsBack(OTHER)]).toEqual([[["Came back.", NOT_SENT, null]], []]);
+    chat.end();
+
+    // A flow closed while the store was asked keeps nothing.
+    const second = latch();
+    full.stuck = second.shut;
+    const late = g.flow.putTextBack("Not kept.", OTHER, null, true);
+    await until(() => full.asked > asked + 2);
+    g.flow.close();
+    second.open();
+    await late;
+    expect(g.flow.takeTextsBack(OTHER)).toEqual([]);
   });
 
   // A chat's Done for now on its way marks the chat `sending`, and keeps no
