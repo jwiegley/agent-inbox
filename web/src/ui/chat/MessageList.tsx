@@ -18,7 +18,7 @@
 // it: which controls stand under a message and whether they wait is core's
 // (chat/listControls.ts), and where the list stands is the screen's to say.
 import { signal } from "@preact/signals";
-import type { VNode } from "preact";
+import type { Ref, VNode } from "preact";
 import { useLayoutEffect, useMemo } from "preact/hooks";
 import type { DrawnList, ShownAtTap } from "../../core/chat/drawn";
 import { entryId } from "../../core/chat/entries";
@@ -59,6 +59,8 @@ export interface ListRegionProps {
   onUndo: () => void;
   // The listener of Send again under the message of that id.
   sendAgain: (messageId: string) => () => void;
+  // The list's element, for the screen that asks whether the list has the focus.
+  listRef?: Ref<HTMLDivElement>;
 }
 
 // A state's attribute: `true` while it holds, and no attribute otherwise.
@@ -69,7 +71,7 @@ function flag(on: boolean): "true" | undefined {
 // The list as it stands. It is a function of its props and keeps nothing.
 export function ListRegion(props: ListRegionProps): VNode {
   return (
-    <div class="scroll chat-list" data-testid="chat-list" role="log" tabIndex={0} data-at-end={flag(props.atEnd)}>
+    <div class="scroll chat-list" data-testid="chat-list" role="log" tabIndex={0} data-at-end={flag(props.atEnd)} ref={props.listRef}>
       {props.unloaded !== null && <p class="empty" data-testid="chat-unloaded">{props.unloaded}</p>}
       {props.entries.map((entry) => {
         const id = entryId(entry);
@@ -107,7 +109,7 @@ export function MessageList(props: MessageListProps): VNode {
   useLayoutEffect(() => { drawn.commit(entries, listed); });
   return (
     <ListRegion entries={entries} liveLine={props.liveLine} unloaded={props.unloaded} name={props.name} timeZone={props.timeZone} origin={props.origin} atEnd={props.atEnd}
-      opened={opened.value} rows={props.rows} waits={props.waits} onUndo={props.onUndo}
+      opened={opened.value} rows={props.rows} waits={props.waits} onUndo={props.onUndo} listRef={props.listRef}
       onShowMore={(messageId) => {
         opened.value = new Set([...opened.value, messageId]);
       }}

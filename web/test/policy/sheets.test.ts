@@ -694,8 +694,8 @@ describe("base.css", () => {
   it("nothingAboveTheChatsListTakesRoomFromItAndTheLineUnderTheComposerKeepsItsRoom", () => {
     const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
     expectDecls(chat, ".chat", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
-      "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr)" });
-    for (const [part, row] of [[".bar", "1"], [".freshness", "2"], [".notice", "3"], [".failed", "4"], [".strip", "5"], [".chat-list", "6"]] as const)
+      "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr) auto" });
+    for (const [part, row] of [[".bar", "1"], [".freshness", "2"], [".notice", "3"], [".failed", "4"], [".strip", "5"], [".chat-list", "6"], [".chat-bottom", "7"]] as const)
       expectDecls(chat, ".chat > " + part, { "grid-row": row });
     // The room is the one the list's pane keeps for the strip, and the item's screen with the context behind: the strip's padding twice, a control's least height, the space under it, and the bar of the hold.
     expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + room + ")");
@@ -712,6 +712,36 @@ describe("base.css", () => {
     expect(own.filter((one) => one.media !== null && (one.selector === ".chat" || /^\.chat > \.(?:bar|freshness|notice|failed|strip)(?![\w-])/.test(one.selector)))).toEqual([]);
     // The line under the composer: one line's room, whatever it holds.
     expectDecls(chat, ".chat-line", { "flex": "none", "height": "1.45em", "line-height": "1.45", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
+  });
+
+  // The chat's pinned bottom (3.2; section 8; the chat plan's Task 15): the
+  // screen's last row, which keeps its own height under the list. Its parts
+  // stand one under another: the chat's own chips, laid as John's own
+  // replies' strip is, then that strip, then the look's panel, which adds
+  // the bottom inset itself, with the composer, the line and what stands
+  // under them. The composer grows by its rows alone, and Send stands on its
+  // last line. What stands under the composer takes no room while there is
+  // nothing of it. The sheet gives the bottom no colour and no size of type:
+  // those are the base's classes', which the components name.
+  it("theChatsBottomIsTheScreensLastRowAndItsPartsStandOneUnderAnother", () => {
+    expectDecls(chat, ".chat > .chat-bottom", { "grid-row": "7", "min-width": "0", "display": "flex", "flex-direction": "column" });
+    expectDecls(chat, ".chat-bottom > .chips", { "flex": "none", "padding": "var(--s-3) var(--s-6)" });
+    expect(decl(chat, ".replies", "padding")).toBe(decl(chat, ".chat-bottom > .chips", "padding"));
+    expectDecls(chat, ".chat-compose", { "display": "flex", "align-items": "flex-end", "gap": "var(--s-3)" });
+    expectDecls(chat, ".chat-compose > .field", { "flex": "1", "min-width": "0", "resize": "none" });
+    expectDecls(chat, ".chat-acts", { "display": "flex", "flex-wrap": "wrap", "gap": "var(--s-3)" });
+    expectDecls(chat, ".chat-acts:empty", { "display": "none" });
+    // The panel the composer stands in is the base's, which adds the inset once; no rule of the chat's adds it again, or gives the field a height.
+    expect(decl(base, ".panel", "padding")).toBe("var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))");
+    const own = rules(chat);
+    expect(own.filter((one) => Object.values(one.decls).some((value) => value.includes("--inset-b") || value.includes("safe-area-inset")))).toEqual([]);
+    for (const rule of own.filter((one) => /\.chat-compose|\.chat-bottom|\.chat-acts/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:height|min-height|max-height|color|background|border|font)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // The components name the base's classes for the look: the field, the chips, the panel, and the field's status line for the line under the composer.
+    const bottom = readText("src/ui/chat/ChatBottom.tsx");
+    for (const named of ['<section class="panel">', 'class="field-status chat-line"', 'class="quote" data-tone="attention"']) expect(bottom, named).toContain(named);
+    expect(readText("src/ui/chat/Composer.tsx")).toContain('<textarea class="field" data-testid="composer"');
+    expect(readText("src/ui/chat/Chips.tsx").match(/class="btn chip"/g)).toHaveLength(2);
   });
 
   // The countdown bar is motion (4.11): for a reader who asked for less it is

@@ -776,6 +776,61 @@ describe("the plan's own cases", () => {
     expect([view(model).draft, model.pendingHolds]).toEqual(["Retry the shard on gpu-7.\ntyped since", 0]);
     expect(JSON.stringify([await recordsOf("drafts"), await recordsOf("outbox")])).not.toMatch(/Retry the shard|typed since/);
   });
+
+  // Send and next (section 8's Chat row; the pre-flight's ruling on Task 15):
+  // the chord sends as Send does, with its tap's value, and the screen goes
+  // on only where this says so: hera took that very send, by its 202, or the
+  // outbox took it, and the bottom then offers Next. Everything else leaves
+  // John in the chat, with what the send came to on its screen.
+  it("sendThenNextSaysToGoOnOnlyOnceThatSendWasTakenAndTheBottomOffersNext", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    const drawn = drawnOf(model);
+    // hera's 202: the message carries what the list drew at the tap, and the bottom offers Next.
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    model.typed("Skip them and migrate.");
+    expect(await model.sendThenNext(drawn.takeAtTap())).toBe(true);
+    expect([sentBody(-1).message_id, sentBody(-1).shown_message_id, view(model).bottom]).toEqual([M, "m-2004", { type: "next" }]);
+    // The outbox took it, hera not being reached.
+    offline = true;
+    model.typed("And the cache size?");
+    expect(await model.sendThenNext(tap(model))).toBe(true);
+    expect([(await outbox.all()).map((entry) => entry.text), view(model).line, view(model).bottom]).toEqual([["And the cache size?"], QUEUED, { type: "next" }]);
+    offline = false;
+    expect(posts()).toHaveLength(1);
+
+    // What sends nothing goes nowhere: no text, no tap, and a chat that takes no text.
+    expect([await model.sendThenNext(tap(model)), view(model).line]).toEqual([false, NOTHING_TO_SEND]);
+    model.typed("Not listed.");
+    expect([await model.sendThenNext(null), view(model).line]).toEqual([false, OPENS]);
+    expect(posts()).toHaveLength(1);
+
+    // What hera did not take goes nowhere: its question, its refusal, and a 2xx the device cannot read, which hera took unseen.
+    f.on("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
+    expect([await model.sendThenNext(tap(model)), view(model).prompt]).toEqual([false, { type: "command" }]);
+    model.cancelPrompt();
+    f.on("POST", POST, refuses(409, "session_busy", "Not sent: a menu or a draft is open in the session"));
+    expect([await model.sendThenNext(tap(model)), view(model).line, view(model).bottom]).toEqual([
+      false, "Not sent: a menu or a draft is open in the session", { type: "send" }]);
+    f.on("POST", POST, { status: 202, text: "not json" });
+    expect([await model.sendThenNext(tap(model)), view(model).line]).toEqual([false, UNCERTAIN]);
+
+    // A send hera took while more text was typed leaves a composer that holds text: the bottom offers Send, not Next, and John stays.
+    nextIds = [A];
+    const answer = gate("POST", POST, accepted(G, CHAT));
+    model.typed("One more.");
+    const sending = model.sendThenNext(tap(model));
+    await posted(posts().length + 1);
+    model.typed("One more.\nand a second line");
+    answer.open();
+    expect([await sending, view(model).draft, view(model).bottom]).toEqual([false, "and a second line", { type: "send" }]);
+
+    // A model whose screen has gone says nothing goes on.
+    f.on("POST", POST, accepted(H, CHAT));
+    const late = model.sendThenNext(tap(model));
+    model.close();
+    expect(await late).toBe(false);
+    await settle();
+  });
 });
 
 describe("ChatModelTests.swift", () => {

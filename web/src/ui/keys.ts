@@ -8,7 +8,9 @@
 // screen's or the focused control's. And which hand of an item's screen each
 // action of the key map goes to (itemKey), and what that screen takes of
 // them while it is covered, shows a chat, has no model yet, or has a write of
-// its own under way (itemScreenKey).
+// its own under way (itemScreenKey). A chat's screen stands in the item's
+// screen's place: the detail's one taker hands the chat its keys while it
+// stands (detailTaker), each to the hand of the chat's own control (chatKey).
 import { keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyPress } from "../core/app/keyMap";
 
@@ -50,9 +52,10 @@ export function pressesControl(active: { tagName: string } | null, press: KeyPre
 }
 
 // The screen in front as the listener reads it at a press: its name under the
-// key map, whether a sheet or a menu of its own is open over it, and whether
-// an answer is armed on it.
-export interface KeyFront { screen: "stream" | "item"; sheetOpen: boolean; armed: boolean }
+// key map, whether a sheet or a menu of its own is open over it, whether an
+// answer is armed on it, and, on a chat, whether its list of messages has
+// the focus, which then scrolls by the down arrow.
+export interface KeyFront { screen: "stream" | "item" | "chat"; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
 
 // What the page's listener does with a press.
 //
@@ -88,7 +91,8 @@ export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; act
 export function keyStep(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFront | null): KeyStep {
   if (press.repeat && onControl(active, press)) return { type: "stop" };
   if (front === null) return { type: "leave" };
-  const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed });
+  const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed,
+    listFocused: front.listFocused === true });
   if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
   return action === null ? { type: "leave" } : { type: "hand", action };
 }
@@ -98,8 +102,14 @@ export function keyStep(active: { tagName: string; isContentEditable?: boolean }
 // whether an answer is armed on it, which Return then confirms (S6.7), as
 // only an item's screen has; and what it does with an action of the key map,
 // of which it says whether it took it, so that the listener keeps the browser
-// from acting on the key too.
-export interface KeyTaker { sheetOpen: () => boolean; armed: () => boolean; act: (action: KeyAction) => boolean }
+// from acting on the key too. The detail's taker says besides whether a
+// chat's screen stands in the item's screen's place (`chat`), whose keys are
+// the key map's chat's, and whether that chat's list has the focus
+// (`listFocused`); a taker that says neither is no chat's.
+export interface KeyTaker {
+  sheetOpen: () => boolean; armed: () => boolean; act: (action: KeyAction) => boolean;
+  chat?: () => boolean; listFocused?: () => boolean;
+}
 
 // The taker a screen gives the listener. `over` is the screen's own record of
 // what stands over it (core's ItemOver, StreamOver), read at each press, and
@@ -111,8 +121,31 @@ export function takerOf(over: { covers: () => boolean }, screen: { armed: () => 
   return { sheetOpen: () => over.covers(), armed: () => screen.armed(), act: (action) => screen.act(action) };
 }
 
+// What a chat's screen gives the detail's taker while it stands: whether
+// the confirmation or a sheet stands over the chat, as core's record of it
+// says (core/chat/over.ts), read at each press; whether its list of messages
+// has the focus; and what it does with an action of the key map, of which it
+// says whether it took it.
+export interface ChatTaker { covers: () => boolean; listFocused: () => boolean; act: (action: KeyAction) => boolean }
+
+// The detail's one taker: `item`, the item's screen's own, but while a
+// chat's screen stands in that screen's place, `chat()` not null, the
+// chat's. On a chat what lies over the screen is what stands over the chat,
+// no answer is armed, and every action is the chat's to take. `chat` is
+// asked at each press, so that the taker follows the chat's screen as it
+// comes and goes.
+export function detailTaker(item: KeyTaker, chat: () => ChatTaker | null): KeyTaker {
+  return {
+    sheetOpen: () => chat()?.covers() ?? item.sheetOpen(),
+    armed: () => chat() === null && item.armed(),
+    act: (action) => (chat() ?? item).act(action),
+    chat: () => chat() !== null,
+    listFocused: () => chat()?.listFocused() === true,
+  };
+}
+
 // A screen that takes the keys, under the key map's name for it.
-export interface KeyFronted { screen: "stream" | "item"; taker: KeyTaker }
+export interface KeyFronted { screen: "stream" | "item" | "chat"; taker: KeyTaker }
 
 // The screen in front, which takes the keys (section 8), on the route named
 // `route`; null where none does. `list` is the taker of the stream's screen
@@ -125,13 +158,15 @@ export interface KeyFronted { screen: "stream" | "item"; taker: KeyTaker }
 // list's, its filter beside the detail or a row's menu, may be left open
 // while a sheet of the item's is opened by the keyboard, and that sheet's
 // send key is then the item's screen's and not the list's, which takes
-// none; Escape closes the item's sheet first and the list's panel next. On
-// every other route no screen takes a key.
+// none; Escape closes the item's sheet first and the list's panel next. A
+// chat's screen that stands in the item's screen's place is in front as the
+// item's would be, under the key map's name for a chat. On every other route
+// no screen takes a key.
 export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null): KeyFronted | null {
   if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
   if (route !== "item") return null;
   if (list !== null && list.sheetOpen() && (detail === null || !detail.sheetOpen())) return { screen: "stream", taker: list };
-  return detail === null ? null : { screen: "item", taker: detail };
+  return detail === null ? null : { screen: detail.chat?.() === true ? "chat" : "item", taker: detail };
 }
 
 // The listener's whole step for `press`, made while `active` has the focus
@@ -141,7 +176,8 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
 // to be kept from the browser: a press that is stopped, and one the screen
 // took.
 export function keyDown(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFronted | null): boolean {
-  const step = keyStep(active, press, front === null ? null : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });
+  const step = keyStep(active, press, front === null ? null
+    : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed(), listFocused: front.taker.listFocused?.() === true });
   return step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action));
 }
 
@@ -257,7 +293,8 @@ export interface ItemScreenState {
   model: boolean;
   // A screen pushed over the item covers it.
   covered: boolean;
-  // The item shown is a chat, whose own screen stands in this one's place (ui/chat/ChatScreen.tsx): this one draws no control of the item's.
+  // The item shown is a chat, whose own screen stands in this one's place (ui/chat/ChatScreen.tsx): this one draws no control of the item's, and the chat's keys are
+  // that screen's (chatKey).
   chat: boolean;
   // A write of the screen's own that leaves its item on screen is under way.
   busy: boolean;
@@ -278,7 +315,10 @@ export function takesItsKeys(state: ItemScreenState): boolean {
 // known, only Escape is taken, and goes back: no key answers, marks read or
 // moves a pass that John does not see, and no hand but `back` is asked. The
 // model refuses its own screen's writes under a pushed screen, but none of a
-// chat's, so on a chat this is what keeps E, J and K from one.
+// chat's, so on a chat this is what keeps E, J and K from one. A chat's own
+// keys never come here: the detail's taker hands them to the chat's screen
+// while it stands (detailTaker), and this holds for the moment before it
+// does.
 //
 // Otherwise the action goes to its hand (itemKey). While a write of the
 // screen's own is under way, a key that answers or marks read is still taken,
@@ -291,4 +331,110 @@ export function itemScreenKey(action: KeyAction, state: ItemScreenState, hands: 
     return true;
   }
   return itemKey(action, state.busy ? { ...hands, answer: () => undefined, markRead: () => undefined } : hands);
+}
+
+// What a chat's screen does for its keys, each hand one thing the screen
+// already does for a press on a control of its own.
+export interface ChatHands {
+  // Send's own press, with what the list had drawn taken first; and the same, after which the screen goes on once the send was taken.
+  send: () => void;
+  sendAndNext: () => void;
+  // Goes on from the chat, as Next does.
+  next: () => void;
+  // Puts the focus in the composer, and says whether it did: false where the screen has none.
+  compose: () => boolean;
+  // Opens the pane of the chat's session, as the bar's Pane does, and says whether it did: false for a chat with no pane session.
+  pane: () => boolean;
+  // Done for now's own press, or Mark read's on an item that is no chat by its id.
+  leave: () => void;
+  // The strip's Undo.
+  undo: () => void;
+  // Closes what stands over the chat, a pinned question's sheet or else the confirmation, and says whether anything stood.
+  shut: () => boolean;
+  // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open.
+  sendSheet: () => boolean;
+  // Takes the focus out of the composer, and says whether the composer had it.
+  blur: () => boolean;
+  // The way back.
+  back: () => void;
+}
+
+// What stands between a chat's screen and its keys, read at the press.
+export interface ChatScreenState {
+  // Which control stands under the composer, by its type; null before the chat has its model.
+  bottom: "send" | "doneForNow" | "next" | "needsPane" | null;
+  // What stands over the chat, as core's record says (ChatOver's `kind`): nothing, the confirmation hera asks for, or a pinned question's sheet.
+  over: "none" | "confirm" | "sheet";
+}
+
+// What a chat's screen does with the action `action` of the key map (section
+// 8's Chat row), while it is in front and `state` is as the press finds it,
+// done by the screen's `hands`; it says whether the key was taken.
+//
+// Before the chat has its model only Escape is taken, and goes back.
+//
+// Under what stands over the chat only Escape is the chat's, and closes it:
+// the sheet first, else the confirmation is cancelled. The send key is then
+// never the composer's: under a pinned question's sheet it is that sheet's
+// Send, taken where the sheet has one, and under the confirmation it is
+// nothing, so that Return with Cmd confirms no command.
+//
+// Otherwise:
+//
+// - send, sendAndNext: Send's own press, while the bottom offers Send; for
+//   the second the screen then goes on once that send was taken. Nothing
+//   while the composer is empty or the chat takes no text.
+// - next: goes on, as Next does, marking nothing.
+// - chat: the focus goes to the composer, where the chat takes text.
+// - pane: the pane of the chat's session.
+// - markReadOrDone: Done for now's press, where the screen shows it: under
+//   an empty composer that offers it, and under a bar that needs the pane.
+// - undo: the strip's Undo.
+// - escape: the focus leaves the composer when it has it; else, back.
+//
+// No other action is a chat's: no key answers a question pinned over the
+// composer, and a chat has no previous item, no row to open, no Reply and no
+// context to page.
+export function chatKey(action: KeyAction, state: ChatScreenState, hands: ChatHands): boolean {
+  if (state.bottom === null) {
+    if (action.type !== "escape") return false;
+    hands.back();
+    return true;
+  }
+  if (state.over !== "none") {
+    if (action.type === "escape") {
+      hands.shut();
+      return true;
+    }
+    return action.type === "send" && state.over === "sheet" && hands.sendSheet();
+  }
+  switch (action.type) {
+    case "send":
+      if (state.bottom !== "send") return false;
+      hands.send();
+      return true;
+    case "sendAndNext":
+      if (state.bottom !== "send") return false;
+      hands.sendAndNext();
+      return true;
+    case "next":
+      hands.next();
+      return true;
+    case "chat":
+      return state.bottom !== "needsPane" && hands.compose();
+    case "pane":
+      return hands.pane();
+    case "markReadOrDone":
+      if (state.bottom !== "doneForNow" && state.bottom !== "needsPane") return false;
+      hands.leave();
+      return true;
+    case "undo":
+      hands.undo();
+      return true;
+    case "escape":
+      if (!hands.blur()) hands.back();
+      return true;
+    default:
+      return false;
+  }
 }

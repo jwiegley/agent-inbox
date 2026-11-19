@@ -52,13 +52,14 @@
    of its hold, its Undo's going, the outcome and its emptying, moves a
    message. The freshness line, the notice and a failed pairing's line, which
    the frame pins here in the one pane, keep their rows above it. The list
-   takes the rest. */
+   takes the rest, over the pinned bottom, which keeps its own height at the
+   screen's foot. */
 .chat {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr) auto;
 }
 
 .chat > .bar {
@@ -131,6 +132,50 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The pinned bottom (3.2; section 8), under the list: the chat's own chips,
+   John's own quick replies, and the look's panel (.panel of base.css) with
+   the composer and what stands under it, one under another. The panel is
+   the screen's last part, and adds the bottom inset itself. */
+.chat > .chat-bottom {
+  grid-row: 7;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The chat's own chips: a row of the bottom, laid as the replies' strip is. */
+.chat-bottom > .chips {
+  flex: none;
+  padding: var(--s-3) var(--s-6);
+}
+
+/* The composer and Send beside it, on the composer's last line. The field
+   takes what Send leaves, and grows by its rows alone: no hand resizes it. */
+.chat-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-3);
+}
+
+.chat-compose > .field {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+}
+
+/* What stands under the composer, or under the reason of a chat that takes
+   no text: a row of buttons that wraps. With none it is empty, and takes no
+   room. */
+.chat-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+.chat-acts:empty {
+  display: none;
 }
 
 /* The line under the composer, about the last send or the connection: the

@@ -587,17 +587,29 @@ export class ChatModel {
   //
   // The device's refusals send nothing, and the composer keeps its text.
   // What became of a message that went is `submit`'s to say.
-  send(tap: ShownAtTap | null): Promise<void> {
-    return this.#post(this.#draft, true, tap);
+  async send(tap: ShownAtTap | null): Promise<void> {
+    await this.#post(this.#draft, true, tap);
+  }
+
+  // Send and next (section 8's Chat row): sends the composer's text as
+  // `send` does, naming what `tap` took, and says whether the screen is to
+  // go on from the chat: only where that very send was taken, by hera's 202
+  // or by the outbox, and the bottom then offers Next. A send that went
+  // nowhere, one hera asks about or refuses, one hera took by a 2xx the
+  // device could not read, a composer that holds text typed meanwhile, and
+  // a model whose screen has gone all leave John in the chat.
+  async sendThenNext(tap: ShownAtTap | null): Promise<boolean> {
+    const taken = await this.#post(this.#draft, true, tap);
+    return taken && !this.#closed && this.#drawn().bottom.type === "next";
   }
 
   // Sends `text`, a chip's word, as John's own message, by `send`'s rules,
   // unless the bottom's controls wait (still.ts). A word kept as `Not sent
   // \u00B7 Send` goes into the composer where that is empty, and one whose
   // hold John undoes goes before what the composer holds.
-  sendQuickReply(text: string, tap: ShownAtTap | null): Promise<void> {
-    if (this.still.waits()) return Promise.resolve();
-    return this.#post(text, false, tap);
+  async sendQuickReply(text: string, tap: ShownAtTap | null): Promise<void> {
+    if (this.still.waits()) return;
+    await this.#post(text, false, tap);
   }
 
   // John confirmed what `view.prompt` asks: the message it asks about goes
@@ -682,9 +694,11 @@ export class ChatModel {
     await this.#deps.flow.write({ type: "noise" }, rowVersion(this.#chat));
   }
 
-  // `text` as a new message, unless the device refuses it first: `send` says in which order.
-  async #post(text: string, fromComposer: boolean, tap: ShownAtTap | null): Promise<void> {
-    if (this.#closed || this.#posting) return;
+  // `text` as a new message, unless the device refuses it first: `send`
+  // says in which order. It says whether the message was taken, by hera's
+  // 202 or by the outbox (`submit`).
+  async #post(text: string, fromComposer: boolean, tap: ShownAtTap | null): Promise<boolean> {
+    if (this.#closed || this.#posting) return false;
     this.#prompt = null;
     this.#pending = null;
     if (paneLine(this.#chat) !== null) {
@@ -696,10 +710,10 @@ export class ChatModel {
     } else if (longerThan(text, LONGEST_TEXT)) {
       this.#setSendLine(L.textTooLong);
     } else {
-      await this.#submit({ id: this.#idFor(text), text, tap, atMs: this.#deps.now(), fromComposer, asCommand: false, confirm: null });
-      return;
+      return this.#submit({ id: this.#idFor(text), text, tap, atMs: this.#deps.now(), fromComposer, asCommand: false, confirm: null });
     }
     this.#set();
+    return false;
   }
 
   // The id `text` goes under: the one kept with exactly this text, which is kept no longer, else a new one.
@@ -741,39 +755,38 @@ export class ChatModel {
   //
   // A model closed while the call was out shows nothing more; a hold hera
   // placed is handed to the flow all the same, so that its Undo is offered.
-  async #submit(message: Outgoing): Promise<void> {
+  //
+  // It says whether the message was taken on this model's screen: hera's
+  // 202, or the outbox's keeping of it.
+  async #submit(message: Outgoing): Promise<boolean> {
     this.#clearLines();
     const flow = this.#deps.flow;
     if (flow.closed) {
       this.#setSendLine(L.deviceRevoked);
       this.#set();
-      return;
+      return false;
     }
     this.#posting = true;
     try {
       const chatId = this.#chat.id, holdMs = flow.holdMs();
-      if (this.#deps.offline()) {
-        await this.#keep(message, holdMs);
-        return;
-      }
+      if (this.#deps.offline()) return await this.#keep(message, holdMs);
       this.#set();
       const body = { message_id: message.id, text: message.text, as_command: message.asCommand, confirm: message.confirm, hold_ms: holdMs,
         shown_message_id: message.tap.shown_message_id };
       const reply = await flow.call(() => postMessage(chatId, body, message.id));
       if (this.#closed) {
         if (reply.type === "accepted") flow.track(reply.value, this.#chat, () => this.#undone(message));
-        return;
+        return false;
       }
       switch (reply.type) {
         case "accepted":
           this.#accepted(message, reply.value);
-          break;
+          return true;
         case "refused":
           this.#refused(message, reply.refusal);
           break;
         case "lost":
-          await this.#keep(message, holdMs);
-          break;
+          return await this.#keep(message, holdMs);
         case "unreadable":
           this.#left(message);
           this.#setSendLine(L.uncertain);
@@ -786,6 +799,7 @@ export class ChatModel {
           this.#noAnswer(reply.type);
           break;
       }
+      return false;
     } finally {
       this.#posting = false;
       if (!this.#closed) this.#set();
@@ -898,25 +912,29 @@ export class ChatModel {
   // holds: that closes the race of a model that has not been handed the
   // chat's turn. The outbox refuses such a chat by the cache's record too,
   // inside its own transaction, which orders it against the sweep.
-  async #keep(message: Outgoing, holdMs: number): Promise<void> {
+  //
+  // It says whether the outbox took the message while this model's screen
+  // still stood.
+  async #keep(message: Outgoing, holdMs: number): Promise<boolean> {
     if (this.#takeSnapshot()) void this.#fetch();
     const chat = this.#chat;
     const personal = !chat.positron && this.#deps.stored(chat.id)?.positron !== true;
     const confirmed = message.asCommand || message.confirm !== null;
     if (personal && !confirmed && (await this.#enqueue(chat, message, holdMs))) {
-      if (this.#closed) return;
+      if (this.#closed) return false;
       this.#left(message);
       this.#queued.set(message.id, message.text);
       this.#setSendLine(L.queued, message.id);
       this.#set();
       // The flow reads the outbox again, so that its count of what waits holds the message.
       await this.#deps.flow.refreshQueued().catch(() => undefined);
-      return;
+      return true;
     }
-    if (this.#closed) return;
+    if (this.#closed) return false;
     this.#kept.set(message.id, message.text);
     if (this.#draft === "") this.#setDraft(message.text);
     this.#setSendLine(L.notSentSend);
+    return false;
   }
 
   // Puts `message` into the outbox as a message to `chat`, and says whether the outbox took it.

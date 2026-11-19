@@ -57,8 +57,11 @@
 //   their own control, Escape closes the sheet or the menu that is open,
 //   then lets an armed answer go, and only then goes back, and a sheet's
 //   send key, Cmd-Return or Ctrl-Return, is the open sheet's Send wherever
-//   in the sheet the focus is. Under a screen pushed over the item, and on a
-//   chat, Escape alone is taken, and goes back;
+//   in the sheet the focus is. Under a screen pushed over the item Escape
+//   alone is taken, and goes back. A chat's keys are its own screen's: the
+//   one taker this screen gives the listener hands them to the chat's
+//   screen while that stands, which puts itself where this screen finds it
+//   (detailTaker of ui/keys.ts);
 // - the focus, once the pass has moved on (section 8): it goes to the new
 //   item's question, unless John has put it somewhere outside this screen.
 //
@@ -86,8 +89,8 @@ import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
 import { ChatScreen } from "../chat/ChatScreen";
-import { itemScreenKey, takerOf, takesItsKeys } from "../keys";
-import type { ItemScreenState, KeyTaker } from "../keys";
+import { detailTaker, itemScreenKey, takerOf, takesItsKeys } from "../keys";
+import type { ChatTaker, ItemScreenState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -178,6 +181,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const short = useSignal(window.innerHeight < SHORT_WINDOW);
   // A write of this screen's that leaves its item on screen is under way.
   const busy = useSignal(false);
+  // Where a chat's screen, drawn in this one's place, puts what takes its keys while it stands.
+  const chatKeys = useRef<ChatTaker | null>(null);
   // The latest of what the page gave, for the effects that outlive a drawing.
   const page = useRef(props);
   page.current = props;
@@ -372,16 +377,17 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The keys (section 8). An action of the key map, while this screen is in
   // front; it says whether the key was taken. What the screen takes is plain
   // code's to say (itemScreenKey of keys.ts), of what this drawing knows:
-  // under a screen pushed over the item, on a chat, and before the item is
-  // known, only Escape is taken, and goes back; and while a write of this
-  // screen's is under way no key answers or marks read. A key that answers
-  // or marks read is the model's, which takes none while its controls wait;
-  // Reply, Chat and Pane press the control itself, so that the key opens
-  // what the press opens, with that control as the opener, and nothing where
-  // the control is absent or disabled. Escape shuts what the record says
-  // stands over the item, and a sheet's send key sends the sheet that is
-  // open and drawn (the record's `standing`), wherever in it the focus is,
-  // and is not taken where none with a Send is.
+  // under a screen pushed over the item, on a chat whose own screen has not
+  // yet said that it stands, and before the item is known, only Escape is
+  // taken, and goes back; and while a write of this screen's is under way no
+  // key answers or marks read. A key that answers or marks read is the
+  // model's, which takes none while its controls wait; Reply, Chat and Pane
+  // press the control itself, so that the key opens what the press opens,
+  // with that control as the opener, and nothing where the control is absent
+  // or disabled. Escape shuts what the record says stands over the item, and
+  // a sheet's send key sends the sheet that is open and drawn (the record's
+  // `standing`), wherever in it the focus is, and is not taken where none
+  // with a Send is.
   //
   // The controls that start a write are drawn waiting while such a write is
   // under way, and while the model says they wait.
@@ -418,12 +424,14 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // item, lets only Escape and a sheet's send key through: the taker reads
   // that off core's record at each press (takerOf), and this screen says
   // nothing of it. An answer is armed while the screen says which, and none
-  // while it takes no key of its row.
+  // while it takes no key of its row. While a chat's screen stands in this
+  // one's place the taker is that screen's (detailTaker): the keys are a
+  // chat's, and what lies over the screen is what stands over the chat.
   const taking = useRef({ onKey, armed: false });
   taking.current = { onKey, armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };
   const keys = props.keys;
   useEffect(() => {
-    const taker = takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) });
+    const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);
     keys.current = taker;
     return () => {
       if (keys.current === taker) keys.current = null;
@@ -444,7 +452,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // model shows it, in the pass this screen walks.
   if (screen !== null && screen.item.kind === "chat") {
     return <ChatScreen session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} push={props.push} over={props.over}
-      onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} />;
+      onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
   }
 
   // A write that leaves its item on screen: the controls that start one wait from the press until it has its answer.

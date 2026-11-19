@@ -11,8 +11,8 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
-import { fieldHasFocus, frontOf, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, takerOf, takesItsKeys, undoTaker } from "../../src/ui/keys";
-import type { ItemHands, ItemScreenState, KeyFront, KeyTaker } from "../../src/ui/keys";
+import { chatKey, detailTaker, fieldHasFocus, frontOf, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, takerOf, takesItsKeys, undoTaker } from "../../src/ui/keys";
+import type { ChatHands, ChatScreenState, ChatTaker, ItemHands, ItemScreenState, KeyFront, KeyTaker } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
@@ -341,10 +341,12 @@ describe("the item's keys (section 8)", () => {
 // review of slice V): under a screen pushed over the item, on a chat, whose
 // screen draws no control of the item's, and before the item is known, the
 // screen takes Escape alone, which goes back; and while a write of the
-// screen's own is under way, no key answers or marks read. A chat's model
-// would take E, J and K (it refuses none of a chat's writes), so on a chat
-// this is all that keeps a key from a write and from a pass John does not
-// see. It is plain code, which these cases run; the screen calls it.
+// screen's own is under way, no key answers or marks read. A chat's keys are
+// its own screen's (chatKey, below), which the detail's one taker hands them
+// to while that screen stands; until it does, the item's model would take E,
+// J and K (it refuses none of a chat's writes), so on a chat this is all
+// that keeps a key from a write and from a pass John does not see. It is
+// plain code, which these cases run; the screen calls it.
 describe("what an item's screen takes of its keys (section 8)", () => {
   // The hands of an item's screen, each noting what it was asked.
   function noted(): { done: string[]; hands: ItemHands } {
@@ -413,6 +415,177 @@ describe("what an item's screen takes of its keys (section 8)", () => {
       "markRead", "page:0.9", "page:-0.9", "undo", "send", "shut", "disarm", "back"]);
     expect(done.filter((word) => word === "input")).toHaveLength(all.length);
     expect(takesItsKeys(STANDS)).toBe(true);
+  });
+});
+
+// What a chat's screen does with its keys (section 8's Chat row; the chat
+// plan's Task 15 and the pre-flight's D21): each action of the key map goes
+// to the hand the control of the same name has, and what stands over the
+// chat, the confirmation hera asks for or a pinned question's sheet, keeps
+// every key from the chat but Escape, and the send key from the composer.
+describe("what a chat's screen takes of its keys (section 8)", () => {
+  // The hands of a chat's screen, each noting what it was asked; `can` says what the screen has: a composer, a pane, a focused composer, a sheet with a Send.
+  function noted(can: { compose?: boolean; pane?: boolean; blur?: boolean; sheet?: boolean } = {}): { done: string[]; hands: ChatHands } {
+    const done: string[] = [];
+    const note = (word: string) => (): void => {
+      done.push(word);
+    };
+    const asked = (word: string, answer: boolean) => (): boolean => {
+      done.push(word);
+      return answer;
+    };
+    return { done, hands: { send: note("send"), sendAndNext: note("sendAndNext"), next: note("next"), leave: note("leave"), undo: note("undo"), back: note("back"),
+      compose: asked("compose", can.compose !== false), pane: asked("pane", can.pane !== false), blur: asked("blur", can.blur === true),
+      shut: asked("shut", true), sendSheet: asked("sendSheet", can.sheet !== false) } };
+  }
+  const EVERY: KeyAction[] = [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "next" }, { type: "previous" }, { type: "reply" },
+    { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }, { type: "send" }, { type: "sendAndNext" },
+    { type: "open" }, { type: "escape" }];
+  const SENDS: ChatScreenState = { bottom: "send", over: "none" };
+  // What each action comes to on a chat in `state`: whether it was taken, and what the hands were asked.
+  function taken(state: ChatScreenState, can: Parameters<typeof noted>[0] = {}): Record<string, [boolean, string[]]> {
+    const each: Record<string, [boolean, string[]]> = {};
+    for (const action of EVERY) {
+      const { done, hands } = noted(can);
+      each[action.type] = [chatKey(action, state, hands), done];
+    }
+    return each;
+  }
+  const NOT_TAKEN: [boolean, string[]] = [false, []];
+
+  it("eachKeyOfAChatGoesToTheHandOfItsControl", () => {
+    // The composer holds text: the two chords send, J goes on, C puts John in the composer, P opens the pane, Z undoes, and E does nothing, since the screen shows no Done for now.
+    expect(taken(SENDS)).toEqual({
+      send: [true, ["send"]], sendAndNext: [true, ["sendAndNext"]], next: [true, ["next"]], chat: [true, ["compose"]], pane: [true, ["pane"]], undo: [true, ["undo"]],
+      markReadOrDone: NOT_TAKEN, escape: [true, ["blur", "back"]],
+      // No key answers a question pinned over the composer, and a chat has no previous item, no row to open, no Reply and no context to page.
+      choose: NOT_TAKEN, yes: NOT_TAKEN, no: NOT_TAKEN, confirm: NOT_TAKEN, previous: NOT_TAKEN, reply: NOT_TAKEN, pageDown: NOT_TAKEN, pageUp: NOT_TAKEN, open: NOT_TAKEN,
+    });
+  });
+
+  it("theChordsSendOnlyWhileTheBottomOffersSendAndELeavesOnlyWhereTheScreenShowsIt", () => {
+    for (const bottom of ["doneForNow", "next", "needsPane"] as const) {
+      const each = taken({ bottom, over: "none" });
+      expect([each.send, each.sendAndNext], bottom).toEqual([NOT_TAKEN, NOT_TAKEN]);
+      expect(each.next, bottom).toEqual([true, ["next"]]);
+    }
+    // E is what Done for now does, where the screen shows it: under an empty composer, and under a bar that needs the pane.
+    expect(taken({ bottom: "doneForNow", over: "none" }).markReadOrDone).toEqual([true, ["leave"]]);
+    expect(taken({ bottom: "needsPane", over: "none" }).markReadOrDone).toEqual([true, ["leave"]]);
+    expect(taken({ bottom: "next", over: "none" }).markReadOrDone).toEqual(NOT_TAKEN);
+    // C is the composer's, where the chat takes text: one that needs the pane has none, and the screen is not asked.
+    expect(taken({ bottom: "needsPane", over: "none" }).chat).toEqual(NOT_TAKEN);
+    expect(taken({ bottom: "doneForNow", over: "none" }, { compose: false }).chat).toEqual([false, ["compose"]]);
+    // P where the chat has no pane session is not taken.
+    expect(taken(SENDS, { pane: false }).pane).toEqual([false, ["pane"]]);
+  });
+
+  it("escapeLeavesTheComposerWhenItHasTheFocusAndElseGoesBack", () => {
+    expect(taken(SENDS, { blur: true }).escape).toEqual([true, ["blur"]]);
+    expect(taken(SENDS, { blur: false }).escape).toEqual([true, ["blur", "back"]]);
+  });
+
+  // The pre-flight's D21: while the confirmation is open the send key is nothing, and never the composer's, and Escape cancels; under a pinned question's sheet the send key is that sheet's.
+  it("underWhatStandsOverTheChatOnlyEscapeIsTheChatsAndTheSendKeyIsNeverTheComposers", () => {
+    const confirming = taken({ bottom: "send", over: "confirm" });
+    expect(confirming.escape).toEqual([true, ["shut"]]);
+    for (const action of EVERY.filter((one) => one.type !== "escape")) expect(confirming[action.type], action.type).toEqual(NOT_TAKEN);
+    const sheet = taken({ bottom: "send", over: "sheet" });
+    expect([sheet.escape, sheet.send]).toEqual([[true, ["shut"]], [true, ["sendSheet"]]]);
+    for (const action of EVERY.filter((one) => one.type !== "escape" && one.type !== "send")) expect(sheet[action.type], action.type).toEqual(NOT_TAKEN);
+    // A sheet with no Send takes no send key.
+    expect(taken({ bottom: "send", over: "sheet" }, { sheet: false }).send).toEqual([false, ["sendSheet"]]);
+  });
+
+  it("beforeTheChatHasItsModelOnlyEscapeIsTakenAndGoesBack", () => {
+    for (const over of ["none", "confirm", "sheet"] as const) {
+      const each = taken({ bottom: null, over });
+      expect(each.escape, over).toEqual([true, ["back"]]);
+      for (const action of EVERY.filter((one) => one.type !== "escape")) expect(each[action.type], over + " " + action.type).toEqual(NOT_TAKEN);
+    }
+  });
+});
+
+// The detail's one taker (the pre-flight's ruling on the chat plan's Task
+// 15): the item's screen's own, but while a chat's screen stands in its
+// place, that screen's. The page's listener is then told that a chat is in
+// front, reads what stands over the chat off the chat's own record, and
+// whether the chat's list has the focus (D15), and no answer is armed.
+describe("the detail's taker while a chat's screen stands (section 8)", () => {
+  // The item's taker and a chat's, each noting what it is handed.
+  function both(state: { itemOpen?: boolean; itemArmed?: boolean; chatOpen?: boolean; listFocused?: boolean } = {}): { done: string[]; item: KeyTaker; chat: ChatTaker } {
+    const done: string[] = [];
+    const item = takerOf({ covers: () => state.itemOpen === true }, { armed: () => state.itemArmed === true, act: (action) => {
+      done.push("item:" + action.type);
+      return true;
+    } });
+    const chat: ChatTaker = { covers: () => state.chatOpen === true, listFocused: () => state.listFocused === true, act: (action) => {
+      done.push("chat:" + action.type);
+      return action.type !== "pane";
+    } };
+    return { done, item, chat };
+  }
+  const BODY = { tagName: "BODY" }, FIELD = { tagName: "TEXTAREA" }, LIST = { tagName: "DIV" };
+
+  it("whileAChatsScreenStandsTheTakerIsTheChatsAndElseTheItems", () => {
+    const state = { itemOpen: true, itemArmed: true, chatOpen: false, listFocused: false };
+    const { done, item, chat } = both(state);
+    let standing: ChatTaker | null = null;
+    const detail = detailTaker(item, () => standing);
+    // No chat stands: the item's own word, and its act.
+    expect([detail.sheetOpen(), detail.armed(), detail.chat?.(), detail.listFocused?.(), detail.act({ type: "next" })]).toEqual([true, true, false, false, true]);
+    expect(frontOf("item", null, detail)).toEqual({ screen: "item", taker: detail });
+    // A chat stands: what stands over the chat, no armed answer, the chat's list, and the chat's act and its answer.
+    standing = chat;
+    expect([detail.sheetOpen(), detail.armed(), detail.chat?.(), detail.listFocused?.()]).toEqual([false, false, true, false]);
+    state.chatOpen = true; state.listFocused = true;
+    expect([detail.sheetOpen(), detail.listFocused?.(), detail.act({ type: "next" }), detail.act({ type: "pane" })]).toEqual([true, true, true, false]);
+    expect(frontOf("item", null, detail)).toEqual({ screen: "chat", taker: detail });
+    expect(done).toEqual(["item:next", "chat:next", "chat:pane"]);
+    // The list beside a chat is in front only while something of its own is open and nothing stands over the chat, as beside an item.
+    const open = takerOf({ covers: () => true }, { armed: () => false, act: () => true });
+    expect(frontOf("item", open, detail)?.screen).toBe("chat");
+    state.chatOpen = false;
+    expect(frontOf("item", open, detail)?.screen).toBe("stream");
+    // The chat's screen has gone: the item's again.
+    standing = null;
+    expect([detail.chat?.(), detail.armed(), frontOf("item", null, detail)?.screen]).toEqual([false, true, "item"]);
+  });
+
+  it("onAChatTheListenerHandsTheChatsKeysWithAFieldFocusedAndUnderTheListsFocus", () => {
+    const state = { chatOpen: false, listFocused: false };
+    const { done, item, chat } = both(state);
+    const detail = detailTaker(item, () => chat);
+    const key = (active: { tagName: string }, name: string, more: Partial<Parameters<typeof pressOf>[0]> = {}): boolean =>
+      keyDown(active, pressOf(event(name, more)), frontOf("item", null, detail));
+    // The two chords send from the composer itself, and from anywhere on the screen; a bare key in the composer is its text.
+    expect([key(FIELD, "Enter", { metaKey: true }), key(FIELD, "Enter", { ctrlKey: true, shiftKey: true }), key(BODY, "Enter", { ctrlKey: true }), key(FIELD, "j"), key(FIELD, "Enter")])
+      .toEqual([true, true, true, false, false]);
+    expect(done.splice(0)).toEqual(["chat:send", "chat:sendAndNext", "chat:send"]);
+    // The bare keys of a chat, and none of an item's that a chat has not: no digit, Y, N, K, R or Return reaches it.
+    expect(["j", "c", "e", "z", "ArrowDown", "Escape"].map((name) => key(BODY, name))).toEqual([true, true, true, true, true, true]);
+    expect(done.splice(0)).toEqual(["chat:next", "chat:chat", "chat:markReadOrDone", "chat:undo", "chat:next", "chat:escape"]);
+    for (const name of ["1", "y", "n", "k", "r", "o", " ", "Enter", "ArrowUp"]) expect(key(BODY, name), name).toBe(false);
+    // P is handed, and the press stays the browser's where the chat did not take it.
+    expect([key(BODY, "p"), done.splice(0)]).toEqual([false, ["chat:pane"]]);
+    // While the chat's list has the focus the down arrow is the list's own scroll (D15); J still goes on.
+    state.listFocused = true;
+    expect([key(LIST, "ArrowDown"), key(LIST, "j"), done.splice(0)]).toEqual([false, true, ["chat:next"]]);
+    state.listFocused = false;
+    // Under what stands over the chat only Escape reaches it, and the send key, which is then never the composer's (chatKey).
+    state.chatOpen = true;
+    for (const name of ["j", "c", "e", "z", "p"]) expect(key(BODY, name), name).toBe(false);
+    expect([key(BODY, "Enter", { metaKey: true, shiftKey: true }), key(BODY, "Escape"), key(BODY, "Enter", { metaKey: true }), done.splice(0)])
+      .toEqual([false, true, true, ["chat:escape", "chat:send"]]);
+  });
+
+  it("theListenersStepHandsTheKeyMapWhetherTheChatsListHasTheFocus", () => {
+    const front: KeyFront = { screen: "chat", sheetOpen: false, armed: false };
+    expect(keyStep(LIST, pressOf(event("ArrowDown")), front)).toEqual({ type: "hand", action: { type: "next" } });
+    expect(keyStep(LIST, pressOf(event("ArrowDown")), { ...front, listFocused: false })).toEqual({ type: "hand", action: { type: "next" } });
+    expect(keyStep(LIST, pressOf(event("ArrowDown")), { ...front, listFocused: true })).toEqual({ type: "leave" });
+    // An answer armed on the item beneath is nothing on a chat: Return confirms nothing there.
+    expect(keyStep(BODY, pressOf(event("Enter")), { ...front, armed: true })).toEqual({ type: "leave" });
   });
 });
 

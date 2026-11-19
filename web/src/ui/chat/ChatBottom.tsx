@@ -1,0 +1,110 @@
+// The chat's pinned bottom (the system design's S7.2 and S7.4; the
+// look-and-feel addendum, 3.2, 4.2, 4.5 and section 8), under the list:
+// the chat's own chips, John's own quick replies, and the look's panel with
+// the composer and what stands under it. `chatPanel` of ChatView.swift,
+// carried as a drawing.
+//
+// What the panel holds is the model's to say, by the view's bottom:
+//
+// - send: the composer and Send, the line, and nothing under them.
+// - doneForNow: the same, and under them the leaving of the chat, named by
+//   the view (`Done for now`, or `Mark read` for an item that is no chat by
+//   its id).
+// - next: the same, and under them Next.
+// - needsPane: the chat takes no text. In the composer's place stand the
+//   line, the reason under `Answer in the pane`, the Pane button where the
+//   chat's session has a pane, Not a question where hera takes that mark
+//   (core/chat/bottom.ts), and the leaving.
+//
+// The line under the composer is the model's own, about the last send or
+// the connection. It is always there, in the room of one line (chat.css),
+// so that neither the composer nor Send moves when it comes or goes, and a
+// reader's software hears what comes.
+//
+// The controls that start a write wait where core says so, and are drawn
+// waiting: the leaving, Not a question and Next while the bottom's controls
+// wait (`view.waits`); the chips then too, and while a send of the bottom's
+// is under way; Send only while such a send is. John's own replies take no
+// tap where core's own rule says so (core/chat/replies.ts).
+//
+// Every press is handed in: the screen wires each to core. It is a function
+// of its props and keeps nothing.
+import type { Ref, VNode } from "preact";
+import { leaveWord, offersNotAQuestion } from "../../core/chat/bottom";
+import type { ChatView } from "../../core/chat/model";
+import type { OwnReplies } from "../../core/chat/replies";
+import * as L from "../../core/lines";
+import { Button } from "../look/Button";
+import { Chips, Replies } from "./Chips";
+import { Composer } from "./Composer";
+
+export interface ChatBottomProps {
+  // What the chat's model shows.
+  view: ChatView;
+  // John's own quick replies in this drawing, as core gives them.
+  replies: OwnReplies;
+  // A write of the bottom's own is under way.
+  sending: boolean;
+  // The composer's field, for the screen that puts the focus in it and takes it out.
+  composerRef?: Ref<HTMLTextAreaElement>;
+  // The listener of a tap on a chip or a quick reply of that word.
+  tapWord: (word: string) => () => void;
+  // Send's press: the tap's own listener.
+  onSend: () => void;
+  // John's edit of the composer: hands the model the field's text, and gives back what the model kept of it.
+  onTyped: (text: string) => string;
+  // The composer took the focus, and lost it.
+  onFocus: () => void;
+  onBlur: () => void;
+  // The leaving of the chat, Next, and Not a question.
+  onLeave: () => void;
+  onNext: () => void;
+  onNotAQuestion: () => void;
+  // Opens the pane of the chat's session; null for a chat with no pane session.
+  onPane: (() => void) | null;
+}
+
+// The line under the composer: always there, with the model's line or nothing in it.
+function Line({ line }: { line: string | null }): VNode {
+  return <p class="field-status chat-line" role="status" data-testid="chat-line">{line}</p>;
+}
+
+// The leaving of the chat, named by the view, which says what it writes.
+function Leave({ view, onLeave }: { view: ChatView; onLeave: () => void }): VNode {
+  return <Button testid="done-for-now" data={{ leave: leaveWord(view.id) }} busy={view.waits} onClick={onLeave}>{view.leaveTitle}</Button>;
+}
+
+export function ChatBottom(props: ChatBottomProps): VNode {
+  const { view } = props;
+  const bottom = view.bottom;
+  return (
+    <div class="chat-bottom" data-testid="chat-bottom">
+      <Chips words={view.quickReplies} busy={view.waits || props.sending} tap={props.tapWord} />
+      <Replies words={props.replies.words} disabled={props.replies.disabled} tap={props.tapWord} />
+      {bottom.type === "needsPane" ? (
+        <section class="panel">
+          <Line line={view.line} />
+          <div class="quote" data-tone="attention">
+            <p class="label">{L.answerInThePaneHeading}</p>
+            <p data-testid="chat-reason">{bottom.reason}</p>
+          </div>
+          <div class="chat-acts">
+            {props.onPane !== null && <Button variants={["primary"]} icon="pane" testid="chat-bottom-pane" onClick={props.onPane}>{L.pane}</Button>}
+            {offersNotAQuestion(view) && <Button variants={["quiet"]} testid="chat-noise" busy={view.waits} onClick={props.onNotAQuestion}>{L.notAQuestionAction}</Button>}
+            <Leave view={view} onLeave={props.onLeave} />
+          </div>
+        </section>
+      ) : (
+        <section class="panel">
+          <Composer draft={view.draft} sendable={bottom.type === "send"} sending={props.sending} fieldRef={props.composerRef} onTyped={props.onTyped}
+            onFocus={props.onFocus} onBlur={props.onBlur} onSend={props.onSend} />
+          <Line line={view.line} />
+          <div class="chat-acts">
+            {bottom.type === "doneForNow" && <Leave view={view} onLeave={props.onLeave} />}
+            {bottom.type === "next" && <Button variants={["primary"]} testid="chat-next" busy={view.waits} onClick={props.onNext}>{L.next}</Button>}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -408,6 +408,63 @@ describe("the item screen's model: this client's own", () => {
   });
 });
 
+// A chat is an item: its screen stands in the item's screen's place, under
+// this model and in its pass, and going on from it, by Next, Done for now
+// and J, is this model's `next` (S5.7; the chat plan's Task 15 and the
+// pre-flight's D8, which keeps the pass here and builds no function of the
+// chat's own for it). The values are that plan's: the prose chat, the poll
+// c17 and the permission d3. The stream lists what blocks first, so the
+// chat, which blocks nothing, is its last: a pass begun at the chat goes on
+// at the stream's top.
+describe("the item screen's model: going on from a chat", () => {
+  const CHAT = "chat:0a1b2c3d-1794000000", RISKY = "qna:9f3c0d1e2a4b";
+  const chat = (): Item => item("prose-chat"), poll = (): Item => item("c17-poll", { context: null }), risky = (): Item => item("d3-permission", { context: null });
+
+  // A session whose sync brought `items`, none of which hera serves whole again.
+  async function passOver(items: Item[]): Promise<void> {
+    await synced(items);
+    for (const id of [CHAT, RISKY]) f.on("GET", wholeOf(id), { status: 404, json: refusal("unknown_item", "No such item.") });
+  }
+
+  it("fromAChatThePassGoesToTheFirstItemItWouldComeTo", async () => {
+    await passOver([chat(), poll(), risky()]);
+    expect(session.stream.orderedIds).toEqual([POLL, RISKY, CHAT]);
+    const m = await opened(CHAT);
+    expect([m.view.get().id, m.view.get().screen?.item.kind, m.view.get().position]).toEqual([CHAT, "chat", "3 of 3"]);
+    m.next();
+    expect(m.view.get().id).toBe("qna:2b3b5c56de32");
+    m.close();
+
+    // One with an answer on its way is passed over.
+    f.on("POST", ANSWER, { hang: true });
+    const answering = await opened(POLL);
+    void answering.tapOption("1");
+    await settle();
+    expect(session.stream.orderedIds).toEqual([RISKY, CHAT]);
+    const second = await opened(CHAT);
+    second.next();
+    expect(second.view.get().id).toBe("qna:9f3c0d1e2a4b");
+    second.close();
+    answering.close();
+
+    // With the chat alone nothing is left: the pass ends, on the line that counts the chat as skipped.
+    await passOver([chat()]);
+    const alone = await opened(CHAT);
+    alone.next();
+    expect([alone.view.get().id, alone.view.get().endLine]).toEqual([null, "End of stream \u00B7 1 skipped"]);
+    alone.close();
+
+    // A pass begins again at the top: the poll stands before the chat, and the chat goes on to it.
+    await passOver([poll(), chat()]);
+    expect(session.stream.orderedIds).toEqual([POLL, CHAT]);
+    const last = await opened(CHAT);
+    last.next();
+    expect(last.view.get().id).toBe("qna:2b3b5c56de32");
+    last.close();
+    await settle();
+  });
+});
+
 describe("the item screen's model: the coordinator's rulings", () => {
   // Pre-flight ruling 3 (S5, SR2). hera sent an update of the item that could
   // not be read: the session marks its snapshot, at the `rev` the whole copy

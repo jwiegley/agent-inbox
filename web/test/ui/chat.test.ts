@@ -1,18 +1,28 @@
-// The chat screen's parts (the system design's S7.2, S7.5 to S7.7; the
-// look-and-feel addendum, 3.2 and 4.13): the bar, one entry in each of its
-// forms, and the list. Each is a function of its props that calls no hook,
-// read through `expand`. The screen itself and the list that records what it
-// drew keep effects, and no test here can mount them: what they decide is
-// core's (the record, the tap, the list's write controls), held by cases that
+// The chat screen's parts (the system design's S7.2, S7.4 to S7.7; the
+// look-and-feel addendum, 3.2, 4.5, 4.13 and section 8): the bar, one entry
+// in each of its forms, the list, and the pinned bottom, with its composer,
+// its chips, John's own quick replies, what stands under the composer, and
+// the confirmation. Each is a function of its props that calls no hook, read
+// through `expand`. The screen itself and the list that records what it drew
+// keep effects, and no test here can mount them: what they decide is core's
+// (the record, the tap, the list's write controls, the bottom's writes, what
+// stands over the chat, where it goes on to, its keys), held by cases that
 // run it, and what is read from their text is wiring.
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
 import { chatEntries, foldedPreview } from "../../src/core/chat/entries";
 import type { ChatEntry } from "../../src/core/chat/entries";
 import type { RowControls } from "../../src/core/chat/listControls";
+import type { ChatView } from "../../src/core/chat/model";
 import type { ChatMessage } from "../../src/core/wire/events";
 import { ChatBar } from "../../src/ui/chat/ChatBar";
+import { ChatBottom } from "../../src/ui/chat/ChatBottom";
+import type { ChatBottomProps } from "../../src/ui/chat/ChatBottom";
 import { ChatRegion } from "../../src/ui/chat/ChatScreen";
+import { Chips, Replies } from "../../src/ui/chat/Chips";
+import { Composer } from "../../src/ui/chat/Composer";
+import { ConfirmDialog } from "../../src/ui/chat/ConfirmDialog";
+import { Sheet } from "../../src/ui/item/Sheet";
 import { Message } from "../../src/ui/chat/Message";
 import type { MessageProps } from "../../src/ui/chat/Message";
 import { ListRegion } from "../../src/ui/chat/MessageList";
@@ -96,18 +106,22 @@ describe("the chat's bar (3.2)", () => {
   // The screen says what it shows of the chat, and stands its parts in the one order: the bar, what the frame pins under a bar, the list.
   it("theScreenSaysWhichChatItShowsAndStandsTheBarThePinnedPartsAndTheListInOrder", () => {
     const pinned = [h("div", { class: "freshness" }), h("div", { class: "strip" })];
-    const [screen] = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "doneForNow", title: "archive-migrate", tag: TAG,
+    const [screen] = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "doneForNow", writing: false, title: "archive-migrate", tag: TAG,
       onBack: () => undefined, onPane: null, pinned, children: h("div", { class: "scroll chat-list" }) })) as [El];
     expect([screen.tag, screen.props.class, screen.props["data-testid"]]).toEqual(["div", "chat", "chat"]);
-    expect([screen.props["data-item"], screen.props["data-listed"], screen.props["data-positron"], screen.props["data-bottom"]])
-      .toEqual(["chat:e6f7a8b9-1794060000", "true", undefined, "doneForNow"]);
+    expect([screen.props["data-item"], screen.props["data-listed"], screen.props["data-positron"], screen.props["data-bottom"], screen.props["data-writing"]])
+      .toEqual(["chat:e6f7a8b9-1794060000", "true", undefined, "doneForNow", undefined]);
     expect((screen.children as El[]).map((el) => el.props.class)).toEqual(["bar", "freshness", "strip", "scroll chat-list"]);
     expect(textOf(byTestId([screen], "chat-title"))).toBe("archive-migrate");
     // A Positron chat that is not listed, before it has its model: it says so, and names no control under its composer.
-    const [bare] = expand(ChatRegion({ id: "chat:0a1b2c3d-1794000000", listed: false, positron: true, bottom: undefined, title: "Positron item", tag: TAG,
+    const [bare] = expand(ChatRegion({ id: "chat:0a1b2c3d-1794000000", listed: false, positron: true, bottom: undefined, writing: false, title: "Positron item", tag: TAG,
       onBack: () => undefined, onPane: null })) as [El];
     expect([bare.props["data-listed"], bare.props["data-positron"], Object.keys(bare.props).includes("data-bottom")]).toEqual([undefined, "true", false]);
     expect((bare.children as El[]).map((el) => el.props.class)).toEqual(["bar"]);
+    // While John writes, the composer having the focus, the screen says so.
+    const [writing] = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "send", writing: true, title: "archive-migrate", tag: TAG,
+      onBack: () => undefined, onPane: null })) as [El];
+    expect(writing.props["data-writing"]).toBe("true");
   });
 });
 
@@ -350,5 +364,258 @@ describe("the chat's list", () => {
     expect(screen).toContain("const offered = controls.drawn(entries, strip, id);");
     expect(screen).not.toMatch(/offersUndoOfHold|delivery\.resend/);
     expect(list).not.toMatch(/offersUndoOfHold|delivery\.resend/);
+  });
+});
+
+// The pinned bottom (the system design's S7.2 and S7.4; the look-and-feel
+// addendum, 4.2, 4.5 and section 8; the chat plan's Task 15): what each
+// part draws from the model's view. What a press does is the screen's to
+// wire to core; here each control is shown to hand its press on, and to
+// take none while it waits.
+describe("the chat's pinned bottom", () => {
+  const CHAT = "chat:e6f7a8b9-1794060000", PAGE = "page:fedcba9876543210fedcba9876543210";
+
+  // A listed chat that takes text, its composer empty, with the keys of `over` in place of its own.
+  function viewOf(over: Partial<ChatView> = {}): ChatView {
+    return { id: CHAT, title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false, entries: chatEntries(handover, "UTC"),
+      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false,
+      ...over };
+  }
+
+  // The bottom drawn for `view`, nothing of John's own to reply with and no write under way unless `over` says otherwise, and what its controls were asked to do.
+  function bottom(view: ChatView, over: Partial<ChatBottomProps> = {}): { nodes: Node[]; done: string[] } {
+    const done: string[] = [];
+    const note = (word: string) => (): void => {
+      done.push(word);
+    };
+    const nodes = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, tapWord: (word) => note("word:" + word), onSend: note("send"),
+      onTyped: (text) => {
+        done.push("typed:" + text);
+        return text;
+      }, onFocus: note("focus"), onBlur: note("blur"), onLeave: note("leave"), onNext: note("next"), onNotAQuestion: note("noise"), onPane: note("pane"), ...over }));
+    return { nodes, done };
+  }
+
+  // Whether the control `el` takes a press, and whether it says it waits.
+  const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
+
+  it("anEmptyComposerStandsOverDoneForNowAndSendTakesNoPress", () => {
+    const { nodes, done } = bottom(viewOf());
+    const [root] = nodes as [El];
+    expect([root.tag, root.props.class, root.props["data-testid"]]).toEqual(["div", "chat-bottom", "chat-bottom"]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "composer", "send", "chat-line", "done-for-now"]);
+    // The composer: a text area of the look's field, named, of one row while it holds one line, with the draft as its text.
+    const composer = byTestId(nodes, "composer");
+    expect([composer.tag, composer.props.class, composer.props["aria-label"], composer.props.rows, composer.props.value]).toEqual(["textarea", "field", "Message", 1, ""]);
+    // Send is named, and takes no press unless the bottom offers it.
+    const send = byTestId(nodes, "send");
+    expect([send.tag, send.props.class, textOf(send), (send.children[0] as El).props["data-icon"], held(send)]).toEqual(["button", "btn btn--primary", "Send", "send", [true, undefined]]);
+    // The line keeps its place, with nothing in it, where a reader's software hears what comes.
+    const line = byTestId(nodes, "chat-line");
+    expect([line.tag, line.props.class, line.props.role, line.children]).toEqual(["p", "field-status chat-line", "status", []]);
+    // Done for now, by the view's own title, which says what it writes.
+    const leave = byTestId(nodes, "done-for-now");
+    expect([leave.tag, textOf(leave), leave.props["data-leave"], held(leave)]).toEqual(["button", "Done for now", "done", [undefined, undefined]]);
+    press(leave);
+    expect(done).toEqual(["leave"]);
+    // The composer and what is under it stand in the look's panel, under the strips.
+    expect((root.children as El[]).map((el) => [el.tag, el.props.class])).toEqual([["div", "replies"], ["section", "panel"]]);
+    expect(((root.children[1] as El).children as El[]).map((el) => el.props.class)).toEqual(["chat-compose", "field-status chat-line", "chat-acts"]);
+  });
+
+  it("aComposerThatHoldsTextOffersSendAndNothingUnderIt", () => {
+    const { nodes, done } = bottom(viewOf({ draft: "Skip them\nand migrate.", bottom: { type: "send" }, line: "Not sent \u00B7 Send" }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "composer", "send", "chat-line"]);
+    const composer = byTestId(nodes, "composer"), send = byTestId(nodes, "send");
+    expect([composer.props.value, composer.props.rows, held(send), textOf(byTestId(nodes, "chat-line"))]).toEqual(["Skip them\nand migrate.", 2, [undefined, undefined], "Not sent \u00B7 Send"]);
+    press(send);
+    (composer.props.onFocus as () => void)();
+    (composer.props.onBlur as () => void)();
+    expect(done).toEqual(["send", "focus", "blur"]);
+    // The rows follow the lines, to six and no further.
+    expect(byTestId(bottom(viewOf({ draft: "1\n2\n3\n4\n5\n6\n7\n8", bottom: { type: "send" } })).nodes, "composer").props.rows).toBe(6);
+    // While a send of the bottom's is under way Send is drawn waiting, and takes no second press.
+    expect(held(byTestId(bottom(viewOf({ draft: "x", bottom: { type: "send" } }), { sending: true }).nodes, "send"))).toEqual([true, "true"]);
+    // Send is John's own text's, and is not held by the bottom's wait.
+    expect(held(byTestId(bottom(viewOf({ draft: "x", bottom: { type: "send" }, waits: true })).nodes, "send"))).toEqual([undefined, undefined]);
+  });
+
+  it("theFieldsInputIsTheModelsToTakeAndWhatTheModelKeptIsWhatTheFieldShows", () => {
+    const taken: string[] = [];
+    const composer = byTestId(expand(Composer({ draft: "", sendable: false, sending: false, onTyped: (text) => {
+      taken.push(text);
+      return text.replace("\uD83D", "");
+    }, onFocus: () => undefined, onBlur: () => undefined, onSend: () => undefined })), "composer");
+    const input = composer.props.onInput as (event: unknown) => void;
+    // A text the model keeps as typed is left in the field as it is.
+    const plain = { value: "Skip them" };
+    input({ currentTarget: plain });
+    expect([taken, plain.value]).toEqual([["Skip them"], "Skip them"]);
+    // A text the model keeps otherwise, as one with half of a surrogate pair dropped, is written back, so that what John sees is what is sent.
+    const cut = { value: "Skip \uD83D them" };
+    input({ currentTarget: cut });
+    expect([taken.at(-1), cut.value]).toEqual(["Skip \uD83D them", "Skip  them"]);
+    // An event of no field is none.
+    input({ currentTarget: null });
+    input({ currentTarget: { value: 3 } });
+    expect(taken).toHaveLength(2);
+    // Return is the field's own: nothing of the composer hears a key.
+    expect(Object.keys(composer.props).filter((name) => /^onKey/i.test(name))).toEqual([]);
+  });
+
+  it("nextStandsUnderAComposerThatAMessageJustLeftAndWaitsWithTheBottom", () => {
+    const { nodes, done } = bottom(viewOf({ bottom: { type: "next" } }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "composer", "send", "chat-line", "chat-next"]);
+    const next = byTestId(nodes, "chat-next");
+    expect([next.tag, next.props.class, textOf(next), held(next)]).toEqual(["button", "btn btn--primary", "Next", [undefined, undefined]]);
+    press(next);
+    expect(done).toEqual(["next"]);
+    // The bottom has just moved (D4): what stands under the composer is drawn waiting, and takes no press.
+    expect(held(byTestId(bottom(viewOf({ bottom: { type: "next" }, waits: true })).nodes, "chat-next"))).toEqual([true, "true"]);
+    expect(held(byTestId(bottom(viewOf({ waits: true })).nodes, "done-for-now"))).toEqual([true, "true"]);
+  });
+
+  it("theChatsOwnChipsStandOverTheComposerEachAButtonOfItsWord", () => {
+    const { nodes, done } = bottom(viewOf({ quickReplies: ["Yes", "No"] }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "chips", "chip", "chip", "replies", "composer", "send", "chat-line", "done-for-now"]);
+    const row = byTestId(nodes, "chips"), chips = withId(nodes, "chip");
+    expect([row.tag, row.props.class]).toEqual(["div", "chips"]);
+    expect(chips.map((el) => [el.tag, el.props.class, el.props.type, el.props["data-word"], textOf(el), held(el)])).toEqual([
+      ["button", "btn chip", "button", "Yes", "Yes", [undefined, undefined]], ["button", "btn chip", "button", "No", "No", [undefined, undefined]]]);
+    press(chips[1]!);
+    expect(done).toEqual(["word:No"]);
+    // The chips wait with the bottom, and while a send of the bottom's is under way: all of them together.
+    for (const over of [{ view: viewOf({ quickReplies: ["Yes", "No"], waits: true }) }, { view: viewOf({ quickReplies: ["Yes", "No"] }), sending: true }])
+      expect(withId(bottom(over.view, { sending: over.sending === true }).nodes, "chip").map(held)).toEqual([[true, "true"], [true, "true"]]);
+    // With no word there is no row.
+    expect(expand(Chips({ words: [], busy: false, tap: () => () => undefined }))).toEqual([]);
+  });
+
+  it("johnsOwnRepliesAreAGroupOfChipsThatIsAlwaysThereAndHoldsNothingWithNoReply", () => {
+    const empty = expand(Replies({ words: [], disabled: false, tap: () => () => undefined }));
+    expect(empty).toEqual([{ tag: "div", props: { "class": "replies", "role": "group", "aria-label": "Quick replies", "data-testid": "replies" }, children: [] }]);
+    const { nodes, done } = bottom(viewOf(), { replies: { words: ["Go ahead", "Not now"], disabled: false } });
+    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "reply", "reply", "composer", "send", "chat-line", "done-for-now"]);
+    const replies = withId(nodes, "reply");
+    expect(replies.map((el) => [el.tag, el.props.class, el.props["data-word"], textOf(el), el.props.disabled])).toEqual([
+      ["button", "btn chip", "Go ahead", "Go ahead", undefined], ["button", "btn chip", "Not now", "Not now", undefined]]);
+    press(replies[0]!);
+    expect(done).toEqual(["word:Go ahead"]);
+    // Where core says they take no tap, every one is disabled, and stands all the same.
+    const off = withId(bottom(viewOf({ draft: "x", bottom: { type: "send" } }), { replies: { words: ["Go ahead", "Not now"], disabled: true } }).nodes, "reply");
+    expect(off.map((el) => [el.props["data-word"], el.props.disabled])).toEqual([["Go ahead", true], ["Not now", true]]);
+  });
+
+  it("aChatThatTakesNoTextHasItsLineTheReasonThePaneAndItsLeavingInTheComposersPlace", () => {
+    const reason = "Chat with this session in the pane for now.";
+    const { nodes, done } = bottom(viewOf({ bottom: { type: "needsPane", reason }, line: "Answer in the pane." }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "done-for-now"]);
+    expect(textOf(byTestId(nodes, "chat-line"))).toBe("Answer in the pane.");
+    // The reason is the look's quote, in the attention's tone, under its heading.
+    const quote = all(nodes, (el) => el.props.class === "quote")[0]!;
+    expect([quote.props["data-tone"], (quote.children as El[]).map((el) => [el.props.class, textOf(el)])]).toEqual(["attention", [["label", "Answer in the pane"], [undefined, reason]]]);
+    const pane = byTestId(nodes, "chat-bottom-pane");
+    expect([pane.props.class, textOf(pane), (pane.children[0] as El).props["data-icon"]]).toEqual(["btn btn--primary", "Pane", "pane"]);
+    press(pane);
+    press(byTestId(nodes, "done-for-now"));
+    expect(done).toEqual(["pane", "leave"]);
+    // A chat by its id is never marked as no question (C3.3): the control is not there.
+    expect(withId(nodes, "chat-noise")).toEqual([]);
+    // A chat with no pane session has no Pane button.
+    expect(withId(bottom(viewOf({ bottom: { type: "needsPane", reason } }), { onPane: null }).nodes, "chat-bottom-pane")).toEqual([]);
+  });
+
+  it("aPageThatIsAChatByItsKindOffersNotAQuestionAndMarkRead", () => {
+    const page = viewOf({ id: PAGE, listed: false, entries: [], bottom: { type: "needsPane", reason: "Answer in the pane." }, leaveTitle: "Mark read" });
+    const { nodes, done } = bottom(page);
+    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "chat-noise", "done-for-now"]);
+    const noise = byTestId(nodes, "chat-noise"), leave = byTestId(nodes, "done-for-now");
+    expect([noise.props.class, textOf(noise), held(noise)]).toEqual(["btn btn--quiet", "Not a question", [undefined, undefined]]);
+    expect([textOf(leave), leave.props["data-leave"]]).toEqual(["Mark read", "read"]);
+    press(noise);
+    press(leave);
+    expect(done).toEqual(["noise", "leave"]);
+    // Both writes wait with the bottom.
+    const waiting = bottom({ ...page, waits: true }).nodes;
+    expect([held(byTestId(waiting, "chat-noise")), held(byTestId(waiting, "done-for-now"))]).toEqual([[true, "true"], [true, "true"]]);
+  });
+
+  it("theConfirmationIsASheetThatAsksInHerasWordsAndOpensOnCancel", () => {
+    const done: string[] = [];
+    const dialog = (prompt: NonNullable<ChatView["prompt"]>) => ConfirmDialog({ prompt, onSend: () => done.push("send"), onCancel: () => done.push("cancel") });
+    const given = (node: { props: unknown }): Record<string, unknown> => node.props as Record<string, unknown>;
+    const command = dialog({ type: "command" });
+    // The look's one sheet, of a kind of its own, named, which opens with the focus on Cancel, so that Return confirms nothing; Escape, the scrim and Close cancel.
+    expect([command.type === Sheet, given(command).kind, given(command).title, given(command).focus, given(command).opener]).toEqual([true, "confirm", "Confirm", "confirm-cancel", null]);
+    (given(command).onClose as () => void)();
+    expect(done.splice(0)).toEqual(["cancel"]);
+    const body = expand(given(command).children), acts = expand(given(command).actions);
+    expect(ids(body)).toEqual(["confirm", "confirm-question"]);
+    expect([byTestId(body, "confirm").props["data-prompt"], textOf(byTestId(body, "confirm-question"))]).toEqual(["command", "Send as a command?"]);
+    expect(ids(acts)).toEqual(["confirm-cancel", "confirm-send"]);
+    expect([textOf(byTestId(acts, "confirm-cancel")), textOf(byTestId(acts, "confirm-send")), byTestId(acts, "confirm-send").props.class]).toEqual(["Cancel", "Send", "btn btn--danger"]);
+    press(byTestId(acts, "confirm-send"));
+    press(byTestId(acts, "confirm-cancel"));
+    expect(done).toEqual(["send", "cancel"]);
+    // A steward's control is asked for by what it does, in hera's words.
+    const control = expand(given(dialog({ type: "control", name: "pause", effect: "pause ingest-steward: it stops nudging and offering" })).children);
+    expect([byTestId(control, "confirm").props["data-prompt"], textOf(byTestId(control, "confirm-question"))]).toEqual([
+      "control", "Confirm: pause ingest-steward: it stops nudging and offering."]);
+  });
+
+  // The screen's wiring of the bottom, read from its text: each press goes
+  // to core's own hands, which cases of their own run (the tap, the bottom's
+  // writes, the model's sends, the leaving and the going on, what stands
+  // over the chat, the chat's keys).
+  it("theScreenHandsEachPressOfTheBottomToCoresOwnHands", () => {
+    const screen = readText("src/ui/chat/ChatScreen.tsx");
+    // Every control that sends takes what the list had drawn first, through the one helper, and begins its write through the bottom's record, inside the act.
+    expect(screen).toContain("const send = atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n    void writes.run(() => model.send(tap));\n  });");
+    expect(screen).toContain("void writes.run(() => thenIfStillShown(model.sendThenNext(tap), shows, goOn));");
+    expect(screen).toContain("const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n    void writes.run(() => model.sendQuickReply(word, tap));\n  });");
+    expect(screen.match(/atTap\(drawn, /g)).toHaveLength(3);
+    // No send is made but in such an act: the model's three sends are named once each, and the key's hands are the buttons' own listeners.
+    for (const sent of [/model\.send\(/g, /model\.sendThenNext\(/g, /model\.sendQuickReply\(/g]) expect(screen.match(sent), String(sent)).toHaveLength(1);
+    expect(screen).toMatch(/chatKey\(action, \{ bottom: view\?\.bottom\.type \?\? null, over: over\.kind\(\) \}, \{\n\s+send,\n\s+sendAndNext,\n\s+next: goOn,/);
+    expect(screen).toContain("tapWord={tapWord} onSend={send}");
+    // A confirmation's Send takes no tap: the message keeps what its first tap took (7.7 point 4).
+    expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} onSend={() => void writes.run(() => model.confirmPrompt())} onCancel={() => model.cancelPrompt()} />");
+    // The leaving and Not a question are core's one function, as is where the chat goes on to, which writes no entry of the history.
+    expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "leave", goOn);');
+    expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "notAQuestion", goOn);');
+    expect(screen).toContain('if (goesOn(page.current.state) === "back") page.current.onBack();\n    else page.current.onNext();');
+    expect(screen).toContain("onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onPane={props.onPane} />");
+    // The strip's Undo and Z are the session's Undo on a chat, and go back only while this screen still shows the chat.
+    expect(screen).toContain("const undoLatest = (): void => void thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack());");
+    expect(screen).toContain("const shows = (): boolean => stands.current && page.current.session === session && page.current.chat.id === id;");
+    // What stands over the chat is core's record, over the model drawn: asked in each drawing, under the cover of a hidden page too, and told when the cover comes.
+    expect(screen).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(NO_QUESTIONS, props.hidden);");
+    expect(screen).toMatch(/useEffect\(\(\) => \{\n\s+if \(hidden\) over\.covered\(\);\n\s+\}, \[hidden, over, prompted\]\);/);
+    expect(screen).toContain("prompt: () => live.current?.view.get().prompt ?? null,\n    cancel: () => live.current?.cancelPrompt(),");
+    expect(screen).toContain("shut: () => over.shut(),");
+    // The detail's taker finds this screen while it stands, reads what stands over the chat off that record, and whether the list has the focus off the document.
+    expect(screen).toContain("covers: () => over.covers(),\n      listFocused: () => listEl.current !== null && document.activeElement === listEl.current,\n      act: (action) => taking.current(action),");
+    expect(screen).toContain("keys.current = taker;");
+    expect(screen).toContain("if (keys.current === taker) keys.current = null;");
+    // John's own replies are core's to give, of his list as the session's settings hold it; the composer's text is the model's, and its focus says that he writes.
+    expect(screen).toContain("const replies = view === null ? NO_REPLIES : ownReplies(view, false, ownList, sending);");
+    expect(screen).toContain("const ownList = signalOf(session.settings).value.quick_replies;");
+    expect(screen).toContain("model.typed(text);\n            return model.view.get().draft;");
+    expect(screen).toContain("toEnd();\n            writing.value = true;");
+    // One record of the bottom's writes and one of what stands over the chat, for a session's chat, each let go with the screen.
+    for (const made of ["new BottomWrites()", "new ChatOver<HTMLElement>(session.purges, {"]) expect(screen, made).toContain(made);
+    for (const gone of ["useEffect(() => () => writes.gone(), [writes]);", "useEffect(() => () => over.gone(), [over]);"]) expect(screen, gone).toContain(gone);
+  });
+
+  // No part of the bottom keeps anything or waits for anything: each is its props' drawing, and every word is core's.
+  it("theBottomsPartsHoldNoHookAndNoWordOfTheirOwn", () => {
+    for (const file of ["ChatBottom.tsx", "Composer.tsx", "Chips.tsx", "ConfirmDialog.tsx"]) {
+      const text = readText("src/ui/chat/" + file);
+      expect(text, file).not.toMatch(/use[A-Z]\w*\(|await|async|onKey/);
+    }
+    for (const word of ["L.next", "L.pane", "L.notAQuestionAction", "L.answerInThePaneHeading"]) expect(readText("src/ui/chat/ChatBottom.tsx"), word).toContain(word);
+    for (const word of ["L.message", "L.send"]) expect(readText("src/ui/chat/Composer.tsx"), word).toContain(word);
+    expect(readText("src/ui/chat/Chips.tsx")).toContain("L.quickReplies");
+    for (const word of ["L.confirm", "L.cancel", "L.send", "promptQuestion(prompt)"]) expect(readText("src/ui/chat/ConfirmDialog.tsx"), word).toContain(word);
   });
 });

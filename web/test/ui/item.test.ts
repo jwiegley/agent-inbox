@@ -813,8 +813,12 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("const menuShown = stood.menu;");
     expect(text).not.toMatch(/sheetStands|useSignal<OpenSheet|menuOpen\.value|sheet\.value|purges\.subscribe\(\(\)/);
     expect(shell).toContain("state={entry.value} hidden={covered.value}");
-    // The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by the case above): the screen spells no sheetOpen.
-    expect(text).toContain("const taker = takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) });");
+    // The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by the case above): the screen spells no sheetOpen. It is the detail's one taker
+    // (detailTaker, held by keys.test.ts): while a chat's screen stands in this one's place, which puts itself where this screen handed it, the keys are that screen's.
+    expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
+    expect(text).toContain("const chatKeys = useRef<ChatTaker | null>(null);");
+    expect(text.match(/chatKeys/g)).toHaveLength(3);
+    expect(text).toContain("onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} keys={chatKeys} />;");
     expect(text).not.toContain("sheetOpen");
     // Escape shuts what the record holds. A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
     expect(text).toContain("shut: () => over.shut(),");
