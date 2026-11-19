@@ -3,7 +3,9 @@
 // menu's Reply never opens the steward's letter sheet. The views only draw
 // what it names. And which Undo takes a chat's screen back to the item it
 // was opened over (S6.6, C3.3). The enum of EscapeAction.swift, its two
-// functions and its HeldChatReturn, carried.
+// functions and its HeldChatReturn, carried; and what an item's screen
+// pushes for a chat it asked hera for (`chatPush`), which natively was
+// ChatOpening's push.
 import { hasUnknownValues } from "../wire/item";
 import type { Escape, Item } from "../wire/item";
 import type { UndoOutcome } from "./answerFlow";
@@ -85,4 +87,28 @@ export function heldChatReturns(opened: HeldChatReturn | null,
   if (p.outcome.type !== "undone" && p.outcome.type !== "waiting") return false;
   if (opened === null || !p.itemScreenBeneath || p.target === p.chatId) return false;
   return opened.itemId === p.target && opened.chatId === p.chatId;
+}
+
+// What an item's screen pushes for a chat it asked hera for: the entry's
+// state, which names the chat and says that an item's screen lies beneath
+// it (`from`), so that going on from the chat comes back to that item
+// (S5.7); and what the session keeps as the held Chat that pushed the chat.
+export type ChatPush = { state: { v: 1; item_id: string; from: "item" }; pushed: HeldChatReturn | null };
+
+// The push of the chat `chatId`, which hera opened or holds for the item
+// `itemId`: by Chat on the item, held (`held`: Chat about this, or No, then
+// chat) or not, or by its menu's Chat with the session. hera's answer has
+// been waited for, so the push is made only while the item's screen still
+// shows that item (`shownId`, null once its pass has ended or the screen has
+// gone), no screen pushed over the item covers it (`covered`), and the page
+// may show Positron text (`shows`): a chat is never opened over what John
+// has turned to meanwhile, nor on a hidden or an idle page, where it would
+// read Positron text after the purge (C1.6). Null where nothing is pushed.
+//
+// Only a held Chat is kept as the chat's opener, so that its Undo, and no
+// other, takes the chat's screen back to the item (heldChatReturns); a chat
+// opened unheld keeps none, and lets go of an earlier one.
+export function chatPush(p: { itemId: string; chatId: string; held: boolean; shownId: string | null; covered: boolean; shows: boolean }): ChatPush | null {
+  if (!p.shows || p.covered || p.shownId !== p.itemId) return null;
+  return { state: { v: 1, item_id: p.chatId, from: "item" }, pushed: p.held ? { itemId: p.itemId, chatId: p.chatId } : null };
 }

@@ -49,7 +49,7 @@ export function rowActionName(action: RowAction): string {
 // Whether the action starts a write to hera, whose control then waits while
 // a write of the row's is under way; the others open something or copy.
 export function startsWrite(action: RowAction): boolean {
-  return action.type === "answer" || action.type === "read" || action.type === "chat" || action.type === "notAQuestion";
+  return action.type === "answer" || action.type === "read" || action.type === "doneForNow" || action.type === "chat" || action.type === "notAQuestion";
 }
 
 export interface RowActions {
@@ -159,7 +159,8 @@ export const ROW_BUTTONS_MOST = 6;
 // which the context menu and a swipe's own More still open, and which
 // holds More options too. A row of four, six or seven options has the
 // buttons of a row of three, in number and in place. A chat's Done for now
-// is the chat's own screen's, and no button here.
+// is no button here: the row's menu has it, the trailing swipe and E, and
+// the chat's own screen under its composer.
 export interface RowButtons { actions: RowAction[]; last: "menu" | "more" }
 
 export function rowButtons(actions: RowActions): RowButtons {
@@ -169,7 +170,7 @@ export function rowButtons(actions: RowActions): RowButtons {
 
 // The writes a row offers, by its buttons, its menu, a swipe or a key, each
 // by a word of its own: `answer:<key>` for an answer, and the action's type
-// for Mark read, Chat and Not a question. The menu holds both swipes'
+// for Mark read, Done for now, Chat and Not a question. The menu holds both swipes'
 // actions, so it names them all. The list's stillness reads them at each
 // drawing, to hold a row whose writes have grown where it stands
 // (stillness.ts).

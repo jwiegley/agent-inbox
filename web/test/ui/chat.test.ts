@@ -1,8 +1,8 @@
-// The chat screen's parts (the system design's S7.2, S7.4 to S7.7; the
+// The chat screen's parts (the system design's S7.1, S7.2, S7.4 to S7.7; the
 // look-and-feel addendum, 3.2, 4.5, 4.13 and section 8): the bar, one entry
 // in each of its forms, the list, and the pinned bottom, with its composer,
-// its chips, John's own quick replies, what stands under the composer, and
-// the confirmation. Each is a function of its props that calls no hook, read
+// its chips, John's own quick replies, what stands under the composer, the
+// confirmation, and the questions pinned over the composer. Each is a function of its props that calls no hook, read
 // through `expand`. The screen itself and the list that records what it drew
 // keep effects, and no test here can mount them: what they decide is core's
 // (the record, the tap, the list's write controls, the bottom's writes, what
@@ -14,7 +14,14 @@ import { chatEntries, entryId, foldedPreview } from "../../src/core/chat/entries
 import type { ChatEntry } from "../../src/core/chat/entries";
 import type { RowControls } from "../../src/core/chat/listControls";
 import type { ChatView } from "../../src/core/chat/model";
+import type { PinnedQuestion } from "../../src/core/chat/questions";
+import { ItemCopies } from "../../src/core/item/copies";
+import { shownScreen } from "../../src/core/item/itemScreen";
+import { NO_MARKS } from "../../src/core/stream/local";
 import type { ChatMessage } from "../../src/core/wire/events";
+import { decodeItem } from "../../src/core/wire/item";
+import type { Item } from "../../src/core/wire/item";
+import { parseJson } from "../../src/core/wire/json";
 import { ChatBar } from "../../src/ui/chat/ChatBar";
 import { ChatBottom } from "../../src/ui/chat/ChatBottom";
 import type { ChatBottomProps } from "../../src/ui/chat/ChatBottom";
@@ -27,8 +34,11 @@ import { Message } from "../../src/ui/chat/Message";
 import type { MessageProps } from "../../src/ui/chat/Message";
 import { ListRegion } from "../../src/ui/chat/MessageList";
 import type { ListRegionProps } from "../../src/ui/chat/MessageList";
+import { PinnedQuestions } from "../../src/ui/chat/PinnedQuestions";
+import type { PinnedHands } from "../../src/ui/chat/PinnedQuestions";
 import { handover, messagesOf } from "../support/chat";
-import { readText } from "../support/node";
+import { T0 } from "../support/keys";
+import { fixture, readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
@@ -648,7 +658,7 @@ describe("the chat's pinned bottom", () => {
     expect(screen).toContain("const undoLatest = (): void => void thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack());");
     expect(screen).toContain("const shows = (): boolean => stands.current && page.current.session === session && page.current.chat.id === id;");
     // What stands over the chat is core's record, over the model drawn: asked in each drawing, under the cover of a hidden page too, and told when the cover comes.
-    expect(screen).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(NO_QUESTIONS, props.hidden);");
+    expect(screen).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(questions, props.hidden);");
     expect(screen).toMatch(/useEffect\(\(\) => \{\n\s+if \(hidden\) over\.covered\(\);\n\s+\}, \[hidden, over, prompted\]\);/);
     expect(screen).toContain("prompt: () => live.current?.view.get().prompt ?? null,\n    cancel: () => live.current?.cancelPrompt(),");
     expect(screen).toContain("shut: () => over.shut(),");
@@ -657,7 +667,7 @@ describe("the chat's pinned bottom", () => {
     expect(screen).toContain("keys.current = taker;");
     expect(screen).toContain("if (keys.current === taker) keys.current = null;");
     // John's own replies are core's to give, of his list as the session's settings hold it; the composer's text is the model's, and its focus says that he writes.
-    expect(screen).toContain("const replies = view === null ? NO_REPLIES : ownReplies(view, false, ownList, sending);");
+    expect(screen).toContain("const replies = view === null ? NO_REPLIES : ownReplies(view, offersOptions(questions), ownList, sending);");
     expect(screen).toContain("const ownList = signalOf(session.settings).value.quick_replies;");
     expect(screen).toContain("model.typed(text);\n            return model.view.get().draft;");
     expect(screen).toContain("toEnd();\n            writing.value = true;");
@@ -676,5 +686,197 @@ describe("the chat's pinned bottom", () => {
     for (const word of ["L.message", "L.send"]) expect(readText("src/ui/chat/Composer.tsx"), word).toContain(word);
     expect(readText("src/ui/chat/Chips.tsx")).toContain("L.quickReplies");
     for (const word of ["L.confirm", "L.cancel", "L.send", "promptQuestion(prompt)"]) expect(readText("src/ui/chat/ConfirmDialog.tsx"), word).toContain(word);
+  });
+});
+
+// The questions pinned over the composer (the system design's S7.1, S7.2 and
+// S6.8; the chat plan's Task 17): each on the item screen's own panel, in a
+// box that says which question it is, which bar it shows and whether it is
+// collapsed. Which questions, on which version, with which bar and whether
+// their controls wait is core's (core/chat/questions.ts, held by its cases);
+// here each panel is shown to draw what it is handed and to hand each press
+// on.
+describe("the questions pinned over a chat's composer", () => {
+  const POLL = "qna:2b3b5c56de32", DIALOG = "qna:4e7a1c9b0d2f", SESSION = "0a1b2c3d-1794000000";
+
+  // A decoded sample, with the keys of `overrides` in place of its own.
+  function item(name: string, overrides: Partial<Item> = {}): Item {
+    return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+  }
+
+  // The question `of` as the list shows it at T0 in UTC, on the version `of` itself: whole, and its controls not waiting, unless `over` says otherwise.
+  function pinnedOf(of: Item, over: Partial<PinnedQuestion> = {}): PinnedQuestion {
+    const screen = shownScreen({ item: of, version: of, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false });
+    return { id: of.id, positron: of.positron, screen, shown: new ItemCopies().show(of), collapsed: null, waits: false, ...over };
+  }
+
+  // The panels drawn for `questions`, no write of the bottom's under way unless `sending`, and what their controls were asked to do.
+  function panels(questions: PinnedQuestion[], sending: boolean = false): { nodes: Node[]; done: string[] } {
+    const done: string[] = [];
+    const hands: PinnedHands = { answer: (id, key) => done.push("answer " + id + " " + key), showNewVersion: (id) => done.push("new " + id), next: () => done.push("next"),
+      reply: (question) => done.push("reply " + question.id), chat: (question) => done.push("chat " + question.id), pane: (session) => done.push("pane " + session) };
+    return { nodes: expand(PinnedQuestions({ questions, sending, hands })), done };
+  }
+
+  // Whether the control `el` takes a press, and whether it says it waits.
+  const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
+
+  // The router's card, whose Reply is the text sheet's and whose Chat is Chat about this; and the permission dialog, of the same session.
+  const card = (): Item => item("c17-poll-r6");
+  const dialog = (): Item => {
+    const of = item("permission-r8");
+    return { ...of, asker: { ...of.asker, session_id: SESSION } };
+  };
+
+  it("eachQuestionIsItsPanelInABoxThatSaysWhichItIsAndWhichBarItShows", () => {
+    const { nodes, done } = panels([pinnedOf(card()), pinnedOf(dialog())]);
+    expect((nodes as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"], el.props["data-item"], el.props["data-bar"], el.props["data-collapsed"], el.props["data-positron"]]))
+      .toEqual([["div", "pinned", "pinned", POLL, "options", undefined, undefined], ["div", "pinned", "pinned", DIALOG, "options", undefined, undefined]]);
+    // Each box holds the item screen's panel, whole: the question, the default line, the proposal's slot and the bar.
+    const [first, second] = nodes as [El, El];
+    expect((first.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"]])).toEqual([["section", "panel", "panel"]]);
+    expect(ids([first])).toEqual(["pinned", "panel", "panel-question", "panel-default", "panel-proposal", "bar", "bar-options", "option", "option", "option", "escape-reply", "escape-chat"]);
+    expect([textOf(byTestId([first], "panel-question")), byTestId([first], "panel-question").props["data-cut"]]).toEqual(["Write the migration for file (2) only, or both?", undefined]);
+    // The dialog's command is whole on its panel, and every option is in the danger's outline: a tap is the deliberate act, and no option is armed.
+    expect(ids([second])).toContain("panel-command");
+    expect(withId([second], "option").map((el) => [el.props["data-key"], el.props.class, el.props["data-armed"]])).toEqual([["3", "btn btn--danger", undefined], ["1", "btn btn--danger", undefined]]);
+    // No panel offers what a chat does not carry: the Context button, a confirming control, the sheet of every option, More, Not a question.
+    for (const absent of ["context-button", "bar-confirm", "more-options", "escape-more", "bar-noise"]) expect(withId(nodes, absent), absent).toEqual([]);
+    // Each press is handed on with its question.
+    press(withId([first], "option")[1]!);
+    press(byTestId([first], "escape-reply"));
+    press(byTestId([first], "escape-chat"));
+    press(withId([second], "option")[0]!);
+    press(byTestId([second], "escape-chat"));
+    expect(done).toEqual(["answer " + POLL + " 2", "reply " + POLL, "chat " + POLL, "answer " + DIALOG + " 3", "chat " + DIALOG]);
+  });
+
+  it("noQuestionDrawsNothing", () => {
+    expect(panels([]).nodes).toEqual([]);
+  });
+
+  // While John writes the list says each panel is collapsed, with what it keeps: the box says so, and the panel draws that alone.
+  it("aCollapsedPanelSaysSoAndKeepsItsQuestionsLineItsCommandAndItsBar", () => {
+    const of = dialog();
+    const { nodes } = panels([pinnedOf(card(), { collapsed: { command: null, wholeQuestion: false } }), pinnedOf(of, { collapsed: { command: of.command, wholeQuestion: true } })]);
+    const [first, second] = nodes as [El, El];
+    expect([first.props["data-collapsed"], second.props["data-collapsed"]]).toEqual(["true", "true"]);
+    expect(ids([first])).toEqual(["pinned", "panel", "panel-question", "bar", "bar-options", "option", "option", "option", "escape-reply", "escape-chat"]);
+    expect(byTestId([first], "panel-question").props["data-cut"]).toBe("true");
+    // The dialog's question stays whole, and its command with it.
+    expect([byTestId([second], "panel-question").props["data-cut"], textOf(byTestId([second], "panel-command"))]).toEqual([undefined, of.command!.text]);
+    expect(withId([second], "panel-default")).toEqual([]);
+  });
+
+  // The pre-flight's D4: a pinned panel's controls that start a write wait while the list says so, and while a write of the bottom's is under way.
+  it("thePanelsControlsWaitWithTheBottomAndWhileAWriteOfItsIsUnderWay", () => {
+    const controls = (nodes: Node[]): [unknown, unknown][] => [...withId(nodes, "option"), byTestId(nodes, "escape-reply"), byTestId(nodes, "escape-chat")].map(held);
+    expect(controls(panels([pinnedOf(card())]).nodes)).toEqual([[undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
+    for (const waiting of [panels([pinnedOf(card(), { waits: true })]).nodes, panels([pinnedOf(card())], true).nodes])
+      expect(controls(waiting)).toEqual([[true, "true"], [true, "true"], [true, "true"], [true, "true"], [true, "true"]]);
+  });
+
+  it("aQuestionThatLeftTheStreamHasItsLineAndNextWhichIsTheChatsWayOnWhileItsPanelIsWhole", () => {
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    const gone = { ...card(), stream: null, reason };
+    const whole = panels([pinnedOf(gone)]);
+    expect([(whole.nodes[0] as El).props["data-bar"], textOf(byTestId(whole.nodes, "bar-line"))]).toEqual(["resolved", "Answered in the pane: 2"]);
+    press(byTestId(whole.nodes, "bar-next"));
+    expect(whole.done).toEqual(["next"]);
+    // Collapsed, it is its line alone: the Next under the composer is the same one.
+    const collapsed = panels([pinnedOf(gone, { collapsed: { command: null, wholeQuestion: false } })]).nodes;
+    expect([textOf(byTestId(collapsed, "bar-line")), withId(collapsed, "bar-next")]).toEqual(["Answered in the pane: 2", []]);
+  });
+
+  it("aChangedQuestionHasItsOneButtonAndOneThatNeedsThePaneThePaneOfTheSessionThatAsksIt", () => {
+    const poll = card();
+    // The version John read under the bar of the item as it stands: the one button, which takes the new version.
+    const screen = shownScreen({ item: { ...poll, rev: poll.rev + 1, display_digest: "1".repeat(64) }, version: poll, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS,
+      offline: false });
+    const changed = panels([pinnedOf(poll, { screen })]);
+    expect([(changed.nodes[0] as El).props["data-bar"], textOf(byTestId(changed.nodes, "bar-changed"))]).toEqual(["changed", "Changed \u00B7 Show new version"]);
+    press(byTestId(changed.nodes, "bar-changed"));
+    expect(changed.done).toEqual(["new " + POLL]);
+    // A question that needs the pane: its reason and the Pane, which names the session that asks it; Not a question is not offered here.
+    const needs = item("d3-permission");
+    const pane = panels([pinnedOf(needs)]);
+    expect([(pane.nodes[0] as El).props["data-bar"], ids(pane.nodes).slice(-3)]).toEqual(["needsPane", ["bar", "bar-reason", "bar-pane"]]);
+    press(byTestId(pane.nodes, "bar-pane"));
+    expect(pane.done).toEqual(["pane " + needs.asker.session_id!]);
+    // A Positron question before its text says so on its box, and its bar is the loading line.
+    const withheld = panels([pinnedOf(item("c17-positron"), { shown: null })]).nodes;
+    expect([(withheld[0] as El).props["data-positron"], (withheld[0] as El).props["data-bar"], textOf(byTestId(withheld, "bar-loading"))]).toEqual(["true", "loading", "Positron item"]);
+  });
+
+  // The bar drawn is the bar as core pins it (pinnedBar, held by questions.test.ts): a steward's question has no letter Reply, no More and no Chat that would open this chat.
+  it("thePanelDrawsTheBarAsCorePinsIt", () => {
+    const steward = item("steward-ready");
+    const whole = shownScreen({ item: steward, version: steward, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false });
+    expect(whole.bar.type === "options" && [whole.bar.reply?.enabled, whole.bar.chat?.enabled, whole.bar.more?.enabled]).toEqual([true, true, true]);
+    const { nodes } = panels([pinnedOf(steward)]);
+    expect(ids(nodes).filter((id) => id.startsWith("escape-") || id === "more-options")).toEqual([]);
+    expect(readText("src/ui/chat/PinnedQuestions.tsx")).toContain("const bar = pinnedBar(question);");
+  });
+
+  // The bottom stands the pinned questions first, over the chips and the composer.
+  it("thePinnedQuestionsStandFirstInTheBottomOverTheChips", () => {
+    const view: ChatView = { id: "chat:0a1b2c3d-1794000000", title: "ares-pipeline", navigationTitle: "ares-pipeline", positron: false, listed: true, more: false, entries: [],
+      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false };
+    const hands: PinnedHands = { answer: () => undefined, showNewVersion: () => undefined, next: () => undefined, reply: () => undefined, chat: () => undefined, pane: () => undefined };
+    const nothing = (): void => undefined;
+    const [bottom] = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, pinned: h(PinnedQuestions, { questions: [pinnedOf(card()), pinnedOf(dialog())], sending: false, hands }),
+      tapWord: () => nothing, onSend: nothing, onTyped: (text) => text, onFocus: nothing, onBlur: nothing, onLeave: nothing, onNext: nothing, onNotAQuestion: nothing, onPane: null })) as [El];
+    expect((bottom.children as El[]).map((el) => [el.props.class, el.props["data-item"]])).toEqual([["pinned", POLL], ["pinned", DIALOG], ["chips", undefined], ["replies", undefined], ["panel", undefined]]);
+  });
+
+  // The screen's wiring of the pinned questions, read from its text and the
+  // hook's: one list for the model drawn, brought into step at the session's
+  // signals; each press handed to core's own hands; and the sheet a press
+  // opens kept by core's record of what stands over the chat.
+  it("theScreenHoldsOneListOfThemAndHandsEachPressToCoresOwnHands", () => {
+    const pinned = readText("src/ui/chat/PinnedQuestions.tsx"), screen = readText("src/ui/chat/ChatScreen.tsx");
+    // One list, for the session's model of the chat, on the clock of that chat's bottom, closed with it.
+    expect(pinned.match(/new OpenQuestions\(/g)).toHaveLength(1);
+    expect(pinned).toContain("still: model.still,");
+    expect(pinned).toContain("})), [app, session, model, now, timeZone]);\n  useEffect(() => () => list?.close(), [list]);");
+    // It is brought into step after each change of the stream, of the device's marks and of the connection, when the page may show Positron text again, and once a minute; a purge takes its Positron text.
+    expect(pinned).toContain("const refresh = (): void => list.refresh(model.chat, latest.current.writing);");
+    expect(pinned).toContain("session.stream.view.subscribe(refresh), session.local.subscribe(refresh), app.syncState.subscribe(refresh),");
+    expect(pinned).toMatch(/session\.shows\.subscribe\(\(shows\) => \{\n\s+if \(shows\) refresh\(\);\n\s+\}\),/);
+    expect(pinned).toContain("session.purges.subscribe(() => list.forgetPositronText()),");
+    expect(pinned).toContain("const minute = window.setInterval(refresh, AGE_TICK_MS);");
+    // And when John begins or ends writing, or the size of type changes.
+    expect(pinned).toMatch(/useEffect\(\(\) => \{\n\s+if \(list !== null && model !== null\) list\.refresh\(model\.chat, writing\);\n\s+\}, \[list, model, writing, size\]\);/);
+    // No pinned option is armed, no Context button is offered, and Next is handed only where core offers it.
+    expect(pinned).toContain("armedKey={null} contextOffered={false} contextFront={false} busy={question.waits || sending}");
+    expect(pinned).toContain("next: offersNext(question) ? hands.next : null,");
+    expect(pinned).toContain("notAQuestion: null,");
+    // The drawing keeps nothing and waits for nothing: the hook alone holds the list.
+    expect(pinned.match(/use[A-Z]\w*\(/g)).toEqual(["usePinnedQuestions(", "useRef(", "useMemo(", "useEffect(", "useEffect(", "useEffect("]);
+    expect(pinned).not.toMatch(/await|async|\.heldChat\(|\.tapOption\(|\.chatAbout\(|session\.flow/);
+    // The screen: the list is the hook's, for the model drawn, with whether John writes and the size of type the page is read at.
+    expect(screen).toContain("const pinned = usePinnedQuestions({ app: props.app, session, model, writing: writing.value, now, timeZone, size: props.size });");
+    // An option's tap and Chat about this are writes of the bottom's, begun through its record inside the press; the list answers, and holds the Chat.
+    expect(screen).toContain("answer: (questionId, key) => void (pins === null ? undefined : writes.run(() => pins.tapOption(questionId, key))),");
+    expect(screen).toContain("void writes.run(() => pins.chatAbout(question.id));");
+    expect(screen).toContain("showNewVersion: (questionId) => pins?.takeNewVersion(questionId),");
+    expect(screen).toContain("next: goOn,");
+    // What a press on Reply or on Chat opens is the list's to say at the press; a sheet is opened by core's record, on the version the list gives at each Send.
+    expect(screen).toContain('if (pins === null || pins.opens(question.id, "reply") !== "replySheet") return;\n'
+      + '      over.open(question, { kind: "reply", text: new TextSheet(session.flow, "reply", () => pins.version(question.id)) }, pressed(event));');
+    expect(screen).toContain('over.open(question, { kind: "no-then-chat", text: new TextSheet(session.flow, "noThenChat", () => pins.version(question.id)) }, pressed(event));');
+    expect(screen.match(/over\.open\(/g)).toHaveLength(2);
+    expect(screen.match(/new TextSheet\(/g)).toHaveLength(2);
+    // The Pane of a question is the pane of the session that asks it, pushed over the chat.
+    expect(screen).toContain('pane: (sessionId) => page.current.over({ v: 1, item_id: id, session_id: sessionId, view: "pane" }),');
+    // The sheet drawn is the one core's record says stands; its Send, the button's and the send key's, closes it once it has ended, where it is still the one open.
+    expect(screen).toContain("const sheet = stood.sheet;");
+    expect(screen).toContain("if (open.text.state.get().closed !== null && over.isOpen(open)) over.close();");
+    expect(screen).toContain("const standing = over.standing;\n    if (standing !== null) sendText(standing);\n    return standing !== null;");
+    expect(screen).toContain("sendSheet,");
+    expect(screen).toContain("onSend={() => sendText(sheet)}");
+    expect(screen).toContain("pinned={<PinnedQuestions questions={questions} sending={sending} hands={hands} />}");
+    // The item's screen hands the chat's screen the app and the size of type.
+    expect(readText("src/ui/item/ItemScreen.tsx")).toContain("<ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}");
   });
 });

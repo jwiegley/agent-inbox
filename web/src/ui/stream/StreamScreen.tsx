@@ -46,7 +46,8 @@
 //   more drawing when a wait has had its time.
 //
 // A write a row starts without being opened, an answer by a button, the menu,
-// a key or a swipe, Mark read and Not a question, is core's to make
+// a key or a swipe, Mark read, Not a question and a chat's Done for now, is
+// core's to make
 // (stream/rowWrites.ts): on the version of the row as it is drawn (7.6 item
 // 4), which the screen's one value carries for each row, and only where the
 // list's stillness takes the press. This screen tells those rows of each
@@ -490,7 +491,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       case "chat": return writes.run(itemId, press, () => chat(itemId));
       case "openPane": return openPane(itemId);
       case "copyId": return void copyText(itemId);
-      // A chat's Done for now is the chat's own screen's, and no control here offers it.
+      // Every other action starts a write, which the rows have made or refused already.
       default: return;
     }
   };
@@ -566,9 +567,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // says whether the key was taken. Escape shuts what stands over the list,
   // and then ends Select. Every other is the selection's to judge, on the
   // rows as they were last drawn, which the rows' writes hand it
-  // (stream/rowWrites.ts's key); an answer and a Mark read are made there,
-  // by the keyboard's path, on the version of the row as it is drawn, and
-  // the rest of what a key comes to is done here. A key that writes is given
+  // (stream/rowWrites.ts's key); an answer, a Mark read and a chat's Done
+  // for now are made there, an answer by the keyboard's path, on the row as
+  // it is drawn, and the rest of what a key comes to is done here. A key that writes is given
   // only while the focus is inside the selected row and that row is within
   // the scroller's box, each read off the page at the press; otherwise the
   // selection makes it a `select`, which gives that row the focus and brings
@@ -591,9 +592,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       case "open":
         open(effect.id);
         return true;
-      // An answer and a Mark read are made already, by the rows.
+      // An answer, a Mark read and a chat's Done for now are made already, by the rows.
       case "answer":
       case "read":
+      case "done":
         return true;
       case "undo":
         void session.flow.undo();

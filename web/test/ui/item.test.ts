@@ -228,15 +228,23 @@ describe("the item's bar and its menu (S6.9, S6.10)", () => {
 
   it("theMenuIsWhatItsItemOffersAndItsDropSaysItDestroys", () => {
     const entries = (of: Item): [string, string, boolean][] => itemMenu(of).map((entry) => [entry.act, entry.name, entry.enabled]);
-    expect(entries(item("c17-poll"))).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true]]);
-    expect(entries(item("notice-stall"))).toEqual([["read", "Mark read", true], ["copy", "Copy id", true]]);
-    // A chat has neither: hera refuses every read of one, Not a question's among them (422 `use_done`), as the row's menu has it (the residual round's C2).
+    // Chat with the session is offered on every item that is no chat and that a session asks (the chat plan's row X4; S7.8), whatever its own Chat does: this
+    // poll's needs the pane, and a notice has none.
+    const CHAT_WITH = ["chat", "Chat with the session", true];
+    expect([item("c17-poll").escapes.chat?.enabled, item("notice-stall").escapes.chat]).toEqual([false, null]);
+    expect(entries(item("c17-poll"))).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true], CHAT_WITH]);
+    expect(entries(item("notice-stall"))).toEqual([["read", "Mark read", true], ["copy", "Copy id", true], CHAT_WITH]);
+    // An item no session asks, as the gateway's own notice, has no session to chat with.
+    const unasked = item("notice-stall");
+    expect(entries({ ...unasked, asker: { ...unasked.asker, session_id: null } })).toEqual([["read", "Mark read", true], ["copy", "Copy id", true]]);
+    // A chat has neither mark: hera refuses every read of one, Not a question's among them (422 `use_done`), as the row's menu has it (the residual round's C2).
+    // And it is its session's chat already: its menu is Copy id alone, as a page's that is a chat by its kind keeps its marks and has the Chat.
     const chat = item("chat-discussion");
-    expect([chat.id.startsWith("chat:"), chat.kind, chat.stream !== null]).toEqual([true, "chat", true]);
-    expect(entries(chat).map(([act]) => act)).not.toContain("noise");
-    expect(entries(chat)[0]).toEqual(["copy", "Copy id", true]);
-    // Out of the stream nothing is marked; a steward's question has Chat with the session where its Chat opens one, and Drop where the gateway enables it.
-    expect(entries(item("c17-poll", { stream: null }))).toEqual([["read", "Mark read", false], ["noise", "Not a question", false], ["copy", "Copy id", true]]);
+    expect([chat.id.startsWith("chat:"), chat.kind, chat.stream !== null, chat.asker.session_id !== null]).toEqual([true, "chat", true, true]);
+    expect(entries(chat)).toEqual([["copy", "Copy id", true]]);
+    expect(entries({ ...chat, id: "page:fedcba9876543210fedcba9876543210" }).map(([act]) => act)).toEqual(["read", "noise", "copy", "chat"]);
+    // Out of the stream nothing is marked, and the session's chat can still be opened; a steward's question has Drop where the gateway enables it.
+    expect(entries(item("c17-poll", { stream: null }))).toEqual([["read", "Mark read", false], ["noise", "Not a question", false], ["copy", "Copy id", true], CHAT_WITH]);
     const steward = item("steward-ready");
     expect([steward.escapes.chat?.via, steward.escapes.drop?.enabled]).toEqual(["conductor", true]);
     expect(entries(steward)).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true],
@@ -280,7 +288,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
   it("thePanelHoldsItsPartsInTheOneOrder", () => {
     const dialog = item("permission-r8", { command: { text: "rm -rf build &&\n  make", warning: "Deletes build/", clipped: true } });
     const { actions } = recorder();
-    const [panel] = expand(Panel({ screen: screenOf(dialog), armedKey: null, contextOffered: false, contextFront: false, busy: false, actions })) as [El];
+    const [panel] = expand(Panel({ screen: screenOf(dialog), armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions })) as [El];
     expect([panel.tag, panel.props.class, panel.props["data-testid"]]).toEqual(["section", "panel", "panel"]);
     expect((panel.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"]])).toEqual([["p", "panel-question", "panel-question"],
       ["pre", "panel-command", "panel-command"], ["p", "option-reason", "panel-clipped"], ["p", "quote", "panel-warning"], ["p", "panel-default", "panel-default"],
@@ -293,10 +301,47 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     // The proposal's slot holds nothing; a line with a deadline is in the attention's colour, beside its words.
     expect([byTestId([panel], "panel-proposal").children, byTestId([panel], "panel-default").props["data-tone"]]).toEqual([[], undefined]);
     const due = expand(Panel({ screen: screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false } })),
-      armedKey: null, contextOffered: false, contextFront: false, busy: false, actions }));
+      armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions }));
     expect([byTestId(due, "panel-default").props["data-tone"], textOf(byTestId(due, "panel-default")), textOf(byTestId(due, "panel-step"))]).toEqual(
       ["attention", "Deadline 23:00 \u00B7 in 39 min", "2 of 3"]);
     expect(ids(due).indexOf("panel-step")).toBeLessThan(ids(due).indexOf("panel-proposal"));
+  });
+
+  // The chat plan's Task 17 (row X5): a chat pins this panel over its
+  // composer and collapses it while John writes. What a collapsed panel keeps
+  // is core's (collapsedPanel): its question, which says that it is cut to
+  // one line unless it is kept whole; the command whole, with its clipped
+  // word and its warning; and the bar. No default line, no step and no slot
+  // for a proposal are drawn.
+  it("aCollapsedPanelKeepsItsQuestionTheCommandAndTheBarAndNothingElse", () => {
+    const { actions } = recorder();
+    const drawPanel = (screen: ShownScreen, collapsed: { command: Item["command"]; wholeQuestion: boolean } | null): El =>
+      (expand(Panel({ screen, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed, actions })) as [El])[0];
+    const parts = (panel: El): unknown[] => (panel.children as El[]).map((el) => el.props["data-testid"]);
+    // A routine poll with a deadline and a step: whole, the panel has them; collapsed, its question's one line and the bar.
+    const poll = screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false } }));
+    expect(parts(drawPanel(poll, null))).toEqual(["panel-question", "panel-default", "panel-step", "panel-proposal", "bar"]);
+    expect(byTestId([drawPanel(poll, null)], "panel-question").props["data-cut"]).toBeUndefined();
+    const collapsed = drawPanel(poll, { command: null, wholeQuestion: false });
+    expect([collapsed.props.class, collapsed.props["data-testid"], parts(collapsed)]).toEqual(["panel", "panel", ["panel-question", "bar"]]);
+    const question = byTestId([collapsed], "panel-question");
+    expect([question.props.class, question.props["data-cut"], textOf(question)]).toEqual(["panel-question", "true", "Write the migration for file (2) only, or both?"]);
+    // The bar is whole: every option, each a button that answers.
+    expect(withId([collapsed], "option").map((el) => el.props["data-key"])).toEqual(["1", "2", "3"]);
+    // A permission dialog: the command stays whole, with its clipped word and its warning, and its question is kept whole, as core says.
+    const command = { text: "rm -rf build &&\n  make", warning: "Deletes build/", clipped: true };
+    const dialog = screenOf(item("permission-r8", { command }));
+    const kept = drawPanel(dialog, { command, wholeQuestion: true });
+    expect(parts(kept)).toEqual(["panel-question", "panel-command", "panel-clipped", "panel-warning", "bar"]);
+    expect([byTestId([kept], "panel-question").props["data-cut"], textOf(byTestId([kept], "panel-command")), textOf(byTestId([kept], "panel-clipped")),
+      textOf(byTestId([kept], "panel-warning"))]).toEqual([undefined, "rm -rf build &&\n  make", "command clipped", "Deletes build/"]);
+    // The command drawn is the one core keeps: a record that keeps none draws none.
+    expect(parts(drawPanel(dialog, { command: null, wholeQuestion: true }))).toEqual(["panel-question", "bar"]);
+    // The chat's sheet cuts the question that says so to one line, and no other; and gives a pinned panel no second bottom inset.
+    const sheet = rules(readText("src/styles/chat.css"));
+    expect(sheet.find((rule) => rule.selector === '.pinned .panel-question[data-cut="true"]')?.decls).toEqual({ "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
+    expect(sheet.filter((rule) => rule.selector.includes(".panel-question")).map((rule) => rule.selector)).toEqual(['.pinned .panel-question[data-cut="true"]']);
+    expect(sheet.find((rule) => rule.selector === ".pinned > .panel")?.decls).toEqual({ "padding-block-end": "var(--s-5)" });
   });
 
   it("aRoutineBarsOptionsAreButtonsWithTheirWholeLabelsAndTheRecommendedOneFilledAndMarked", () => {
@@ -349,7 +394,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     // The panel as the screen draws it: its controls wait while the view says so.
     const controls = (): unknown[][] => {
       const view = model.view.get();
-      const drawn = expand(Panel({ screen: view.screen!, armedKey: view.armedKey, contextOffered: false, contextFront: false, busy: view.waits, actions }));
+      const drawn = expand(Panel({ screen: view.screen!, armedKey: view.armedKey, contextOffered: false, contextFront: false, busy: view.waits, collapsed: null, actions }));
       return withId(drawn, "option").map((el) => [el.props["data-key"], el.props.disabled, el.props["aria-busy"]]);
     };
     expect([model.view.get().id, model.view.get().screen!.bar.type, model.view.get().waits]).toEqual([poll.id, "options", true]);
@@ -516,6 +561,22 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       press(byTestId(id === "bar-next" ? resolved : id === "bar-changed" ? changed : id === "escape-more" ? waiting : pane, id));
     expect(done).toEqual(["next", "new", "pane", "noise", "more"]);
   });
+
+  // The chat plan's Task 17 (row X5): the bar draws what it is handed, for a
+  // screen that offers less. With no hand for Next a resolved bar is its line
+  // alone, and a notice's has no Next; with none for Not a question a bar
+  // that needs the pane has the Pane alone.
+  it("aBarHandedNoNextAndNoNotAQuestionDrawsNeither", () => {
+    const { actions } = recorder();
+    const poll = item("c17-poll");
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    const resolved = barOf(screenOf({ ...poll, stream: null, reason }), { ...actions, next: null });
+    expect([ids(resolved), textOf(byTestId(resolved, "bar-line")), all(resolved, (el) => el.props.class === "item-escapes")]).toEqual([["bar", "bar-line"], "Answered in the pane: 2", []]);
+    expect(ids(barOf(screenOf(item("notice-stall")), { ...actions, next: null }))).toEqual(["bar"]);
+    const pane = barOf(screenOf(item("d3-permission")), { ...actions, notAQuestion: null });
+    expect(ids(pane)).toEqual(["bar", "bar-reason", "bar-pane"]);
+    expect(ids(barOf(screenOf(item("d3-permission")), { ...actions, notAQuestion: null, pane: null }))).toEqual(["bar", "bar-reason"]);
+  });
 });
 
 describe("the screens a later plan fills, and the frame's place for the item (3.2)", () => {
@@ -593,6 +654,23 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
     // Chat about this is the model's, which shows a refusal's line: the screen holds no Chat of its own.
     expect(text).toContain("const held = await current.chatAboutThis();");
     expect(text).not.toMatch(/\.heldChat\(/);
+    // Every chat the screen asks hera for is pushed by its one hand, whose push is core's to allow and to word (chatPush, held by canAct.test.ts): the state it gives,
+    // of the item this screen shows then, with the session told of the held Chat whose Undo comes back here, and of the Chat opened on the item.
+    expect(text.match(/\.push\(\{ name: "item"/g)).toHaveLength(1);
+    expect(text).toContain("const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: page.current.state.view !== undefined, shows: session.shows.get() });\n"
+      + "    if (push === null) return;\n    session.heldChatPushed.set(push.pushed);\n    page.current.push({ name: \"item\", tag: chatTag }, push.state);");
+    expect(text).toContain("const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);");
+    expect(text).toContain("void session.chatOpenedOn(itemId);");
+    expect(text.match(/heldChatPushed/g)).toHaveLength(1);
+    // The three ways to a chat: Chat that types nothing, a held Chat (Chat about this, and a No, then chat that hera holds), and the menu's Chat with the session.
+    expect(text).toContain("await showChat(item.id, opened.chatId, false);");
+    expect(text).toContain("if (held !== null && held.chatId !== null) await showChat(screen.item.id, held.chatId, true);");
+    expect(text).toContain("if (stillOpen && ended === \"sent\" && open.text.chatId !== null) await showChat(open.itemId, open.text.chatId, true);");
+    expect(text).toContain("const opened = await session.startChat(asking);\n    if (opened.chatId !== null) return showChat(item.id, opened.chatId, false);\n    if (opened.line !== null) session.line.set(opened.line);");
+    expect(text).toContain("case \"chat\": return void (screen === null ? undefined : during(() => chatWithSession(screen.item)));");
+    expect(text.match(/showChat\(/g)).toHaveLength(4);
+    // The item's own panel is never collapsed.
+    expect(text).toContain("busy={holds} collapsed={null} actions={actions} />");
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
     // A Drop is never sent from the menu: it waits for its confirmation.
     expect(text).not.toMatch(/\.drop\(/);

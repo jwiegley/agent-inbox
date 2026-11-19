@@ -35,6 +35,16 @@
 // and Chat about this is a held Chat on it (`chatAbout`). A question whose
 // version is withheld has none: there is nothing of it John read.
 //
+// What a pinned panel offers. The bar is the item's own screen's but for
+// what a chat does not carry (`pinnedBar`): Chat stays only where it is
+// held, Chat about this or No, then chat, since any other would open the
+// chat John is in; and the phase that builds the chat leaves a steward's
+// letter sheet, its More and the sheet of every option to the item's own
+// screen, so the bar draws no control for them. A question that resolved
+// offers Next, the chat's own way on, while its panel is whole
+// (`offersNext`). What a press on Reply or on Chat opens is asked here at
+// the press (`opens`).
+//
 // The stillness. The questions stand in the chat's bottom and share its one
 // clock (still.ts). The list says that the bottom moved when a question
 // comes or goes, when the version of one on screen is another, or its text
@@ -44,11 +54,11 @@
 // the list sets its view again once the wait has had its time.
 import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
-import type { TypeSize } from "../item/answerBar";
+import type { AnswerBar, TypeSize } from "../item/answerBar";
 import type { FlowResult, HeldChat } from "../item/answerFlow";
 import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
-import { chatAction } from "../item/escapeAction";
+import { chatAction, replyAction } from "../item/escapeAction";
 import { collapsedPanel, shownScreen } from "../item/itemScreen";
 import type { CollapsedPanel, ShownScreen } from "../item/itemScreen";
 import { Cell } from "../observe";
@@ -91,6 +101,50 @@ export interface QuestionsDeps {
   still: BottomStill;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
+}
+
+// The bar a chat's pinned panel draws for `question` (S7.1;
+// OpenQuestionsView.swift's `pinned(_:of:)`, carried): its screen's own,
+// but that
+//
+// - Chat stays only where it is held, Chat about this or No, then chat
+//   (chatAction): a Chat that opens the session's chat would open the chat
+//   John is in, and one that is disabled is not drawn either;
+// - Reply stays unless it is a steward's letter sheet, which a pinned panel
+//   does not open yet, and neither is a steward's More nor the sheet of every
+//   option offered there: each is the item's own screen's. Past four options
+//   the bar shows the four that screen's bar shows;
+// - in large type the options stand stacked, not at the full width that
+//   screen gives them behind its Context button: a chat shows no context.
+//
+// Every other bar is drawn as it is.
+export function pinnedBar(question: { screen: Pick<ShownScreen, "item" | "bar"> }): AnswerBar {
+  const bar = question.screen.bar;
+  if (bar.type === "stewardNotReady") return { ...bar, more: null };
+  if (bar.type !== "options") return bar;
+  const version = question.screen.item, chat = chatAction(version);
+  return {
+    ...bar, moreSheet: null, more: null,
+    reply: replyAction(version) === "letterSheet" ? null : bar.reply,
+    chat: chat === "heldChat" || chat === "noThenChatSheet" ? bar.chat : null,
+    style: bar.style === "fullWidth" ? "stacked" : bar.style,
+  };
+}
+
+// Whether the pinned panel of `question` offers Next (DetailPanels' `next`,
+// carried): only on the bar of a question that left the stream, where it is
+// the chat's own way on, and only while the panel is whole. Collapsed, while
+// John writes, the panel is its line alone: the Next under the composer is
+// the same one.
+export function offersNext(question: { screen: { bar: Pick<AnswerBar, "type"> }; collapsed: CollapsedPanel | null }): boolean {
+  return question.screen.bar.type === "resolved" && question.collapsed === null;
+}
+
+// Whether a panel among `questions` offers options, while which John's own
+// quick replies are not drawn (replies.ts), so that no tap of one is taken
+// for an answer to a question on screen.
+export function offersOptions(questions: readonly { screen: { bar: Pick<AnswerBar, "type"> } }[]): boolean {
+  return questions.some((question) => question.screen.bar.type === "options");
 }
 
 // A question as drawn, but for the wait.
@@ -206,6 +260,26 @@ export class OpenQuestions {
     const result = held.result;
     if ((result.type === "refused" || result.type === "uncertain") && this.#session.flow.strip.get()?.text !== result.line) this.#session.line.set(result.line);
     return held;
+  }
+
+  // What a press on Reply (`reply`) or on Chat (`chat`) of the question `id`
+  // opens over the chat (S6.4, S6.9; escapeAction.ts), on the version on
+  // screen: `replySheet`, the one-line text sheet of a Reply; of a Chat,
+  // `noThenChatSheet`, the text sheet of a No, then chat, or `chatAbout`,
+  // which opens nothing and is `chatAbout`'s to hold. Null, and nothing
+  // opens, for a question the view does not list, while its version is
+  // withheld, while the bottom's controls wait, and where the control is one
+  // a pinned panel does not carry (pinnedBar): a steward's letter sheet, and
+  // a Chat that is not held.
+  opens(id: string, control: "reply" | "chat"): "replySheet" | "noThenChatSheet" | "chatAbout" | null {
+    const shown = this.#question(id)?.shown ?? null;
+    if (shown === null || this.#deps.still.waits()) return null;
+    if (control === "reply") return replyAction(shown.item) === "textSheet" ? "replySheet" : null;
+    switch (chatAction(shown.item)) {
+      case "heldChat": return "chatAbout";
+      case "noThenChatSheet": return "noThenChatSheet";
+      default: return null;
+    }
   }
 
   // John took the version the question `id` changed to, under its bar's changed line (S6.8): it is the version on screen from now on.

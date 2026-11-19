@@ -53,7 +53,7 @@ import { Icon } from "../Icon";
 import type { IconName } from "../icons";
 import { Button } from "../look/Button";
 import { Time } from "../look/Time";
-import { actionCode, actionIcon, drawnActions, RowMenu, startsWrite } from "./RowMenu";
+import { actionCode, actionIcon, RowMenu, startsWrite } from "./RowMenu";
 
 // More options, as the last of a row's own buttons.
 const MORE_OPTIONS: RowAction = { type: "more" };
@@ -295,7 +295,7 @@ export function Row(props: RowProps): VNode {
       {controls !== undefined && swipe !== undefined && swipe.edge !== null && (
         <div class="stream-swipe" data-edge={swipe.edge}>
           {swipe.label !== null && <span class="stream-swipe-label" data-testid="swipe-label">{swipe.label}</span>}
-          {swipe.label === null && drawnActions(controls.actions[swipe.edge]).map((action) => (
+          {swipe.label === null && controls.actions[swipe.edge].map((action) => (
             <ActionButton key={actionCode(action)} action={action} busy={controls.busy} swiped onAct={swipe.onAct} />
           ))}
           {swipe.label === null && swipe.edge === "trailing" && (

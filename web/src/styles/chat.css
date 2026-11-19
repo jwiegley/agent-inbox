@@ -201,3 +201,26 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* A question pinned over the composer (section 8's Chat row): the item
+   screen's panel (.panel of base.css) in a box of its own, each a part of
+   the bottom, one under another over the chips. The base's panel adds the
+   bottom inset, as the screen's last part; a pinned one is not the last,
+   and ends at the panel's own measure. */
+.pinned {
+  flex: none;
+  min-width: 0;
+}
+
+.pinned > .panel {
+  padding-block-end: var(--s-5);
+}
+
+/* A collapsed panel's question, while John writes: one line, cut at its end,
+   so that the messages keep their room. A question kept whole, as a risky or
+   protected item's is, does not say that it is cut. */
+.pinned .panel-question[data-cut="true"] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

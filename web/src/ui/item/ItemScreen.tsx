@@ -36,7 +36,13 @@
 //   memory. What a sheet holds and what its Send does is core's too
 //   (item/sheets.ts); the screen opens the one that Reply and Chat name
 //   (item/escapeAction.ts), closes it once its write is taken, and opens the
-//   chat hera names for a No, then chat it holds. What John typed is kept
+//   chat hera names for a No, then chat it holds. Every chat this screen
+//   asks hera for, by Chat, held or not, and by the menu's Chat with the
+//   session, is pushed over the item by one hand (showChat), whose push is
+//   core's to allow and to word (chatPush of item/escapeAction.ts): only
+//   while this screen still shows the item the press was made on, with the
+//   word that an item's screen lies beneath, and with the session told of
+//   the held Chat whose Undo comes back here. What John typed is kept
 //   past the sheet either way: a text sheet's as the flow's draft, and a
 //   letter sheet's letter and condition in the session's store of them, on
 //   which the next sheet of that item opens;
@@ -78,7 +84,7 @@ import { offersContext } from "../../core/item/answerBar";
 import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
-import { chatAction, replyAction } from "../../core/item/escapeAction";
+import { chatAction, chatPush, replyAction } from "../../core/item/escapeAction";
 import { ItemOver } from "../../core/item/over";
 import type { OpenSheet as Open } from "../../core/item/over";
 import { ItemScreenModel, leavesSomethingToReview } from "../../core/item/screenModel";
@@ -325,13 +331,25 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
   }, [current, shownId]);
 
-  // The chat `chatId`, which hera opened or holds, is pushed at its own tag's
-  // path. A chat whose path cannot be had while hera is not heard says so, on
-  // the session's line, as a refusal does.
-  const showChat = async (chatId: string): Promise<void> => {
+  // The item this screen shows now, for the session the press was made in;
+  // null once its pass has ended, the screen has gone, or another pairing's
+  // session has taken its place.
+  const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);
+  // The chat `chatId`, which hera opened or holds for the item `itemId`, by
+  // a held Chat (`held`) or not, is pushed at its own tag's path, over the
+  // item. Chat was opened on the item, which the session is told (S5.6). A
+  // chat whose path cannot be had while hera is not heard says so, on the
+  // session's line, as a refusal does. hera has been waited for by then:
+  // whether the chat is still pushed, with what state, and what the session
+  // keeps of a held Chat, is core's to say (chatPush).
+  const showChat = async (itemId: string, chatId: string, held: boolean): Promise<void> => {
+    void session.chatOpenedOn(itemId);
     const chatTag = await session.tagOf(chatId);
     if (chatTag === null) return session.line.set(L.offlineThatItemOpens);
-    props.push({ name: "item", tag: chatTag }, { v: 1, item_id: chatId });
+    const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: page.current.state.view !== undefined, shows: session.shows.get() });
+    if (push === null) return;
+    session.heldChatPushed.set(push.pushed);
+    page.current.push({ name: "item", tag: chatTag }, push.state);
   };
   // What a text sheet's Send, or its Yes to hera's question, came to: a
   // sheet that has ended closes, where it is still the one open; the model is
@@ -346,7 +364,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     const stillOpen = over.isOpen(open);
     if (stillOpen) over.close();
     current?.sheetEnded(open.itemId, ended, open.text.chatId);
-    if (stillOpen && ended === "sent" && open.text.chatId !== null) await showChat(open.text.chatId);
+    if (stillOpen && ended === "sent" && open.text.chatId !== null) await showChat(open.itemId, open.text.chatId, true);
   };
   // The letter sheet's Send, which is the model's answer on the version on
   // screen: once the flow has taken it the sheet closes, and the model goes
@@ -451,7 +469,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // this one's place (ui/chat/ChatScreen.tsx), for the chat as this screen's
   // model shows it, in the pass this screen walks.
   if (screen !== null && screen.item.kind === "chat") {
-    return <ChatScreen session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} push={props.push} over={props.over}
+    return <ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}
+      push={props.push} over={props.over}
       onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
   }
 
@@ -469,7 +488,17 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const openChat = async (item: Item): Promise<void> => {
     const opened = await session.flow.openChat(item);
     if (opened.type === "refused") return session.line.set(opened.line);
-    await showChat(opened.chatId);
+    await showChat(item.id, opened.chatId, false);
+  };
+  // The menu's Chat with the session (S7.8; C3.4): hera opens the chat of
+  // the session that asks the item, or makes it, with nothing typed and
+  // nothing held, and it is pushed. No chat comes with the line to show.
+  const chatWithSession = async (item: Item): Promise<void> => {
+    const asking = paneSession(item);
+    if (asking === null) return;
+    const opened = await session.startChat(asking);
+    if (opened.chatId !== null) return showChat(item.id, opened.chatId, false);
+    if (opened.line !== null) session.line.set(opened.line);
   };
   // The bar's Chat, as escapeAction decides it: the session's chat, opened
   // with nothing typed; or Chat about this, the model's held Chat on the
@@ -489,7 +518,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       case "heldChat":
         void during(async () => {
           const held = await current.chatAboutThis();
-          if (held !== null && held.chatId !== null) await showChat(held.chatId);
+          if (held !== null && held.chatId !== null) await showChat(screen.item.id, held.chatId, true);
         });
         return;
       default:
@@ -536,7 +565,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       case "read": return void current?.markRead(false);
       case "noise": return void current?.markRead(true);
       case "copy": return void (shownId === null ? undefined : copyText(shownId));
-      case "chat": return void (screen === null ? undefined : during(() => openChat(screen.item)));
+      case "chat": return void (screen === null ? undefined : during(() => chatWithSession(screen.item)));
       case "drop": return void over.open(view, { kind: "drop" }, from);
     }
   };
@@ -613,7 +642,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         )}
       </div>
       {screen !== null && (
-        <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} actions={actions} />
+        <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} />
       )}
       {drawSheet()}
     </div>

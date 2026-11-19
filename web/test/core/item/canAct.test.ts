@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { deviceCanAct, isRefusing, optionAtDigit } from "../../../src/core/item/canAct";
 import type { UndoOutcome } from "../../../src/core/item/answerFlow";
-import { chatAction, heldChatReturns, replyAction } from "../../../src/core/item/escapeAction";
+import { chatAction, chatPush, heldChatReturns, replyAction } from "../../../src/core/item/escapeAction";
 import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
@@ -204,5 +204,37 @@ describe("what Reply and Chat do, and what the device can act on", () => {
     expect(at([], 0)).toBeNull();
     // The option is given as it stands, enabled or not: the caller judges that.
     expect(optionAtDigit([{ ...option("Off"), key: "1", enabled: false }], 0)?.enabled).toBe(false);
+  });
+});
+
+// The chat plan's Task 17 (the pre-flight's D29 and D9, W2's Q23): the push
+// of a chat that an item's screen asked hera for. It is made after hera
+// answered, so only while the screen still shows the item the press was made
+// on, nothing covers it, and the page may show Positron text; it says that
+// an item's screen lies beneath; and only a held Chat leaves the record by
+// which its Undo comes back to the item.
+describe("the chat an item's screen pushes over itself", () => {
+  const b = "qna:4e7a1c9b0d2f", c = "chat:c3d4e5f6-1794010000", a = "qna:2b3b5c56de32";
+  const asked = { itemId: b, chatId: c, held: false, shownId: b, covered: false, shows: true };
+
+  it("theStateNamesTheChatAndThatAnItemsScreenLiesBeneath", () => {
+    expect(chatPush(asked)).toEqual({ state: { v: 1, item_id: c, from: "item" }, pushed: null });
+  });
+
+  it("onlyAHeldChatLeavesTheRecordItsUndoReturnsBy", () => {
+    const held = chatPush({ ...asked, held: true });
+    expect(held).toEqual({ state: { v: 1, item_id: c, from: "item" }, pushed: { itemId: b, chatId: c } });
+    // That record is the one the Undo of the held Chat goes back by.
+    expect(heldChatReturns(held!.pushed, { target: b, chatId: c, itemScreenBeneath: true, outcome: { type: "undone" } })).toBe(true);
+    expect(heldChatReturns(chatPush(asked)!.pushed, { target: b, chatId: c, itemScreenBeneath: true, outcome: { type: "undone" } })).toBe(false);
+  });
+
+  it("nothingIsPushedOnceTheScreenShowsAnotherItemIsCoveredOrThePageMayShowNoPositronText", () => {
+    for (const held of [false, true]) {
+      expect(chatPush({ ...asked, held, shownId: a }), "the pass shows another item").toBeNull();
+      expect(chatPush({ ...asked, held, shownId: null }), "the pass has ended, or the screen has gone").toBeNull();
+      expect(chatPush({ ...asked, held, covered: true }), "a screen was pushed over the item").toBeNull();
+      expect(chatPush({ ...asked, held, shows: false }), "the page is hidden, or idle").toBeNull();
+    }
   });
 });

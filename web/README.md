@@ -1523,6 +1523,29 @@ name, and what he finds wrong is fixed in the next phase.
 | 4 | Have the session ask it again (`dev-fleet menu dev-menu`), answer by a tap, and tap Undo inside the hold | The question is back on screen with its options, and its pane is untouched: the menu still stands there | | |
 | 5 | Swipe a routine row to the right, to its end, and read the label before lifting the finger | Before the finger lifts, the row's edge names the answer the swipe would give: its key, its words, and the star where hera recommends it | | |
 
+## W3: the chat
+
+The phase's record is written when the phase ends. What it leaves is
+noted here as it is decided.
+
+### What W3 leaves
+
+- **On a question pinned over a chat's composer.** The pinned panel offers
+  the question's options, Show new version, Next once the question has left
+  the stream, Reply by the one-line text sheet, Chat where it is held (Chat
+  about this, and No, then chat), and Pane. It does not offer More options
+  and Drop (the pre-flight's ruling D21), nor Not a question, a steward's
+  letter sheet (its Reply with a condition) and a steward's More: the bar
+  draws no control for any of them there, and past four options it shows the
+  four the item's own bar shows. The item's own screen has them all, opened
+  from its row. They wait for W7's parity pass, or for W4, when a session's
+  detail pins the same panels.
+- **The pinned panels take what room they need.** Collapsed while John
+  writes, each is its question's line and its bar; whole, several of them
+  with many options can leave the list little room on a short window. The
+  native panel scrolled its texts over its bar there; here nothing of the
+  bottom scrolls. A finding for John's W3 row on the phone, not ruled on.
+
 ## Spikes
 
 | Spike | Must show | Result | Date |

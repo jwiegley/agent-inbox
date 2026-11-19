@@ -8,10 +8,12 @@
 // `rows`: no script sets a height (4.5), so a line is what a line feed
 // ends, and a long line that wraps is one.
 //
-// A control of the bottom that starts a write, Send, a chip, a quick reply
-// and a confirmation's Send, is held from the press until the write has its
-// answer, whatever that is (`BottomWrites`): the write is begun inside the
-// press, after the tap was taken, and one press begins one write. That the
+// A control of the bottom that starts a write, Send, a chip, a quick reply,
+// a confirmation's Send, and on a question pinned over the composer an
+// option and Chat about this, is held from the press until the write has
+// its answer, whatever that is (`BottomWrites`): the write is begun inside
+// the press, after the tap was taken where the write takes one, and one
+// press begins one write. That the
 // controls wait once the bottom has moved is the model's own (still.ts), in
 // its view.
 import { Cell } from "../observe";

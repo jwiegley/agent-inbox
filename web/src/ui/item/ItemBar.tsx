@@ -6,15 +6,15 @@
 // Pane is not drawn for an item no session asks, which has no pane.
 //
 // More opens the menu (S6.9): Mark read, Not a question, Copy id, Chat with
-// the session where the item's Chat opens that session's chat with nothing
-// typed, and a steward question's Drop where the gateway enables it. Which of
+// the session for any item that is no chat and that a session asks (S7.8),
+// and a steward question's Drop where the gateway enables it. Which of
 // them an item has is `itemMenu`'s to say, here, as the native menu had it;
 // what each does is the screen's. Which entry takes the focus as the menu
 // opens is said here too (menuFocus): Copy id, which starts no write.
 //
 // It is a function of its props and keeps nothing.
 import type { VNode } from "preact";
-import { chatAction } from "../../core/item/escapeAction";
+import { paneSession } from "../../core/item/canAct";
 import * as L from "../../core/lines";
 import { isChatId } from "../../core/wire/item";
 import type { Item } from "../../core/wire/item";
@@ -32,7 +32,10 @@ export interface MenuEntry { act: MenuAct; name: string; enabled: boolean; dange
 //   the item is in the stream. hera refuses every read of a chat, which
 //   leaves with Done for now (`use_done`).
 // - Copy id, always.
-// - Chat with the session, where Chat opens the session's chat and types nothing (escapeAction.ts).
+// - Chat with the session, on anything but a chat that a session asks: the
+//   chat of that session, which hera opens or makes with nothing typed and
+//   nothing held (C3.4's `POST /v1/chats`), whatever the item's own Chat
+//   does. A chat is its session's chat already.
 // - Drop, for a steward's question whose Drop the gateway enables, while the item is in the stream.
 export function itemMenu(item: Item): MenuEntry[] {
   const inStream = item.stream !== null;
@@ -41,7 +44,7 @@ export function itemMenu(item: Item): MenuEntry[] {
   if (!chat) entries.push({ act: "read", name: L.markReadAction, enabled: inStream, danger: false });
   if (item.kind !== "notice" && !chat) entries.push({ act: "noise", name: L.notAQuestionAction, enabled: inStream, danger: false });
   entries.push({ act: "copy", name: L.copyIdAction, enabled: true, danger: false });
-  if (chatAction(item) === "openChat") entries.push({ act: "chat", name: L.chatWithSession, enabled: true, danger: false });
+  if (!chat && paneSession(item) !== null) entries.push({ act: "chat", name: L.chatWithSession, enabled: true, danger: false });
   if (item.source === "steward" && item.escapes.drop?.enabled === true) entries.push({ act: "drop", name: L.dropQuestion, enabled: inStream, danger: true });
   return entries;
 }

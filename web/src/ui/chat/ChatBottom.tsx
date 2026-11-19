@@ -1,8 +1,9 @@
-// The chat's pinned bottom (the system design's S7.2 and S7.4; the
+// The chat's pinned bottom (the system design's S7.1, S7.2 and S7.4; the
 // look-and-feel addendum, 3.2, 4.2, 4.5 and section 8), under the list:
-// the chat's own chips, John's own quick replies, and the look's panel with
-// the composer and what stands under it. `chatPanel` of ChatView.swift,
-// carried as a drawing.
+// the open questions of the chat's session, each on its panel
+// (PinnedQuestions.tsx), which the screen hands in; the chat's own chips;
+// John's own quick replies; and the look's panel with the composer and what
+// stands under it. `chatPanel` of ChatView.swift, carried as a drawing.
 //
 // What the panel holds is the model's to say, by the view's bottom:
 //
@@ -29,7 +30,7 @@
 //
 // Every press is handed in: the screen wires each to core. It is a function
 // of its props and keeps nothing.
-import type { Ref, VNode } from "preact";
+import type { ComponentChildren, Ref, VNode } from "preact";
 import { leaveWord, offersNotAQuestion } from "../../core/chat/bottom";
 import type { ChatView } from "../../core/chat/model";
 import type { OwnReplies } from "../../core/chat/replies";
@@ -45,6 +46,8 @@ export interface ChatBottomProps {
   replies: OwnReplies;
   // A write of the bottom's own is under way.
   sending: boolean;
+  // The questions pinned over the composer, drawn: they stand first, over the chips.
+  pinned?: ComponentChildren;
   // The composer's field, for the screen that puts the focus in it and takes it out.
   composerRef?: Ref<HTMLTextAreaElement>;
   // The listener of a tap on a chip or a quick reply of that word.
@@ -79,6 +82,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
   const bottom = view.bottom;
   return (
     <div class="chat-bottom" data-testid="chat-bottom">
+      {props.pinned}
       <Chips words={view.quickReplies} busy={view.waits || props.sending} tap={props.tapWord} />
       <Replies words={props.replies.words} disabled={props.replies.disabled} tap={props.tapWord} />
       {bottom.type === "needsPane" ? (

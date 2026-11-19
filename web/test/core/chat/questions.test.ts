@@ -21,11 +21,12 @@
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
-import { OpenQuestions } from "../../../src/core/chat/questions";
+import { OpenQuestions, offersNext, offersOptions, pinnedBar } from "../../../src/core/chat/questions";
 import type { PinnedQuestion } from "../../../src/core/chat/questions";
 import { BottomStill } from "../../../src/core/chat/still";
 import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
+import { shownScreen } from "../../../src/core/item/itemScreen";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
@@ -118,6 +119,19 @@ function only(): PinnedQuestion {
   const view = questions.view.get();
   if (view.length !== 1 || view[0] === undefined) throw new Error("the view lists " + String(view.length) + " questions");
   return view[0];
+}
+
+// The two questions the view lists.
+function only2(): [PinnedQuestion, PinnedQuestion] {
+  const view = questions.view.get();
+  const [first, second] = view;
+  if (view.length !== 2 || first === undefined || second === undefined) throw new Error("the view lists " + String(view.length) + " questions");
+  return [first, second];
+}
+
+// The screen of `question` as the item's own screen lays it out for `size`, at the cases' clock, hera heard.
+function shownScreenOf(question: PinnedQuestion, size: "standard" | "large"): PinnedQuestion["screen"] {
+  return shownScreen({ item: question.screen.item, version: question.shown?.item ?? null, nowMs: clock.now(), timeZone: "UTC", size, local: session.local.get(), offline: false });
 }
 
 // What a case reads of each question listed: its id and the type of its bar.
@@ -835,5 +849,155 @@ describe("the questions pinned over a chat's composer: DeclaredPollContractTests
       expect(f.requests.slice(sent).filter((r) => r.method !== "GET")).toEqual([]);
       expect(bars()).toEqual([[DECLARED_POLL, "resolved"]]);
     }
+  });
+});
+
+// The chat plan's Task 17 (row X5; the pre-flight's D4, D21 and D29): what a
+// chat's pinned panel offers of its question's bar, and what a press on its
+// Reply or its Chat opens. OpenQuestionsView.swift's `pinned(_:of:)` and
+// DetailPanels' `next`, carried; what W3 leaves out is said in each case.
+describe("the questions pinned over a chat's composer: what a pinned panel offers", () => {
+  const STEWARD_QUESTION = "stq:ingest-steward:ingest-2";
+  // The steward's chat: ares-pipeline's, named as the steward's own.
+  const stewardChat = (): Item => withAsker(chatItem(), { steward: "ingest-steward" });
+
+  it("aPinnedBarKeepsChatOnlyWhereItIsHeldAndStandsStackedInLargeType", async () => {
+    // The router's card: Reply is the text sheet's, Chat is Chat about this. Both stay.
+    await synced([chatItem(), item("c17-poll-r6", { context: null })]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    await drawn(chatItem());
+    const card = only();
+    const bar = pinnedBar(card);
+    if (card.screen.bar.type !== "options" || bar.type !== "options") throw new Error("no options bar");
+    expect([bar.reply, bar.chat, bar.buttons, bar.armed, bar.style]).toEqual([card.screen.bar.reply, card.screen.bar.chat, card.screen.bar.buttons, false, "stacked"]);
+    expect([bar.reply?.enabled, bar.chat?.enabled]).toEqual([true, true]);
+    // In large type the item's own screen lays the options out at full width, behind a Context button: a chat shows no context, and the bar stands stacked.
+    const large = shownScreenOf(card, "large");
+    expect([large.bar.type === "options" && large.bar.style, pinnedBar({ screen: large })]).toEqual(["fullWidth", { ...large.bar, style: "stacked" }]);
+    // The plain menu: its Reply and its Chat need the pane. The disabled Reply keeps its reason; a Chat that is not held is not drawn.
+    await synced([chatItem(), poll()]);
+    await drawn(chatItem());
+    const menu = pinnedBar(only());
+    if (menu.type !== "options") throw new Error("no options bar");
+    expect([menu.reply, menu.chat]).toEqual([{ title: "Reply", enabled: false, reason: "Needs the pane for now" }, null]);
+    // The permission dialog: No, then chat is held, and stays; the bar arms as on its own screen.
+    await synced([chatItem(), permission()]);
+    await drawn(chatItem());
+    const dialog = pinnedBar(only());
+    if (dialog.type !== "options") throw new Error("no options bar");
+    expect([dialog.chat?.title, dialog.chat?.enabled, dialog.armed]).toEqual(["Chat (No, then chat)", true, true]);
+  });
+
+  // W3 offers on a pinned panel neither a steward's letter sheet nor its More, nor the sheet of every option (the pre-flight's D21): the bar draws no control for them.
+  it("aStewardsPinnedBarHasNoLetterReplyNoMoreAndNoChatThatWouldOpenThisChat", async () => {
+    const steward = item("steward-ready", { context: null });
+    await synced([stewardChat(), steward]);
+    f.on("GET", wholeOf(STEWARD_QUESTION), whole("steward-ready", "THE QUESTION'S CONTEXT"));
+    await drawn(stewardChat());
+    const question = only();
+    if (question.screen.bar.type !== "options") throw new Error("no options bar");
+    expect([question.id, question.screen.bar.reply?.enabled, question.screen.bar.chat?.enabled, question.screen.bar.more?.enabled]).toEqual([STEWARD_QUESTION, true, true, true]);
+    const bar = pinnedBar(question);
+    expect(bar).toEqual({ ...question.screen.bar, reply: null, chat: null, more: null, moreSheet: null });
+    // Past four options the pinned bar shows the four the item's bar shows, and offers no sheet of the rest.
+    const first = poll().options![0]!;
+    const many = poll({ options: [1, 2, 3, 4, 5].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: false })) });
+    await synced([chatItem(), many]);
+    f.on("GET", wholeOf(POLL), { status: 200, json: { item: { ...(JSON.parse(fixture("c17-poll")) as Record<string, unknown>), options: many.options, context: "C" } } });
+    await drawn(chatItem());
+    const five = only();
+    if (five.screen.bar.type !== "options") throw new Error("no options bar");
+    const shown = pinnedBar(five);
+    expect([five.screen.bar.moreSheet?.length, shown.type === "options" && shown.moreSheet, shown.type === "options" && shown.buttons.map((button) => button.key)]).toEqual([5, null, ["1", "2", "3", "4"]]);
+    // A steward that has not read its labels: the options disabled under the reason, and no More.
+    const unread = item("c17-steward", { context: null });
+    const chat = withAsker(chatItem(), { steward: "nix-steward" });
+    await synced([chat, unread]);
+    f.on("GET", wholeOf(unread.id), whole("c17-steward", "C"));
+    await drawn(chat);
+    const waiting = only();
+    expect(waiting.screen.bar.type).toBe("stewardNotReady");
+    expect(pinnedBar(waiting)).toEqual({ ...waiting.screen.bar, more: null });
+  });
+
+  it("everyOtherBarIsPinnedAsItIs", async () => {
+    await drawn(chatItem());
+    const question = only();
+    for (const bar of [{ type: "needsPane", reason: "Answer in the pane." }, { type: "settled", line: "Sending 1" }, { type: "resolved", line: "Answered in the pane: 2" },
+      { type: "changed" }, { type: "loading" }] as const) expect(pinnedBar({ screen: { ...question.screen, bar } }), bar.type).toBe(bar);
+  });
+
+  // A resolved question's Next is the chat's own way on; collapsed, while John writes, its panel has none: the Next under the composer is the same one.
+  it("aResolvedQuestionsNextIsOfferedOnlyWhileItsPanelIsWhole", () => {
+    const resolved = { type: "resolved", line: "Answered in the pane: 2" } as const;
+    expect(offersNext({ screen: { bar: resolved }, collapsed: null })).toBe(true);
+    expect(offersNext({ screen: { bar: resolved }, collapsed: { command: null, wholeQuestion: false } })).toBe(false);
+    for (const bar of [{ type: "settled", line: "Sending 1" }, { type: "changed" }, { type: "loading" }, { type: "needsPane", reason: "x" }] as const)
+      expect(offersNext({ screen: { bar }, collapsed: null }), bar.type).toBe(false);
+  });
+
+  // John's own quick replies give way while a pinned panel offers options (core/chat/replies.ts): the screen asks here.
+  it("thePinnedPanelsOfferOptionsWhileOneOfThemHasAnOptionsBar", async () => {
+    expect(offersOptions([])).toBe(false);
+    await drawn(chatItem());
+    expect([only().screen.bar.type, offersOptions(questions.view.get())]).toEqual(["options", true]);
+    // Answered: the bar says where the answer is, and no panel offers options.
+    f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+    await questions.tapOption(POLL, "1");
+    questions.refresh(chatItem(), false);
+    expect([only().screen.bar.type, offersOptions(questions.view.get())]).toEqual(["settled", false]);
+  });
+
+  describe("what a press on Reply or Chat opens", () => {
+    beforeEach(async () => {
+      await synced([chatItem(), item("c17-poll-r6", { context: null }), permission()]);
+      f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+    });
+
+    it("replyOpensTheTextSheetAndChatWhatItsQuestionHolds", async () => {
+      await drawn(chatItem());
+      expect(bars().map((bar) => bar[0])).toEqual([POLL, PERMISSION]);
+      expect([questions.opens(POLL, "reply"), questions.opens(POLL, "chat")]).toEqual(["replySheet", "chatAbout"]);
+      // The dialog has no Reply, and its Chat is No, then chat's sheet.
+      expect([questions.opens(PERMISSION, "reply"), questions.opens(PERMISSION, "chat")]).toEqual([null, "noThenChatSheet"]);
+      // A question the view does not list opens nothing.
+      expect([questions.opens("qna:000000000001", "reply"), questions.opens("qna:000000000001", "chat")]).toEqual([null, null]);
+      expect(posts()).toEqual([]);
+    });
+
+    // The pre-flight's D4: the pinned Chat and Reply openings refuse inside the wait.
+    it("nothingOpensWhileTheBottomsControlsWait", async () => {
+      questions.refresh(chatItem(), false);
+      await settle();
+      expect(only2().map((question) => question.waits)).toEqual([true, true]);
+      expect([questions.opens(POLL, "reply"), questions.opens(POLL, "chat"), questions.opens(PERMISSION, "chat")]).toEqual([null, null, null]);
+      await clock.advance(SETTLE_MS);
+      expect([questions.opens(POLL, "reply"), questions.opens(POLL, "chat"), questions.opens(PERMISSION, "chat")]).toEqual(["replySheet", "chatAbout", "noThenChatSheet"]);
+      // Whatever else shares the bottom moved it: the openings wait anew.
+      still.moved();
+      expect([questions.opens(POLL, "reply"), questions.opens(PERMISSION, "chat")]).toEqual([null, null]);
+    });
+
+    it("aStewardsLetterReplyAndAChatThatWouldOpenThisChatOpenNothing", async () => {
+      const steward = item("steward-ready", { context: null });
+      await synced([stewardChat(), steward]);
+      f.on("GET", wholeOf(STEWARD_QUESTION), whole("steward-ready", "THE QUESTION'S CONTEXT"));
+      await drawn(stewardChat());
+      expect(only().id).toBe(STEWARD_QUESTION);
+      expect([questions.opens(STEWARD_QUESTION, "reply"), questions.opens(STEWARD_QUESTION, "chat")]).toEqual([null, null]);
+    });
+
+    it("aWithheldVersionAndAClosedListOpenNothing", async () => {
+      await synced([chatItem(), item("c17-positron", { context: null, asker: { ...item("c17-positron").asker, session_id: SESSION } })]);
+      await drawn(chatItem());
+      expect([only().id, only().shown]).toEqual([POSITRON, null]);
+      expect([questions.opens(POSITRON, "reply"), questions.opens(POSITRON, "chat")]).toEqual([null, null]);
+      await synced([chatItem(), item("c17-poll-r6", { context: null })]);
+      f.on("GET", wholeOf(POLL), whole("c17-poll-r6", "THE POLL'S CONTEXT"));
+      await drawn(chatItem());
+      expect(questions.opens(POLL, "reply")).toBe("replySheet");
+      questions.close();
+      expect([questions.opens(POLL, "reply"), questions.opens(POLL, "chat")]).toEqual([null, null]);
+    });
   });
 });

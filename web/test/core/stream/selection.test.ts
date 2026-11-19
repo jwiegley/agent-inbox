@@ -168,7 +168,7 @@ describe("the stream's selection and its keys (section 8)", () => {
     expect(sel.effect({ type: "choose", index: 2 }, p)).toEqual({ type: "answer", id: draft.id, key: "3" });
   });
 
-  it("eMarksANoticeOrAQuestionReadAndDoesNothingOnAChat", () => {
+  it("eMarksANoticeOrAQuestionReadAndIsDoneForNowOnAChat", () => {
     const chat = item("c17-poll", { id: CHAT, kind: "chat", stream: "rest", options: null });
     const { model, byId } = modelOf([item("c17-poll"), item("notice-stall"), chat]);
     const sel = new StreamSelection();
@@ -179,7 +179,38 @@ describe("the stream's selection and its keys (section 8)", () => {
     sel.selected.set(NOTICE);
     expect(sel.effect({ type: "markReadOrDone" }, p)).toEqual({ type: "read", id: NOTICE });
     sel.selected.set(CHAT);
-    expect(sel.effect({ type: "markReadOrDone" }, p)).toBeNull();                                           // a chat's Done for now is the chat's own
+    expect(sel.effect({ type: "markReadOrDone" }, p)).toEqual({ type: "done", id: CHAT });                  // hera refuses every read of a chat: it leaves with Done for now
+  });
+
+  // The chat plan's Task 17 (row X6; the pre-flight's D16): E on a selected
+  // chat's row is Done for now, a write as Mark read is, and so held to the
+  // same rule: only with the focus inside the selected row, that row on
+  // screen, and not just drawn anew; otherwise the key selects the row.
+  it("eOnASelectedChatIsDoneForNow", () => {
+    const chat = item("prose-chat"), notice = item("notice-stall");
+    const { model, byId } = modelOf([chat, notice]);
+    const sel = new StreamSelection();
+    const at = (focused: string | null, inView: boolean, changed: boolean = false) => ({ model, openGroups: new Set<string>(), item: (id: string) => byId.get(id) ?? null,
+      local: NO_MARKS, unreachable: () => false, changed: () => changed, focused: () => focused, inView: () => inView });
+    const e: KeyAction = { type: "markReadOrDone" };
+    sel.selected.set(chat.id);
+    expect(sel.effect(e, at(chat.id, true))).toEqual({ type: "done", id: "chat:0a1b2c3d-1794000000" });
+    // The focus on another row or nowhere, the row scrolled out of the scroller's box, or the row just drawn anew: the key selects the row and writes nothing.
+    for (const focused of [notice.id, null]) expect(sel.effect(e, at(focused, true)), String(focused)).toEqual({ type: "select", id: chat.id });
+    expect(sel.effect(e, at(chat.id, false))).toEqual({ type: "select", id: chat.id });
+    expect(sel.effect(e, at(chat.id, true, true))).toEqual({ type: "select", id: chat.id });
+    // A chat by its kind that is no chat by its id is marked read, as hera takes it.
+    const page = item("prose-chat", { id: "page:fedcba9876543210fedcba9876543210" });
+    const paged = modelOf([page, notice]);
+    const other = new StreamSelection();
+    other.selected.set(page.id);
+    expect(other.effect(e, { ...at(page.id, true), model: paged.model, item: (id: string) => paged.byId.get(id) ?? null })).toEqual({ type: "read", id: page.id });
+    // With the notice selected it is still Mark read.
+    sel.selected.set(notice.id);
+    expect(sel.effect(e, at(notice.id, true))).toEqual({ type: "read", id: NOTICE });
+    // With no row selected E does nothing.
+    sel.selected.set(null);
+    expect(sel.effect(e, at(chat.id, true))).toBeNull();
   });
 
   // The screens' review, U14 (ruling Q4): a key that writes, an answer's or

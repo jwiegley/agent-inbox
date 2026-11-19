@@ -219,7 +219,7 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   await page.getByTestId("menu-chat").click();
   await expect(later).toHaveAttribute("data-view", "chat");
   await expect(page).toHaveURL(/\/item\/[0-9a-f]{16}$/);
-  expect(await state()).toEqual({ v: 1, item_id: expect.stringMatching(/^chat:[0-9a-f]{8}-\d+$/) });
+  expect(await state()).toEqual({ v: 1, item_id: expect.stringMatching(/^chat:[0-9a-f]{8}-\d+$/), from: "item" });
 });
 
 test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, browserName }, info) => {

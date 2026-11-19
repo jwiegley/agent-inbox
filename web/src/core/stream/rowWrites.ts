@@ -1,7 +1,8 @@
 // The writes a row of the stream starts without being opened (S5.6; the
 // design, section 8): an answer by one of its buttons, by its menu, by a key
-// or by a swipe, Mark read and Not a question. What each is made on, and
-// whether it is made at all, is decided here, in plain code that a test
+// or by a swipe, Mark read, Not a question, and a chat's Done for now by
+// its menu, a swipe or E. What each is made on, and whether it is made at
+// all, is decided here, in plain code that a test
 // drives with a flow of its own; the stream's screen draws, reads the page,
 // and hands each press on (the screens' review, U4).
 //
@@ -21,6 +22,11 @@
 // the drawing itself is, until the next: the purge empties the session's
 // copies, the screen draws again, and the withheld forms take their place.
 //
+// A chat's Done for now is made on the chat as its row is drawn too, and
+// sends no digest: the chat's own item is no version John answers, and the
+// flow is handed the item itself, by which it words the strip's line and
+// withholds a Positron chat's title in it (C3.4; answerFlow.ts).
+//
 // Whether a press is taken: the list's stillness says (stillness.ts), asked
 // at the press whatever the drawing shows; and a row whose write is under
 // way starts no other.
@@ -30,6 +36,7 @@ import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
 import type { AnswerPath } from "../net/endpoints";
 import { Cell } from "../observe";
+import { isChatId } from "../wire/item";
 import type { Item } from "../wire/item";
 import type { LocalState } from "./local";
 import { offeredWrites, rowActions } from "./rowActions";
@@ -46,12 +53,13 @@ export function rowVersion(item: Item): Shown<Item> {
 }
 
 // Where a row's writes go: the flow of the pairing in force, each on the
-// version it is handed. An answer by a swipe is the session's own, which
-// logs it for the rule that turns the full swipe off.
+// version it is handed; a chat's Done for now is handed none, and carries
+// the chat itself. An answer by a swipe is the session's own, which logs it
+// for the rule that turns the full swipe off.
 export interface RowFlow {
   answer: (shown: Shown<Item>, key: string, path: AnswerPath) => Promise<unknown>;
   swipeAnswer: (shown: Shown<Item>, key: string, full: boolean) => Promise<unknown>;
-  write: (op: WriteOp, shown: Shown<Item>) => Promise<unknown>;
+  write: (op: WriteOp, shown: Shown<Item> | null) => Promise<unknown>;
 }
 
 // An item's row as last drawn: the item it was drawn from, and whether it stands in its unreachable host's group.
@@ -117,11 +125,12 @@ export class RowWrites {
   }
 
   // An action of the row of the item `id`, by one of its buttons, by its
-  // menu or by a button a swipe left: an answer, Mark read and Not a
-  // question are done here, where `press` is taken. False for any other
-  // action, which starts no such write and is the screen's own to do. An
-  // answer is never sent as a tap's when it came from a swipe: that is the
-  // session's swipe answer (swipeAnswer).
+  // menu, by a button a swipe left or by a full swipe's release: an answer,
+  // Mark read, Not a question and a chat's Done for now are done here,
+  // where `press` is taken. False for any other action, which starts no
+  // such write and is the screen's own to do. An answer is never sent as a
+  // tap's when it came from a swipe: that is the session's swipe answer
+  // (swipeAnswer).
   act(id: string, action: RowAction, press: RowPress): boolean {
     switch (action.type) {
       case "answer":
@@ -132,6 +141,9 @@ export class RowWrites {
         return true;
       case "notAQuestion":
         this.write(id, { type: "noise" }, press);
+        return true;
+      case "doneForNow":
+        this.done(id, press);
         return true;
       default:
         return false;
@@ -160,6 +172,14 @@ export class RowWrites {
     if (shown !== null) this.#during(id, () => this.#flow.write(op, shown));
   }
 
+  // Done for now on the row of the chat `id` (C3.4): the chat is left as its
+  // row is drawn, under the hold. Nothing for a row whose item is no chat
+  // by its id, of which hera takes no Done for now.
+  done(id: string, press: RowPress): void {
+    const shown = this.#taken(id, press);
+    if (shown !== null && isChatId(shown.item.id)) this.#during(id, () => this.#flow.write({ type: "done", chat: shown.item }, null));
+  }
+
   // Any other write the row of the item `id` starts, as Chat's opening of a
   // chat: `write` is run where `press` is taken, and the row's controls wait
   // until it has ended.
@@ -168,8 +188,8 @@ export class RowWrites {
   }
 
   // What `action` of the key map comes to on the stream (selection.ts), with
-  // the rows as last drawn: an answer and a Mark read are done here, on the
-  // version drawn, and every effect is handed back, since selecting a row,
+  // the rows as last drawn: an answer, a Mark read and a chat's Done for now
+  // are done here, on the version drawn, and every effect is handed back, since selecting a row,
   // opening an item and the undo are the screen's. `p` is what the screen
   // reads for the key: the model, the groups that are open, the device's
   // marks, and where the focus and the selected row are on the page. A row
@@ -183,6 +203,7 @@ export class RowWrites {
     });
     if (effect?.type === "answer") this.answer(effect.id, effect.key, { by: "key" });
     else if (effect?.type === "read") this.write(effect.id, { type: "read" }, { by: "key" });
+    else if (effect?.type === "done") this.done(effect.id, { by: "key" });
     return effect;
   }
 
