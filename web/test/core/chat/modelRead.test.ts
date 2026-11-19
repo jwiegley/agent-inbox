@@ -30,8 +30,6 @@
 //   (`stored`), and the item whole is read as the session reads it (`whole`);
 //   a test answers both from maps, and `trail` tells the reads of the item
 //   among the requests in the order they were made.
-// - At a purge a Positron chat loses its composer's text with its messages
-//   (the pre-flight's D2), where the Swift keeps the composer.
 // - John's own edit of the composer is `typed`, where the Swift's tests set
 //   `draft`.
 // - A send, a chip, Send again and leaving are the model's next part
@@ -274,6 +272,29 @@ describe("the plan's own cases", () => {
     // Once a read has come, hera heard again reads nothing more.
     model.heardHera(); await settle();
     expect(f.requests).toHaveLength(4);
+  });
+
+  // Where reading resumes is said with the page that first lists the chat, whichever read brings it, by the mark its last load read.
+  it("aChatFirstListedByAReadAfterItsLoadResumesAtTheMarkThatLoadRead", async () => {
+    await marks.setLastSeen(CHAT, 2001);
+    f.on("GET", MESSAGES, { fail: true });
+    const model = await open(item("chat-handover"));
+    expect(view(model)).toMatchObject({ listed: false, firstUnreadId: null, line: OPENS });
+    const views: ChatView[] = [];
+    model.view.subscribe((next) => views.push(next));
+    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
+    model.heardHera(); await settle();
+    // The first view that lists the chat says so: no view lists it as read to its end.
+    expect(views.filter((one) => one.listed).map((one) => one.firstUnreadId)).toEqual(["m-2002"]);
+    expect(view(model)).toMatchObject({ listed: true, firstUnreadId: "m-2002" });
+    // The place stands until the next load: neither the mark's own write nor a later read of the listed chat moves it.
+    await model.markSeen();
+    expect(await marks.lastSeen(CHAT)).toBe(2004);
+    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT).slice(2)));
+    model.changed({ messages: [], resynced: true, unread: false }); await settle();
+    expect([ids(model), view(model).firstUnreadId]).toEqual([[JOHNS, "m-2004"], "m-2002"]);
+    await model.load();
+    expect(view(model).firstUnreadId).toBeNull();
   });
 
   it("aMessageOfTheStreamJoinsAPersonalChatByItsIdAndItsHigherRev", async () => {
@@ -539,6 +560,44 @@ describe("the plan's own cases", () => {
     expect(ids(other)).not.toContain(A);
   });
 
+  // The pre-flight's D3 (2) in its other order: hera's list shows the message before its text comes back.
+  it("textThatComesBackUnderTheIdOfAMessageHeraAlreadyListsStaysOutOfTheComposer", async () => {
+    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
+    const model = await open(item("chat-handover"));
+    expect(ids(model)).toContain(JOHNS);
+    model.takeBack("Migrate tonight.", NOT_SENT, JOHNS);
+    expect(view(model)).toMatchObject({ draft: "", line: null, bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"] });
+    await settle();
+    expect(await drafts.get(CHAT)).toBeNull();
+    // What the composer holds, and the line under it, are left as they were.
+    model.typed("typed since");
+    model.takeBack("And when?", NOT_SENT);
+    model.takeBack("Migrate tonight.", null, JOHNS);
+    expect(view(model)).toMatchObject({ draft: "And when?\ntyped since", line: NOT_SENT });
+    // No pair was kept: the same words typed anew are John's own, and stay whatever hera lists.
+    model.typed("Migrate tonight.");
+    model.changed({ messages: [{ ...handover[2]!, rev: 2 }], resynced: false, unread: false });
+    expect(view(model).draft).toBe("Migrate tonight.");
+    model.typed("");
+    await settle();
+    // The same for a text the flow kept for the chat, which a load takes.
+    const positron = await open(item("chat-handover", { positron: true }));
+    flow.messagesTurnedPositron([waiting(JOHNS, CHAT, "Migrate tonight."), waiting(B, CHAT, "And the cache size?")]);
+    await positron.load();
+    expect(view(positron)).toMatchObject({ draft: "And the cache size?", line: NOT_SENT });
+    expect(flow.takeTextsBack(CHAT)).toEqual([]);
+    // A message that was undone is not listed: its words come back, and no pair is kept, since hera has bound the id,
+    // whatever hera says of that id later.
+    const undone = await open(item("chat-handover"));
+    const cancelled: ChatMessage = { ...handover[2]!, message_id: A, text: "Skip the three.", delivery: delivery("cancelled") };
+    undone.changed({ messages: [cancelled], resynced: false, unread: false });
+    expect(ids(undone)).not.toContain(A);
+    undone.takeBack("Skip the three.", NOT_SENT, A);
+    expect(view(undone)).toMatchObject({ draft: "Skip the three.", line: NOT_SENT });
+    undone.changed({ messages: [{ ...cancelled, rev: 2, delivery: delivery("sent") }], resynced: false, unread: false });
+    expect(view(undone)).toMatchObject({ draft: "Skip the three.", line: NOT_SENT });
+  });
+
   it("aChatsLoadTakesTheTextsTheFlowKeptForIt", async () => {
     // A Positron chat's, which the flow keeps in memory when the chat turned Positron with messages waiting (C3.4).
     flow.messagesTurnedPositron([waiting(A, CHAT, "first"), waiting(B, CHAT, "second")]);
@@ -599,8 +658,10 @@ describe("the plan's own cases", () => {
 
   it("aChatThatTurnsPositronWhileItMayBeShownIsReadAtOnceAndAPageOnItsWayIsDropped", async () => {
     const raw = rawMessagesOf(CHAT);
+    await marks.setLastSeen(CHAT, 2001);
     f.on("GET", MESSAGES, page(raw.slice(0, 1)));
     const model = await open(item("chat-handover"));
+    expect(view(model).firstUnreadId).toBeNull();
     // A read of the personal chat is on its way as the chat turns.
     const held = gate("GET", MESSAGES, page(raw.slice(0, 2)));
     model.changed({ messages: [], resynced: true, unread: false });
@@ -610,13 +671,15 @@ describe("the plan's own cases", () => {
     snapshots.set(CHAT, withheldForm(turned));
     wholes.set(CHAT, turned);
     model.changed(NOTHING);
-    expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [] });
+    expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [], firstUnreadId: null });
     f.on("GET", MESSAGES, page(raw));
     held.open();
     await settle();
     expect(trail()).toEqual([MESSAGES, MESSAGES, "/v1/items/" + CHAT, MESSAGES]);
     expect(view(model)).toMatchObject({ positron: true, listed: true, title: "archive-migrate" });
     expect(ids(model)).toEqual(["m-2001", "m-2002", JOHNS, "m-2004"]);
+    // The read that lists it again is no load: reading resumes by the mark the last load read.
+    expect(view(model).firstUnreadId).toBe("m-2002");
   });
 
   it("aChatNoLongerPositronIsAPersonalChatWhoseComposerIsStored", async () => {
@@ -763,22 +826,26 @@ describe("the plan's own cases", () => {
     expect(view(model)).toMatchObject({ title: "Positron item", listed: false, quickReplies: [] });
   });
 
-  // The pre-flight's D2: at a purge a Positron chat's composer goes, with every text that came back to it and its line.
-  it("aPurgeTakesWhatCameBackToAPositronChatsComposerWithItsIdAndItsLine", async () => {
+  // The pre-flight's D2, as John ruled it (J40): his own words for a Positron chat stay in memory through a purge, the text
+  // that came back to its composer with them, under its id and its line.
+  it("aPurgeKeepsWhatCameBackToAPositronChatsComposerWithItsIdAndItsLine", async () => {
     const positron = item("chat-handover", { positron: true });
     f.on("GET", MESSAGES, page(rawMessagesOf(CHAT).slice(0, 2)));
     const model = await open(positron);
     model.takeBack("Migrate tonight.", NOT_SENT, JOHNS);
     expect(view(model)).toMatchObject({ draft: "Migrate tonight.", line: NOT_SENT });
     model.forgetPositronText();
-    expect(view(model)).toMatchObject({ draft: "", line: null });
-    // The pair went too: the same words typed anew are John's own, and stay though hera lists a message under that id.
-    model.typed("Migrate tonight.");
+    expect(view(model)).toMatchObject({ title: "Positron item", listed: false, entries: [], draft: "Migrate tonight.", line: NOT_SENT,
+      bottom: { type: "send" } });
+    await settle();
+    expect(await stored()).not.toMatch(/Migrate tonight/);
+    // The pair stayed too: once the chat is read again and hera's list shows the message of that id, the words are in
+    // the chat, and leave the composer with their line.
     wholes.set(CHAT, positron);
     f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
     await model.load();
     expect(ids(model)).toContain(JOHNS);
-    expect(view(model).draft).toBe("Migrate tonight.");
+    expect(view(model)).toMatchObject({ draft: "", line: null, bottom: { type: "doneForNow" } });
   });
 
   it("aPositronChatReadsNothingWhileThePageMayShowNoPositronText", async () => {
@@ -1098,8 +1165,8 @@ describe("ChatModelContractTests.swift", () => {
   });
 
   // The plan's text of this name first, then the Swift's own chat and values.
-  // At a purge the composer's text goes with the messages (the pre-flight's
-  // D2), where the Swift's stays.
+  // The composer's text stays through the purge, in memory (the pre-flight's
+  // D2, as John ruled it).
   it("forgettingDropsThePositronTextAndLoadingFetchesItAgain", async () => {
     const withheldChat = item("chat-handover", { positron: true, withheld: true });
     wholes.set(CHAT, { ...item("chat-handover"), positron: true });
@@ -1107,15 +1174,17 @@ describe("ChatModelContractTests.swift", () => {
     const model = await open(withheldChat);
     model.typed("half a thought");
     model.forgetPositronText();
-    expect(view(model)).toMatchObject({ title: "Positron item", listed: false, entries: [], quickReplies: [], liveLine: null, draft: "", line: null,
-      firstUnreadId: null, bottom: { type: "doneForNow" } });
+    expect(view(model)).toMatchObject({ title: "Positron item", listed: false, entries: [], quickReplies: [], liveLine: null, draft: "half a thought",
+      line: null, firstUnreadId: null, bottom: { type: "send" } });
     mayShow = false;
     await model.load();
-    expect([trail().length, view(model).listed]).toEqual([2, false]);
+    expect([trail().length, view(model).listed, view(model).draft]).toEqual([2, false, "half a thought"]);
     mayShow = true;
     await model.load();
     expect(trail()).toEqual(["/v1/items/" + CHAT, MESSAGES, "/v1/items/" + CHAT, MESSAGES]);
-    expect(view(model)).toMatchObject({ listed: true, title: "archive-migrate" });
+    expect(view(model)).toMatchObject({ listed: true, title: "archive-migrate", draft: "half a thought" });
+    await settle();
+    expect(await stored()).not.toMatch(/half a thought/);
     // A fetch begun before forgetPositronText() that answers after it changes nothing.
     const held = gate("GET", MESSAGES, page(rawMessagesOf(CHAT)));
     const loading = model.load();
@@ -1139,7 +1208,9 @@ describe("ChatModelContractTests.swift", () => {
     expect([view(c).entries.length, view(c).liveLine, view(c).quickReplies]).toEqual([1, WORKING, ["Yes", "No"]]);
     c.typed("Yes, and");
     c.forgetPositronText();
-    expect([view(c).entries, view(c).liveLine, view(c).draft, view(c).quickReplies]).toEqual([[], null, "", []]);
+    expect([view(c).entries, view(c).liveLine, view(c).draft]).toEqual([[], null, "Yes, and"]);
+    c.typed("");
+    expect(view(c).quickReplies).toEqual([]);
     wholes.set(TALK, positron);
     await c.load();
     expect(view(c).entries).toEqual(shown([reply]));

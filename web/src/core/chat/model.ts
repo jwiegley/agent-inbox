@@ -13,6 +13,12 @@
 // 7.7 point 6). Older pages are read one at a time, from the oldest message
 // placed (`loadEarlier`).
 //
+// Where reading resumes. The first agent message above the mark the last
+// `load` read, said with that load's page and, where the chat was not listed,
+// with the page that lists it, whichever read brings it: a chat that opened
+// offline, or that turned Positron, resumes where that mark says once hera
+// answers. It then stands until the next load.
+//
 // The chat itself. Whose turn it is, the live line, the chips, the marks,
 // the route and the asker follow the session's newest snapshot of the chat
 // (`stored`), chosen against the copy held as an item's are (`mergeDisplay`):
@@ -23,9 +29,11 @@
 // A Positron chat's text (C1.6). It is held only here, in memory, and only
 // while the page may show Positron text: its messages, and the chat itself
 // read whole when the copy held is withheld or behind the session's. No
-// store is read or written for its composer. `forgetPositronText` drops all
-// of it at every purge, the composer's text with it, and whatever a read on
-// its way then brings is dropped by an epoch read before the call. A chat is
+// store is read or written for its composer. `forgetPositronText` drops what
+// hera served of it at every purge, and whatever a read on its way then
+// brings is dropped by an epoch read before the call; John's own words, the
+// composer's text and what came back to it, stay in memory through a purge,
+// and go when the chat's screen closes or the page is loaded anew. A chat is
 // the kind its newest snapshot says: one that turns Positron drops its
 // messages and is listed again only from a fetch, its composer's text kept
 // in memory alone; one that is Positron's no longer is a personal chat from
@@ -36,7 +44,9 @@
 // back to the composer (`takeBack`) stands before what it holds, on a line of
 // its own; one that waited in the outbox comes with its message id, kept with
 // the text until hera's list shows that message, which then takes the text
-// out of the composer again where it still holds exactly that.
+// out of the composer again where it still holds exactly that. A text whose
+// message hera's list shows already does not come back at all: the words are
+// in the chat.
 //
 // The lines. Under the composer stands the line about the last send, or the
 // connection's, a read that failed: the newer of the two, and the other once
@@ -125,7 +135,8 @@ export interface ChatView {
   more: boolean;
   // The entries, oldest first; none while the chat is not listed.
   entries: ChatEntry[];
-  // The first agent message John has not seen, where the chat opens, as of the last load; null when he has seen them all.
+  // The first agent message John has not seen, where the chat opens, by the mark the last load read: as of that load, or
+  // of the page that listed the chat since; null when he has seen them all, and while the chat is not listed.
   firstUnreadId: string | null;
   // The composer's text.
   draft: string;
@@ -199,7 +210,8 @@ export class ChatModel {
   #entries: ChatEntry[] = NO_ENTRIES;
   #listed = false;
   #more = false;
-  // The seq of the last message John had seen, as the last load read it; and whether a load is under way, whose page says where reading resumes.
+  // The seq of the last message John had seen, as the last load read it; and whether a load is under way, whose page
+  // says where reading resumes, as the page that lists a chat not listed does.
   #seen: number | null = null;
   #opening = false;
   #firstUnreadId: string | null = null;
@@ -397,9 +409,11 @@ export class ChatModel {
   // own, and shows `line` as the line about the last send, null clearing it.
   // `id` is the message id the text waited in the outbox under, null for a
   // text that came back from a hold undone: the pair is kept until hera's
-  // list shows a message of that id. The chat is first the kind its newest
-  // snapshot says, so that text that comes back as the chat turns Positron,
-  // before the model was handed the change, is not stored.
+  // list shows a message of that id, and a text whose message the list shows
+  // already is not put back, the composer and its line staying as they were.
+  // The chat is first the kind its newest snapshot says, so that text that
+  // comes back as the chat turns Positron, before the model was handed the
+  // change, is not stored.
   takeBack(text: string, line: string | null, id: string | null = null): void {
     if (this.#closed) return;
     const fetch = this.#takeSnapshot();
@@ -408,13 +422,14 @@ export class ChatModel {
     this.#set();
   }
 
-  // The purge of Positron text (C1.6), for a Positron chat alone: its
-  // messages go, John's own among them, and the chat's text set, the live
-  // line and the chips included; the composer's text goes, with every text
-  // kept under a message id and the line about the last send; the chat is
-  // not listed until a load once the page may show its text again; and a
-  // read on its way is dropped when it comes back. Any other chat is left
-  // as it is.
+  // The purge of Positron text (C1.6), for a Positron chat alone: what
+  // hera served of it goes, its messages, John's own among them, and the
+  // chat's text set, the live line and the chips included; the chat is not
+  // listed until a load once the page may show its text again; and a read
+  // on its way is dropped when it comes back. John's own words stay, in
+  // memory, as no store keeps them: the composer's text, every text kept
+  // under a message id, and the line about the last send. Any other chat is
+  // left as it is.
   forgetPositronText(): void {
     if (this.#closed || !this.#chat.positron) return;
     this.#holdsText = false;
@@ -422,10 +437,6 @@ export class ChatModel {
     this.#fetchFailed = false;
     this.#dropMessages();
     if (!this.#chat.withheld) this.#chat = withheldForm(this.#chat);
-    // No store keeps a Positron chat's draft: there is nothing to delete.
-    this.#draft = "";
-    this.#kept.clear();
-    this.#setSendLine(null);
     this.#set();
   }
 
@@ -564,8 +575,13 @@ export class ChatModel {
   // A page came: its readable messages are the chat's, with what the stream
   // brought while it was on its way, the higher `rev` of each standing;
   // `more` is the page's; the chat is listed; and the connection's line
-  // goes.
+  // goes. A load's page says where reading resumes, and so does the page
+  // that lists a chat not listed, whichever read brings it: the page of a
+  // read made again after the load's own got no answer, or after the chat
+  // turned Positron, is where the chat opens, and the mark the last load
+  // read still says what John has seen.
   #landed(page: MessagesPage, meanwhile: ReadonlyMap<string, ChatMessage>): void {
+    const opens = this.#opening || !this.#listed;
     const messages = new Map<string, ChatMessage>();
     for (const message of page.messages) if (message !== null) keepNewer(messages, message);
     for (const message of meanwhile.values()) keepNewer(messages, message);
@@ -574,7 +590,7 @@ export class ChatModel {
     this.#listed = true;
     this.#setConnectionLine(null);
     this.#relist();
-    if (this.#opening) this.#resume();
+    if (opens) this.#resume();
   }
 
   // One read of the page placed before the message whose seq is `before`.
@@ -680,9 +696,18 @@ export class ChatModel {
   // Puts `text` before what the composer holds, on a line of its own, with
   // `line` as the line about the last send; and keeps the text under `id`,
   // the message id it waited in the outbox under, where it has one.
+  //
+  // Where the chat already holds hera's message of that id, no pair is kept,
+  // as none is once the messages change (`#relist`): hera has bound the id.
+  // A message hera lists has the words in the chat, so nothing is put back
+  // and the composer and its line stay as they were: `Not sent` is never
+  // said of a message the list shows. One that was undone is not listed,
+  // and its words go back to the composer.
   #putBack(text: string, line: string | null, id: string | null): void {
+    const held = id === null ? undefined : this.#messages.get(id);
+    if (held !== undefined && held.delivery?.state !== "cancelled") return;
     this.#setDraft(this.#draft === "" ? text : text + "\n" + this.#draft);
-    if (id !== null) this.#kept.set(id, text);
+    if (id !== null && held === undefined) this.#kept.set(id, text);
     this.#setSendLine(line);
   }
 
