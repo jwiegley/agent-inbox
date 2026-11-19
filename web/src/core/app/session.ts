@@ -1,7 +1,7 @@
 // One session for a pairing (the design, 7.3, 7.4, D14, P9 and section 8):
 // what the stream's and the item's screens stand on, from a pairing's open to
 // its end. Of the native InboxApp it ports the refresh, the item read whole,
-// the links, the swipes' log, the purge, presence and the tick.
+// the links, the swipes' log, the purge, presence, the tick and the chats.
 //
 // The stream's items. The cache keeps the unread stream alone, and deletes an
 // item that leaves it (7.3). So the session keeps, in memory, the snapshot of
@@ -78,15 +78,44 @@
 // for each entry as it is read under the lock at a send, for what is sent
 // (item/answerFlow.ts).
 //
+// The chats (the system design's S7.8; the design, 7.3, 7.5 and P9). A chat
+// has one model in a tab (chat/model.ts), made when its first screen takes it
+// and kept while a screen holds it, and after that while a message it sent is
+// still in its hold, so that the Undo of that hold still reaches its
+// composer. The session is what a model stands on: its snapshots, its read
+// of an item whole, its flow, stores and timers, and whether Positron text
+// may be shown. After each change every model hears that hera was heard,
+// and the ones the change names, by a snapshot of their chat, a message of
+// it or as one whose latest word could not be read, and every one after a
+// resync, are handed their own part of it. No store holds a chat's
+// messages: a model reads them from hera. At a purge every model drops what
+// hera served of a Positron chat, and the chats a screen shows read it
+// again once the page may show it (`shows`).
+//
+// A chat that turns Positron (C1.6, C3.4). The cache's write of the chat's
+// first Positron snapshot takes its waiting messages out of the outbox, in
+// the same transaction, and hands them out once; after each change the
+// session hands this device's on to the flow, which gives each text back to
+// its chat's composer, in memory. And the flow asks the session whether a
+// chat is held as Positron before anything of it is sent or stored: by the
+// newest snapshot held, in the stream or out of it, so also where the cache
+// keeps no record of the chat and where this window's write was not the
+// one that swept the outbox.
+//
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
 // from hera itself are checked here, under the same switch: the item read
 // whole, which is the version the item's screen shows, the rows' Positron
 // text, and the item a link's tag names.
+import { ChatModel } from "../chat/model";
+import { openSessionChat } from "../chat/sessionChat";
+import type { SessionChatOpened } from "../chat/sessionChat";
 import { servedDigestDiffers } from "../digest";
 import { AnswerFlow } from "../item/answerFlow";
 import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import type { Shown } from "../item/copies";
+import { heldChatReturns } from "../item/escapeAction";
+import type { HeldChatReturn } from "../item/escapeAction";
 import { holdMs } from "../item/hold";
 import { KeptLetters } from "../item/sheets";
 import { GatewayError } from "../net/client";
@@ -102,15 +131,17 @@ import { PositronTextCache } from "../positron/textCache";
 import type { Cache, CacheSnapshot } from "../store/cache";
 import { DraftStore } from "../store/drafts";
 import { MarksStore } from "../store/marks";
-import { Outbox } from "../store/outbox";
+import { Outbox, entriesOf } from "../store/outbox";
 import { DEFAULT_SETTINGS } from "../store/settings";
 import type { Settings, SettingsStore } from "../store/settings";
 import { TIMING_MAX_AGE_MS, TimingLog } from "../store/timing";
 import type { TimingRecord } from "../store/timing";
+import { unheardLine } from "../stream/freshness";
 import { fullSwipeEnabled } from "../stream/fullSwipe";
 import { NO_MARKS } from "../stream/local";
 import type { LocalState } from "../stream/local";
 import { StreamModel } from "../stream/model";
+import type { ChatMessage } from "../wire/events";
 import type { Health } from "../wire/health";
 import { isTag, newUuid } from "../wire/ids";
 import { withheldForm } from "../wire/item";
@@ -121,15 +152,19 @@ import { formatWireTime } from "../wire/time";
 // What a session is given: the page's database, the client and the cache of
 // the pairing in force, the store of John's settings, the browser's locks and
 // its channel between tabs, the device the pairing made, the zone the page
-// shows its times in, and the clock; and `onFault`, which is handed what a
-// listener of the answer flow's cells threw, a fault of the page's own that
-// the flow keeps from unwinding a write (item/answerFlow.ts). And C5.1's
+// shows its times in, the clock, and the page's timers, by which a chat's
+// model sets its view again once its bottom's controls have waited their
+// time; and `onFault`, which is handed what a listener of the answer flow's
+// cells threw, a fault of the page's own that the flow keeps from unwinding
+// a write (item/answerFlow.ts), and what a chat's model threw as it was
+// handed a change or a purge, which keeps no other chat from it. And C5.1's
 // check, as the engine is given it (net/sync.ts): `checkDigests` says whether
 // it is on, asked before each item, and is off when left out;
 // `onDigestMismatch` is told the id of each item whose served digest is not
 // the one the page computes.
 export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "call">; cache: Cache; settings: SettingsStore; locks: LockPort;
-  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number; onFault?: (error: unknown) => void;
+  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number;
+  setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (id: unknown) => void; onFault?: (error: unknown) => void;
   checkDigests?: () => boolean; onDigestMismatch?: (itemId: string) => void }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
@@ -144,6 +179,12 @@ const LINE_MS = 2_000;
 
 // A read of one item that brought nothing while hera was not heard.
 const NOTHING_READ = { item: null, live: false } as const;
+
+// The connection before the engine has said anything of it: never heard, never synced, nothing wrong.
+const NO_CONNECTION: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
+
+// A chat open in this tab: its one model, and how many screens hold it.
+interface OpenChat { model: ChatModel; screens: number }
 
 // The snapshot as the session may keep it: a Positron item's in its withheld
 // form, whatever hera sent (C1.6), as the cache keeps it.
@@ -183,11 +224,28 @@ export class InboxSession {
   // the next change that reaches hera's head, so that `Stream clear` is never
   // read off a cache that was just replaced or emptied.
   readonly synced = new Cell<boolean>(false);
+  // Whether the page may show Positron text now (C1.6), `holdsText` as a
+  // cell: while the page is visible, and not from an idle purge until John's
+  // next input. A screen pushes a chat only while it is true, so that a call
+  // that comes back once the page is hidden opens no chat that would read
+  // Positron text after the purge; and each time it turns true the Positron
+  // chats that a screen shows are read again.
+  readonly shows = new Cell<boolean>(false);
+  // The held Chat whose chat was pushed over the screen of the item it was
+  // asked on, in memory: null while none was. The screen that pushes a chat
+  // sets it, to null for a chat opened unheld, and the Undo that takes the
+  // screen back to the item clears it (`undoInChat`).
+  readonly heldChatPushed = new Cell<HeldChatReturn | null>(null);
 
   readonly #client: Pick<GatewayClient, "call">;
   readonly #cache: Cache;
   readonly #settingsStore: SettingsStore;
   readonly #now: () => number;
+  readonly #deviceId: string;
+  readonly #timeZone: string;
+  readonly #setTimeout: (fn: () => void, ms: number) => unknown;
+  readonly #clearTimeout: (id: unknown) => void;
+  readonly #fault: (error: unknown) => void;
   readonly #digestsChecked: () => boolean;
   readonly #digestMismatch: (itemId: string) => void;
   readonly #marks: MarksStore;
@@ -212,8 +270,9 @@ export class InboxSession {
   #mayShow = false;
   // What the stream was last updated with: it is never given the same again.
   #fed: { items: Item[]; counts: Counts | null; health: Health | null; local: LocalState } | null = null;
-  // The engine's state by its name, as connectionChanged last said, and whether the page is visible.
+  // The engine's state by its name and its connection, as connectionChanged last said, and whether the page is visible.
   #state: SyncState["name"] = "hidden";
+  #connection: Connection = NO_CONNECTION;
   #visible = false;
   // True from an idle purge until John's next input or the page's next coming to the front: no Positron text is fetched or kept meanwhile.
   #idled = false;
@@ -231,6 +290,8 @@ export class InboxSession {
   #rereading = false;
   // How often each item was marked as superseded since the session began, by id (`marksOf`). Memory only, ids alone.
   readonly #supersessions = new Map<string, number>();
+  // The chats open in this tab, by id: one model each, kept while a screen holds it or a hold of a message it sent is pending.
+  readonly #chats = new Map<string, OpenChat>();
   // Who is told of each item to which hera refused a write because it changed, or whose latest word could not be read (`onItemChanged`).
   readonly #changedListeners = new Set<(itemId: string) => void>();
   // Ends the session's own subscriptions.
@@ -243,6 +304,13 @@ export class InboxSession {
     this.#cache = deps.cache;
     this.#settingsStore = deps.settings;
     this.#now = () => now();
+    this.#deviceId = deps.deviceId;
+    this.#timeZone = deps.timeZone;
+    // The page's timers refuse to run as members of another object: each is called by its own name.
+    const { setTimeout, clearTimeout, onFault } = deps;
+    this.#setTimeout = (fn, ms) => setTimeout(fn, ms);
+    this.#clearTimeout = (id) => clearTimeout(id);
+    this.#fault = (error) => onFault?.(error);
     const { checkDigests, onDigestMismatch } = deps;
     this.#digestsChecked = () => checkDigests !== undefined && checkDigests();
     this.#digestMismatch = (itemId) => onDigestMismatch?.(itemId);
@@ -262,7 +330,9 @@ export class InboxSession {
       now: this.#now, timeZone: deps.timeZone, deviceId: deps.deviceId,
       onUndo: (answerId, target) => this.#undoTold(answerId, target),
       onItemChanged: (itemId) => this.#tellChanged(itemId),
-      onFault: (error) => deps.onFault?.(error),
+      onFault: this.#fault,
+      // By the newest snapshot the session holds of the chat, in the stream or out of it.
+      heldAsPositron: async (chatId) => this.stored(chatId)?.positron === true,
     });
     this.#idle = new IdlePurge(this.#now());
     this.#voice = new PresenceVoice({
@@ -315,8 +385,9 @@ export class InboxSession {
   // the change could not be read (`unread`) is marked as superseded, whether
   // or not the change brought an earlier snapshot of it, as a page of a
   // catch-up may; the stream is updated; the flow is shown the
-  // snapshots it watches and the holds the change brought; and the outbox is
-  // flushed while hera is heard and the page is visible.
+  // snapshots it watches and the holds the change brought; the outbox is
+  // flushed while hera is heard and the page is visible; and the chats are
+  // told (`tellChats`).
   async changed(change: SyncChange): Promise<void> {
     if (this.#closed) return;
     if (change.counts !== null) this.#counts = change.counts;
@@ -334,6 +405,7 @@ export class InboxSession {
     this.flow.itemsChanged(this.#watched(), change.serverTime);
     this.flow.holdsChanged(change.holds, change.serverTime);
     if (this.#state === "live" && this.#visible) this.#flush();
+    this.#tellChats(change);
     // Last, so that a listener's throw keeps nothing above from the change:
     // the screen that shows an item whose latest word could not be read looks
     // again, though nothing of the stream may have changed for it.
@@ -341,12 +413,24 @@ export class InboxSession {
   }
 
   // The engine's state, by its name, with its connection, at each change of
-  // either. The session reads the state alone: hera is heard only while it is
-  // `live`, and each time it becomes so the outbox's due answers go.
-  connectionChanged(state: SyncState["name"], _connection: Connection): void {
+  // either. Hera is heard only while the state is `live`, and each time it
+  // becomes so the outbox's due answers go. The connection is kept for the
+  // line of a call that got no answer (`offlineLine`).
+  connectionChanged(state: SyncState["name"], connection: Connection): void {
     const was = this.#state;
     this.#state = state;
+    this.#connection = connection;
     if (state === "live" && was !== "live") this.#flush();
+  }
+
+  // What a screen says of a call that got no answer (C11.7): the connection's
+  // line as the freshness line would give it out of the state `live`, so the
+  // clock's line, hera's refusal or a fault's where one stands, else
+  // `Offline \u00B7 last synced {time}`, or `Offline` before any sync. It
+  // never reads `Live`, whatever the engine's state: the call was not
+  // answered.
+  offlineLine(): string {
+    return unheardLine(this.#connection, this.#timeZone);
   }
 
   // The newest snapshot seen of the item, in the stream or out of it; null for one the session has not seen.
@@ -426,6 +510,81 @@ export class InboxSession {
       if (this.#mayHoldText()) this.#text.store([fetched], epoch);
       return { item: this.#text.item(id), live };
     }
+  }
+
+  // The one model of `chat` in this tab, for a screen that shows the chat:
+  // made the first time, on `chat` as the screen has it, and the same model
+  // for every screen after, each call counting one screen more, which its
+  // `closeChat` counts off. A chat opened again before its model went keeps
+  // it. Once the session has closed the model given is closed too, and is
+  // not kept: it takes nothing and shows nothing more.
+  openChat(chat: Item): ChatModel {
+    const open = this.#chats.get(chat.id);
+    if (open !== undefined) {
+      open.screens += 1;
+      return open.model;
+    }
+    const model = new ChatModel(chat, {
+      flow: this.flow, outbox: this.#outbox, drafts: this.#drafts, marks: this.#marks,
+      stored: (id) => this.stored(id),
+      whole: (id) => this.whole(id),
+      marksOf: (id) => this.marksOf(id),
+      // Offline is every state of the engine but `live`.
+      offline: () => this.#state !== "live",
+      offlineLine: () => this.offlineLine(),
+      mayShowPositronText: () => this.#mayHoldText(),
+      now: this.#now, timeZone: this.#timeZone,
+      inputNoted: () => this.inputNoted(),
+      setTimeout: this.#setTimeout, clearTimeout: this.#clearTimeout,
+    });
+    if (this.#closed) model.close();
+    else this.#chats.set(chat.id, { model, screens: 1 });
+    return model;
+  }
+
+  // A screen that took the model of the chat `chatId` closed. Once the last
+  // such screen has, the model goes when no hold of a message it sent is
+  // pending: at once, or at the first change after the last of them
+  // settled, so that its own Undo still reaches its composer meanwhile.
+  closeChat(chatId: string): void {
+    const open = this.#chats.get(chatId);
+    if (open === undefined) return;
+    open.screens = Math.max(0, open.screens - 1);
+    this.#releaseChats();
+  }
+
+  // The model the session keeps of the chat `chatId`; null for a chat none is kept of.
+  chatModel(chatId: string): ChatModel | null {
+    return this.#chats.get(chatId)?.model ?? null;
+  }
+
+  // Asks hera for the chat of the session `sessionId` (`POST /v1/chats`,
+  // C3.4): its id with no line, or no chat with the line to show
+  // (chat/sessionChat.ts).
+  startChat(sessionId: string): Promise<SessionChatOpened> {
+    return openSessionChat(this.flow, sessionId, () => this.offlineLine());
+  }
+
+  // Chat was opened on the item `itemId`: a correction of the latest
+  // full-swipe answer to it, within its 10 minutes (S5.6).
+  chatOpenedOn(itemId: string): Promise<void> {
+    return this.#correct(itemId);
+  }
+
+  // Undo, asked on the screen of the chat `chatId`: by the strip's Undo, by
+  // the key, or under a message of John's. The write the strip names is
+  // undone through the flow, and it resolves true where that takes the
+  // screen back to the item beneath the chat (`heldChatReturns`): the Undo
+  // of the held Chat that pushed this chat over that item's screen, while an
+  // item's screen still lies beneath (`itemScreenBeneath`), which took
+  // effect or waits. What was pushed is then pushed no longer. After any
+  // other Undo the screen stays, and so does what was pushed.
+  async undoInChat(chatId: string, itemScreenBeneath: boolean): Promise<boolean> {
+    const target = this.flow.strip.get()?.target ?? null;
+    const outcome = await this.flow.undo();
+    if (target === null || !heldChatReturns(this.heldChatPushed.get(), { target, chatId, itemScreenBeneath, outcome })) return false;
+    this.heldChatPushed.set(null);
+    return true;
   }
 
   // The item a link's tag names (D14), in this order: a tag out of form names
@@ -542,9 +701,10 @@ export class InboxSession {
   }
 
   // The page became visible, or hidden. Visible: the time log runs again, the
-  // idle purge's ten minutes begin anew, and the tab holds its part of the
-  // device's presence. Hidden: the log stops, the Positron text goes, and
-  // hera hears that John left when no other tab is in front (CC-16).
+  // idle purge's ten minutes begin anew, Positron text may be shown again,
+  // and the tab holds its part of the device's presence. Hidden: the log
+  // stops, the Positron text goes, and hera hears that John left when no
+  // other tab is in front (CC-16).
   setVisible(visible: boolean): void {
     if (this.#closed || visible === this.#visible) return;
     this.#visible = visible;
@@ -552,8 +712,10 @@ export class InboxSession {
       this.#idle.noteInput(this.#now());
       this.#idled = false;
       this.timing.resumed();
+      this.#tellShows();
     } else {
       this.timing.paused();
+      this.#tellShows();
       this.purge();
     }
     void this.#voice.setVisible(visible);
@@ -569,6 +731,7 @@ export class InboxSession {
     this.#idled = false;
     this.stream.touched(at);
     this.#voice.touched();
+    this.#tellShows();
   }
 
   // Once a second while the page is visible: the strip's time and the
@@ -588,6 +751,7 @@ export class InboxSession {
     if (!this.#mayHoldText()) return;
     if (this.#idle.due(nowMs)) {
       this.#idled = true;
+      this.#tellShows();
       this.purge();
     } else if (this.#state === "live") {
       this.#fetchRows(nowMs);
@@ -598,7 +762,10 @@ export class InboxSession {
   // is emptied, and begins a new epoch, so that no read on its way keeps
   // anything; the rows' fetch forgets its visit; the flow drops its Positron
   // drafts and withholds the titles in its lines, the strip's among them; the
-  // words kept of a Positron item's letter sheet go; the rows' copies go; and `purges` moves on, for the screens that hold text.
+  // words kept of a Positron item's letter sheet go; the rows' copies go;
+  // every chat's model drops what hera served of a Positron chat, John's own
+  // words for it staying, in memory (chat/model.ts); and `purges` moves on,
+  // for the screens that hold text.
   purge(): void {
     this.#text.purge();
     this.#rows.forget();
@@ -606,19 +773,24 @@ export class InboxSession {
     this.flow.withholdPositronTitles();
     this.letters.forgetPositron();
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
+    for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
     this.purges.set(this.purges.get() + 1);
   }
 
   // The pairing ended, at a revocation or before a replacing pairing's
-  // commit: the flow is closed, the Positron text goes, the voice stops, and
-  // the four stores take no further write. All of it is done before this
-  // returns, with no wait, and nothing moves the session afterwards. The
-  // stores are emptied by the path that ended the pairing.
+  // commit: every chat's model is closed, the flow is closed, the Positron
+  // text goes, the voice stops, and the four stores take no further write.
+  // All of it is done before this returns, with no wait, and nothing moves
+  // the session afterwards. The stores are emptied by the path that ended
+  // the pairing.
   close(): Promise<void> {
     if (this.#closed) return Promise.resolve();
     this.#closed = true;
     for (const end of this.#unsubscribe) end();
     this.#changedListeners.clear();
+    const chats = [...this.#chats.values()];
+    this.#chats.clear();
+    for (const open of chats) open.model.close();
     this.#marks.end();
     this.#drafts.end();
     this.#outbox.end();
@@ -635,6 +807,70 @@ export class InboxSession {
   // Whether the page may hold Positron text now: while it is visible, and not from an idle purge until John's next input.
   #mayHoldText(): boolean {
     return this.#visible && !this.#idled;
+  }
+
+  // Brings `shows` into step with whether the page may hold Positron text,
+  // wherever the page's visibility or its idle spell changed. Each time it
+  // turns true, the Positron chats that a screen shows are read again: a
+  // model kept for its hold alone reads nothing until a screen takes it.
+  #tellShows(): void {
+    const shows = this.#mayHoldText();
+    if (shows === this.shows.get()) return;
+    this.#guarded(() => this.shows.set(shows));
+    if (!shows) return;
+    for (const open of [...this.#chats.values()]) {
+      if (open.screens > 0 && open.model.chat.positron) void open.model.load().catch((error: unknown) => this.#fault(error));
+    }
+  }
+
+  // The chats' part of a change, once the session and the flow have taken
+  // it. The messages the cache's writes took out of the outbox for chats
+  // that turned Positron go to the flow, this device's, oldest first, which
+  // gives each text back to its chat's composer (C1.6, C3.4). Then every
+  // model hears that hera was heard; the ones the change names, by a
+  // snapshot of their chat, a message of it or as one whose latest word
+  // could not be read, and every one after a resync, are handed the change,
+  // each with the messages of its own chat alone. Last, the models no
+  // screen holds whose holds have settled go.
+  #tellChats(change: SyncChange): void {
+    this.#guarded(() => this.flow.messagesTurnedPositron(entriesOf(this.#cache.takeTurnedPositron(), this.#deviceId)));
+    const named = new Set([...change.snapshots.map((snapshot) => snapshot.id), ...change.unread]);
+    const messages = new Map<string, ChatMessage[]>();
+    for (const message of change.messages) {
+      const ofChat = messages.get(message.chat_id);
+      if (ofChat === undefined) messages.set(message.chat_id, [message]);
+      else ofChat.push(message);
+    }
+    const unread = new Set(change.unread);
+    for (const [id, open] of [...this.#chats]) {
+      const own = messages.get(id);
+      this.#guarded(() => {
+        // A model that is handed a change hears hera by it.
+        if (change.resynced || named.has(id) || own !== undefined) open.model.changed({ messages: own ?? [], resynced: change.resynced, unread: unread.has(id) });
+        else open.model.heardHera();
+      });
+    }
+    this.#releaseChats();
+  }
+
+  // Lets go of each model that no screen holds and that has no hold of a message it sent pending: it is closed, and kept no longer.
+  #releaseChats(): void {
+    for (const [id, open] of [...this.#chats]) {
+      if (open.screens > 0 || open.model.pendingHolds > 0) continue;
+      this.#chats.delete(id);
+      open.model.close();
+    }
+  }
+
+  // Runs `step`, and hands what it throws to `onFault`: a listener of a
+  // chat's view, or of `shows`, that throws keeps no other chat, and nothing
+  // else of the session, from a change or a purge.
+  #guarded(step: () => void): void {
+    try {
+      step();
+    } catch (error) {
+      this.#fault(error);
+    }
   }
 
   // Keeps `item` in its place by its own `stream`, unless what is held of
@@ -774,7 +1010,12 @@ export class InboxSession {
     this.stream.update(items, this.#counts, this.#health, local);
   }
 
-  // Sends the outbox's due answers through the flow, one flush at a time: one asked for while another runs goes once that has ended.
+  // Sends the outbox's due entries through the flow, one flush at a time:
+  // one asked for while another runs goes once that has ended. Before each
+  // flush the messages that no longer go by themselves are moved back to
+  // their chats (the design, 7.5: "an older message returns to its
+  // composer"), as the flow's own reading of the outbox also asks at each
+  // tick.
   #flush(): void {
     if (this.#closed) return;
     if (this.#flushing) {
@@ -782,7 +1023,7 @@ export class InboxSession {
       return;
     }
     this.#flushing = true;
-    void this.flow.flush().catch(() => undefined).then(() => {
+    void this.flow.moveExpiredMessages(this.#now()).catch(() => undefined).then(() => this.flow.flush()).catch(() => undefined).then(() => {
       this.#flushing = false;
       if (!this.#flushOwed) return;
       this.#flushOwed = false;

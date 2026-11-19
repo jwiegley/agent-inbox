@@ -5,7 +5,9 @@
 //
 // The first is the plan's own cases; the second this client's own, on what
 // the session tells the flow, the stream and the time log; and the third the
-// coordinator's rulings on the session. The two after them are a Swift
+// coordinator's rulings on the session. After them come the chats of a
+// pairing (the chat plan's Task 13): that plan's own cases, then this
+// client's own on what its pre-flight ruled. The last three are a Swift
 // file's tests translated, each under its Swift name, on a session where the
 // Swift has its app:
 // - The Swift's gateway is its fake, which syncs, holds and serves what
@@ -25,6 +27,13 @@
 // - The Swift's count of the Positron cache is read by what `whole` gives
 //   while the page is hidden: nothing is stored then, so it gives the
 //   cache's copy, and none once the cache is empty.
+// - No store holds a chat's messages (the design, 7.3). What the Swift's
+//   store holds of a chat before its screen opens, hera serves here as the
+//   chat's page, and what the Swift's app hands a model from its store after
+//   a sync is here the messages the change itself brought.
+// - What a message names is what the chat's list drew (the design, 7.7
+//   point 2): a send takes the tap of a record that committed the model's
+//   entries (`tapOn`), where the Swift's model reads its own.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
@@ -32,6 +41,10 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
 import { InboxSession } from "../../../src/core/app/session";
+import { DrawnList } from "../../../src/core/chat/drawn";
+import type { ShownAtTap } from "../../../src/core/chat/drawn";
+import { entryId } from "../../../src/core/chat/entries";
+import type { ChatModel, ChatView } from "../../../src/core/chat/model";
 import { answerBar } from "../../../src/core/item/answerBar";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
@@ -43,13 +56,14 @@ import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
+import { seenKey } from "../../../src/core/store/marks";
 import { OUTBOX_WINDOW_MS, Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
 import type { TimingRecord } from "../../../src/core/store/timing";
 import { navigationTitle, presentRow } from "../../../src/core/stream/row";
 import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
-import { decodeEvent } from "../../../src/core/wire/events";
-import type { Hold } from "../../../src/core/wire/events";
+import { decodeChatMessage, decodeEvent } from "../../../src/core/wire/events";
+import type { ChatMessage, Hold } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { newUuid } from "../../../src/core/wire/ids";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
@@ -57,6 +71,7 @@ import type { Answer, Item, ItemOption, Receipt } from "../../../src/core/wire/i
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
 import { formatWireTime } from "../../../src/core/wire/time";
+import { messagesOf, rawMessagesOf, tapOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
@@ -179,6 +194,8 @@ interface Bench {
   session: InboxSession;
   // The ids the session's check of the served digests found, in order.
   mismatches: string[];
+  // What the session handed to `onFault`, in order.
+  faults: unknown[];
 }
 
 // A session over `db`, a fresh database unless one is given, on a scripted
@@ -186,6 +203,7 @@ interface Bench {
 // device 7c1e2b9a40d3; started on `snapshot`, an empty cache unless given.
 // `prepare` runs on the database before the session is made. C5.1's check of
 // the served digests is on while `checkDigests` says so, and off without it.
+// The session's timers are the clock's.
 async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void>;
   checkDigests?: () => boolean } = {}): Promise<Bench> {
   const db = on.db ?? await openDb(new IDBFactory());
@@ -196,11 +214,12 @@ async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: T
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   const cache = new Cache(db), settings = new SettingsStore(db);
-  const mismatches: string[] = [];
+  const mismatches: string[] = [], faults: unknown[] = [];
   const session = new InboxSession({ db, client, cache, settings, locks: locks.port(), channel: channel.port(), deviceId: DEVICE, timeZone: "UTC",
-    now: clock.now, checkDigests: on.checkDigests, onDigestMismatch: (itemId) => { mismatches.push(itemId); } });
+    now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, checkDigests: on.checkDigests,
+    onDigestMismatch: (itemId) => { mismatches.push(itemId); }, onFault: (error) => { faults.push(error); } });
   await session.start(on.snapshot ?? NO_CACHE);
-  return { db, f, clock, locks, channel, cache, settings, session, mismatches };
+  return { db, f, clock, locks, channel, cache, settings, session, mismatches, faults };
 }
 
 // The page is visible and hera is heard.
@@ -259,6 +278,75 @@ const logged = (b: Bench): Promise<TimingRecord[]> => b.session.timing.records(0
 // Keeps an answer `key` to `to` in the outbox of `db`, given at `givenAtMs` by the path `path`, as an earlier visit left it.
 function waiting(to: Item, givenAtMs: number, path: "swipe" | "screen" = "swipe"): (db: IDBDatabase) => Promise<void> {
   return (db) => new Outbox(db, DEVICE).enqueueAnswer(show(to), { key: "1", condition: null, path, answerId: newUuid(), givenAt: formatWireTime(givenAtMs), holdMs: 3000 });
+}
+
+// The chats the cases open: ingest-worker-3's, stream-basic's item 8;
+// archive-migrate's, the sample chat-handover; and stream-basic's item 9, the
+// prose page, which is a chat by its kind and none by its id.
+const TALK = "chat:48d63b54-1793914207", ARCHIVE = "chat:e6f7a8b9-1794060000", PROSE_PAGE = "page:fedcba9876543210fedcba9876543210";
+// John's held message of archive-migrate's chat, which offers Send again.
+const JOHNS_HELD = "8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b";
+// The path of a chat's messages, read and sent, and of a Send again; the page hera answers a read with.
+const chatOf = (id: string): string => "/v1/chats/" + id + "/messages";
+const resendOf = (id: string, messageId: string): string => chatOf(id) + "/" + messageId + "/resend";
+const chatPage = (messages: unknown[]): Scripted => ({ status: 200, json: { messages, more: false } });
+// The discussion chat's messages that the Swift's fixture log carries, in the
+// order a chat lists them (InboxAppContractTests.swift's `fixtureMessages`),
+// and the page hera serves of them.
+const FIXTURE_MESSAGES = ["m-995", "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a", "m-999"];
+const fixturePage = (): Scripted => chatPage(rawMessagesOf(TALK).filter((one) => FIXTURE_MESSAGES.includes(String((one as { message_id: unknown }).message_id))));
+// The agent's message m-2000 in the discussion chat, the first event after the fixture's head (the Swift's `archiveMigrated`).
+const ARCHIVE_MIGRATED: ChatMessage = decodeChatMessage(parseJson('{"chat_id": "chat:48d63b54-1793914207", "message_id": "m-2000", "seq": 1013, "rev": 1, '
+  + '"from": "agent", "via": null, "device_id": null, "at": "2026-11-07T22:30:00.000Z", "text": "Archive migrated.", "format": "plain", "ask": null, '
+  + '"binding": "9a8b7c6d5e4f3a2b1c0d9e8f", "divider": null, "after_other_input": false, "delivery": null, "withheld": false}'));
+// The Swift's note m-3000, a message of the chat `chatId` that the cases hand to no model of another chat.
+const noteOf = (chatId: string): ChatMessage => ({ ...ARCHIVE_MIGRATED, chat_id: chatId, message_id: "m-3000", seq: 900, at: "2026-11-07T22:19:00.000Z",
+  text: "Read it.", binding: null });
+
+// The lines of a chat the cases name.
+const NOT_SENT = "Not sent \u00B7 Send", QUEUED = "Queued: sends when hera answers", OFFLINE_SINCE = "Offline \u00B7 last synced 22:20";
+const TO_WORKER = "Message to ingest-worker-3 \u00B7 Undo";
+
+// What a chat's model shows, and the ids of what it lists.
+const view = (of: ChatModel): ChatView => of.view.get();
+const listed = (of: ChatModel): string[] => view(of).entries.map(entryId);
+
+// The tap of a list that drew what `of` shows now: a record that committed
+// the view's entries, and whether the chat was listed, and the value a tap
+// takes of it; null for a chat that is not listed.
+function tapOn(of: ChatModel): ShownAtTap | null {
+  const drawn = new DrawnList();
+  drawn.commit(view(of).entries, view(of).listed);
+  return drawn.takeAtTap();
+}
+
+// The session's model of `chat`, taken as a screen takes it, and loaded.
+async function opened(b: Bench, chat: Item): Promise<ChatModel> {
+  const model = b.session.openChat(chat);
+  await model.load();
+  return model;
+}
+
+// How often hera was asked for the chat's messages.
+const readsOf = (b: Bench, id: string): number => sentTo(b.f, "GET", chatOf(id)).length;
+
+// Writes `snapshot` to the pairing's cache as the event `seq` of the stream, as the engine does before it reports the change that brings it.
+async function cached(b: Bench, seq: number, snapshot: Item): Promise<void> {
+  await b.cache.applyEvent(seq, { item: snapshot }, await b.cache.stand());
+}
+
+// Every key of the store `name`; and every record of each of the nine stores, as JSON, by the store's name.
+const keysOf = (db: IDBDatabase, name: string): Promise<IDBValidKey[]> => requested(db.transaction(name).objectStore(name).getAllKeys());
+async function everyStore(b: Bench): Promise<Map<string, string>> {
+  expect(STORES).toHaveLength(9);
+  const kept = new Map<string, string>();
+  for (const name of STORES) kept.set(name, JSON.stringify(await recordsOf(b.db, name)));
+  return kept;
+}
+
+// Keeps the message `text` to `chat` in the outbox of `db`, given at `givenAtMs` under a tap that named no message, as an earlier visit left it.
+function waitingMessage(chat: Item, text: string, givenAtMs: number): (db: IDBDatabase) => Promise<void> {
+  return (db) => new Outbox(db, DEVICE).enqueueMessage(chat, { messageId: newUuid(), text, givenAt: formatWireTime(givenAtMs), holdMs: 3000, tap: tapOf([]) });
 }
 
 // A spy a failed case left on a store's prototype is taken off before the next case.
@@ -1111,6 +1199,387 @@ describe("one session for a pairing: the coordinator's rulings", () => {
   });
 });
 
+describe("the chats of a pairing: the plan's own cases", () => {
+  // Review Focus 5. The plan's text reads `shows` false after a bare
+  // `purge()`. Whether Positron text may be shown is one rule with
+  // `holdsText`, the page visible and no idle purge since John's last input
+  // (the pre-flight's entry for this task), which a bare purge of a visible
+  // page does not turn. So the case purges as the plan has it, for what the
+  // models keep, and then hides the page, which is the purge that turns the
+  // cell. The Undo of the accepted send is this case's own step: it puts
+  // the text back, so that the composer holds it at the purge, as the plan's
+  // last lines expect.
+  it("noStoreHoldsAPositronChatsTextOrDraftAfterEveryFlowOfThisPlan", async () => {
+    const b = await bench();
+    await live(b);
+    // The sync brings archive-migrate's chat as a Positron chat, withheld, and ingest-worker-3's personal chat.
+    const archive = item("chat-handover", { positron: true, seq: 1013 });
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+    b.f.on("GET", chatOf(TALK), chatPage(rawMessagesOf(TALK)));
+    await cached(b, 1009, sample(TALK));
+    await cached(b, 1013, archive);
+    await b.session.changed(page([sample(TALK), withheldForm(archive)]));
+
+    // Live: the Positron chat opens, and its text is read into memory.
+    const model = await opened(b, b.session.stored(ARCHIVE)!);
+    expect(view(model)).toMatchObject({ positron: true, listed: true, title: "archive-migrate" });
+    expect(listed(model)).toEqual(["m-2001", "m-2002", JOHNS_HELD, "m-2004"]);
+    model.typed("half a thought about lane seven");
+    // A send offline: it stays in the composer.
+    b.session.connectionChanged("backoff", CONNECTION);
+    await model.send(tapOn(model));
+    expect([view(model).draft, view(model).line]).toEqual(["half a thought about lane seven", NOT_SENT]);
+    // A send live, accepted: its echo is listed. The Undo of its hold puts the text back into the composer.
+    b.session.connectionChanged("live", CONNECTION);
+    b.f.on("POST", chatOf(ARCHIVE), accepted(H, "message", ARCHIVE));
+    await model.send(tapOn(model));
+    expect(bodiesTo(b.f, chatOf(ARCHIVE))).toMatchObject([{ text: "half a thought about lane seven", shown_message_id: "m-2004" }]);
+    expect(view(model).entries.at(-1)).toMatchObject({ type: "message", message: { from: "john", text: "half a thought about lane seven",
+      delivery: { state: "in_hold" } } });
+    expect(view(model).draft).toBe("");
+    b.f.on("DELETE", holdOf(H), cancelled(H, "message", ARCHIVE));
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    expect([view(model).draft, listed(model)]).toEqual(["half a thought about lane seven", ["m-2001", "m-2002", JOHNS_HELD, "m-2004"]]);
+    // A withheld message of the chat comes by the stream: the messages are read again.
+    const news: ChatMessage = { ...messagesOf(ARCHIVE)[3]!, message_id: "m-2005", seq: 2005, text: null, ask: null, withheld: true };
+    await b.session.changed(change({ messages: [news] }));
+    await settle();
+    expect(readsOf(b, ARCHIVE)).toBe(2);
+    // Send again under John's held message, and the chat seen.
+    b.f.on("POST", resendOf(ARCHIVE, JOHNS_HELD), accepted(H2, "message", ARCHIVE));
+    await model.resend(JOHNS_HELD, tapOn(model));
+    expect(bodiesTo(b.f, resendOf(ARCHIVE, JOHNS_HELD))).toMatchObject([{ hold_ms: 3000, shown_message_id: "m-2004" }]);
+    await model.markSeen();
+
+    // The personal chat: a message queued offline, and a draft typed.
+    const talk = await opened(b, b.session.stored(TALK)!);
+    b.session.connectionChanged("backoff", CONNECTION);
+    talk.typed("PERSONAL WAITING WORDS");
+    await talk.send(tapOn(talk));
+    expect([view(talk).draft, view(talk).line]).toEqual(["", QUEUED]);
+    talk.typed("a personal draft about day segments");
+    await settle();
+    const before = await everyStore(b);
+    expect(before.get("outbox")).toContain("PERSONAL WAITING WORDS");
+    expect(before.get("drafts")).toContain("a personal draft about day segments");
+    // A frame brings that chat as a Positron chat: the cache's write takes its draft and its waiting message out of the stores.
+    const turned = sample(TALK, { positron: true, seq: 1014, rev: 2 });
+    b.f.on("GET", wholeOf(TALK), { status: 200, json: { item: turned } });
+    await cached(b, 1014, turned);
+    await b.session.changed(frame(withheldForm(turned)));
+    await settle();
+    // The model, still open, has the words back in its composer, before the draft, in memory.
+    expect(view(talk)).toMatchObject({ positron: true, draft: "PERSONAL WAITING WORDS\na personal draft about day segments", line: NOT_SENT });
+    // hera is heard again, and nothing of the chat is sent.
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect(sentTo(b.f, "POST", chatOf(TALK))).toEqual([]);
+
+    // Every record of every one of the nine stores, as JSON: no word of the Positron chat, of John's for it, or of the chat that turned.
+    const kept = await everyStore(b);
+    for (const [name, text] of kept) {
+      for (const word of ["archive-migrate", "41 GB", "checksum", "lane seven", "Migrate tonight", "PERSONAL WAITING WORDS", "a personal draft about day segments"])
+        expect(text, name + " holds " + word).not.toContain(word);
+    }
+    expect([JSON.parse(kept.get("drafts")!), JSON.parse(kept.get("outbox")!)]).toEqual([[], []]);
+    // Where John's reading stands is a seq and a time, and no text.
+    expect(await keysOf(b.db, "marks")).toEqual([seenKey(ARCHIVE)]);
+    expect(JSON.parse(kept.get("marks")!)).toEqual([{ seq: 2004, at: T0 }]);
+
+    // The purge: what hera served goes, and John's own words stay, in memory.
+    const reads = readsOf(b, ARCHIVE);
+    b.session.purge();
+    expect(view(model)).toMatchObject({ entries: [], listed: false, title: "Positron item", draft: "half a thought about lane seven" });
+    expect(view(talk)).toMatchObject({ entries: [], listed: false, draft: "PERSONAL WAITING WORDS\na personal draft about day segments" });
+    // A hidden page may show no Positron text; visible again it may, and the messages are read again.
+    b.session.setVisible(false);
+    expect(b.session.shows.get()).toBe(false);
+    await settle();
+    expect(readsOf(b, ARCHIVE)).toBe(reads);
+    b.session.setVisible(true);
+    expect(b.session.shows.get()).toBe(true);
+    await settle();
+    expect(readsOf(b, ARCHIVE)).toBe(reads + 1);
+    expect(view(model)).toMatchObject({ listed: true, title: "archive-migrate", draft: "half a thought about lane seven" });
+    expect((await everyStore(b)).get("drafts")).toBe("[]");
+  });
+
+  it("eachChatHasOneModelKeptWhileAScreenOrAHoldNeedsIt", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const chat = sample(TALK);
+    // Two screens take the one model; one of them closes, and it stays.
+    const model = await opened(b, chat);
+    expect(b.session.openChat(chat)).toBe(model);
+    b.session.closeChat(TALK);
+    expect(b.session.chatModel(TALK)).toBe(model);
+    // The other closes with a message in its hold: the model stays.
+    b.f.on("POST", chatOf(TALK), accepted(H, "message", TALK));
+    model.typed("Migrate it.");
+    await model.send(tapOn(model));
+    expect([b.session.flow.strip.get()?.text, view(model).draft]).toEqual([TO_WORKER, ""]);
+    b.session.closeChat(TALK);
+    expect(b.session.chatModel(TALK)).toBe(model);
+    // An Undo given meanwhile puts the text into that model's composer.
+    b.f.on("DELETE", holdOf(H), cancelled(H, "message", TALK));
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    expect(view(model).draft).toBe("Migrate it.");
+    expect(b.session.chatModel(TALK)).toBe(model);
+    // The hold's end in a change: the model goes, and its composer's text is the chat's stored draft.
+    await b.session.changed(change({ holds: [hold(H, "message", TALK, "cancelled")] }));
+    expect(b.session.chatModel(TALK)).toBeNull();
+    await settle();
+    expect(await new DraftStore(b.db).get(TALK)).toBe("Migrate it.");
+    // The model that went takes nothing more, and the chat opened again has a new one, with that draft.
+    model.typed("x");
+    expect(view(model).draft).toBe("Migrate it.");
+    const again = await opened(b, chat);
+    expect([again === model, view(again).draft]).toEqual([false, "Migrate it."]);
+  });
+
+  it("aChangeHandsEachOpenChatItsOwnMessagesAndEveryChatHearsHera", async () => {
+    const b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { seq: 1013 });
+    await b.session.changed(page([...STREAM, archive]));
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+    const first = await opened(b, sample(TALK)), second = await opened(b, archive);
+    // Both show an offline line: a Send again of each found hera out of reach.
+    b.session.connectionChanged("backoff", CONNECTION);
+    await first.resend(FIXTURE_MESSAGES[1]!, tapOn(first));
+    await second.resend(JOHNS_HELD, tapOn(second));
+    expect([view(first).line, view(second).line]).toEqual([OFFLINE_SINCE, OFFLINE_SINCE]);
+    // A change with one message of the first: the first lists it, both lines are gone, and the second was handed nothing.
+    const handed = vi.spyOn(second, "changed");
+    await b.session.changed(change({ messages: [ARCHIVE_MIGRATED] }));
+    expect(listed(first)).toEqual([...FIXTURE_MESSAGES, "m-2000"]);
+    expect([view(first).line, view(second).line]).toEqual([null, null]);
+    expect(handed).not.toHaveBeenCalled();
+    await settle();
+    expect([readsOf(b, TALK), readsOf(b, ARCHIVE), listed(second)]).toEqual([1, 1, ["m-2001", "m-2002", JOHNS_HELD, "m-2004"]]);
+    // A change of a resync: both read their messages again.
+    await b.session.changed(change({ resynced: true, items: [TALK, ARCHIVE], snapshots: [sample(TALK), archive] }));
+    await settle();
+    expect([readsOf(b, TALK), readsOf(b, ARCHIVE)]).toEqual([2, 2]);
+    expect(handed).toHaveBeenCalledTimes(1);
+    expect(handed).toHaveBeenCalledWith({ messages: [], resynced: true, unread: false });
+    // A change with a message of each: each is handed its own chat's alone.
+    const own = vi.spyOn(first, "changed");
+    const note = noteOf(TALK), edited: ChatMessage = { ...messagesOf(ARCHIVE)[3]!, rev: 2 };
+    await b.session.changed(change({ messages: [note, edited] }));
+    expect(own.mock.calls).toEqual([[{ messages: [note], resynced: false, unread: false }]]);
+    expect(handed).toHaveBeenLastCalledWith({ messages: [edited], resynced: false, unread: false });
+  });
+
+  it("chatOnAnItemCorrectsItsFullSwipeWithinTenMinutes", async () => {
+    // A full-swipe answer to the poll, and Chat opened on it `afterMs` later: whether the log marks the answer as corrected.
+    const correctedAfter = async (afterMs: number): Promise<boolean[]> => {
+      const b = await following();
+      b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+      expect(await b.session.swipeAnswer(show(sample(POLL)), "1", true)).toEqual({ type: "held", holdId: H });
+      await b.clock.advance(afterMs);
+      await b.session.chatOpenedOn(POLL);
+      return (await logged(b)).map((record) => record.corrected);
+    };
+    expect(await correctedAfter(0)).toEqual([true]);
+    expect(await correctedAfter(600_000)).toEqual([true]);
+    expect(await correctedAfter(601_000)).toEqual([false]);
+  });
+});
+
+describe("the chats of a pairing: this client's own", () => {
+  // The pre-flight's D29: one function for the strip's Undo, Z and a message's Undo on a chat's screen.
+  it("anUndoInAChatTakesTheScreenBackOnlyForTheHeldChatThatPushedIt", async () => {
+    const b = await following();
+    b.f.on("POST", readOf(POLL), accepted(H, "read", POLL));
+    b.f.on("DELETE", holdOf(H), cancelled(H, "read", POLL));
+    const pushed = { itemId: POLL, chatId: TALK };
+    const write = async (): Promise<void> => {
+      expect(await b.session.flow.write({ type: "read" }, show(sample(POLL)))).toEqual({ type: "held", holdId: H });
+      expect(b.session.flow.strip.get()).toMatchObject({ target: POLL, undoable: true });
+    };
+    // No chat was pushed over the item's screen: the Undo is made, and the screen stays.
+    await write();
+    expect(await b.session.undoInChat(TALK, true)).toBe(false);
+    expect(deletes(b.f)).toEqual([holdOf(H)]);
+    // No item's screen lies beneath the chat: the screen stays, and what was pushed is kept.
+    b.session.heldChatPushed.set(pushed);
+    await write();
+    expect(await b.session.undoInChat(TALK, false)).toBe(false);
+    expect(b.session.heldChatPushed.get()).toBe(pushed);
+    // The Undo of the write to the item the chat was pushed over: back to the item, and nothing is pushed any more.
+    await write();
+    expect(await b.session.undoInChat(TALK, true)).toBe(true);
+    expect([b.session.heldChatPushed.get(), deletes(b.f).length]).toEqual([null, 3]);
+    // Nothing to undo: nothing is asked of hera, and the screen stays.
+    b.session.heldChatPushed.set(pushed);
+    expect(await b.session.undoInChat(TALK, true)).toBe(false);
+    expect([b.session.heldChatPushed.get(), deletes(b.f).length]).toEqual([pushed, 3]);
+  });
+
+  // The Undo of a message of the chat itself leaves the screen where it is, whatever was pushed (escapeAction.ts).
+  it("anUndoOfTheChatsOwnMessageStaysInTheChat", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    b.f.on("POST", chatOf(TALK), accepted(H, "message", TALK));
+    b.f.on("DELETE", holdOf(H), cancelled(H, "message", TALK));
+    const model = await opened(b, sample(TALK));
+    const pushed = { itemId: POLL, chatId: TALK };
+    b.session.heldChatPushed.set(pushed);
+    model.typed("Migrate it.");
+    await model.send(tapOn(model));
+    expect(await b.session.undoInChat(TALK, true)).toBe(false);
+    expect([view(model).draft, b.session.heldChatPushed.get()]).toEqual(["Migrate it.", pushed]);
+  });
+
+  // The pre-flight's D13: the line of a call that got no answer is the connection's, whatever the engine's state.
+  it("theOfflineLineIsTheConnectionsAndNeverReadsLive", async () => {
+    const b = await bench();
+    expect(b.session.offlineLine()).toBe("Offline");
+    b.session.connectionChanged("live", CONNECTION);
+    expect(b.session.offlineLine()).toBe(OFFLINE_SINCE);
+    b.session.connectionChanged("backoff", { ...CONNECTION, refusalLine: "Answers paused on hera." });
+    expect(b.session.offlineLine()).toBe("Answers paused on hera.");
+    b.session.connectionChanged("backoff", { ...CONNECTION, fault: "store" });
+    expect(b.session.offlineLine()).toBe("Store could not be read.");
+    b.session.connectionChanged("backoff", { ...CONNECTION, refusalLine: "x", clockOff: true });
+    expect(b.session.offlineLine()).toBe("This device's clock differs from hera's by more than a minute.");
+  });
+
+  // The pre-flight's D20: at the flush the flow asks the session, which
+  // holds the chat as Positron by its newest snapshot, in the stream or out
+  // of it, whatever the cache's record says: here the window's own cache
+  // write was not made, so nothing swept the outbox.
+  it("aMessageOfAChatTheSessionHoldsAsPositronIsNeverSentFromTheOutbox", async () => {
+    const b = await bench({ prepare: waitingMessage(sample(TALK), "Migrate it.", T0 - 5_000) });
+    b.session.setVisible(true);
+    await b.session.changed(page([withheldForm(sample(TALK, { positron: true }))]));
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect(b.f.requests.filter((request) => request.path !== PRESENCE)).toEqual([]);
+    expect(await recordsOf(b.db, "outbox")).toEqual([]);
+    expect(b.session.flow.strip.get()).toMatchObject({ text: NOT_SENT, undoable: false });
+    expect(b.session.flow.takeTextsBack(TALK).map((back) => back.text)).toEqual(["Migrate it."]);
+    expect(await new DraftStore(b.db).get(TALK)).toBeNull();
+  });
+
+  // The design, 7.5: an older message returns to its composer. Each flush
+  // of the session's begins with the move of the messages past their 600 s,
+  // at the page's time, and the flush follows it.
+  it("eachFlushBeginsWithTheMoveOfTheExpiredMessages", async () => {
+    const b = await bench();
+    const flow = b.session.flow, order: string[] = [];
+    const move = flow.moveExpiredMessages.bind(flow), flush = flow.flush.bind(flow);
+    vi.spyOn(flow, "moveExpiredMessages").mockImplementation((nowMs) => {
+      order.push("move at " + String(nowMs - T0));
+      return move(nowMs);
+    });
+    vi.spyOn(flow, "flush").mockImplementation(() => {
+      order.push("flush");
+      return flush();
+    });
+    await live(b);
+    expect(order).toEqual(["move at 0", "flush"]);
+    await b.clock.advance(1_000);
+    await b.session.changed(page(STREAM));
+    await settle();
+    expect(order).toEqual(["move at 0", "flush", "move at 1000", "flush"]);
+  });
+
+  // The design, section 8: ten idle minutes are a purge, and John's next input ends it.
+  it("anIdlePurgeDropsAPositronChatsTextUntilJohnsNextInput", async () => {
+    const b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { positron: true, seq: 1013 });
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+    await b.session.changed(page([withheldForm(archive)]));
+    const model = await opened(b, b.session.stored(ARCHIVE)!);
+    expect([b.session.shows.get(), view(model).listed]).toEqual([true, true]);
+    const shown: boolean[] = [];
+    b.session.shows.subscribe((shows) => shown.push(shows));
+    await b.clock.advance(600_000);
+    b.session.tick(b.clock.now());
+    expect([b.session.shows.get(), view(model).listed, view(model).title]).toEqual([false, false, "Positron item"]);
+    await settle();
+    expect(readsOf(b, ARCHIVE)).toBe(1);
+    b.session.inputNoted();
+    expect(b.session.shows.get()).toBe(true);
+    await settle();
+    expect([readsOf(b, ARCHIVE), view(model).listed, view(model).title]).toEqual([2, true, "archive-migrate"]);
+    // A later input changes nothing, and the cell told each turn once.
+    b.session.inputNoted();
+    await settle();
+    expect([readsOf(b, ARCHIVE), shown]).toEqual([2, [false, true]]);
+  });
+
+  // Only a chat a screen shows is read again once Positron text may be shown: a model kept for its hold alone reads nothing.
+  it("aPositronChatNoScreenShowsIsNotReadAgain", async () => {
+    const b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { positron: true, seq: 1013 });
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+    b.f.on("POST", chatOf(ARCHIVE), accepted(H, "message", ARCHIVE, { due_at: "2026-11-07T22:30:05.000Z" }));
+    await b.session.changed(page([withheldForm(archive)]));
+    const model = await opened(b, b.session.stored(ARCHIVE)!);
+    model.typed("Skip them.");
+    await model.send(tapOn(model));
+    b.session.closeChat(ARCHIVE);
+    expect(b.session.chatModel(ARCHIVE)).toBe(model);
+    b.session.setVisible(false);
+    b.session.setVisible(true);
+    await settle();
+    expect([readsOf(b, ARCHIVE), view(model).listed]).toEqual([1, false]);
+  });
+
+  // The pre-flight's D25: what a listener of one chat's view throws keeps no other chat from the change, and is told as the page's fault.
+  it("aChatWhoseListenerThrowsKeepsNoOtherChatFromTheChange", async () => {
+    const b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { seq: 1013 });
+    await b.session.changed(page([...STREAM, archive]));
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE).slice(0, 3)));
+    const first = await opened(b, sample(TALK)), second = await opened(b, archive);
+    const thrown = new Error("a listener of the page's own");
+    first.view.subscribe(() => {
+      throw thrown;
+    });
+    await b.session.changed(change({ messages: [ARCHIVE_MIGRATED, messagesOf(ARCHIVE)[3]!] }));
+    expect([listed(first).at(-1), listed(second).at(-1), b.faults]).toEqual(["m-2000", "m-2004", [thrown]]);
+  });
+
+  // A change that names a chat as one whose latest word could not be read is handed to its model (D25): the chat needs the pane.
+  it("aChatWhoseLatestWordCouldNotBeReadIsHandedTheChange", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const model = await opened(b, sample(TALK));
+    expect(view(model).bottom.type).toBe("doneForNow");
+    const handed = vi.spyOn(model, "changed");
+    await b.session.changed(change({ items: [TALK], unread: [TALK] }));
+    expect(view(model).bottom).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(handed.mock.calls).toEqual([[{ messages: [], resynced: false, unread: true }]]);
+  });
+
+  it("aSessionThatClosesClosesEveryChatAndOpensNoneAfterwards", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const model = await opened(b, sample(TALK));
+    await b.session.close();
+    expect(b.session.chatModel(TALK)).toBeNull();
+    model.typed("x");
+    expect(view(model).draft).toBe("");
+    // A screen that asks afterwards is given a model that takes nothing, and none is kept.
+    const late = b.session.openChat(sample(TALK));
+    late.typed("x");
+    expect([late === model, view(late).draft, b.session.chatModel(TALK)]).toEqual([false, "", null]);
+    expect(await b.session.startChat("7e8f9a0b-1794020000")).toEqual({ chatId: null, line: "This device was revoked." });
+  });
+});
+
 describe("InboxAppTests.swift", () => {
   it("foregroundSyncsAndLinksFindTheirItems", async () => {
     const b = await following();
@@ -1704,5 +2173,245 @@ describe("InboxAppContractTests.swift", () => {
     const later = new TestClock(T0 + 30 * 86_400_000 + 1);
     const aged = await bench({ db: b.db, clock: later });
     expect([aged.session.local.get().opened.has(POLL), await recordsOf(b.db, "marks")]).toEqual([false, []]);
+  });
+
+  // The chats of a pairing (the chat plan's Task 13).
+
+  it("expiredMessagesGoBackToTheirChats", async () => {
+    const chat = sample(TALK), keep = waitingMessage(chat, "Migrate it.", T0 - 700_000);
+    // No screen shows the chat: the message goes into its stored draft, at the flush the page's coming to the front begins.
+    const closed = await bench({ prepare: keep });
+    expect(await recordsOf(closed.db, "outbox")).toHaveLength(1);
+    await live(closed);
+    expect([await recordsOf(closed.db, "outbox"), await new DraftStore(closed.db).get(TALK)]).toEqual([[], "Migrate it."]);
+
+    // A screen shows it: the message goes into its composer.
+    const open = await bench({ prepare: keep });
+    const model = open.session.openChat(chat);
+    await live(open);
+    expect([await recordsOf(open.db, "outbox"), view(model).draft, view(model).line]).toEqual([[], "Migrate it.", NOT_SENT]);
+    expect([...closed.f.requests, ...open.f.requests].filter((request) => request.path !== PRESENCE)).toEqual([]);
+  });
+
+  // The Swift's third part expects the text gone once the app has left the
+  // front. Here John's own words for a Positron chat stay in memory through
+  // a purge (the pre-flight's D2, as John ruled it): a chat opened while the
+  // page is hidden takes nothing, as the Swift's does, and has the text back
+  // once the page is visible again.
+  it("aQueuedMessageOfAChatThatTurnsPositronGoesBackToItsComposerAndIsNeverSent", async () => {
+    // The chat as its row gave it, and as hera holds it since it turned: every change to an item raises its `rev` (C1.1).
+    const chat = sample(TALK), turned = sample(TALK, { positron: true, rev: 2 });
+    // A page that keeps the message, and the sync that brings the chat's Positron snapshot: the cache's write of it first, as the engine makes it.
+    const turns = async (): Promise<Bench> => {
+      const b = await bench({ prepare: waitingMessage(chat, "Migrate it.", T0 - 5_000) });
+      b.f.on("GET", wholeOf(TALK), { status: 200, json: { item: turned } });
+      b.f.on("GET", chatOf(TALK), fixturePage());
+      return b;
+    };
+    // The page comes to the front: the sync's page is written and reported before the engine is live, and only then is the outbox flushed.
+    const synced = async (b: Bench): Promise<void> => {
+      b.session.setVisible(true);
+      b.session.connectionChanged("syncing", CONNECTION);
+      await cached(b, 1009, turned);
+      await b.session.changed(page([withheldForm(turned)]));
+      b.session.connectionChanged("live", CONNECTION);
+      await settle();
+    };
+    const nothingStoredOrSent = async (b: Bench): Promise<boolean> => (await recordsOf(b.db, "outbox")).length === 0
+      && (await new DraftStore(b.db).get(TALK)) === null && b.session.stored(TALK)?.positron === true && sentTo(b.f, "POST", chatOf(TALK)).length === 0;
+
+    const open = await turns();
+    const model = open.session.openChat(chat);
+    await synced(open);
+    await until(() => view(model).draft === "Migrate it.");
+    expect([view(model).line, view(model).navigationTitle]).toEqual([NOT_SENT, "Positron item"]);
+    expect(open.session.flow.strip.get()).toMatchObject({ text: NOT_SENT, undoable: false });
+    expect(await nothingStoredOrSent(open)).toBe(true);
+
+    const closed = await turns();
+    await synced(closed);
+    expect(closed.session.flow.strip.get()?.text).toBe(NOT_SENT);
+    expect(await nothingStoredOrSent(closed)).toBe(true);
+    const late = await opened(closed, closed.session.stored(TALK)!);
+    expect([view(late).draft, view(late).line]).toEqual(["Migrate it.", NOT_SENT]);
+    expect(await nothingStoredOrSent(closed)).toBe(true);
+
+    const purged = await turns();
+    await synced(purged);
+    expect(purged.session.flow.strip.get()?.text).toBe(NOT_SENT);
+    purged.session.setVisible(false);
+    const gone = await opened(purged, purged.session.stored(TALK)!);
+    expect([view(gone).draft, view(gone).line]).toEqual(["", null]);
+    expect(await nothingStoredOrSent(purged)).toBe(true);
+    purged.session.setVisible(true);
+    await settle();
+    expect([view(gone).draft, view(gone).line]).toEqual(["Migrate it.", NOT_SENT]);
+    expect(await nothingStoredOrSent(purged)).toBe(true);
+  });
+
+  // The chat's half. The Swift's second answer, the steward's question, is
+  // corrected by `D-n undo` of its decision, which is the history plan's.
+  it("chatOpenedAndADecisionUndoneCorrectAFullSwipeWithinTenMinutes", async () => {
+    const b = await following();
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    b.f.on("POST", answerOf(MENU), accepted(H2, "answer", MENU));
+    for (const id of [POLL, MENU]) expect((await b.session.swipeAnswer(show(sample(id)), "1", true)).type).toBe("held");
+    await b.session.chatOpenedOn(POLL);
+    await b.clock.advance(601_000);
+    await b.session.chatOpenedOn(MENU);
+    expect(Object.fromEntries((await logged(b)).map((record) => [record.item_id, record.corrected]))).toEqual({ [POLL]: true, [MENU]: false });
+  });
+
+  // The web has no read of a chat that gives its line: a chat's screen is
+  // opened on its item, and the chat of a session is asked for by
+  // `startChat`, which comes with the line to show: hera's refusal as it
+  // stands, or the connection's line when no answer came.
+  it("aChatHeraDoesNotGiveComesWithTheLineToShow", async () => {
+    const b = await following();
+    const unknown = "chat:0f0e0d0c-1793000000", conductors = "chat:0d1e2c3f-1793990000";
+    b.f.on("GET", wholeOf(unknown), { status: 404, json: refusal("not_found", "Item not found.") });
+    b.f.on("POST", "/v1/chats", { status: 422, json: refusal("chat_unavailable", "Chat with this session in the pane for now.") });
+    expect(await b.session.startChat("0f0e0d0c-1793000000")).toEqual({ chatId: null, line: "Chat with this session in the pane for now." });
+    b.f.on("POST", "/v1/chats", { fail: true });
+    expect(await b.session.startChat("0f0e0d0c-1793000000")).toEqual({ chatId: null, line: OFFLINE_SINCE });
+
+    b.f.on("POST", "/v1/chats", { status: 200, json: { chat_id: conductors, created: true } });
+    b.f.on("GET", wholeOf(conductors), { status: 200, json: { item: item("chat-discussion", { id: conductors }) } });
+    const found = await b.session.startChat("0d1e2c3f-1793990000");
+    expect(found).toEqual({ chatId: conductors, line: null });
+    expect((await b.session.whole(conductors)).item?.id).toBe(conductors);
+    expect((await b.session.whole(unknown)).item).toBeNull();
+    expect(bodiesTo(b.f, "/v1/chats").at(-1)).toEqual({ session: "0d1e2c3f-1793990000" });
+  });
+
+  // Its conductor's chat: one that hera opens and no sync has brought is
+  // read whole from hera, and a draft kept of it outlives the start's prune.
+  // Its lines on a context kept offline have no counterpart (the ledger).
+  it("aWholeItemKeepsItsContextOfflineAndAConductorsChatIsStored", async () => {
+    const b = await following();
+    const conductors = "chat:0d1e2c3f-1793990000";
+    b.f.on("POST", "/v1/chats", { status: 200, json: { chat_id: conductors, created: true } });
+    b.f.on("GET", wholeOf(conductors), { status: 200, json: { item: item("chat-discussion", { id: conductors }) } });
+    const opens = await b.session.startChat("0d1e2c3f-1793990000");
+    expect(opens.chatId).toBe(conductors);
+    expect(b.session.stored(conductors)).toBeNull();
+    expect((await b.session.whole(conductors)).item?.id).toBe(conductors);
+    await new DraftStore(b.db).set(conductors, "Status?", { positron: false });
+    // The page opens again on the same database: the session's start prunes its stores.
+    const again = await bench({ db: b.db });
+    expect(await new DraftStore(again.db).get(conductors)).toBe("Status?");
+  });
+
+  // The Swift's `items(ids:)` is `stored` here, asked id by id.
+  it("itemsComeInTheirOrderAndEachChatHasOneModel", async () => {
+    const b = await following();
+    expect([MENU, "qna:000000000000", POLL].map((id) => b.session.stored(id)?.id ?? null)).toEqual([MENU, null, POLL]);
+    const chat = b.session.openChat(sample(TALK));
+    expect(b.session.openChat(sample(TALK))).toBe(chat);
+    expect(b.session.openChat(sample(PROSE_PAGE))).not.toBe(chat);
+  });
+
+  it("aClosedChatsModelGoesOnceNoHoldOfItsIsPending", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    b.f.on("POST", chatOf(TALK), accepted(H, "message", TALK));
+    const chat = sample(TALK);
+    const first = b.session.openChat(chat);
+    b.session.closeChat(TALK);
+    expect(b.session.chatModel(TALK), "no hold pending: it goes at once").toBeNull();
+
+    const second = await opened(b, chat);
+    expect(second).not.toBe(first);
+    second.typed("Migrate it.");
+    await second.send(tapOn(second));
+    expect(b.session.flow.strip.get()?.text).toBe(TO_WORKER);
+    b.session.closeChat(TALK);
+    expect(b.session.openChat(chat), "its hold is pending: it stays, and opening it again keeps it").toBe(second);
+    b.session.closeChat(TALK);
+    b.session.openChat(sample(PROSE_PAGE));
+    expect(b.session.chatModel(TALK)).toBe(second);
+    await b.clock.advance(4_000);
+    await b.session.changed(page(STREAM, { holds: [hold(H, "message", TALK, "applied")] }));
+    expect(b.session.chatModel(TALK)).toBeNull();
+  });
+
+  it("aChatOnTwoScreensKeepsItsModelUntilBothHaveClosed", async () => {
+    const b = await following();
+    const chat = sample(TALK);
+    const model = b.session.openChat(chat);
+    expect(b.session.openChat(chat), "both screens take the one model").toBe(model);
+    b.session.closeChat(TALK);
+    expect(b.session.chatModel(TALK), "the other screen still shows the chat").toBe(model);
+    b.session.closeChat(TALK);
+    expect(b.session.chatModel(TALK), "both have closed, and no hold of its is pending").toBeNull();
+  });
+
+  // The Swift's note m-3000, which it puts into its store beside the change,
+  // has no counterpart: no store holds a message, and a model is handed only
+  // what a change brings.
+  it("aChangeReReadsOnlyTheChatsItNames", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const named = await opened(b, sample(TALK)), other = await opened(b, sample(PROSE_PAGE));
+    expect([listed(named), listed(other)]).toEqual([FIXTURE_MESSAGES, []]);
+    const handed = vi.spyOn(other, "changed");
+    await b.session.changed(change({ messages: [ARCHIVE_MIGRATED] }));
+    await settle();
+    expect(listed(named)).toEqual([...FIXTURE_MESSAGES, "m-2000"]);
+    expect([listed(other), handed.mock.calls], "a change that names neither its item nor its messages leaves it as it was").toEqual([[], []]);
+    // hera was asked for the named chat once, as it opened, and never for the other.
+    expect(b.f.requests.filter((request) => request.method === "GET").map((request) => request.path)).toEqual([chatOf(TALK)]);
+  });
+
+  it("aChangeClearsTheOfflineLineOfAChatItDoesNotName", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), chatPage(rawMessagesOf(TALK)));
+    const chat = await opened(b, sample(TALK));
+    const before = listed(chat);
+    b.session.connectionChanged("backoff", CONNECTION);
+    await chat.resend("4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", tapOn(chat));
+    expect(view(chat).line).toBe("Offline \u00B7 last synced 22:20");
+    const handed = vi.spyOn(chat, "changed");
+    await b.session.changed(change({ messages: [noteOf(ARCHIVE)] }));
+    expect(view(chat).line).toBeNull();
+    expect([listed(chat), handed.mock.calls], "a change that names neither its item nor its messages gives it none").toEqual([before, []]);
+  });
+
+  // As: read again. No store holds the messages a resync could empty: the chat reads them from hera again.
+  it("anOpenChatIsRefilledAfterAResync", async () => {
+    const b = await following();
+    let reads = 0;
+    b.f.on("GET", chatOf(TALK), () => {
+      reads += 1;
+      return reads === 1 ? fixturePage() : chatPage(rawMessagesOf(TALK));
+    });
+    const chat = await opened(b, sample(TALK));
+    expect(listed(chat)).toEqual(FIXTURE_MESSAGES);
+    await b.session.changed(change({ resynced: true, items: STREAM.map((one) => one.id), snapshots: STREAM }));
+    await until(() => listed(chat).includes("m-1000"));
+    expect(readsOf(b, TALK)).toBe(2);
+  });
+
+  it("everyOpenChatGetsItsMessagesAfterEachChange", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const chat = await opened(b, sample(TALK));
+    expect(listed(chat)).toEqual(FIXTURE_MESSAGES);
+    await b.session.changed(change({ messages: [ARCHIVE_MIGRATED] }));
+    expect(listed(chat)).toEqual([...FIXTURE_MESSAGES, "m-2000"]);
+  });
+});
+
+describe("DialogAppContractTests.swift", () => {
+  // As `shows`: a screen pushes a chat, and a chat reads Positron text, only while the page may show it.
+  it("aChatMayBePushedOnlyInFront", async () => {
+    const b = await bench();
+    expect(b.session.shows.get()).toBe(false);
+    b.session.setVisible(true);
+    expect(b.session.shows.get()).toBe(true);
+    b.session.setVisible(false);
+    expect(b.session.shows.get()).toBe(false);
+    b.session.setVisible(true);
+    expect([b.session.shows.get(), b.session.holdsText]).toEqual([true, true]);
   });
 });

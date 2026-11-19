@@ -340,7 +340,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const client = new GatewayClient({ fetch: f.fetch, origin: "http://127.0.0.1:7444", identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout });
     const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
-      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now });
+      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
     const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
@@ -380,7 +380,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const client = new GatewayClient({ fetch: f.fetch, origin: "http://127.0.0.1:7444", identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout });
     const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
-      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now });
+      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
     const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
