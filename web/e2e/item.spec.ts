@@ -212,12 +212,13 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   await page.getByTestId("later-back").click();
   await expect(item).toHaveAttribute("data-item", id);
 
-  // Chat with the session, from the menu of the steward's item, opens the session's chat, an item of its own.
+  // Chat with the session, from the menu of the steward's item, opens the session's chat, an item of its own, on the
+  // chat's own screen, which is drawn once hera has opened the chat.
   if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
   await openItem(page, "dev-steward");
   await page.getByTestId("item-menu").click();
   await page.getByTestId("menu-chat").click();
-  await expect(later).toHaveAttribute("data-view", "chat");
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
   await expect(page).toHaveURL(/\/item\/[0-9a-f]{16}$/);
   expect(await state()).toEqual({ v: 1, item_id: expect.stringMatching(/^chat:[0-9a-f]{8}-\d+$/), from: "item" });
 });
