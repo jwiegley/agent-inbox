@@ -51,9 +51,14 @@ export function routePath(route: Route): string {
 // identifiers of D17, an item's id, a session's id, a steward's name and a
 // topic's name, and `view`: the client's own word for the screen that is
 // pushed over an item, the session's pane or the session itself, since D17
-// has no word for which screen an identifier is for. `scroll` is a screen's
-// own number, its scroll offset.
-export interface HistoryState { v: 1; item_id?: string; session_id?: string; steward?: string; topic?: string; view?: "pane" | "session"; scroll?: number }
+// has no word for which screen an identifier is for. `from` is the client's
+// own word too, and has the one value: a chat that was opened over an item's
+// screen says so, so that Next and Done for now in it go back to that item
+// and not on through the pass (S5.7). `scroll` is a screen's own number, its
+// scroll offset.
+export interface HistoryState {
+  v: 1; item_id?: string; session_id?: string; steward?: string; topic?: string; view?: "pane" | "session"; from?: "item"; scroll?: number;
+}
 
 // The value under the object's own `key`, or undefined for no such key: what
 // an object inherits is no part of a state.
@@ -69,10 +74,10 @@ function identifier(raw: object, key: string, test: (text: string) => boolean): 
 
 // `raw` as a state that may be kept, and what a state read back is trusted
 // for: each identifier only when it has its form in C0.5, `view` only when it
-// is one of its two words, `scroll` only when it is a safe integer of 0 or
-// more. Every other key is dropped, and so is every value out of form, so
-// that no word reaches history.state by any key. What is no object gives the
-// state that holds nothing.
+// is one of its two words, `from` only when it is its one word, `scroll` only
+// when it is a safe integer of 0 or more. Every other key is dropped, and so
+// is every value out of form, so that no word reaches history.state by any
+// key. What is no object gives the state that holds nothing.
 export function cleanHistoryState(raw: unknown): HistoryState {
   const state: HistoryState = { v: 1 };
   if (typeof raw !== "object" || raw === null) return state;
@@ -86,6 +91,7 @@ export function cleanHistoryState(raw: unknown): HistoryState {
   if (topic !== undefined) state.topic = topic;
   const view = own(raw, "view");
   if (view === "pane" || view === "session") state.view = view;
+  if (own(raw, "from") === "item") state.from = "item";
   const scroll = own(raw, "scroll");
   if (typeof scroll === "number" && Number.isSafeInteger(scroll) && scroll >= 0) state.scroll = scroll;
   return state;

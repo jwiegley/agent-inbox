@@ -4,12 +4,18 @@
 // context is never kept, and of a Positron item no words (C1.6). A test under
 // a Swift test's name is that test translated, from InboxStoreTests.swift or
 // InboxStoreContractTests.swift; the others are this client's own. Each test
-// takes a database of its own from a new IDBFactory of fake-indexeddb.
+// takes a database of its own from a new IDBFactory of fake-indexeddb. The
+// last block is the chat plan's row X1: what a Positron snapshot's write
+// takes out of the stores `drafts` and `outbox`.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CACHE_MAX_AGE_MS, Cache, cachedForm, movedUnder } from "../../../src/core/store/cache";
+import { CACHE_MAX_AGE_MS, Cache, cachedForm, itemKey, keptAsPositron, movedUnder } from "../../../src/core/store/cache";
 import type { PageWrite, Stand } from "../../../src/core/store/cache";
 import { STORES, committed, openDb, requested, wipeAll } from "../../../src/core/store/db";
+import type { StoreName } from "../../../src/core/store/db";
+import { draftKey } from "../../../src/core/store/drafts";
+import { entriesOf } from "../../../src/core/store/outbox";
+import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
@@ -787,5 +793,224 @@ describe("a kept snapshot whose update could not be read (C0.2)", () => {
     expect((await cache.read()).items[2]?.superseded).toBe(false);
     // The served form of an item never carries the mark, whatever its document says.
     expect(cachedForm(item("c17-poll"))?.superseded).toBe(false);
+  });
+});
+
+// The chat plan's row X1 (C1.6, C3.4): the write of a Positron snapshot takes
+// the draft kept under its id, and every chat message that waits for it, out
+// of the stores, in the transaction that writes the snapshot, and hands the
+// removed records out once. The records are put here as the outbox keeps
+// them, each with the id of the device it was given under.
+describe("a Positron snapshot's write sweeps its draft and its waiting messages (C1.6)", () => {
+  const CHAT = "chat:e6f7a8b9-1794060000", OTHER_CHAT = "chat:48d63b54-1793914207", POLL = "qna:2b3b5c56de32", POSITRON_POLL = "qna:7d0e4b1c9a2f";
+  const DEVICE = "7c1e2b9a40d3", OTHER_DEVICE = "111111111111";
+  const M1 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", M2 = "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a";
+  // A message of the other chat, the answer to the poll, and a message of the chat that another device left.
+  const M3 = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", A1 = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", M4 = "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
+  const turned = item("chat-handover", { positron: true, withheld: true, rev: 2 });
+
+  // An entry of the outbox: a message carries its words, an answer its key, its path and a digest.
+  function entry(id: string, target: string, givenAt: string, kind: OutboxEntry["kind"]): OutboxEntry {
+    const message = kind === "message";
+    return {
+      id, kind, target, key: message ? null : "1", condition: null, path: message ? null : "screen", digest: message ? null : "d".repeat(64),
+      text: message ? "WAITING WORDS " + id : null, title: target, run: "rest", given_at: givenAt, hold_ms: 5000,
+      shown_message_id: message ? "m-2004" : null,
+    };
+  }
+
+  async function put(name: StoreName, key: string, value: unknown): Promise<void> {
+    const tx = db.transaction(name, "readwrite");
+    tx.objectStore(name).put(value, key);
+    await committed(tx);
+  }
+
+  // Every key, and every record, of a store of the test's own database, each from one transaction.
+  function keysOf(name: StoreName): Promise<IDBValidKey[]> {
+    return requested(db.transaction(name).objectStore(name).getAllKeys());
+  }
+
+  function recordsOf<T = unknown>(name: StoreName): Promise<T[]> {
+    return requested(db.transaction(name).objectStore(name).getAll());
+  }
+
+  async function keep(waiting: OutboxEntry, deviceId: string = DEVICE): Promise<void> {
+    await put("outbox", waiting.id, { ...waiting, device_id: deviceId });
+  }
+
+  // Two drafts, the chat's and the poll's; and five records of the outbox: two messages of the chat, the later one
+  // put first, a message of another chat, an answer to the poll, and a message of the chat under another device's id.
+  async function seed(): Promise<void> {
+    await put("drafts", draftKey(CHAT), "half a thought");
+    await put("drafts", draftKey(POLL), "kept");
+    await keep(entry(M2, CHAT, "2026-11-07T22:20:06.000Z", "message"));
+    await keep(entry(M1, CHAT, "2026-11-07T22:20:05.000Z", "message"));
+    await keep(entry(M3, OTHER_CHAT, "2026-11-07T22:20:04.000Z", "message"));
+    await keep(entry(A1, POLL, "2026-11-07T22:20:03.000Z", "answer"));
+    await keep(entry(M4, CHAT, "2026-11-07T22:20:02.000Z", "message"), OTHER_DEVICE);
+  }
+
+  // The same stores in a database of their own.
+  async function afresh(): Promise<void> {
+    db = await openDb(new IDBFactory());
+    cache = new Cache(db);
+    await seed();
+  }
+
+  // The two stores the sweep reaches, whole: every key and every record of each.
+  async function swept(): Promise<unknown[]> {
+    return [await keysOf("drafts"), await recordsOf("drafts"), await keysOf("outbox"), await recordsOf("outbox")];
+  }
+
+  // What the sweep of the chat leaves and hands out: the poll's draft; the other chat's message and the poll's answer;
+  // and the chat's three records, of which this device's two read as its entries, oldest first.
+  async function sweptOfTheChat(label: string): Promise<void> {
+    expect(await keysOf("drafts"), label).toEqual(["draft:qna:2b3b5c56de32"]);
+    expect((await recordsOf<OutboxEntry>("outbox")).map((e) => e.target).sort(), label).toEqual(["chat:48d63b54-1793914207", "qna:2b3b5c56de32"]);
+    const taken = cache.takeTurnedPositron();
+    expect(taken, label).toHaveLength(3);
+    expect(entriesOf(taken, DEVICE).map((e) => e.id), label).toEqual([M1, M2]);
+    expect(cache.takeTurnedPositron(), label).toEqual([]);
+  }
+
+  it("aChatThatTurnsPositronTakesItsDraftAndItsWaitingMessagesOutOfTheStores", async () => {
+    await seed();
+    // The search below sees what it looks for: the words wait in the outbox.
+    expect(JSON.stringify(await recordsOf("outbox"))).toContain("WAITING WORDS " + M1);
+    expect(await applyEvent(1044, { item: turned })).toBe(true);
+    expect(await keysOf("drafts")).toEqual(["draft:qna:2b3b5c56de32"]);
+    expect((await recordsOf<OutboxEntry>("outbox")).map((e) => e.target).sort()).toEqual(["chat:48d63b54-1793914207", "qna:2b3b5c56de32"]);
+    // The records as the store held them, another device's among them; this device's entries are read from them.
+    const taken = cache.takeTurnedPositron();
+    expect(taken).toContainEqual({ ...entry(M4, CHAT, "2026-11-07T22:20:02.000Z", "message"), device_id: OTHER_DEVICE });
+    expect(taken).toHaveLength(3);
+    const removed = entriesOf(taken, DEVICE);
+    expect(removed.map((e) => [e.id, e.text])).toEqual([[M1, "WAITING WORDS " + M1], [M2, "WAITING WORDS " + M2]]);   // oldest first
+    expect(cache.takeTurnedPositron()).toEqual([]);                                 // handed out once
+    for (const name of STORES) expect(JSON.stringify(await recordsOf(name)), name).not.toContain("WAITING WORDS " + M1);
+    // The snapshot itself was written, withheld, with the cursor that stands for it.
+    expect([(await cache.item(CHAT))?.withheld, (await cache.item(CHAT))?.rev, await cache.cursor()]).toEqual([true, 2, 1044]);
+  });
+
+  it("everyWriteOfAPositronSnapshotSweepsAndAPersonalOneSweepsNothing", async () => {
+    // A page, which also carries a personal item before the chat and a Positron poll after it, whose own draft goes too.
+    await seed();
+    await put("drafts", draftKey(POSITRON_POLL), "a thought on the shard");
+    expect(await applyPage(page([item("c17-poll"), turned, item("c17-positron")], 1044), 0)).toBe(true);
+    await sweptOfTheChat("applyPage");
+    await afresh();
+    expect(await replaceAll([turned], 1044, T0)).toBe(true);
+    await sweptOfTheChat("replaceAll");
+    // A Positron snapshot that is in no run of the stream is not kept, and sweeps all the same.
+    await afresh();
+    expect(await applyEvent(1044, { item: { ...turned, stream: null, state: "resolved_elsewhere" } })).toBe(true);
+    expect(await cache.item(CHAT)).toBeNull();
+    await sweptOfTheChat("applyEvent, out of the stream");
+
+    // A personal snapshot of the chat: both drafts and all five records stay.
+    await afresh();
+    const before = await swept();
+    expect(await applyEvent(1044, { item: item("chat-handover") })).toBe(true);
+    expect(await swept()).toEqual(before);
+    expect(cache.takeTurnedPositron()).toEqual([]);
+
+    // A Positron item that is no chat, with a draft under its id and an answer that waits: the draft goes, and
+    // the answer stays as it was, since only a chat's message is swept.
+    await put("drafts", draftKey(POSITRON_POLL), "a thought on the shard");
+    const answer = { ...entry("5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d", POSITRON_POLL, "2026-11-07T22:20:01.000Z", "answer"), device_id: DEVICE };
+    await put("outbox", answer.id, answer);
+    expect(await applyEvent(1045, { item: item("c17-positron") })).toBe(true);
+    expect(await keysOf("drafts")).toEqual(["draft:chat:e6f7a8b9-1794060000", "draft:qna:2b3b5c56de32"]);
+    expect(await recordsOf("outbox")).toHaveLength(6);
+    expect(await recordsOf("outbox")).toContainEqual(answer);
+    expect(cache.takeTurnedPositron()).toEqual([]);
+  });
+
+  it("aWriteThatFailsSweepsNothing", async () => {
+    await seed();
+    const before = await swept();
+    await expect(applyPage(page([turned, uncloneable()], 1044), 0)).rejects.toThrow();
+    await expect(replaceAll([turned, uncloneable()], 1044, T0)).rejects.toThrow();
+    expect(await swept()).toEqual(before);
+    expect(cache.takeTurnedPositron()).toEqual([]);
+    expect(await cache.cursor()).toBe(0);
+  });
+
+  // The removed records join what is handed out only once their transaction has completed: here it is aborted
+  // after the sweep has asked for the one message's deletion, and nothing was removed.
+  it("aSweepWhoseTransactionAbortsRemovedNothingAndHandsNothingOut", async () => {
+    await put("drafts", draftKey(CHAT), "half a thought");
+    await keep(entry(M1, CHAT, "2026-11-07T22:20:05.000Z", "message"));
+    const before = await swept();
+    const stand = await cache.stand();
+    const open = db.transaction.bind(db);
+    let deletions = 0;
+    const opened = vi.spyOn(db, "transaction").mockImplementation((names, mode) => {
+      const tx = open(names, mode);
+      const storeOf = tx.objectStore.bind(tx);
+      tx.objectStore = (name: string): IDBObjectStore => {
+        const store = storeOf(name);
+        if (name !== "outbox") return store;
+        const remove = store.delete.bind(store);
+        store.delete = (key: IDBValidKey | IDBKeyRange): IDBRequest<undefined> => {
+          const request = remove(key);
+          deletions += 1;
+          tx.abort();
+          return request;
+        };
+        return store;
+      };
+      return tx;
+    });
+    await expect(cache.applyEvent(1044, { item: turned }, stand)).rejects.toMatchObject({ name: "AbortError" });
+    opened.mockRestore();
+    expect(deletions).toBe(1);
+    expect(await swept()).toEqual(before);
+    expect(cache.takeTurnedPositron()).toEqual([]);
+    expect([await cache.item(CHAT), await cache.cursor()]).toEqual([null, 0]);
+  });
+
+  // A write that the cache does not make, since its writer stands elsewhere (7.8), is no write of the snapshot.
+  it("aWriteSkippedByTheCursorOrTheEpochSweepsNothingAndHandsNothingOut", async () => {
+    await seed();
+    const before = await swept();
+    expect(await applyPage(page([item("c17-poll")], 1043), 0)).toBe(true);
+    // The cursor has passed the event, and the page was asked for from a cursor the cache has left.
+    expect(await applyEvent(1043, { item: turned })).toBe(false);
+    expect(await applyPage(page([turned], 1050), 0)).toBe(false);
+    // The cache is another one than the writer read.
+    const elsewhere = { epoch: "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a", cursor: 1043 };
+    expect((await cache.applyEvent(1044, { item: turned }, elsewhere)).written).toBe(false);
+    expect((await cache.applyPage(page([turned], 1050), elsewhere)).written).toBe(false);
+    expect(await cache.replaceAll([turned], 1050, T0, elsewhere)).toBeNull();
+    expect(await swept()).toEqual(before);
+    expect(cache.takeTurnedPositron()).toEqual([]);
+    expect(await cache.item(CHAT)).toBeNull();
+  });
+
+  // The pin of `each write opens one transaction, over the store cache alone` stands for every write that is
+  // handed no Positron snapshot; one that is handed one opens its one transaction over the three stores.
+  it("onlyAWriteHandedAPositronSnapshotOpensTheOutboxAndTheDrafts", async () => {
+    await seed();
+    const stand = await cache.stand();
+    const opened = vi.spyOn(db, "transaction");
+    expect((await cache.applyEvent(1044, { item: item("chat-handover") }, stand)).written).toBe(true);
+    expect((await cache.applyEvent(1045, { item: turned }, { ...stand, cursor: 1044 })).written).toBe(true);
+    expect((await cache.applyPage(page([item("c17-poll"), item("c17-positron")], 1046), { ...stand, cursor: 1045 })).written).toBe(true);
+    expect(await cache.replaceAll([item("c17-poll"), turned], 1050, T0, stand)).not.toBeNull();
+    const wide = [["cache", "outbox", "drafts"], "readwrite"];
+    expect(opened.mock.calls).toEqual([["cache", "readwrite"], wide, wide, wide]);
+    opened.mockRestore();
+  });
+
+  it("each store's key is spelt by its own module, and a kept record says whether it is a Positron item's", async () => {
+    expect([itemKey(CHAT), draftKey(CHAT)]).toEqual(["item:chat:e6f7a8b9-1794060000", "draft:chat:e6f7a8b9-1794060000"]);
+    await applyPage(page([item("c17-poll"), item("c17-positron")], 1043), 0);
+    const kept = await records(db);
+    expect([...kept.keys()].filter((key) => key.startsWith("item:"))).toEqual([itemKey(POLL), itemKey(POSITRON_POLL)]);
+    expect([keptAsPositron(kept.get(itemKey(POSITRON_POLL))), keptAsPositron(kept.get(itemKey(POLL)))]).toEqual([true, false]);
+    // No record, and a record no call of the cache wrote, is none.
+    for (const none of [undefined, null, "positron", 7, [], {}, { positron: "true" }, { positron: 1 }, Object.create({ positron: true }) as unknown])
+      expect(keptAsPositron(none), JSON.stringify(none)).toBe(false);
   });
 });

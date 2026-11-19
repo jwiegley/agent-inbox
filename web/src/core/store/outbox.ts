@@ -176,8 +176,11 @@ function titledFor(stored: unknown, itemId: string): stored is object {
 
 // The entries of the device `deviceId` among the store's records, oldest
 // given first, then by id. The wire's form of a time is of one width, so its
-// texts sort as their moments do.
-function entriesOf(records: readonly unknown[], deviceId: string): OutboxEntry[] {
+// texts sort as their moments do. The records may also be those a write of
+// the cache took out of the store for a chat that turned Positron
+// (Cache.takeTurnedPositron), which the cache hands out as the store held
+// them, of whatever device: read here, they are this device's messages.
+export function entriesOf(records: readonly unknown[], deviceId: string): OutboxEntry[] {
   const entries: OutboxEntry[] = [];
   for (const record of records) {
     const entry = isOf(record, deviceId) ? entryOf(record) : null;
