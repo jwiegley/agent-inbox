@@ -19,6 +19,11 @@
 //   W3's Review Focus 2). A message's body and a Send again's are no body
 //   without `shown_message_id`, and undefined is no null there; each line
 //   that must not compile stands under one of its type that does.
+// - tap.typetest.ts, 3: aTapIsNoArgumentAnyoneElseCanMake (7.7 point 2; W3's
+//   Review Focus 1). What a send names is a ShownAtTap, which the record of
+//   what the chat's list drew alone makes: an id read from anywhere, an
+//   object that only looks like a tap and a copy of one are none. Above the
+//   three stand the tap itself and null, which compile.
 import { describe, expect, it } from "vitest";
 import { nodePath, readText, run, webRoot } from "../support/node";
 
@@ -31,5 +36,6 @@ describe("what must not compile", () => {
     expect(done.status).toBe(0);
     expect(readText("test/types/shown.typetest.ts").split("@ts-expect-error").length - 1).toBe(21);
     expect(readText("test/types/messageBody.typetest.ts").split("@ts-expect-error").length - 1).toBe(3);
+    expect(readText("test/types/tap.typetest.ts").split("@ts-expect-error").length - 1).toBe(3);
   }, 180000);
 });

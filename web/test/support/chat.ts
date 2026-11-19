@@ -3,7 +3,11 @@
 // client reads them. The sample's `messages` are fourteen messages of three
 // chats (the discussion chat `chat:48d63b54-1793914207`, the prose chat
 // `chat:0a1b2c3d-1794000000` and the handover chat
-// `chat:e6f7a8b9-1794060000`).
+// `chat:e6f7a8b9-1794060000`). And the tap of a chat whose list drew given
+// messages, which is what a test's send names.
+import { DrawnList } from "../../src/core/chat/drawn";
+import type { ShownAtTap } from "../../src/core/chat/drawn";
+import { chatEntries } from "../../src/core/chat/entries";
 import { decodeChatMessage } from "../../src/core/wire/events";
 import type { ChatMessage } from "../../src/core/wire/events";
 import { parseJson } from "../../src/core/wire/json";
@@ -26,3 +30,15 @@ export function messagesOf(chatId: string): ChatMessage[] {
 // `8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b` (22:05:02Z, `held_unsent`, with Send
 // again, its line `Held: nothing sent`) and `m-2004` (agent, 22:05:12Z).
 export const handover: ChatMessage[] = messagesOf("chat:e6f7a8b9-1794060000");
+
+// The tap of a chat whose list drew `messages`: a record that committed their
+// entries (`chatEntries(messages, "UTC")`) as listed, and the value a tap
+// takes of it. What a test's send names, where the Swift's read its model's
+// `entries` (the design, 7.7 point 2).
+export function tapOf(messages: readonly ChatMessage[]): ShownAtTap {
+  const drawn = new DrawnList();
+  drawn.commit(chatEntries(messages, "UTC"), true);
+  const tap = drawn.takeAtTap();
+  if (tap === null) throw new Error("a listed chat gives a tap");
+  return tap;
+}
