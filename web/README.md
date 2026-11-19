@@ -489,17 +489,16 @@ function that ends the route. `wheel(page, deltaY)` turns the wheel over
 the middle of the chat's list, in the desktop projects, and
 `touchScroll(page, deltaY)` draws a finger along it in the phone ones;
 `listTop(page)` is the list's offset and `box(locator)` where an element
-stands. And what the specs of the handover share: `ownDevice(fresh, hold)`
-pairs a device of the test's own and gives its page at the stream, live,
-under that hold, with its taps recorded and its context's calls noted
-(`watch`); `message(page, id)` is a message of the list by its id;
+stands. And what the specs of the chat's rows and of the handover share,
+each in this one home: `ownDevice(fresh, hold)` pairs a device of the
+test's own and gives its page at the stream, live, under that hold, with
+its taps recorded and its context's calls noted (`watch`);
+`message(page, id)` is a message of the list by its id;
 `said(page, seen, text)` is `say` and the id that the page gave the
 message, read from the request; `agentsAfter(page, id)` is how many of the
 agent's messages stand after a message; and `recordLines(page)` has the page
 record, at each change of its document, the strip's lines and the lines
 under each message of John's, which stand for less than a poll's time.
-`e2e/chat.spec.ts` keeps copies of its own of the last five, made before
-these were shared: one home for them is the whole-branch review's.
 
 **WebKit's touch scroll is dispatched events.** In Chromium `touchScroll`
 is the engine's own touch, through a DevTools session: a touch down, ten

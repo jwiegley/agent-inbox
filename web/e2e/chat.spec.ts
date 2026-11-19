@@ -19,18 +19,16 @@
 // and ends with its own write settled: undone inside its hold, held by hera
 // with nothing typed, or typed and seen in the pane. Each runs under no hold,
 // unless it undoes, and on a device of its own (ownDevice).
-import type { BrowserContext, Locator, Page, Request } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
-import { agentIds, chatRow, openChat, openSessionChat, own, recordTaps, say, taps } from "./support/chat";
+import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { agentIds, agentsAfter, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import { fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
-import { uniqueName } from "./support/gateway";
 import {
-  alter, dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch,
-  WRITE_WAIT_MS,
+  alter, dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -77,10 +75,7 @@ const LONG_TEST_MS = 240_000;
 // Every read of a page of a chat's messages.
 const MESSAGES = "**/v1/chats/*/messages*";
 
-// A message of the chat's list by its id, and the agent's messages.
-function message(page: Page, id: string): Locator {
-  return page.locator('[data-testid="message"][data-message-id="' + id + '"]');
-}
+// The agent's messages of the chat's list.
 const AGENTS = '[data-testid="message"][data-from="agent"]';
 
 // The chat's screen once a page of its messages has come.
@@ -126,92 +121,9 @@ async function cancelled(seen: Watched, hold: string): Promise<void> {
     .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled" }) }]);
 }
 
-// How many of the agent's messages stand after the message `id` in the chat's list, by the document's order: none while the list holds no such message.
-function agentsAfter(page: Page, id: string): Promise<number> {
-  return page.getByTestId("message").evaluateAll((all, mine) => {
-    const at = all.findIndex((one) => one.getAttribute("data-message-id") === mine);
-    return at === -1 ? 0 : all.slice(at + 1).filter((one) => one.getAttribute("data-from") === "agent").length;
-  }, id);
-}
-
-// The name, on a page's `window`, of what the recorder of lines keeps.
-const LINES = "e2eChatLines";
-
-// In the page: every line the strip reads from now on, each with whether the
-// strip offered its Undo beside it, and every line that stands under each
-// message of John's, by the message's id, in order. A write with no hold is
-// settled at hera's next tick, which may follow its acceptance at once, and
-// a message that is sent may have its reply a moment later: a line between
-// is one that a poll may miss, so the document is read at each of its changes.
-function recordIn(name: string): void {
-  const kept: { strip: [string, boolean][]; delivery: Record<string, string[]> } = { strip: [], delivery: {} };
-  Reflect.set(window, name, kept);
-  const note = (): void => {
-    const line = document.querySelector('[data-testid="strip-line"]')?.textContent ?? "";
-    const undo = document.querySelector('[data-testid="strip-undo"]') !== null;
-    const last = kept.strip[kept.strip.length - 1];
-    if (line !== "" && (last === undefined || last[0] !== line || last[1] !== undo)) kept.strip.push([line, undo]);
-    for (const one of document.querySelectorAll('[data-testid="message"][data-from="john"]')) {
-      const id = one.getAttribute("data-message-id") ?? "";
-      const said = one.querySelector('[data-testid="delivery-line"]')?.textContent ?? "";
-      const lines = (kept.delivery[id] ??= []);
-      if (said !== "" && lines[lines.length - 1] !== said) lines.push(said);
-    }
-  };
-  new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
-  note();
-}
-
-interface Recorded {
-  // The strip's lines so far, in order, each with whether Undo stood beside it.
-  strip(): Promise<[string, boolean][]>;
-  // The lines that stood under John's message `id` so far, in order.
-  delivery(id: string): Promise<string[]>;
-}
-
-// From now on the page records the strip's lines and the lines under John's messages (recordIn), until it is loaded again.
-async function recordLines(page: Page): Promise<Recorded> {
-  await page.evaluate(recordIn, LINES);
-  const read = (): Promise<unknown> => page.evaluate((name): unknown => Reflect.get(window, name), LINES);
-  return {
-    strip: async () => {
-      const strip = member(await read(), "strip");
-      return (Array.isArray(strip) ? strip : []).map((one: unknown): [string, boolean] => [String(member(one, "0")), member(one, "1") === true]);
-    },
-    delivery: async (id) => {
-      const lines = member(member(await read(), "delivery"), id);
-      return (Array.isArray(lines) ? lines : []).map(String);
-    },
-  };
-}
-
-// A device of the test's own, paired with no one at the terminal: its page at the stream, live, under a hold of
-// `hold` seconds, with its taps recorded from its first document on, and what its pages ask and are answered noted.
-// hera gives a device 30 reads of an item a minute (gateway/agent_inbox/limits.py), and the page reads an item
-// whole some seven times as an item and then its session's chat are opened. These tests open many, one after
-// another, which the worker's one device has no budget for: so each has a device, and a budget, of its own
-// (web/README.md, "hera paces a device"), and meets no hold and no draft that another test left in a profile.
-async function ownDevice(fresh: BrowserContext, hold: number): Promise<{ page: Page; seen: Watched }> {
-  await recordTaps(fresh);
-  const seen = watch(fresh);
-  const { page } = await pairIn(fresh, uniqueName("chat"));
-  await openStream(page, hold);
-  return { page, seen };
-}
-
 // Whether a request is a message's: a POST to a chat's messages.
 function isMessage(request: Request): boolean {
   return request.method() === "POST" && new URL(request.url()).pathname.endsWith("/messages");
-}
-
-// `text` sent in the chat on screen by Send, and the id that the page gave the message, once the page has posted it.
-async function said(page: Page, seen: Watched, text: string): Promise<string> {
-  const before = posted(seen).length;
-  await say(page, text);
-  await expect.poll(() => posted(seen).length, "the page posted the message").toBe(before + 1);
-  const body = posted(seen)[before];
-  expect(member(body, "text")).toBe(text);
-  return String(member(body, "message_id"));
 }
 
 // The chat of the session that asks the item on screen, opened from that item's menu, and awaited until it is listed.
