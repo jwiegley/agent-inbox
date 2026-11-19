@@ -17,9 +17,11 @@
 // still coasts from it; a browser tells of no such phases, only of scroll
 // events, which read alike whoever caused them. The native Mac build put a
 // scroll target back after a scroll by wheel, so that a click missed Send
-// again; `ChatList` is built against that. Every scroll event the screen
-// cannot prove its own is John's; a move that keeps the list at its end is
-// answered only while he does not scroll; and no move is kept for later.
+// again; `ChatList` is built against that. Every scroll event is John's
+// unless the screen can prove it its own move's, or the browser's bound of
+// the offset that a layout has already judged; a move that keeps the list at
+// its end is answered only while he does not scroll; and no move is kept for
+// later.
 //
 // The place kept (`anchorOf`, `keepPlace`) is for a list that does not stand
 // at its end when what lies above what John reads changes height.
@@ -133,6 +135,12 @@ export class ChatScroll {
   }
 }
 
+// Whether two measures read the list the same: as many entries, as tall, as
+// much of it showing, and as far scrolled.
+function sameMeasure(a: Measure, b: Measure): boolean {
+  return a.listed === b.listed && a.contentHeight === b.contentHeight && a.visibleHeight === b.visibleHeight && a.offset === b.offset;
+}
+
 // For this long after John's last scroll he still scrolls: a wheel's or a
 // touch's momentum sends its scroll events for a while after the input that
 // began it, and a browser names no end of it.
@@ -160,6 +168,9 @@ export class ChatList {
   // where it was has no scroll event: its offset then stays until the next
   // event, which is the screen's own only if it reads that very offset.
   #own: number | null = null;
+  // Whether the last measure was a layout's (`laidOut`), with no move and no
+  // scroll event judged since.
+  #laid = false;
 
   // `now` is the page's clock, in milliseconds.
   constructor(now: () => number) {
@@ -192,6 +203,7 @@ export class ChatList {
   open(firstUnread: string | null, measure: Measure): Move | null {
     const move = this.#scroll.opened(firstUnread);
     this.#last = { ...measure };
+    this.#laid = false;
     return measure.listed > 0 ? move : null;
   }
 
@@ -199,7 +211,15 @@ export class ChatList {
   // (`ChatScroll.johnActed`). The screen makes this move whatever
   // `johnScrolls` says: it is his own act, and it comes after his tap was
   // delivered.
+  //
+  // His act ends his scroll: it is the newest thing he did, and it is no
+  // scroll. A tap on a control of the list, as Send again, is itself a touch
+  // on the list, noted as a scroll of his a moment before the act; left to
+  // run, its quiet time would hold the list still while the message his act
+  // sends joins, unfollowed, and the list would stand short of its end from
+  // then on. A finger that is still down keeps him scrolling.
   act(): Move {
+    this.#johnAt = null;
     return this.#scroll.johnActed();
   }
 
@@ -217,29 +237,43 @@ export class ChatList {
   // A scroll event, the list measured as it then stands. It is the screen's
   // own only when the screen's last move left an offset that nothing of
   // John's took away since, the measure's offset equals it, and John does not
-  // scroll. Every other scroll event is John's, whatever caused it, a clamp
-  // after content shrank among them: it is a scroll of his now. Taking a
-  // scroll of the screen's for John's can only leave the list unfollowed;
-  // taking John's for the screen's is the native defect, and this cannot.
+  // scroll. It is the browser's own bound when it finds the list exactly as
+  // its last layout left it, the same offset, heights and entries, with no
+  // move and no scroll event judged since, and John does not scroll: content
+  // shrank, the browser brought the offset back inside it, and `laidOut` was
+  // told of the list so and judged it, so the event tells of no scroll
+  // since. Nothing is noted for it. Taken for John's, it would begin his
+  // quiet time, in which what grows next at the list's end is not followed,
+  // and the list would stand short of its end from then on: as after Send
+  // again, where the message it is sent from loses its line and its control
+  // a moment before the new message's line comes. Every other scroll event
+  // is John's, whatever caused it: it is a scroll of his now. Taking a scroll
+  // of the screen's for John's can only leave the list unfollowed; taking
+  // John's for the screen's is the native defect, and this cannot.
   //
   // The screen's own event says where its move left the list, the offset
   // alone: a change of what the list draws or shows that its measure carries
   // besides is `laidOut`'s to judge, whose answer the screen can make, where
   // an answer given here would be lost. John's event only reads where the
   // list stands, by the measure whole.
-  scrolled(measure: Measure): "own" | "johns" {
+  scrolled(measure: Measure): "own" | "johns" | "bound" {
     const last = this.#last ?? measure;
-    const own = this.#own !== null && measure.offset === this.#own && !this.johnScrolls;
+    const scrolls = this.johnScrolls;
+    const own = this.#own !== null && measure.offset === this.#own && !scrolls;
+    const bound = this.#laid && this.#last !== null && sameMeasure(this.#last, measure) && !scrolls;
     this.#own = null;
     if (own) {
       const moved = { ...last, offset: measure.offset };
       this.#scroll.measured(last, moved, false);
       this.#last = moved;
+      this.#laid = false;
       return "own";
     }
+    if (bound) return "bound";
     this.#johnAt = this.#now();
     this.#scroll.measured(last, measure, true);
     this.#last = { ...measure };
+    this.#laid = false;
     return "johns";
   }
 
@@ -252,6 +286,7 @@ export class ChatList {
   laidOut(measure: Measure): Move | null {
     const move = this.#scroll.measured(this.#last ?? measure, measure, this.johnScrolls);
     this.#last = { ...measure };
+    this.#laid = true;
     return move;
   }
 
@@ -260,6 +295,7 @@ export class ChatList {
   applied(offsetAfter: number, measure: Measure): void {
     this.#own = offsetAfter;
     this.#last = { ...measure };
+    this.#laid = false;
   }
 }
 

@@ -429,19 +429,55 @@ describe("this client's own", () => {
     }
   });
 
-  // John's own act is made while the list coasts from his scroll: the move's
-  // scroll event then comes while he scrolls and is taken for his, which only
-  // reads where the list stands, at its end.
-  it("aMovesEchoThatComesWhileJohnScrollsIsJohnsAndTheListStandsWhereItIs", async () => {
+  // John's own act ends his scroll: it is the newest thing he did, and it is
+  // no scroll. Made while the list coasts from his scroll, it leaves the
+  // move's scroll event the screen's own, and what his act brings, which
+  // joins at once, is followed. A scroll of his after it is his again.
+  it("johnsActEndsHisScrollAndWhatItBringsIsFollowedAtOnce", () => {
     const list = listAtEnd();
     list.input("wheel");
     expect(list.scrolled(at(300))).toBe("johns");
+    expect(list.johnScrolls).toBe(true);
     expect(list.act()).toEqual({ type: "end" });
+    expect(list.johnScrolls).toBe(false);
     list.applied(1400, at(1400));
-    expect(list.scrolled(at(1400))).toBe("johns");
+    expect(list.scrolled(at(1400))).toBe("own");
     expect(list.standsAtEnd).toBe(true);
-    await clock.advance(USER_SCROLL_QUIET_MS);
-    expect(list.laidOut(at(1400, 2100))).toEqual({ type: "end" });   // his reply's hold is drawn: followed
+    expect(list.laidOut(at(1400, 2100))).toEqual({ type: "end" });   // his reply's hold is drawn, with no time passed: followed
+    list.input("wheel");
+    expect(list.johnScrolls).toBe(true);
+  });
+
+  // A tap on Send again is a touch on the list, which holds the control: it
+  // began and was lifted a moment before his act. Seen in both engines'
+  // phone projects before the act ended his scroll: the message sent again
+  // joined within the quiet time of that touch, was not followed, and the
+  // list stood short of its end from then on, the message out of sight.
+  it("aTapOnAControlOfTheListIsNoScrollOnceItsActIsMade", async () => {
+    const list = listAtEnd();
+    list.input("wheel");
+    expect(list.scrolled(at(900))).toBe("johns");                    // back to a held message and its Send again
+    await clock.advance(5_000);
+    list.input("touchstart");
+    list.input("touchend");                                          // the tap
+    expect(list.johnScrolls).toBe(true);
+    expect(list.act()).toEqual({ type: "end" });
+    expect(list.johnScrolls).toBe(false);
+    list.applied(1400, at(1400));
+    expect(list.scrolled(at(1400))).toBe("own");
+    await clock.advance(40);
+    expect(list.laidOut(at(1400, 2130, 600, 13))).toEqual({ type: "end" });   // the message sent again joins: followed
+    expect(list.standsAtEnd).toBe(true);
+  });
+
+  // A finger that is still down when his act is made still holds the list.
+  it("aFingerStillDownAtJohnsActKeepsHimScrolling", () => {
+    const list = listAtEnd();
+    list.input("touchstart");
+    expect(list.act()).toEqual({ type: "end" });
+    expect(list.johnScrolls).toBe(true);
+    list.applied(1400, at(1400));
+    expect(list.laidOut(at(1400, 2100))).toBeNull();
   });
 
   it("aMovesOffsetIsItsOwnOnce", () => {
@@ -466,16 +502,78 @@ describe("this client's own", () => {
     expect(list.laidOut(at(1700, 2100, 400))).toBeNull();            // judged once
   });
 
-  // Content shrank and the browser brought the offset back inside it: no
-  // input told of it and no move of the screen's left that offset, so the
-  // event is John's, and the list stands where its measure says.
-  it("aClampAfterContentShrankIsJohnsAndTheListStillStandsAtItsEnd", async () => {
+  // Content shrank and the browser brought the offset back inside it. The
+  // layout was told of the list as that left it, and judged it; the scroll
+  // event that follows finds the list exactly so, and tells of no scroll
+  // since: it is the browser's bound, and no scroll of John's. So what grows
+  // next, with no time passed, is followed.
+  it("aBoundAfterContentShrankIsNoScrollOfJohnsAndWhatGrowsNextIsFollowed", () => {
     const list = listAtEnd();
     expect(list.laidOut(at(1300, 1900, 600, 11))).toBeNull();        // a message goes; the list followed its end by itself
-    expect(list.scrolled(at(1300, 1900, 600, 11))).toBe("johns");
-    expect([list.standsAtEnd, list.johnScrolls]).toEqual([true, true]);
-    await clock.advance(USER_SCROLL_QUIET_MS);
+    expect(list.scrolled(at(1300, 1900, 600, 11))).toBe("bound");
+    expect([list.standsAtEnd, list.johnScrolls]).toEqual([true, false]);
+    expect(list.scrolled(at(1300, 1900, 600, 11))).toBe("bound");    // and a second event that finds it so
     expect(list.laidOut(at(1300, 2000))).toEqual({ type: "end" });   // the next message is followed
+  });
+
+  // Send again, as WebKit was seen to run it: the list goes to its end at
+  // John's act; the message sent again joins and is followed; the message it
+  // was sent from loses its line and its control, so the content shrinks and
+  // the browser bounds the offset; and the new message's line comes a moment
+  // later. Taken for John's, the bound's scroll event left that line
+  // unfollowed, and the list short of its end from then on.
+  it("theListKeepsItsEndThroughWhatSendAgainChanges", async () => {
+    const list = listAtEnd();
+    expect(list.act()).toEqual({ type: "end" });
+    list.applied(1400, at(1400));
+    expect(list.scrolled(at(1400))).toBe("own");
+    await clock.advance(35);
+    expect(list.laidOut(at(1400, 2109, 600, 13))).toEqual({ type: "end" });   // the new message joins
+    list.applied(1509, at(1509, 2109, 600, 13));
+    expect(list.scrolled(at(1509, 2109, 600, 13))).toBe("own");
+    await clock.advance(10);
+    expect(list.laidOut(at(1436, 2036, 600, 13))).toBeNull();        // the old message's line and control go: bound to the new end
+    await clock.advance(3);
+    expect(list.scrolled(at(1436, 2036, 600, 13))).toBe("bound");
+    await clock.advance(9);
+    expect(list.laidOut(at(1436, 2059, 600, 13))).toEqual({ type: "end" });   // the new message's line comes: followed
+    expect(list.standsAtEnd).toBe(true);
+  });
+
+  // The move's own scroll event had not come when the content shrank: the
+  // one event that then comes reads the bound, not the offset the move left.
+  it("aBoundThatComesInPlaceOfAMovesOwnEventIsStillABound", () => {
+    const list = listAtEnd();
+    expect(list.laidOut(at(1400, 2109, 600, 13))).toEqual({ type: "end" });
+    list.applied(1509, at(1509, 2109, 600, 13));
+    expect(list.laidOut(at(1436, 2036, 600, 13))).toBeNull();
+    expect(list.scrolled(at(1436, 2036, 600, 13))).toBe("bound");
+    expect(list.laidOut(at(1436, 2059, 600, 13))).toEqual({ type: "end" });
+  });
+
+  // Only the list as its last layout left it is a bound. An event that reads
+  // another offset is John's; so is one that comes while he scrolls, or after
+  // an input of his; and so is one that finds the list as a move or an
+  // earlier scroll event left it, with no layout since.
+  it("aScrollEventIsABoundOnlyWhereItFindsTheListAsItsLastLayoutLeftIt", async () => {
+    const other = listAtEnd();
+    expect(other.laidOut(at(1300, 1900, 600, 11))).toBeNull();
+    expect(other.scrolled(at(1250, 1900, 600, 11))).toBe("johns");   // another offset
+    const taller = listAtEnd();
+    expect(taller.laidOut(at(1300, 1900, 600, 11))).toBeNull();
+    expect(taller.scrolled(at(1300, 1950, 600, 11))).toBe("johns");  // another height of what it draws
+    const scrolling = listAtEnd();
+    scrolling.input("wheel");
+    expect(scrolling.laidOut(at(1300, 1900, 600, 11))).toBeNull();
+    expect(scrolling.scrolled(at(1300, 1900, 600, 11))).toBe("johns");   // while he scrolls
+    expect(scrolling.johnScrolls).toBe(true);
+    const moved = listAtEnd();
+    expect(moved.laidOut(at(1400, 2100))).toEqual({ type: "end" });
+    moved.applied(1500, at(1500, 2100));
+    moved.input("key");
+    await clock.advance(10_000);
+    expect(moved.scrolled(at(1500, 2100))).toBe("johns");            // as a move left it, an input since
+    expect(moved.scrolled(at(1500, 2100))).toBe("johns");            // as a scroll event of his left it
   });
 
   it("theFirstMeasureIsJudgedAgainstItself", () => {

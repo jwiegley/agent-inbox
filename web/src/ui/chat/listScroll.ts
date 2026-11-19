@@ -8,8 +8,9 @@
 // What it hears, every listener passive, so that none can hold a scroll up:
 //
 // - `scroll` on the list: the list measured as it stands, which the rule
-//   reads as the screen's own or as John's. A scroll of John's that leaves
-//   the offset under EARLIER_AT_PX asks for earlier messages.
+//   reads as the screen's own, as the browser's own bound of the offset, or
+//   as John's. A scroll of John's that leaves the offset under EARLIER_AT_PX
+//   asks for earlier messages.
 // - What tells of a scroll of John's before the scroll event it causes, each
 //   noted with the rule by its kind: a wheel; a touch that began, moved or
 //   was lifted, a cancelled one as a lifted one, and one lifted while another

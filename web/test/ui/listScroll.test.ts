@@ -355,6 +355,42 @@ describe("the measure and the moves", () => {
     expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1), s.moved]).toEqual([[1420, 1420], 1420, true, true, [1420, 1420]]);
   });
 
+  // A tap on Send again is a touch on the list, which holds the control. The
+  // act it makes ends that scroll: the message sent again, which joins a
+  // moment later, is followed; and so is what grows after the message it was
+  // sent from has lost its line, the content has shrunk and the browser has
+  // bounded the offset, whose scroll event is no scroll of John's.
+  it("afterATapOnSendAgainTheListKeepsItsEndThroughWhatFollows", async () => {
+    const s = stage();
+    s.scroll.opened(null);
+    s.el.fire("scroll");
+    wheelTo(s, 800);
+    await s.clock.advance(5_000);
+    s.el.fire("touchstart", { touches: { length: 1 } });
+    s.el.fire("touchend", { touches: { length: 0 } });
+    expect(s.list.johnScrolls).toBe(true);
+    s.scroll.acted();
+    s.el.fire("scroll");
+    expect([s.el.scrollTop, s.list.standsAtEnd, s.list.johnScrolls]).toEqual([1420, true, false]);
+    await s.clock.advance(40);
+    s.el.lay(messages(21));                                          // the message sent again joins
+    s.scroll.committed();
+    s.el.fire("scroll");
+    expect([s.el.scrollTop, s.list.standsAtEnd]).toEqual([1520, true]);
+    await s.clock.advance(10);
+    s.el.lay([["m-1", 60], ...messages(20, 2)]);                     // a message above loses its line: 40 pixels less, and the offset bounded
+    s.scroll.committed();
+    expect(s.el.scrollTop).toBe(1480);
+    s.el.fire("scroll");                                             // the scroll event of that bound
+    expect(s.list.johnScrolls).toBe(false);
+    await s.clock.advance(10);
+    s.el.lay([["m-1", 60], ...messages(19, 2).slice(0, 19), ["m-21", 140], [null, 20]]);   // the new message's line comes: 40 pixels more
+    s.scroll.committed();
+    expect([s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1)]).toEqual([1520, true, true]);
+    expect(s.el.writes).toEqual([1420, 1420, 1520, 1520]);
+    expect(s.nearTop).toEqual([]);
+  });
+
   it("aScrollOfJohnsNearTheTopAsksForEarlierMessagesAndSaysWhereTheListStands", () => {
     const s = stage();
     s.scroll.opened(null);
