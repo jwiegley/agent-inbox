@@ -430,7 +430,7 @@ for a phone project and eight for a desktop one.
 | `theNoticeLineMovesNoRowAsItComesAndGoes` | stream | the ruling Q25 for the notice line: a link that names no item brings the stream with `No item for that link.`, hera's answer for the tag held back until the page is watched; each row stands where it stands in the stream with no notice, while the line is there and once it has gone | all four |
 | `theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow` | stream | the ruling Q28, the list filtered to its polls: under the longest words the fleet can be made to give (a sync whose health says the scanner silent and the notifications down and whose counts name three hosts out of reach, the stream's opening held so that the line reads Offline besides) and under the shortest, the heading and the freshness line are one line of one height, cut at their end with their words whole in the page, and no row stands anywhere else; the empty notice is a status with no height; and a failed pairing's line stands over the list and takes no room from it | phone |
 | `aSwipeBegunInsideTheListsSettleTimeSendsNothing` | stream | the rulings Q8, Q8b and Q26, on dev-menu's question and a declared poll, the list filtered to the two, under the stopped clock: the first row answered by a full swipe; the same swipe at once on the row that came up, released inside the list's settle time, sends nothing; begun inside it and lifted once the row waits no more, it sends nothing either; neither shows a label; and a swipe begun after it answers the row once, by the path `swipe` | phone |
-| `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` | stream | the ruling Q4, cases 6 and 7 of the reviews' list, on dev-menu's question and a declared poll, the list filtered to the two: with the focus taken by Tab to the Filter's button a digit only selects; with the selected row wheeled out of the scroller's box the first digit sends nothing and brings it back, and the second answers it once, by the keyboard's path; and after Tab from the first row onto the second row's control the second is the selected one, a digit answers it, and nothing goes to the first | desktop |
+| `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` | stream | the ruling Q4, cases 6 and 7 of the reviews' list, on dev-menu's question and a declared poll, the list filtered to the two: J at once after the filter panel's Done gives the first row the focus, and the row keeps it; with the focus taken by Tab to the Filter's button a digit only selects; with the selected row wheeled out of the scroller's box the first digit sends nothing and brings it back, and the second answers it once, by the keyboard's path; and after Tab from the first row onto the second row's control the second is the selected one, a digit answers it, and nothing goes to the first | desktop |
 | `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
@@ -744,6 +744,20 @@ leave:
   so that no check passes before its answer is typed. A spec that adds
   answers of `dev-positron`, or of `dev-prose`, does the same. `dev-menu`'s pane is another program's, which shows its
   session's last response alone, and is still counted.
+- **A J in the frame after a panel shut lost the focus.** In a whole run
+  `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView`
+  failed once, in `chromium-desktop`: after J the row was selected and its
+  control did not have the focus. The stream's screen gives the focus back
+  to the control that opened the filter's panel, or a row's menu, only once
+  the page is painted, a frame after the panel shut, and the case's J came
+  inside that frame: the row took the focus and lost it to the Filter's
+  button 0.3 ms later, the selection staying on the row. Alone the case
+  won that race by 2 ms (Done's click at 2,532.0 ms of the page's clock,
+  the button focused at 2,545.8, J at 2,547.9). A key that gives a row the
+  focus now ends what that control was owed (`focusRow`,
+  `src/ui/stream/StreamScreen.tsx`), and the case presses J at once after
+  Done, with nothing awaited between, which failed in both desktop
+  projects before the change.
 - **The slid-row case raced the page's own resize.** Run alone in
   `chromium-desktop`, `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress`
   of `e2e/stream.spec.ts` failed two times of four where it makes its window

@@ -1346,11 +1346,12 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
   const menuId = (await menu.getAttribute("data-item")) ?? "";
-  // The list is filtered to those two, each a routine row that the digit 1 answers, and the steward's question is no row of it.
+  // The list is filtered to those two, each a routine row that the digit 1 answers, and the steward's question is no
+  // row of it. The filter is the list's own panel here, which filters as its controls are set: the two rows are read
+  // while it stands.
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
-  await page.getByTestId("filter-done").click();
   await expect(page.getByTestId("row")).toHaveCount(2);
   const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
   expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
@@ -1359,8 +1360,13 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   // The option that the digit 1 answers on each row: dev-menu's own 1, and the declared poll's first letter.
   const first = (id: string): string => (id === menuId ? "1" : "A");
 
-  // J selects the first row and gives it the focus. The focus then goes back by Tab to the Filter's button, outside
-  // every row, and the selection stays: a digit there only selects, the row has the focus again, and nothing is sent.
+  // J selects the first row and gives it the focus, and the row keeps it though J comes at once after the panel's
+  // Done, with nothing awaited between: the screen gives the focus back to the Filter's button only once the page is
+  // painted, a frame after the panel shut, and a J inside that frame must not lose the focus to that button while the
+  // selection stays on the row (seen once in a whole run, where this test's J came in that frame). The focus then
+  // goes back by Tab to the Filter's button, outside every row, and the selection stays: a digit there only selects,
+  // the row has the focus again, and nothing is sent.
+  await page.getByTestId("filter-done").click();
   await page.keyboard.press("j");
   await expect(upper).toHaveAttribute("data-selected", "true");
   await expect(upperControl).toBeFocused();
