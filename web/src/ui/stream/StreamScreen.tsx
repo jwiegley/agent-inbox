@@ -532,8 +532,14 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
 
   // The selected row's control takes the focus, which shows the row's own
   // buttons, and the row is brought into view: a row that had the focus
-  // already is not scrolled to by being given it again.
+  // already is not scrolled to by being given it again. The control that
+  // opened what stood over the list is owed nothing after it: this screen
+  // gives the focus back to that control only once the page is painted, a
+  // frame after the filter's panel or a row's menu shut, and a key that
+  // selects a row inside that frame would lose the focus to it, the
+  // selection staying on a row that then takes no digit.
   const focusRow = (itemId: string): void => {
+    opener.current = null;
     const row = rowOf(itemId);
     row?.querySelector("button")?.focus();
     row?.scrollIntoView({ block: "nearest" });
