@@ -71,7 +71,7 @@ import { filterChoices } from "../../core/stream/choices";
 import { DrawnStream, KEPT_FOR_MS } from "../../core/stream/drawn";
 import type { Run } from "../../core/stream/local";
 import type { StreamView } from "../../core/stream/model";
-import { StreamOver } from "../../core/stream/over";
+import { focusGoesBack, StreamOver } from "../../core/stream/over";
 import { PointersDown } from "../../core/stream/pointers";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
@@ -532,14 +532,8 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
 
   // The selected row's control takes the focus, which shows the row's own
   // buttons, and the row is brought into view: a row that had the focus
-  // already is not scrolled to by being given it again. The control that
-  // opened what stood over the list is owed nothing after it: this screen
-  // gives the focus back to that control only once the page is painted, a
-  // frame after the filter's panel or a row's menu shut, and a key that
-  // selects a row inside that frame would lose the focus to it, the
-  // selection staying on a row that then takes no digit.
+  // already is not scrolled to by being given it again.
   const focusRow = (itemId: string): void => {
-    opener.current = null;
     const row = rowOf(itemId);
     row?.querySelector("button")?.focus();
     row?.scrollIntoView({ block: "nearest" });
@@ -687,11 +681,15 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // is shut by a press anywhere but in it and on the control that opened it,
   // whose own press shuts it; a sheet is a modal dialog, which keeps the
   // focus and hears its scrim itself. Once nothing stands there, the control
-  // that opened it has the focus again.
+  // that opened it has the focus again, where the shutting left the focus
+  // nowhere (over.ts's focusGoesBack): this effect runs once the page is
+  // painted, a frame after the shut, and a row that a key gave the focus in
+  // that frame keeps it, as does a control that was pressed to shut a panel.
   const what = menuId !== null ? "menu:" + menuId : filtering ? (standsAsSheet("filter", layout) ? "sheet" : "panel") : reviewing ? "sheet" : null;
   useEffect(() => {
     if (what === null) {
-      opener.current?.focus();
+      const active = document.activeElement, where = active === null || active === document.body ? "nowhere" : "elsewhere";
+      if (focusGoesBack(where)) opener.current?.focus();
       opener.current = null;
       return undefined;
     }

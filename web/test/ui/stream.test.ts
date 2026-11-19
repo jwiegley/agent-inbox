@@ -1480,9 +1480,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("return row !== undefined && scroller !== null && rowInView(row, clearOfItsFoot(scroller.getBoundingClientRect(), parseFloat(getComputedStyle(scroller).paddingBottom)));");
     // A selected row takes the focus and is brought into view, though it had the focus already.
     expect(text).toMatch(/row\?\.querySelector\("button"\)\?\.focus\(\);\n\s+row\?\.scrollIntoView\(\{ block: "nearest" \}\);/);
-    // A key that gives a row the focus ends what the opener of a shut panel was owed: the screen gives the focus back to that control only after the paint, a frame
-    // after the panel shut, and a J inside that frame would else lose the focus to it while the selection stayed on the row (seen in a whole end-to-end run).
-    expect(text).toMatch(/const focusRow = \(itemId: string\): void => \{\n\s+opener\.current = null;\n\s+const row = rowOf\(itemId\);/);
+    // The control that opened what stood over the list takes the focus back only where core's rule gives it (stream/over.ts's focusGoesBack, held by over.test.ts),
+    // on where the focus stands as the screen comes to it, read off the page there: nowhere while no element has it, or the page's body.
+    expect(text).toContain('const active = document.activeElement, where = active === null || active === document.body ? "nowhere" : "elsewhere";');
+    expect(text).toContain("if (focusGoesBack(where)) opener.current?.focus();\n      opener.current = null;");
+    expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
     // A row that takes the focus takes the selection.
     expect(text).toContain("if (id !== null) selection.focused(id, stream, openGroups.value);");
     expect(text).toContain("onPointerDown={pressed} onPointerMove={seen} onContextMenu={menuAsked} onFocusIn={focusTaken}>");
