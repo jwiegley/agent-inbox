@@ -758,6 +758,18 @@ leave:
   `src/ui/stream/StreamScreen.tsx`), and the case presses J at once after
   Done, with nothing awaited between, which failed in both desktop
   projects before the change.
+- **Two keepalives in a row need a fleet that is still for 30 s.** Spike
+  S2's `framesArriveOneByOneWithinASecond` waits for two comment chunks one
+  after the other, and a round of hera's stream sends the comment only
+  when it sent nothing else. A run's fleet is not still whenever a test
+  asks: the scanner's pass moves `health` once a minute, and what the
+  specs before left goes on arriving, a session's reply as a chat's
+  `message`, its item drawn anew at the next pass. In a whole run the case
+  failed once, in the last project, with no two comments in a row in 75 s;
+  after `item.spec.ts` alone it passed with 4.4 s to spare. It waits 150 s
+  now, for the same two comments 14 to 16 s apart, and a failure's line
+  names every chunk it read and when. What the whole run's frames were
+  was not read: a run that fails there again says it.
 - **The slid-row case raced the page's own resize.** Run alone in
   `chromium-desktop`, `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress`
   of `e2e/stream.spec.ts` failed two times of four where it makes its window

@@ -32,7 +32,14 @@ const LIVE_WAIT_MS = 30_000;
 const KEEPALIVE = /^: keepalive \S+\n\n$/;
 const KEEPALIVE_LEAST_MS = 14_000;
 const KEEPALIVE_MOST_MS = 16_000;
-const KEEPALIVE_WAIT_MS = 75_000;
+// How long two keepalive chunks in a row are waited for. A round of the stream sends the comment only when it sent
+// nothing else, so two in a row take 30 s in which hera has no frame for the page, and the fleet of a run is not
+// that still at any moment a test chooses: its scanner's pass moves `health` once a minute, and what the tests
+// before left goes on arriving, a session's reply as a chat's message, the item drawn anew at the next pass. Read
+// so in one run after item.spec.ts: a `message` 1.3 s in, an `item` and a `health` at 40.6 s, and the two comments
+// at 55.6 s and 70.6 s. The wait is long enough for a few such frames, and the rule is held as it was: two comments
+// in a row, 14 to 16 s apart, each a chunk of its own.
+const KEEPALIVE_WAIT_MS = 150_000;
 
 // An aborted request's read rejects within a second.
 const ABORT_WITHIN_MS = 1_000;
@@ -175,6 +182,17 @@ function keepaliveGaps(chunks: readonly Chunk[]): number[] {
   return gaps;
 }
 
+// What each chunk was and when it came, in seconds from the first, for a failure's line: `keepalive`, or the names
+// of the events it carried, `?` for a chunk that is neither.
+function kindsOf(chunks: readonly Chunk[]): string {
+  const first = chunks[0]?.at ?? 0;
+  return chunks.map((chunk) => {
+    const events = [...chunk.text.matchAll(/^event: (\S+)$/gm)].map((found) => found[1] ?? "");
+    const kind = KEEPALIVE.test(chunk.text) ? "keepalive" : events.length > 0 ? events.join("+") : "?";
+    return "+" + ((chunk.at - first) / 1000).toFixed(1) + " " + kind;
+  }).join(", ");
+}
+
 // fixtures.ts's pairIn, step for step, which gives no times: a second browser
 // paired with no one at the terminal, and the two moments that the stream is
 // measured against, by this machine's one clock: when the response to the
@@ -233,7 +251,7 @@ test("framesArriveOneByOneWithinASecond", async ({ page, profile, fresh, guard }
   await expect(async () => {
     chunks = (await readingOf(page)).chunks;
     gaps = keepaliveGaps(chunks);
-    expect(gaps.filter(inTime), "of the gaps between two keepalive chunks in a row, " + JSON.stringify(gaps) + " ms, those of 14 to 16 s").not.toEqual([]);
+    expect(gaps.filter(inTime), "of the gaps between two keepalive chunks in a row, " + JSON.stringify(gaps) + " ms, those of 14 to 16 s; the chunks read were " + kindsOf(chunks)).not.toEqual([]);
   }).toPass({ timeout: KEEPALIVE_WAIT_MS, intervals: [1_000] });
   note("measured", "two keepalive chunks in a row came " + String(gaps.find(inTime)) + " ms apart");
   expect(chunks.filter((chunk) => /^: keepalive/m.test(chunk.text) && !KEEPALIVE.test(chunk.text)), "keepalive comments that share a chunk").toEqual([]);
