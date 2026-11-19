@@ -10,6 +10,8 @@ Corrected on 2026-11-18 for your decision of that day: the agent inbox is served
 
 Corrected again on 2026-11-18, after the stream and answering (the phase W2) were merged into `work/web-first-use` at 5f45b98: "What is not in the app yet" and "What you give up for now" say what first use has, what it has not, and how the pages behave as they were built.
 
+Corrected on 2026-11-19 from the nix-config session's answer to the vhost's request (its candidate branch `candidate/agent-inbox-input`, not published and not switched): the two files of the certificate, the sources the vhost admits, that the vhost is declared off until you turn it on, and that the phone is not among the sources until you give that session its address. The legend and sections A, B, C, D and I follow it.
+
 Commands are for the packaged tool, `agent-inbox` on hera's `PATH`. The README spells the same commands `gateway/bin/agent-inbox`, from a checkout; that spelling is the development gateway's from now on. Never run the checkout's tool without `--env dev`: against the production state directory it may move the store to a version the packaged gateway refuses.
 
 ## Placeholders
@@ -18,12 +20,12 @@ No address, secret or token is written in this file. The table is a legend: wher
 
 | Placeholder | Stands for | Who fills it | Value |
 |---|---|---|---|
-| `<commit>` | the commit that first use runs; its first form is on the branch `work/web-first-use` | the coordinator | not named yet |
+| `<commit>` | the commit that first use runs; its first form is on the branch `work/web-first-use` | the coordinator | named on 2026-11-18: `e6a5880ba933e770ab9ef9724d08df4f0deaad85`, on `github/work/web-first-use` and, since that night, reachable from `github/main`; the nix-config session's candidate pins it |
 | `<P_gw>` | the gateway's loopback port on hera, to which hera's vhost proxies | the nix-config session, in its answer to the route's request of 2026-11-17 | chosen on 2026-11-17: `7443`, which is also the gateway's default; it stays |
 | `<P_route>` | until 2026-11-18, the port of the route's own server on hera's listen addresses | nobody any more | no longer used since 2026-11-18: `8447` was chosen on 2026-11-17, and the vhost on port 443 takes the route's place |
 | `<Vulcan_addr>` | until 2026-11-18, Vulcan's address as hera sees it, for `forwarders` | nobody any more | no longer used since 2026-11-18: `forwarders` is the empty list (D4) |
-| `<HA_addr>` | Home Assistant's address as hera's nginx sees it: Vulcan's address as hera sees it, since Home Assistant runs on Vulcan; an IPv4 address | the nix-config session reports what it knows, in its answer to the vhost's request, or you measure it at hera; you confirm it | not reported yet |
-| `<cert_file>`, `<key_file>` | the two files from which hera's nginx reads the certificate for `inbox.hera.lan` and its key | the nix-config session, in the same answer | not named yet |
+| `<HA_addr>` | Home Assistant's address as hera's nginx sees it: Vulcan's address as hera sees it, since Home Assistant runs on Vulcan; an IPv4 address | the nix-config session reports what it knows, in its answer to the vhost's request, or you measure it at hera; you confirm it | reported on 2026-11-19, not confirmed: the nix-config session proposes Vulcan's LAN address as its host registry holds it (`hosts.vulcan.ipv4.lan`), inferred from Home Assistant running as a service of the host; C1 says how you measure it |
+| `<cert_file>`, `<key_file>` | the two files from which hera's nginx reads the certificate for `inbox.hera.lan` and its key | the nix-config session, in the same answer | named on 2026-11-19: `~/hera/inbox.hera.lan.crt` and `~/hera/inbox.hera.lan.key`, beside the key of `hera.lan` |
 | `<bundle_dir>` | the path `web_root` names | the nix-config session | reported on 2026-11-17: `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory, which follows the bundle across upgrades |
 | `<token>` | the read-only GitHub token | John | never written here |
 | `<device id>` | a device's id, 12 lowercase hex, as `agent-inbox devices` prints it | read at the step | read at the step |
@@ -38,6 +40,8 @@ No address, secret or token is written in this file. The table is a legend: wher
 
 One decision of yours comes before A1 and A2, and it is not made yet. The nix-config session proposes that the token live in your pass store and be placed only in your user Nix configuration on hera, as an include file of mode 0600 that holds an `access-tokens` line, and never in the system configuration. The name of the pass entry is not settled either: the nix-config session proposes it, and you decide. Your user configuration already has one `access-tokens` line, and Nix takes one token for a host name. So you decide whether the token that is there already serves, or one token must cover both uses. Where the existing token serves, there is no token to create at A1. Where one token is to cover both uses, it needs what the existing use needs beside A1's one permission, and A1's "If not" line is read with that in mind.
 
+Reported on 2026-11-19: the nix-config session relocked the input at `<commit>` on hera, and hera's Nix fetched the private repository with the token it already has. So on hera the existing token serves, and there is nothing to do at A1 and A2 unless you want a token limited to this one repository in its place. A3 still stands.
+
 - [ ] **A1. Create the token.** On GitHub: Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token. Repository access: Only select repositories, `jwiegley/agent-inbox`. Repository permissions: Contents, Read-only. Nothing else.
   - See: the token shown once.
   - If not: a token with more than read access to that one repository is not the one asked for; delete it and make another.
@@ -50,12 +54,12 @@ One decision of yours comes before A1 and A2, and it is not made yet. The nix-co
 
 ## B. The certificate and the DNS record
 
-B2 may be done today. B1 needs one answer of the nix-config session's first, where the certificate's two files go, which comes at step C1. So B1 is done after C1 and before C2.
+Both may be done today: the nix-config session named the certificate's two files on 2026-11-19.
 
-- [ ] **B1. Issue the certificate** for `inbox.hera.lan`, from your own root CA, the one your devices already trust, by the means you issue your other names' certificates with. The act is yours and never an assistant's. Put the certificate at `<cert_file>` and its key at `<key_file>`, the two paths the nix-config session names in its answer, with the owner and mode it names.
+- [ ] **B1. Issue the certificate** for `inbox.hera.lan`, from your own root CA, the one your devices already trust, by the means you issue your other names' certificates with. The act is yours and never an assistant's. Put the certificate at `~/hera/inbox.hera.lan.crt` (owner `johnw`, mode 0644 is enough) and its key at `~/hera/inbox.hera.lan.key`: a regular file and not a symbolic link, owner `johnw`, mode 0600, and the key of that certificate. hera's launcher checks the key's four properties before it starts nginx and refuses to start it otherwise. Neither file goes into a repository. nix-config has no renewal list for hera's certificates: this one is renewed by your hand, as `hera.lan`'s is.
   - See: `ls -l <cert_file> <key_file>` lists both files, and `openssl x509 -in <cert_file> -noout -text | grep -A1 'Subject Alternative Name'` prints a line that holds `DNS:inbox.hera.lan`.
-  - If not: do not switch hera at C2. nginx does not load a vhost whose certificate file is absent.
-- [ ] **B2. Add the DNS record** for `inbox.hera.lan` in Technitium's console, pointing at hera, unless a wildcard for hera's names already answers. The address is yours to choose: one of hera's that your devices reach on the LAN and over WireGuard, and one that the vhost listens on (the nix-config session's answer says which those are).
+  - If not: do not turn the vhost on at C2. The vhost shares port 443 with hera's oMLX gateway in one nginx for each listen address, and nginx starts none of its servers while one server's certificate or key is missing: a vhost turned on without its files would stop the whole gateway, oMLX's routes included. That is why the vhost is declared off (`enable = false`) until you say otherwise.
+- [ ] **B2. Add the DNS record** for `inbox.hera.lan` in Technitium's console, pointing at hera, unless a wildcard for hera's names already answers. The address is yours to choose: one of hera's that your devices reach on the LAN and over WireGuard, and one that the vhost listens on. By the nix-config session's answer the vhost listens on the two addresses hera's gateway listens on today, hera's LAN address and its overlay address (`hosts.hera.ipv4.lan` and `hosts.hera.ipv4.overlay` in its registry), and WireGuard peers reach hera at its LAN address.
   - See: on hera, `host inbox.hera.lan` prints that address.
   - If not: correct the record before step C2.
 
@@ -66,7 +70,13 @@ The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordina
 - [ ] **C1. Wait for the answer.** The gateway's loopback port stays 7443, as the nix-config session chose it; the route's port, 8447, is no longer used. The answer holds what the request's five questions ask: how hera's nginx serves the name on port 443, and on which of hera's addresses; `<cert_file>` and `<key_file>`, for B1; the sources the vhost admits; whether hera's nginx adds anything to every vhost; and `<HA_addr>`, as far as that session knows it. The sources are yours to confirm: the request's default is the same sources that hera's other LAN-facing names admit, and they must hold your Macs on the LAN, your phone over WireGuard, and hera itself.
   - See: the session says its change is built and waits for your switch, names the commit it made, and has answered each of the five.
   - If not: nothing is switched on a request that is not answered. A question left open goes back through the coordinator.
-- [ ] **C2. Review and switch hera** for the vhost, by your usual switch. B1 and B2 come first.
+  - Answered on 2026-11-19, from a candidate that is not published: the five answers are in `~/Products/nix-session/agent-inbox-answers.md` and that session's report in `~/Products/nix-session/agent-inbox-report.md`. What they leave to you:
+    - **The sources, to confirm.** The vhost admits six single addresses and no other: hera's two listen addresses and Clio's four (LAN, WiFi, WireGuard and overlay, as the registry names them). That is narrower than the gateway's own list on purpose: Vulcan, another WireGuard peer and the three servers that use oMLX are left out.
+    - **The phone, to add.** The phone is NOT admitted. nix-config's registry holds no address of the phone, and the module takes single addresses, never a subnet. Give the nix-config session the phone's WireGuard address, for its registry and the vhost's list, before step I1; until then the phone's Safari is answered by nginx's 403. The same holds for an iPad and for any other device of yours that is not Clio or hera.
+    - **`<HA_addr>`, to confirm.** `/v1/ha/` admits Vulcan's LAN address alone, by inference. To measure it: on Vulcan, `ip route get` with the address that `inbox.hera.lan` resolves to prints the `src` Vulcan would use; or on hera, while Home Assistant makes a real call, `sudo tcpdump -n -i any 'tcp dst port 443 and tcp[tcpflags] & tcp-syn != 0'` prints the source of each new connection and nothing of a request. While the line is wrong, Home Assistant's call is refused by nginx's 403 before it reaches the gateway and counts toward no breaker.
+    - **Nothing is added to the vhost's responses** but nginx's own `Server` and `Date` in place of the gateway's. Two nginx defaults apply that the request did not name, and both are right for the inbox: a request body of at most 1 MiB (the gateway's own cap is 64 KiB) and a client send timeout of 60 s (it runs only while a client takes nothing of a write that is waiting, never while the stream is idle).
+    - **Before that session publishes**, it still runs the gateway's and the client's suites as a build under nixpkgs' own aiohttp 3.14.5.
+- [ ] **C2. Review, turn the vhost on, and switch hera**, by your usual switch. B1 and B2 come first. The candidate declares the vhost with `enable = false`, so a switch made before then renders nothing of it and restarts nothing of hera's nginx. With both files in place, tell the nix-config session to set `enable = true` (one line of `config/darwin.nix` in its candidate) and give it your word for the publication and the switch.
   - See: on hera, `curl -s -o /dev/null -w '%{http_code}\n' https://inbox.hera.lan/pair` prints `502`, since no gateway runs yet.
   - If not: a certificate error means the Mac does not trust the root, or B1's files are not the name's; a failure to resolve is B2. A refused connection means hera's nginx does not serve port 443 on the address the record names, and `403` means the vhost does not admit hera's own address; for either, the nix-config session reads its own change again.
 - **C3.** (step removed 2026-11-18: there is no vhost on Vulcan and no switch of Vulcan. Production is one vhost, hera's, switched in at C2.)
@@ -77,7 +87,7 @@ The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordina
 ## D. The package, `gateway.toml`, the tag key, and your switch of hera
 
 - [ ] **D1. Wait for the coordinator to name `<commit>`**, and for the nix-config session to say that it passes the five rows of the packaging brief's section 7.1: the store at version 11, `ha_iphone` by name, `push_contact` and the commit's variable present, a whole bundle, and, since 2026-11-18, a production gateway that takes `forwarders = []`.
-  - See: the session's statement, with the bundle's id, 64 hex.
+  - See: the session's statement, with the bundle's id, 64 hex. Reported on 2026-11-19 for `e6a5880`: the package's install checks hold the rows, so a commit that fails one fails to build; the three packages built and passed; the bundle's id is `b5379cc29a28961c39e14b42e434db48d4f12725a1efdb1fe810dae37091a643`.
   - If not: a commit whose build says `not yet whole` cannot serve in production, and a commit without the fifth row refuses the `gateway.toml` of D4. First use waits for a commit that passes all five.
   - When the coordinator names the final commit, only the pin and its lock node change in nix-config, and the lock node needs your token (A2).
 - [ ] **D2. Wait for the package's build** and its checklist (the brief's section 10), which the nix-config session runs without touching hera's state.
@@ -207,6 +217,8 @@ The whole of it is `homeassistant/README.md` at `<commit>`, steps 1 to 10, on Ho
 ## I. Pairing the phone's Safari and the Mac's browser
 
 Each pairing takes hera's factor twice and is confirmed at hera's terminal. The link is good once, for 5 minutes.
+
+Before I1: the phone's address must be among the vhost's sources (step C1). A phone that is not admitted sees nginx's `403 Forbidden` page in place of `Pair this browser`.
 
 - [ ] **I1. The phone, under the name `phone`.** At hera's terminal: `agent-inbox pair --name phone`. Approve the factor. The terminal shows a QR code and the link `https://inbox.hera.lan/pair#...` on its own line. Open it with the phone's camera, in Safari.
   - See, on the phone: `Pair this browser`, one button. Tap it. The page shows `Confirm on hera:` and six digits.
