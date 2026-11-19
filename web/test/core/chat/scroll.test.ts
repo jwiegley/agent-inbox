@@ -674,7 +674,7 @@ describe("this client's own", () => {
   // move, after the chat opened anew; so is one after a layout that drew the
   // list anew at the offset it had; and so is one that finds the list as a
   // move or an earlier scroll event left it.
-  it("aScrollEventIsABoundOnlyAtTheOffsetItsLastLayoutLeft", async () => {
+  it("aScrollEventIsABoundOnlyAtTheOffsetAtWhichALayoutProvedOne", async () => {
     const other = listAtEnd();
     expect(other.laidOut(at(1300, 1900, 600, 11))).toBeNull();
     expect(other.scrolled(at(1250, 1900, 600, 11))).toBe("johns");   // another offset

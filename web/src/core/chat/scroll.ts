@@ -90,10 +90,15 @@ export const BOUND_WITHIN_PX = 1;
 
 // Whether the browser bound the offset when the list went from `old` to
 // `next`, by the two measures alone: `next` draws or shows otherwise than
-// `old`; the offset `old` had lies beyond the end of `next`, so it can no
-// longer be and the browser has moved it, for which a scroll event is owed;
-// and the offset of `next` is that end, where a browser puts it, so nothing
-// else moved the list besides. An offset that changed with no such change,
+// `old`; the offset `old` had lies beyond the end of `next`, where it can no
+// longer be; and the offset of `next` is within BOUND_WITHIN_PX of that end,
+// where a browser puts an offset it bounds, so nothing else moved the list
+// besides. Whether the offset moved is not asked. Where the list's true end
+// lies a fraction of a pixel beyond the end its whole heights give, an
+// offset that stands at it reads as beyond that end and under a pixel from
+// it, and a layout that draws or shows otherwise proves a bound there though
+// the browser moved nothing and owes no scroll event: the list is then at
+// its end, as a bound leaves it. An offset that changed with no such change,
 // or that came to stand anywhere else, is no bound, whoever moved it.
 export function boundBy(old: Measure, next: Measure): boolean {
   const end = endOffset(next);
