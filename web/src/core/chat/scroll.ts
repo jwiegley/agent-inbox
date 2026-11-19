@@ -135,12 +135,6 @@ export class ChatScroll {
   }
 }
 
-// Whether two measures read the list the same: as many entries, as tall, as
-// much of it showing, and as far scrolled.
-function sameMeasure(a: Measure, b: Measure): boolean {
-  return a.listed === b.listed && a.contentHeight === b.contentHeight && a.visibleHeight === b.visibleHeight && a.offset === b.offset;
-}
-
 // For this long after John's last scroll he still scrolls: a wheel's or a
 // touch's momentum sends its scroll events for a while after the input that
 // began it, and a browser names no end of it.
@@ -237,30 +231,33 @@ export class ChatList {
   // A scroll event, the list measured as it then stands. It is the screen's
   // own only when the screen's last move left an offset that nothing of
   // John's took away since, the measure's offset equals it, and John does not
-  // scroll. It is the browser's own bound when it finds the list exactly as
-  // its last layout left it, the same offset, heights and entries, with no
-  // move and no scroll event judged since, and John does not scroll: content
-  // shrank, the browser brought the offset back inside it, and `laidOut` was
-  // told of the list so and judged it, so the event tells of no scroll
-  // since. Nothing is noted for it. Taken for John's, it would begin his
-  // quiet time, in which what grows next at the list's end is not followed,
-  // and the list would stand short of its end from then on: as after Send
-  // again, where the message it is sent from loses its line and its control
-  // a moment before the new message's line comes. Every other scroll event
-  // is John's, whatever caused it: it is a scroll of his now. Taking a scroll
-  // of the screen's for John's can only leave the list unfollowed; taking
-  // John's for the screen's is the native defect, and this cannot.
+  // scroll. It is the browser's own bound when it finds the list at the very
+  // offset its last layout left, with no move and no scroll event judged
+  // since, and John does not scroll: content shrank, or more of the list
+  // came to show, the browser brought the offset back inside it, and
+  // `laidOut` was told of the list so and judged it, so the event tells of
+  // no scroll since. Nothing is noted for it. Taken for John's, it would
+  // begin his quiet time, in which what grows next at the list's end is not
+  // followed, and the list would stand short of its end from then on: as
+  // after Send again, where the message it is sent from loses its line and
+  // its control a moment before the new message's line comes. Every other
+  // scroll event is John's, whatever caused it: it is a scroll of his now.
+  // Taking a scroll of the screen's for John's can only leave the list
+  // unfollowed; taking John's for the screen's is the native defect, and
+  // this cannot.
   //
-  // The screen's own event says where its move left the list, the offset
-  // alone: a change of what the list draws or shows that its measure carries
-  // besides is `laidOut`'s to judge, whose answer the screen can make, where
-  // an answer given here would be lost. John's event only reads where the
-  // list stands, by the measure whole.
+  // The screen's own event, and the bound's, each say where the offset
+  // stands and no more: a change of what the list draws or shows that the
+  // measure carries besides is `laidOut`'s to judge, whose answer the screen
+  // can make, where an answer given here would be lost. So a bound's event
+  // that comes after the on-screen keyboard took a part of the list leaves
+  // that change to be laid out, and the end is brought into sight then.
+  // John's event only reads where the list stands, by the measure whole.
   scrolled(measure: Measure): "own" | "johns" | "bound" {
     const last = this.#last ?? measure;
     const scrolls = this.johnScrolls;
     const own = this.#own !== null && measure.offset === this.#own && !scrolls;
-    const bound = this.#laid && this.#last !== null && sameMeasure(this.#last, measure) && !scrolls;
+    const bound = this.#laid && this.#last !== null && measure.offset === this.#last.offset && !scrolls;
     this.#own = null;
     if (own) {
       const moved = { ...last, offset: measure.offset };

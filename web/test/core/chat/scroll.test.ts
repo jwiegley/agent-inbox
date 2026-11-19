@@ -551,17 +551,35 @@ describe("this client's own", () => {
     expect(list.laidOut(at(1436, 2059, 600, 13))).toEqual({ type: "end" });
   });
 
-  // Only the list as its last layout left it is a bound. An event that reads
+  // The bound's scroll event comes late: the composer took the focus, the
+  // question pinned over it collapsed, the list grew by 27 pixels and the
+  // browser bound the offset, which the layout was told; and before that
+  // bound's event came, the on-screen keyboard took 420 pixels of the list,
+  // which the event's measure already shows. Seen in both engines: taken for
+  // John's, the event left the list where it stood, its end far out of sight
+  // behind the keyboard. The event says only that the offset is the one the
+  // layout left, and what its measure carries besides is judged when it is
+  // laid out, as for the screen's own event.
+  it("aChangeOfLayoutThatABoundsScrollEventCarriesIsStillJudgedWhenLaidOut", () => {
+    const list = listAtEnd();
+    expect(list.laidOut(at(1373, 2000, 627))).toBeNull();            // the pinned panel collapsed: the offset bound to the new end
+    expect(list.scrolled(at(1373, 2000, 207))).toBe("bound");        // its event, after the keyboard came
+    expect([list.standsAtEnd, list.johnScrolls]).toEqual([true, false]);
+    expect(list.laidOut(at(1373, 2000, 207))).toEqual({ type: "end" });   // the keyboard's change, judged: the end is brought into sight
+    list.applied(1793, at(1793, 2000, 207));
+    expect(list.scrolled(at(1793, 2000, 207))).toBe("own");
+    expect(list.laidOut(at(1793, 2000, 207))).toBeNull();            // judged once
+  });
+
+  // Only the offset its last layout left is a bound. An event that reads
   // another offset is John's; so is one that comes while he scrolls, or after
   // an input of his; and so is one that finds the list as a move or an
   // earlier scroll event left it, with no layout since.
-  it("aScrollEventIsABoundOnlyWhereItFindsTheListAsItsLastLayoutLeftIt", async () => {
+  it("aScrollEventIsABoundOnlyAtTheOffsetItsLastLayoutLeft", async () => {
     const other = listAtEnd();
     expect(other.laidOut(at(1300, 1900, 600, 11))).toBeNull();
     expect(other.scrolled(at(1250, 1900, 600, 11))).toBe("johns");   // another offset
-    const taller = listAtEnd();
-    expect(taller.laidOut(at(1300, 1900, 600, 11))).toBeNull();
-    expect(taller.scrolled(at(1300, 1950, 600, 11))).toBe("johns");  // another height of what it draws
+    expect(other.scrolled(at(1250, 1900, 600, 11))).toBe("johns");   // and again: a scroll event's measure is no layout's
     const scrolling = listAtEnd();
     scrolling.input("wheel");
     expect(scrolling.laidOut(at(1300, 1900, 600, 11))).toBeNull();
