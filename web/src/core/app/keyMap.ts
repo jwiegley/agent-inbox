@@ -1,14 +1,16 @@
-// The keys of the stream and the item (section 8; S11's key map for these
-// screens): what a press does where it is pressed, the option a digit, Y or N
-// picks on the answer bar, and the answer a key has armed while the screen
-// still offers it (S6.7). Of KeyMap.swift, carried: the keys of the stream,
-// the item, a sheet and the strip, `option(for:on:)` and `armedKey`. The
-// palette's keys, `/`, `?` and `G`, and a chat's send-and-next, are later
-// plans' and do nothing here.
+// The keys of the stream, the item and the chat (section 8; S11's key map
+// for these screens): what a press does where it is pressed, the option a
+// digit, Y or N picks on the answer bar, and the answer a key has armed while
+// the screen still offers it (S6.7). Of KeyMap.swift, carried: the keys of
+// the stream, the item, the chat, a sheet and the strip, `sendAndNext`,
+// `option(for:on:)` and `armedKey`. The palette's keys, `/`, `?` and `G` are
+// later plans' and do nothing here.
 //
 // Where the design differs from the native map (section 8): Z undoes and
 // Cmd-Z is left to text fields and to the browser; Ctrl-Return sends as
-// Cmd-Return does; and a digit, Y and N act on the stream's selected row too.
+// Cmd-Return does; a digit, Y and N act on the stream's selected row too;
+// and send, then the next item, is a chat's chord alone, as are the bare
+// keys of a chat, of which none answers a question pinned there.
 import type { OptionButton } from "../item/answerBar";
 import { isRefusing, optionAtDigit } from "../item/canAct";
 import type { ShownScreen } from "../item/itemScreen";
@@ -26,11 +28,12 @@ import type { ShownScreen } from "../item/itemScreen";
 // - markReadOrDone: Mark read on a notice or a question, Done for now on a chat.
 // - pageDown, pageUp: pages the context.
 // - undo: undoes John's latest write within its hold (S6.6).
-// - send: sends what a sheet's field holds.
+// - send: sends what a sheet's field holds, or a chat's composer.
+// - sendAndNext: sends what a chat's composer holds, then goes on to the next item.
 // - escape: closes a sheet, leaves a field, or goes back.
 export type KeyAction = { type: "next" } | { type: "previous" } | { type: "open" } | { type: "choose"; index: number } | { type: "yes" } | { type: "no" }
   | { type: "confirm" } | { type: "reply" } | { type: "chat" } | { type: "pane" } | { type: "markReadOrDone" } | { type: "pageDown" } | { type: "pageUp" }
-  | { type: "undo" } | { type: "send" } | { type: "escape" };
+  | { type: "undo" } | { type: "send" } | { type: "sendAndNext" } | { type: "escape" };
 
 // A key going down: `key` as KeyboardEvent.key gives it (`j`, `3`, ` `,
 // `Enter`, `Escape`, `ArrowDown`), the modifiers held with it, whether it
@@ -39,11 +42,13 @@ export type KeyAction = { type: "next" } | { type: "previous" } | { type: "open"
 // are (KeyboardEvent.isComposing).
 export interface KeyPress { key: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean; repeat: boolean; composing: boolean }
 
-// Where a key is pressed: on the stream's list or on an item's screen;
-// whether a field has the focus, which then takes the bare keys as text;
-// whether a sheet lies over the screen; and whether an answer is armed on a
-// risky or protected item, waiting for Return (`armedKey`).
-export interface KeyContext { screen: "stream" | "item"; fieldFocused: boolean; sheetOpen: boolean; armed: boolean }
+// Where a key is pressed: on the stream's list, on an item's screen or on a
+// chat's; whether a field has the focus, which then takes the bare keys as
+// text; whether a sheet lies over the screen; whether an answer is armed on
+// a risky or protected item, waiting for Return (`armedKey`); and, on a
+// chat, whether its list of messages has the focus, which then scrolls by
+// the arrows.
+export interface KeyContext { screen: "stream" | "item" | "chat"; fieldFocused: boolean; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
 
 // What the press does in `context`; null for one that does nothing there,
 // which is then the field's or the browser's.
@@ -51,10 +56,17 @@ export interface KeyContext { screen: "stream" | "item"; fieldFocused: boolean; 
 // An automatic repeat does nothing, whatever else holds: one press is one
 // act. Nor does a key of a text being composed, Escape and Return among
 // them: it is the composition's, which Escape cancels and Return commits.
+//
+// On a chat with no sheet open, Return with Cmd or with Ctrl, one of the two
+// and no Alt, sends what the composer holds, and with Shift held too sends
+// and goes on to the next item, whether or not a field has the focus.
+//
 // Under an open sheet, and while a field has the focus, Escape acts,
 // whatever is held with it, Return with Cmd or with Ctrl, and with nothing
-// else held, sends, and no other press reaches the screen. Otherwise a press
-// with Cmd, Ctrl or Alt is the browser's, and of the bare keys:
+// else held, sends, and no other press reaches the screen: under a sheet
+// over a chat that send is the sheet's, and send and next is refused.
+// Otherwise a press with Cmd, Ctrl or Alt is the browser's, and of the bare
+// keys of the stream and of an item:
 //
 // - `j` or the down arrow is the next item, `k` or the up arrow the previous one.
 // - Return opens the selected row on the stream; on an item it confirms the
@@ -68,20 +80,27 @@ export interface KeyContext { screen: "stream" | "item"; fieldFocused: boolean; 
 // - `z` undoes.
 // - Escape, with Shift or without it.
 //
+// The bare keys of a chat are fewer (chatKey), and Escape there is as on the
+// other screens.
+//
 // A letter is read whatever its case, so that Caps Lock changes nothing, and
 // only while Shift is not held: Shift goes with Space and with Escape alone.
 export function keyAction(press: KeyPress, context: KeyContext): KeyAction | null {
   if (press.repeat || press.composing) return null;
+  const inChat = context.screen === "chat";
+  const chord = press.key === "Enter" && press.meta !== press.ctrl && !press.alt;
+  if (inChat && !context.sheetOpen && chord) return press.shift ? { type: "sendAndNext" } : { type: "send" };
   if (context.sheetOpen || context.fieldFocused) {
     if (press.key === "Escape") return { type: "escape" };
-    const sends = press.key === "Enter" && press.meta !== press.ctrl && !press.alt && !press.shift;
-    return sends ? { type: "send" } : null;
+    return chord && !press.shift ? { type: "send" } : null;
   }
   if (press.meta || press.ctrl || press.alt) return null;
   if (press.key === "Escape") return { type: "escape" };
   const onItem = context.screen === "item";
   if (press.shift) return press.key === " " && onItem ? { type: "pageUp" } : null;
-  switch (press.key.length === 1 ? press.key.toLowerCase() : press.key) {
+  const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
+  if (inChat) return chatKey(key, context.listFocused === true);
+  switch (key) {
     case "j":
     case "ArrowDown": return { type: "next" };
     case "k":
@@ -99,6 +118,31 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
     case " ": return onItem ? { type: "pageDown" } : null;
     case "z": return { type: "undo" };
     default: return /^[1-9]$/.test(press.key) ? { type: "choose", index: Number(press.key) - 1 } : null;
+  }
+}
+
+// What the bare key `key` does on a chat (section 8's Chat row), with no
+// field focused, no sheet open and nothing held; a letter in lower case:
+//
+// - `j` or the down arrow is the next item. While the chat's list has the
+//   focus (`listFocused`) the down arrow is the list's own scroll and does
+//   nothing here, so that one press never both scrolls and leaves the chat.
+// - `c` and `p` are the chat's Chat and Pane.
+// - `e` is Done for now.
+// - `z` undoes.
+//
+// Every other key does nothing: no digit, `y`, `n` or Return answers a
+// question pinned over the composer, whatever is armed, and the chat has no
+// previous item, no row to open, no Reply and no context to page.
+function chatKey(key: string, listFocused: boolean): KeyAction | null {
+  switch (key) {
+    case "j": return { type: "next" };
+    case "ArrowDown": return listFocused ? null : { type: "next" };
+    case "c": return { type: "chat" };
+    case "p": return { type: "pane" };
+    case "e": return { type: "markReadOrDone" };
+    case "z": return { type: "undo" };
+    default: return null;
   }
 }
 

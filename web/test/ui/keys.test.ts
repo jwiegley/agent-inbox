@@ -309,6 +309,15 @@ describe("the item's keys (section 8)", () => {
     expect(letter.done).toEqual(["send", "send"]);
   });
 
+  // Send, then the next item, is a chat's chord (section 8's Chat row): an
+  // item's screen does not take it, and no hand of it acts on it. Like every
+  // key it is John's input first.
+  it("sendAndNextIsAChatsAndNoHandOfAnItemsScreenActsOnIt", () => {
+    const { done, inputs, hands: given } = hands({ sheet: true, open: true, armed: true });
+    expect(itemKey({ type: "sendAndNext" }, given)).toBe(false);
+    expect([done, inputs]).toEqual([[], [[]]]);
+  });
+
   // Every key of an item's row of section 8's table, from the press to the hand: 1 to 9, Y, N, Return while an answer is armed, R, C, P, E, J, K, Space, Shift-Space, Z, Escape.
   it("everyKeyOfTheItemsRowReachesItsHand", () => {
     const on = { screen: "item", fieldFocused: false, sheetOpen: false, armed: true } as const;

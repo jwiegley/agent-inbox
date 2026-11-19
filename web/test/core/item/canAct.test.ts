@@ -1,11 +1,14 @@
-// What the device can act on (S5.6, S6.4) and what Reply and Chat do on an
-// item (C1.2, S6.4, S6.9). A test under a Swift test's name is that test
+// What the device can act on (S5.6, S6.4), what Reply and Chat do on an item
+// (C1.2, S6.4, S6.9), and which Undo takes a chat's screen back to the item
+// beneath it (S6.6, C3.3). A test under a Swift test's name is that test
 // translated, from the file its block names: an item the Swift takes from a
 // stream by id is the wire sample of that id here, as the samples stream-basic
 // and dialog-basic list them. The others are this client's own.
 import { describe, expect, it } from "vitest";
 import { deviceCanAct, isRefusing, optionAtDigit } from "../../../src/core/item/canAct";
-import { chatAction, replyAction } from "../../../src/core/item/escapeAction";
+import type { UndoOutcome } from "../../../src/core/item/answerFlow";
+import { chatAction, heldChatReturns, replyAction } from "../../../src/core/item/escapeAction";
+import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -83,6 +86,38 @@ describe("EscapeActionContractTests.swift", () => {
     const off = withReply("c17-poll-r6", { enabled: false, via: "router-text", reason: "Needs the pane for now" });
     expect(replyAction(off)).toBe("none");
   });
+
+  // The Undo of a held Chat on the chat it opened over the item screen takes
+  // the screen back to the item, whichever item of the pass it was asked on;
+  // no other Undo does. The pass here opened on the poll A and went on to the
+  // permission dialog B, whose No, then chat opened its session's chat C.
+  it("onlyTheUndoOfTheHeldChatThatOpenedTheChatReturnsToTheItem", () => {
+    const a = "qna:2b3b5c56de32", b = "qna:4e7a1c9b0d2f", c = "chat:c3d4e5f6-1794010000", another = "chat:0a1b2c3d-1794000000";
+    const opened: HeldChatReturn = { itemId: b, chatId: c }, outcome: UndoOutcome = { type: "undone" };
+    expect(heldChatReturns(opened, { target: b, chatId: c, itemScreenBeneath: true, outcome }), "the held Chat on the pass's later item, B, goes back to B").toBe(true);
+    expect(heldChatReturns(opened, { target: a, chatId: c, itemScreenBeneath: true, outcome }),
+      "a write to the pass's first item, A, is not the held Chat that opened the chat").toBe(false);
+    expect(heldChatReturns(null, { target: a, chatId: c, itemScreenBeneath: true, outcome }),
+      "a Reply held on A under a chat opened unheld from B leaves the chat as it is").toBe(false);
+    expect(heldChatReturns(opened, { target: b, chatId: another, itemScreenBeneath: true, outcome }), "another chat's screen was not opened by it").toBe(false);
+    expect(heldChatReturns(opened, { target: b, chatId: c, itemScreenBeneath: false, outcome }), "with no item screen beneath, the chat stays").toBe(false);
+    expect(heldChatReturns(null, { target: a, chatId: another, itemScreenBeneath: false, outcome }),
+      "a pinned question's Chat about this in its own session's chat pushed nothing").toBe(false);
+  });
+
+  // The chat goes back to the item only after an Undo that took effect
+  // (`undone`) or was asked and waits for its 202 or a sync (`waiting`); after
+  // `Too late to undo: already sent.`, or an Undo that undid nothing, the
+  // held Chat goes ahead in the chat, which stays.
+  it("theChatGoesBackOnlyAfterAnUndoThatTookEffectOrWaits", () => {
+    const b = "qna:4e7a1c9b0d2f", c = "chat:c3d4e5f6-1794010000";
+    const opened: HeldChatReturn = { itemId: b, chatId: c };
+    const returns = (outcome: UndoOutcome): boolean => heldChatReturns(opened, { target: b, chatId: c, itemScreenBeneath: true, outcome });
+    expect(returns({ type: "undone" })).toBe(true);
+    expect(returns({ type: "waiting" })).toBe(true);
+    expect(returns({ type: "refused", line: "Too late to undo: already sent." })).toBe(false);
+    expect(returns({ type: "nothing" })).toBe(false);
+  });
 });
 
 describe("what Reply and Chat do, and what the device can act on", () => {
@@ -105,6 +140,29 @@ describe("what Reply and Chat do, and what the device can act on", () => {
     expect(replyAction(withReply("c17-poll-r6", { enabled: true, via: null, reason: null }))).toBe("none");
     // On a chat, a disabled Chat is still none: the chat's own screen is opened by the escape, not by the kind.
     expect(chatAction(withChat("prose-chat", { enabled: false, via: "conductor", reason: "x" }))).toBe("none");
+  });
+
+  // What the Swift's two tests of the return leave unsaid. The Undo of a
+  // write to the chat itself, a message of it or its Done for now, never
+  // leaves the chat, though a record names that chat as its own item; a
+  // record of the held Chat on another item, or of another chat, is not this
+  // screen's; and an outcome that does not return is none whatever else
+  // holds.
+  it("the Undo of a write to the chat itself, or under another's record, leaves the chat", () => {
+    const b = "qna:4e7a1c9b0d2f", c = "chat:c3d4e5f6-1794010000", other = "chat:0a1b2c3d-1794000000";
+    const beneath = { itemScreenBeneath: true, outcome: { type: "undone" } } as const;
+    expect(heldChatReturns({ itemId: c, chatId: c }, { target: c, chatId: c, ...beneath }), "a write to the chat itself").toBe(false);
+    expect(heldChatReturns({ itemId: b, chatId: c }, { target: c, chatId: c, ...beneath }), "a message of the chat, under the held Chat's record").toBe(false);
+    expect(heldChatReturns({ itemId: b, chatId: other }, { target: b, chatId: c, ...beneath }), "the record names another chat").toBe(false);
+    expect(heldChatReturns({ itemId: b, chatId: c }, { target: b, chatId: c, ...beneath, outcome: { type: "waiting" } }), "the same, waiting").toBe(true);
+    for (const outcome of [{ type: "nothing" }, { type: "refused", line: "Offline" }] as UndoOutcome[]) {
+      expect(heldChatReturns({ itemId: b, chatId: c }, { target: b, chatId: c, itemScreenBeneath: true, outcome }), outcome.type).toBe(false);
+      expect(heldChatReturns(null, { target: b, chatId: c, itemScreenBeneath: false, outcome }), outcome.type).toBe(false);
+    }
+    // The record is read, never changed.
+    const opened: HeldChatReturn = { itemId: b, chatId: c };
+    heldChatReturns(opened, { target: b, chatId: c, ...beneath });
+    expect(opened).toEqual({ itemId: b, chatId: c });
   });
 
   it("the device cannot act on a kept snapshot that hera has since replaced", () => {
