@@ -37,7 +37,9 @@
 // under his finger. Then the rule is asked whether a list at its end is to
 // be brought to its end again.
 //
-// The screen is told where the list stands after every step (`onStanding`).
+// The screen is told where the list stands after every step
+// (`onStanding`), and of each move that left the list's rows elsewhere than
+// they stood (`onMoved`), which the place kept never is.
 import { EARLIER_AT_PX, anchorOf, keepPlace } from "../../core/chat/scroll";
 import type { Anchor, ChatList, Measure, Move, RowBox } from "../../core/chat/scroll";
 
@@ -61,6 +63,8 @@ export interface ListScrollHands {
   onNearTop: () => void;
   // Whether the list stands at its end, after each step.
   onStanding: (atEnd: boolean) => void;
+  // A move left the list's rows elsewhere than they stood.
+  onMoved: () => void;
 }
 
 // The attribute by which an entry's element says which entry it is: its message's id.
@@ -128,14 +132,17 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
     list.applied(el.scrollTop, measure(rows));
   };
 
-  // Makes `move`, where there is one and its row is drawn.
+  // Makes `move`, where there is one and its row is drawn, and says so where it left the rows elsewhere.
   const make = (move: Move | null, rows: readonly RowBox[]): void => {
     if (move === null) return;
+    const before = el.scrollTop;
     if (move.type === "end") put(el.scrollHeight - el.clientHeight, rows);
     else {
       const row = rows.find((one) => one.id === move.id);
-      if (row !== undefined) put(row.top, rows);
+      if (row === undefined) return;
+      put(row.top, rows);
     }
+    if (el.scrollTop !== before) p.onMoved();
   };
 
   // The end of every step: the place is taken again, and the screen told where the list stands.

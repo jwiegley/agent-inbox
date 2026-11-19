@@ -128,7 +128,7 @@ function messages(count: number, first: number = 1): (readonly [string | null, n
   return [...rows, [null, 20]];
 }
 
-interface Stage { clock: TestClock; el: ListStandIn; list: ListTold; scroll: ListScroll; observer: ObserverStandIn; nearTop: number[]; standing: boolean[] }
+interface Stage { clock: TestClock; el: ListStandIn; list: ListTold; scroll: ListScroll; observer: ObserverStandIn; nearTop: number[]; standing: boolean[]; moved: number[] }
 
 // A list of twenty messages of which 600 pixels show, so 2,020 drawn and its
 // end at 1,420, with its adapter attached and nothing yet said of where it opens.
@@ -136,13 +136,14 @@ function stage(count: number = 20): Stage {
   const clock = new TestClock(), el = new ListStandIn(), list = new ListTold(clock.now);
   el.clientHeight = 600;
   el.lay(messages(count));
-  const nearTop: number[] = [], standing: boolean[] = [];
+  const nearTop: number[] = [], standing: boolean[] = [], moved: number[] = [];
   const scroll = attachListScroll(el as unknown as HTMLElement, list, {
     rows: () => rowBoxes(el.children),
     onNearTop: () => nearTop.push(el.scrollTop),
     onStanding: (atEnd) => standing.push(atEnd),
+    onMoved: () => moved.push(el.scrollTop),
   });
-  return { clock, el, list, scroll, observer: ObserverStandIn.made.at(-1)!, nearTop, standing };
+  return { clock, el, list, scroll, observer: ObserverStandIn.made.at(-1)!, nearTop, standing, moved };
 }
 
 // A scroll of John's by wheel to `top`, and the scroll event it causes.
@@ -189,7 +190,7 @@ describe("what the adapter hears", () => {
     s.scroll.dispose();
     expect([s.el.listening.length, s.observer.disconnected, s.observer.observed.size]).toEqual([0, true, 0]);
     // What was attached decided nothing by itself: nothing was assigned, and nothing told.
-    expect([s.el.writes, s.list.moves, s.standing, s.nearTop]).toEqual([[], [], [], []]);
+    expect([s.el.writes, s.list.moves, s.standing, s.nearTop, s.moved]).toEqual([[], [], [], [], []]);
   });
 
   it("eachWayJohnScrollsIsNotedByItsKindBeforeTheScrollItCauses", () => {
@@ -271,7 +272,7 @@ describe("the measure and the moves", () => {
     expect([s.el.writes, s.el.scrollTop]).toEqual([[1420], 1420]);
     // The rule is told the offset as read back from the list, with the list as it then stands: its entries, not its other parts, counted.
     expect(s.list.moves).toEqual([{ offset: 1420, measure: { listed: 20, contentHeight: 2020, visibleHeight: 600, offset: 1420 } }]);
-    expect([s.list.standsAtEnd, s.standing]).toEqual([true, [true]]);
+    expect([s.list.standsAtEnd, s.standing, s.moved]).toEqual([true, [true], [1420]]);
     // The move's own scroll event moves nothing more and asks for nothing.
     s.el.fire("scroll");
     expect([s.el.writes, s.nearTop, s.standing]).toEqual([[1420], [], [true, true]]);
@@ -280,7 +281,7 @@ describe("the measure and the moves", () => {
   it("aChatOpenedAtAnUnreadMessageGoesToThatRowsTop", () => {
     const s = stage();
     s.scroll.opened("m-8");
-    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing]).toEqual([[700], 700, false, [false]]);
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing, s.moved]).toEqual([[700], 700, false, [false], [700]]);
     // A row near the list's end: the browser bounds the offset, and the rule is told what the list then reads.
     const near = stage();
     near.scroll.opened("m-19");
@@ -292,16 +293,24 @@ describe("the measure and the moves", () => {
   it("aMoveToAMessageThatIsNotDrawnIsNothing", () => {
     const s = stage();
     s.scroll.opened("m-99");
-    expect([s.el.writes, s.list.moves, s.standing]).toEqual([[], [], [false]]);
+    expect([s.el.writes, s.list.moves, s.moved, s.standing]).toEqual([[], [], [], [false]]);
+  });
+
+  // A list that shows whole is at its end where it stands: the move assigns
+  // the offset it has, which moves no row, and the screen is told of no move.
+  it("aMoveThatLeavesTheOffsetWhereItWasMovedNothing", () => {
+    const s = stage(4);
+    s.scroll.opened(null);
+    expect([s.el.writes, s.el.scrollTop, s.moved, s.standing]).toEqual([[0], 0, [], [true]]);
   });
 
   it("aListNotYetListedOpensNowhereAndGoesToItsEndOnceItsEntriesAreDrawn", () => {
     const s = stage(0);
     s.scroll.opened(null);
-    expect([s.el.writes, s.list.moves]).toEqual([[], []]);
+    expect([s.el.writes, s.list.moves, s.moved]).toEqual([[], [], []]);
     s.el.lay(messages(20));
     s.scroll.committed();
-    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd]).toEqual([[1420], 1420, true]);
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.moved]).toEqual([[1420], 1420, true, [1420]]);
   });
 
   it("aMessageThatJoinsAListAtItsEndIsFollowedAtOnce", () => {
@@ -310,7 +319,7 @@ describe("the measure and the moves", () => {
     s.el.fire("scroll");
     s.el.lay(messages(21));
     s.scroll.committed();
-    expect([s.el.writes, s.el.scrollTop]).toEqual([[1420, 1520], 1520]);
+    expect([s.el.writes, s.el.scrollTop, s.moved]).toEqual([[1420, 1520], 1520, [1420, 1520]]);
     // A commit that changed nothing assigns nothing.
     s.scroll.committed();
     expect(s.el.writes).toEqual([1420, 1520]);
@@ -343,7 +352,7 @@ describe("the measure and the moves", () => {
     s.el.fire("scroll");
     expect([s.list.standsAtEnd, s.list.johnScrolls]).toEqual([false, true]);
     s.scroll.acted();
-    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1)]).toEqual([[1420, 1420], 1420, true, true]);
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1), s.moved]).toEqual([[1420, 1420], 1420, true, true, [1420, 1420]]);
   });
 
   it("aScrollOfJohnsNearTheTopAsksForEarlierMessagesAndSaysWhereTheListStands", () => {
@@ -378,8 +387,8 @@ describe("the place kept", () => {
     s.scroll.committed();
     expect([s.el.writes, s.el.scrollTop]).toEqual([[1420, 850], 850]);
     expect(rowBoxes(s.el.children).find((row) => row.id === "m-4")!.top - s.el.scrollTop).toBe(before);
-    // The list does not stand at its end, and the screen is told so.
-    expect([s.list.standsAtEnd, s.standing.at(-1)]).toEqual([false, false]);
+    // It is no move of the list under his finger: the screen is told of none, and the list does not stand at its end.
+    expect([s.moved, s.list.standsAtEnd, s.standing.at(-1)]).toEqual([[1420], false, false]);
     expect(s.list.moves.at(-1)).toEqual({ offset: 850, measure: { listed: 25, contentHeight: 2520, visibleHeight: 600, offset: 850 } });
     // The next commit changes nothing above him, and assigns nothing.
     s.scroll.committed();
@@ -417,7 +426,8 @@ describe("the place kept", () => {
     s.el.lay([...messages(5, -4).slice(0, 5), ...messages(20)]);
     s.scroll.committed();
     expect([s.el.writes, s.el.scrollTop]).toEqual([[1420, 1920], 1920]);
-    expect(s.list.moves.length).toBe(2);
+    // It is the rule's own move to the end, one assignment, and the screen is told of it as of any move.
+    expect([s.list.moves.length, s.moved]).toEqual([2, [1420, 1920]]);
   });
 
   // A row's box is whole pixels, and an offset may hold a fraction of one.

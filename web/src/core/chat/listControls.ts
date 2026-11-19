@@ -13,13 +13,18 @@
 // SETTLE_MS after the controls the list offers changed, their first drawing
 // among them, so that a tap meant for what stood under the finger never acts
 // on what took its place; and none takes one while a write of the list's is
-// under way, so that one tap starts one write.
+// under way, so that one tap starts one write. And the controls stand where
+// the list's scroll leaves them: when the screen itself moves the list, to
+// its end as a message joins or at an act of John's, every control stands
+// elsewhere, and the wait begins anew (`moved`). A scroll of John's is no
+// such move: he put the controls where they are.
 //
 // The screen keeps one record while it shows a chat, asks it in each drawing
 // what stands under each message and whether the controls wait (`drawn`),
-// draws that, and begins every write of the list's through it (`run`). The
-// record says when to draw again (`changes`): when a wait has had its time,
-// and when a write begins and ends.
+// draws that, begins every write of the list's through it (`run`), and tells
+// it when it moved the list (`moved`). The record says when to draw again
+// (`changes`): when a wait begins by a move or has had its time, and when a
+// write begins and ends.
 import { offersUndoOfHold } from "../item/strip";
 import type { Strip } from "../item/strip";
 import { Cell } from "../observe";
@@ -104,6 +109,16 @@ export class ListControls {
       }, Math.max(0, this.#still.until - this.#deps.now())) };
     }
     return { rows, waits: settling || this.#busy };
+  }
+
+  // The screen moved the list, and what it draws stands elsewhere than a
+  // moment ago. While the list offers a control, the wait begins anew from
+  // now, so that a tap takes nothing at once, and the list is told to draw
+  // again, waiting; a list that offers none has nothing to hold.
+  moved(): void {
+    if (this.#gone || this.#face === "[]") return;
+    this.#still.moved();
+    this.#tell();
   }
 
   // Begins `write`, a write that a control of the list starts, unless the

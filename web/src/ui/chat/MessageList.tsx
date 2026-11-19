@@ -22,9 +22,9 @@
 // listed anew; then that the list was drawn anew, at which the adapter keeps
 // the place John reads at and keeps a list at its end there. The rows the
 // adapter measures are the list's children that carry an entry's id. What
-// the adapter says, that John scrolled near the top and whether the list
-// stands at its end, goes to the screen as its latest drawing has it;
-// nothing here moves the list.
+// the adapter says, that John scrolled near the top, whether the list stands
+// at its end, and that a move left the rows elsewhere, goes to the screen as
+// its latest drawing has it; nothing here moves the list.
 //
 // The list keeps which folded messages John opened whole, for as long as its
 // record stands, a session's own chat. Everything else it draws is handed to
@@ -124,6 +124,8 @@ export interface MessageListProps extends Omit<ListRegionProps, "opened" | "onSh
   onNearTop: () => void;
   // Whether the list stands at its end, as its scroll says after each step.
   onStanding: (atEnd: boolean) => void;
+  // A move of the list's scroll left the rows elsewhere than they stood.
+  onMoved: () => void;
   // The list's element, for the list's scroll and for the screen that asks whether the list has the focus.
   listRef: RefObject<HTMLDivElement>;
   // Where the screen finds the list's scroll, for John's acts: the list puts it there while its element stands.
@@ -148,6 +150,7 @@ export function MessageList(props: MessageListProps): VNode {
       rows: () => rowBoxes(el.querySelectorAll<HTMLElement>(":scope > *")),
       onNearTop: () => latest.current.onNearTop(),
       onStanding: (atEnd) => latest.current.onStanding(atEnd),
+      onMoved: () => latest.current.onMoved(),
     });
     held.current = made;
     return () => {

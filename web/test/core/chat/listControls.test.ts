@@ -121,6 +121,59 @@ describe("the stillness of the list's write controls", () => {
     expect(clock.pending).toBe(0);
   });
 
+  // The screen moved the list: a message joined a list that stands at its
+  // end, or the list went to its end at an act of John's. The controls are
+  // the same, and each stands elsewhere: the Send again of one message may
+  // stand where another's stood a moment ago.
+  it("aMoveOfTheListBeginsTheWaitAnewThoughItsControlsAreTheSame", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    list.drawn(entriesOf(handover), null, CHAT);
+    await clock.advance(SETTLE_MS);
+    expect([list.drawn(entriesOf(handover), null, CHAT).waits, clock.pending]).toEqual([false, 0]);
+    const told = list.changes.get();
+    list.moved();
+    expect(list.changes.get()).toBe(told + 1);                       // the list is drawn again, waiting
+    // A tap takes nothing from the move on, before any drawing.
+    let wrote = 0;
+    await list.run(() => { wrote += 1; return Promise.resolve(); });
+    expect(wrote).toBe(0);
+    expect([list.drawn(entriesOf(handover), null, CHAT).waits, clock.pending]).toEqual([true, 1]);
+    await clock.advance(SETTLE_MS - 1);
+    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(true);
+    await clock.advance(1);
+    expect([list.changes.get(), list.drawn(entriesOf(handover), null, CHAT).waits, clock.pending]).toEqual([told + 2, false, 0]);
+    await list.run(() => { wrote += 1; return Promise.resolve(); });
+    expect(wrote).toBe(1);
+  });
+
+  it("aMoveInsideTheWaitBeginsItAnew", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    list.drawn(entriesOf(handover), null, CHAT);
+    await clock.advance(200);
+    list.moved();
+    await clock.advance(SETTLE_MS - 200);                            // the first wait's timer: the list is drawn again, and waits on
+    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(true);
+    await clock.advance(199);
+    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(true);
+    await clock.advance(1);
+    expect([list.drawn(entriesOf(handover), null, CHAT).waits, clock.pending]).toEqual([false, 0]);
+  });
+
+  it("aMoveOfAListWithNoWriteControlHoldsNothingAndTellsNoOne", async () => {
+    const clock = new TestClock(), list = controls(clock);
+    list.moved();                                                    // before any drawing
+    list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT);
+    list.moved();
+    expect([list.changes.get(), clock.pending, list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT).waits]).toEqual([0, 0, false]);
+    // A control that comes later waits from its own first drawing, as ever, and a list that has gone is told of no move.
+    list.drawn(entriesOf(handover), null, CHAT);
+    await clock.advance(SETTLE_MS);
+    const told = list.changes.get();
+    list.gone();
+    list.moved();
+    expect([list.changes.get(), clock.pending]).toEqual([told, 0]);
+  });
+
   it("controlsThatAllGoLeaveNothingToWait", async () => {
     const clock = new TestClock(), list = controls(clock);
     list.drawn(entriesOf(handover), null, CHAT);

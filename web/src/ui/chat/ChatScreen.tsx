@@ -30,7 +30,10 @@
 // - the list's write controls (chat/listControls.ts): which of Undo and Send
 //   again stands under a message, and whether they wait, asked in each
 //   drawing; every write the list starts is begun through that record, inside
-//   the act, once the tap has been taken;
+//   the act, once the tap has been taken. A move of the list by its adapter
+//   leaves every control elsewhere, and the record is told of it, so that
+//   the controls wait anew; Send again's write is therefore begun before the
+//   list goes to its end;
 // - that John has seen the chat, noted once it is first drawn listed. That
 //   he opened it is the item's screen's to note, as for any item;
 // - the bottom's own writes (chat/bottom.ts): Send, a chip, a quick reply of
@@ -329,10 +332,13 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     if (model !== null) leaveAndGoOn(model, "notAQuestion", goOn);
   };
   // Send again under a message, with what the list had drawn at the tap.
+  // The write is begun first: the list's move to its end begins the
+  // controls' wait anew, which would refuse the write of the very tap that
+  // brought it.
   const sendAgain = (messageId: string, tap: ShownAtTap | null): void => {
     if (model === null) return;
-    toEnd();
     void controls.run(() => model.resend(messageId, tap));
+    toEnd();
   };
   // Undo under a message: the session's Undo on a chat, after which the screen goes back where it says so.
   const beneath = props.state.from === "item";
@@ -403,7 +409,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
       <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
         liveLine={view?.liveLine ?? null} unloaded={view !== null && !view.listed ? view.line : null}
         name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.waits}
-        onUndo={undo} onSendAgain={sendAgain} listRef={listEl} onNearTop={() => void model?.loadEarlier()}
+        onUndo={undo} onSendAgain={sendAgain} listRef={listEl} onNearTop={() => void model?.loadEarlier()} onMoved={() => controls.moved()}
         onStanding={(atEnd) => {
           standing.value = atEnd;
         }} />

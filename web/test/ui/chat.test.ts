@@ -364,7 +364,8 @@ describe("the chat's list", () => {
   it("theListAndTheScreenHandEachPressToCoresOwnHands", () => {
     const list = readText("src/ui/chat/MessageList.tsx"), screen = readText("src/ui/chat/ChatScreen.tsx");
     expect(list).toContain("sendAgain={(messageId) => atTap(drawn, (tap) => props.onSendAgain(messageId, tap))}");
-    expect(screen).toContain("toEnd();\n    void controls.run(() => model.resend(messageId, tap));");
+    // The write is begun before the list goes to its end: that move begins the controls' wait anew, which would refuse the very write whose tap brought it.
+    expect(screen).toContain("void controls.run(() => model.resend(messageId, tap));\n    toEnd();");
     expect(screen).toContain("if (await session.undoInChat(id, beneath)) page.current.onBack();");
     expect(screen).not.toMatch(/flow\.undo\(|\.heldChat\(/);
     // One model for a chat, taken when the screen comes and given back once when it goes, read when it is taken; one record, one list and one set of controls for a session's chat.
@@ -400,18 +401,19 @@ describe("the chat's list", () => {
     expect(list).toContain("const first = useMemo(() => new FirstListed(), [list]);");
     expect(list).toContain("if (first.drawn(listed)) scroll.opened(firstUnread);\n    scroll.committed();");
     // What the adapter tells is handed on as the latest drawing's props have it.
-    for (const told of ["onNearTop: () => latest.current.onNearTop(),", "onStanding: (atEnd) => latest.current.onStanding(atEnd),"])
+    for (const told of ["onNearTop: () => latest.current.onNearTop(),", "onStanding: (atEnd) => latest.current.onStanding(atEnd),", "onMoved: () => latest.current.onMoved(),"])
       expect(list, told).toContain(told);
     // The screen: John's acts go to the list's end by the adapter, and by nothing else.
     expect(screen).toContain("const toEnd = (): void => scroll.current?.acted();");
     expect(screen.match(/\.acted\(\)/g)).toHaveLength(1);
     expect(screen.match(/toEnd\(\);/g)).toHaveLength(5);
-    // Where reading resumes is the model's word; earlier messages are the model's to read; and whether the list stands at its end is drawn from what the adapter said of this record.
+    // Where reading resumes is the model's word; earlier messages are the model's to read; whether the list stands at its end is drawn from what the adapter said of this record; and a move of the list is told to the list's write controls.
     expect(screen).toContain("firstUnread={view?.firstUnreadId ?? null}");
     expect(screen).toContain("onNearTop={() => void model?.loadEarlier()}");
     expect(screen).toContain("const standing = useMemo(() => signal(false), [list]);");
     expect(screen).toContain("atEnd={standing.value}");
     expect(screen).toMatch(/onStanding=\{\(atEnd\) => \{\n\s+standing\.value = atEnd;\n\s+\}\}/);
+    expect(screen).toContain("onMoved={() => controls.moved()}");
     expect(screen).toContain("list={list} scroll={scroll}");
   });
 });
