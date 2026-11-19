@@ -7,16 +7,23 @@
 // the click (the design, 7.7: what a message names is what the list showed
 // at the tap); a chat made long, by hera's own page with messages of the
 // test's put beside hera's; and the list scrolled as John scrolls it, by a
-// wheel and by a touch.
+// wheel and by a touch. And what the specs of the handover share: a device of
+// a test's own, a message by its id, a message sent and its id taken from the
+// request, how many of the agent's messages stand after a message, and the
+// lines that stand for a moment, under a message of John's and on the strip,
+// recorded in the page at each change of its document.
 //
-// Nothing here writes to hera but `say`, whose message is typed into the
-// session's pane: the test that calls it counts it (web/README.md, "hera
-// paces a device").
+// Nothing here writes to hera but `say`, and `said` by it, whose message is
+// typed into the session's pane: the test that calls it counts it
+// (web/README.md, "hera paces a device"). `ownDevice` pairs a device, which
+// is no typed operation.
 import { expect, test } from "@playwright/test";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { formatWireTime, parseWireTime } from "../../src/core/wire/time";
-import { LIVE_WAIT_MS, paced } from "../fixtures";
-import { ACT_WAIT_MS, alter, member, openItem, row, ROW_START, ROW_WAIT_MS, WRITE_WAIT_MS } from "./page";
+import { LIVE_WAIT_MS, paced, pairIn } from "../fixtures";
+import { uniqueName } from "./gateway";
+import { ACT_WAIT_MS, alter, member, openItem, openStream, row, ROW_START, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./page";
+import type { Watched } from "./page";
 
 // A message of the chat's list, by who wrote it (`data-from`).
 function messagesFrom(page: Page, from: "agent" | "john"): Locator {
@@ -90,6 +97,101 @@ export function own(page: Page): Locator {
 // The `data-message-id` of each message of the agent's that the document holds now, in the document's order.
 export function agentIds(page: Page): Promise<string[]> {
   return messagesFrom(page, "agent").evaluateAll((messages) => messages.map((message) => message.getAttribute("data-message-id") ?? ""));
+}
+
+// A message of the chat's list by its id: John's by the id his device gave it, the agent's by hera's.
+export function message(page: Page, id: string): Locator {
+  return page.locator('[data-testid="message"][data-message-id="' + id + '"]');
+}
+
+// `text` sent in the chat on screen by Send (`say`), and the id that the
+// page gave the message, once the page has posted it: read from the body of
+// the request, among those that `seen` noted of the page's context.
+export async function said(page: Page, seen: Watched, text: string): Promise<string> {
+  const before = seen.bodies("POST", "/messages").length;
+  await say(page, text);
+  await expect.poll(() => seen.bodies("POST", "/messages").length, "the page posted the message").toBe(before + 1);
+  const body = seen.bodies("POST", "/messages")[before];
+  expect(member(body, "text")).toBe(text);
+  return String(member(body, "message_id"));
+}
+
+// How many of the agent's messages stand after the message `id` in the chat's list, by the document's order: none while the list holds no such message.
+export function agentsAfter(page: Page, id: string): Promise<number> {
+  return page.getByTestId("message").evaluateAll((all, mine) => {
+    const at = all.findIndex((one) => one.getAttribute("data-message-id") === mine);
+    return at === -1 ? 0 : all.slice(at + 1).filter((one) => one.getAttribute("data-from") === "agent").length;
+  }, id);
+}
+
+// A device of the test's own, paired with no one at the terminal: its page
+// at the stream, live, under a hold of `hold` seconds, with its taps recorded
+// from its first document on, and what its pages ask and are answered noted.
+// hera paces a device, its typed operations and its reads of an item
+// (web/README.md, "hera paces a device", "A device's reads of an item"), and
+// the worker's one profile keeps what a test before left in it, a draft or a
+// message that waits: a test on a device of its own has a budget of its own,
+// and meets nothing of another's.
+export async function ownDevice(fresh: BrowserContext, hold: number): Promise<{ page: Page; seen: Watched }> {
+  await recordTaps(fresh);
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("chat"));
+  await openStream(page, hold);
+  return { page, seen };
+}
+
+// The name, on a page's `window`, of what the recorder of lines keeps.
+const LINES_KEPT = "__lines";
+
+// In the page: every line the strip reads from now on, each with whether the
+// strip offered its Undo beside it, and every line that stands under each
+// message of John's, by the message's id, in order. A write with no hold is
+// settled at hera's next tick, which may follow its acceptance at once, and
+// a message that is sent may have its reply, after which it reads no line, a
+// moment later: a line between is one that a poll may miss, so the document
+// is read at each of its changes.
+function noteLines(name: string): void {
+  const kept: { strip: [string, boolean][]; delivery: Record<string, string[]> } = { strip: [], delivery: {} };
+  Reflect.set(window, name, kept);
+  const note = (): void => {
+    const line = document.querySelector('[data-testid="strip-line"]')?.textContent ?? "";
+    const undo = document.querySelector('[data-testid="strip-undo"]') !== null;
+    const last = kept.strip[kept.strip.length - 1];
+    if (line !== "" && (last === undefined || last[0] !== line || last[1] !== undo)) kept.strip.push([line, undo]);
+    for (const one of document.querySelectorAll('[data-testid="message"][data-from="john"]')) {
+      const id = one.getAttribute("data-message-id") ?? "";
+      const read = one.querySelector('[data-testid="delivery-line"]')?.textContent ?? "";
+      const lines = (kept.delivery[id] ??= []);
+      if (read !== "" && lines[lines.length - 1] !== read) lines.push(read);
+    }
+  };
+  new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  note();
+}
+
+export interface Recorded {
+  // The strip's lines so far, in order, each with whether Undo stood beside it.
+  strip(): Promise<[string, boolean][]>;
+  // The lines that stood under John's message `id` so far, in order.
+  delivery(id: string): Promise<string[]>;
+}
+
+// From now on the page records the strip's lines and the lines under John's
+// messages (noteLines), until it is loaded again: a test calls this once the
+// page shows the screen it acts on, and again after a reload.
+export async function recordLines(page: Page): Promise<Recorded> {
+  await page.evaluate(noteLines, LINES_KEPT);
+  const read = (): Promise<unknown> => page.evaluate((name): unknown => Reflect.get(window, name), LINES_KEPT);
+  return {
+    strip: async () => {
+      const strip = member(await read(), "strip");
+      return (Array.isArray(strip) ? strip : []).map((one: unknown): [string, boolean] => [String(member(one, "0")), member(one, "1") === true]);
+    },
+    delivery: async (id) => {
+      const lines = member(member(await read(), "delivery"), id);
+      return (Array.isArray(lines) ? lines : []).map(String);
+    },
+  };
 }
 
 // The name, on a page's `window`, of the list that the recorder of taps keeps.
