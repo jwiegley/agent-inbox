@@ -3,7 +3,7 @@
 whole-branch review's slice D): the router's refusal `box_open`, and an agent inbox turn that the line holds, read from
 rows and a store written as the line writes them. The words below are the line's own, copied from
 `director/discord_qna.py` and `director/direct_threads.py` at 10abc17, and the last tests, on hera, hold them to the
-commit that AGENT_INBOX_DIALOG_COMMIT names. What the gateway reads of the corrected line, b0b7e3b, is held to a
+commit that AGENT_INBOX_DIALOG_COMMIT names. What the gateway reads of the corrected line, 8e50c74, is held to a
 commit that carries it by one of them, which skips at an earlier one (`_lacking`)."""
 import ast
 import json
@@ -21,7 +21,7 @@ from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import SHOWN, stored_message
 from agent_inbox.executors.router import OUTCOMES, send_router_answer, send_router_op
-from agent_inbox.readers.discussions import read_discussions
+from agent_inbox.readers.discussions import find_turn, read_discussions
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import shape_discussion_chat
 from agent_inbox.store import get_item, get_messages
@@ -48,14 +48,14 @@ INBOX_AFTER_HOLD = (
     f"has stood for {INBOX_SHOWN_AFTER} seconds. A reply made before that post is not typed.")
 INBOX_NO_SURFACE = ("This discussion has no Discord thread in which the session's current message could be shown. "
                     "Check this session locally.")
-# director/direct_threads.py at b0b7e3b, the corrected line: the form that the result of a turn handed over with what
+# director/direct_threads.py at 8e50c74, the corrected line: the form that the result of a turn handed over with what
 # the chat showed ends with where its own hold followed a send (`held_notice`; C8.3).
 INBOX_AFTER_SENT_HOLD_SHOWN = (
     "The session may have moved on, so nothing that stood before is answered now. Its current message is posted to "
     "this discussion in Discord once it has one, and a reply made to that post there is put to it. From this chat a "
-    "reply is typed again only where it was written under that post or under a message that Discord holds as newer "
-    "than it, or under a later message or an answer that the session has made since to another request than the one "
-    "this reply answered. One written under an earlier message is not typed, though that post repeats it.")
+    "reply is typed again only where it was written under a message that was made after this reply was held: that "
+    "post, a message shown after a later hold, a later message, or the answer to a reply made since. One written "
+    "under an earlier message is not typed, though that post repeats it.")
 NOT_IN_INBOX = ("the discussion now stands on a message that was posted to Discord and that the agent inbox does not "
                 "show, so this reply was written for an earlier one")
 ANOTHER_TURNS_SEND = "the session holds these words as an earlier reply of yours, which has its own turn"
@@ -391,6 +391,23 @@ def test_the_engine_stores_a_turn_held_after_a_send_by_its_hold_and_none_of_its_
     assert "handover.held" not in caplog.text
 
 
+def test_a_column_that_the_line_adds_to_turns_changes_nothing_that_the_gateway_reads(tmp_path):
+    # The corrected line (8e50c74) adds `turns.held_at`, the moment a turn came into its hold, a fifth column beyond
+    # the store's own after R2's four. The reader names each column that it takes (`readers.discussions._turns`), so
+    # a store that has gained the column, with a moment on its held turn, reads and shapes as it did before.
+    path = line_store(tmp_path, [(app_event(1), NOW - 12, "held", "uncertain", held_result(
+        UNCERTAIN, "Agent Deck refused or could not verify this operation", INBOX_AFTER_SENT_HOLD_SHOWN))],
+        shown=[("0123456789abcdef", "The index is rebuilt. Anything else?")])
+    with closing(sqlite3.connect(path)) as db:
+        assert "held_at" not in [name for _, name, *_ in db.execute("PRAGMA table_info(turns)")]
+    read, made, found = read_discussions(path), shaped(path), find_turn(path, app_event(1))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("ALTER TABLE turns ADD COLUMN held_at REAL")
+        db.execute("UPDATE turns SET held_at = created + 1 WHERE state = 'held'")
+    assert (read_discussions(path), shaped(path), find_turn(path, app_event(1))) == (read, made, found)
+    assert (found.state, found.hold) == ("held", "uncertain") and not hasattr(found, "held_at")
+
+
 def test_the_contracts_print_the_three_forms_names_and_the_third_ones_words(tmp_path):
     # C8.3: a held result ends with one of three constants, and the third's words are the corrected line's, printed
     # whole, so that the hera test below holds one text to the director's source and this one holds it to the contracts.
@@ -620,7 +637,7 @@ def test_a_compiled_pattern_of_the_source_is_read_as_its_text_and_nothing_of_it_
     assert not marker.exists()
 
 
-# What the gateway reads of the director's corrected line (the conductor's b0b7e3b; C8.2, C8.3, C8.4), beyond the words
+# What the gateway reads of the director's corrected line (the conductor's 8e50c74; C8.2, C8.3, C8.4), beyond the words
 # above: the third form of a held result; the digest of the message shown for a hold, which `shape.chats.shown_digest`
 # repeats; the count of a hold after a send, a hold with no kind among them, which `shape.chats.row_messages`
 # repeats; which form a held result ends with; and the two refusals before any claim, which

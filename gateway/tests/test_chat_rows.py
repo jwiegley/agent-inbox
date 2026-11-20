@@ -220,7 +220,7 @@ def test_an_equal_shown_row_that_is_no_send_holds_recovery_post_still_makes_none
 
 
 def test_a_hold_with_no_kind_on_its_row_is_read_as_none_and_counts_as_a_hold_after_a_send(tmp_path):
-    # The director's own count (`held_before` with `sent`, at b0b7e3b): `hold IS NULL OR hold<>'not-sent'`, the first
+    # The director's own count (`held_before` with `sent`, at 8e50c74): `hold IS NULL OR hold<>'not-sent'`, the first
     # half written out because in SQL `hold<>'not-sent'` is not true of NULL. The gateway compares in Python, where
     # the reader gives a NULL as None and None is other than `not-sent`: so a hold from before R2's column, whose
     # row has no kind, counts, in a store that has the column and in one that lacks it, which reads it as NULL.
