@@ -35,6 +35,15 @@
 //   answer brings it and no press of John's (the standing rule of
 //   stillness): a test moves the clock on before it confirms, and before a
 //   confirm that must send nothing for a reason of its own.
+// - A chip also takes nothing while the chat's list shows a message of John's
+//   in its hold, and every send that was taken is a move of the bottom (the
+//   fix wave's W3): where a Swift test taps a chip straight after a send, the
+//   test here first has hera list that message as sent on, out of its hold,
+//   and moves the clock on.
+// - A message this model queued that leaves the outbox while hera's page
+//   does not list it comes back to the composer (the fix wave's W4): where a
+//   test takes such a message out of the outbox by hand, as after another
+//   window's send, hera's page lists it.
 // - The connection's line is the session's to compose (D13), and is stubbed.
 // - John's own edit of the composer is `typed`, where the Swift sets `draft`.
 // - A text that stays with John after a send that may have reached hera, and
