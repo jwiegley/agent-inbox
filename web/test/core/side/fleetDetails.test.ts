@@ -180,7 +180,7 @@ function holding(fx: FleetFixture, path: string, after: number = 0): { model: Fl
     if (calls === after + 1) await gate;
     return reply;
   };
-  const model = new FleetModel({ call, now: fx.clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => fx.may.value });
+  const model = new FleetModel({ call, startChat: fx.startChat, now: fx.clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => fx.may.value });
   return { model, release: () => release() };
 }
 
@@ -1009,11 +1009,11 @@ describe("the plan's own cases", () => {
   // whatever its row did meanwhile.
   it("aDetailOrADigestNeverSentOrDroppedKeepsNothingAndShowsNoLine", async () => {
     for (const came of ["unsent", "dropped"] as const) {
-      const fx = await fleetFixture(), { f, clock, flow } = fx, h = hera(f, clock);
+      const fx = await fleetFixture(), { f, clock, flow, startChat } = fx, h = hera(f, clock);
       let sends = true, calls = 0;
       const told: FleetState[] = [];
-      const model = new FleetModel({ call: (endpoint) => { calls += 1; return sends ? flow.call(endpoint) : Promise.resolve({ type: came }); }, now: clock.now,
-        offlineLine: () => OFFLINE_LINE, mayRead: () => true });
+      const model = new FleetModel({ call: (endpoint) => { calls += 1; return sends ? flow.call(endpoint) : Promise.resolve({ type: came }); }, startChat,
+        now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => true });
       await model.show(session(IDS.ares)); await model.show(NIX);
       h.once(ARES, { status: 503, json: refusal("unavailable", "hera is restarting.") });
       await model.loadSession(IDS.ares);
@@ -1038,12 +1038,12 @@ describe("the plan's own cases", () => {
   // what was thrown is handed to `onFault`, no load rejects, no read is left
   // on its way and no digest is left `loading`.
   it("aListenerOrACallThatThrowsLeavesNoDetailOnItsWayAndNoDigestLoading", async () => {
-    const { f, clock, flow } = await fleetFixture();
+    const { f, clock, flow, startChat } = await fleetFixture();
     hera(f, clock);
     const faults: unknown[] = [], thrown = new Error("a listener's own fault"), broken = new Error("a call's own fault");
     let breaks = false;
-    const model = new FleetModel({ call: (endpoint) => (breaks ? Promise.reject(broken) : flow.call(endpoint)), now: clock.now, offlineLine: () => OFFLINE_LINE,
-      mayRead: () => true, onFault: (error) => faults.push(error) });
+    const model = new FleetModel({ call: (endpoint) => (breaks ? Promise.reject(broken) : flow.call(endpoint)), startChat, now: clock.now,
+      offlineLine: () => OFFLINE_LINE, mayRead: () => true, onFault: (error) => faults.push(error) });
     await model.show(THE_FLEET);
     const quiet = model.state.subscribe(() => { throw thrown; });
     await model.loadSession(IDS.ares); await model.loadSteward("nix-steward");

@@ -18,6 +18,11 @@
 //   counts its fake's two listeners.
 // - Every fleet this client reads serves its sessions: there is no older
 //   gateway, and nothing here reads `servesSessions`.
+// - A chat's opening gives its line with its result, `{ chatId, line }`,
+//   and keeps none in the model, where the Swift's `openChat` returns the id
+//   and keeps the line as the model's own: `line` here is the snapshot's
+//   read's alone. The fixture's model opens a chat as the session's
+//   `startChat` does, by `openSessionChat` over the same flow.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
@@ -36,6 +41,7 @@ import { refusal } from "../../support/pages";
 import type { ScriptedFetch } from "../../support/scriptedFetch";
 
 const FLEET = "/v1/fleet";
+const CHATS = "/v1/chats";
 const ZONE = "America/Los_Angeles";
 
 // What hera's answer to a held read is given as.
@@ -43,6 +49,10 @@ type Given = { status: number; json: unknown };
 
 // How many reads of the snapshot the gateway has met.
 const fleetReads = (f: ScriptedFetch) => (): number => f.requests.filter((r) => r.path === FLEET).length;
+
+// The body of each `POST /v1/chats` the gateway has met, as its text.
+const chatsAsked = (f: ScriptedFetch) => (): string[] => f.requests.filter((r) => r.method === "POST" && r.path === CHATS)
+  .map((r) => new TextDecoder().decode(r.body));
 
 // The sample `fleet-full` as hera serves it at another revision.
 function revision(n: number): JsonValue {
@@ -276,11 +286,12 @@ describe("FleetModelContractTests.swift", () => {
 
 describe("SideModelsContractTests.swift", () => {
   // The fleet's part: a read of the snapshot, of a detail or of a steward's
-  // DIGEST.md that no answer which could be read came back from shows the
-  // connection's line, `Offline \u00B7 last synced {time}`: the snapshot's as
-  // the Fleet's line, a detail's on that detail's own line, and a digest's as
-  // its own state. A proxy's page for a gateway it could not reach is such an
-  // answer, and never the device's line for a refusal.
+  // DIGEST.md, and a chat's opening, that no answer which could be read came
+  // back from shows the connection's line, `Offline \u00B7 last synced
+  // {time}`: the snapshot's as the Fleet's line, a detail's on that detail's
+  // own line, a digest's as its own state, and a chat's opening in what the
+  // asking came to. A proxy's page for a gateway it could not reach is such
+  // an answer, and never the device's line for a refusal.
   it("eachSideModelShowsTheConnectionsOfflineLine", async () => {
     const { f, model } = await fleetFixture();
     f.on("GET", FLEET, { fail: true });
@@ -320,6 +331,31 @@ describe("SideModelsContractTests.swift", () => {
     expect(digestOf()).toEqual({ type: "failed", line: OFFLINE_LINE });
     expect(JSON.stringify(digestOf())).not.toContain("502");
     expect([s.model.state.get().line, s.model.state.get().snapshot?.fleet_rev]).toEqual([null, 12]);
+
+    // A chat's opening: the line comes with what the asking came to, and is never the Fleet's.
+    s.f.on("POST", CHATS, { fail: true });
+    expect(await s.model.openChat(IDS.andoria)).toEqual({ chatId: null, line: OFFLINE_LINE });
+    s.f.on("POST", CHATS, page);
+    const answered = await s.model.openChat(IDS.andoria);
+    expect(answered).toEqual({ chatId: null, line: OFFLINE_LINE });
+    expect(JSON.stringify(answered)).not.toContain("502");
+    expect([s.model.state.get().line, s.model.state.get().snapshot?.fleet_rev]).toEqual([null, 12]);
+  });
+});
+
+describe("SessionChatContractTests.swift", () => {
+  // The director's chat opens through the same call: one `POST /v1/chats`,
+  // and the chat hera names. The director is the sample fleet's, read off the
+  // snapshot as the Swift reads its own.
+  it("theConductorsOpenTheirsTheSameWay", async () => {
+    const { f, model } = await fleetFixture(), opens = chatsAsked(f);
+    scriptFleet(f);
+    f.on("POST", CHATS, { status: 200, json: { chat_id: "chat:" + IDS.director, created: false } });
+    await model.show({ type: "fleet" });
+    const director = model.conductor("director");
+    expect(director?.session_id).toBe(IDS.director);
+    expect(await model.openChat(director!.session_id)).toEqual({ chatId: "chat:" + IDS.director, line: null });
+    expect([opens(), model.state.get().line]).toEqual([['{"session":"' + IDS.director + '"}'], null]);
   });
 });
 
@@ -351,9 +387,9 @@ describe("the plan's own cases", () => {
   // held is dropped all the same, what it threw is handed to `onFault`, and
   // the next tick reads again.
   it("aListenerThatThrowsStopsNoPurge", async () => {
-    const { f, clock, flow, may } = await fleetFixture(), gets = fleetReads(f);
+    const { f, clock, flow, startChat, may } = await fleetFixture(), gets = fleetReads(f);
     const faults: unknown[] = [], thrown = new Error("a listener's own fault");
-    const model = new FleetModel({ call: (endpoint) => flow.call(endpoint), now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => may.value,
+    const model = new FleetModel({ call: (endpoint) => flow.call(endpoint), startChat, now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => may.value,
       onFault: (error) => faults.push(error) });
     f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
     await model.show({ type: "fleet" });
@@ -415,10 +451,10 @@ describe("the plan's own cases", () => {
   // way: the model asks the flow once.
   it("noReadFollowsACallNeverSentOrADroppedOne", async () => {
     for (const came of ["unsent", "dropped"] as const) {
-      const { clock } = await fleetFixture();
+      const { clock, startChat } = await fleetFixture();
       let calls = 0, answer!: () => void;
-      const model = new FleetModel({ call: () => { calls += 1; return new Promise((resolve) => { answer = () => resolve({ type: came }); }); }, now: clock.now,
-        offlineLine: () => OFFLINE_LINE, mayRead: () => true });
+      const model = new FleetModel({ call: () => { calls += 1; return new Promise((resolve) => { answer = () => resolve({ type: came }); }); }, startChat,
+        now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => true });
       const shown = model.show({ type: "fleet" }), asked = model.refresh();
       answer();
       await asked; await shown;
@@ -451,9 +487,9 @@ describe("the plan's own cases", () => {
   // A call that was never sent says nothing of hera: what is held and the
   // line stand as they were.
   it("aCallNeverSentLeavesWhatIsHeldAndTheLineAsTheyWere", async () => {
-    const { f, clock, flow, may } = await fleetFixture();
+    const { f, clock, flow, startChat, may } = await fleetFixture();
     let sends = true;
-    const model = new FleetModel({ call: (endpoint) => (sends ? flow.call(endpoint) : Promise.resolve({ type: "unsent" })), now: clock.now,
+    const model = new FleetModel({ call: (endpoint) => (sends ? flow.call(endpoint) : Promise.resolve({ type: "unsent" })), startChat, now: clock.now,
       offlineLine: () => OFFLINE_LINE, mayRead: () => may.value });
     f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
     await model.show({ type: "fleet" });
@@ -504,6 +540,67 @@ describe("the plan's own cases", () => {
     expect(model.fleetRow(ares, T0, ZONE)).toMatchObject({ grey: true, asOf: "as of 14:20" });
     model.forget();
     expect(model.fleetRow(ares, T0, ZONE)).toBeNull();
+  });
+
+  // The Fleet's Chat (S7.8, C3.4): the model always asks hera, whatever
+  // `chat_id` the snapshot has for the session, which is what makes sure
+  // that hera holds the chat the page then opens. What the asking came to is
+  // its result's alone: the chat's id and no line, or no chat and the line to
+  // show, a refusal's being hera's `error.reason` as it stands.
+  it("theModelAsksHeraWhateverTheSnapshotSays", async () => {
+    const { f, model } = await fleetFixture(), opens = chatsAsked(f);
+    scriptFleet(f);
+    await model.show({ type: "fleet" });
+    expect(model.session(IDS.director)?.chat_id).toBe("chat:" + IDS.director);  // the snapshot names the director's chat already
+    f.on("POST", CHATS, { status: 200, json: { chat_id: "chat:" + IDS.director, created: false } });
+    expect(await model.openChat(IDS.director)).toEqual({ chatId: "chat:" + IDS.director, line: null });
+    expect(opens()).toEqual(['{"session":"' + IDS.director + '"}']);
+
+    f.on("POST", CHATS, { status: 422, json: refusal("chat_unavailable", "Chat with this session in the pane for now.") });
+    expect(await model.openChat(IDS.andoria)).toEqual({ chatId: null, line: "Chat with this session in the pane for now." });
+    f.on("POST", CHATS, { status: 503, json: refusal("unavailable", "hera is restarting.") });
+    expect(await model.openChat(IDS.andoria)).toEqual({ chatId: null, line: "hera is restarting." });
+    // The next that works comes with no line.
+    f.on("POST", CHATS, { status: 200, json: { chat_id: "chat:" + IDS.steward, created: true } });
+    expect(await model.openChat(IDS.steward)).toEqual({ chatId: "chat:" + IDS.steward, line: null });
+    expect(opens()).toEqual([IDS.director, IDS.andoria, IDS.andoria, IDS.steward].map((id) => '{"session":"' + id + '"}'));
+    expect(model.state.get().line).toBeNull();
+  });
+
+  // A conductor the fleet lists with no session has no chat to open: the
+  // line is the client's own, and nothing is sent.
+  it("aConductorWithNoSessionHasNoChatToOpenAndNothingIsSent", async () => {
+    const { f, model } = await fleetFixture();
+    scriptFleet(f, "fleet-every-word");
+    await model.show({ type: "fleet" });
+    const quiet = model.conductor("quiet-steward");
+    expect([quiet === null, quiet?.session_id]).toEqual([false, null]);
+    const before = f.requests.length;
+    expect(await model.openChat(quiet!.session_id)).toEqual({ chatId: null, line: "Chat with this session in the pane for now." });
+    expect(f.requests.length).toBe(before);
+  });
+
+  // The Fleet's `line` is the snapshot's read's alone: a chat's opening
+  // neither sets it nor takes it away, whatever the asking came to, and sets
+  // no state at all.
+  it("aChatsOpeningKeepsNoLineAndSetsNoState", async () => {
+    const { f, model } = await fleetFixture(), opens = chatsAsked(f);
+    scriptFleet(f);
+    await model.show({ type: "fleet" });
+    f.on("GET", FLEET, { status: 503, json: refusal("unavailable", "hera is restarting.") });
+    await model.refresh();
+    const held = model.state.get();
+    expect(held.line).toBe("hera is restarting.");
+    let sets = 0;
+    model.state.subscribe(() => { sets += 1; });
+    f.on("POST", CHATS, { status: 200, json: { chat_id: "chat:" + IDS.director, created: false } });
+    expect((await model.openChat(IDS.director)).line).toBeNull();                // one that worked leaves the read's line standing
+    f.on("POST", CHATS, { status: 422, json: refusal("chat_unavailable", "Chat with this session in the pane for now.") });
+    expect((await model.openChat(IDS.andoria)).chatId).toBeNull();
+    f.on("POST", CHATS, { fail: true });
+    expect((await model.openChat(IDS.andoria)).line).toBe(OFFLINE_LINE);
+    expect((await model.openChat(null)).chatId).toBeNull();
+    expect([opens().length, sets, model.state.get() === held, model.state.get().line]).toEqual([3, 0, true, "hera is restarting."]);
   });
 });
 

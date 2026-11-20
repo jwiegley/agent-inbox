@@ -4,8 +4,8 @@
 // asked for; and a session's and a steward's detail, with a steward's
 // DIGEST.md on John's word. FleetModel of Side/FleetModel.swift and its
 // details of Side/FleetDetails.swift, carried: what is held, what is shown,
-// when the snapshot is read, the on-screen read, the details, and
-// `forget()`.
+// when the snapshot is read, the on-screen read, the details, the chat a row
+// opens, and `forget()`.
 //
 // The snapshot is read only while a fleet view is shown: when one opens, on a
 // return to the front, on reconnection, on a `fleet` frame whose revision is
@@ -84,7 +84,14 @@
 //   rows are asked for again at their 30 s.
 // - unsent, or dropped because the pairing ended: nothing changes, and no
 //   wait begins.
+//
+// The chat with a session (`POST /v1/chats`, S7.8, C3.4) is opened by the
+// session's own `startChat`, which this model is handed. What the asking
+// came to is the caller's, with the line to show when no chat came of it:
+// nothing of it is held here, and no line of it is the Fleet's.
+import type { SessionChatOpened } from "../chat/sessionChat";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
+import * as L from "../lines";
 import { fleet, sessionDetail, sessionsRead, stewardDetail } from "../net/endpoints";
 import type { Endpoint } from "../net/endpoints";
 import { Cell } from "../observe";
@@ -137,6 +144,8 @@ function withoutLine(lines: ReadonlyMap<string, string>, key: string): ReadonlyM
 
 // What the model is handed.
 // - call: the answer flow's `call`, through which every read goes.
+// - startChat: asks hera for the chat of a session, the session's own
+//   `startChat`: the chat's id and no line, or no chat and the line to show.
 // - now: the device's clock, in milliseconds.
 // - offlineLine: the connection's line (C11.7), for a call that got no
 //   answer that could be read.
@@ -146,6 +155,7 @@ function withoutLine(lines: ReadonlyMap<string, string>, key: string): ReadonlyM
 //   stops a read's keeping, the clock's move or a purge.
 export interface FleetDeps {
   call: AnswerFlow["call"];
+  startChat: (sessionId: string) => Promise<SessionChatOpened>;
   now: () => number;
   offlineLine: () => string;
   mayRead: () => boolean;
@@ -443,6 +453,25 @@ export class FleetModel {
     this.#rowsUnchecked = false;
     const held = this.state.get();
     this.#set(nothingHeld(held.epoch + 1, held.ticks));
+  }
+
+  // The chat.
+
+  // Asks hera for the chat with the session `sessionId` and gives what the
+  // asking came to: the chat's id with no line, or no chat with the line to
+  // show (S7.8).
+  //
+  // It always asks hera (`startChat`, `POST /v1/chats` with the session,
+  // C3.4), whatever `chat_id` the snapshot has for the session: that is what
+  // makes sure that hera holds the chat the page then opens. A conductor
+  // that the fleet lists with no session has no chat to open: null gets
+  // `chatUnavailable`, and nothing is sent.
+  //
+  // Nothing is kept of it. `line` is the snapshot's read's alone, and an
+  // opening neither sets it nor takes it away.
+  async openChat(sessionId: string | null): Promise<SessionChatOpened> {
+    if (sessionId === null) return { chatId: null, line: L.chatUnavailable };
+    return this.#deps.startChat(sessionId);
   }
 
   // The read.

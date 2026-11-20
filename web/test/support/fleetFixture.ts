@@ -2,15 +2,18 @@
 // clock a test moves, and the script of every read of the fleet from the
 // samples' bodies. The model takes its calls through a real answer flow over
 // a real client, as the session wires it, so that what a failed call means is
-// read where the app reads it. The flow has a database, as every flow has;
-// the model is handed none.
+// read where the app reads it, and opens a chat as the session's `startChat`
+// does, over the same flow. The flow has a database, as every flow has; the
+// model is handed none.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
+import { openSessionChat } from "../../src/core/chat/sessionChat";
 import { AnswerFlow } from "../../src/core/item/answerFlow";
 import { GatewayClient } from "../../src/core/net/client";
 import { FleetModel } from "../../src/core/side/fleetModel";
+import type { FleetDeps } from "../../src/core/side/fleetModel";
 import { openDb } from "../../src/core/store/db";
 import { DraftStore } from "../../src/core/store/drafts";
 import { Outbox } from "../../src/core/store/outbox";
@@ -31,12 +34,17 @@ export const OFFLINE_LINE = "Offline \u00B7 last synced 14:20";
 const STEWARD_ROLE = "steward";
 
 // The scripted gateway, the clock at T0, the client and the flow over them,
-// the model, and `may`, whose value is what the model's `mayRead` answers.
-export interface FleetFixture { f: ScriptedFetch; clock: TestClock; client: GatewayClient; flow: AnswerFlow; model: FleetModel; may: { value: boolean } }
+// `startChat`, which opens a session's chat through that flow as the
+// session's own does, the model, and `may`, whose value is what the model's
+// `mayRead` answers.
+export interface FleetFixture {
+  f: ScriptedFetch; clock: TestClock; client: GatewayClient; flow: AnswerFlow; startChat: FleetDeps["startChat"]; model: FleetModel; may: { value: boolean };
+}
 
 // A model that may read, over a gateway that answers nothing until a test
-// scripts it. The flow's `call` is the model's, and its offline line is
-// OFFLINE_LINE.
+// scripts it. The flow's `call` is the model's, its `startChat` the
+// fixture's, and its offline line is OFFLINE_LINE. A test that makes a model
+// of its own hands it the fixture's `startChat`.
 export async function fleetFixture(): Promise<FleetFixture> {
   const f = new ScriptedFetch(), clock = new TestClock(T0), db = await openDb(new IDBFactory());
   const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
@@ -46,8 +54,9 @@ export async function fleetFixture(): Promise<FleetFixture> {
     offline: () => false, now: clock.now, timeZone: "UTC", deviceId: DEVICE });
   await flow.start();
   const may = { value: true };
-  const model = new FleetModel({ call: (endpoint) => flow.call(endpoint), now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => may.value });
-  return { f, clock, client, flow, model, may };
+  const startChat: FleetDeps["startChat"] = (sessionId) => openSessionChat(flow, sessionId, () => OFFLINE_LINE);
+  const model = new FleetModel({ call: (endpoint) => flow.call(endpoint), startChat, now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => may.value });
+  return { f, clock, client, flow, startChat, model, may };
 }
 
 // The session ids a request for the rows on screen names, in its order.

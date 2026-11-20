@@ -313,10 +313,10 @@ describe("FleetModelContractTests.swift", () => {
     await own.clock.advance(1_000); await tick(own.model, own.clock);
     expect([ownAsks().length, own.model.state.get().reads.get(IDS.ares)?.said === null]).toEqual([2, false]);
 
-    const { f, clock, flow } = await fleetFixture(), asks = asksOf(f);
+    const { f, clock, flow, startChat } = await fleetFixture(), asks = asksOf(f);
     let holding = false, lose!: () => void;
     const model = new FleetModel({ call: (endpoint) => (holding ? new Promise((resolve) => { lose = () => resolve({ type: "lost" }); }) : flow.call(endpoint)),
-      now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => true });
+      startChat, now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => true });
     scriptFleet(f); serveRows(f, clock);
     await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
     holding = true;
@@ -524,9 +524,9 @@ describe("the plan's own cases", () => {
   // the rows are asked for again at their own 30 s.
   it("anAskNeverSentOrDroppedChangesNothingAndBeginsNoWait", async () => {
     for (const came of ["unsent", "dropped"] as const) {
-      const { f, clock, flow } = await fleetFixture(), asks = asksOf(f);
+      const { f, clock, flow, startChat } = await fleetFixture(), asks = asksOf(f);
       let sends = true;
-      const model = new FleetModel({ call: (endpoint) => (sends ? flow.call(endpoint) : Promise.resolve({ type: came })), now: clock.now,
+      const model = new FleetModel({ call: (endpoint) => (sends ? flow.call(endpoint) : Promise.resolve({ type: came })), startChat, now: clock.now,
         offlineLine: () => OFFLINE_LINE, mayRead: () => true });
       scriptFleet(f); serveRows(f, clock);
       await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
@@ -582,11 +582,11 @@ describe("the plan's own cases", () => {
   // `onFault`, `readDue` does not reject, and the next ask is made when it is
   // due.
   it("aListenerOrACallThatThrowsStopsNoAsk", async () => {
-    const { f, clock, flow } = await fleetFixture(), asks = asksOf(f);
+    const { f, clock, flow, startChat } = await fleetFixture(), asks = asksOf(f);
     const faults: unknown[] = [], thrown = new Error("a listener's own fault"), broken = new Error("a call's own fault");
     let breaks = false;
-    const model = new FleetModel({ call: (endpoint) => (breaks ? Promise.reject(broken) : flow.call(endpoint)), now: clock.now, offlineLine: () => OFFLINE_LINE,
-      mayRead: () => true, onFault: (error) => faults.push(error) });
+    const model = new FleetModel({ call: (endpoint) => (breaks ? Promise.reject(broken) : flow.call(endpoint)), startChat, now: clock.now,
+      offlineLine: () => OFFLINE_LINE, mayRead: () => true, onFault: (error) => faults.push(error) });
     scriptFleet(f); serveRows(f, clock);
     await model.show({ type: "fleet" }); model.rowsShown([IDS.ares], "a");
     const told: FleetState[] = [];
