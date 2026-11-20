@@ -10,8 +10,11 @@
 // confirmations hera asks for, of which a confirmed command keeps its id and
 // its first tap's value; a personal chat's draft across a reload; the chat's
 // keys; the Undo of a held Chat, which returns to its item; and Done for now
-// from a chat's row by E. web/README.md, "The W3 runbook rows", names the
-// row each test stands for.
+// from a chat's row by E. And, in the desktop projects, the four held
+// presses of the fix wave (W11, W21): while John writes, a press that a hand
+// holds on a pinned option, a chip, Send again and a message's Undo is taken
+// by that control. web/README.md, "The W3 runbook rows", names the row each
+// test stands for.
 //
 // The run has one fleet, which the four projects use one after another, and
 // what one test sent stays sent. So each test asks for what it needs first,
@@ -19,14 +22,28 @@
 // and ends with its own write settled: undone inside its hold, held by hera
 // with nothing typed, or typed and seen in the pane. Each runs under no hold,
 // unless it undoes, and on a device of its own (ownDevice).
+//
+// What the file types and leaves, in a project (web/README.md, "A whole run
+// with W3 in it"). Typed operations: ten to thirteen in a phone project and
+// sixteen to nineteen in a desktop one, as its three sends that hera
+// refuses with a 422 are counted or not; the four more of a desktop project
+// are the held presses, an answer of dev-menu's menu, a chip's word, a Send
+// again and a message that is undone. Into dev-prose's pane two lines are
+// typed, row 7's message and the chip's word, and in a desktop project the
+// held chip's word besides; into dev-menu's pane one, row 10's Send again.
+// It leaves dev-menu at an open menu, with messages of John's held in its
+// chat under their Send again; dev-prose's chat in the stream; dev-limited's
+// chat out of it and no hold on that session; the steward's question open;
+// and no declared question of its own, the held chip's poll having ended
+// with the session's reply.
 import type { Locator, Page, Request } from "@playwright/test";
 import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
-import { agentIds, agentsAfter, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, box, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
-import { fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { declare, fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
 import {
   alter, dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
@@ -77,6 +94,10 @@ const LEFT_IN_HOLD_MS = 2_000;
 const LONG_TEST_MS = 240_000;
 // Every read of a page of a chat's messages.
 const MESSAGES = "**/v1/chats/*/messages*";
+// How long a held press stays down between its down and its up: a hand's press, and several of the frames in which
+// the page draws what a blur or a press began. A press that Playwright's `click()` makes is down and up at once,
+// before any such drawing, and shows nothing of what a drawing between the two does to the control under it.
+const HELD_PRESS_MS = 150;
 
 // The agent's messages of the chat's list.
 const AGENTS = '[data-testid="message"][data-from="agent"]';
@@ -678,4 +699,171 @@ test("eOnAChatsRowIsDoneForNowOnlyWithTheFocusInsideIt", async ({ fresh }, info)
   await cancelled(seen, hold);
   await expect(rowOf(page, id)).toBeVisible({ timeout: WRITE_WAIT_MS });
   expect(dones(seen), "one press sent one Done for now").toHaveLength(1);
+});
+
+// The pre-flight ruling's F3, as the fix wave widened it (W11, W21): while John writes, a press on a control of the
+// chat's bottom, or on a write control of its list, is taken by that control. The composer has the focus, so the
+// question pinned over it is collapsed; a mouse press on a button takes the focus from the composer, and were
+// writing to end at that blur, the panel would open out a frame later, the bottom grow, the list move and its
+// controls wait, all between the press's down and its up: the press would be taken by nothing. So each press here
+// is HELD, the mouse down for HELD_PRESS_MS at the box read before it, and the panel is read between the down and
+// the up. Each case runs on a device of its own, in the desktop projects, which have a mouse.
+
+// A press held on `on`, where it stood before the press: the mouse moved to the middle of its box, down, held for
+// HELD_PRESS_MS, and up at the same point. What `data-collapsed` says of `panel` between the down and the up is
+// given back, read once: `true` while the panel is collapsed, null once it is whole.
+async function heldPress(page: Page, on: Locator, panel: Locator): Promise<string | null> {
+  const at = await box(on);
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  try {
+    await page.waitForTimeout(HELD_PRESS_MS);
+    return await panel.getAttribute("data-collapsed");
+  } finally {
+    await page.mouse.up();
+  }
+}
+
+// John writes in the chat on screen, under the question pinned for the item `id`: the composer takes the focus by
+// a click, the panel is collapsed, the list stands at its end, and the bottom's wait for that collapse is over.
+// The pinned panel.
+async function writesUnder(page: Page, id: string): Promise<Locator> {
+  const chat = page.getByTestId("chat"), composer = page.getByTestId("composer"), panel = pinnedOf(page, id);
+  await composer.click();
+  await expect(composer).toBeFocused();
+  await expect(chat).toHaveAttribute("data-writing", "true");
+  await expect(panel).toHaveAttribute("data-collapsed", "true");
+  await expect(page.getByTestId("chat-list")).toHaveAttribute("data-at-end", "true");
+  await waitedOut(page, SETTLE_MS);
+  return panel;
+}
+
+test("aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(LONG_TEST_MS);
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, 0);
+  const menu = await openMenusChat(page);
+  const panel = await writesUnder(page, menu);
+
+  const collapsed = await heldPress(page, pinnedOption(page, menu, "1"), panel);
+  await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { message: "the held press answered", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(collapsed, "the panel was collapsed still between the press's down and its up").toBe("true");
+  expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
+  // The session took the answer in its pane, once: it has left its menu and says what it took.
+  await expect.poll(() => paneText(MENU), { message: "dev-menu's pane has left its menu", timeout: RECORDED_WAIT_MS }).not.toContain(MENU_OPEN);
+  await paneHolds(MENU, STRICT_TAKEN);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(itemWrites(seen), "one press, one write").toHaveLength(1);
+});
+
+test("aHeldPressOnAChipSendsItOnceWhileJohnWrites", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(LONG_TEST_MS);
+  // The session asks a yes/no question, which a pass pages into its chat: hera's chips. Then it declares a question
+  // of another kind, a poll, which is pinned over the composer of its chat and adds no message to the chat, so
+  // that the chat's newest message is the yes/no question still. The declared ask ends with no question mark, so
+  // that no pass pages it as a prose question of its own.
+  const asked = "Shall I hold this press down, " + info.project.name + "?";
+  later(PROSE, asked, { unposted: true });
+  scan();
+  const { page, seen } = await ownDevice(fresh, 0);
+  await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const poll = "ask:" + declare(PROSE, ["--ask", "Which lane is read while the press is held, " + info.project.name + ".", "--option", "A|The first", "--option", "B|The second"]);
+  scan();
+  await openChat(page, PROSE);
+  await expect(page.locator(AGENTS).filter({ hasText: asked }).last()).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(pinnedOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The session's pane asks the yes/no question no more, and the pass after the declaration found it gone: at
+  // the tick that reads that pass hera takes the chat out of the stream, as for a question answered in the pane
+  // (gateway/agent_inbox/withdrawal.py, the rule of a question gone), and the bottom offers Next where it offered
+  // Done for now. That is a move of the bottom at a time of hera's own, after which the chips wait: it is awaited
+  // before the press, so that the press meets no move but one it would cause itself (seen once without this: the
+  // move fell inside the press, and the chip took nothing, as it must). The chips stay, the chat's newest message
+  // being the yes/no question still.
+  await expect(page.getByTestId("chat"), "the chat has left the stream").toHaveAttribute("data-bottom", "next", { timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("chip")).toHaveText(["Yes", "No"]);
+  const panel = await writesUnder(page, poll);
+
+  const typed = typedIn(PROSE);
+  const newest = (await agentIds(page)).at(-1);
+  const collapsed = await heldPress(page, page.locator('[data-testid="chip"][data-word="Yes"]'), panel);
+  await expect.poll(() => answered(seen), { message: "the held press sent the chip's word", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(collapsed, "the panel was collapsed still between the press's down and its up").toBe("true");
+  expect(posted(seen)).toEqual([expect.objectContaining({ text: "Yes", shown_message_id: newest })]);
+  expect(await taps(page), "the one tap, and the question the document listed at it").toEqual([newest]);
+  // The word is typed into the session, once.
+  await typedOnce(PROSE, typed, "> Yes");
+  expect(posted(seen), "one press, one message").toHaveLength(1);
+  expect(itemWrites(seen), "nothing was written to the pinned question").toEqual([]);
+  // The session has said more since it declared its question, so the declaration ends by hera's own rule, and the
+  // question leaves the chat's bottom or stands there resolved: the test leaves no question of its own open.
+  await expect.poll(() => pinnedOf(page, poll).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
+    { message: "the declared question has left, or is resolved", timeout: ROW_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
+  // And the session's reply to the word has brought the chat back into the stream, for the tests that open it from its row.
+  await expect(chatRow(page, PROSE), "the chat is a row of the stream again").toBeVisible({ timeout: ROW_WAIT_MS });
+});
+
+test("aHeldPressOnSendAgainResendsWhileJohnWrites", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(LONG_TEST_MS);
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, 0);
+  const menu = await openMenusChat(page);
+  // A message of John's that was not sent at the menu, offering Send again: his newest, where the chat holds one
+  // and it stands in the list's box, as after the tests before this one; a run of this test alone sends its own.
+  const kept = own(page);
+  const stands = (await kept.getByTestId("send-again").count()) === 1 && (await kept.getByTestId("delivery-line").allTextContents())[0] === NOT_SENT_AT_A_MENU;
+  const first = stands ? (await kept.getAttribute("data-message-id")) ?? "" : await saidAtTheMenu(page, seen);
+  const before = posted(seen).length;
+  const panel = await writesUnder(page, menu);
+  const again = message(page, first).getByTestId("send-again");
+  await expect(again).toBeInViewport();
+  await expect(again, "Send again takes a press").toBeEnabled();
+  const pane = menusPane();
+
+  const collapsed = await heldPress(page, again, panel);
+  await expect.poll(() => seen.responses("POST", "/resend").map((answer) => answer.status), { message: "the held press sent again", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(collapsed, "the panel was collapsed still between the press's down and its up").toBe("true");
+  const tapped = await taps(page);
+  expect(resent(seen)).toEqual([{ resend_id: expect.any(String), hold_ms: 0, shown_message_id: tapped.at(-1) ?? null }]);
+  // The session is at its menu still: hera holds the new message as it held the first, and nothing is typed.
+  const second = String(member(resent(seen)[0], "resend_id"));
+  await expect(message(page, second).getByTestId("delivery-line")).toHaveText(NOT_SENT_AT_A_MENU, { timeout: RECORDED_WAIT_MS });
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(resent(seen), "one press, one Send again").toHaveLength(1);
+  expect(posted(seen), "and no message beside it").toHaveLength(before);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
+});
+
+test("aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(LONG_TEST_MS);
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  const menu = await openMenusChat(page);
+  const panel = await writesUnder(page, menu);
+  const pane = menusPane();
+  const composer = page.getByTestId("composer");
+  const sendKey = info.project.name.startsWith("chromium") ? "Control+Enter" : "Meta+Enter";
+
+  // Sent by the key, so that the focus stays in the composer: the message is held, with its Undo under it.
+  const text = "Taken back by a held press, " + info.project.name + ".";
+  await composer.fill(text);
+  await page.keyboard.press(sendKey);
+  // The Undo first, inside the hold: between hera's 202 and the press stand the hold's id and the control's own
+  // wait, and nothing else.
+  const hold = await holdOf(seen, "/messages", 1);
+  const id = String(member(posted(seen)[0], "message_id"));
+  const undo = message(page, id).getByTestId("message-undo");
+  await expect(undo, "the message's Undo takes a press").toBeEnabled();
+  const collapsed = await heldPress(page, undo, panel);
+  await cancelled(seen, hold);
+  expect(collapsed, "the panel was collapsed still between the press's down and its up").toBe("true");
+  await expect(composer, "the text is the composer's again").toHaveValue(text);
+  // Once the hold would have ended, nothing was typed, and the one message was never sent again.
+  await page.waitForTimeout(AFTER_UNDO_MS);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
+  expect(seen.paths("DELETE").filter((path) => path.startsWith("/v1/holds/")), "one press, one Undo").toEqual(["/v1/holds/" + hold]);
+  expect(posted(seen), "one message, undone").toHaveLength(1);
 });

@@ -12,6 +12,10 @@
 //   message joins and as the window grows shorter, the on-screen keyboard's
 //   stand-in, and taller again;
 // - a chat with a message John has not seen opens at the first of them;
+// - in a window too short for a whole pinned question, the composer's
+//   panel and the list together, the pinned panels scroll in a region of
+//   their own, and the composer, Send and the way out stay in the pane
+//   (the fix wave's ruling W12);
 // - John's focus in the composer brings the end into sight;
 // - the place is kept when earlier messages come above what John reads, and
 //   when a folded message is opened;
@@ -101,6 +105,12 @@ const KEPT_PX = 1;
 const UNREAD_PX = 2;
 // The height of a window that stands in for one with the on-screen keyboard open, in CSS pixels.
 const KEYBOARD_PX = 480;
+// A phone's window so short that one whole pinned question, the composer's panel and the list's least height are
+// more than it holds: the window in which the pinned bottom's foot was measured 45.75 CSS pixels under the window's,
+// in both phone engines, before the pinned panels were given a region of their own to scroll in.
+const SHORT_WINDOW = { width: 390, height: KEYBOARD_PX };
+// The least height the chat's list keeps, in rem: the sixth of the screen's rows (`.chat` of src/styles/chat.css).
+const LEAST_LIST_REM = 4.5;
 // The window between 700 and 1,099 CSS pixels wide, and the widest: the list beside the detail, and the sidebar with them.
 const TWO_COLUMNS = { width: 800, height: 900 };
 const THREE_COLUMNS = { width: 1440, height: 900 };
@@ -684,6 +694,74 @@ test("aChatSeenWholeOpensAtItsEndAndKeepsItsEndInSight", async ({ fresh }, info)
     await expect.poll(() => list.evaluate((element) => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop)), "the list's offset against its end")
       .toBeLessThanOrEqual(STILL_PX);
     await expect(list).toHaveAttribute("data-at-end", "true");
+  } finally {
+    await stage.restore();
+  }
+});
+
+// The fix wave's ruling W12 (S7.2: the pinned bottom holds the composer, and
+// the messages keep their room). In a window too short for a whole pinned
+// question, the composer's panel and the list together, the pinned panels
+// give up the room: they scroll in a region of their own (`chat-pins`),
+// while the composer, Send and the way out stay in the chat's pane and the
+// list keeps its least height. Held with the question whole, no field
+// having the focus, and again with the composer focused and the question
+// collapsed, which keeps its whole bar.
+test("thePinnedPanelsScrollInThemselvesAndTheComposerStaysInThePane", async ({ fresh }, info) => {
+  test.skip(!isPhone(info), PHONE_ONLY);
+  const stage = await heldInALongChat(fresh, { says: null });
+  const { page } = stage;
+  try {
+    const chat = page.getByTestId("chat"), list = page.getByTestId("chat-list"), bottom = page.getByTestId("chat-bottom"), pins = page.getByTestId("chat-pins");
+    const composer = page.getByTestId("composer"), panel = page.getByTestId("pinned");
+    await expect(panel, "one question is pinned over the composer").toHaveCount(1);
+    await expect(panel, "the question is whole").not.toHaveAttribute("data-collapsed");
+    await expect(chat, "the bottom offers the way out").toHaveAttribute("data-bottom", "doneForNow");
+    await page.setViewportSize(SHORT_WINDOW);
+    const least = LEAST_LIST_REM * (await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)));
+
+    const bounded = async (state: string): Promise<void> => {
+      // The page takes its height at the window's `resize` event, a frame after the window's own number has
+      // changed (src/ui/viewport.ts): the pane is awaited within the window, and the bottom at rest, before
+      // anything is measured.
+      await expect.poll(async () => {
+        const at = await box(chat);
+        return at.y + at.height;
+      }, state + ": the chat's pane, within the window").toBeLessThanOrEqual(SHORT_WINDOW.height + STILL_PX);
+      await rested(page, async () => (await box(bottom)).y);
+      // The composer, Send and the way out, and the whole bottom with them, within the chat's pane.
+      const pane = await box(chat);
+      for (const [name, part] of [["composer", composer], ["send", page.getByTestId("send")], ["done-for-now", page.getByTestId("done-for-now")], ["chat-bottom", bottom]] as const) {
+        const at = await box(part);
+        expect(at.y, state + ": the top of " + name + ", within the pane").toBeGreaterThanOrEqual(pane.y);
+        expect(at.y + at.height, state + ": the foot of " + name + ", within the pane").toBeLessThanOrEqual(pane.y + pane.height + STILL_PX);
+      }
+      // The list keeps its least height, and ends where the bottom begins.
+      const messages = await box(list), under = await box(bottom);
+      expect(messages.height, state + ": the list's height").toBeGreaterThanOrEqual(least - STILL_PX);
+      expect(Math.abs(messages.y + messages.height - under.y), state + ": the list's foot against the bottom's top").toBeLessThanOrEqual(STILL_PX);
+      // The pinned panels hold more than their region shows, and the region scrolls: the question's last option is
+      // brought into it. In this window the region is lower than one option (seen: 65 CSS pixels against 77), so
+      // the option is in the region once it shows as much of itself as the region can show, and a press at the
+      // middle of what shows lands on it.
+      const heights = await pins.evaluate((element) => ({ whole: element.scrollHeight, shown: element.clientHeight }));
+      expect(heights.whole, state + ": the pinned panels hold more than their region shows").toBeGreaterThan(heights.shown);
+      const last = panel.getByTestId("option").last();
+      await last.scrollIntoViewIfNeeded();
+      const option = await box(last), region = await box(pins);
+      const top = Math.max(option.y, region.y), foot = Math.min(option.y + option.height, region.y + region.height);
+      expect(foot - top, state + ": how much of the last option shows in the region").toBeGreaterThanOrEqual(Math.min(option.height, region.height) - STILL_PX);
+      expect(foot, state + ": what shows of the last option, within the pane").toBeLessThanOrEqual(pane.y + pane.height + STILL_PX);
+      const hit = await last.evaluate((element, at) => element.contains(document.elementFromPoint(at.x, at.y)), { x: option.x + option.width / 2, y: (top + foot) / 2 });
+      expect(hit, state + ": a press at the middle of what shows lands on the last option").toBe(true);
+    };
+
+    await bounded("the question whole, no focus");
+    await composer.click();
+    await expect(composer).toBeFocused();
+    await expect(chat).toHaveAttribute("data-writing", "true");
+    await expect(panel).toHaveAttribute("data-collapsed", "true");
+    await bounded("the composer focused, the question collapsed");
   } finally {
     await stage.restore();
   }
