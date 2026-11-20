@@ -677,8 +677,8 @@ export class ChatModel {
   // message of John's in its hold: from a tap until that send's outcome is
   // known, its hold included, a chip sends nothing more, hera's as his own
   // (the look, 4.2 read as its section 8). A word kept as `Not sent
-  // \u00B7 Send` goes into the composer where that is empty, and one whose
-  // hold John undoes goes before what the composer holds.
+  // \u00B7 Send`, and one whose hold John undoes, goes before what the
+  // composer holds.
   async sendQuickReply(text: string, tap: ShownAtTap | null): Promise<void> {
     if (this.still.waits() || showsAHold(this.#listed ? this.#entries : NO_ENTRIES)) return;
     await this.#post(text, false, tap);
@@ -1002,7 +1002,9 @@ export class ChatModel {
   // one John confirmed something for, since the outbox keeps no
   // confirmation, and one the outbox does not take stay in the composer
   // with `Not sent \u00B7 Send`, kept with their id, so that the same text
-  // goes again under it.
+  // goes again under it: a chip's word, which the composer never held, is
+  // put before what the composer holds, on a line of its own, so that the
+  // line speaks of words John sees.
   //
   // `tried` says whether a send of the message may have reached hera: its
   // POST was made and got no answer, or it goes under an id kept from an
@@ -1043,7 +1045,10 @@ export class ChatModel {
     }
     if (this.#closed) return false;
     this.#kept.set(message.id, message.text);
-    if (this.#draft === "") this.#setDraft(message.text);
+    // A word that did not come from the composer comes back as any text does, before what the composer holds; the composer's
+    // own text is in it still, and is put back only into a composer John emptied meanwhile.
+    if (!message.fromComposer) this.#setDraft(putBefore(message.text, this.#draft));
+    else if (this.#draft === "") this.#setDraft(message.text);
     this.#setSendLine(L.notSentSend);
     return false;
   }

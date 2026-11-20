@@ -585,7 +585,7 @@ describe("the plan's own cases", () => {
   });
 
   // A message that stays with John after its call got no answer leaves the composer as it stands: what he typed while the
-  // message was on its way is kept, and a chip's word is put into an empty composer alone.
+  // message was on its way is kept, and a chip's word is put before it, on a line of its own (the fix wave's m17).
   it("whatWasTypedWhileAMessageThatStaysWithJohnWasOnItsWayIsKept", async () => {
     const model = await open(item("chat-handover", { positron: true }), rawMessagesOf(CHAT));
     await settled();
@@ -597,7 +597,8 @@ describe("the plan's own cases", () => {
     first.open();
     await sending;
     expect(view(model)).toMatchObject({ draft: "Retry the shard. On gpu-7.", line: NOT_SENT });
-    // A chip's word whose call got no answer, the composer holding text by then: the composer keeps its own.
+    // A chip's word whose call got no answer, the composer holding text by then: the word stands before what the composer holds,
+    // under the line that speaks of it.
     model.typed("");
     const second = gate("POST", POST, { fail: true });
     const chip = model.sendQuickReply("Yes", tap(model));
@@ -605,7 +606,7 @@ describe("the plan's own cases", () => {
     model.typed("typed since");
     second.open();
     await chip;
-    expect(view(model)).toMatchObject({ draft: "typed since", line: NOT_SENT });
+    expect(view(model)).toMatchObject({ draft: "Yes\ntyped since", line: NOT_SENT });
     // Into an empty composer the word is put, to be sent by hand under the id it kept.
     model.typed("");
     await settled();
@@ -1351,6 +1352,27 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     fourth.open();
     await last;
     expect(view(model).draft).toBe("Is it Done? Or not.\nDone? Maybe");
+  });
+
+  // m17: a chip's word that stays with John is kept under its id, and the line says `Not sent \u00B7 Send`: the word goes
+  // before what he typed meanwhile, as every text that comes back does, so that the composer shows what the line speaks of.
+  it("aChipsWordThatStaysWithJohnGoesBeforeWhatHeTypedMeanwhile", async () => {
+    const model = await open(item("chat-handover", { positron: true }), rawMessagesOf(CHAT));
+    await settled();
+    const lost = gate("POST", POST, { fail: true });
+    const chip = model.sendQuickReply("Yes", tap(model));
+    await posted(1);
+    model.typed("typed since");
+    lost.open();
+    await chip;
+    expect(view(model)).toMatchObject({ draft: "Yes\ntyped since", line: NOT_SENT, bottom: { type: "send" } });
+    // The word alone, sent by hand, goes under the id it kept.
+    model.typed("Yes");
+    f.on("POST", POST, accepted(H, CHAT));
+    await model.send(tap(model));
+    expect([sentBodies().map((body) => body.message_id), view(model).draft]).toEqual([[M, M], ""]);
+    await settle();
+    expect(await recordsOf("drafts")).toEqual([]);
   });
 
   it("aMessageThisWindowsOwnFlowHandedBackIsNotPutBackTwice", async () => {
