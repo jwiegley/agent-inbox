@@ -2740,7 +2740,7 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     await settle();
   };
 
-  it("aSecondRefusalEndsTheReadWithHerasLineAndNoThirdIsAsked", async () => {
+  it("aSecondRefusalEndsTheReadWithHerasLineForItsAskerAndNoThirdIsAsked", async () => {
     const b = await following();
     b.f.on("GET", wholeOf(POLL), limited(2));
     let read: { item: Item | null; live: boolean } | null = null;
@@ -2750,9 +2750,10 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     await settle();
     expect([read, reads(b), b.session.line.get()], "the asker waits hera's two seconds, and nothing is said yet").toEqual([null, 1, null]);
     await later(b, 2_000);
-    // The second try was refused too: the read ends, hera was heard, and the screen is told in hera's own words.
-    expect(read).toEqual({ item: null, live: true });
-    expect([reads(b), b.session.line.get()]).toEqual([2, "Too many requests: wait 2 s."]);
+    // The second try was refused too: the read ends, hera was heard, and the asker is given hera's own words to say
+    // where John is looking at what it asked for; the session says nothing by itself (the review's F1).
+    expect(read).toEqual({ item: null, live: true, refused: "Too many requests: wait 2 s." });
+    expect([reads(b), b.session.line.get()]).toEqual([2, null]);
     await later(b, 10_000);
     expect(reads(b), "no third read follows by itself").toBe(2);
     // Nothing was kept: the next asker, as the item opened again, asks hera, who has earned it a read by then.
@@ -2761,11 +2762,11 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     expect(reads(b)).toBe(3);
   });
 
-  it("aWaitPastAFewSecondsIsNotWaitedOutAndHerasLineShowsAtOnce", async () => {
+  it("aWaitPastAFewSecondsIsNotWaitedOutAndHerasLineIsGivenAtOnce", async () => {
     const b = await following();
     b.f.on("GET", wholeOf(POLL), limited(30));
-    expect(await b.session.whole(POLL)).toEqual({ item: null, live: true });
-    expect([reads(b), b.session.line.get()]).toEqual([1, "Too many requests: wait 30 s."]);
+    expect(await b.session.whole(POLL)).toEqual({ item: null, live: true, refused: "Too many requests: wait 30 s." });
+    expect([reads(b), b.session.line.get()]).toEqual([1, null]);
     await later(b, 30_000);
     expect(reads(b)).toBe(1);
   });

@@ -484,6 +484,9 @@ export class OpenQuestions {
       this.#reading.delete(id);
       if (this.#closed) return;
       this.#copies.took(read.item, id, read.live);
+      // hera refused the read for its rate: every pinned question is before John, so hera's line is said. The
+      // question is not asked again by itself: it is asked anew when it is pinned anew, or changes.
+      if (read.refused !== undefined) this.#session.line.set(read.refused);
       this.#draw();
     });
   }

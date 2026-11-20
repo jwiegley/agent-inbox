@@ -1897,7 +1897,9 @@ snapshot marked as superseded, hera's 409 `item_changed`, and a write of
 this device to the item, as it begins and as it is answered; and, for
 every copy, a resync, hera heard no longer or anew, a purge, which the
 page's leaving the front makes, and the session's end. A read that is out
-when one of these comes serves its own askers and leaves no copy. Nothing
+when one of these comes serves the askers it had and is joined by no later
+one, who begins a read of its own; it leaves no copy, but where a snapshot
+was heard over it and it brings that snapshot's `rev` or above. Nothing
 of it is weaker than a screen's own copies were (`src/core/item/copies.ts`):
 a screen kept its copy by the same rules for as long as it drew the item,
 and the session now keeps it from one screen to the next, 32 at the most,
@@ -1940,9 +1942,12 @@ most (`RETRY_WAIT_MOST_S`; hera's own waits are 2 s for a device's reads
 and 1 s for an address), at the session's first tick at or after that
 wait, the asker waiting meanwhile; every asker of the read shares the one
 second try. Where the second try is refused too, or hera asks for a longer
-wait, the read ends with nothing and hera's own `error.reason` goes on the
-session's passing line as it stands, `Too many requests: wait 2 s.`, for
-whichever screen asked; `tagOf` gives its caller that line in place of
+wait, the read ends with nothing and with hera's own `error.reason` as it
+stands, `Too many requests: wait 2 s.`, which the asker puts on the
+session's passing line where John is looking at what it asked for: the
+item's screen for the item it shows, the questions pinned over a chat, and
+a Positron chat's own read; never for the item read ahead, which he did
+not ask for. `tagOf` gives its caller that line in place of
 `Offline: that item opens when hera answers.`, which stays the line of a
 read that got no answer. Before, a whole read waited out every 429 without
 end and said nothing, and the read for a tag gave up at the first. No write
@@ -1952,7 +1957,15 @@ The rows' fetch of Positron text keeps its own pace and its own wait
 hera refuses twice still reads `Offline: that item opens when hera
 answers.`, since what a link came to has no member for hera's line; and an
 item whose whole read ended so shows its snapshot, with no context, until
-it is opened again or something says that it changed.
+it is opened again or something says that it changed. A read that ended so
+does not spend the screen's asking of its item for good (the review of the
+mend, F1): the item's screen keeps that the read is owed, and asks once
+more when the pass comes to the item, by the coming alone, so that an item
+read ahead and refused shows whole when John reaches it, and neither a
+timer nor an item that stays on screen asks a device past its rate again.
+The questions pinned over a chat are asked anew when they are pinned anew
+or change, as before. And no read is sent once the session has closed,
+the second try of one that waited among them.
 
 **The two tab rules** (7.8). W2 adds two coordinations between the tabs of
 a browser. The flush of the outbox runs under the exclusive Web Lock

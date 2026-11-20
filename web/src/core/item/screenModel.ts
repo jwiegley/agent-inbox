@@ -233,6 +233,10 @@ export class ItemScreenModel {
   readonly #heeded = new Map<string, number>();
   // The items whose whole read is on its way.
   readonly #reading = new Set<string>();
+  // The items drawn whose whole read last ended on hera's refusal for its rate: each is asked again when it becomes the one shown (`#owes`).
+  readonly #owed = new Set<string>();
+  // The item the pass stood on when the reads were last looked at; null before the first look and at the pass's end.
+  #cameTo: string | null = null;
   // The items John left with a write the flow is still making: their copies and versions are kept meanwhile.
   readonly #writing = new Set<string>();
   // The item John last left with a write of this screen's, which an Undo with no strip to name its item goes back to.
@@ -296,6 +300,7 @@ export class ItemScreenModel {
     const slots = this.#pager.slots(walk);
     this.#copies.keepOnly([...slots, ...this.#writing]);
     for (const id of [...this.#asked.keys()]) if (!slots.includes(id)) this.#asked.delete(id);
+    this.#owes(slots);
     if (live) for (const id of slots) this.#read(id, holding);
 
     const id = this.#pager.current;
@@ -700,8 +705,29 @@ export class ItemScreenModel {
       this.#reading.delete(id);
       if (this.#closed) return;
       this.#copies.took(read.item, id, read.live);
+      if (read.refused === undefined) this.#owed.delete(id);
+      else {
+        // hera refused the read for its rate: it is owed, and hera's line is said only for the item John is looking at.
+        this.#owed.add(id);
+        if (id === this.#pager.current) this.#session.line.set(read.refused);
+      }
       this.refresh();
     });
+  }
+
+  // A whole read that hera refused for its rate does not spend the asking
+  // of its item for good (the review of the item-read mend, F1): when the
+  // pass comes to an item whose read is owed, among `slots`, the items
+  // drawn, that item is asked once more, under whatever it would be asked
+  // under now. Only the coming asks: an item that stays the one shown is
+  // not asked again by itself, nor is the one read ahead, and no timer asks
+  // either, so that a device past its rate is not asked the more for it.
+  #owes(slots: readonly string[]): void {
+    for (const id of [...this.#owed]) if (!slots.includes(id)) this.#owed.delete(id);
+    const current = this.#pager.current;
+    if (current === this.#cameTo) return;
+    this.#cameTo = current;
+    if (current !== null && this.#owed.delete(current)) this.#asked.delete(current);
   }
 
   // Answers the version on screen with `key`, by `path`. Null while the screen shows no version to answer.

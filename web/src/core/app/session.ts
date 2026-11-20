@@ -174,6 +174,12 @@ export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "cal
 // of form and one hera does not hold; or hera could not be asked.
 export type OpenResult = { type: "item"; id: string; tag: string } | { type: "noItem" } | { type: "offline" };
 
+// What a whole read of an item came to (`whole`): the item, null where none
+// came; whether hera was heard as it came; and, only where hera refused the
+// read for its rate, twice or with a wait past a few seconds, hera's own
+// line for that, which the asker says where John is looking at the item.
+export interface WholeRead { item: Item | null; live: boolean; refused?: string }
+
 // What the tag of an item came to (`tagOf`): the tag, or the line that says why none could be had.
 export type TagFound = { tag: string; line: null } | { tag: null; line: string };
 
@@ -513,16 +519,18 @@ export class InboxSession {
   // a few seconds, is asked again once that wait has passed, at a tick, the
   // caller waiting meanwhile, and once only (`onceMoreAfterHerasWait`; the
   // ruling R2 of 2026-11-20): where the second try is refused too, or hera
-  // asked for a longer wait, the read gives null and hera's own line for the
-  // refusal goes on the session's passing line, as it stands, for whichever
-  // screen asked. Any other failure, an answer that is another item's among
-  // them, gives null with `live` false.
+  // asked for a longer wait, the read gives null and, as `refused`, hera's
+  // own line for the refusal as it stands. The asker says it where John is
+  // looking at what it asked for, and keeps that the read is owed (the
+  // review's F1): the session says nothing of itself, since an item read
+  // ahead is one John did not ask for. Any other failure, an answer that is
+  // another item's among them, gives null with `live` false.
   //
   // hera is asked once for every asker of one opening (itemReads.ts): a read
   // of the item that is out, begun under this asker's epoch and marks, is
   // this asker's too, and a personal item's copy that landed is given in
   // place of a read until something says that the item changed.
-  async whole(id: string): Promise<{ item: Item | null; live: boolean }> {
+  async whole(id: string): Promise<WholeRead> {
     if (this.#closed) return NOTHING_READ;
     const epoch = this.#text.epoch, marks = this.marksOf(id);
     let fetched: Item;
@@ -531,10 +539,9 @@ export class InboxSession {
     } catch (error) {
       if (this.#closed || !(error instanceof GatewayError) || error.kind !== "refused") return NOTHING_READ;
       if (error.status !== 404 && error.status !== 429) return NOTHING_READ;
-      // hera was heard, and said no: for its rate, in its own words on the session's line.
+      // hera was heard, and said no: for its rate, in its own words, which the asker is given.
       const reason = error.status === 429 ? error.refusal?.error.reason ?? null : null;
-      if (reason !== null) this.line.set(reason);
-      return { item: null, live: this.#state === "live" };
+      return reason === null ? { item: null, live: this.#state === "live" } : { item: null, live: this.#state === "live", refused: reason };
     }
     if (this.#closed) return NOTHING_READ;
     const live = this.#state === "live";
@@ -569,7 +576,12 @@ export class InboxSession {
     const model = new ChatModel(chat, {
       flow: this.flow, outbox: this.#outbox, drafts: this.#drafts, marks: this.#marks,
       stored: (id) => this.stored(id),
-      whole: (id) => this.whole(id),
+      // The chat's own item, which John is looking at: hera's line for a read refused for its rate is said.
+      whole: async (id) => {
+        const read = await this.whole(id);
+        if (read.refused !== undefined) this.line.set(read.refused);
+        return read;
+      },
       marksOf: (id) => this.marksOf(id),
       // Offline is every state of the engine but `live`.
       offline: () => this.#state !== "live",
