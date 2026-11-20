@@ -269,6 +269,8 @@ def write_fleet(cfg: Config) -> None:
         directory.chmod(0o700)
     for live in (cfg.state_dir / talkback.LIVE).glob("*.json"):
         live.unlink()
+    for armed in (cfg.state_dir / fake_cli.SEND_FAILS).glob("*"):  # a fleet written again fails no send
+        armed.unlink()
     (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).unlink(missing_ok=True)
     for fixture in FLEET:
         _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
@@ -894,6 +896,33 @@ def _row_value(key: str, value: str, remote: bool) -> tuple[str, object]:
     if not kind or (colon and not task):
         raise FleetError("background takes <kind>, <kind>:<task> or none")
     return "background_work", {"kind": kind, **({"task": task} if task else {}), "source": "pane"}
+
+
+def fail_next_send(cfg: Config, title: str) -> None:
+    """Arm the fleet's one-use switch for the fixture session `title` (C4.6): the next `session send` that
+    agent-deck's stand-in would type into its pane fails instead, exit 1 with nothing on stdout, nothing typed and
+    no record written, and the switch is off again (`fake_cli._send`). The director's worker calls the send only
+    once it has claimed its turn, so a turn whose send fails so is held after a send, `uncertain`, its outcome not
+    known to the worker (C8.4), though here nothing landed: the one hold that the fleet cannot otherwise show. The
+    send is the next to that session whoever makes it, the worker's or the gateway's own direct route's.
+
+    Armed twice it fails one send. It is a file under the fleet's own state, `<state>/fleet/send-fails/<id>`, which
+    nothing but the stand-in reads, and the stand-in answers only in a fixture fleet. A FleetError, with nothing
+    written, for a production configuration, a title that is no pane fixture's and a fleet that is not written; a
+    fleet written again starts with the switch off (`write_fleet`)."""
+    _development(cfg)
+    row = _listed(cfg, _fixture(title).title)
+    directory = cfg.state_dir / fake_cli.SEND_FAILS
+    directory.mkdir(mode=0o700, exist_ok=True)
+    directory.chmod(0o700)
+    _write(directory / row["id"], "")
+
+
+def send_failure_armed(cfg: Config, title: str) -> bool:
+    """Whether the one-use switch is armed for the fixture session `title` (`fail_next_send`): false once a send
+    has used it, and in a fleet as written."""
+    _development(cfg)
+    return (cfg.state_dir / fake_cli.SEND_FAILS / _listed(cfg, _fixture(title).title)["id"]).is_file()
 
 
 def session_id(cfg: Config, title: str) -> str:
