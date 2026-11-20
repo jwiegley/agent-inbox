@@ -575,6 +575,46 @@ describe("this client's own", () => {
     expect(list.laidOut(at(1793, 2000, 207))).toBeNull();            // judged once
   });
 
+  // The fix wave's W17 (the parked finding F2, with the minor m3). The
+  // bound's proof is a layout's (the pre-flight's D32), so the rule depends
+  // on the order in which it is told, which the adapter gives
+  // (ui/chat/listScroll.ts reads the layout before it hands on the event).
+  // Here more of the list comes to show, 640 pixels for 600, and the browser
+  // bounds the offset from 1,400 to the new end, 1,360. Both orders, and
+  // what each gives:
+  //
+  // - The layout first, as the adapter tells it: the bound is proved, its
+  //   scroll event is the bound's, and the message that joins 100 ms later
+  //   is followed.
+  // - The event first, before any layout has read the bound offset, as after
+  //   a change of the content that no commit and no resize told of: nothing
+  //   proves a bound, the event is John's, and the list is left where it
+  //   stands: unfollowed 100 ms later, while he is taken to scroll, and 10 s
+  //   later too, since it no longer stands at its end. That is the safe side
+  //   as built: a list is never moved under a scroll that may be his.
+  it("theBoundIsProvedByALayoutAndAnEventBeforeAnyLayoutIsJohns", async () => {
+    const bound = at(1360, 2000, 640);
+    const first = listAtEnd();
+    expect(first.laidOut(bound)).toBeNull();
+    expect(first.scrolled(bound)).toBe("bound");
+    expect([first.standsAtEnd, first.johnScrolls]).toEqual([true, false]);
+    await clock.advance(100);
+    expect(first.laidOut(at(1360, 2100, 640, 13))).toEqual({ type: "end" });
+    expect(first.standsAtEnd).toBe(true);
+
+    const other = listAtEnd();
+    expect(other.scrolled(bound)).toBe("johns");
+    expect(other.johnScrolls).toBe(true);
+    expect(other.laidOut(bound)).toBeNull();
+    await clock.advance(100);
+    expect(other.laidOut(at(1360, 2100, 640, 13))).toBeNull();
+    expect([other.standsAtEnd, other.johnScrolls]).toEqual([false, true]);
+    await clock.advance(10_000);
+    expect(other.johnScrolls).toBe(false);
+    expect(other.laidOut(at(1360, 2200, 640, 14))).toBeNull();
+    expect(other.standsAtEnd).toBe(false);
+  });
+
   // A bound is proved by the two measures of the layout that found it, and
   // by nothing else: the list draws or shows otherwise, the offset it had
   // lies beyond its new end, and the offset it has is that end.
