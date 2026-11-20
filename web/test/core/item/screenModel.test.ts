@@ -1392,3 +1392,53 @@ describe("the item screen's model: an answer given through a sheet", () => {
     again.close(); await settle();
   });
 });
+
+// The coordinator's ruling R3 of 2026-11-20: what a brisk minute costs of
+// hera's 30 reads of an item, counted over a session that asks hera once for
+// every asker of an item (src/core/app/itemReads.ts; the ruling R1).
+describe("the item screen's model: the reads of a brisk minute", () => {
+  // Ten polls of the stream, in its order, each hera's own under its id.
+  const TEN = Array.from({ length: 10 }, (_, n) => "qna:" + String(n).padStart(12, "0"));
+  const poll = (id: string, n: number, context: string | null): Item =>
+    item("c17-poll", { id, tag: String(n).padStart(16, "0"), seq: 1001 + n, since: formatWireTime(T0 - 600_000 + n * 1_000), context });
+  const wholeReads = (): number => f.requests.filter((r) => r.method === "GET" && TEN.some((id) => r.path === wholeOf(id))).length;
+  const tenPolls = async (): Promise<void> => {
+    await synced(TEN.map((id, n) => poll(id, n, null)));
+    for (const [n, id] of TEN.entries()) f.on("GET", wholeOf(id), { status: 200, json: { item: poll(id, n, "CONTEXT " + String(n)) } });
+  };
+
+  it("anItemOpenedReadsItselfAndTheNextAndAPassByNextOneMoreForEachItem", async () => {
+    await tenPolls();
+    const m = new ItemScreenModel(session, TEN[0] ?? "", deps);
+    m.refresh();
+    await settle();
+    expect([m.view.get().id, wholeReads()], "the item shown, and the one the pass comes to next (S6.5)").toEqual([TEN[0], 2]);
+    for (let step = 1; step < TEN.length; step += 1) {
+      m.next();
+      await settle();
+    }
+    expect([m.view.get().id, wholeReads()], "ten items by Next: each read once").toEqual([TEN[9], 10]);
+    m.close();
+  });
+
+  it("tenItemsOpenedFromTheListOneAfterAnotherAreReadOnceEach", async () => {
+    await tenPolls();
+    // Each opening from the list makes the screen's model anew, which keeps no copy of the one before.
+    for (const id of TEN) {
+      const m = new ItemScreenModel(session, id, deps);
+      m.refresh();
+      await settle();
+      expect(m.view.get().screen?.item.context, id).toBe("CONTEXT " + String(TEN.indexOf(id)));
+      m.close();
+    }
+    expect(wholeReads(), "the item read ahead at one opening is not read again at the next").toBe(10);
+    // The same ten opened again, with nothing changed: no read at all.
+    for (const id of [...TEN].reverse()) {
+      const m = new ItemScreenModel(session, id, deps);
+      m.refresh();
+      await settle();
+      m.close();
+    }
+    expect(wholeReads()).toBe(10);
+  });
+});

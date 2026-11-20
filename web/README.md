@@ -1917,7 +1917,16 @@ the steward's item and the chat's, each once. So an item opened costs two
 reads, or one where the item was the one read ahead; an item and then its
 session's chat one more, with one for each question pinned over the chat
 that no screen had read; and a pass by Next one for each item it comes to,
-as before.
+as before. Held by `the reads of a brisk minute` of
+`test/core/item/screenModel.test.ts` (the ruling R3), over a session on a
+scripted hera: one item opened, two reads; ten items by Next, ten; ten
+items opened from the list one after another, ten, where the session
+without its copies made twenty; and the same ten opened again with nothing
+changed, none. The rows' fetch of Positron text is paid from the same 30 a
+minute, one read for all the rows in view and no more often than every 2 s
+while a row's text is still withheld (`src/core/positron/rowFetch.ts`): the
+whole run's minute held 13 reads of the rows or of a tag beside its 32 of
+an item whole.
 
 **A read that hera refuses for its rate is asked once more** (the
 coordinator's ruling R2 of 2026-11-20; `onceMoreAfterHerasWait` of
