@@ -18,7 +18,8 @@
 //    told nothing, and a lock granted for nobody is let go at once. Where
 //    the tab has just let the lock go and the browser has not freed it yet
 //    (below), the tab asks once it is free: until then its own hold would
-//    refuse it.
+//    refuse it. A lock granted to that asking is granted with the
+//    hand-over's wait: the view that let go may have read a moment before.
 // 2. `leave(v)`: `v` wants no more, and is told nothing. Where `v` holds,
 //    its signal is aborted; the viewer of this tab that was displaced last
 //    and still wants is then granted under the same hold, with the
@@ -55,6 +56,11 @@
 // The hand-over's wait keeps the device's captures a second apart (C3.2:
 // never two within a second), whoever read last: a viewer granted where
 // another view may just have read waits that long before its first read.
+// That is a viewer granted under a hold another viewer of the tab had, one
+// whose tab took the pane over, and one whose asking stood behind the tab's
+// own hold on its way out, since that hold's viewer read until the moment
+// it went. Only a lock that was free when the tab asked is read under at
+// once.
 //
 // What a viewer throws when it is told is handed to `onFault` and stops
 // nothing: the next viewer is told, and the lock is let go, all the same. A
@@ -192,7 +198,10 @@ export class PaneLease {
   // promise that the lease resolves when it lets go, so the lock is held
   // exactly as long as `#release` stands. An asking that does not wait is
   // made once a hold on its way out is free; it is the tab's request from
-  // now all the same, so that whoever asks meanwhile shares it.
+  // now all the same, so that whoever asks meanwhile shares it. The lock
+  // that comes to an asking which waited, for another window's hold or for
+  // this tab's own on its way out, comes after a view that may just have
+  // read: its viewer waits the hand-over's second.
   #ask(waits: boolean): Promise<void> {
     let told: () => void = () => {}, freed: () => void = () => {};
     const answered = new Promise<void>((resolve) => {
@@ -204,12 +213,14 @@ export class PaneLease {
     });
     const mine = { waits, answered };
     this.#request = mine;
+    // The tab's own hold on its way out, behind which an asking that does not wait stands; null where there is none.
+    const freeing = waits ? null : this.#freeing;
     const place = (): void => {
       this.#deps.locks
         .request(LOCK_PANE, waits ? { mode: "exclusive" } : { mode: "exclusive", ifAvailable: true }, (granted) => {
           if (this.#request === mine) this.#request = null;
           try {
-            return this.#answered(granted, waits ? PANE_HANDOVER_MS : 0, over);
+            return this.#answered(granted, waits || freeing !== null ? PANE_HANDOVER_MS : 0, over);
           } finally {
             told();
           }
@@ -223,7 +234,6 @@ export class PaneLease {
         })
         .finally(freed);
     };
-    const freeing = waits ? null : this.#freeing;
     if (freeing === null) place();
     else void freeing.then(place);
     return answered;
