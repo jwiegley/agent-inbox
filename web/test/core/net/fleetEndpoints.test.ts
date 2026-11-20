@@ -6,8 +6,11 @@
 // own tests are in endpoints.test.ts; the lines the dashboard's plan wrote
 // for it are kept here on that function. The rows of these calls in the
 // Swift's table of every call are in endpoints.test.ts, in the block named
-// for the Swift file. No test reaches a network: where a call is made, fetch
-// is the scripted stand-in.
+// for the Swift file, and the Swift's case on the shape of the three reads
+// is in test/core/wire/fleet.test.ts, in the block named for
+// FleetWireContractTests.swift: this file holds the plan's own cases only.
+// No test reaches a network: where a call is made, fetch is the scripted
+// stand-in.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";

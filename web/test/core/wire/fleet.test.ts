@@ -3,8 +3,12 @@
 // detail and the pane, each identifier checked where it is decoded. Every
 // expected value is written out here or read off the sample's own text, never
 // made by the code under test. A sample that is typed here as JSON is a raw
-// string, so that an escape in it is the document's own.
+// string, so that an escape in it is the document's own. One case of the
+// Swift file is on the three reads as they are asked for, not as they are
+// answered: it stands here with its file's others, on the calls the endpoints
+// build.
 import { describe, expect, it } from "vitest";
+import { sessionDetail, sessionsRead, stewardDetail } from "../../../src/core/net/endpoints";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";
 import { decodeFleetFrame } from "../../../src/core/wire/events";
@@ -327,6 +331,19 @@ describe("FleetWireContractTests.swift", () => {
     const fields = conductorOf({ ...(parseJson(BARE_STEWARD) as JsonObject),
       steward: { status: null, stale: false, paused_since: null, open_questions: ["stq:nix-steward:nix-4"], purpose: null } })!.steward;
     expect(fields).toEqual({ status: null, stale: false, paused_since: null, open_questions: ["stq:nix-steward:nix-4"], purpose: null });
+  });
+
+  // The on-screen read, a session's detail and a steward's as the endpoints
+  // ask for them (W4, Task 3): the method, the path and the query, with the
+  // Swift's own ids in the Swift's order. Its `idempotent` has no counterpart
+  // here, where no call says what may be sent again.
+  it("theThreeReadsKeepTheirShape", () => {
+    const rows = sessionsRead(["0a1b2c3d-1794000000", "7f6e5d4c-1794002400"]);
+    expect([rows.method, rows.path, rows.journal]).toEqual(["GET", "/v1/sessions", null]);
+    expect(rows.query).toEqual([["ids", "0a1b2c3d-1794000000,7f6e5d4c-1794002400"]]);
+    expect(sessionDetail("0a1b2c3d-1794000000").path).toBe("/v1/sessions/0a1b2c3d-1794000000");
+    expect([stewardDetail("nix-steward", false).path, stewardDetail("nix-steward", false).query]).toEqual(["/v1/stewards/nix-steward", []]);
+    expect(stewardDetail("nix-steward", true).query).toEqual([["digest", "1"]]);
   });
 
   // C3.8's order, which is the words' precedence, and the wire strings of the other two lists.
