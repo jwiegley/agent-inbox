@@ -28,10 +28,11 @@
 // - `forget`: a resync, hera no longer heard or heard anew, a purge, which
 //   the page's leaving the front makes, and the session's end.
 //
-// A read that is out when one of these comes brings its askers what it
-// brings, since each judges it by its own word, and leaves no copy: one
-// that `changed` or `forget` came over is joined by no later asker either,
-// and one that brings a `rev` below a snapshot heard meanwhile is not kept.
+// A read that is out when one of these comes brings the askers it had what
+// it brings, since each judges it by its own word, and is joined by no
+// later asker, who begins a read of its own. One that `changed` or `forget`
+// came over leaves no copy, and one that a snapshot was `heard` over leaves
+// one only where it brings that snapshot's `rev` or above.
 // Whoever makes the reads says what may be kept at all (`mayKeep`): the
 // session keeps no Positron item, whose text lives in the text cache alone
 // (C1.6), nothing that came while hera was not heard, and no copy that the
@@ -103,11 +104,16 @@ export class ItemReads {
     return flight.read;
   }
 
-  // An event's snapshot of the item `id` at `rev`: a copy below it is no longer the item as hera holds it, and a read that is out is to bring no less.
+  // An event's snapshot of the item `id` at `rev`: a copy below it is no
+  // longer the item as hera holds it; a read that is out is to bring no
+  // less, to be kept; and that read is joined no more, since it began before
+  // this word of hera's and may bring the version before it, which is its
+  // askers' to judge and no later asker's.
   heard(id: string, rev: number): void {
     const landed = this.#landed.get(id);
     if (landed !== undefined && rev > landed.rev) this.#landed.delete(id);
     for (const flight of this.#out) if (flight.id === id) flight.heardRev = Math.max(flight.heardRev, rev);
+    this.#joined.delete(id);
   }
 
   // The item `id` changed in a way no `rev` here tells of: its copy goes, and the reads of it that are out leave none and are joined no more.

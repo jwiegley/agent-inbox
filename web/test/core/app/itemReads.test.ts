@@ -148,6 +148,21 @@ describe("ruling R1: one read serves every asker", () => {
     expect(h.asked, "a read that brings the rev the stream told of is kept").toEqual([POLL, POLL]);
   });
 
+  // The review of the mend, F2: an asker that comes after the stream told of the item is not given a read begun before that word.
+  it("anAskerThatComesAfterASnapshotWasHeardReadsForItself", async () => {
+    const h = hand(), r = reads(h);
+    const first = r.whole(POLL, "0|0");
+    r.heard(POLL, 5);
+    const second = r.whole(POLL, "0|0");
+    expect(h.asked, "the read begun before hera's rev 5 is joined no more").toEqual([POLL, POLL]);
+    h.land(poll(POLL, 4));
+    h.land(poll(POLL, 5));
+    expect([(await first).rev, (await second).rev], "the asker it had is served by it; the later asker by its own").toEqual([4, 5]);
+    // The read that brought the rev the stream told of left its copy.
+    expect((await r.whole(POLL, "0|0")).rev).toBe(5);
+    expect(h.asked).toHaveLength(2);
+  });
+
   it("forgetEndsEveryCopyAndSpoilsEveryRead", async () => {
     const h = hand(), r = reads(h);
     const first = r.whole(POLL, "0|0");

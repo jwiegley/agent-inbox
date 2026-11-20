@@ -2827,6 +2827,32 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(2);
   });
 
+  // The review of the mend, F3: no read is sent once the session has closed, the second try of a read that waited among them.
+  it("aSessionClosedDuringHerasWaitSendsNoSecondRead", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), limited(2));
+    const linked = "ffffffffffffff01";
+    b.f.on("GET", ITEMS, limited(2));
+    let read: unknown = "out", tag: unknown = "out", opened: unknown = "out";
+    void b.session.whole(POLL).then((came) => {
+      read = came;
+    });
+    void b.session.tagOf("chat:de0e0003-1794100000").then((came) => {
+      tag = came;
+    });
+    b.f.on("GET", wholeOf("chat:de0e0003-1794100000"), limited(2));
+    void b.session.resolveTag(linked).then((came) => {
+      opened = came;
+    });
+    await settle();
+    const before = b.f.requests.filter((request) => request.method === "GET").length;
+    expect([read, tag, opened, before], "three reads refused, each waiting hera's two seconds").toEqual(["out", "out", "out", 3]);
+    await b.session.close();
+    await settle();
+    expect(b.f.requests.filter((request) => request.method === "GET"), "nothing is asked of hera after the close").toHaveLength(before);
+    expect([read, tag, opened]).toEqual([{ item: null, live: false }, { tag: null, line: "Offline: that item opens when hera answers." }, { type: "offline" }]);
+  });
+
   it("aWriteThatHeraRefusesForItsRateIsNotSentAgainByThisRule", async () => {
     const b = await following();
     b.f.on("POST", answerOf(POLL), { status: 429, json: { error: { code: "device_rate", reason: "Too many answers in a minute: wait a moment.", args: {}, retry_after_s: 2 } } });

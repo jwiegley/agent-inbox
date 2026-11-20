@@ -649,7 +649,7 @@ export class InboxSession {
     if (cached !== null) return this.#opens(cached, tag);
     try {
       // Asked once more where hera refuses it for its rate with a wait of a few seconds (the ruling R2).
-      const item = (await onceMoreAfterHerasWait(() => this.#client.call(readItemByTag(tag)), (ms) => this.#after(ms))).item;
+      const item = (await onceMoreAfterHerasWait(() => this.#asks(readItemByTag(tag)), (ms) => this.#after(ms))).item;
       if (this.#closed || item.tag !== tag) return { type: "offline" };
       this.#checkDigests([item]);
       return this.#opens(item, tag);
@@ -1028,10 +1028,18 @@ export class InboxSession {
   // answer for another item is a failure; and what came is checked (C5.1),
   // once, whoever it is given to.
   async #readWhole(id: string): Promise<Item> {
-    const fetched = (await onceMoreAfterHerasWait(() => this.#client.call(readItem(id)), (ms) => this.#after(ms))).item;
+    const fetched = (await onceMoreAfterHerasWait(() => this.#asks(readItem(id)), (ms) => this.#after(ms))).item;
     if (fetched.id !== id) throw new Error("hera answered for another item");
     this.#checkDigests([fetched]);
     return fetched;
+  }
+
+  // A read of the session's own, asked of hera: never once the session has
+  // closed, so that the second try of a read that waited out hera's wait is
+  // not sent for a pairing that has ended meanwhile. It rejects then, as a
+  // read that got no answer.
+  #asks<R>(endpoint: Endpoint<R>): Promise<R> {
+    return this.#closed ? Promise.reject(new Error("the session has closed")) : this.#client.call(endpoint);
   }
 
   // Whether the snapshot the session holds of `copy`'s item stands against
