@@ -7,10 +7,13 @@
 // Swift file is on the three reads as they are asked for, not as they are
 // answered: it stands here with its file's others, on the calls the endpoints
 // build. One line of another is on where a Conductor's row leads, which the
-// Fleet's sections say.
+// Fleet's sections say, and lines of two are on what a row then reads, which
+// the Fleet's rows say: a row is made here only of what the case decoded.
 import { describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
 import { sessionDetail, sessionsRead, stewardDetail } from "../../../src/core/net/endpoints";
+import type { FleetClock } from "../../../src/core/side/clock";
+import { conductorRow, sessionRow, topicRow } from "../../../src/core/side/rows";
 import { targetOf } from "../../../src/core/side/sections";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";
@@ -23,7 +26,16 @@ import { parseJson, parseJsonByParts } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { parseWireTime } from "../../../src/core/wire/time";
 import { AT, IDS, detailBody, fleetBody, fleetFull, fleetWords, paneBody, readsBody, stewardBody } from "../../support/fleetSamples";
+import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
+
+// The zone of every clock time a row reads here: T0 is 14:20:05 there.
+const LA = "America/Los_Angeles";
+
+// The clock of a device that read the snapshot served at `at` at T0, its own clock on hera's.
+function readAtT0(at: string): FleetClock {
+  return { atMs: millis(at), readAtMs: T0, nowMs: T0 };
+}
 
 // The DecodeError a reading fails with; anything else fails the test.
 function refusal(read: () => unknown): DecodeError {
@@ -282,15 +294,19 @@ describe("FleetWireContractTests.swift", () => {
 
   // A Conductor whose only session is archived arrives with `session_id` null
   // and `running` false, and with a `chat_id` of null, which is made from the
-  // session's id. A steward's row still opens the steward's detail, and the
-  // director's opens nothing. The Swift test's lines on its row (`not
-  // running`, no word) are the task's that builds the rows.
+  // session's id. Its row reads `not running` and has no word, no reason and
+  // no session to open, and is not grey; a steward's row still opens the
+  // steward's detail, and the director's opens nothing.
   it("aConductorWhoseSessionIsArchivedReadsNotRunning", () => {
+    const f = fleetFull();
+    const clock = readAtT0(f.at);
     for (const [role, name, topic] of [["director", "director", null], ["steward", "nix-steward", "nix-config"]] as const) {
       const c = conductorOf({ name, role, session_id: null, title: name, host: "hera", topic, text_version: null, text_ok: null,
         answers_enabled: false, running: false, chat_id: null, steward: null });
       expect(c, role).toEqual({ name, role, session_id: null, title: name, host: "hera", topic, text_version: null, text_ok: null,
         answers_enabled: false, running: false, chat_id: null, steward: null });
+      const row = conductorRow({ conductor: c!, session: null, host: null, sources: f.sources, scannerLastPassAt: f.at, clock, timeZone: LA });
+      expect([row.line, row.word, row.reason, row.sessionId, row.grey], role).toEqual(["not running", null, null, null, false]);
       expect(targetOf(c!), role).toEqual(role === "steward" ? { type: "steward", name: "nix-steward" } : null);
     }
   });
@@ -298,10 +314,12 @@ describe("FleetWireContractTests.swift", () => {
   // C3.7 "Times the gateway does not keep": a time the gateway cannot carry
   // arrives as null, in `last_activity_at`, `said_at`, `last_response.at`, a
   // Topic's `last_post_at`, `status.last_post_at` and `paused_since`, and its
-  // row is otherwise whole. A doing line comes cut by the gateway and is kept
-  // as it stands. The Swift test's lines on what a row then reads are the
-  // task's that builds the rows; its line on the heading of a last response
-  // that carries no time stands here since the lines were composed.
+  // row is otherwise whole: a session's has no age, a topic's and a steward's
+  // read `last post none`, and a said line has no time. A doing line comes cut
+  // by the gateway and is kept, and shown by its row, as it stands. The Swift
+  // test's lines on what a row then reads stand here since the rows were
+  // built; its line on the heading of a last response that carries no time,
+  // since the lines were composed.
   it("aTimeTheGatewayDoesNotKeepIsNullAndItsRowIsWhole", () => {
     let json = fixture("fleet-full");
     for (const [stamp, key] of [["2026-11-07T22:08:10.000Z", "last_activity_at"], ["2026-11-06T17:02:44.000Z", "last_post_at"],
@@ -311,14 +329,23 @@ describe("FleetWireContractTests.swift", () => {
     const whole = fleetFull();
     expect([f.sessions.length, f.topics.length, f.conductors.length]).toEqual([6, 2, 2]);
     expect(f.hosts).toEqual(whole.hosts);
-    // The session: no time of its last activity, and everything else of its row.
+    const clock = readAtT0(f.at);
+    // The session: no time of its last activity, so no age, and everything else of its row.
     const ares = f.sessions[0]!, was = whole.sessions[0]!;
     expect([ares.last_activity_at, sameContent(ares, was), ares.as_of]).toEqual([null, true, was.as_of]);
     expect(ares).toEqual({ ...was, last_activity_at: null });
-    // The topic, and the steward's STATUS.
-    expect(f.topics[0]).toEqual({ ...whole.topics[0]!, last_post_at: null });
-    const status = f.conductors[1]!.steward!.status!;
-    expect([status.last_post_at, status.tick, f.conductors[1]!.steward!.paused_since]).toEqual([null, 15, null]);
+    const row = sessionRow({ session: ares, host: f.hosts[0]!, read: null, readAt: null, clock, timeZone: LA });
+    expect([row.age, row.word, row.reason, row.grey]).toEqual([null, "Needs you", "1 waiting on you", false]);
+    expect(row.accessibilityLabel).toBe("Needs you, ares-pipeline, on hera, 1 waiting on you");
+    // The topic, and the steward's STATUS: `last post none`.
+    const topic = f.topics[0]!;
+    expect(topic).toEqual({ ...whole.topics[0]!, last_post_at: null });
+    expect([topic.last_post_at, topic.posts_7d]).toEqual([null, 3]);
+    expect(topicRow({ topic, sources: f.sources, clock, timeZone: LA }).line).toBe("3 posts in 7 days \u00B7 last post none \u00B7 0 members");
+    const steward = f.conductors[1]!, status = steward.steward!.status!;
+    expect([status.last_post_at, status.tick, steward.steward!.paused_since]).toEqual([null, 15, null]);
+    expect(conductorRow({ conductor: steward, session: f.sessions[3]!, host: f.hosts[0]!, sources: f.sources, scannerLastPassAt: null, clock,
+      timeZone: LA }).line).toBe("tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post none");
     // The on-screen read and the detail: a said line with no time, and a last response with none.
     const cut = "x".repeat(199) + "\u2026";
     const read = decodeSessionsRead({ sessions: [
@@ -330,6 +357,10 @@ describe("FleetWireContractTests.swift", () => {
       { id: IDS.andoria, said: null, said_at: null, doing: cut, as_of: null },
     ], at: AT });
     expect(Array.from(read.sessions[1]!.doing ?? "").length).toBe(200);
+    // What the rows then read: the said line without a time, and the doing line that hera cut, as it stands and no shorter.
+    expect(sessionRow({ session: ares, host: f.hosts[0]!, read: read.sessions[0]!, readAt: read.at, clock, timeZone: LA }).last).toBe('said "Done."');
+    const doing = sessionRow({ session: f.sessions[4]!, host: f.hosts[1]!, read: read.sessions[1]!, readAt: read.at, clock, timeZone: LA });
+    expect([doing.last, Array.from(doing.last ?? "").length]).toEqual(["doing: " + cut, 207]);
     const detail = decodeSessionDetail(parseJson(String.raw`{"session": {"id": "0a1b2c3d-1794000000", "host": "hera", "title": "ares-pipeline", "tool": "claude", "group": "my-sessions", "positron": false, "role": null, "conductor": null, "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"}, "as_of": "2026-11-07T22:20:01.000Z", "last_activity_at": null, "open_items": ["qna:2b3b5c56de32"], "chat_id": null}, "said": "Done.", "said_at": null, "doing": null, "last_response": {"text": "Done.", "format": "markdown", "at": null, "truncated": false}, "as_of": "2026-11-07T22:20:05.000Z", "at": "2026-11-07T22:20:05.000Z"}`));
     expect([detail.session.last_activity_at, detail.said_at, detail.last_response!.at, detail.last_response!.text]).toEqual([null, null, null, "Done."]);
     expect(L.lastResponse(null)).toBe("Last response");
