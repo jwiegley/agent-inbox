@@ -1,0 +1,497 @@
+// The fleet's model (C2.4, C3.7, C1.6): what it holds, what is shown, when
+// it reads the snapshot, what a read that fails leaves, and what a purge
+// drops. Groups of tests, each named for where its tests come from: a Swift
+// file's tests translated, each under its Swift name, then the plan's own,
+// and last the fixture's, which the later tests of the fleet share.
+//
+// Where the web test differs from the Swift's, each for a rule of the web's:
+// - hera's answers are scripted, and a read that hera is slow to answer is a
+//   rule that answers when the test says so, where the Swift holds a
+//   listener of its fake.
+// - A moment is a number of milliseconds on the test's clock, which starts
+//   at T0, the `at` of the samples; the Swift's 29 s is 29,000.
+// - The Swift's `tick(now:)` is the two calls it is made of, `clockMoved()`
+//   and `readDue(nowMs)`, which the session makes apart.
+// - The call is the answer flow's (`call`), which alone reads what a failed
+//   call means, where the Swift's model catches its client's errors.
+// - There is one origin, so a read counted is one request, where the Swift
+//   counts its fake's two listeners.
+// - Every fleet this client reads serves its sessions: there is no older
+//   gateway, and nothing here reads `servesSessions`.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7".
+import { describe, expect, it } from "vitest";
+import { sessionDetail, sessionsRead, stewardDetail } from "../../../src/core/net/endpoints";
+import { clockOld } from "../../../src/core/side/clock";
+import { FleetModel } from "../../../src/core/side/fleetModel";
+import type { FleetState } from "../../../src/core/side/fleetModel";
+import type { JsonValue } from "../../../src/core/wire/json";
+import { settle } from "../../support/clock";
+import type { TestClock } from "../../support/clock";
+import { OFFLINE_LINE, fleetFixture, scriptFleet } from "../../support/fleetFixture";
+import { AT, IDS, detailBody, fleetBody, fleetFull } from "../../support/fleetSamples";
+import { T0 } from "../../support/keys";
+import { refusal } from "../../support/pages";
+import type { ScriptedFetch } from "../../support/scriptedFetch";
+
+const FLEET = "/v1/fleet";
+const ZONE = "America/Los_Angeles";
+
+// What hera's answer to a held read is given as.
+type Given = { status: number; json: unknown };
+
+// How many reads of the snapshot the gateway has met.
+const fleetReads = (f: ScriptedFetch) => (): number => f.requests.filter((r) => r.path === FLEET).length;
+
+// The sample `fleet-full` as hera serves it at another revision.
+function revision(n: number): JsonValue {
+  return fleetBody("fleet-full", (raw) => { raw.fleet_rev = n; });
+}
+
+// The Swift's `tick(now:)`: the clock moved, and then what is due is read.
+async function tick(model: FleetModel, clock: TestClock): Promise<void> {
+  model.clockMoved();
+  await model.readDue(clock.now());
+}
+
+describe("FleetModelContractTests.swift", () => {
+  // The plan's lines, then the Swift's.
+  it("aViewThatOpensReadsTheSnapshot", async () => {
+    const { f, model } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full") });
+    expect(model.isEmpty).toBe(true);
+    expect([model.showing, model.clock(T0)]).toEqual([false, null]);
+    await model.show({ type: "fleet" });
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/fleet"]);
+    const state = model.state.get();
+    expect([state.snapshot!.fleet_rev, state.readAtMs, state.line, model.isEmpty]).toEqual([12, T0, null, false]);
+    expect(model.clock(T0 + 5_000)).toEqual({ atMs: T0, readAtMs: T0, nowMs: T0 + 5_000 });
+    expect([model.session(IDS.ares)!.title, model.host("clio")!.reachable, model.conductor("nix-steward")!.topic, model.topic("fleet")!.posts_7d, model.session("ffffffff-1794000000")])
+      .toEqual(["ares-pipeline", false, "nix-config", 3, null]);
+
+    expect(state.snapshot).toEqual(fleetFull());
+    // A session's view is a fleet view too: the snapshot is read for it. Its
+    // detail has its answer scripted, for a model that reads one.
+    f.on("GET", "/v1/sessions/" + IDS.ares, { status: 200, json: detailBody(IDS.ares) });
+    await model.show({ type: "session", id: IDS.ares });
+    expect([gets(), model.isShown({ type: "session", id: IDS.ares }), model.session(IDS.ares)?.title]).toEqual([2, true, "ares-pipeline"]);
+    model.hide({ type: "fleet" });
+    model.hide({ type: "session", id: IDS.ares });
+    expect([model.showing, model.isEmpty]).toEqual([false, false]);              // what is held stays when the last view goes
+  });
+
+  // The plan's lines, then the Swift's.
+  it("itReadsOnAFrameWithAnotherRevisionOnlyWhileShown", async () => {
+    const { f, model } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full") });
+    await model.frame({ fleet_rev: 13, at: AT });
+    expect(gets()).toBe(0);                                                     // no view is shown: nothing of a frame is kept or acted on
+    expect(model.isEmpty).toBe(true);
+    await model.show({ type: "fleet" });
+    await model.frame({ fleet_rev: 12, at: AT });
+    expect(gets()).toBe(1);                                                     // the revision it holds
+    await model.frame({ fleet_rev: 13, at: AT });
+    await model.frame({ fleet_rev: 3, at: AT });                                // lower: the gateway restarted
+    expect(gets()).toBe(3);
+
+    f.on("GET", "/v1/fleet", { status: 200, json: revision(13) });
+    await model.frame({ fleet_rev: 13, at: AT });
+    expect([gets(), model.state.get().snapshot?.fleet_rev]).toEqual([4, 13]);
+    await model.frame({ fleet_rev: 13, at: AT });
+    expect(gets()).toBe(4);                                                     // the revision it holds now
+  });
+
+  // Review Focus 2: a restart begins the count again, and a lower revision is no older snapshot.
+  it("aLowerRevisionAfterARestartReadsAgain", async () => {
+    const { f, model } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" });
+    f.on("GET", FLEET, { status: 200, json: revision(1) });
+    await model.frame({ fleet_rev: 1, at: AT });
+    expect([gets(), model.state.get().snapshot?.fleet_rev]).toEqual([2, 1]);
+  });
+
+  it("aQuietFleetIsReadEveryThirtySecondsAndAtTheFrontAndOnReconnection", async () => {
+    const { f, clock, model } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" });
+    await clock.advance(29_000); await tick(model, clock);
+    expect([gets(), model.state.get().ticks]).toEqual([1, 1]);
+    await clock.advance(1_000); await tick(model, clock);
+    expect([gets(), model.state.get().readAtMs]).toEqual([2, clock.now()]);
+    await clock.advance(29_000); await tick(model, clock);
+    expect(gets()).toBe(2);
+    await model.cameToFront(); await model.reconnected();
+    expect(gets()).toBe(4);
+    // The device's clock set back ten minutes while the Fleet is open stops no read.
+    await clock.advance(-600_000); await tick(model, clock);
+    expect([gets(), model.state.get().readAtMs]).toEqual([5, clock.now()]);
+    await clock.advance(29_000); await tick(model, clock);
+    expect(gets()).toBe(5);
+    model.hide({ type: "fleet" });
+    await clock.advance(60_000); await tick(model, clock); await model.cameToFront(); await model.reconnected();
+    expect(gets()).toBe(5);
+  });
+
+  // The plan's lines, then the Swift's.
+  it("aReadBegunBeforeAPurgeKeepsNothing", async () => {
+    const { f, model } = await fleetFixture(), gets = fleetReads(f);
+    let answer!: (a: Given) => void;
+    f.on("GET", "/v1/fleet", () => new Promise((resolve) => { answer = resolve; }));
+    const shown = model.show({ type: "fleet" }); await settle();
+    model.forget();
+    answer({ status: 200, json: fleetBody("fleet-full") }); await shown;
+    expect([model.isEmpty, model.state.get().epoch, model.showing]).toEqual([true, 1, true]);      // nothing kept; the view is still counted
+
+    expect([gets(), model.state.get().snapshot, model.state.get().readAtMs, model.state.get().line]).toEqual([1, null, null, null]);
+  });
+
+  // The plan's lines, then the Swift's: a read that fails leaves the
+  // snapshot's read time where the last good read put it, so that through an
+  // outage every value greys 90 s after that read, however many reads fail
+  // meanwhile.
+  it("aReadThatFailsKeepsTheSnapshotAndItsReadTimeAndSaysWhy", async () => {
+    const { f, clock, model } = await fleetFixture();
+    f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" });
+    f.on("GET", "/v1/fleet", { status: 503, json: refusal("unavailable", "hera is restarting.") });
+    await clock.advance(5_000); await model.refresh();
+    expect([model.state.get().snapshot!.fleet_rev, model.state.get().readAtMs, model.state.get().line]).toEqual([12, T0, "hera is restarting."]);
+    f.on("GET", "/v1/fleet", { status: 200, json: { fleet_rev: 9 } });          // a 2xx that is no snapshot
+    await model.refresh();
+    expect([model.state.get().snapshot!.fleet_rev, model.state.get().line]).toEqual([12, "Offline \u00B7 last synced 14:20"]);
+
+    f.on("GET", FLEET, { status: 503, json: refusal("unavailable", "hera is restarting.") });
+    await clock.advance(25_000); await model.refresh();
+    expect([model.state.get().line, model.state.get().readAtMs]).toEqual(["hera is restarting.", T0]);
+    f.on("GET", FLEET, { fail: true });                                         // no answer at all
+    await clock.advance(30_000); await model.refresh();
+    expect([model.state.get().line, model.state.get().readAtMs]).toEqual([OFFLINE_LINE, T0]);
+    expect(model.state.get().snapshot).toEqual(fleetFull());
+    expect([clockOld(model.clock(T0 + 90_000)!), clockOld(model.clock(T0 + 90_001)!), clockOld(model.clock(T0 + 91_000)!)]).toEqual([false, true, true]);
+    await clock.advance(31_000);
+    expect(clockOld(model.clock(clock.now())!)).toBe(true);
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await model.refresh();
+    expect([model.state.get().line, model.state.get().readAtMs, clockOld(model.clock(clock.now())!)]).toEqual([null, clock.now(), false]);
+  });
+
+  // The clock and the reads apart: `clockMoved()` moves the ticks and reads
+  // nothing, where a read is due too; `readDue(nowMs)` reads what is due and
+  // moves no tick.
+  it("theClockMovesWithoutAReadAndAReadMovesNoClock", async () => {
+    const { f, clock, model } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" });
+    await clock.advance(30_000); model.clockMoved(); model.clockMoved();
+    expect([model.state.get().ticks, gets()]).toEqual([2, 1]);
+    await model.readDue(clock.now());
+    expect([model.state.get().ticks, gets(), model.state.get().readAtMs]).toEqual([2, 2, clock.now()]);
+    await clock.advance(30_000); await tick(model, clock);
+    expect([model.state.get().ticks, gets()]).toEqual([3, 3]);
+  });
+
+  it("itReadsNothingWhileItMayNot", async () => {
+    const { f, model, may } = await fleetFixture();
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    may.value = false;
+    await model.show({ type: "fleet" }); await model.refresh(); await model.cameToFront();
+    expect([f.requests.length, model.isEmpty, model.showing]).toEqual([0, true, true]);
+  });
+
+  // `refresh()`: never two reads at once, and the calls that come while one
+  // is on its way get one more read after it.
+  it("aReadAskedForMeanwhileFollowsTheOneOnItsWay", async () => {
+    const { f, model } = await fleetFixture(), gets = fleetReads(f);
+    let answer!: (a: Given) => void;
+    f.on("GET", FLEET, () => new Promise((resolve) => { answer = resolve; }));
+    const first = model.show({ type: "fleet" }); await settle();                // hera has the request; its reply is to come
+    expect(gets()).toBe(1);
+    f.on("GET", FLEET, { status: 200, json: revision(13) });
+    const front = model.cameToFront(), asked = model.refresh();                 // both asked while the first is on its way
+    await settle();
+    expect(gets()).toBe(1);                                                     // never two at once
+    answer({ status: 200, json: fleetBody("fleet-full") });                     // revision 12, as hera had it when it was asked
+    await asked; await front; await first;
+    expect([gets(), model.state.get().snapshot?.fleet_rev]).toEqual([2, 13]);   // one more read for the two that asked
+  });
+
+  // The read that follows one on its way is a read like any other: it does
+  // not begin while the model may not read.
+  it("noReadFollowsOnceItMayNot", async () => {
+    const { f, clock, model, may } = await fleetFixture(), gets = fleetReads(f);
+    let answer!: (a: Given) => void;
+    f.on("GET", FLEET, () => new Promise((resolve) => { answer = resolve; }));
+    may.value = false;
+    await model.show({ type: "fleet" }); await tick(model, clock);
+    expect([f.requests.length, model.state.get().ticks]).toEqual([0, 1]);
+    may.value = true;
+    const ticking = tick(model, clock); await settle();                         // no read has begun, so there is none to wait 30 s after
+    expect(gets()).toBe(1);
+    may.value = false;
+    const asked = model.refresh();
+    answer({ status: 200, json: fleetBody("fleet-full") });
+    await asked; await ticking;
+    expect([gets(), model.state.get().snapshot?.fleet_rev]).toEqual([1, 12]);
+  });
+
+  // Two views may show one screen: it stays shown until both have gone, and a
+  // view that goes twice takes no other's place.
+  it("aScreenShownTwiceStaysShownUntilBothHaveGone", async () => {
+    const { f, model } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" }); await model.show({ type: "fleet" });
+    model.hide({ type: "fleet" });
+    expect([model.isShown({ type: "fleet" }), model.showing]).toEqual([true, true]);
+    model.hide({ type: "fleet" }); model.hide({ type: "fleet" });
+    expect([model.isShown({ type: "fleet" }), model.showing]).toEqual([false, false]);
+    await model.show({ type: "topic", channel: "nix-config" });
+    expect([model.showing, model.isShown({ type: "topic", channel: "nix-config" }), model.isShown({ type: "fleet" }), model.isShown({ type: "steward", name: "nix-config" })])
+      .toEqual([true, true, false, false]);
+    expect([model.topic("nix-config")?.steward, model.topic("none"), gets()]).toEqual(["nix-steward", null, 3]);
+    await model.show({ type: "fleet" });
+    model.hide({ type: "topic", channel: "nix-config" });
+    expect(model.isShown({ type: "fleet" })).toBe(true);
+    model.hide({ type: "fleet" });
+    expect(model.showing).toBe(false);
+  });
+
+  // The plan's lines, then the Swift's.
+  it("aPurgeDropsEverythingHeldAndTheNextTickReadsAgain", async () => {
+    const { f, clock, model } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" });
+    model.forget();
+    expect(model.isEmpty).toBe(true);                                           // at once: forget() returns nothing to wait for
+    const purged = model.state.get();
+    expect([purged.readAtMs, purged.line, model.clock(clock.now()), model.session(IDS.ares), model.showing]).toEqual([null, null, null, null, true]);
+    await clock.advance(1_000); await model.readDue(clock.now());               // one second on, not thirty
+    expect([gets(), model.state.get().snapshot!.fleet_rev]).toEqual([2, 12]);
+
+    expect(model.state.get().snapshot).toEqual(fleetFull());
+    expect(model.clock(clock.now() + 5_000)).toEqual({ atMs: T0, readAtMs: clock.now(), nowMs: clock.now() + 5_000 });
+  });
+});
+
+describe("SideModelsContractTests.swift", () => {
+  // The fleet's half: a read of the snapshot that no answer which could be
+  // read came back from shows the connection's line, `Offline \u00B7 last
+  // synced {time}`. A proxy's page for a gateway it could not reach is such
+  // an answer, and never the device's line for a refusal.
+  it("eachSideModelShowsTheConnectionsOfflineLine", async () => {
+    const { f, model } = await fleetFixture();
+    f.on("GET", FLEET, { fail: true });
+    await model.show({ type: "fleet" });
+    expect([model.state.get().line, model.state.get().snapshot]).toEqual([OFFLINE_LINE, null]);
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await model.refresh();
+    expect(model.state.get().line).toBeNull();
+    f.on("GET", FLEET, { status: 502, text: "<html><body>502 Bad Gateway</body></html>" });
+    await model.refresh();
+    expect([model.state.get().line, model.state.get().snapshot?.fleet_rev]).toEqual([OFFLINE_LINE, 12]);
+    expect(model.state.get().line).not.toContain("502");                        // never `Not sent: hera refused (502)`
+  });
+});
+
+describe("the plan's own cases", () => {
+  it("aFleetWhoseReadsFailGreysAtNinetySecondsAndKeepsCounting", async () => {
+    const { f, clock, model } = await fleetFixture(), gets = fleetReads(f);
+    f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" });
+    f.on("GET", "/v1/fleet", { fail: true });                                   // the stream dropped, and no read answers
+    const ticks = model.state.get().ticks, ares = model.session(IDS.ares)!;
+    for (const ms of [30_000, 30_000, 30_000]) { await clock.advance(ms); model.clockMoved(); await model.readDue(clock.now()); }
+    const state = model.state.get();
+    expect([state.snapshot!.fleet_rev, state.readAtMs, state.line, state.ticks - ticks]).toEqual([12, T0, "Offline \u00B7 last synced 14:20", 3]);
+    expect(gets()).toBe(4);                                                     // it went on asking, every 30 s
+    expect(model.fleetRow(ares, T0 + 90_000, "America/Los_Angeles")).toMatchObject({ grey: false, asOf: null });
+    expect(model.fleetRow(ares, T0 + 90_001, "America/Los_Angeles")).toMatchObject({ grey: true, asOf: "as of 14:20", age: "13m" });
+    // hera answers again, with everything as of now:
+    const later = "2026-11-07T22:22:05.000Z";
+    f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full", (raw) => {
+      raw.fleet_rev = 13; raw.at = later;
+      for (const row of [...(raw.hosts as { [k: string]: JsonValue }[]), ...(raw.sessions as { [k: string]: JsonValue }[])]) if (row.as_of !== null) row.as_of = later;
+    }) });
+    await clock.advance(30_000); await model.readDue(clock.now());
+    expect([model.state.get().readAtMs, model.state.get().line]).toEqual([T0 + 120_000, null]);
+    expect(model.fleetRow(model.session(IDS.ares)!, T0 + 120_000, "America/Los_Angeles")!.grey).toBe(false);
+  });
+
+  // A listener of the model's state that throws stops no purge: everything
+  // held is dropped all the same, what it threw is handed to `onFault`, and
+  // the next tick reads again.
+  it("aListenerThatThrowsStopsNoPurge", async () => {
+    const { f, clock, flow, may } = await fleetFixture(), gets = fleetReads(f);
+    const faults: unknown[] = [], thrown = new Error("a listener's own fault");
+    const model = new FleetModel({ call: (endpoint) => flow.call(endpoint), now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => may.value,
+      onFault: (error) => faults.push(error) });
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" });
+    expect([model.isEmpty, faults]).toEqual([false, []]);
+    const told: FleetState[] = [];
+    model.state.subscribe(() => { throw thrown; });
+    model.state.subscribe((state) => told.push(state));
+    expect(() => model.forget()).not.toThrow();
+    expect([model.isEmpty, model.state.get().epoch, model.state.get().snapshot, faults, told.length]).toEqual([true, 1, null, [thrown], 1]);
+    await clock.advance(1_000); await model.readDue(clock.now());               // the read is kept though the listener throws again
+    expect([gets(), model.state.get().snapshot?.fleet_rev, model.state.get().readAtMs, faults.length]).toEqual([2, 12, T0 + 1_000, 2]);
+    model.clockMoved();                                                         // and so is the clock's move
+    expect([model.state.get().ticks, faults.length]).toEqual([1, 3]);
+  });
+
+  // The line of a read that failed is the snapshot read's own, and a purge
+  // drops it with the rest, though a model that holds a line alone is empty.
+  it("aPurgeDropsTheLineOfAReadThatFailed", async () => {
+    const { f, model } = await fleetFixture();
+    f.on("GET", FLEET, { status: 503, json: refusal("unavailable", "hera is restarting.") });
+    await model.show({ type: "fleet" });
+    expect([model.state.get().line, model.isEmpty]).toEqual(["hera is restarting.", true]);
+    model.forget();
+    expect([model.state.get().line, model.state.get().epoch]).toEqual([null, 1]);
+  });
+
+  // An answer outside 2xx that brought no body of hera's is something
+  // between the page and hera speaking: the connection's line, under 500 too,
+  // and never the device's line for a refusal.
+  it("anAnswerThatIsNotHerasOwnShowsTheOfflineLine", async () => {
+    const { f, model } = await fleetFixture();
+    f.on("GET", FLEET, { status: 404, text: "<html><body>404 Not Found</body></html>" });
+    await model.show({ type: "fleet" });
+    expect(model.state.get().line).toBe(OFFLINE_LINE);
+    f.on("GET", FLEET, { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 7 s.", args: { n: 7 }, retry_after_s: 7 } } });
+    await model.refresh();
+    expect(model.state.get().line).toBe("Too many requests: wait 7 s.");        // hera's own, as it stands
+  });
+
+  // The pairing ended while a read was on its way: nothing of its reply is
+  // kept, no line is shown, and the read that was asked for meanwhile is not
+  // made.
+  it("aPairingThatEndedKeepsNothingShowsNoLineAndReadsNoMore", async () => {
+    const { f, flow, model } = await fleetFixture(), gets = fleetReads(f);
+    let answer!: (a: Given) => void;
+    f.on("GET", FLEET, () => new Promise((resolve) => { answer = resolve; }));
+    const shown = model.show({ type: "fleet" }); await settle();
+    const asked = model.refresh();
+    flow.close();
+    answer({ status: 200, json: fleetBody("fleet-full") });
+    await asked; await shown;
+    expect([gets(), model.isEmpty, model.state.get().line]).toEqual([1, true, null]);
+    await model.refresh();                                                      // the flow sends nothing more
+    expect([gets(), model.isEmpty, model.state.get().line]).toEqual([1, true, null]);
+  });
+
+  // Neither a call that was never sent nor one dropped because the pairing
+  // ended is followed by the read that was asked for while it was on its
+  // way: the model asks the flow once.
+  it("noReadFollowsACallNeverSentOrADroppedOne", async () => {
+    for (const came of ["unsent", "dropped"] as const) {
+      const { clock } = await fleetFixture();
+      let calls = 0, answer!: () => void;
+      const model = new FleetModel({ call: () => { calls += 1; return new Promise((resolve) => { answer = () => resolve({ type: came }); }); }, now: clock.now,
+        offlineLine: () => OFFLINE_LINE, mayRead: () => true });
+      const shown = model.show({ type: "fleet" }), asked = model.refresh();
+      answer();
+      await asked; await shown;
+      expect([calls, model.isEmpty, model.state.get().line], came).toEqual([1, true, null]);
+      const later = model.refresh();                                            // a later ask is a read like any other
+      answer();
+      await later;
+      expect(calls, came).toBe(2);
+    }
+  });
+
+  // The 30 s are counted from when the last read began, not from its
+  // answer: a read hera took ten seconds to answer is followed by the next
+  // thirty seconds after it was asked.
+  it("theThirtySecondsCountFromWhenTheLastReadBegan", async () => {
+    const { f, clock, model } = await fleetFixture(), gets = fleetReads(f);
+    let answer!: (a: Given) => void;
+    f.on("GET", FLEET, () => new Promise((resolve) => { answer = resolve; }));
+    const shown = model.show({ type: "fleet" }); await settle();
+    await clock.advance(10_000);
+    answer({ status: 200, json: fleetBody("fleet-full") }); await shown;
+    expect([gets(), model.state.get().readAtMs]).toEqual([1, T0 + 10_000]);     // read when its answer came
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await clock.advance(19_999); await model.readDue(clock.now());
+    expect(gets()).toBe(1);
+    await clock.advance(1); await model.readDue(clock.now());
+    expect([gets(), model.state.get().readAtMs]).toEqual([2, T0 + 30_000]);
+  });
+
+  // A call that was never sent says nothing of hera: what is held and the
+  // line stand as they were.
+  it("aCallNeverSentLeavesWhatIsHeldAndTheLineAsTheyWere", async () => {
+    const { f, clock, flow, may } = await fleetFixture();
+    let sends = true;
+    const model = new FleetModel({ call: (endpoint) => (sends ? flow.call(endpoint) : Promise.resolve({ type: "unsent" })), now: clock.now,
+      offlineLine: () => OFFLINE_LINE, mayRead: () => may.value });
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    await model.show({ type: "fleet" });
+    f.on("GET", FLEET, { status: 503, json: refusal("unavailable", "hera is restarting.") });
+    await model.refresh();
+    const before = model.state.get();
+    sends = false;
+    await clock.advance(5_000); await model.refresh();
+    expect(model.state.get()).toBe(before);
+    expect([before.snapshot?.fleet_rev, before.readAtMs, before.line]).toEqual([12, T0, "hera is restarting."]);
+  });
+
+  // The state is set whole, once for each change, and one once read stays
+  // what it was: its maps are replaced, never changed in place.
+  it("theStateIsSetWholeOnceForEachChangeAndOneOnceReadStaysWhatItWas", async () => {
+    const { f, model } = await fleetFixture();
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    const told: FleetState[] = [];
+    model.state.subscribe((state) => told.push(state));
+    await model.show({ type: "fleet" });
+    expect(told.length).toBe(1);                                                // the read that was kept
+    const read = model.state.get();
+    model.clockMoved();
+    model.forget();
+    model.hide({ type: "fleet" });                                              // a view that goes changes nothing held
+    expect(told.map((state) => [state.snapshot?.fleet_rev ?? null, state.epoch, state.ticks])).toEqual([[12, 0, 0], [12, 0, 1], [null, 1, 1]]);
+    expect([read.snapshot?.fleet_rev, read.readAtMs, read.epoch, read.ticks]).toEqual([12, T0, 0, 0]);
+    const purged = model.state.get();
+    expect(purged).not.toBe(read);
+    for (const map of [purged.reads, purged.readsAt, purged.sessionDetails, purged.stewardDetails, purged.digests, purged.detailLines]) expect(map.size).toBe(0);
+  });
+
+  // A row is the snapshot's row under the snapshot's clock: without one there
+  // is none, and a host the snapshot does not list is no host.
+  it("aRowIsDrawnOnlyUnderASnapshotsClock", async () => {
+    const { f, model } = await fleetFixture();
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    const ares = fleetFull().sessions.find((session) => session.id === IDS.ares)!;
+    expect(model.fleetRow(ares, T0, ZONE)).toBeNull();
+    await model.show({ type: "fleet" });
+    expect(model.fleetRow(ares, T0, ZONE)).toMatchObject({ id: IDS.ares, title: "ares-pipeline", host: "hera", last: null, grey: false });
+    expect([model.host("none"), model.conductor("none"), model.host("hera")?.host, model.conductor("director")?.session_id]).toEqual([null, null, "hera", IDS.director]);
+    // The row's host is the snapshot's own: one the snapshot marks unreachable greys its sessions' rows, however new its listing.
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full", (raw) => {
+      for (const host of raw.hosts as { [k: string]: JsonValue }[]) if (host.host === "hera") host.reachable = false;
+    }) });
+    await model.refresh();
+    expect(model.fleetRow(ares, T0, ZONE)).toMatchObject({ grey: true, asOf: "as of 14:20" });
+    model.forget();
+    expect(model.fleetRow(ares, T0, ZONE)).toBeNull();
+  });
+});
+
+describe("the fleet's fixture", () => {
+  // scriptFleet answers every read of the fleet from the samples' bodies.
+  it("theScriptAnswersEveryReadOfTheFleet", async () => {
+    const { f, client } = await fleetFixture();
+    scriptFleet(f);
+    const rows = await client.call(sessionsRead([IDS.andoria, IDS.ares]));
+    expect([rows.sessions.map((session) => session.id), rows.at]).toEqual([[IDS.andoria, IDS.ares], AT]);
+    expect((await client.call(sessionDetail(IDS.steward))).session.id).toBe(IDS.steward);
+    const [plain, withDigest] = [await client.call(stewardDetail("nix-steward", false)), await client.call(stewardDetail("nix-steward", true))];
+    expect([plain.conductor.name, plain.digest, withDigest.digest === null]).toEqual(["nix-steward", null, false]);
+    const other = await fleetFixture();
+    scriptFleet(other.f, "fleet-every-word");
+    await other.model.show({ type: "fleet" });
+    expect(other.model.state.get().snapshot?.fleet_rev).toBe(30);
+    expect((await other.client.call(stewardDetail("quiet-steward", false))).conductor.name).toBe("quiet-steward");
+  });
+});
