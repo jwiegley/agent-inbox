@@ -601,6 +601,8 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(read).toMatchObject({ live: true, item: { id: POLL, context: item("c17-poll").context } });
     expect(sentTo(b.f, "GET", wholeOf(POLL))).toHaveLength(2);
 
+    // The copy that landed serves the next asker with no read (the ruling R1; below): a purge ends it, and hera is asked again.
+    b.session.purge();
     b.f.on("GET", wholeOf(POLL), { status: 404, json: refusal("unknown_item", "No such item.") });
     expect(await b.session.whole(POLL)).toEqual({ item: null, live: true });
     b.f.on("GET", wholeOf(POLL), { fail: true });
@@ -829,10 +831,12 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect((await b.session.whole(POLL)).item?.id).toBe(POLL);
     await settle();
     expect(b.mismatches).toEqual([POLL]);
+    // Each read below is hera's own: a purge ends the copy that landed, which would serve the asker with no read (the ruling R1).
+    b.session.purge();
     b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll") } });
     await b.session.whole(POLL);
     await settle();
-    expect(b.mismatches).toEqual([POLL]);
+    expect([b.mismatches, sentTo(b.f, "GET", wholeOf(POLL)).length]).toEqual([[POLL], 2]);
     // The rows' Positron text.
     b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), display_digest: wrong }] } });
     b.session.rowAppeared(POSITRON);
@@ -842,10 +846,11 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(b.mismatches).toEqual([POLL, POSITRON]);
     // While the check is off, as against a production gateway, nothing is told.
     on = false;
+    b.session.purge();
     b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll", { display_digest: wrong }) } });
     await b.session.whole(POLL);
     await settle();
-    expect(b.mismatches).toEqual([POLL, POSITRON]);
+    expect([b.mismatches, sentTo(b.f, "GET", wholeOf(POLL)).length]).toEqual([[POLL, POSITRON], 3]);
     // The item a link's tag names, which the page did not hold.
     const linked = await bench({ checkDigests: () => true });
     await live(linked);
@@ -2595,5 +2600,130 @@ describe("DialogAppContractTests.swift", () => {
     expect(b.session.shows.get()).toBe(false);
     b.session.setVisible(true);
     expect([b.session.shows.get(), b.session.holdsText]).toEqual([true, true]);
+  });
+});
+
+describe("one session for a pairing: one read of an item serves every asker (the ruling R1 of 2026-11-20)", () => {
+  // hera's answer to the whole read of the poll at `rev`.
+  const wholePoll = (rev: number): Scripted => ({ status: 200, json: { item: item("c17-poll", { rev }) } });
+  const reads = (b: Bench, id: string = POLL): number => sentTo(b.f, "GET", wholeOf(id)).length;
+  const REV = sample(POLL).rev;
+
+  it("twoAskersAtOnceAndAnAskerAfterTheReadLandedAreServedByOneRead", async () => {
+    const b = await following();
+    const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
+    // The item's screen and the questions pinned over a chat ask at one opening.
+    const first = b.session.whole(POLL), second = b.session.whole(POLL);
+    await settle();
+    g.open();
+    const [a, c] = await Promise.all([first, second]);
+    expect([a.item?.context, c.item?.context, a.live]).toEqual([item("c17-poll").context, item("c17-poll").context, true]);
+    expect(reads(b), "the read that was out served both").toBe(1);
+    // The screen made anew for the next opening asks again: nothing has said that the item changed.
+    expect((await b.session.whole(POLL)).item?.context).toBe(item("c17-poll").context);
+    expect(reads(b)).toBe(1);
+  });
+
+  it("theReadForAPathsTagServesTheScreenThatOpensOnIt", async () => {
+    const b = await following();
+    // A chat hera has just opened, of which the session holds no snapshot yet: its tag is read from hera, and then its screen asks for it whole.
+    const chat = item("c17-poll", { id: "chat:de0e0003-1794100000", tag: "0a0b0c0d0e0f0a0b" });
+    b.f.on("GET", wholeOf(chat.id), { status: 200, json: { item: chat } });
+    expect(await b.session.tagOf(chat.id)).toBe(chat.tag);
+    expect((await b.session.whole(chat.id)).item?.id).toBe(chat.id);
+    expect(reads(b, chat.id), "the chat's item was read once at its opening").toBe(1);
+  });
+
+  it("anEventAboveTheCopyAMarkAndAResyncEachEndIt", async () => {
+    const b = await following();
+    // hera serves the item at the rev of the snapshot the session holds, and one above it where that snapshot is marked: the version that could not be read.
+    b.f.on("GET", wholeOf(POLL), () => {
+      const stored = b.session.stored(POLL);
+      return wholePoll((stored?.rev ?? REV) + (stored?.superseded === true ? 1 : 0));
+    });
+    await b.session.whole(POLL);
+    // The stream's frame of the item at the copy's own rev says nothing new.
+    await b.session.changed(frame(sample(POLL, { seq: 2001 })));
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(1);
+    // A later version of the item: the copy is read again, and the new one kept.
+    await b.session.changed(frame(sample(POLL, { seq: 2002, rev: REV + 1 })));
+    expect((await b.session.whole(POLL)).item?.rev).toBe(REV + 1);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(2);
+    // hera's latest word of the item could not be read: the item is marked, and its copy is not what hera holds.
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
+    expect((await b.session.whole(POLL)).item?.rev, "the copy read after the mark stands above the marked snapshot").toBe(REV + 2);
+    expect(reads(b)).toBe(3);
+    // A resync replaces what the session held.
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(3);
+    await b.session.changed(page(STREAM, { resynced: true }));
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(4);
+  });
+
+  it("heraNoLongerHeardThePageHiddenAndAPurgeEachEndEveryCopy", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    await b.session.whole(POLL);
+    // hera is lost and heard anew: an event may have been missed meanwhile.
+    b.session.connectionChanged("connecting", CONNECTION);
+    b.session.connectionChanged("live", CONNECTION);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(2);
+    // The page leaves the front, where every screen lets its copies go (C1.6; item/copies.ts), and comes back.
+    b.session.setVisible(false);
+    b.session.setVisible(true);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(3);
+    // A purge by itself.
+    b.session.purge();
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(4);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(4);
+  });
+
+  it("aCopyThatCameWhileHeraWasNotHeardIsNotKept", async () => {
+    const b = await following();
+    const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
+    const out = b.session.whole(POLL);
+    await settle();
+    b.session.connectionChanged("connecting", CONNECTION);
+    g.open();
+    expect(await out).toMatchObject({ live: false, item: { id: POLL } });
+    b.session.connectionChanged("live", CONNECTION);
+    await b.session.whole(POLL);
+    expect(reads(b), "the screen that took it reads again once hera is heard, and so does the session").toBe(2);
+  });
+
+  it("aWriteOfThisDeviceToTheItemEndsItsCopyAsItBeginsAndAsItIsAnswered", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    await b.session.whole(POLL);
+    const g = gate(b.f, "POST", answerOf(POLL), accepted(H, "answer", POLL));
+    const answer = b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await settle();
+    // While the answer is out the item is no longer what was read: an asker reads for itself.
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(2);
+    g.open();
+    await answer;
+    // And what was read while it was out is not kept past its answer.
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(3);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(3);
+  });
+
+  it("aPositronItemIsReadForEachAskerOnceItsReadHasLanded", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: fetchedPositron("SHARD CONTEXT WORDS") } });
+    const first = b.session.whole(POSITRON), second = b.session.whole(POSITRON);
+    expect([(await first).item?.withheld, (await second).item?.withheld]).toEqual([false, false]);
+    expect(reads(b, POSITRON), "a read on its way is shared").toBe(1);
+    await b.session.whole(POSITRON);
+    expect(reads(b, POSITRON), "its text is kept by the text cache alone, under its own rules").toBe(2);
   });
 });

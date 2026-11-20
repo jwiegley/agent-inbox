@@ -853,7 +853,9 @@ What these rows found of hera, of the fleet and of the page:
   console. So each test of this file pairs a device of its own
   (`ownDevice`), as "hera paces a device" has it; no test then meets a
   hold or a draft that another left in a profile. Whether a screen should
-  read so often is not ruled on.
+  read so often was ruled on 2026-11-20: it should not, and one read of an
+  item now serves every asker of an opening (below, "One read of an item
+  for every asker").
 - **A message to a session that the fleet only lists is held.** `dev-limited`
   has no pane, the stand-in refuses the send before anything is typed, and
   the message reads `Held: nothing sent`.
@@ -1354,12 +1356,12 @@ What the cases of these waits found of hera and of the fleet:
   that answers and undoes several times, or that follows such cases, pairs
   a device of its own (`fresh`, `pairIn`), and answers a protected poll, which
   is no risky answer of that budget, where it needs more than two.
-- **A 429 that a whole run met, and no run of a file has shown.** In the
+- **A 429 that a whole run met, and no run of a file showed.** In the
   whole run of 2026-11-20 at 01a6eb0, `thePaneTheChatAndTheSessionOpenTheirLaterScreens`
   of `e2e/item.spec.ts` was answered 429 in the two Chromium projects, twice
   on the phone, where the case went on, and once on the desktop, where the
   session's chat then never showed; the two WebKit projects were green. Which
-  call hera refused, and by which limit, the run did not keep. Counted
+  call hera refused, and by which limit, that run did not keep. Counted
   since, by the requests of the page in runs of that file alone, in both
   engines, and after `dialog`, `digest`, `harness` and `hostile` on one
   fleet: the case makes eight reads of an item whole, two at each of its two
@@ -1371,9 +1373,16 @@ What the cases of these waits found of hera and of the fleet:
   device's 30 reads a minute never stood below 21, nor the address's 60
   requests below 48, at the pace of the whole run too. None of those runs
   was answered 429. So the guard now names each such answer (above, "The
-  fixtures"), and the next whole run that meets one says which call and
-  which limit. Whether the chat's item need be read twice at its opening,
-  and the next item again at each opening, is not ruled on.
+  fixtures"), and the second whole run of that day said which call and
+  which limit, in `chromium-desktop`: `GET /v1/items/{id}` of the next item
+  of the pass and then of the chat, each refused `rate_limited`, after 32
+  reads of an item whole and 13 of the rows on screen or of a tag by that
+  device in the minute before. It is the device's 30 reads of an item a
+  minute: a whole run at its own pace goes through the file's cases inside
+  a minute in Chromium, and a run of the file alone starts on a full
+  budget. The coordinator ruled it a matter of the product, since John
+  triaging briskly meets it the same way: the redundant reads went (below,
+  "One read of an item for every asker").
 - **The stream's order is by `since`,** oldest first, and a fresh menu or
   dialog has a `since` of its own: which item stands first, and so which
   item a pass moves on to, depends on what the specs before left open. A
@@ -1868,6 +1877,47 @@ the sync's changes, reads an item whole, resolves a link's tag (D14), and
 holds the device's own stores beside the foundation's, `marks`, `drafts`,
 `outbox` and `timing`. It ends with its pairing, and no store takes a write
 of it after.
+
+**One read of an item for every asker** (`src/core/app/itemReads.ts`; the
+coordinator's ruling R1 of 2026-11-20). hera gives a device 30 reads of an
+item a minute, and one opening had several askers of the same item whole:
+the item's screen, made anew at each opening, for the item it shows and for
+the one the pass comes to next; the questions pinned over a chat; a
+Positron chat's model; and the session, for the tag a chat's path is
+written with. Each asks the session's `whole`, and the session asks hera
+once. A read that is out is shared by every asker that comes under the
+same word, the text cache's epoch and the item's marks, by which each
+judges what comes. And a personal item's copy that landed while hera was
+heard is given in place of a read until something says that the item may
+have changed. No clock says so: hera writes one event for each change of
+an item, under the item's next `rev` (C2.1), and the stream carries every
+event, so a copy at the `rev` of hera's latest word is the item as hera
+holds it. What ends a copy: a snapshot of the item above its `rev`; a
+snapshot marked as superseded, hera's 409 `item_changed`, and a write of
+this device to the item, as it begins and as it is answered; and, for
+every copy, a resync, hera heard no longer or anew, a purge, which the
+page's leaving the front makes, and the session's end. A read that is out
+when one of these comes serves its own askers and leaves no copy. Nothing
+of it is weaker than a screen's own copies were (`src/core/item/copies.ts`):
+a screen kept its copy by the same rules for as long as it drew the item,
+and the session now keeps it from one screen to the next, 32 at the most,
+in memory only. No Positron item is kept: its text is the text cache's
+alone, under its epoch (C1.6). An answer is still given against the
+version on screen, by that version's digest, and hera judges it (C5.1): a
+copy that hera has since replaced costs a refused answer and never a wrong
+one. The reads kept, each by its rule: the item shown, whose context comes
+only with a whole read (the contracts' `context`); the item the pass comes to
+next, read ahead so that it shows at once (S6.5), once while nothing
+changed; a Positron item for each asker once its read has landed (C1.6);
+and a read again after each of the events above. Counted on
+`thePaneTheChatAndTheSessionOpenTheirLaterScreens` of `e2e/item.spec.ts`,
+in `chromium-desktop` at the whole run's pace: eight reads of an item
+whole before, and four after, the menu's item, the next item of the pass,
+the steward's item and the chat's, each once. So an item opened costs two
+reads, or one where the item was the one read ahead; an item and then its
+session's chat one more, with one for each question pinned over the chat
+that no screen had read; and a pass by Next one for each item it comes to,
+as before.
 
 **The two tab rules** (7.8). W2 adds two coordinations between the tabs of
 a browser. The flush of the outbox runs under the exclusive Web Lock

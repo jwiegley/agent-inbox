@@ -121,6 +121,7 @@ import { KeptLetters } from "../item/sheets";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
 import { presence, readItem, readItemByTag, readItems } from "../net/endpoints";
+import type { Endpoint } from "../net/endpoints";
 import { PresenceVoice } from "../net/presence";
 import type { Connection, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
@@ -148,6 +149,7 @@ import { withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
 import type { Counts } from "../wire/sync";
 import { formatWireTime } from "../wire/time";
+import { ItemReads, writeTarget } from "./itemReads";
 
 // What a session is given: the page's database, the client and the cache of
 // the pairing in force, the store of John's settings, the browser's locks and
@@ -252,6 +254,8 @@ export class InboxSession {
   readonly #drafts: DraftStore;
   readonly #outbox: Outbox;
   readonly #text = new PositronTextCache();
+  // The whole reads of items: one read for every asker of an item, and the copy that landed until something says the item changed (itemReads.ts).
+  readonly #reads: ItemReads;
   readonly #rows = new PositronRowFetch();
   readonly #idle: IdlePurge;
   readonly #voice: PresenceVoice;
@@ -321,8 +325,14 @@ export class InboxSession {
     // The page is hidden until setVisible says otherwise, and the log counts no time meanwhile.
     this.timing.paused();
     this.stream = new StreamModel(this.#now);
+    this.#reads = new ItemReads({
+      read: (id) => this.#readWhole(id),
+      // No Positron item, whose text the text cache alone holds (C1.6); nothing that came while hera was not heard; and no copy the snapshot held stands against.
+      mayKeep: (item) => !item.positron && this.#state === "live" && !this.#standsAgainst(item),
+    });
     this.flow = new AnswerFlow({
-      client, outbox: this.#outbox, drafts: this.#drafts, locks: deps.locks,
+      // Each write of the flow's to an item ends the copy held of that item, as it begins and as it is answered.
+      client: { call: (endpoint) => this.#writing(endpoint, () => client.call(endpoint)) }, outbox: this.#outbox, drafts: this.#drafts, locks: deps.locks,
       // The hold, read at every tap, so that the setting reaches the next write (S6.6, E17).
       holdMs: () => holdMs(this.settings.get().hold_seconds, this.settings.get().double_hold),
       // Offline is every state of the engine but `live`.
@@ -429,6 +439,8 @@ export class InboxSession {
     const was = this.#state;
     this.#state = state;
     this.#connection = connection;
+    // hera is heard no longer, or heard anew: an event may have been missed between, so no copy read before is hera's item for sure.
+    if ((state === "live") !== (was === "live")) this.#reads.forget();
     if (state === "live" && was !== "live") this.#flush();
   }
 
@@ -496,13 +508,18 @@ export class InboxSession {
   // A 404 gives null. A 429 is tried again once its `retry_after_s` has
   // passed, at a tick, the caller waiting meanwhile. Any other failure, an
   // answer that is another item's among them, gives null with `live` false.
+  //
+  // hera is asked once for every asker of one opening (itemReads.ts): a read
+  // of the item that is out, begun under this asker's epoch and marks, is
+  // this asker's too, and a personal item's copy that landed is given in
+  // place of a read until something says that the item changed.
   async whole(id: string): Promise<{ item: Item | null; live: boolean }> {
     for (;;) {
       if (this.#closed) return NOTHING_READ;
       const epoch = this.#text.epoch, marks = this.marksOf(id);
       let fetched: Item;
       try {
-        fetched = (await this.#client.call(readItem(id))).item;
+        fetched = await this.#reads.whole(id, String(epoch) + "|" + String(marks));
       } catch (error) {
         if (this.#closed || !(error instanceof GatewayError) || error.kind !== "refused") return NOTHING_READ;
         if (error.status === 404) return { item: null, live: this.#state === "live" };
@@ -511,8 +528,7 @@ export class InboxSession {
         await this.#after(waitS * 1_000);
         continue;
       }
-      if (this.#closed || fetched.id !== id) return NOTHING_READ;
-      this.#checkDigests([fetched]);
+      if (this.#closed) return NOTHING_READ;
       const live = this.#state === "live";
       if (this.marksOf(id) !== marks) return { item: null, live };
       if (!fetched.positron) return { item: fetched, live };
@@ -637,7 +653,8 @@ export class InboxSession {
   // The tag of the item `id`, which its path is written with (D14): of the
   // snapshot the session holds, else of the cache's, else of hera's answer to
   // `GET /v1/items/{id}`, of which the tag alone is read; null when none can
-  // be had.
+  // be had. The read is one of the session's whole reads (itemReads.ts), so
+  // that the screen which opens on the path is served by it.
   async tagOf(id: string): Promise<string | null> {
     const held = this.stored(id);
     if (held !== null) return held.tag;
@@ -649,8 +666,7 @@ export class InboxSession {
     }
     if (this.#closed) return null;
     try {
-      const item = (await this.#client.call(readItem(id))).item;
-      return item.id === id ? item.tag : null;
+      return (await this.#reads.whole(id, String(this.#text.epoch) + "|" + String(this.marksOf(id)))).tag;
     } catch {
       return null;
     }
@@ -793,6 +809,8 @@ export class InboxSession {
     this.letters.forgetPositron();
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
+    // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
+    this.#reads.forget();
     this.purges.set(this.purges.get() + 1);
   }
 
@@ -902,6 +920,7 @@ export class InboxSession {
   // the item is a later snapshot: another tab may have stored a later event
   // first, and an item's own `seq` says which is the later (net/sync.ts).
   #take(item: Item): void {
+    this.#reads.heard(item.id, item.rev);
     const held = this.stored(item.id);
     if (held !== null && item.seq < held.seq) return;
     this.#place(kept(item), held);
@@ -946,6 +965,7 @@ export class InboxSession {
   // the page can tell, in a state hera has not said, so its snapshot is kept
   // marked as superseded.
   #replace(snapshots: readonly Item[]): void {
+    this.#reads.forget();
     const brought = new Set(snapshots.map((snapshot) => snapshot.id));
     const before = this.#inStream;
     for (const item of before.values()) {
@@ -972,6 +992,7 @@ export class InboxSession {
   // item, and the one its row shows, go, so that the row shows the marked
   // snapshot and asks for its text again.
   #outdate(id: string): void {
+    this.#reads.changed(id);
     this.#supersessions.set(id, this.marksOf(id) + 1);
     this.#text.drop(id);
     this.#rows.unsettle(id);
@@ -984,7 +1005,39 @@ export class InboxSession {
 
   // Tells who asked (`onItemChanged`) that the copy a screen holds of the item `id` is not what hera holds.
   #tellChanged(id: string): void {
+    this.#reads.changed(id);
     for (const listener of [...this.#changedListeners]) listener(id);
+  }
+
+  // One read of the item `id` whole from hera, for every asker of it
+  // (itemReads.ts): hera's answer for another item is a failure, and what
+  // came is checked (C5.1), once, whoever it is given to.
+  async #readWhole(id: string): Promise<Item> {
+    const fetched = (await this.#client.call(readItem(id))).item;
+    if (fetched.id !== id) throw new Error("hera answered for another item");
+    this.#checkDigests([fetched]);
+    return fetched;
+  }
+
+  // Whether the snapshot the session holds of `copy`'s item stands against
+  // it, as against a screen's copy (item/copies.ts): it is of a later `rev`,
+  // or marked as superseded at the copy's own.
+  #standsAgainst(copy: Item): boolean {
+    const stored = this.stored(copy.id);
+    return stored !== null && (stored.rev > copy.rev || (stored.superseded && stored.rev === copy.rev));
+  }
+
+  // A call of the flow's, made by `call`: where it writes to an item
+  // (`writeTarget`), the copy held of that item ends as the write begins and
+  // again as it is answered, whatever the answer, since the item at hera is
+  // then no longer what was read.
+  #writing<R>(endpoint: Endpoint<R>, call: () => Promise<R>): Promise<R> {
+    const target = writeTarget(endpoint);
+    if (target === null) return call();
+    this.#reads.changed(target);
+    return call().finally(() => {
+      this.#reads.changed(target);
+    });
   }
 
   // The item a tag was found to name is kept, and the stream shown with it.
