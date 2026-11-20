@@ -702,10 +702,10 @@ open decision 3; W7 takes them should one engine not be enough).
 | `theKeysOfAChat` | chat | the design's section 8, the Chat row: a digit and Y answer no pinned question; C puts the focus in the composer, where J is a letter, and Escape takes it out; Cmd-Return or Ctrl-Return sends one message; E is Done for now with its Undo and leaves the chat, and Z brings the chat's row back; Cmd-Shift-Return or Ctrl-Shift-Return sends and goes on once hera holds the message; each message sent by a key names the newest agent message in the document | desktop |
 | `anUndoOfAHeldChatReturnsToItsItem` | chat | S6.9: Chat about this on `dev-menu`'s question, held, pushes the session's chat over the item; Undo inside the hold brings the item's screen back, its question open, with hera's hold cancelled and the pane untouched | all four |
 | `eOnAChatsRowIsDoneForNowOnlyWithTheFocusInsideIt` | chat | the pre-flight ruling D16: on a chat's row selected by J, E with the focus on the Filter's button only selects, and sends nothing; with the focus inside the row it is one Done for now, held, after which the row leaves, and Undo brings the row back | desktop |
-| `aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites` | chat | the fix wave's W11 and W21, in `dev-menu`'s chat at its open menu: with the composer focused, the pinned question collapsed and the list at its end, the mouse is held down for 150 ms on option 1 where it stood; the panel is collapsed still between the down and the up, and the one press is one answer, by the path `screen`, which the session takes in its pane | desktop |
+| `aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites` | chat | the fix wave's W11 and W21, in `dev-menu`'s chat at its open menu: with the composer focused, the pinned question collapsed and the list at its end, the mouse is held down for 150 ms on option 1 where it stood; the panel is collapsed still between the down and the up, and the one press is one answer, by the path `screen`, which the session takes in its pane, once | desktop |
 | `aHeldPressOnAChipSendsItOnceWhileJohnWrites` | chat | the same for hera's chips, in `dev-prose`'s chat: a yes/no question of the session's brings the chips, and a poll declared after it is pinned over the composer; held so on `Yes`, the press is one message, which names the question and is typed once | desktop |
-| `aHeldPressOnSendAgainResendsWhileJohnWrites` | chat | the same for a write control of the list: held so on Send again under a message that was not sent at the menu, the press is one Send again, which hera holds at the menu still, with nothing typed | desktop: green in `chromium-desktop`, red in `webkit-desktop` (below) |
-| `aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites` | chat | the same for a message's Undo: a message sent by Cmd-Return or Ctrl-Return, the focus staying in the composer, is undone inside its 5 s hold by a press held so on its Undo: one cancelled hold, the text the composer's again, and the pane as it stood | desktop: green in `chromium-desktop`, red in `webkit-desktop` (below) |
+| `aHeldPressOnSendAgainResendsWhileJohnWrites` | chat | the same for a write control of the list: held so on Send again under a message that was not sent at the menu, the press is one Send again, which hera holds at the menu still, with nothing typed | desktop |
+| `aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites` | chat | the same for a message's Undo: a message sent by Cmd-Return or Ctrl-Return, the focus staying in the composer, is undone inside its 5 s hold by a press held so on its Undo: one cancelled hold, the text the composer's again, and the pane as it stood | desktop |
 | `whatWasSentIsWhatTheDomListedAtTheClick` | handover | the design's 7.7, points 1 to 3, as an invariant under a race: three messages, each sent while a question of the session's is on its way to the list, with Send pressed at once, at the very drawing that lists a new message of the agent's, and once the round's question stands; each request's `shown_message_id` is the newest agent message that the document listed at its own click | all four |
 | `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached reads `Queued: sends when hera answers`, has no place in the list, and waits in the outbox with what the document listed at its tap; hera's chat takes a newer message meanwhile; once hera answers the message goes, once, with the tap's value, though the document lists a newer message by then | all four |
 | `aQueuedMessageKeepsItsValueAcrossAReload` | handover | 7.7's point 4 across a reload: the page loaded again while cut off shows the chat not listed, `Offline: opens when hera answers` under its composer, and the outbox's record as it was; once hera answers the message goes, once, with the tap's value | all four |
@@ -731,23 +731,24 @@ What these rows found of hera, of the fleet and of the page:
   blur ended `writing`, as before the wave, each of the four was red in
   `chromium-desktop`: no answer, no message, no Send again and no
   cancelled hold within 15 s, the press taken by nothing.
-- **In WebKit a press on a write control of the list still ends
-  `writing`.** As the wave ends, the two cases of Send again and of a
-  message's Undo are red in `webkit-desktop` and green in
-  `chromium-desktop`. Read off the page between the down and the up, in
-  WebKit: the focus is on `chat-list`, `data-writing` is gone, the panel
-  is whole again, and both controls are drawn busy and disabled. WebKit
-  gives a button no focus at a press, and the list can take the focus
-  (`tabIndex` 0), so the composer's blur names the list as what took it,
-  and the focus comes into the list besides: `Writing`
-  (`src/core/chat/writing.ts`) ends at a blur to, and at a focus on, a
-  part that is `elsewhere`, whatever a pointer is down on. The two cases of the bottom's controls
-  are green in both engines, the bottom having nothing between a button
-  and the page that takes the focus. It is the fix wave's finding for the
-  coordinator's ruling and is mended by no slice; a trial that let a
-  pointer down on the bottom or on a write control of the list keep
-  `writing` through both, not committed, turned the two green in
-  `webkit-desktop`.
+- **In WebKit a press on a write control of the list ended `writing`,
+  until the wave's residual round.** As the wave's four slices ended, the
+  two cases of Send again and of a message's Undo were red in
+  `webkit-desktop` and green in `chromium-desktop`. Read off the page
+  between the down and the up, in WebKit: the focus was on `chat-list`,
+  `data-writing` was gone, the panel was whole again, and both controls
+  were drawn busy and disabled. WebKit gives a button no focus at a press,
+  and the list can take the focus (`tabIndex` 0), so the composer's blur
+  names the list as what took it, and the focus comes into the list
+  besides: `Writing` (`src/core/chat/writing.ts`) ended at a blur to, and
+  at a focus on, a part that is `elsewhere`, whatever a pointer was down
+  on. The two cases of the bottom's controls were green in both engines,
+  the bottom having nothing between a button and the page that takes the
+  focus. The residual round mended it in core (below, "What the fix wave
+  changed", its E1): while a pointer is down on the bottom or on a write
+  control of the list, neither that blur nor that focus ends `writing`.
+  All four held presses are green in `webkit-desktop` and in
+  `chromium-desktop` since.
 - **A chat leaves the stream once its question has left the pane.** The
   chip's case declares a poll for `dev-prose` after the session's yes/no
   question, so that the chips and a pinned question stand together. The
@@ -2129,9 +2130,8 @@ over the paragraphs above wherever the two differ:
   write control of the list (`data-part`) changes nothing, so that a
   pinned option, a chip, Send again and a message's Undo are taken while
   the panels stay collapsed. After such a press the panels stay collapsed
-  until John presses or focuses elsewhere. As built it does not hold for a
-  write control of the list in WebKit's desktop build (above, "The W3
-  runbook rows").
+  until John presses or focuses elsewhere. The residual round changed
+  three of its rules (below, E1 to E3).
 - **The pinned panels scroll in a region of their own** (W12; `chat-pins`,
   `src/styles/chat.css`). The list keeps at least 4.5rem, the bottom takes
   what it needs up to what is left, and the region with the pinned panels
@@ -2146,7 +2146,70 @@ over the paragraphs above wherever the two differ:
   too, the model itself takes a turned chat's draft out of the store, and
   the chats hear of a change though a step before them threw (W14).
 
-**How it is held.** `npm test` runs 2,684 tests in 112 files, the Swift
+**The residual round.** The wave's four slices were each reviewed again,
+and one more slice, E, built what those reviews left (rulings E1 to E12).
+What it changed:
+
+- **A press held on a control keeps John writing through WebKit's blur**
+  (E1). While a pointer is down on the bottom or on a write control of the
+  list, a blur of the composer to elsewhere or to nothing, and a focus
+  elsewhere, end writing no more; at the release nothing ends it by
+  itself. In Safari on a Mac a press on Send again or on a message's Undo
+  was taken by nothing before, and for an Undo the hold's seconds ran on.
+- **A press elsewhere ends writing only where the composer has not the
+  focus** (E2). While the composer keeps the focus the blur decides: on a
+  desktop the blur follows the press, and on a phone a touch on the list,
+  which leaves the field focused and the keyboard up, opens no collapsed
+  panel out under the finger. No browser of the fixture fleet shows a
+  finger with a keyboard up: the proof on a real phone is John's own row
+  (below), scrolling the list by touch with the composer focused and a
+  question pinned.
+- **A pointer lifted outside the chat is noted as down no longer** (E3).
+  Core forgets the pointer when the composer takes the focus and at the
+  next press, and the chat's screen hears `pointerup` and `pointercancel`
+  on the window for as long as it stands.
+- **A closed Positron chat's model keeps none of hera's chips' words and
+  no agent message's id** (E4): what a move of the bottom is judged by is
+  set again from the emptied drawing at the close.
+- **A message the other window sent and John undid there goes again under
+  a new id** (E5). hera's page is asked at every departure of a queued
+  message, also where the composer or the stored draft already shows the
+  words; where hera lists the id the pair is let go, and the words of an
+  undone message stand in the composer with no id and no line; where it
+  lists no such message the pair stays, and a tried message goes again
+  under its own id. While that page does not come the connection's line
+  is the newer of the two lines under the composer, and `Not sent` with
+  its Send shows once hera answers.
+- **The page asked to judge a departure joins the chat's list** (E6), as a
+  message of the stream does, and costs John no earlier page he had read
+  back to; a page asked for any other reason is the chat anew, and a read
+  that failed runs again as what it was asked for.
+
+It also added the cases that the second reviews found wanting, each seen
+to fail with its rule taken out of a scratch copy (E7 to E11): W4's rule
+that the stored draft shows the other window's move, where this window's
+read of the chat fails; the composer's rows alone moving the bottom, and
+Send's own wait in the view; a scroll event handed on as John's only
+where the rule reads it so; a Positron chat's close by the session's
+snapshot alone, with its confirmation and its lines, and the purge's read
+of a chat that turned personal; each clause that ends a departure; and
+what the model notes of a message as the outbox takes it, where one line
+that no order of events reaches went. And two browser cases assert what
+their rulings ask (E12): the held press on a pinned option reads that the
+pane says once what it took, and the Positron chat's proof searches the
+dump's text for each id, so that a key of an object is found too.
+
+What was seen in a browser, each file run by itself at background
+priority, on a fleet of its own: `chat.spec.ts` in `webkit-desktop` and in
+`chromium-desktop`, 17 passed in each, the four held presses among them;
+in `webkit-phone`, 11 passed and 6 skipped, the desktop's; `chat-scroll.spec.ts`
+in `webkit-phone` and in `chromium-phone`, 11 passed and 2 skipped in
+each; and `chat-positron.spec.ts` in `chromium-desktop`, 4 passed.
+`tabs.spec.ts` stages two tabs for an answer and none for a chat's
+message, and was not run. The round parked three matters by name (below,
+"What W3 leaves").
+
+**How it is held.** `npm test` runs 2,713 tests in 112 files, the Swift
 chat cases that have a web counterpart among them, each under its Swift
 name: `test/PORT-LEDGER.md` has a row for every Swift chat test file, says
 which cases have none (the row `ChatModelContractTests.swift`), and marks
@@ -2206,7 +2269,9 @@ What the Positron chat's tests found of hera, of the fleet and of the page:
   message of the agent's that the list drew, read off the document before
   the reload and before the hide, whole and line by line; and the id of
   every message it drew, in every string of the parsed dump, a record's
-  key among them, an id being the surest sign that a message was stored.
+  key among them, and in the dump's text as it stands, where a key of an
+  object is found too, an id being the surest sign that a message was
+  stored.
   A line or a text is searched for as JSON writes it, so that a quotation
   mark or a backslash in it hides nothing; one shorter than ten
   characters, as `Noted.`, is searched for as a whole string, since so
@@ -2374,8 +2439,10 @@ parked by name):
   - `the on-screen keyboard moves the bottom and begins no wait`, with the
     confirmation's sheet as the keyboard goes: John's row on the phone.
   - The bound's event read before any layout has read the offset is taken
-    for John's, and the list is left unfollowed: the safe side, pinned by
-    a unit case of `scroll.test.ts`.
+    for John's, and the list is left unfollowed, and the list's controls
+    are not told: the safe side for the list, pinned by a unit case of
+    `scroll.test.ts`. A content shrink whose bound is read first by its
+    scroll event begins no wait of the list's controls.
   - `the line of a chat that is not listed shows twice, and may be a
     send's`, a matter of wording.
   - `every keystroke draws the whole list again`: to be measured on the
@@ -2391,7 +2458,19 @@ parked by name):
     pinned panel, and `a chat's bar: More and Copy id`, with More options
     and Drop.
   - `a screen's reads of an item against the device's 30 a minute`.
-  - A refetch replaces the chat's list, earlier pages included.
+  - A refetch replaces the chat's list, earlier pages included; the page
+    asked only to judge a message that left the outbox joins it instead
+    (the residual round's E6).
+  - Two queued messages moved by another window between two readings
+    match rule (b) for neither (W4's, that the stored draft is exactly
+    the message's text before what the composer holds), so both wait for
+    hera's page; closing the
+    screen before hera answers can lose both from the composer (they stay
+    in the stored draft unless a key overwrote it). W7, with the other
+    two-window items.
+  - The look's tuning of W12: at 390 by 480 the pinned panels' region is
+    65 px against an option of 77 px; the bound holds; the number is
+    John's to tune on his phone row.
   - `an answer lost on its way is entered unmarked`: the answer's analogue
     of the wave's mark for a message, to be read against the gateway's
     rule for an answer sent twice.
