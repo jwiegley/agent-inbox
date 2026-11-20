@@ -2,11 +2,13 @@
 // each scan of scan.ts is tried on planted text first, then run on the project.
 // The look's two scans of the sources (style written from script, and an
 // import that leaves src) are tried on planted text in look.test.ts and run
-// on the project here, with the rest.
+// on the project here, with the rest. So are the chat's two: who names the
+// message a send carries and who takes it at the tap, and who moves the
+// chat's list.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanCore, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanShownCast, scanSinks, scanStyleWrite, scanTitleAndHistory,
-  scanWorker } from "./scan";
+import { scanAscii, scanChatScroll, scanCore, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanShownCast, scanSinks, scanStyleWrite, scanTap,
+  scanTitleAndHistory, scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -284,6 +286,105 @@ describe("the scans, on planted text", () => {
       expect(scanJsxHref(ui, line), line).toEqual([]);
   });
 
+  // What chat needs of the scans (the chat plan's Review Focus 1 and 4). A
+  // message names what the list had drawn at the tap: one module reads that
+  // name and makes the tap's value, and one helper takes it, in the tap's own
+  // event.
+  it("onlyTheDrawnRecordNamesAMessageAndOnlyTheTapHelperTakesIt", () => {
+    expect(scanTap("src/core/chat/model.ts", "const shown = newestAgentMessageId(this.entries);")).toEqual([expect.objectContaining({ rule: "shown-name" })]);
+    expect(scanTap("src/ui/chat/Composer.tsx", "onClick={() => model.send(drawn.takeAtTap())}")).toEqual([expect.objectContaining({ rule: "tap-take" })]);
+    expect(scanTap("src/core/chat/model.ts", "send({ shown_message_id: id } as ShownAtTap)")).toEqual([expect.objectContaining({ rule: "tap-cast" })]);
+    expect(scanTap("src/ui/chat/tap.ts", "return async () => { await ready; act(drawn.takeAtTap()); };")).toEqual(expect.arrayContaining([expect.objectContaining({ rule: "tap-await" })]));
+    expect(scanTap("src/ui/chat/tap.ts", "return () => { const tap = drawn.takeAtTap(); act(tap); };")).toEqual([]);
+    expect(scanTap("src/core/chat/drawn.ts", "return box(newestAgentMessageId(this.committed)) as ShownAtTap;")).toEqual([]);
+    expect(scanTap("src/core/chat/model.ts", "async send(tap: ShownAtTap | null): Promise<void>")).toEqual([]);
+  });
+
+  it("theTapsRulesAreFoundHoweverTheyAreWritten", () => {
+    const model = "src/core/chat/model.ts", helper = "src/ui/chat/tap.ts", drawn = "src/core/chat/drawn.ts";
+    const found = (file: string, rule: string) => [{ file, line: 2, rule }];
+    for (const line of ["const tap = drawn.takeAtTap();", "const tap = drawn . takeAtTap ();", "const tap = drawn?.takeAtTap?.();", "takeAtTap(): ShownAtTap {",
+      "// send(drawn.takeAtTap()) is the helper's alone"])
+      expect(scanTap(model, "ok();\n" + line + "\n"), line).toEqual(found(model, "tap-take"));
+    for (const line of ["const id = newestAgentMessageId(entries);", "const id = entries.newestAgentMessageId ();", "export function newestAgentMessageId(entries: Entry[]): string | null {"])
+      expect(scanTap(model, "ok();\n" + line + "\n"), line).toEqual(found(model, "shown-name"));
+    // The helper takes the tap and names no message; the name is the record's alone, in the helper's file too.
+    expect(scanTap(helper, "ok();\nconst id = newestAgentMessageId(entries);\n")).toEqual(found(helper, "shown-name"));
+    // A cast, in each form a cast has, and on the line that names the type.
+    for (const line of ["send(tap as unknown as ShownAtTap);", "const tap = boxed  as  ShownAtTap ;", "const tap = <ShownAtTap>boxed;", "const taps = boxed as ShownAtTap[];",
+      "const tap = boxed as ShownAtTap | null;", "const tap = boxed as drawn.ShownAtTap;", "const tap = (boxed as ShownAtTap)!;"])
+      expect(scanTap(model, "ok();\n" + line + "\n"), line).toEqual(found(model, "tap-cast"));
+    expect(scanTap(model, "ok();\nconst tap = boxed as\n  ShownAtTap;\n")).toEqual([{ file: model, line: 3, rule: "tap-cast" }]);
+    expect(scanTap("src/ui/chat/Composer.tsx", "ok();\nconst row = <Send tap={boxed as ShownAtTap} />;\n")).toEqual(found("src/ui/chat/Composer.tsx", "tap-cast"));
+    expect(scanTap(helper, "ok();\nconst tap = boxed as ShownAtTap;\n")).toEqual(found(helper, "tap-cast"));
+    // In the helper, each way to put the taking off, a comment that names one included.
+    for (const line of ["const taken = await drawn.ready;", "export async function tapOf(drawn: DrawnList) {}", "ready.then(() => act(tap));", "ready . then (act);",
+      "// never after an await"])
+      expect(scanTap(helper, "ok();\n" + line + "\n"), line).toEqual(found(helper, "tap-await"));
+    // The type where nothing is cast to it, a longer name, a name without its call, and the three words outside the helper.
+    for (const line of ["send(tap: ShownAtTap | null): void {}", "const tap: ShownAtTap = drawn.committedTap;", "import type { ShownAtTap } from \"./drawn\";",
+      "const tap = boxed as ShownAtTapLike;", "const tap = boxed satisfies ShownAtTap;", "const retakeAtTap = 1; mistakeAtTap(x);", "const taker = \"takeAtTap\";",
+      "const unnewestAgentMessageId = 1; // newestAgentMessageId is the record's", "async function load(): Promise<void> { await fetched.then(() => ok()); }"])
+      expect(scanTap(model, line), line).toEqual([]);
+    for (const line of ["const awaited = 1, asyncish = 2; // awaiting nothing", "const thenable = { then }; other.thenDo();", "export function tapOf(drawn: DrawnList): ShownAtTap | null { return drawn.takeAtTap(); }"])
+      expect(scanTap(helper, line), line).toEqual([]);
+    expect(scanTap(drawn, "takeAtTap(): ShownAtTap | null { return this.listed ? box(newestAgentMessageId(this.committed)) : null; }")).toEqual([]);
+    expect(scanTap("src/styles/chat.css", ".as ShownAtTap { margin: 0; }")).toEqual([]);
+  });
+
+  // The list moves by one adapter, at once: nothing else in the chat's
+  // components writes a scroll offset, nothing animates one, and the adapter
+  // keeps no move for later.
+  it("nothingInTheChatScrollsButTheOneAdapter", () => {
+    for (const line of ["el.scrollTop = el.scrollHeight;", "list.scrollTop += 40", "node.scrollIntoView()", "el.scrollTo({ top: 0 })", "window.scrollBy(0, 10)"])
+      expect(scanChatScroll("src/ui/chat/MessageList.tsx", line), line).toEqual([expect.objectContaining({ rule: "scroll-write" })]);
+    expect(scanChatScroll("src/ui/chat/MessageList.tsx", "if (el.scrollTop === 0) more();")).toEqual([]);
+    expect(scanChatScroll("src/ui/chat/listScroll.ts", "el.scrollTop = target;")).toEqual([]);
+    for (const line of ["requestAnimationFrame(() => apply(move));", "setTimeout(() => apply(move), 50);", "el.scrollTo(0, target);"])
+      expect(scanChatScroll("src/ui/chat/listScroll.ts", line), line).toEqual([expect.objectContaining({ rule: "scroll-later" })]);
+    expect(scanChatScroll("src/styles/chat.css", ".chat-list { scroll-behavior: smooth; }")).toEqual([expect.objectContaining({ rule: "scroll-animated" })]);
+    expect(scanChatScroll("src/ui/chat/listScroll.ts", 'el.scrollIntoView({ behavior: "smooth" });').map((f) => f.rule).sort()).toEqual(["scroll-animated", "scroll-later"]);
+    expect(scanChatScroll("src/styles/chat.css", ".chat-list { overscroll-behavior: contain; overflow-anchor: none; }")).toEqual([]);
+    expect(scanChatScroll("src/ui/stream/StreamScreen.tsx", "el.scrollTop = 0;")).toEqual([]);          // the rule is the chat's
+  });
+
+  it("theScrollsRulesAreFoundHoweverTheyAreWritten", () => {
+    const list = "src/ui/chat/MessageList.tsx", adapter = "src/ui/chat/listScroll.ts", sheet = "src/styles/chat.css";
+    const found = (file: string, rule: string) => [{ file, line: 2, rule }];
+    for (const line of ["el.scrollTop -= 40;", "el.scrollLeft = 0;", "el . scrollTop=0;", 'el["scrollTop"] = 0;', "el.scrollTop ??= 0;", "el.scrollTop *= 2;", "el.scrollTop++;",
+      "el.scrollLeft--;", "<ul scrollTop={0} />", "el.scrollBy({ top: 40 });", "el.scrollTo ( 0, 0 );", "el?.scrollIntoView?.();", "el.scrollIntoViewIfNeeded();",
+      "// el.scrollTop = 0 would move the list"])
+      expect(scanChatScroll(list, "ok();\n" + line + "\n"), line).toEqual(found(list, "scroll-write"));
+    // A reading, a comparison, a member's type and a longer name are no write.
+    for (const line of ["const top = el.scrollTop;", "if (el.scrollTop == 0 || el.scrollLeft !== 0) ok();", "if (el.scrollTop >= max || el.scrollTop <= 0) ok();",
+      "interface Box { scrollTop: number; scrollLeft: number }", "const at = { scrollTop: el.scrollTop };", "const byTop = (scrollTop: number) => scrollTop + 1;", "const next = scrollTop => scrollTop + 1;",
+      "port.onScrollTop = handler; const scrollToEnd = 1; autoscrollTo(end); scrollTopOf(el);"])
+      expect(scanChatScroll(list, line), line).toEqual([]);
+    // Every file of the chat's components is held, whatever its kind, and the adapter alone is let off the write.
+    expect(scanChatScroll("src/ui/chat/tap.ts", "ok();\nel.scrollTop = 0;\n")).toEqual(found("src/ui/chat/tap.ts", "scroll-write"));
+    expect(scanChatScroll(adapter, "el.scrollTop = target; el.scrollLeft = 0; el.scrollTop += delta;")).toEqual([]);
+    expect(scanChatScroll("src/ui/chat/more/listScroll.ts", "ok();\nel.scrollTop = 0;\n")).toEqual(found("src/ui/chat/more/listScroll.ts", "scroll-write"));
+    // What is animated: the word and the property, once for a line, in the chat's components and its sheet.
+    for (const [file, line] of [[sheet, ".chat-list { scroll-behavior: auto; }"], [sheet, ".chat-list { SCROLL-BEHAVIOR: Smooth }"], [sheet, "/* never smooth */"],
+      [sheet, "html { scroll-behavior : smooth }"], [list, 'const how = "smooth";'], [list, "<ul class={L.smooth} />"]] as const)
+      expect(scanChatScroll(file, "ok();\n" + line + "\n"), line).toEqual(found(file, "scroll-animated"));
+    expect(scanChatScroll(sheet, ".a { scroll-behavior: smooth; }\n.b { scroll-behavior: smooth; }\n").map((f) => f.line)).toEqual([1, 2]);
+    for (const line of [".chat-list { overscroll-behavior-y: contain; }", ".chat-list { -webkit-scroll-behavior: auto; }", ".smoother { margin: 0; }", ".chat-list { scroll-padding: 0; }"])
+      expect(scanChatScroll(sheet, line), line).toEqual([]);
+    // The other sheets and the other components are their own.
+    expect(scanChatScroll("src/styles/base.css", "html { scroll-behavior: smooth; }")).toEqual([]);
+    expect(scanChatScroll("src/ui/item/Panel.tsx", 'el.scrollIntoView({ behavior: "smooth" });')).toEqual([]);
+    // The adapter keeps nothing for later: each way named, however it is spaced, and a comment that names one.
+    for (const line of ["window.requestAnimationFrame (apply);", "const timer = setInterval(apply, 16);", "globalThis.setTimeout(apply);", "el.scrollBy(0, delta);",
+      "el.scrollIntoView();", "// a move by setTimeout(apply) would come too late"])
+      expect(scanChatScroll(adapter, "ok();\n" + line + "\n"), line).toEqual(found(adapter, "scroll-later"));
+    for (const line of ["export function apply(el: ScrollBox, move: Move): void { el.scrollTop = move.top; }", "const frame = cancelAnimationFrame; clearTimeout(timer);",
+      "const resetTimeout = 1; presetInterval(x);"])
+      expect(scanChatScroll(adapter, line), line).toEqual([]);
+    // Outside the adapter a timer is no finding of this rule: the adapter is where a move is made.
+    expect(scanChatScroll(list, "setTimeout(() => refresh(), 50); requestAnimationFrame(measure);")).toEqual([]);
+  });
+
   it("a byte outside printable ASCII and LF is found", () => {
     const bytes = (s: string) => new TextEncoder().encode(s);
     for (const bad of ["a\tb", "a\r\n", "caf\u00e9", "a\u200bb", "x\u00a0y"]) expect(scanAscii("f", bytes(bad)), JSON.stringify(bad)).toHaveLength(1);
@@ -311,7 +412,7 @@ describe("the project's own sources", () => {
       const text = readText(file);
       findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
         ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text),
-        ...scanShownCast(file, text), ...scanJsxHref(file, text));
+        ...scanShownCast(file, text), ...scanJsxHref(file, text), ...scanTap(file, text), ...scanChatScroll(file, text));
     }
     expect(findings).toEqual([]);
   });

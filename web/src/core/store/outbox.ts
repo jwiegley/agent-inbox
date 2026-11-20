@@ -1,23 +1,28 @@
-// The outbox (the design, 7.5; S9.5): the answers John gave while hera could
-// not be reached, waiting to be sent, each the record under its `id` in the
-// store `outbox`. Outbox.swift, carried, for answers; a chat message's
-// entering, and its move back to a draft, are the chat's (W3), and the reads
-// here list a message's entry beside the answers'.
+// The outbox (the design, 7.5; S9.5): the answers John gave, and the messages
+// he sent to a chat, while hera could not be reached, waiting to be sent,
+// each the record under its `id` in the store `outbox`. Outbox.swift,
+// carried.
 //
-// What it holds (7.3): routine answers of personal items only. Nothing of a
-// Positron item, no risky or protected answer, no Reply and no held Chat is
-// ever kept; an answer the outbox refuses is refused before anything is read
-// or written. An entry keeps what every send of it repeats, so that hera
-// takes each send for the same answer (C3.1): the id, the key, the condition,
-// the path, the tap's time and hold, and the digest of the version John was
-// shown, computed here from that version and never taken from the served
-// digest (7.6). It is signed only when it is sent, and the outbox sends
-// nothing itself: whoever sends an entry, or discards it, removes it.
+// What it holds (7.3): routine answers of personal items, and the messages
+// of personal chats. Nothing of a Positron item or chat, no risky or
+// protected answer, no Reply and no held Chat is ever kept; an answer the
+// outbox refuses is refused before anything is read or written. An entry
+// keeps what every send of it repeats, so that hera takes each send for the
+// same answer (C3.1): the id, the key, the condition, the path, the tap's
+// time and hold, and the digest of the version John was shown, computed here
+// from that version and never taken from the served digest (7.6). A
+// message's entry keeps its text and, as `shown_message_id`, what its chat
+// showed at the tap (7.7 point 4), which every send of it names, whatever
+// the chat lists by then. An entry is signed only when it is sent, and the
+// outbox sends nothing itself: whoever sends an entry, or discards it,
+// removes it.
 //
 // An entry given within 600 s of now, either way, goes by itself once hera
 // answers (`due`). Past that, older or dated further ahead, an answer waits
 // for John's review (`review`, `notSentCounts`) and a message goes back to
-// its composer (`expiredMessages`). An entry dated more than 600 s ahead was
+// its composer (`expiredMessages`): into the open composer by whoever holds
+// it (`takeMessage`), or into the chat's stored draft while no screen shows
+// the chat (`moveMessageToDraft`). An entry dated more than 600 s ahead was
 // given by a clock set back since, and the device cannot tell how long ago
 // the tap was, so it never goes by itself; neither does one whose time
 // cannot be read.
@@ -28,24 +33,43 @@
 // revocation empty the store, and an answer given under the old pairing must
 // not land among the new one's.
 //
+// A write of a message's words also reads, in its own transaction, the
+// record the cache keeps of the message's chat (`enqueueMessage`,
+// `moveMessageToDraft`), and writes none of them where that record is a
+// Positron chat's. The cache's write of a chat's first Positron snapshot
+// takes the chat's draft and its waiting messages out of the stores in its
+// own transaction (cache.ts), and the one database runs the two one after
+// the other: a message entered before the snapshot is swept with it, and
+// one entered after it is refused. That closes the race for a chat in the
+// unread stream, the only chats the cache keeps a record of; for a chat out
+// of the stream, whoever enters or sends a message asks the session what it
+// holds of the chat (the flow, and the chat's model).
+//
 // An outbox is one device's. Each record carries, beside its entry, the id
 // of the device it was given under (`device_id`), and every read lists the
 // entries of this outbox's device alone: a window still on a pairing that
 // another window has replaced closes its session only at its next sync, and
 // what it writes meanwhile lands in the store the new pairing owns. Such a
 // record, and one that names no device, is no entry here: it is never
-// listed, counted or sent, it stands in no answer's way, and `removeOthers`,
-// which the start of a session calls, takes it out. A chat message's
-// entering (W3) keeps its record with the device's id likewise.
+// listed, counted, sent, taken or moved, it stands in no answer's way, and
+// `removeOthers`, which the start of a session calls, takes it out.
 //
 // A record also carries, once a send of its entry was tried, the mark
-// `tried` (`markTried`): whoever sends an entry writes it before the POST,
-// and sends only what it marked. So an entry taken out of the store with no
-// mark (`take`) was sent by no window and will be sent by none, the store's
-// own transactions deciding which came first, the mark or the taking; one
-// taken out with the mark may have reached hera. The mark is the record's
-// alone: an entry reads the same with it, and is due as before, since every
-// send of it is the same answer to hera (C3.1).
+// `tried`. Whoever sends an entry out of the outbox writes it before the
+// POST (`markTried`), and sends only what it marked: so an entry taken out
+// of the store with no mark (`take`) was sent out of the outbox by no window
+// and will be sent by none, the store's own transactions deciding which
+// came first, the mark or the taking; one taken out with the mark may have
+// reached hera. And a message that was POSTed before it was put here, or
+// that goes under an id that went out before, is entered with the mark, in
+// the one write that enters it (`enqueueMessage`, whose caller says which):
+// a message's record without the mark was sent by no one. The mark is the
+// record's alone: an entry reads the same with it, and is due as before,
+// since every send of it is the same answer to hera (C3.1).
+// `moveMessageToDraft` moves no message that carries the mark: from a stored
+// draft its text would go again under a new id, and hera would type it twice
+// had the first send arrived.
+import type { ShownAtTap } from "../chat/drawn";
 import { digestOfItem } from "../digest";
 import { deviceCanAct } from "../item/canAct";
 import type { Shown } from "../item/copies";
@@ -55,7 +79,9 @@ import type { Run } from "../stream/local";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
+import { itemKey, keptAsPositron } from "./cache";
 import { committed, requested } from "./db";
+import { draftKey } from "./drafts";
 
 // An answer or a chat message waiting in the outbox, every string as John
 // wrote it or the item gave it (C0.4).
@@ -91,8 +117,8 @@ export interface OutboxEntry {
   shown_message_id: string | null;
 }
 
-// Why the outbox refuses an answer.
-// - positron: the item is Positron's, so nothing of it may be stored (C1.6).
+// Why the outbox refuses an answer or a message.
+// - positron: the item or the chat is Positron's, so nothing of it may be stored (C1.6).
 // - riskyOrProtected: a risky or protected answer is refused at the tap and never waits offline.
 // - cannotAnswer: the item holds a value this build does not know, or the
 //   device cannot act on it or digest it, or an answer to it already waits here.
@@ -111,8 +137,18 @@ export class OutboxRefused extends Error {
 // How far from now an entry's time may be, either way, for it to go by itself: 600 s.
 export const OUTBOX_WINDOW_MS = 600_000;
 
-// The store.
+// The store, and the two others a write of a message's words is made over.
 const STORE = "outbox";
+const CACHE = "cache";
+const DRAFTS = "drafts";
+
+// What became of a message that was to move to its chat's stored draft.
+// - moved: it left the outbox, and its text is in the draft.
+// - gone: the outbox holds no such message of this device's.
+// - positron: the cache holds its chat as a Positron chat, whose words no draft may keep (C1.6).
+// - tried: a send of it was tried, so it may be with hera and stays where it is.
+// Only `moved` changes anything.
+export type MessageMove = "moved" | "gone" | "positron" | "tried";
 
 const PATHS: readonly AnswerPath[] = ["screen", "swipe", "keyboard"];
 
@@ -158,8 +194,9 @@ function isOf(stored: unknown, deviceId: string): stored is object {
 }
 
 // Whether a record of the store carries the mark that a send of it was
-// tried: anything under `tried` but false. Only `markTried` writes the key,
-// and what cannot be read under it is read as a send tried.
+// tried: anything under `tried` but false. `markTried` writes the key, and
+// `enqueueMessage` for a message its caller says was tried already, each as
+// `true`; what cannot be read under it is read as a send tried.
 function wasTried(stored: unknown): boolean {
   if (typeof stored !== "object" || stored === null) return false;
   const kept: { tried?: unknown } = stored;
@@ -176,8 +213,11 @@ function titledFor(stored: unknown, itemId: string): stored is object {
 
 // The entries of the device `deviceId` among the store's records, oldest
 // given first, then by id. The wire's form of a time is of one width, so its
-// texts sort as their moments do.
-function entriesOf(records: readonly unknown[], deviceId: string): OutboxEntry[] {
+// texts sort as their moments do. The records may also be those a write of
+// the cache took out of the store for a chat that turned Positron
+// (Cache.takeTurnedPositron), which the cache hands out as the store held
+// them, of whatever device: read here, they are this device's messages.
+export function entriesOf(records: readonly unknown[], deviceId: string): OutboxEntry[] {
   const entries: OutboxEntry[] = [];
   for (const record of records) {
     const entry = isOf(record, deviceId) ? entryOf(record) : null;
@@ -259,6 +299,127 @@ export class Outbox {
     });
     await done;
     if (waiting) throw new OutboxRefused("cannotAnswer");
+  }
+
+  // Keeps John's message to the chat, with what the chat showed at the tap.
+  //
+  // A Positron chat, its fetched copy too, rejects with an OutboxRefused
+  // `positron` before anything is read or written (C1.6). Then, in one
+  // transaction over the outbox and the cache: a chat whose record in the
+  // cache is a Positron chat's rejects `positron` likewise, whatever `chat`
+  // says, as the snapshot of a model that has not heard of the chat's turn,
+  // and nothing is written (the head of this file); a `messageId` already
+  // kept rejects with the database's own error and leaves that entry as it
+  // was; else the entry is put, with this device's id. A chat takes any
+  // number of messages, each under its own id.
+  //
+  // The entry is titled as an answer's is, by the asker's title or the
+  // chat's id, and keeps the chat's run, or none for a chat out of the
+  // stream. What it names as shown is the tap's value and no other: there is
+  // no parameter here for an id, and a tap is made by the record of what the
+  // chat's list drew alone (chat/drawn.ts; 7.7 points 2 and 4).
+  //
+  // `tried` says whether a send of the message may have reached hera before
+  // it was put here: it was POSTed and got no answer, or it goes under an id
+  // that went out before. Such a record carries the mark `tried` from the
+  // one write that enters it, as `markTried` would leave it, so that no
+  // moment exists in which the store holds it unmarked (the head of this
+  // file); one that was sent by no one carries no such key.
+  async enqueueMessage(chat: Item, message: { messageId: string; text: string; givenAt: string; holdMs: number; tap: ShownAtTap; tried: boolean }): Promise<void> {
+    if (chat.positron) throw new OutboxRefused("positron");
+    const entry: OutboxEntry = {
+      id: message.messageId, kind: "message", target: chat.id, key: null, condition: null, path: null, digest: null, text: message.text,
+      title: chat.asker.title ?? chat.id, run: chat.stream === null ? null : runOf(chat), given_at: message.givenAt, hold_ms: message.holdMs,
+      shown_message_id: message.tap.shown_message_id,
+    };
+
+    const tx = this.#writeOver([STORE, CACHE]);
+    const done = committed(tx);
+    const kept = tx.objectStore(CACHE).get(itemKey(chat.id));
+    let positron = false;
+    // The write is asked for inside the read's own event, while the transaction is surely still active.
+    kept.addEventListener("success", () => {
+      positron = keptAsPositron(kept.result);
+      // `add`, not `put`: under an id already kept it fails, and the transaction with it.
+      if (positron) return;
+      const record = { ...entry, device_id: this.#deviceId };
+      tx.objectStore(STORE).add(message.tried ? { ...record, tried: true } : record, entry.id);
+    });
+    await done;
+    if (positron) throw new OutboxRefused("positron");
+  }
+
+  // Takes this device's message `id` out of the outbox for the open composer
+  // of its chat, and gives its entry: one transaction reads the record and
+  // deletes it, so that of two windows one is handed the text. Null, with
+  // nothing deleted, where the store holds no message of this device's under
+  // the id: an id not kept, an answer, another device's record. A message is
+  // taken whether or not a send of it was tried: its text goes back with its
+  // id, and a send of the same text under that id is a replay of the first
+  // to hera (C3.1).
+  async takeMessage(id: string): Promise<OutboxEntry | null> {
+    const store = this.#write();
+    const done = committed(store.transaction);
+    const read = store.get(id);
+    let taken: OutboxEntry | null = null;
+    // The deletion is asked for inside the read's own event, while the transaction is surely still active.
+    read.addEventListener("success", () => {
+      const entry = this.#messageOf(read.result);
+      if (entry === null) return;
+      store.delete(id);
+      taken = entry;
+    });
+    await done;
+    return taken;
+  }
+
+  // Moves this device's message `id` back to its chat while no composer of
+  // the chat is open: in one transaction over the outbox, the drafts and the
+  // cache, the entry leaves the outbox and the chat's stored draft becomes
+  // the entry's text, then what the draft kept on a line of its own, or the
+  // text alone where it kept none. The text is never in neither store.
+  //
+  // It says what became of the message (MessageMove), and changes nothing
+  // but where it says `moved`. The checks run in this order: no message of
+  // this device's under the id, or one without a text, `gone`; the cache's
+  // record of its chat a Positron chat's, `positron`, since no draft may
+  // keep that chat's words (the head of this file), and before the mark, so
+  // that the caller hears of words the store may not hold whatever was
+  // tried; a record that carries the mark `tried`, `tried`.
+  async moveMessageToDraft(id: string): Promise<MessageMove> {
+    const tx = this.#writeOver([STORE, DRAFTS, CACHE]);
+    const done = committed(tx);
+    const outbox = tx.objectStore(STORE), drafts = tx.objectStore(DRAFTS);
+    let moved: MessageMove = "gone";
+    const read = outbox.get(id);
+    // Each request is asked for inside the event of the one before, while the transaction is surely still active.
+    read.addEventListener("success", () => {
+      const record: unknown = read.result;
+      const entry = this.#messageOf(record);
+      const text = entry?.text ?? null;
+      if (entry === null || text === null) return;
+      const key = draftKey(entry.target);
+      const chat = tx.objectStore(CACHE).get(itemKey(entry.target));
+      chat.addEventListener("success", () => {
+        if (keptAsPositron(chat.result)) {
+          moved = "positron";
+          return;
+        }
+        if (wasTried(record)) {
+          moved = "tried";
+          return;
+        }
+        const draft = drafts.get(key);
+        draft.addEventListener("success", () => {
+          const kept: unknown = draft.result;
+          outbox.delete(id);
+          drafts.put(typeof kept === "string" && kept !== "" ? text + "\n" + kept : text, key);
+          moved = "moved";
+        });
+      });
+    });
+    await done;
+    return moved;
   }
 
   // The entries of both kinds given within 600 s of `nowMs`, either way,
@@ -394,9 +555,21 @@ export class Outbox {
     return (await this.all()).filter((entry) => entry.kind === kind && !goesByItself(entry, nowMs));
   }
 
+  // The entry of a record of the store that is a message of this device's; null for any other record, and for none.
+  #messageOf(stored: unknown): OutboxEntry | null {
+    const entry = isOf(stored, this.#deviceId) ? entryOf(stored) : null;
+    return entry !== null && entry.kind === "message" ? entry : null;
+  }
+
   // The store in a new `readwrite` transaction of its own; it throws, with nothing asked, once the pairing has ended.
   #write(): IDBObjectStore {
     if (this.#ended) throw new Error("the pairing this outbox was kept for has ended");
     return this.#db.transaction(STORE, "readwrite").objectStore(STORE);
+  }
+
+  // A new `readwrite` transaction over `stores`, the outbox among them; it throws, with nothing asked, once the pairing has ended.
+  #writeOver(stores: string[]): IDBTransaction {
+    if (this.#ended) throw new Error("the pairing this outbox was kept for has ended");
+    return this.#db.transaction(stores, "readwrite");
   }
 }

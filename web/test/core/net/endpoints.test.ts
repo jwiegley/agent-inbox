@@ -1,6 +1,7 @@
 // The item reads and an item's writes as the endpoints build them (C3.1 to
-// C3.3, CC-16's presence): what goes to hera, byte for byte, under which key,
-// with which journal id, and how the answer is read. A test under a Swift
+// C3.3, CC-16's presence), and the five chat calls (C3.2's page of messages,
+// C3.4): what goes to hera, byte for byte, under which key, with which
+// journal id, and how the answer is read. A test under a Swift
 // test's name is that test translated, from the file its block names; the
 // others are this client's own. No test reaches a network: where a call is
 // made, fetch is the scripted stand-in.
@@ -9,13 +10,15 @@ import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import {
-  IDS_LIMIT, answer, answerBody, cancelHold, drop, heldChat, heldChatBody, markRead, markReadBatch, more, openChat, presence, readItem,
-  readItemByTag, readItems, reply, replyBody,
+  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, cancelHold, chatDone, chatMessages, drop, heldChat, heldChatBody, markRead, markReadBatch, more,
+  openChat, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, startChat,
 } from "../../../src/core/net/endpoints";
-import type { AnswerBody, Endpoint } from "../../../src/core/net/endpoints";
+import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src/core/net/endpoints";
 import { utf8 } from "../../../src/core/wire/hex";
+import { isAgentMessageId } from "../../../src/core/wire/ids";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { TestClock } from "../../support/clock";
 import { GENERATOR_B64URL, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
@@ -194,18 +197,182 @@ describe("the item reads and an item's writes (C3.2, C3.3)", () => {
   });
 });
 
+describe("the five chat calls (C3.2, C3.4)", () => {
+  // The handover chat of the sample `chat-messages`, a message's id and a Send
+  // again's, which the tests of this block name where the file's other blocks
+  // name the chat of `ingest-worker-3`.
+  const CHAT = "chat:e6f7a8b9-1794060000";
+  const M = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d";
+  const R = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f";
+  const PAGE = "page:" + "a".repeat(32);
+
+  // Review Focus 2 (7.7 point 5): hera reads a missing key as an old build's
+  // and names its own newest message, which may be one that came after the tap.
+  it("theKeyIsSentAsNullNeverLeftOut", () => {
+    const none: MessageBody = { message_id: M, text: "Append speed most.", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: null };
+    expect(text(postMessage(CHAT, none, M))).toBe('{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"' + M + '","shown_message_id":null,"text":"Append speed most."}');
+    expect(text(postMessage(CHAT, { ...none, shown_message_id: "m-2004" }, M))).toContain('"shown_message_id":"m-2004"');
+    expect(text(resendMessage(CHAT, M, { resend_id: R, hold_ms: 3000, shown_message_id: null }, R))).toBe('{"hold_ms":3000,"resend_id":"' + R + '","shown_message_id":null}');
+    for (const e of [postMessage(CHAT, none, M), resendMessage(CHAT, M, { resend_id: R, hold_ms: 0, shown_message_id: null }, R)])
+      expect(Object.keys(e.body as object)).toContain("shown_message_id");
+  });
+
+  it("theChatCallsAreC34s", () => {
+    const post = postMessage(CHAT, { message_id: M, text: "x", as_command: true, confirm: "pause", hold_ms: 0, shown_message_id: "m-2004" }, M);
+    expect([post.method, post.path, post.signWith, post.journal]).toEqual(["POST", "/v1/chats/" + CHAT + "/messages", "sig", { id: M, kind: "message" }]);
+    const again = resendMessage(CHAT, M, { resend_id: R, hold_ms: 3000, shown_message_id: "m-2004" }, R);
+    expect([again.path, again.journal]).toEqual(["/v1/chats/" + CHAT + "/messages/" + M + "/resend", { id: R, kind: "message" }]);
+    expect([chatDone(CHAT, 3000).path, text(chatDone(CHAT, 3000))]).toEqual(["/v1/chats/" + CHAT + "/done", '{"hold_ms":3000}']);
+    expect([startChat("7e8f9a0b-1794020000").path, text(startChat("7e8f9a0b-1794020000"))]).toEqual(["/v1/chats", '{"session":"7e8f9a0b-1794020000"}']);
+    expect(encodeQuery(chatMessages(CHAT, null).query)).toBe("limit=200");
+    expect(encodeQuery(chatMessages(CHAT, 995, 50).query)).toBe("before=995&limit=50");
+    expect(chatMessages(CHAT, null).body).toBeNull();
+  });
+
+  it("nothingOutOfFormReachesAChatCall", () => {
+    const body = { message_id: M, text: "x", as_command: false, confirm: null, hold_ms: 0, shown_message_id: null };
+    for (const bad of ["qna:2b3b5c56de32", "chat:../x", "archive-migrate", ""]) expect(() => postMessage(bad, body, M), bad).toThrow(RangeError);
+    for (const bad of ["m-0", "M-2004", "m-2004 ", "2004", M, "Shall I migrate it tonight?"])
+      expect(() => postMessage(CHAT, { ...body, shown_message_id: bad }, M), bad).toThrow(RangeError);
+    expect(() => resendMessage(CHAT, "m-2004", { resend_id: R, hold_ms: 0, shown_message_id: null }, R)).toThrow(RangeError);   // only John's own message is sent again
+    expect(() => startChat("ares pipeline")).toThrow(RangeError);
+  });
+
+  // Each of the four calls of a chat takes a chat: id and no other family of
+  // C0.5: an item of kind chat whose id is a page's has no chat call (hera
+  // takes Mark read on it, C3.3). The error says what was out of form and
+  // holds nothing of it, as an item call's does.
+  it("everyCallOfAChatRefusesWhatIsNoChatsIdAndItsErrorHoldsNothingOfIt", () => {
+    const body: MessageBody = { message_id: M, text: "x", as_command: false, confirm: null, hold_ms: 0, shown_message_id: null };
+    const again: ResendBody = { resend_id: R, hold_ms: 0, shown_message_id: null };
+    for (const id of [PAGE, "qna:2b3b5c56de32", "menu:e6f7a8b9-1794060000", "chat:../x", "chat:E6F7A8B9-1794060000", CHAT + "/done", CHAT + "?x=1", CHAT + "\n",
+      "archive-migrate", ""]) {
+      const calls: (() => unknown)[] = [() => chatMessages(id, null), () => postMessage(id, body, M), () => resendMessage(id, M, again, R),
+        () => chatDone(id, 0)];
+      for (const [index, call] of calls.entries()) expect(outOfForm(call).message, index + " " + id).toBe("a chat id out of form");
+    }
+    for (const id of ["ares pipeline", "ares-pipeline", CHAT, "7E8F9A0B-1794020000", "7e8f9a0b-1794020000/x", ""])
+      expect(outOfForm(() => startChat(id)).message, id).toBe("a session id out of form");
+    for (const id of ["m-2004", "", M + "/resend", "4C2F9A1E-8B3D-4F6A-9C1E-2D3F4A5B6C7D", "4c2f9a1e-8b3d-1f6a-9c1e-2d3f4a5b6c7d"])
+      expect(outOfForm(() => resendMessage(CHAT, id, again, R)).message, id).toBe("a message id out of form");
+    for (const shown of ["m-0", "M-2004", "m-2004 ", "m-2004\n", "2004", "", M, "Shall I migrate it tonight?"]) {
+      expect(outOfForm(() => postMessage(CHAT, { ...body, shown_message_id: shown }, M)).message, shown).toBe("a shown message id out of form");
+      expect(outOfForm(() => resendMessage(CHAT, M, { ...again, shown_message_id: shown }, R)).message, shown).toBe("a shown message id out of form");
+    }
+  });
+
+  // 7.7 point 5 at run time: the types forbid a body without the key
+  // (test/types/messageBody.typetest.ts), and a body that reaches a call
+  // without it all the same, as a record read back from a store might, builds
+  // no call. It is never sent without the key, and never with a null that no
+  // tap gave it.
+  it("aBodyThatLostTheKeyBuildsNoCall", () => {
+    const { shown_message_id: _shown, ...lost } = { message_id: M, text: "x", as_command: false, confirm: null, hold_ms: 0, shown_message_id: null };
+    expect(outOfForm(() => postMessage(CHAT, lost as unknown as MessageBody, M)).message).toBe("a shown message id out of form");
+    expect(outOfForm(() => resendMessage(CHAT, M, { resend_id: R, hold_ms: 0 } as unknown as ResendBody, R)).message).toBe("a shown message id out of form");
+    // Nor does a value that only spells an id once it is made a string.
+    expect(outOfForm(() => postMessage(CHAT, { ...lost, shown_message_id: ["m-2004"] } as unknown as MessageBody, M)).message)
+      .toBe("a shown message id out of form");
+  });
+
+  // A body holds the keys its call names and no other, whatever else the object handed in holds.
+  it("aChatBodyHoldsTheKeysItsCallNamesAndNoOther", () => {
+    const wide = { message_id: M, text: "Yes", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: "m-2004", title: "archive-migrate" };
+    expect(text(postMessage(CHAT, wide, M))).toBe('{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"' + M + '","shown_message_id":"m-2004","text":"Yes"}');
+    const wideAgain = { resend_id: R, hold_ms: 3000, shown_message_id: "m-2004", text: "Yes" };
+    expect(text(resendMessage(CHAT, M, wideAgain, R)))
+      .toBe('{"hold_ms":3000,"resend_id":"' + R + '","shown_message_id":"m-2004"}');
+  });
+
+  it("eachChatCallReadsItsOwnAnswer", () => {
+    const accepted = parseJson('{"hold_id": "' + HOLD + '", "due_at": "2026-11-07T22:20:08.123Z", "op": "message", "target": "' + CHAT
+      + '", "answer_id": null, "message_id": "' + M + '", "replayed": false}');
+    const held = { hold_id: HOLD, due_at: "2026-11-07T22:20:08.123Z", op: "message", target: CHAT, answer_id: null, message_id: M, replayed: false,
+      receipt: null, chat_id: null };
+    const writes = [postMessage(CHAT, { message_id: M, text: "x", as_command: false, confirm: null, hold_ms: 0, shown_message_id: null }, M),
+      resendMessage(CHAT, M, { resend_id: R, hold_ms: 0, shown_message_id: null }, R), chatDone(CHAT, 0)];
+    for (const write of writes) {
+      expect(write.decode(accepted), write.path).toEqual(held);
+      expect([write.method, write.signWith, write.query, write.byParts], write.path).toEqual(["POST", "sig", [], undefined]);
+    }
+    const opened = startChat("7e8f9a0b-1794020000");
+    expect([opened.method, opened.signWith, opened.query, opened.byParts]).toEqual(["POST", "sig", [], undefined]);
+    expect(opened.decode({ chat_id: "chat:7e8f9a0b-1794020000", created: true })).toEqual({ chat_id: "chat:7e8f9a0b-1794020000", created: true });
+    // A page is read part by part, so that a message which cannot be read costs no other.
+    const page = chatMessages(CHAT, null);
+    expect([page.method, page.path, page.signWith, page.byParts]).toEqual(["GET", "/v1/chats/" + CHAT + "/messages", "sig", true]);
+    const listed = (parseJson(fixture("chat-messages")) as { messages: JsonValue[] }).messages;
+    const read = page.decode({ messages: [listed[13] ?? null, { message_id: 7 }], more: true });
+    expect([read.messages.map((message) => message?.message_id ?? null), read.more]).toEqual([["m-2004", null], true]);
+    // The limit is the most a page holds (C3.2) unless the caller gives one.
+    expect(MESSAGES_LIMIT).toBe(200);
+    expect(chatMessages(CHAT, 2001).query).toEqual([["before", "2001"], ["limit", "200"]]);
+    // Only a message and a Send again sign under an id of their own, each as a message of the device's.
+    expect([chatDone(CHAT, 0).journal, opened.journal, page.journal]).toEqual([null, null, null]);
+  });
+
+  it("aTornMessageOfAPageCostsTheCallNothingElse", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout });
+    const listed = (parseJson(fixture("chat-messages")) as { messages: JsonObject[] }).messages.filter((message) => message["chat_id"] === CHAT);
+    const torn = JSON.stringify({ ...listed[1], text: "cut \ud83d" });
+    const answerText = '{"messages": [' + JSON.stringify(listed[3]) + ", " + torn + ", " + JSON.stringify(listed[0]) + '], "more": false}';
+    f.on("GET", "/v1/chats/" + CHAT + "/messages", { status: 200, text: answerText });
+    const page = await client.call(chatMessages(CHAT, null));
+    expect([page.messages.map((message) => message?.message_id ?? null), page.more]).toEqual([["m-2004", null, "m-2001"], false]);
+    expect(f.requests[0]?.query).toBe("limit=200");
+  });
+});
+
 describe("WireModelsTests.swift", () => {
   it("answerBodyIsS1", () => {
     const bytes = canonicalBytes(answer(POLL, s1, ANSWER_ID).body);
     expect(bytes.length).toBe(250);
     expect(new TextDecoder().decode(bytes)).toBe('{"answer_id":"0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10","choice":"1","condition":null,"display_digest":"3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a","given_at":"2026-11-07T22:20:05.123Z","hold_ms":3000,"outbox":false,"path":"screen"}');
   });
+
+  // The Swift's body names no message by its initializer's default; here the
+  // null is written, there being no body without the key.
+  it("messageBodyEmitsNulls", () => {
+    const body: MessageBody = { message_id: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", text: "Append speed most, size least. Keep it greppable.",
+      as_command: false, confirm: null, hold_ms: 3000, shown_message_id: null };
+    expect(text(postMessage(CHAT, body, body.message_id))).toBe('{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d","shown_message_id":null,"text":"Append speed most, size least. Keep it greppable."}');
+  });
+});
+
+describe("HandoverWireContractTests.swift", () => {
+  const uuid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d";
+
+  // Each body is read off the call that sends it. Where the Swift leaves the
+  // message shown to its initializer's default, the null is written here.
+  it("bothBodiesNameTheMessageShownOrNull", () => {
+    // C3.4's example, in canonical form.
+    expect(text(postMessage(CHAT, { message_id: uuid, text: "Append speed most, size least. Keep it greppable.", as_command: false, confirm: null,
+      hold_ms: 3000, shown_message_id: "m-48213" }, uuid)))
+      .toBe('{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"' + uuid + '","shown_message_id":"m-48213","text":"Append speed most, size least. Keep it greppable."}');
+    expect(text(postMessage(CHAT, { message_id: uuid, text: "Yes", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: null }, uuid)))
+      .toBe('{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"' + uuid + '","shown_message_id":null,"text":"Yes"}');
+    expect(text(resendMessage(CHAT, uuid, { resend_id: uuid, hold_ms: 3000, shown_message_id: "m-48213" }, uuid)))
+      .toBe('{"hold_ms":3000,"resend_id":"' + uuid + '","shown_message_id":"m-48213"}');
+    expect(text(resendMessage(CHAT, uuid, { resend_id: uuid, hold_ms: 3000, shown_message_id: null }, uuid)))
+      .toBe('{"hold_ms":3000,"resend_id":"' + uuid + '","shown_message_id":null}');
+  });
+
+  it("anAgentMessagesIdIsMAndASeq", () => {
+    for (const id of ["m-1", "m-48213", "m-9223372036854775807"]) expect(isAgentMessageId(id), id).toBe(true);
+    for (const id of ["m-0", "m-01", "m-", "m-12345678901234567890", "M-1", "m-1\n", " m-1", "m-1 ", uuid, ""])
+      expect(isAgentMessageId(id), JSON.stringify(id)).toBe(false);
+  });
 });
 
 describe("WireModelsContractTests.swift", () => {
-  // The bodies of this plan's calls; the Swift test's other bodies (a message,
-  // a resend, a decision's undo, a chat opened by its session, the approvals,
-  // the refresh and the revocation) are owed by the plans that build their calls.
+  // The bodies of W2's calls and, since W3 builds them, of a message, a Send
+  // again and a chat opened by its session, each read off the call that sends
+  // it, the message shown written as the null the Swift's initializer leaves
+  // it; the Swift test's other bodies (a decision's undo, the approvals, the
+  // refresh and the revocation) are owed by the plans that build their calls.
   it("everyBodyWritesEveryKeyItsCallNames", () => {
     const digest = "d".repeat(64);
     const uuid = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
@@ -230,6 +397,16 @@ describe("WireModelsContractTests.swift", () => {
       path: "screen" }, digest), uuid).body))
       .toEqual(utf8('{"answer_id":"' + uuid + '","choice":"A","condition":" e\u0301 ","display_digest":"' + digest + '",'
         + '"given_at":"2026-11-07T22:20:05.123Z","hold_ms":0,"outbox":false,"path":"screen"}'));
+    expect(text(postMessage(CHAT, { message_id: uuid, text: 'pause\n"now"', as_command: true, confirm: "pause", hold_ms: 10000, shown_message_id: null },
+      uuid)))
+      .toBe('{"as_command":true,"confirm":"pause","hold_ms":10000,"message_id":"' + uuid + '","shown_message_id":null,"text":"pause\\n\\"now\\""}');
+    // A message's text likewise: blank lines stay too.
+    expect(canonicalBytes(postMessage(CHAT, { message_id: uuid, text: "  e\u0301\n\n", as_command: false, confirm: null, hold_ms: 0,
+      shown_message_id: null }, uuid).body))
+      .toEqual(utf8('{"as_command":false,"confirm":null,"hold_ms":0,"message_id":"' + uuid + '","shown_message_id":null,"text":"  e\u0301\\n\\n"}'));
+    expect(text(resendMessage(CHAT, uuid, { resend_id: uuid, hold_ms: 3000, shown_message_id: null }, uuid)))
+      .toBe('{"hold_ms":3000,"resend_id":"' + uuid + '","shown_message_id":null}');
+    expect(text(startChat("5e6f7a8b-1794003600"))).toBe('{"session":"5e6f7a8b-1794003600"}');
     expect(text(openChat(STQ))).toBe("{}");
     expect(text(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }))).toBe('{"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"}');
     expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
@@ -275,11 +452,16 @@ describe("DialogWireContractTests.swift", () => {
 });
 
 describe("GatewayClientContractTests.swift", () => {
-  // The rows of this plan's thirteen calls. The Swift's column of what may be
-  // sent again has none here, as in client.test.ts; and its table has no row
-  // for a Reply, a held Chat or the read by a tag, which are this client's own.
+  // The rows of W2's thirteen calls and of W3's five chat calls. The Swift's
+  // column of what may be sent again has none here, as in client.test.ts; and
+  // its table has no row for a Reply, a held Chat or the read by a tag, which
+  // are this client's own. Of the chat calls: a page of messages always names
+  // its limit here, where the Swift's second row names none; and a Send again
+  // is journalled as a message, the kind its new id is of, where the Swift
+  // has a kind `resend`.
   it("everyCallOfC31", () => {
     const digest = "a".repeat(64);
+    const MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", RESEND_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
     const calls: [string, string][] = [
       [shape(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" })),
         'POST /v1/presence {"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"} sig'],
@@ -302,6 +484,17 @@ describe("GatewayClientContractTests.swift", () => {
         'POST /v1/items/qna:2b3b5c56de32/chat {"as_command":false,"display_digest":"' + digest + '","hold_ms":3000,"message_id":"' + CHAT_ID
         + '","text":null} sig journal message ' + CHAT_ID],
       [shape(openChat(STQ)), "POST /v1/items/stq:ingest-steward:ingest-2/chat {} sig"],
+      [shape(chatDone(CHAT, 3000)), 'POST /v1/chats/chat:48d63b54-1793914207/done {"hold_ms":3000} sig'],
+      [shape(startChat("6f7a8b9c-1794003700")), 'POST /v1/chats {"session":"6f7a8b9c-1794003700"} sig'],
+      [shape(chatMessages(CHAT, 1043, 200)), "GET /v1/chats/chat:48d63b54-1793914207/messages?before=1043&limit=200 sig"],
+      [shape(chatMessages(CHAT, null)), "GET /v1/chats/chat:48d63b54-1793914207/messages?limit=200 sig"],
+      [shape(postMessage(CHAT, { message_id: MESSAGE_ID, text: "Append speed most, size least. Keep it greppable.", as_command: false, confirm: null,
+        hold_ms: 3000, shown_message_id: null }, MESSAGE_ID)),
+        'POST /v1/chats/chat:48d63b54-1793914207/messages {"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"' + MESSAGE_ID
+        + '","shown_message_id":null,"text":"Append speed most, size least. Keep it greppable."} sig journal message ' + MESSAGE_ID],
+      [shape(resendMessage(CHAT, MESSAGE_ID, { resend_id: RESEND_ID, hold_ms: 3000, shown_message_id: null }, RESEND_ID)),
+        "POST /v1/chats/chat:48d63b54-1793914207/messages/" + MESSAGE_ID + '/resend {"hold_ms":3000,"resend_id":"' + RESEND_ID
+        + '","shown_message_id":null} sig journal message ' + RESEND_ID],
     ];
     for (const [made, expected] of calls) expect(made).toBe(expected);
   });

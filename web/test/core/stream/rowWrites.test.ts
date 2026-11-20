@@ -51,7 +51,7 @@ const newer: Item = { ...first, rev: first.rev + 1, ask: "Drop the staging table
 const CLICK: RowPress = { by: "button", clicks: 1 }, MENU: RowPress = { by: "menu", clicks: 1 }, KEY: RowPress = { by: "key" };
 
 // What the flow was handed: the write, the item of the version it was made on, and the rest.
-interface Call { op: string; id: string; item: Item; key?: string; path?: AnswerPath; full?: boolean }
+interface Call { op: string; id: string; item: Item; key?: string; path?: AnswerPath; full?: boolean; versioned?: boolean }
 
 // The stream's screen without its component: the model, what is drawn of it,
 // and the rows' writes, noted at each drawing. The flow marks an item sending
@@ -84,7 +84,12 @@ class Screen {
     this.rows = new RowWrites({
       answer: (shown: Shown<Item>, key: string, path: AnswerPath) => took({ op: "answer", id: shown.item.id, item: shown.item, key, path }),
       swipeAnswer: (shown: Shown<Item>, key: string, full: boolean) => took({ op: "swipe", id: shown.item.id, item: shown.item, key, full }),
-      write: (op: WriteOp, shown: Shown<Item>) => took({ op: op.type, id: shown.item.id, item: shown.item }),
+      // A chat's Done for now is handed no version: it carries the chat itself.
+      write: (op: WriteOp, shown: Shown<Item> | null) => {
+        const of = op.type === "done" ? op.chat : shown?.item;
+        if (of === undefined) throw new Error("a write of " + op.type + " was handed no version");
+        return took({ op: op.type, id: of.id, item: of, versioned: shown !== null });
+      },
     }, () => this.now);
     this.take(items);
   }
@@ -351,7 +356,7 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
 
   it("anActionThatStartsNoWriteIsTheScreensOwn", () => {
     const screen = settled([first, second]);
-    for (const action of [{ type: "open" }, { type: "more" }, { type: "chat" }, { type: "openPane" }, { type: "copyId" }, { type: "doneForNow" }] as const)
+    for (const action of [{ type: "open" }, { type: "more" }, { type: "chat" }, { type: "openPane" }, { type: "copyId" }] as const)
       expect(screen.rows.act(POLL, action, CLICK), action.type).toBe(false);
     expect(screen.calls).toEqual([]);
     expect([screen.rows.act(POLL, ANSWER_1, CLICK), screen.rows.act(SECOND, { type: "read" }, CLICK), screen.rows.act(SECOND, { type: "notAQuestion" }, CLICK)]).toEqual([true, true, true]);
@@ -359,6 +364,66 @@ describe("a row's writes are made on the row as it is drawn (U4)", () => {
     const swiped = settled([first, second]);
     expect(swiped.rows.act(POLL, ANSWER_1, { by: "swipe", clicks: 1 })).toBe(true);
     expect(swiped.calls).toEqual([]);
+  });
+});
+
+// The chat plan's Task 17 (row X6; the pre-flight's D14 and D16): Done for
+// now on a chat's row, by its menu, by the trailing swipe or by E, is a
+// write of the row's as Mark read is: made on the chat as its row is drawn,
+// only where the list's stillness takes the press, and one at a time. It is
+// the flow's op `done`, which carries the chat and is handed no version.
+describe("a chat's Done for now from its row (X6)", () => {
+  const CHAT = "chat:0a1b2c3d-1794000000";
+  const chat = item("prose-chat"), DONE: RowAction = { type: "doneForNow" };
+
+  it("doneForNowLeavesTheChatAsItsRowIsDrawnAndIsHandedNoVersion", async () => {
+    for (const press of [MENU, { by: "swipe", clicks: 1 }, { by: "swipe", clicks: 0 }] as const) {
+      const screen = settled([first, chat]);
+      expect(screen.rows.act(CHAT, DONE, press), press.by).toBe(true);
+      expect(screen.calls.map((call) => [call.op, call.id, call.versioned]), press.by).toEqual([["done", CHAT, false]]);
+      // The chat handed over is the one the row was drawn from, a copy of the press's own.
+      expect(screen.calls[0]!.item, press.by).toEqual(screen.rows.item(CHAT));
+      // The row's writes wait from the press, and a second press starts no second write.
+      expect(screen.rows.busy.get().has(CHAT), press.by).toBe(true);
+      screen.rows.act(CHAT, DONE, press);
+      expect(screen.calls, press.by).toHaveLength(1);
+      await screen.end();
+      expect(screen.rows.busy.get().has(CHAT), press.by).toBe(false);
+    }
+  });
+
+  it("eOnTheSelectedChatsRowIsDoneForNowAndElsewhereOnlySelects", () => {
+    const screen = settled([first, chat]);
+    screen.selection.selected.set(CHAT);
+    // The focus outside the selected row: the key selects, and nothing is written.
+    const away = screen.rows.key({ type: "markReadOrDone" }, screen.selection, { model: screen.model, openGroups: screen.open, local: screen.local, focused: () => null, inView: () => true });
+    expect([away, screen.calls]).toEqual([{ type: "select", id: CHAT }, []]);
+    expect(screen.key({ type: "markReadOrDone" })).toEqual({ type: "done", id: CHAT });
+    expect(screen.calls.map((call) => [call.op, call.id, call.versioned])).toEqual([["done", CHAT, false]]);
+  });
+
+  it("aRowThatJustCameToItsPlaceTakesNoDoneForNow", () => {
+    const screen = new Screen([first, chat]);
+    screen.pass(5_000);
+    for (const one of [first, chat]) screen.hover(one.id);
+    // The first row leaves, and the chat's row comes to its place: a press there is aimed at the row that left.
+    screen.take([chat]);
+    expect(screen.rows.waits(CHAT)).toBe(true);
+    screen.rows.act(CHAT, DONE, MENU);
+    screen.rows.act(CHAT, DONE, { by: "swipe", clicks: 0 });
+    expect(screen.calls).toEqual([]);
+    screen.pass(LIST_SETTLE_MS);
+    screen.hover(CHAT);
+    screen.rows.act(CHAT, DONE, MENU);
+    expect(screen.calls.map((call) => call.op)).toEqual(["done"]);
+  });
+
+  it("anItemThatIsNoChatByItsIdTakesNoDoneForNow", () => {
+    const screen = settled([first, second]);
+    expect(screen.rows.act(POLL, DONE, MENU)).toBe(true);
+    screen.rows.done(SECOND, MENU);
+    expect(screen.calls).toEqual([]);
+    expect(screen.rows.busy.get().size).toBe(0);
   });
 });
 

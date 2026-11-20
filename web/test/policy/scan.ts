@@ -455,28 +455,126 @@ export function scanClicks(file: string, text: string): Finding[] {
 const SHOWN_FILE = "src/core/item/copies.ts";
 const SHOWN_TYPE = "Shown";
 
-// The first place a type names `Shown`, in the type itself or in a part of it; undefined when it names it nowhere.
-function shownIn(type: ts.Node): ts.Node | undefined {
+// The first place a type names `name`, in the type itself or in a part of it; undefined when it names it nowhere.
+function namedIn(type: ts.Node, name: string): ts.Node | undefined {
   if (ts.isTypeReferenceNode(type)) {
-    const name = ts.isIdentifier(type.typeName) ? type.typeName : type.typeName.right;
-    if (name.text === SHOWN_TYPE) return name;
+    const last = ts.isIdentifier(type.typeName) ? type.typeName : type.typeName.right;
+    if (last.text === name) return last;
   }
-  return type.forEachChild(shownIn);
+  return type.forEachChild((part) => namedIn(part, name));
 }
 
-export function scanShownCast(file: string, text: string): Finding[] {
-  if (file === SHOWN_FILE || !(file.endsWith(".ts") || file.endsWith(".tsx"))) return [];
+// One finding of `rule` for each cast, in a .ts or .tsx file, whose type names `name` (namedIn), on the line that names it.
+function castsTo(file: string, text: string, name: string, rule: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
   const source = parse(file, text);
   const findings: Finding[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
-      const named = shownIn(node.type);
-      if (named !== undefined) findings.push({ file, line: lineAt(text, named.getStart(source)), rule: "shown-cast" });
+      const named = namedIn(node.type, name);
+      if (named !== undefined) findings.push({ file, line: lineAt(text, named.getStart(source)), rule });
     }
     node.forEachChild(visit);
   };
   visit(source);
   return findings;
+}
+
+export function scanShownCast(file: string, text: string): Finding[] {
+  return file === SHOWN_FILE ? [] : castsTo(file, text, SHOWN_TYPE, "shown-cast");
+}
+
+// The chat plan's Review Focus 1 (the design, 7.7): a message names the
+// newest agent message that the chat's list had drawn at the tap, and never
+// what the model or a store holds by then. One module keeps what was drawn,
+// reads that name from it and makes the tap's value (a `ShownAtTap`); one
+// helper of the components takes the value, in the tap's own event. So:
+//
+// - `takeAtTap(`, however it is spaced, is a finding in every file but those
+//   two (rule `tap-take`), and `newestAgentMessageId(` in every file but the
+//   first (rule `shown-name`). Both are by word, a comment included.
+// - A cast whose type names `ShownAtTap`, alone or within another type, in
+//   any form a cast has, is a finding in every .ts or .tsx file but the first
+//   (rule `tap-cast`), on the line that names the type, as `shown-cast` is.
+//   The type where nothing is cast to it is none.
+// - In the helper's file the words `await` and `async`, and `.then(`, are
+//   findings (rule `tap-await`), a comment included: what was drawn is taken
+//   before anything is waited for, or it is no longer what was drawn at the
+//   tap.
+//
+// Not seen: either function taken without being called there (`const take =
+// drawn.takeAtTap`, a destructuring, `.call(` and `.bind(` after the name),
+// named as a quoted key, or under another name; the type under another name
+// (an alias, an import renamed, a type's `import()`), and a value that
+// reaches it without a cast (from `any`, or through a function that is typed
+// to return it); and in the helper a taking put off by another way than the
+// three (a callback handed to a timer, to a listener, to `queueMicrotask` or
+// to a promise's `catch` or `finally`).
+const DRAWN_FILE = "src/core/chat/drawn.ts";
+const TAP_FILE = "src/ui/chat/tap.ts";
+const TAP_TYPE = "ShownAtTap";
+const TAP_TAKE: Rule = { rule: "tap-take", pattern: /(?<![\w$])takeAtTap\s*(?:\?\.\s*)?\(/g };
+const SHOWN_NAME: Rule = { rule: "shown-name", pattern: /(?<![\w$])newestAgentMessageId\s*(?:\?\.\s*)?\(/g };
+const TAP_AWAIT: readonly Rule[] = [
+  { rule: "tap-await", pattern: /(?<![\w$])(?:await|async)(?![\w$])/g },
+  { rule: "tap-await", pattern: /\.\s*then\s*(?:\?\.\s*)?\(/g },
+];
+
+export function scanTap(file: string, text: string): Finding[] {
+  const words = [...(file === DRAWN_FILE || file === TAP_FILE ? [] : [TAP_TAKE]), ...(file === DRAWN_FILE ? [] : [SHOWN_NAME]), ...(file === TAP_FILE ? TAP_AWAIT : [])];
+  const casts = file === DRAWN_FILE ? [] : castsTo(file, text, TAP_TYPE, "tap-cast");
+  return [...findAll(file, text, words), ...casts].sort((a, b) => a.line - b.line);
+}
+
+// The chat plan's Review Focus 4 (the design, section 8): the chat's list
+// never moves under John's finger. Its offset is written by one adapter, at
+// once, in the task that decided the move; nothing else of the chat's
+// components writes one, nothing animates one, and the adapter keeps no move
+// for later. The rules are by word, a comment included, and hold for the
+// chat's own files: every file under src/ui/chat/, and the chat's sheet.
+//
+// - In a file under src/ui/chat/ other than the adapter: `scrollTop` or
+//   `scrollLeft` assigned, by `=` or by an operator that assigns (`+=`,
+//   `-=`, `++` and the rest), as a member, as a quoted key or as a prop, and
+//   never where it is compared; and a call of `scrollTo(`, `scrollBy(` or
+//   `scrollIntoView(` (rule `scroll-write`).
+// - In every file under src/ui/chat/ and in the chat's sheet: the word
+//   `smooth`, and the property `scroll-behavior` with no letter or hyphen
+//   before it, so that `overscroll-behavior` is none, in any case (rule
+//   `scroll-animated`, one finding for a line).
+// - In the adapter: `scrollTo(`, `scrollBy(` and `scrollIntoView(`, which a
+//   browser may animate or finish later, and `requestAnimationFrame(`,
+//   `setTimeout(` and `setInterval(`, which put a move off (rule
+//   `scroll-later`).
+//
+// Not seen: an offset written through another name or without an operator
+// (`Object.assign(el, { scrollTop })`, `Reflect.set`, a destructuring
+// assignment), `++` or `--` before the name, a scroll that a focus or an
+// anchor makes (`focus()` without `preventScroll`, a fragment), and one made
+// from a file outside src/ui/chat/; an animation by another means than the
+// two names (a transition, a script that steps the offset); and in the
+// adapter a move put off by another way (`requestIdleCallback`,
+// `queueMicrotask`, a promise, an observer's or a listener's callback).
+const CHAT_UI = "src/ui/chat/";
+const CHAT_SHEET = "src/styles/chat.css";
+const SCROLL_FILE = "src/ui/chat/listScroll.ts";
+const SCROLL_WRITE: readonly Rule[] = [
+  { rule: "scroll-write", pattern: /(?<![\w$])scroll(?:Top|Left)(?:["'`]\s*\])?\s*(?:(?:\*\*|<<|>>>?|[-+*\/%&|^]|\?\?|\|\||&&)?=(?![=>])|\+\+|--)/g },
+  { rule: "scroll-write", pattern: /(?<![\w$])(?:scrollTo|scrollBy|scrollIntoView(?:IfNeeded)?)\s*(?:\?\.\s*)?\(/g },
+];
+const SCROLL_LATER: Rule = {
+  rule: "scroll-later",
+  pattern: /(?<![\w$])(?:scrollTo|scrollBy|scrollIntoView(?:IfNeeded)?|requestAnimationFrame|setTimeout|setInterval)\s*(?:\?\.\s*)?\(/g,
+};
+const SCROLL_ANIMATED: Rule = { rule: "scroll-animated", pattern: /(?<![\w$])smooth(?![\w$])|(?<![a-z-])scroll-behavior/gi };
+
+export function scanChatScroll(file: string, text: string): Finding[] {
+  const component = file.startsWith(CHAT_UI);
+  if (!component && file !== CHAT_SHEET) return [];
+  const moves = component ? findAll(file, text, file === SCROLL_FILE ? [SCROLL_LATER] : SCROLL_WRITE) : [];
+  // The findings are in the lines' order, so a line's second is the one that follows its first.
+  const animated = findAll(file, text, [SCROLL_ANIMATED]).filter((found, index, all) => all[index - 1]?.line !== found.line);
+  return [...moves, ...animated].sort((a, b) => a.line - b.line);
 }
 
 // P9: nothing a session or John wrote reaches the title, a URL or

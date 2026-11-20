@@ -1,8 +1,10 @@
 // A sheet over the item (S6.4, S6.9; the look-and-feel addendum, 4.6): the
 // one dialog a Reply, a No, then chat, a steward's condition, More options
-// and Drop's confirmation are drawn in. Its anatomy, and that it rises from
-// the foot under 700 CSS pixels and stands at the centre from there, are the
-// look's (SheetShell, base.css); this file is what a sheet does:
+// and Drop's confirmation are drawn in, and over a chat the confirmation
+// hera asks for before a message goes (S7.4). Its anatomy, and that it
+// rises from the foot under 700 CSS pixels and stands at the centre from
+// there, are the look's (SheetShell, base.css); this file is what a sheet
+// does:
 //
 // - it is opened as a modal dialog for as long as its component stands, so
 //   that the browser gives it the dialog's role, draws the scrim behind it
@@ -12,10 +14,10 @@
 //   sheet that has one; without one, where the browser puts it;
 // - it hears no key of its own. Cmd-Return and Ctrl-Return, which send a
 //   sheet that has a Send (the design, section 8), are the page's one key
-//   listener's (ui/keys.ts): it asks the item's screen for the open sheet's
-//   Send wherever in the sheet the focus is, in the field, on a control, or
-//   on nothing, where a listener on the field or on the dialog would not
-//   hear the key;
+//   listener's (ui/keys.ts): it asks the screen in front for the open
+//   sheet's Send wherever in the sheet the focus is, in the field, on a
+//   control, or on nothing, where a listener on the field or on the dialog
+//   would not hear the key;
 // - Escape, which the dialog hears as `cancel`, a press on the scrim, which
 //   is a click outside the dialog's own box, and the shell's close button
 //   all ask `onClose`: the dialog is closed when its component goes, and
@@ -30,8 +32,8 @@ import type { ComponentChildren, VNode } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { SheetShell } from "../look/SheetShell";
 
-// The sheets of an item, each by the word the shell's `data-sheet` carries.
-export type SheetKind = "reply" | "no-then-chat" | "condition" | "more-options" | "drop";
+// The sheets of an item, and a chat's confirmation, each by the word the shell's `data-sheet` carries.
+export type SheetKind = "reply" | "no-then-chat" | "condition" | "more-options" | "drop" | "confirm";
 
 export interface SheetProps {
   kind: SheetKind;

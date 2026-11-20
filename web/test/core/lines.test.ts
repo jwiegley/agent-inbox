@@ -135,6 +135,15 @@ const constants: [string, string][] = [
   ["answersPaused", "Answers paused on hera"],
   ["noItemForThatLink", "No item for that link."],
   ["offlineThatItemOpens", "Offline: that item opens when hera answers."],
+  // The chat (W3, Appendix A).
+  ["anotherSessionSentAMessage", "Another session sent a message"],
+  ["afterOtherInput", "after other input"],
+  ["message", "Message"],
+  ["showMore", "Show more"],
+  ["sendAgain", "Send again"],
+  ["textTooLong", "Too long: at most 4000 characters."],
+  ["offlineOpens", "Offline: opens when hera answers"],
+  ["openInNewWindow", "Open in New Window"],
 ];
 
 describe("the lines this client composes", () => {
@@ -213,6 +222,19 @@ describe("the lines this client composes", () => {
     expect([L.markedRead("director"), L.noise("director"), L.moreHeld("nix-4"), L.dropHeld("nix-4")])
       .toEqual(["Marked read \u00B7 director \u00B7 Undo", "Noise \u00B7 director \u00B7 Undo", "More \u00B7 nix-4 \u00B7 Undo", "Drop \u00B7 nix-4 \u00B7 Undo"]);
     expect([L.markedReadNotices(1), L.markedReadNotices(4)]).toEqual(["Marked read: 1 notice \u00B7 Undo", "Marked read: 4 notices \u00B7 Undo"]);
+  });
+
+  // W3's lines (Appendix A of the chat plan), as its Task 3 gives them.
+  it("the chat's lines", () => {
+    expect(L.sessionRestarted("14:40")).toBe("Session restarted 14:40: new conversation");
+    expect(L.freshContext("14:40")).toBe("Fresh context 14:40");
+    expect([L.youInThePane("git status"), L.youInThePane(null)]).toEqual(["You, in the pane: git status", "You, in the pane"]);
+    expect(L.anotherSessionSentAMessage).toBe("Another session sent a message");
+    expect(L.confirmControl("pause ingest-steward: it stops nudging and offering")).toBe("Confirm: pause ingest-steward: it stops nudging and offering.");
+    expect([L.messageTo("archive-migrate"), L.doneForNow("archive-migrate")]).toEqual(["Message to archive-migrate \u00B7 Undo", "Done for now \u00B7 archive-migrate \u00B7 Undo"]);
+    expect([L.afterOtherInput, L.message, L.showMore, L.sendAgain, L.openInNewWindow]).toEqual(["after other input", "Message", "Show more", "Send again", "Open in New Window"]);
+    expect(L.textTooLong).toBe("Too long: at most 4000 characters.");
+    expect(L.offlineOpens).toBe("Offline: opens when hera answers");
   });
 
   it("the freshness line's other segments", () => {
@@ -322,6 +344,28 @@ describe("DialogLinesTests.swift", () => {
     expect(L.noThenChatPrompt).toBe("What should the agent do instead?");
     expect(L.oneLineHint).toBe("One line, at most 2,000 characters");
     expect(L.chatWithSession).toBe("Chat with the session");
+  });
+});
+
+describe("ChatModelContractTests.swift", () => {
+  it("theChatScreensOwnWordsReadAsWritten", () => {
+    expect(L.afterOtherInput).toBe("after other input");
+    expect(L.message).toBe("Message");
+    expect(L.showMore).toBe("Show more");
+    expect(L.sendAgain).toBe("Send again");
+  });
+
+  it("theChatsLinesReadAsWritten", () => {
+    expect(L.sessionRestarted("14:40")).toBe("Session restarted 14:40: new conversation");
+    expect(L.freshContext("14:40")).toBe("Fresh context 14:40");
+    expect(L.youInThePane("git status")).toBe("You, in the pane: git status");
+    expect(L.youInThePane(null)).toBe("You, in the pane");
+    expect(L.anotherSessionSentAMessage).toBe("Another session sent a message");
+    expect(L.sendAsCommand).toBe("Send as a command?");
+    expect(L.confirmControl("pause ingest-steward: it stops nudging and offering"))
+      .toBe("Confirm: pause ingest-steward: it stops nudging and offering.");
+    expect(L.nothingToSend).toBe("Nothing to send.");
+    expect(L.textTooLong).toBe("Too long: at most 4000 characters.");
   });
 });
 

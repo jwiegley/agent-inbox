@@ -1,7 +1,8 @@
 // The item screen of a poll, a yes/no item or a notice (S6): what scrolls,
 // what is pinned, and the answer bar; and what a screen shows of an item while
-// it shows a version of it (S6.8). A chat opens the chat screen instead.
-// ItemScreen.swift, carried, less CollapsedPanel, which is a chat's.
+// it shows a version of it (S6.8). A chat opens the chat screen instead, and
+// pins such a screen's panel over its composer, collapsed while John writes
+// (collapsedPanel). ItemScreen.swift, carried.
 //
 // Every string from the item is as the gateway sent it (C0.4): the question,
 // the command, the labels and the descriptions are never trimmed, normalized
@@ -63,6 +64,25 @@ export function itemScreen(p: { item: Item; shownVersion: Item | null; nowMs: nu
     contextFormat: item.context_format,
     step: item.form === null ? null : L.formStep(item.form.step, item.form.steps),
   };
+}
+
+// What a chat's pinned panel keeps of its screen while John writes and the
+// panel collapses to make room for the messages (S7.2).
+export interface CollapsedPanel {
+  // The command kept on the collapsed panel, whole with its warning and its clipped mark; null for a screen without one.
+  command: Command | null;
+  // Whether the question is kept whole, rather than cut to its first line.
+  wholeQuestion: boolean;
+}
+
+// What `screen`'s panel keeps collapsed, with `bar` the bar it shows, the
+// screen's own unless it shows a version the item has changed from (S6.8):
+// the command, whole, whenever the screen has one, since S6.7's one guard for
+// a risky or protected item is its action shown whole beside a deliberate
+// tap; and the question whole for an options bar that arms, a risky or
+// protected item's. Any other panel keeps its question's first line.
+export function collapsedPanel(screen: ItemScreen, bar: AnswerBar): CollapsedPanel {
+  return { command: screen.command, wholeQuestion: bar.type === "options" && bar.armed };
 }
 
 // What a screen shows of an item while it shows a version of it, the one John

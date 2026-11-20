@@ -85,8 +85,8 @@ test("row4ChatAboutThis", async ({ page }) => {
   await page.getByTestId("escape-chat").click();
   await expect(page.getByTestId("strip-line")).toHaveText("Chat \u00B7 dev-menu");
   await expect(page.getByTestId("strip-undo")).toBeVisible();
-  // The session's chat opens, a later plan's screen.
-  await expect(page.getByTestId("later")).toHaveAttribute("data-view", "chat");
+  // The session's chat opens on the chat's own screen, an item of its own, once hera has taken the held Chat.
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
   // After the hold the menu takes its own Chat about this, and the session asks what to clarify.
   await paneHolds("dev-menu", "What would you like to clarify about the policy?");
 });

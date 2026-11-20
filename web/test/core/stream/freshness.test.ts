@@ -20,7 +20,7 @@
 import { describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
-import { connectionSegment, freshnessParts, freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
+import { connectionSegment, freshnessParts, freshnessSegments, freshnessText, unheardLine } from "../../../src/core/stream/freshness";
 import type { Segment } from "../../../src/core/stream/freshness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
@@ -150,6 +150,32 @@ describe("the first segment", () => {
   it("live before hera was heard counts no seconds, and the clock line stands in live's place too", () => {
     expect(connectionSegment("live", { ...c, lastHeardMs: null }, T0 + 9_000, "UTC")).toBe("Live \u00B7 synced 0 s ago");
     expect(connectionSegment("live", { ...c, clockOff: true }, T0, "UTC")).toBe("This device's clock differs from hera's by more than a minute.");
+  });
+});
+
+// The chat plan's pre-flight ruling D13: what a screen says of a call that
+// got no answer is the first segment's line, whatever the engine's state, so
+// that a chat never reads `Offline` under a line that says the clock differs,
+// and a call that got no answer while the state is still `live` never reads
+// `Live`.
+describe("the line of a call that got no answer", () => {
+  it("theUnheardLineIsTheFirstSegmentsAndNeverLive", () => {
+    expect(unheardLine(c, LA)).toBe("Offline \u00B7 last synced 14:20");
+    expect(unheardLine({ ...c, lastSyncedMs: null }, LA)).toBe("Offline");
+    expect(unheardLine({ ...c, fault: "store" }, LA)).toBe("Store could not be read.");
+    expect(unheardLine({ ...c, fault: "internal" }, LA)).toBe("This page stopped on an error. Reload it.");
+    expect(unheardLine({ ...c, refusalLine: "Answers paused on hera.", fault: "decode" }, LA)).toBe("Answers paused on hera.");
+    expect(unheardLine({ ...c, refusalLine: "x", clockOff: true, fault: "store" }, LA)).toBe("This device's clock differs from hera's by more than a minute.");
+    // It is the first segment in every state of a pairing that is not `live`, and in `live` wherever the segment does not read `Live`.
+    const connections: Connection[] = [c, { ...c, lastSyncedMs: null }, { ...c, fault: "store" }, { ...c, fault: "decode" }, { ...c, fault: "internal" },
+      { ...c, refusalLine: "Answers paused on hera." }, { ...c, clockOff: true }];
+    for (const connection of connections) {
+      for (const state of ["hidden", "syncing", "resyncing", "connecting", "backoff"] as const)
+        expect(connectionSegment(state, connection, T0, LA), state).toBe(unheardLine(connection, LA));
+      const whileLive = connectionSegment("live", connection, T0, LA);
+      if (!whileLive.startsWith("Live")) expect(whileLive).toBe(unheardLine(connection, LA));
+      expect(unheardLine(connection, LA).startsWith("Live")).toBe(false);
+    }
   });
 });
 

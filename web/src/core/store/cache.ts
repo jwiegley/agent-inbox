@@ -8,6 +8,15 @@
 // taken, and no later sync brings an event again, so an item and the cursor
 // that stands for it are kept together or not at all (7.4).
 //
+// A write of a Positron snapshot reaches two other stores in that same
+// transaction, and no write reaches them otherwise (C1.6, C3.4): once an
+// item is Positron's, the draft kept under its id and every chat message
+// that waits for it in the outbox are words the stores may not hold, and
+// they leave with the write that makes the item Positron's here, so that no
+// reader finds the withheld snapshot beside them (`sweep`). The removed
+// messages are handed out once, from memory (`takeTurnedPositron`), to
+// whoever gives their text back to John.
+//
 // The store is every tab's and window's of the browser (7.8), each with a
 // sync engine of its own, so a write is conditional on where its writer
 // stands (Stand): the cache's epoch as the writer read it, and the seq of the
@@ -40,6 +49,7 @@ import type { JsonValue } from "../wire/json";
 import { decodeCounts } from "../wire/sync";
 import type { Counts } from "../wire/sync";
 import { committed, requested } from "./db";
+import { draftKey } from "./drafts";
 
 // 7.3: an entry that no sync has confirmed for 7 days is deleted at the next open.
 export const CACHE_MAX_AGE_MS = 7 * 86_400_000;
@@ -47,6 +57,9 @@ export const CACHE_MAX_AGE_MS = 7 * 86_400_000;
 // The store, and its keys: the epoch, five of the last sync, the time the
 // first page was read, and one for each snapshot, `item:` and the item's id.
 const STORE = "cache";
+// The two stores a Positron snapshot's write also reaches.
+const OUTBOX = "outbox";
+const DRAFTS = "drafts";
 const EPOCH = "epoch";
 const CURSOR = "cursor";
 const COUNTS = "counts";
@@ -192,11 +205,27 @@ function isItemKey(key: unknown): key is string {
   return typeof key === "string" && key.startsWith(ITEM);
 }
 
+// The key the snapshot of the item `id` is kept under. A store that reads
+// the cache's record of an item in a transaction of its own asks here, so
+// that the prefix is spelt in this file alone.
+export function itemKey(id: string): string {
+  return ITEM + id;
+}
+
+// Whether a record of the store, as a read of an item's key gave it, is a
+// Positron item's snapshot: its own `positron` is true. No record (undefined)
+// and a record that no call here wrote are none. It reads the one key and
+// decodes nothing, for a reader that only has to know whether the words of
+// that item may be stored (C1.6).
+export function keptAsPositron(record: unknown): boolean {
+  return typeof record === "object" && record !== null && Object.hasOwn(record, "positron") && Reflect.get(record, "positron") === true;
+}
+
 // Keeps the item's cached form under its key, or deletes that key when the item has left the stream.
 function keep(store: IDBObjectStore, item: Item): void {
   const form = cachedForm(item);
-  if (form === null) store.delete(ITEM + item.id);
-  else store.put(form, ITEM + item.id);
+  if (form === null) store.delete(itemKey(item.id));
+  else store.put(form, itemKey(item.id));
 }
 
 // Marks the snapshot kept of the item `id`, when one is kept, as
@@ -207,15 +236,63 @@ function keep(store: IDBObjectStore, item: Item): void {
 // transaction, made in its order: the read sees what an earlier request of
 // the same transaction kept.
 function supersede(store: IDBObjectStore, id: string): void {
-  const read = store.get(ITEM + id);
+  const read = store.get(itemKey(id));
   read.addEventListener("success", () => {
     const kept: unknown = read.result;
-    if (typeof kept === "object" && kept !== null) store.put({ ...kept, superseded: true }, ITEM + id);
+    if (typeof kept === "object" && kept !== null) store.put({ ...kept, superseded: true }, itemKey(id));
+  });
+}
+
+// The ids of the Positron snapshots among the items a write is handed, each
+// once: those the write keeps, withheld, and those it deletes the key of,
+// being in no run of the stream.
+function positronIds(items: readonly Item[]): string[] {
+  return [...new Set(items.filter((item) => item.positron).map((item) => item.id))];
+}
+
+// Whether a record of the store `outbox` is a chat message that waits for
+// one of `ids`: its own keys read `kind: "message"` and that id as `target`.
+// The device it was given under is not asked: the words of a Positron chat
+// are none the store may hold, whoever's they are. An answer is no message,
+// and stays; what it holds of the item's words, its title, is the outbox's
+// to withhold (Outbox.withholdTitle).
+function waitsFor(record: unknown, ids: readonly string[]): boolean {
+  if (typeof record !== "object" || record === null) return false;
+  const kept: { kind?: unknown; target?: unknown } = record;
+  return kept.kind === "message" && typeof kept.target === "string" && ids.includes(kept.target);
+}
+
+// What the write of the Positron snapshots `ids` takes out of the other two
+// stores, as requests of the write's own transaction `tx`, which is open
+// over them: the record `draft:<id>` of each, and every record of the outbox
+// that is a message waiting for one of them (waitsFor). The outbox has no
+// index, so it is read whole, and each deletion is asked for inside that
+// read's own event. Each record deleted joins `removed`, as the store held
+// it; they are removed only once the transaction has completed.
+function sweep(tx: IDBTransaction, ids: readonly string[], removed: unknown[]): void {
+  const drafts = tx.objectStore(DRAFTS);
+  for (const id of ids) drafts.delete(draftKey(id));
+  const outbox = tx.objectStore(OUTBOX);
+  const keys = outbox.getAllKeys();
+  const values = outbox.getAll();
+  // Both lists are in the keys' order, and the second read's event comes after the first's.
+  values.addEventListener("success", () => {
+    const records: unknown[] = values.result;
+    keys.result.forEach((key, index) => {
+      const record = records[index];
+      if (!waitsFor(record, ids)) return;
+      outbox.delete(key);
+      removed.push(record);
+    });
   });
 }
 
 export class Cache {
   readonly #db: IDBDatabase;
+  // The outbox's records that this cache's writes of Positron snapshots have
+  // removed and nobody has taken yet, in the order removed. In memory only:
+  // they are the words the stores gave up.
+  #turned: unknown[] = [];
 
   constructor(db: IDBDatabase) {
     this.#db = db;
@@ -264,10 +341,12 @@ export class Cache {
   // the page's when it brought one, and the time of the sync is kept when
   // the page reached head. Where another writer has moved the cursor
   // meanwhile (7.8), nothing is written, and what was found says how far.
+  // A page that is written sweeps for each Positron snapshot it carries.
   applyPage(page: PageWrite, at: Stand): Promise<Found> {
-    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR), store.get(STARTED_AT)], (store, [epoch, cursor, startedAt]) => {
+    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR), store.get(STARTED_AT)], (store, [epoch, cursor, startedAt], made) => {
       const found = { written: false, epoch: epochOf(epoch), cursor: cursorOf(cursor) };
       if (found.epoch !== at.epoch || found.cursor !== at.cursor || page.next < found.cursor) return found;
+      made();
       for (const item of page.items) keep(store, item);
       for (const id of page.superseded ?? []) supersede(store, id);
       store.put(page.counts, COUNTS);
@@ -277,7 +356,7 @@ export class Cache {
       if (page.at !== undefined && startedAt === undefined) store.put(page.at, STARTED_AT);
       store.put(page.next, CURSOR);
       return { ...found, written: true };
-    });
+    }, positronIds(page.items));
   }
 
   // Takes the event `seq` of the stream for a writer that stands at `at`. It
@@ -287,14 +366,16 @@ export class Cache {
   // its device takes the place of the roster's entry of the same device id,
   // or joins the roster, and the cursor becomes `seq`. Where the cursor is at
   // `seq` or past it, the cache has the event already, from another writer,
-  // and nothing is written.
+  // and nothing is written. An event that is written sweeps for its item
+  // where that is a Positron snapshot.
   applyEvent(seq: number, change: { item?: Item; device?: Device; superseded?: string }, at: Stand): Promise<Found> {
     const { item, device, superseded } = change;
     const ask = (store: IDBObjectStore): IDBRequest[] =>
       device === undefined ? [store.get(EPOCH), store.get(CURSOR)] : [store.get(EPOCH), store.get(CURSOR), store.get(ROSTER)];
-    return this.#change(ask, (store, [epoch, cursor, kept]) => {
+    return this.#change(ask, (store, [epoch, cursor, kept], made) => {
       const found = { written: false, epoch: epochOf(epoch), cursor: cursorOf(cursor) };
       if (movedUnder(at, found) || seq <= found.cursor) return found;
+      made();
       if (item !== undefined) keep(store, item);
       if (superseded !== undefined) supersede(store, superseded);
       if (device !== undefined) {
@@ -306,7 +387,7 @@ export class Cache {
       }
       store.put(seq, CURSOR);
       return { ...found, written: true };
-    });
+    }, item === undefined ? [] : positronIds([item]));
   }
 
   // The cursor becomes `seq` on the same conditions: an event that changes nothing the cache keeps.
@@ -336,11 +417,15 @@ export class Cache {
   // reason: where hera's own log has gone back, the cursor is still at the
   // writer's place, hera answers it 410, and this replacement at the lower
   // head is the only way out.
+  //
+  // A replacement that is made sweeps for each Positron snapshot among the
+  // open items.
   replaceAll(open: Item[], head: number, syncedAt: number, at: Stand): Promise<Stand | null> {
-    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR), store.getAllKeys()], (store, [epoch, cursor, keys]) => {
+    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR), store.getAllKeys()], (store, [epoch, cursor, keys], made) => {
       if (epochOf(epoch) !== at.epoch) return null;
       const stored = cursorOf(cursor);
       if (stored > at.cursor && stored > head) return null;
+      made();
       if (Array.isArray(keys)) for (const key of keys) if (isItemKey(key)) store.delete(key);
       for (const item of open) keep(store, item);
       const now = { epoch: newUuid(), cursor: head };
@@ -348,7 +433,21 @@ export class Cache {
       store.put(head, CURSOR);
       store.put(syncedAt, SYNCED_AT);
       return now;
-    });
+    }, positronIds(open));
+  }
+
+  // The records of the outbox that this cache's writes have removed since
+  // this was last called, for chats that turned Positron: each as the store
+  // held it, of whatever device, in the order removed, and handed out once.
+  // The cache names no device and reads no entry: the outbox's `entriesOf`
+  // reads this device's messages from them, oldest first. They are kept in
+  // memory alone until taken, so whoever writes through this cache takes
+  // them after its writes. A write that failed, or was not made, removed
+  // nothing and adds nothing here.
+  takeTurnedPositron(): unknown[] {
+    const taken = this.#turned;
+    this.#turned = [];
+    return taken;
   }
 
   // The 7 days of 7.3, at each open. A sync that reaches head confirms the
@@ -391,7 +490,7 @@ export class Cache {
   // cache's own mark, from one read of its own record; null when the cache
   // holds none, as for an item that is in no run of the unread stream.
   async item(id: string): Promise<Item | null> {
-    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(ITEM + id));
+    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(itemKey(id)));
     return kept === undefined ? null : itemOf(kept);
   }
 
@@ -420,15 +519,31 @@ export class Cache {
   // When `write` throws, as a put of a value that cannot be stored does, the
   // transaction is aborted, nothing of it is kept, and this rejects with what
   // was thrown; when the transaction fails by itself, with what failed it.
-  async #change<T>(ask: (store: IDBObjectStore) => IDBRequest[], write: (store: IDBObjectStore, found: unknown[]) => T): Promise<T> {
-    const tx = this.#db.transaction(STORE, "readwrite");
+  //
+  // `positron` names the Positron snapshots the write is handed, none for
+  // most writes. With none the transaction is over the store `cache` alone,
+  // as every write's was before a chat could wait in the outbox. With any it
+  // is over the outbox and the drafts as well, and `write` is given `made`
+  // to call where it finds that the write is to be made, and only there:
+  // the call asks, in that same event, for what those snapshots take out of
+  // the two stores (`sweep`). A write that is not made, its writer standing
+  // elsewhere, calls nothing and sweeps nothing. What was removed joins what
+  // `takeTurnedPositron` hands out once the transaction has completed, and
+  // never when it did not.
+  async #change<T>(ask: (store: IDBObjectStore) => IDBRequest[], write: (store: IDBObjectStore, found: unknown[], made: () => void) => T,
+    positron: readonly string[] = []): Promise<T> {
+    const tx = positron.length === 0 ? this.#db.transaction(STORE, "readwrite") : this.#db.transaction([STORE, OUTBOX, DRAFTS], "readwrite");
     const done = committed(tx);
     const store = tx.objectStore(STORE);
     const reads = ask(store);
+    const removed: unknown[] = [];
+    const made = (): void => {
+      if (positron.length > 0) sweep(tx, positron, removed);
+    };
     const written = new Promise<T>((resolve, reject) => {
       reads[reads.length - 1]?.addEventListener("success", () => {
         try {
-          resolve(write(store, reads.map((read): unknown => read.result)));
+          resolve(write(store, reads.map((read): unknown => read.result), made));
         } catch (error) {
           reject(error);
           tx.abort();
@@ -436,6 +551,7 @@ export class Cache {
       });
     });
     const [result] = await Promise.all([written, done]);
+    this.#turned.push(...removed);
     return result;
   }
 }

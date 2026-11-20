@@ -1,7 +1,8 @@
-// The keys of the stream and the item (section 8; S11's key map for these
-// screens): what a press does where it is pressed, the option a digit, Y or N
-// picks on the answer bar, and the answer a key armed while the screen still
-// offers it (S6.7). Groups of tests, each named for where its tests come from.
+// The keys of the stream, the item and the chat (section 8; S11's key map
+// for these screens): what a press does where it is pressed, the option a
+// digit, Y or N picks on the answer bar, and the answer a key armed while the
+// screen still offers it (S6.7). Groups of tests, each named for where its
+// tests come from.
 //
 // The first is the plan's own cases. Each of the others is a Swift file's
 // tests translated, each under its Swift name: a key is named as
@@ -117,6 +118,7 @@ const YES: KeyAction = { type: "yes" }, NO: KeyAction = { type: "no" };
 
 const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, composing: false, ...more });
 const stream: KeyContext = { screen: "stream", fieldFocused: false, sheetOpen: false, armed: false }, onItem: KeyContext = { ...stream, screen: "item" };
+const chat: KeyContext = { screen: "chat", fieldFocused: false, sheetOpen: false, armed: false }, writing: KeyContext = { ...chat, fieldFocused: true };
 
 describe("the plan's own cases", () => {
   it("table", () => {
@@ -165,18 +167,52 @@ describe("the plan's own cases", () => {
     expect(armedKey(armed, null)).toBeNull();
     expect(armedKey({ itemId: "qna:2b3b5c56de32", key: "1" }, on(item("c17-poll"), null))).toBeNull(); // a routine bar arms nothing
   });
+
+  // The chat's row of the table (section 8), as the plan of W3 gives it, with
+  // what its pre-flight rulings add: the two chords act with exactly one of
+  // Cmd and Ctrl, and never during a composition; and while the chat's list
+  // has the focus the down arrow is the list's own scroll (D15).
+  it("theKeysOfAChat", () => {
+    expect(["j", "ArrowDown", "c", "p", "e", "z", "Escape"].map((k) => keyAction(press(k), chat)?.type)).toEqual(["next", "next", "chat", "pane", "markReadOrDone", "undo", "escape"]);
+    for (const k of ["1", "9", "y", "n", "k", "ArrowUp", "r", "o", "Enter", " ", "/"]) expect(keyAction(press(k), chat), k).toBeNull();   // no key answers a pinned question
+    for (const context of [chat, writing]) {
+      expect(keyAction(press("Enter", { meta: true }), context)).toEqual({ type: "send" });
+      expect(keyAction(press("Enter", { ctrl: true }), context)).toEqual({ type: "send" });
+      expect(keyAction(press("Enter", { meta: true, shift: true }), context)).toEqual({ type: "sendAndNext" });
+      expect(keyAction(press("Enter", { ctrl: true, shift: true }), context)).toEqual({ type: "sendAndNext" });
+      expect(keyAction(press("Enter", { meta: true, repeat: true }), context)).toBeNull();
+      expect(keyAction(press("Enter", { meta: true, alt: true }), context)).toBeNull();
+      // Exactly one of Cmd and Ctrl, and no part of a text being composed.
+      expect(keyAction(press("Enter", { meta: true, ctrl: true }), context)).toBeNull();
+      expect(keyAction(press("Enter", { meta: true, ctrl: true, shift: true }), context)).toBeNull();
+      for (const held of [{ meta: true }, { ctrl: true }, { meta: true, shift: true }, { ctrl: true, shift: true }] as Partial<KeyPress>[])
+        expect(keyAction(press("Enter", { ...held, composing: true }), context), JSON.stringify(held)).toBeNull();
+    }
+    for (const k of ["j", "c", "p", "e", "z", "Enter"]) expect(keyAction(press(k), writing), k).toBeNull();            // typed into the composer
+    expect(keyAction(press("Escape"), writing)).toEqual({ type: "escape" });
+    expect(keyAction(press("Enter", { meta: true, shift: true }), { ...chat, sheetOpen: true })).toBeNull();
+    expect(keyAction(press("Enter", { meta: true, shift: true }), { screen: "item", fieldFocused: true, sheetOpen: true, armed: false })).toBeNull();
+    // While the chat's list has the focus the down arrow scrolls it and leaves the chat nowhere; J goes on as ever (D15).
+    const onList: KeyContext = { ...chat, listFocused: true };
+    expect(keyAction(press("ArrowDown"), onList)).toBeNull();
+    expect(["j", "c", "p", "e", "z", "Escape"].map((k) => keyAction(press(k), onList)?.type)).toEqual(["next", "chat", "pane", "markReadOrDone", "undo", "escape"]);
+    for (const k of ["ArrowUp", " ", "PageUp", "PageDown", "Home", "End"]) expect(keyAction(press(k), onList), k).toBeNull();
+    expect(keyAction(press("ArrowDown"), { ...chat, listFocused: false })).toEqual({ type: "next" });
+  });
 });
 
 describe("KeyMapTests.swift", () => {
   const typing: KeyContext = { ...onItem, fieldFocused: true }, armedOnItem: KeyContext = { ...onItem, armed: true };
 
-  // The rows of the Swift's table that are this task's. Two read otherwise
+  // The rows of the Swift's table that W2 and W3 carry. Three read otherwise
   // here, by the design (section 8): Cmd-Z is left to the text field and to
-  // the browser, wherever it is pressed, so that Z alone undoes; and
-  // Ctrl-Return sends as Cmd-Return does. The rows that are not this task's,
-  // each a key that does nothing yet: Cmd-Shift-Return (send, then the next
-  // item), Cmd-K (the palette), Cmd-1 (the sidebar's entries), Opt-Cmd-I (the
-  // inspector), `?` (the key map's sheet) and `/` (search).
+  // the browser, wherever it is pressed, so that Z alone undoes; Ctrl-Return
+  // sends as Cmd-Return does; and Cmd-Shift-Return, send and then the next
+  // item, is a chat's alone, where the Swift's map gives it wherever it is
+  // pressed, so in the field of an item's sheet it does nothing. The rows
+  // that are later plans', each a key that does nothing yet: Cmd-K (the
+  // palette), Cmd-1 (the sidebar's entries), Opt-Cmd-I (the inspector), `?`
+  // (the key map's sheet) and `/` (search).
   it("table", () => {
     expect([keyAction(press("j"), stream), keyAction(press("ArrowUp"), onItem)]).toEqual([{ type: "next" }, { type: "previous" }]);
     expect([keyAction(press("Enter"), stream), keyAction(press("Enter"), armedOnItem)]).toEqual([{ type: "open" }, { type: "confirm" }]);
@@ -185,6 +221,8 @@ describe("KeyMapTests.swift", () => {
     expect([keyAction(press("j"), typing), keyAction(press("z", { meta: true }), typing)]).toEqual([null, null]);
     expect(keyAction(press("z", { meta: true }), onItem), "Cmd-Z is the browser's outside a field too").toBeNull();
     expect(keyAction(press("Enter", { meta: true }), typing)).toEqual({ type: "send" });
+    // The Swift's `typing` is a field of an item or of a chat alike: in a chat's composer the two chords are send, and send and then the next item.
+    expect([keyAction(press("Enter", { meta: true }), writing), keyAction(press("Enter", { meta: true, shift: true }), writing)]).toEqual([{ type: "send" }, { type: "sendAndNext" }]);
     expect(keyAction(press("Escape"), typing)).toEqual({ type: "escape" });
     const later: [string, Partial<KeyPress>, KeyContext][] = [["Enter", { meta: true, shift: true }, typing], ["k", { meta: true }, typing],
       ["i", { meta: true, alt: true }, stream], ["1", { meta: true }, onItem], ["?", { shift: true }, stream], ["/", {}, stream]];
@@ -337,12 +375,14 @@ describe("the key map, on what no Swift test holds", () => {
   // sheet open or a field focused, Escape and the sending Return among them
   // (the look-and-feel addendum, 12.1 row 12).
   it("noKeyActsWhileATextIsBeingComposed", () => {
-    const contexts = [stream, onItem, { ...onItem, armed: true }, { ...stream, sheetOpen: true }, { ...onItem, fieldFocused: true }, { ...onItem, sheetOpen: true, fieldFocused: true }];
+    const contexts = [stream, onItem, { ...onItem, armed: true }, { ...stream, sheetOpen: true }, { ...onItem, fieldFocused: true }, { ...onItem, sheetOpen: true, fieldFocused: true },
+      chat, writing, { ...chat, sheetOpen: true }, { ...writing, sheetOpen: true }, { ...chat, listFocused: true }];
     for (const context of contexts) {
       for (const k of ["j", "k", "o", "1", "y", "n", "r", "c", "p", "e", "z", " ", "Enter", "Escape", "ArrowDown", "Process"])
         expect(keyAction(press(k, { composing: true }), context), k + JSON.stringify(context)).toBeNull();
       expect(keyAction(press("Enter", { meta: true, composing: true }), context)).toBeNull();
       expect(keyAction(press("Enter", { ctrl: true, composing: true }), context)).toBeNull();
+      expect(keyAction(press("Enter", { meta: true, shift: true, composing: true }), context)).toBeNull();
       expect(keyAction(press("Escape", { shift: true, composing: true }), context)).toBeNull();
     }
     // The same keys act once the composition has ended.
@@ -444,7 +484,7 @@ describe("the key map, on what no Swift test holds", () => {
         expect(keyAction(press("Escape", held), context), JSON.stringify(held)).toEqual({ type: "escape" });
       expect(keyAction(press("Enter", { meta: true }), context)).toEqual({ type: "send" });
       expect(keyAction(press("Enter", { ctrl: true }), context)).toEqual({ type: "send" });
-      // Return with any other modifier beside, or with none, sends nothing: Cmd-Shift-Return is a chat's, in W3.
+      // Return with any other modifier beside, or with none, sends nothing: Cmd-Shift-Return is a chat's alone.
       const others: Partial<KeyPress>[] = [{}, { shift: true }, { alt: true }, { meta: true, ctrl: true }, { meta: true, shift: true }, { ctrl: true, shift: true },
         { meta: true, alt: true }, { ctrl: true, alt: true }];
       for (const held of others) expect(keyAction(press("Enter", held), context), JSON.stringify(held)).toBeNull();
@@ -498,5 +538,60 @@ describe("the key map, on what no Swift test holds", () => {
     expect(armedKey({ itemId: six.id, key: "4" }, shown(six)), "disabled on the sheet").toBeNull();
     // What is armed is the option's key as it stands, never one like it.
     for (const key of ["", " 1", "1 ", "01", "a"]) expect(armedKey({ itemId: risky.id, key }, shown(risky)), key).toBeNull();
+  });
+
+  // Section 8's Chat row beside the two other screens': send, and send and
+  // then the next item, are a chat's chords wherever in it they are pressed,
+  // and on the stream and on an item the table is as it was. On each of
+  // those Cmd-Shift-Return does nothing anywhere, and Cmd-Return sends only
+  // under a sheet or in a field.
+  it("sendAndNextIsAChatsAloneAndTheOtherScreensKeepTheirTable", () => {
+    for (const screen of ["stream", "item"] as const)
+      for (const fieldFocused of [false, true])
+        for (const sheetOpen of [false, true])
+          for (const armed of [false, true]) {
+            const context: KeyContext = { screen, fieldFocused, sheetOpen, armed };
+            for (const held of [{ meta: true, shift: true }, { ctrl: true, shift: true }] as Partial<KeyPress>[])
+              expect(keyAction(press("Enter", held), context), JSON.stringify(context)).toBeNull();
+            expect(keyAction(press("Enter", { meta: true }), context), JSON.stringify(context)).toEqual(fieldFocused || sheetOpen ? { type: "send" } : null);
+          }
+    // The list's focus is a chat's fact alone: on the stream and on an item the down arrow is the next item whatever it says.
+    for (const context of [stream, onItem]) expect(keyAction(press("ArrowDown"), { ...context, listFocused: true })).toEqual({ type: "next" });
+  });
+
+  // Under a sheet over a chat the rule of every sheet stands: Escape, and the
+  // sheet's own send by Cmd-Return or Ctrl-Return; send and then the next
+  // item is refused, and no bare key reaches the chat.
+  it("underASheetOverAChatOnlyEscapeAndTheSheetsSendAct", () => {
+    for (const context of [{ ...chat, sheetOpen: true }, { ...writing, sheetOpen: true }, { ...chat, sheetOpen: true, listFocused: true }]) {
+      expect(keyAction(press("Escape"), context)).toEqual({ type: "escape" });
+      expect(keyAction(press("Enter", { meta: true }), context)).toEqual({ type: "send" });
+      expect(keyAction(press("Enter", { ctrl: true }), context)).toEqual({ type: "send" });
+      expect(keyAction(press("Enter", { ctrl: true, shift: true }), context)).toBeNull();
+      for (const k of ["j", "ArrowDown", "c", "p", "e", "z", "Enter", " "]) expect(keyAction(press(k), context), k).toBeNull();
+    }
+  });
+
+  // No key of a chat answers: Return confirms nothing there though the
+  // context says an answer is armed, since a pinned question is answered by
+  // its own buttons. A letter is read whatever its case; Shift goes with
+  // Escape alone, and Space pages nothing; and with Cmd, Ctrl or Alt every
+  // key but the two chords is the browser's.
+  it("aChatsBareKeysArmNothingAndKeepTheGuardsOfEveryScreen", () => {
+    const armed: KeyContext = { ...chat, armed: true };
+    expect(keyAction(press("Enter"), armed)).toBeNull();
+    for (const k of ["1", "y", "n"]) expect(keyAction(press(k), armed), k).toBeNull();
+    expect(["J", "C", "P", "E", "Z"].map((k) => keyAction(press(k), chat))).toEqual(["j", "c", "p", "e", "z"].map((k) => keyAction(press(k), chat)));
+    for (const k of ["j", "J", "c", "p", "e", "z", "ArrowDown", " ", "Enter"]) expect(keyAction(press(k, { shift: true }), chat), k).toBeNull();
+    expect(keyAction(press("Escape", { shift: true }), chat)).toEqual({ type: "escape" });
+    for (const mod of ["meta", "ctrl", "alt"] as const)
+      for (const k of ["j", "ArrowDown", "c", "p", "e", "z", "Escape", " "]) expect(keyAction(press(k, { [mod]: true }), chat), k + mod).toBeNull();
+    expect(keyAction(press("Enter", { alt: true }), chat)).toBeNull();
+    // In the composer Escape leaves it whatever is held with it, and no chord but the two sends.
+    for (const held of [{}, { shift: true }, { meta: true }, { ctrl: true }, { alt: true }] as Partial<KeyPress>[])
+      expect(keyAction(press("Escape", held), writing), JSON.stringify(held)).toEqual({ type: "escape" });
+    for (const held of [{}, { shift: true }, { alt: true }, { ctrl: true, alt: true }, { meta: true, alt: true, shift: true }] as Partial<KeyPress>[])
+      expect(keyAction(press("Enter", held), writing), JSON.stringify(held)).toBeNull();
+    for (const k of ["j", "k", "z", "a"]) expect(keyAction(press(k, { meta: true }), writing), k).toBeNull();
   });
 });

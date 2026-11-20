@@ -1,0 +1,975 @@
+// The chat screen's parts (the system design's S7.1, S7.2, S7.4 to S7.7; the
+// look-and-feel addendum, 3.2, 4.5, 4.13 and section 8): the bar, one entry
+// in each of its forms, the list, and the pinned bottom, with its composer,
+// its chips, John's own quick replies, what stands under the composer, the
+// confirmation, and the questions pinned over the composer. Each is a function of its props that calls no hook, read
+// through `expand`. The screen itself and the list that records what it drew
+// keep effects, and no test here can mount them: what they decide is core's
+// (the record, the tap, the list's write controls, the bottom's writes, what
+// stands over the chat, where it goes on to, its keys), held by cases that
+// run it, and what is read from their text is wiring.
+import { h } from "preact";
+import { describe, expect, it } from "vitest";
+import { chatEntries, entryId, foldedPreview } from "../../src/core/chat/entries";
+import type { ChatEntry } from "../../src/core/chat/entries";
+import type { RowControls } from "../../src/core/chat/listControls";
+import type { ChatView } from "../../src/core/chat/model";
+import type { PinnedQuestion } from "../../src/core/chat/questions";
+import { ItemCopies } from "../../src/core/item/copies";
+import { shownScreen } from "../../src/core/item/itemScreen";
+import { NO_MARKS } from "../../src/core/stream/local";
+import type { ChatMessage } from "../../src/core/wire/events";
+import { decodeItem } from "../../src/core/wire/item";
+import type { Item } from "../../src/core/wire/item";
+import { parseJson } from "../../src/core/wire/json";
+import { ChatBar } from "../../src/ui/chat/ChatBar";
+import { ChatBottom } from "../../src/ui/chat/ChatBottom";
+import type { ChatBottomProps } from "../../src/ui/chat/ChatBottom";
+import { ChatRegion } from "../../src/ui/chat/ChatScreen";
+import { Chips, Replies } from "../../src/ui/chat/Chips";
+import { Composer } from "../../src/ui/chat/Composer";
+import { ConfirmDialog } from "../../src/ui/chat/ConfirmDialog";
+import { Sheet } from "../../src/ui/item/Sheet";
+import { Message } from "../../src/ui/chat/Message";
+import type { MessageProps } from "../../src/ui/chat/Message";
+import { ListRegion } from "../../src/ui/chat/MessageList";
+import type { ListRegionProps } from "../../src/ui/chat/MessageList";
+import { PinnedQuestions } from "../../src/ui/chat/PinnedQuestions";
+import type { PinnedHands } from "../../src/ui/chat/PinnedQuestions";
+import { handover, messagesOf } from "../support/chat";
+import { T0 } from "../support/keys";
+import { fixture, readText } from "../support/node";
+import { all, byTestId, expand, textOf } from "../support/vnode";
+import type { El, Node } from "../support/vnode";
+
+const ORIGIN = "https://inbox.example";
+const NONE: RowControls = { undo: false, sendAgain: false };
+// The hands of a screen that hears nothing of where a press or the focus landed.
+const NO_PARTS = { onFocused: (): void => undefined, onPressed: (): void => undefined, onReleased: (): void => undefined };
+
+// The discussion chat's six and the prose chat's four, as the sample holds them.
+const discussion = messagesOf("chat:48d63b54-1793914207");
+const prose = messagesOf("chat:0a1b2c3d-1794000000");
+
+// The sample's message of that id.
+function sample(id: string): ChatMessage {
+  const found = [...discussion, ...prose, ...handover].find((message) => message.message_id.startsWith(id));
+  if (found === undefined) throw new Error("no sample message " + id);
+  return found;
+}
+
+// A message as the entry a list holds, open unless `folded`.
+function entryOf(message: ChatMessage, folded: boolean = false): ChatEntry {
+  return { type: "message", message, folded };
+}
+
+// What the controls under a message were asked to do, each as a word.
+function recorder(): { done: string[]; hands: Pick<MessageProps, "onShowMore" | "onUndo" | "onSendAgain"> } {
+  const done: string[] = [];
+  return { done, hands: { onShowMore: () => done.push("more"), onUndo: () => done.push("undo"), onSendAgain: () => done.push("again") } };
+}
+
+// One entry, drawn: under the session `archive-migrate`, in UTC, nothing opened, no control and no write under way, unless `over` says otherwise.
+function drawn(entry: ChatEntry, over: Partial<MessageProps> = {}): Node[] {
+  return expand(Message({ entry, name: "archive-migrate", timeZone: "UTC", origin: ORIGIN, opened: false, controls: NONE, busy: false, ...recorder().hands, ...over }));
+}
+
+// The elements under `nodes` whose `data-testid` is `id`, and the test ids there are among them, in document order.
+const withId = (nodes: Node[], id: string): El[] => all(nodes, (el) => el.props["data-testid"] === id);
+const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]));
+// Every tag under `nodes`, once each, in the order of the alphabet.
+const tags = (nodes: Node[]): string[] => [...new Set(all(nodes, () => true).map((el) => el.tag))].sort();
+
+// Presses the control `el`, as a click does.
+function press(el: El): void {
+  (el.props.onClick as (event: unknown) => void)({ currentTarget: null });
+}
+
+describe("the chat's bar (3.2)", () => {
+  const TAG = "4d1b7e0c93a5f268";
+
+  it("theBarIsTheWayBackTheTitleThePaneAndTheChatsOwnAddress", () => {
+    const done: string[] = [];
+    const [bar] = expand(ChatBar({ title: "archive-migrate", tag: TAG, onBack: () => done.push("back"), onPane: () => done.push("pane") })) as [El];
+    expect([bar.tag, bar.props.class, bar.props["data-testid"]]).toEqual(["header", "bar", "chat-bar"]);
+    expect(ids([bar])).toEqual(["chat-bar", "chat-back", "chat-title", "chat-pane", "chat-new-window"]);
+    const back = byTestId([bar], "chat-back"), pane = byTestId([bar], "chat-pane");
+    expect([back.tag, back.props["aria-label"], (back.children[0] as El).props["data-icon"]]).toEqual(["button", "Inbox", "back"]);
+    expect([pane.tag, pane.props["aria-label"], (pane.children[0] as El).props["data-icon"]]).toEqual(["button", "Pane", "pane"]);
+    // The title is the bar's one heading, one line, and no control.
+    const title = byTestId([bar], "chat-title");
+    expect([title.tag, title.props.class, textOf(title)]).toEqual(["h1", "bar-title", "archive-migrate"]);
+    press(back);
+    press(pane);
+    expect(done).toEqual(["back", "pane"]);
+    // The anchor opens the chat's own route in a tab of its own: an address this page made from the chat's tag, which no opener is handed to.
+    const anchor = byTestId([bar], "chat-new-window");
+    expect([anchor.tag, anchor.props.href, anchor.props.target, anchor.props.rel, anchor.props["aria-label"]])
+      .toEqual(["a", "/item/" + TAG, "_blank", "noopener", "Open in New Window"]);
+    expect(anchor.props.onClick).toBeUndefined();
+    expect(textOf(bar)).toBe("archive-migrate");
+  });
+
+  it("aChatWithNoPaneSessionHasNoPaneControl", () => {
+    const bar = expand(ChatBar({ title: "Chat", tag: TAG, onBack: () => undefined, onPane: null }));
+    expect(ids(bar)).toEqual(["chat-bar", "chat-back", "chat-title", "chat-new-window"]);
+  });
+
+  // The screen says what it shows of the chat, and stands its parts in the one order: the bar, what the frame pins under a bar, the list.
+  it("theScreenSaysWhichChatItShowsAndStandsTheBarThePinnedPartsAndTheListInOrder", () => {
+    const pinned = [h("div", { class: "freshness" }), h("div", { class: "strip" })];
+    const [screen] = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "doneForNow", writing: false, title: "archive-migrate", tag: TAG,
+      onBack: () => undefined, onPane: null, ...NO_PARTS, pinned, children: h("div", { class: "scroll chat-list" }) })) as [El];
+    expect([screen.tag, screen.props.class, screen.props["data-testid"]]).toEqual(["div", "chat", "chat"]);
+    expect([screen.props["data-item"], screen.props["data-listed"], screen.props["data-positron"], screen.props["data-bottom"], screen.props["data-writing"]])
+      .toEqual(["chat:e6f7a8b9-1794060000", "true", undefined, "doneForNow", undefined]);
+    expect((screen.children as El[]).map((el) => el.props.class)).toEqual(["bar", "freshness", "strip", "scroll chat-list"]);
+    expect(textOf(byTestId([screen], "chat-title"))).toBe("archive-migrate");
+    // A Positron chat that is not listed, before it has its model: it says so, and names no control under its composer.
+    const [bare] = expand(ChatRegion({ id: "chat:0a1b2c3d-1794000000", listed: false, positron: true, bottom: undefined, writing: false, title: "Positron item", tag: TAG,
+      onBack: () => undefined, onPane: null, ...NO_PARTS })) as [El];
+    expect([bare.props["data-listed"], bare.props["data-positron"], Object.keys(bare.props).includes("data-bottom")]).toEqual([undefined, "true", false]);
+    expect((bare.children as El[]).map((el) => el.props.class)).toEqual(["bar"]);
+    // While John writes, the composer having the focus, the screen says so.
+    const [writing] = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "send", writing: true, title: "archive-migrate", tag: TAG,
+      onBack: () => undefined, onPane: null, ...NO_PARTS })) as [El];
+    expect(writing.props["data-writing"]).toBe("true");
+  });
+
+  // The fix wave's W11: whether John writes is core's to decide (core/chat/writing.ts), of where the focus went and where a
+  // pointer came down. The screen's root hears both for everything in it, and hands on the part each landed on (part.ts).
+  it("theScreenHandsWhereTheFocusAndAPressLandedToItsHands", () => {
+    const told: string[] = [];
+    const [screen] = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "send", writing: true, title: "archive-migrate", tag: TAG,
+      onBack: () => undefined, onPane: null, onFocused: (part) => told.push("focus:" + part), onPressed: (part) => told.push("press:" + part),
+      onReleased: () => told.push("release") })) as [El];
+    // An element under the mark `part`, or under none.
+    const under = (part: string | null): unknown => ({ closest: (selector: string) => (part !== null && selector.includes('"' + part + '"')
+      ? { closest: () => null, getAttribute: () => part } : null) });
+    const hear = (name: string, event: unknown): void => (screen.props[name] as (event: unknown) => void)(event);
+    hear("onFocusIn", { target: under("composer") });
+    hear("onPointerDown", { target: under("list-control") });
+    hear("onPointerUp", { target: under("list-control") });
+    hear("onPointerDown", { target: under("bottom") });
+    hear("onPointerCancel", {});
+    hear("onPointerDown", { target: under(null) });
+    hear("onFocusIn", { target: null });
+    expect(told).toEqual(["focus:composer", "press:listControl", "release", "press:bottom", "release", "press:elsewhere", "focus:elsewhere"]);
+    // The screen hears nothing else of a pointer or the focus: the composer's own blur is its field's.
+    expect(Object.keys(screen.props).filter((name) => name.startsWith("on")).sort()).toEqual(["onFocusIn", "onPointerCancel", "onPointerDown", "onPointerUp"]);
+  });
+});
+
+describe("a message in each of its forms (4.13)", () => {
+  it("anAgentsMessageRunsUnderTheSessionsNameAndItsTimeWithItsQuestionSetApart", () => {
+    const message = sample("m-2001");
+    const [block] = drawn(entryOf(message)) as [El];
+    expect([block.tag, block.props.class, block.props["data-testid"], block.props["data-message-id"], block.props["data-from"], block.props["data-folded"]])
+      .toEqual(["article", "msg", "message", "m-2001", "agent", undefined]);
+    expect(ids([block])).toEqual(["message", "message-name", "message-time", "message-text", "message-ask"]);
+    expect([byTestId([block], "message-name").props.class, textOf(byTestId([block], "message-name"))]).toEqual(["msg-name", "archive-migrate"]);
+    // The time is the look's one element: the wire time, and the clock time in the screen's zone.
+    const time = byTestId([block], "message-time");
+    expect([time.tag, time.props.datetime, textOf(time)]).toEqual(["time", "2026-11-07T21:50:00.000Z", "21:50"]);
+    expect(textOf(drawn(entryOf(message), { timeZone: "America/Los_Angeles" }).flatMap((node) => withId([node], "message-time")))).toBe("13:50");
+    // The text before the question is drawn by its format, here Markdown's one paragraph, and the question after it, in bold, as sent.
+    const text = byTestId([block], "message-text");
+    expect((text.children as El[]).map((el) => [el.tag, el.props.class, textOf(el)])).toEqual([
+      ["p", undefined, "The 2025 archive is 41 GB in 312 files."], ["p", "msg-ask msg-plain", "Shall I migrate it tonight?"]]);
+    expect(String(text.props.class).split(" ")).toContain("msg-text");
+    expect(withId([block], "message-mark")).toEqual([]);
+    expect(tags([block])).toEqual(["article", "div", "p", "span", "time"]);
+  });
+
+  it("aQuestionIsNeverReadAsMarkdownAndATextWithNoneIsDrawnWhole", () => {
+    const asks = { ...sample("m-2001"), text: "Two ways.\n**Which** of `a` and [b](https://example.org/)?", ask: "**Which** of `a` and [b](https://example.org/)?" };
+    const [block] = drawn(entryOf(asks)) as [El];
+    const ask = byTestId([block], "message-ask");
+    expect([ask.children, textOf(ask)]).toEqual([["**Which** of `a` and [b](https://example.org/)?"], "**Which** of `a` and [b](https://example.org/)?"]);
+    expect(tags([block])).not.toContain("strong");
+    // A message that is its question alone draws nothing before it.
+    const alone = byTestId(drawn(entryOf({ ...asks, text: asks.ask })), "message-text");
+    expect((alone.children as El[]).map((el) => el.props["data-testid"])).toEqual(["message-ask"]);
+    // No question, or one the text does not end with on a line of its own: the text whole, by its format, and nothing in bold.
+    for (const ask of [null, "Two ways."]) {
+      const whole = drawn(entryOf({ ...asks, ask }));
+      expect(withId(whole, "message-ask"), String(ask)).toEqual([]);
+      expect(tags(whole), String(ask)).toContain("strong");
+    }
+  });
+
+  it("theTextIsDrawnByItsFormat", () => {
+    const markdown = byTestId(drawn(entryOf({ ...sample("m-995"), ask: null })), "message-text");
+    expect(tags([markdown])).toEqual(["a", "div", "li", "p", "span", "strong", "ul"]);
+    // Pane text keeps its lines in a `pre`, its characters as sent.
+    const pane = { ...sample("m-1007"), ask: null, text: "$ ls\n  a.txt   **b**\n" };
+    expect((byTestId(drawn(entryOf(pane)), "message-text").children as El[]).map((el) => [el.tag, el.children])).toEqual([["pre", ["$ ls\n  a.txt   **b**\n"]]]);
+    // Plain text, and a format this build does not know, is a paragraph that keeps its line breaks, and is never read as Markdown.
+    for (const format of ["plain", "rich-text"]) {
+      const plain = byTestId(drawn(entryOf({ ...sample("m-999"), format, text: "Day segments\nit **is**." })), "message-text");
+      expect((plain.children as El[]).map((el) => [el.tag, el.props.class, el.children]), format).toEqual([["p", "msg-plain", ["Day segments\nit **is**."]]]);
+    }
+    // The pane's question stands in bold after the pane text before it.
+    const asked = { ...sample("m-1007"), text: "$ ls\nWhich one?", ask: "Which one?" };
+    expect((byTestId(drawn(entryOf(asked)), "message-text").children as El[]).map((el) => [el.tag, textOf(el)])).toEqual([["pre", "$ ls"], ["p", "Which one?"]]);
+  });
+
+  it("theMarkStandsWhereTheMessageFollowsOtherInput", () => {
+    const [block] = drawn(entryOf({ ...sample("m-2001"), after_other_input: true })) as [El];
+    expect(ids([block]).slice(0, 4)).toEqual(["message", "message-name", "message-time", "message-mark"]);
+    expect(textOf(byTestId([block], "message-mark"))).toBe("after other input");
+  });
+
+  it("aSenderThisBuildDoesNotKnowHasNoNameOverItsMessage", () => {
+    const [block] = drawn(entryOf({ ...sample("m-999"), from: "robot" })) as [El];
+    expect([block.props["data-from"], ids([block])]).toEqual(["unknown", ["message", "message-time", "message-text"]]);
+    expect(textOf(block)).toBe("21:31Day segments it is.");
+  });
+
+  it("aFoldedMessageShowsItsFirstLinesAndShowMoreUntilJohnOpensIt", () => {
+    const long = sample("m-995"), { done, hands } = recorder();
+    const [block] = drawn(entryOf(long, true), hands) as [El];
+    expect([block.props["data-folded"], ids([block])]).toEqual(["true", ["message", "message-name", "message-time", "message-text", "show-more"]]);
+    const preview = foldedPreview(long.text!, long.format);
+    expect(preview).toHaveLength(3);
+    // One line each, as text: nothing of a preview is read as Markdown.
+    expect((byTestId([block], "message-text").children as El[]).map((el) => [el.tag, el.children])).toEqual(preview.map((line) => ["p", [line]]));
+    const more = byTestId([block], "show-more");
+    expect([more.tag, more.props.class, more.props["aria-expanded"], textOf(more)]).toEqual(["button", "btn btn--quiet", "false", "Show more"]);
+    press(more);
+    expect(done).toEqual(["more"]);
+    // Pane text folds to its first lines in the pane's own element.
+    const pane = { ...sample("m-1007"), ask: null, text: "one\ntwo\nthree\nfour" };
+    expect((byTestId(drawn(entryOf(pane, true)), "message-text").children as El[]).map((el) => [el.tag, el.children])).toEqual([["pre", ["one\ntwo\nthree"]]]);
+    // Opened, it is whole, with its question set apart, and says no more that it is folded.
+    const [whole] = drawn(entryOf(long, true), { opened: true }) as [El];
+    expect([whole.props["data-folded"], withId([whole], "show-more"), textOf(byTestId([whole], "message-ask"))]).toEqual([undefined, [], "Tell me what matters most to you."]);
+    expect(tags([whole])).toContain("ul");
+  });
+
+  it("aWithheldMessageDrawsItsNameAndItsTimeAlone", () => {
+    const [block] = drawn(entryOf({ ...sample("m-2001"), text: null, ask: null, withheld: true }, true)) as [El];
+    expect([ids([block]), textOf(block), block.props["data-folded"]]).toEqual([["message", "message-name", "message-time"], "archive-migrate21:50", undefined]);
+  });
+
+  it("johnsMessageIsHisWordsAsWrittenWithHerasLineUnderIt", () => {
+    const [block] = drawn(entryOf(sample("7d3e9c1a"))) as [El];
+    expect([block.tag, block.props.class, block.props["data-message-id"], block.props["data-from"]]).toEqual(["article", "msg", "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a", "john"]);
+    expect(ids([block])).toEqual(["message", "message-text", "delivery-line"]);
+    // Never read as Markdown: the one text node, as he wrote it.
+    const text = byTestId([block], "message-text");
+    expect([text.props.class, text.children]).toEqual(["msg-text", ["Take **day segments**, as in [archive layouts](https://example.com/archive-layouts)."]]);
+    // hera's line as it stands, in the muted default of a message that was delivered.
+    const line = byTestId([block], "delivery-line");
+    const delivery = all([block], (el) => el.props.class === "msg-delivery");
+    expect([textOf(line), delivery.length, delivery[0]?.props["data-tone"]]).toEqual(["Sent 13:25:05", 1, undefined]);
+    expect(tags([block])).toEqual(["article", "div", "span"]);
+  });
+
+  it("theDeliveryLinesToneIsItsStates", () => {
+    const john = sample("8e9f0a1b");
+    const tone = (state: string): unknown => all(drawn(entryOf({ ...john, delivery: { ...john.delivery!, state } })), (el) => el.props.class === "msg-delivery")[0]?.props["data-tone"];
+    expect(["sending", "sent", "held_unsent", "held_uncertain", "refused", "session_stopped", "a-new-state"].map(tone))
+      .toEqual([undefined, undefined, "attention", "attention", "danger", "danger", "attention"]);
+  });
+
+  it("undoAndSendAgainStandBesideTheLineWhereTheListOffersThem", () => {
+    const john = sample("8e9f0a1b"), { done, hands } = recorder();
+    expect(ids(drawn(entryOf(john)))).toEqual(["message", "message-text", "delivery-line"]);
+    const both = drawn(entryOf(john), { controls: { undo: true, sendAgain: true }, ...hands });
+    expect(ids(both)).toEqual(["message", "message-text", "delivery-line", "message-undo", "send-again"]);
+    const undo = byTestId(both, "message-undo"), again = byTestId(both, "send-again");
+    expect([undo.tag, textOf(undo), (undo.children[0] as El).props["data-icon"], undo.props.disabled]).toEqual(["button", "Undo", "undo", undefined]);
+    expect([again.tag, textOf(again), (again.children[0] as El).props["data-icon"], again.props.disabled]).toEqual(["button", "Send again", "send", undefined]);
+    // Each says that it is a write control of the list: a press on it while John writes does not end his writing (the fix wave's W11).
+    expect([undo.props["data-part"], again.props["data-part"]]).toEqual(["list-control", "list-control"]);
+    expect(textOf(byTestId(both, "delivery-line"))).toBe("Held: nothing sent");
+    press(undo);
+    press(again);
+    expect(done).toEqual(["undo", "again"]);
+    // While the list's controls wait, each is drawn waiting, and takes no press.
+    const waiting = drawn(entryOf(john), { controls: { undo: true, sendAgain: true }, busy: true });
+    for (const id of ["message-undo", "send-again"]) expect([byTestId(waiting, id).props.disabled, byTestId(waiting, id).props["aria-busy"]], id).toEqual([true, "true"]);
+    // A message with no line of hera's still shows the control it is offered; one with neither draws nothing under its text.
+    const bare = { ...john, delivery: { ...john.delivery!, line: null } };
+    expect(ids(drawn(entryOf(bare), { controls: { undo: false, sendAgain: true } }))).toEqual(["message", "message-text", "send-again"]);
+    expect(all(drawn(entryOf(bare)), (el) => el.props.class === "msg-delivery")).toEqual([]);
+    expect(ids(drawn(entryOf({ ...john, delivery: null })))).toEqual(["message", "message-text"]);
+  });
+
+  it("aDividerAndAMutedLineAreTheirWordsAlone", () => {
+    const entries = chatEntries(prose, "UTC");
+    const divider = entries.find((entry) => entry.type === "divider"), muted: ChatEntry = { type: "muted", id: "m-3000", text: "Another session sent a message" };
+    expect(divider).toEqual({ type: "divider", id: "m-1009", text: "Session restarted 22:10: new conversation" });
+    for (const entry of [divider!, muted]) {
+      const [line] = drawn(entry) as [El];
+      expect([line.tag, line.props.class, line.props["data-testid"], line.children], entry.type).toEqual(["p", "msg-divider", entry.type, [entry.type === "muted" ? muted.text : "Session restarted 22:10: new conversation"]]);
+      // It says which message it stands for, as a message does: the list's scroll finds each entry's row by that id.
+      expect(line.props["data-message-id"], entry.type).toBe(entry.type === "muted" ? "m-3000" : "m-1009");
+    }
+  });
+
+  // The words of each control and mark are core's (lines.ts), and no handler of a message waits: each is the press itself.
+  it("theMessageHoldsNoWordAndNoHookOfItsOwn", () => {
+    const text = readText("src/ui/chat/Message.tsx");
+    expect(text).not.toMatch(/use[A-Z]\w*\(|await|async/);
+    for (const word of ["L.afterOtherInput", "L.showMore", "L.undo", "L.sendAgain"]) expect(text, word).toContain(word);
+  });
+});
+
+describe("the chat's list", () => {
+  const sendAgain = (done: string[]) => (id: string) => (): void => {
+    done.push("again:" + id);
+  };
+
+  // The region, drawn for the handover chat's four, nothing opened and no control, unless `over` says otherwise.
+  function region(over: Partial<ListRegionProps> = {}): { nodes: Node[]; done: string[] } {
+    const done: string[] = [];
+    const nodes = expand(ListRegion({ entries: chatEntries(handover, "UTC"), liveLine: null, unloaded: null, name: "archive-migrate", timeZone: "UTC", origin: ORIGIN, atEnd: false,
+      opened: new Set(), rows: new Map(), waits: false, onShowMore: (id) => done.push("more:" + id), onUndo: () => done.push("undo"), sendAgain: sendAgain(done), ...over }));
+    return { nodes, done };
+  }
+
+  it("theListIsALogThatDrawsItsEntriesThenTheLiveLineThenItsEnd", () => {
+    const { nodes } = region({ liveLine: "Working: reading the checksums" });
+    const [list] = nodes as [El];
+    expect([list.tag, list.props.class, list.props["data-testid"], list.props.role, list.props.tabIndex, list.props["data-at-end"]])
+      .toEqual(["div", "scroll chat-list", "chat-list", "log", 0, undefined]);
+    expect((list.children as El[]).map((el) => el.props["data-testid"])).toEqual(["message", "message", "message", "message", "live-line", "chat-end"]);
+    expect(withId(nodes, "message").map((el) => [el.props["data-message-id"], el.props["data-from"]])).toEqual([
+      ["m-2001", "agent"], ["m-2002", "agent"], ["8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b", "john"], ["m-2004", "agent"]]);
+    // The live line: the working dot, which no reader's software is told of, and hera's words as they stand.
+    const live = byTestId(nodes, "live-line");
+    expect([live.tag, live.props.class, textOf(live)]).toEqual(["p", "msg-live", "Working: reading the checksums"]);
+    expect((live.children[0] as El).props).toEqual({ "class": "working-dot", "aria-hidden": "true" });
+    // The end is the list's lower margin: an empty element no reader's software is told of.
+    const end = byTestId(nodes, "chat-end");
+    expect([end.tag, end.props["aria-hidden"], end.children]).toEqual(["div", "true", []]);
+    // Without a live line the end follows the last entry; and a list that stands at its end says so.
+    expect((region().nodes[0] as El).children.map((el) => (el as El).props["data-testid"]).slice(-2)).toEqual(["message", "chat-end"]);
+    expect((region({ atEnd: true }).nodes[0] as El).props["data-at-end"]).toBe("true");
+  });
+
+  // The list's scroll measures a row for each entry (ui/chat/listScroll.ts),
+  // and finds it by the id its element carries: every entry's element is a
+  // child of the list and says its entry's id, in the list's order, and no
+  // other part of the list says one.
+  it("everyEntrysElementIsAChildOfTheListThatCarriesItsEntrysId", () => {
+    const entries = chatEntries(prose, "UTC");
+    expect(entries.map((entry) => entry.type)).toContain("divider");
+    const { nodes } = region({ entries, liveLine: "Working: reading the checksums" });
+    const [list] = nodes as [El];
+    const children = list.children as El[];
+    expect(children.slice(0, entries.length).map((el) => el.props["data-message-id"])).toEqual(entries.map((entry) => entryId(entry)));
+    expect(children.slice(entries.length).map((el) => [el.props["data-testid"], el.props["data-message-id"]])).toEqual([["live-line", undefined], ["chat-end", undefined]]);
+    const unloaded = region({ entries: [], unloaded: "Offline: opens when hera answers" });
+    expect(all(unloaded.nodes, (el) => el.props["data-message-id"] !== undefined)).toEqual([]);
+  });
+
+  it("eachMessageIsHandedItsOwnControlsItsOwnTapAndWhetherJohnOpenedIt", () => {
+    const john = "8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b";
+    const { nodes, done } = region({ rows: new Map([[john, { undo: false, sendAgain: true }]]) });
+    expect(withId(nodes, "send-again")).toHaveLength(1);
+    expect(withId(nodes, "message-undo")).toEqual([]);
+    press(byTestId(nodes, "send-again"));
+    expect(done).toEqual(["again:" + john]);
+    const held = region({ rows: new Map([[john, { undo: true, sendAgain: false }]]), waits: true });
+    expect([byTestId(held.nodes, "message-undo").props.disabled, withId(held.nodes, "send-again")]).toEqual([true, []]);
+    // A folded message's Show more names that message, and one John opened is drawn whole.
+    const folded = chatEntries(discussion, "UTC");
+    expect(folded.filter((entry) => entry.type === "message" && entry.folded).map((entry) => entry.type === "message" && entry.message.message_id)).toEqual(["m-995"]);
+    const shut = region({ entries: folded });
+    press(byTestId(shut.nodes, "show-more"));
+    expect(shut.done).toEqual(["more:m-995"]);
+    const open = region({ entries: folded, opened: new Set(["m-995"]) });
+    expect([withId(open.nodes, "show-more"), withId(open.nodes, "message").map((el) => el.props["data-folded"])]).toEqual([[], [undefined, undefined, undefined, undefined, undefined, undefined]]);
+  });
+
+  it("aChatThatCouldNotBeOpenedShowsItsOneLineInTheListsPlace", () => {
+    const { nodes } = region({ entries: [], unloaded: "Offline: opens when hera answers" });
+    expect((nodes[0] as El).children.map((el) => (el as El).props["data-testid"])).toEqual(["chat-unloaded", "chat-end"]);
+    const line = byTestId(nodes, "chat-unloaded");
+    expect([line.tag, line.props.class, textOf(line)]).toEqual(["p", "empty", "Offline: opens when hera answers"]);
+    expect(withId(region().nodes, "chat-unloaded")).toEqual([]);
+  });
+
+  // The list's wiring, read from its text and the screen's: the record is
+  // handed what each render drew; Send again's listener is the tap helper's,
+  // so that what the list had drawn is taken before anything else; a write of
+  // the list's is begun through the list's controls, inside the act, after
+  // the tap is taken; and every Undo on a chat is the session's own.
+  it("theListAndTheScreenHandEachPressToCoresOwnHands", () => {
+    const list = readText("src/ui/chat/MessageList.tsx"), screen = readText("src/ui/chat/ChatScreen.tsx");
+    expect(list).toContain("sendAgain={(messageId) => atTap(drawn, (tap) => props.onSendAgain(messageId, tap))}");
+    // The write is begun before the list goes to its end: that move begins the controls' wait anew, which would refuse the very write whose tap brought it.
+    expect(screen).toContain("void controls.run(() => model.resend(messageId, tap));\n    toEnd();");
+    // Undo under a message is begun through the list's controls, and goes back only while this screen still shows the chat, as the strip's Undo
+    // does: asked once the Undo has its answer, by core's one function (the fix wave's m7).
+    expect(screen).toContain("const undo = (): void => void controls.run(() => thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack()));");
+    expect(screen).not.toMatch(/if \(await session\.undoInChat\(/);
+    expect(screen.match(/thenIfStillShown\(session\.undoInChat\(id, beneath\), shows, \(\) => page\.current\.onBack\(\)\)/g)).toHaveLength(2);
+    expect(screen).not.toMatch(/flow\.undo\(|\.heldChat\(/);
+    // One model for a chat, taken when the screen comes and given back once when it goes, read when it is taken; one record, one list and one set of controls for a session's chat.
+    expect(screen.match(/session\.openChat\(/g)).toHaveLength(1);
+    expect(screen.match(/session\.closeChat\(/g)).toHaveLength(1);
+    expect(screen).toContain("void made.load();");
+    // A personal chat is read again when the page may show Positron text again; a Positron chat on a screen is the session's to read again (session.test.ts).
+    expect(screen).toContain("if (shows && !model.chat.positron) void model.load();");
+    // That John has seen the chat is noted once for a model, after a drawing that lists it.
+    expect(screen).toContain("if (model === null || !listed || seen.current === model) return;\n    seen.current = model;\n    void model.markSeen();");
+    // Before the chat has its model the title is the fixed one, and after it the model's, which is never a Positron chat's own.
+    expect(screen).toContain("const title = view?.navigationTitle ?? titleBeforeLoading(chat.positron);");
+    for (const made of ["new DrawnList()", "new ChatList(now)", "new ListControls({"]) expect(screen, made).toContain(made);
+    // What the list's controls offer and whether they wait is asked in the drawing, of core's record, and the list is handed both as the record
+    // gave them: its controls are drawn waiting by core's answer and nothing else (the fix wave's m23).
+    expect(screen).toContain("const offered = controls.drawn(entries, strip, id);");
+    expect(screen).toContain("rows={offered.rows} waits={offered.waits}");
+    expect(screen.match(/\bwaits=\{/g)).toEqual(["waits={", "waits={"]);
+    expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits}");
+    expect(screen).not.toMatch(/offersUndoOfHold|delivery\.resend/);
+    expect(list).not.toMatch(/offersUndoOfHold|delivery\.resend/);
+  });
+
+  // The wiring of the list's scroll, read from the list's text and the
+  // screen's: one adapter for the record of where the list stands, attached
+  // to the list's element and let go with it; John's acts take the list to
+  // its end through it; and what it tells the screen goes to core's own
+  // hands. What the adapter does with an element is held by cases that run
+  // it (listScroll.test.ts), and what it is told to do by core's
+  // (core/chat/scroll.test.ts).
+  it("theListsScrollIsOneAdapterForTheRecordAndTheScreenHandsItsWordsOn", () => {
+    const list = readText("src/ui/chat/MessageList.tsx"), screen = readText("src/ui/chat/ChatScreen.tsx");
+    expect(list.match(/attachListScroll\(el, list, \{/g)).toHaveLength(1);
+    expect(list).toContain('rows: () => rowBoxes(el.querySelectorAll<HTMLElement>(":scope > *")),');
+    // The adapter is the record's: made anew for another chat's or another session's record, and its listeners and its observer go with it.
+    expect(list).toMatch(/return \(\) => \{\n\s+made\.dispose\(\);\n\s+if \(held\.current === made\) held\.current = null;\n\s+\};\n\s+\}, \[list, listRef, held\]\);/);
+    expect(list).toContain("const first = useMemo(() => new FirstListed(), [list]);");
+    expect(list).toContain("if (first.drawn(listed)) scroll.opened(firstUnread);\n    scroll.committed();");
+    // What the adapter tells is handed on as the latest drawing's props have it.
+    for (const told of ["onNearTop: () => latest.current.onNearTop(),", "onStanding: (atEnd) => latest.current.onStanding(atEnd),", "onMoved: () => latest.current.onMoved(),"])
+      expect(list, told).toContain(told);
+    // The screen: John's acts go to the list's end by the adapter, and by nothing else.
+    expect(screen).toContain("const toEnd = (): void => scroll.current?.acted();");
+    expect(screen.match(/\.acted\(\)/g)).toHaveLength(1);
+    expect(screen.match(/toEnd\(\);/g)).toHaveLength(4);
+    expect(screen.match(/onFocus=\{toEnd\}/g)).toHaveLength(1);
+    // Where reading resumes is the model's word; earlier messages are the model's to read; whether the list stands at its end is drawn from what the adapter said of this record; and a move of the list is told to the list's write controls.
+    expect(screen).toContain("firstUnread={view?.firstUnreadId ?? null}");
+    expect(screen).toContain("onNearTop={() => void model?.loadEarlier()}");
+    expect(screen).toContain("const standing = useMemo(() => signal(false), [list]);");
+    expect(screen).toContain("atEnd={standing.value}");
+    expect(screen).toMatch(/onStanding=\{\(atEnd\) => \{\n\s+standing\.value = atEnd;\n\s+\}\}/);
+    expect(screen).toContain("onMoved={() => controls.moved()}");
+    expect(screen).toContain("list={list} scroll={scroll}");
+    // The list's write controls also follow the clock of the bottom of the model drawn, and follow it no longer once the screen has another (the fix wave's W10).
+    expect(screen).toContain("useEffect(() => (model === null ? undefined : controls.follow(model.still)), [controls, model]);");
+    expect(screen.match(/controls\.follow\(/g)).toHaveLength(1);
+  });
+});
+
+// The pinned bottom (the system design's S7.2 and S7.4; the look-and-feel
+// addendum, 4.2, 4.5 and section 8; the chat plan's Task 15): what each
+// part draws from the model's view. What a press does is the screen's to
+// wire to core; here each control is shown to hand its press on, and to
+// take none while it waits.
+describe("the chat's pinned bottom", () => {
+  const CHAT = "chat:e6f7a8b9-1794060000", PAGE = "page:fedcba9876543210fedcba9876543210";
+
+  // A listed chat that takes text, its composer empty, with the keys of `over` in place of its own.
+  function viewOf(over: Partial<ChatView> = {}): ChatView {
+    return { id: CHAT, title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false, entries: chatEntries(handover, "UTC"),
+      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false,
+      sendWaits: false, ...over };
+  }
+
+  // The bottom drawn for `view`, nothing of John's own to reply with and no write under way unless `over` says otherwise, and what its controls were asked to do.
+  function bottom(view: ChatView, over: Partial<ChatBottomProps> = {}): { nodes: Node[]; done: string[]; blurs: unknown[] } {
+    const done: string[] = [], blurs: unknown[] = [];
+    const note = (word: string) => (): void => {
+      done.push(word);
+    };
+    const nodes = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, tapWord: (word) => note("word:" + word), onSend: note("send"),
+      onTyped: (text) => {
+        done.push("typed:" + text);
+        return text;
+      }, onFocus: note("focus"), onBlur: (event) => {
+        done.push("blur");
+        blurs.push(event);
+      }, onLeave: note("leave"), onNext: note("next"), onNotAQuestion: note("noise"), onPane: note("pane"), ...over }));
+    return { nodes, done, blurs };
+  }
+
+  // Whether the control `el` takes a press, and whether it says it waits.
+  const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
+
+  it("anEmptyComposerStandsOverDoneForNowAndSendTakesNoPress", () => {
+    const { nodes, done } = bottom(viewOf());
+    const [root] = nodes as [El];
+    expect([root.tag, root.props.class, root.props["data-testid"]]).toEqual(["div", "chat-bottom", "chat-bottom"]);
+    // The bottom's root and the composer's field say which part of the chat they are, and nothing else in the bottom does (the fix wave's W11).
+    expect(all(nodes, (el) => el.props["data-part"] !== undefined).map((el) => [el.props["data-testid"], el.props["data-part"]])).toEqual([["chat-bottom", "bottom"], ["composer", "composer"]]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-line", "done-for-now"]);
+    // The composer: a text area of the look's field, named, of one row while it holds one line, with the draft as its text.
+    const composer = byTestId(nodes, "composer");
+    expect([composer.tag, composer.props.class, composer.props["aria-label"], composer.props.rows, composer.props.value]).toEqual(["textarea", "field", "Message", 1, ""]);
+    // Send is named, and takes no press unless the bottom offers it.
+    const send = byTestId(nodes, "send");
+    expect([send.tag, send.props.class, textOf(send), (send.children[0] as El).props["data-icon"], held(send)]).toEqual(["button", "btn btn--primary", "Send", "send", [true, undefined]]);
+    // The line keeps its place, with nothing in it, where a reader's software hears what comes.
+    const line = byTestId(nodes, "chat-line");
+    expect([line.tag, line.props.class, line.props.role, line.children]).toEqual(["p", "field-status chat-line", "status", []]);
+    // Done for now, by the view's own title, which says what it writes.
+    const leave = byTestId(nodes, "done-for-now");
+    expect([leave.tag, textOf(leave), leave.props["data-leave"], held(leave)]).toEqual(["button", "Done for now", "done", [undefined, undefined]]);
+    press(leave);
+    expect(done).toEqual(["leave"]);
+    // The composer and what is under it stand in the look's panel, under the strips; over them stands the region of the pinned
+    // questions, which is always there and holds nothing while none is pinned.
+    expect((root.children as El[]).map((el) => [el.tag, el.props.class])).toEqual([["div", "chat-pins"], ["div", "replies"], ["section", "panel"]]);
+    expect([(root.children[0] as El).props["data-testid"], (root.children[0] as El).children]).toEqual(["chat-pins", []]);
+    expect(((root.children[2] as El).children as El[]).map((el) => el.props.class)).toEqual(["chat-compose", "field-status chat-line", "chat-acts"]);
+  });
+
+  it("aComposerThatHoldsTextOffersSendAndNothingUnderIt", () => {
+    const { nodes, done, blurs } = bottom(viewOf({ draft: "Skip them\nand migrate.", bottom: { type: "send" }, line: "Not sent \u00B7 Send" }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-line"]);
+    const composer = byTestId(nodes, "composer"), send = byTestId(nodes, "send");
+    expect([composer.props.value, composer.props.rows, held(send), textOf(byTestId(nodes, "chat-line"))]).toEqual(["Skip them\nand migrate.", 2, [undefined, undefined], "Not sent \u00B7 Send"]);
+    press(send);
+    (composer.props.onFocus as () => void)();
+    // The field's blur is handed on with its event, which says what took the focus.
+    const blur = { relatedTarget: null };
+    (composer.props.onBlur as (event: unknown) => void)(blur);
+    expect(done).toEqual(["send", "focus", "blur"]);
+    expect(blurs).toEqual([blur]);
+    // The rows follow the lines, to six and no further.
+    expect(byTestId(bottom(viewOf({ draft: "1\n2\n3\n4\n5\n6\n7\n8", bottom: { type: "send" } })).nodes, "composer").props.rows).toBe(6);
+    // While a send of the bottom's is under way Send is drawn waiting, and takes no second press.
+    expect(held(byTestId(bottom(viewOf({ draft: "x", bottom: { type: "send" } }), { sending: true }).nodes, "send"))).toEqual([true, "true"]);
+    // Send is John's own text's, and is not held by the bottom's wait.
+    expect(held(byTestId(bottom(viewOf({ draft: "x", bottom: { type: "send" }, waits: true })).nodes, "send"))).toEqual([undefined, undefined]);
+    // It is drawn waiting where core's view says that Send itself waits: the model has just joined a text to one the composer held (the fix wave's W7).
+    expect(held(byTestId(bottom(viewOf({ draft: "x\ny", bottom: { type: "send" }, waits: true, sendWaits: true })).nodes, "send"))).toEqual([true, "true"]);
+    expect(held(byTestId(bottom(viewOf({ draft: "x\ny", bottom: { type: "send" }, sendWaits: true })).nodes, "send"))).toEqual([true, "true"]);
+  });
+
+  it("theFieldsInputIsTheModelsToTakeAndWhatTheModelKeptIsWhatTheFieldShows", () => {
+    const taken: string[] = [];
+    const composer = byTestId(expand(Composer({ draft: "", sendable: false, sending: false, sendWaits: false, onTyped: (text) => {
+      taken.push(text);
+      return text.replace("\uD83D", "");
+    }, onFocus: () => undefined, onBlur: () => undefined, onSend: () => undefined })), "composer");
+    const input = composer.props.onInput as (event: unknown) => void;
+    // A text the model keeps as typed is left in the field as it is.
+    const plain = { value: "Skip them" };
+    input({ currentTarget: plain });
+    expect([taken, plain.value]).toEqual([["Skip them"], "Skip them"]);
+    // A text the model keeps otherwise, as one with half of a surrogate pair dropped, is written back, so that what John sees is what is sent.
+    const cut = { value: "Skip \uD83D them" };
+    input({ currentTarget: cut });
+    expect([taken.at(-1), cut.value]).toEqual(["Skip \uD83D them", "Skip  them"]);
+    // An event of no field is none.
+    input({ currentTarget: null });
+    input({ currentTarget: { value: 3 } });
+    expect(taken).toHaveLength(2);
+    // Return is the field's own: nothing of the composer hears a key.
+    expect(Object.keys(composer.props).filter((name) => /^onKey/i.test(name))).toEqual([]);
+  });
+
+  it("nextStandsUnderAComposerThatAMessageJustLeftAndWaitsWithTheBottom", () => {
+    const { nodes, done } = bottom(viewOf({ bottom: { type: "next" } }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-line", "chat-next"]);
+    const next = byTestId(nodes, "chat-next");
+    expect([next.tag, next.props.class, textOf(next), held(next)]).toEqual(["button", "btn btn--primary", "Next", [undefined, undefined]]);
+    press(next);
+    expect(done).toEqual(["next"]);
+    // The bottom has just moved (D4): what stands under the composer is drawn waiting, and takes no press.
+    expect(held(byTestId(bottom(viewOf({ bottom: { type: "next" }, waits: true })).nodes, "chat-next"))).toEqual([true, "true"]);
+    expect(held(byTestId(bottom(viewOf({ waits: true })).nodes, "done-for-now"))).toEqual([true, "true"]);
+  });
+
+  it("theChatsOwnChipsStandOverTheComposerEachAButtonOfItsWord", () => {
+    const { nodes, done } = bottom(viewOf({ quickReplies: ["Yes", "No"] }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "chips", "chip", "chip", "replies", "composer", "send", "chat-line", "done-for-now"]);
+    const row = byTestId(nodes, "chips"), chips = withId(nodes, "chip");
+    expect([row.tag, row.props.class]).toEqual(["div", "chips"]);
+    expect(chips.map((el) => [el.tag, el.props.class, el.props.type, el.props["data-word"], textOf(el), held(el)])).toEqual([
+      ["button", "btn chip", "button", "Yes", "Yes", [undefined, undefined]], ["button", "btn chip", "button", "No", "No", [undefined, undefined]]]);
+    press(chips[1]!);
+    expect(done).toEqual(["word:No"]);
+    // The chips wait with the bottom, and while a send of the bottom's is under way: all of them together.
+    for (const over of [{ view: viewOf({ quickReplies: ["Yes", "No"], waits: true }) }, { view: viewOf({ quickReplies: ["Yes", "No"] }), sending: true }])
+      expect(withId(bottom(over.view, { sending: over.sending === true }).nodes, "chip").map(held)).toEqual([[true, "true"], [true, "true"]]);
+    // With no word there is no row.
+    expect(expand(Chips({ words: [], busy: false, tap: () => () => undefined }))).toEqual([]);
+  });
+
+  // The fix wave's W3: after hera's 202 John's message stands in the list in its hold, and the chat's own chips are drawn
+  // waiting through it, by core's one word (`chipsWait`), which the bottom asks and nothing else.
+  it("theChatsOwnChipsAreDrawnWaitingWhileTheListShowsJohnsMessageInItsHold", () => {
+    const johns = handover[2]!;
+    const inHold = chatEntries([...handover.slice(0, 2), { ...johns, delivery: { ...johns.delivery!, state: "in_hold" } }], "UTC");
+    const sentOn = chatEntries([...handover.slice(0, 2), { ...johns, delivery: { ...johns.delivery!, state: "sent" } }], "UTC");
+    expect(withId(bottom(viewOf({ quickReplies: ["Yes", "No"], bottom: { type: "next" }, entries: inHold })).nodes, "chip").map(held)).toEqual([[true, "true"], [true, "true"]]);
+    expect(withId(bottom(viewOf({ quickReplies: ["Yes", "No"], bottom: { type: "next" }, entries: sentOn })).nodes, "chip").map(held)).toEqual([[undefined, undefined],
+      [undefined, undefined]]);
+    const source = readText("src/ui/chat/ChatBottom.tsx");
+    expect(source).toContain("<Chips words={view.quickReplies} busy={chipsWait(view, props.sending)} tap={props.tapWord} />");
+    expect(source).not.toMatch(/showsAHold|entries/);
+  });
+
+  it("johnsOwnRepliesAreAGroupOfChipsThatIsAlwaysThereAndHoldsNothingWithNoReply", () => {
+    const empty = expand(Replies({ words: [], disabled: false, tap: () => () => undefined }));
+    expect(empty).toEqual([{ tag: "div", props: { "class": "replies", "role": "group", "aria-label": "Quick replies", "data-testid": "replies" }, children: [] }]);
+    const { nodes, done } = bottom(viewOf(), { replies: { words: ["Go ahead", "Not now"], disabled: false } });
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "reply", "reply", "composer", "send", "chat-line", "done-for-now"]);
+    const replies = withId(nodes, "reply");
+    expect(replies.map((el) => [el.tag, el.props.class, el.props["data-word"], textOf(el), el.props.disabled])).toEqual([
+      ["button", "btn chip", "Go ahead", "Go ahead", undefined], ["button", "btn chip", "Not now", "Not now", undefined]]);
+    press(replies[0]!);
+    expect(done).toEqual(["word:Go ahead"]);
+    // Where core says they take no tap, every one is disabled, and stands all the same.
+    const off = withId(bottom(viewOf({ draft: "x", bottom: { type: "send" } }), { replies: { words: ["Go ahead", "Not now"], disabled: true } }).nodes, "reply");
+    expect(off.map((el) => [el.props["data-word"], el.props.disabled])).toEqual([["Go ahead", true], ["Not now", true]]);
+  });
+
+  it("aChatThatTakesNoTextHasItsLineTheReasonThePaneAndItsLeavingInTheComposersPlace", () => {
+    const reason = "Chat with this session in the pane for now.";
+    const { nodes, done } = bottom(viewOf({ bottom: { type: "needsPane", reason }, line: "Answer in the pane." }));
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "done-for-now"]);
+    expect(textOf(byTestId(nodes, "chat-line"))).toBe("Answer in the pane.");
+    // The reason is the look's quote, in the attention's tone, under its heading.
+    const quote = all(nodes, (el) => el.props.class === "quote")[0]!;
+    expect([quote.props["data-tone"], (quote.children as El[]).map((el) => [el.props.class, textOf(el)])]).toEqual(["attention", [["label", "Answer in the pane"], [undefined, reason]]]);
+    const pane = byTestId(nodes, "chat-bottom-pane");
+    expect([pane.props.class, textOf(pane), (pane.children[0] as El).props["data-icon"]]).toEqual(["btn btn--primary", "Pane", "pane"]);
+    press(pane);
+    press(byTestId(nodes, "done-for-now"));
+    expect(done).toEqual(["pane", "leave"]);
+    // A chat by its id is never marked as no question (C3.3): the control is not there.
+    expect(withId(nodes, "chat-noise")).toEqual([]);
+    // A chat with no pane session has no Pane button.
+    expect(withId(bottom(viewOf({ bottom: { type: "needsPane", reason } }), { onPane: null }).nodes, "chat-bottom-pane")).toEqual([]);
+  });
+
+  it("aPageThatIsAChatByItsKindOffersNotAQuestionAndMarkRead", () => {
+    const page = viewOf({ id: PAGE, listed: false, entries: [], bottom: { type: "needsPane", reason: "Answer in the pane." }, leaveTitle: "Mark read" });
+    const { nodes, done } = bottom(page);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "chat-noise", "done-for-now"]);
+    const noise = byTestId(nodes, "chat-noise"), leave = byTestId(nodes, "done-for-now");
+    expect([noise.props.class, textOf(noise), held(noise)]).toEqual(["btn btn--quiet", "Not a question", [undefined, undefined]]);
+    expect([textOf(leave), leave.props["data-leave"]]).toEqual(["Mark read", "read"]);
+    press(noise);
+    press(leave);
+    expect(done).toEqual(["noise", "leave"]);
+    // Both writes wait with the bottom.
+    const waiting = bottom({ ...page, waits: true }).nodes;
+    expect([held(byTestId(waiting, "chat-noise")), held(byTestId(waiting, "done-for-now"))]).toEqual([[true, "true"], [true, "true"]]);
+  });
+
+  it("theConfirmationIsASheetThatAsksInHerasWordsAndOpensOnCancel", () => {
+    const done: string[] = [];
+    const dialog = (prompt: NonNullable<ChatView["prompt"]>, waits: boolean = false) => ConfirmDialog({ prompt, waits, onSend: () => done.push("send"),
+      onCancel: () => done.push("cancel") });
+    const given = (node: { props: unknown }): Record<string, unknown> => node.props as Record<string, unknown>;
+    const command = dialog({ type: "command" });
+    // The look's one sheet, of a kind of its own, named, which opens with the focus on Cancel, so that Return confirms nothing; Escape, the scrim and Close cancel.
+    expect([command.type === Sheet, given(command).kind, given(command).title, given(command).focus, given(command).opener]).toEqual([true, "confirm", "Confirm", "confirm-cancel", null]);
+    (given(command).onClose as () => void)();
+    expect(done.splice(0)).toEqual(["cancel"]);
+    const body = expand(given(command).children), acts = expand(given(command).actions);
+    expect(ids(body)).toEqual(["confirm", "confirm-question"]);
+    expect([byTestId(body, "confirm").props["data-prompt"], textOf(byTestId(body, "confirm-question"))]).toEqual(["command", "Send as a command?"]);
+    expect(ids(acts)).toEqual(["confirm-cancel", "confirm-send"]);
+    expect([textOf(byTestId(acts, "confirm-cancel")), textOf(byTestId(acts, "confirm-send")), byTestId(acts, "confirm-send").props.class]).toEqual(["Cancel", "Send", "btn btn--danger"]);
+    press(byTestId(acts, "confirm-send"));
+    press(byTestId(acts, "confirm-cancel"));
+    expect(done).toEqual(["send", "cancel"]);
+    // A steward's control is asked for by what it does, in hera's words.
+    const control = expand(given(dialog({ type: "control", name: "pause", effect: "pause ingest-steward: it stops nudging and offering" })).children);
+    expect([byTestId(control, "confirm").props["data-prompt"], textOf(byTestId(control, "confirm-question"))]).toEqual([
+      "control", "Confirm: pause ingest-steward: it stops nudging and offering."]);
+    // hera's answer brought the sheet, no press of John's: its Send waits with the bottom, drawn as waiting, and is free once the
+    // view says the wait is over. Cancel starts no write and never waits: the focus the sheet opens with has a control to stand on.
+    const state = (of: Node[]): unknown[] => [held(byTestId(of, "confirm-cancel")), held(byTestId(of, "confirm-send"))];
+    expect(state(expand(given(dialog({ type: "command" }, true)).actions))).toEqual([[undefined, undefined], [true, "true"]]);
+    expect(state(expand(given(dialog({ type: "control", name: "pause", effect: "pause" }, true)).actions))).toEqual([[undefined, undefined], [true, "true"]]);
+    expect(state(acts)).toEqual([[undefined, undefined], [undefined, undefined]]);
+  });
+
+  // The screen's wiring of the bottom, read from its text: each press goes
+  // to core's own hands, which cases of their own run (the tap, the bottom's
+  // writes, the model's sends, the leaving and the going on, what stands
+  // over the chat, the chat's keys).
+  it("theScreenHandsEachPressOfTheBottomToCoresOwnHands", () => {
+    const screen = readText("src/ui/chat/ChatScreen.tsx");
+    // Every control that sends takes what the list had drawn first, through the one helper, and begins its write through the bottom's record, inside the act.
+    expect(screen).toContain("const send = atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n    void writes.run(() => model.send(tap));\n  });");
+    expect(screen).toContain("void writes.run(() => thenIfStillShown(model.sendThenNext(tap), shows, goOn));");
+    expect(screen).toContain("const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n    void writes.run(() => model.sendQuickReply(word, tap));\n  });");
+    expect(screen.match(/atTap\(drawn, /g)).toHaveLength(3);
+    // No send is made but in such an act: the model's three sends are named once each, and the key's hands are the buttons' own listeners.
+    for (const sent of [/model\.send\(/g, /model\.sendThenNext\(/g, /model\.sendQuickReply\(/g]) expect(screen.match(sent), String(sent)).toHaveLength(1);
+    expect(screen).toMatch(/chatKey\(action, \{ bottom: view\?\.bottom\.type \?\? null, over: over\.kind\(\) \}, \{\n\s+send,\n\s+sendAndNext,\n\s+next: goOn,/);
+    expect(screen).toContain("tapWord={tapWord} onSend={send}");
+    // A confirmation's Send takes no tap: the message keeps what its first tap took (7.7 point 4).
+    // It waits with the bottom: whether it does is the view's word in this drawing, core's, and no effect's.
+    expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits} onSend={() => void writes.run(() => model.confirmPrompt())}\n          onCancel={() => model.cancelPrompt()} />");
+    // The leaving and Not a question are core's one function, as is where the chat goes on to, which writes no entry of the history.
+    expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "leave", goOn);');
+    expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "notAQuestion", goOn);');
+    expect(screen).toContain('if (goesOn(page.current.state) === "back") page.current.onBack();\n    else page.current.onNext();');
+    expect(screen).toContain("onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onPane={props.onPane} />");
+    // The strip's Undo and Z are the session's Undo on a chat, and go back only while this screen still shows the chat.
+    expect(screen).toContain("const undoLatest = (): void => void thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack());");
+    expect(screen).toContain("const shows = (): boolean => stands.current && page.current.session === session && page.current.chat.id === id;");
+    // What stands over the chat is core's record, over the model drawn: asked in each drawing, under the cover of a hidden page too, and told when the cover
+    // comes, and when hera asks for a confirmation, which it cancels where one stands behind a pinned question's sheet (the fix wave's m26).
+    expect(screen).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(questions, props.hidden);");
+    expect(screen).toMatch(/useEffect\(\(\) => \{\n\s+if \(hidden\) over\.covered\(\);\n\s+else over\.behind\(\);\n\s+\}, \[hidden, over, prompted\]\);/);
+    expect(screen).toContain("prompt: () => live.current?.view.get().prompt ?? null,\n    cancel: () => live.current?.cancelPrompt(),");
+    expect(screen).toContain("shut: () => over.shut(),");
+    // The detail's taker finds this screen while it stands, reads what stands over the chat off that record, and whether the list has the focus off the document.
+    expect(screen).toContain("covers: () => over.covers(),\n      listFocused: () => listEl.current !== null && document.activeElement === listEl.current,\n      act: (action) => taking.current(action),");
+    expect(screen).toContain("keys.current = taker;");
+    expect(screen).toContain("if (keys.current === taker) keys.current = null;");
+    // John's own replies are core's to give, of his list as the session's settings hold it; the composer's text is the model's, and its focus says that he writes.
+    expect(screen).toContain("const replies = view === null ? NO_REPLIES : ownReplies(view, offersOptions(questions), ownList, sending);");
+    expect(screen).toContain("const ownList = signalOf(session.settings).value.quick_replies;");
+    expect(screen).toContain("model.typed(text);\n            return model.view.get().draft;");
+    // Whether John writes is core's record's to say (core/chat/writing.ts; the fix wave's W11): one for a session's chat, asked
+    // in each drawing with whether the chat takes text, and told where the focus and each press landed, by the part of the
+    // chat it stands in. The composer's focus takes the list to its end; its blur says what took the focus. No effect and no
+    // signal of the screen's own decides it.
+    expect(screen).toContain("const writing = useMemo(() => new Writing(), [session, id]);");
+    expect(screen).toContain("void signalOf(writing.changes).value;\n  const johnWrites = writing.drawn(takesText);");
+    expect(screen).toContain("onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}");
+    expect(screen).toContain("onFocus={toEnd} onBlur={(event) => writing.blurred(takerOf(event.relatedTarget))}");
+    expect(screen).toContain("writing={johnWrites}");
+    expect(screen).not.toMatch(/useSignal\(false\)|writing\.value/);
+    expect(screen.match(/new Writing\(/g)).toHaveLength(1);
+    // A pointer lifted outside the chat's root is heard on the window for as long as the screen stands, and the record is told
+    // of it as of a lift inside (the residual round's E3): the listeners are put on and taken off together, for the record in force.
+    expect(screen).toMatch(new RegExp("useEffect\\(\\(\\) => \\{\\n\\s+const lifted = \\(\\): void => writing\\.released\\(\\);\\n"
+      + '\\s+window\\.addEventListener\\("pointerup", lifted\\);\\n\\s+window\\.addEventListener\\("pointercancel", lifted\\);\\n'
+      + '\\s+return \\(\\) => \\{\\n\\s+window\\.removeEventListener\\("pointerup", lifted\\);\\n\\s+window\\.removeEventListener\\("pointercancel", lifted\\);\\n'
+      + "\\s+\\};\\n\\s+\\}, \\[writing\\]\\);"));
+    expect(screen.match(/window\.(add|remove)EventListener\(/g)).toHaveLength(4);
+    expect(screen.match(/writing\.(focused|pressed|released|blurred|drawn)\(/g)).toHaveLength(6);
+    // One record of the bottom's writes and one of what stands over the chat, for a session's chat, each let go with the screen.
+    for (const made of ["new BottomWrites()", "new ChatOver<HTMLElement>(session.purges, {"]) expect(screen, made).toContain(made);
+    for (const gone of ["useEffect(() => () => writes.gone(), [writes]);", "useEffect(() => () => over.gone(), [over]);"]) expect(screen, gone).toContain(gone);
+  });
+
+  // No part of the bottom keeps anything or waits for anything: each is its props' drawing, and every word is core's.
+  it("theBottomsPartsHoldNoHookAndNoWordOfTheirOwn", () => {
+    for (const file of ["ChatBottom.tsx", "Composer.tsx", "Chips.tsx", "ConfirmDialog.tsx"]) {
+      const text = readText("src/ui/chat/" + file);
+      expect(text, file).not.toMatch(/use[A-Z]\w*\(|await|async|onKey/);
+    }
+    for (const word of ["L.next", "L.pane", "L.notAQuestionAction", "L.answerInThePaneHeading"]) expect(readText("src/ui/chat/ChatBottom.tsx"), word).toContain(word);
+    for (const word of ["L.message", "L.send"]) expect(readText("src/ui/chat/Composer.tsx"), word).toContain(word);
+    expect(readText("src/ui/chat/Chips.tsx")).toContain("L.quickReplies");
+    for (const word of ["L.confirm", "L.cancel", "L.send", "promptQuestion(prompt)"]) expect(readText("src/ui/chat/ConfirmDialog.tsx"), word).toContain(word);
+  });
+});
+
+// The questions pinned over the composer (the system design's S7.1, S7.2 and
+// S6.8; the chat plan's Task 17): each on the item screen's own panel, in a
+// box that says which question it is, which bar it shows and whether it is
+// collapsed. Which questions, on which version, with which bar and whether
+// their controls wait is core's (core/chat/questions.ts, held by its cases);
+// here each panel is shown to draw what it is handed and to hand each press
+// on.
+describe("the questions pinned over a chat's composer", () => {
+  const POLL = "qna:2b3b5c56de32", DIALOG = "qna:4e7a1c9b0d2f", SESSION = "0a1b2c3d-1794000000";
+
+  // A decoded sample, with the keys of `overrides` in place of its own.
+  function item(name: string, overrides: Partial<Item> = {}): Item {
+    return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+  }
+
+  // The question `of` as the list shows it at T0 in UTC, on the version `of` itself: whole, and its controls not waiting, unless `over` says otherwise.
+  function pinnedOf(of: Item, over: Partial<PinnedQuestion> = {}): PinnedQuestion {
+    const screen = shownScreen({ item: of, version: of, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false });
+    return { id: of.id, positron: of.positron, screen, shown: new ItemCopies().show(of), collapsed: null, waits: false, ...over };
+  }
+
+  // The panels drawn for `questions`, no write of the bottom's under way unless `sending`, and what their controls were asked to do.
+  function panels(questions: PinnedQuestion[], sending: boolean = false): { nodes: Node[]; done: string[] } {
+    const done: string[] = [];
+    const hands: PinnedHands = { answer: (id, key) => done.push("answer " + id + " " + key), showNewVersion: (id) => done.push("new " + id), next: () => done.push("next"),
+      reply: (question) => done.push("reply " + question.id), chat: (question) => done.push("chat " + question.id), pane: (session) => done.push("pane " + session) };
+    return { nodes: expand(PinnedQuestions({ questions, sending, hands })), done };
+  }
+
+  // Whether the control `el` takes a press, and whether it says it waits.
+  const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
+
+  // The router's card, whose Reply is the text sheet's and whose Chat is Chat about this; and the permission dialog, of the same session.
+  const card = (): Item => item("c17-poll-r6");
+  const dialog = (): Item => {
+    const of = item("permission-r8");
+    return { ...of, asker: { ...of.asker, session_id: SESSION } };
+  };
+
+  it("eachQuestionIsItsPanelInABoxThatSaysWhichItIsAndWhichBarItShows", () => {
+    const { nodes, done } = panels([pinnedOf(card()), pinnedOf(dialog())]);
+    expect((nodes as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"], el.props["data-item"], el.props["data-bar"], el.props["data-collapsed"], el.props["data-positron"]]))
+      .toEqual([["div", "pinned", "pinned", POLL, "options", undefined, undefined], ["div", "pinned", "pinned", DIALOG, "options", undefined, undefined]]);
+    // Each box holds the item screen's panel, whole: the question, the default line, the proposal's slot and the bar.
+    const [first, second] = nodes as [El, El];
+    expect((first.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"]])).toEqual([["section", "panel", "panel"]]);
+    expect(ids([first])).toEqual(["pinned", "panel", "panel-question", "panel-default", "panel-proposal", "bar", "bar-options", "option", "option", "option", "escape-reply", "escape-chat"]);
+    expect([textOf(byTestId([first], "panel-question")), byTestId([first], "panel-question").props["data-cut"]]).toEqual(["Write the migration for file (2) only, or both?", undefined]);
+    // The dialog's command is whole on its panel, and every option is in the danger's outline: a tap is the deliberate act, and no option is armed.
+    expect(ids([second])).toContain("panel-command");
+    expect(withId([second], "option").map((el) => [el.props["data-key"], el.props.class, el.props["data-armed"]])).toEqual([["3", "btn btn--danger", undefined], ["1", "btn btn--danger", undefined]]);
+    // No panel offers what a chat does not carry: the Context button, a confirming control, the sheet of every option, More, Not a question.
+    for (const absent of ["context-button", "bar-confirm", "more-options", "escape-more", "bar-noise"]) expect(withId(nodes, absent), absent).toEqual([]);
+    // Each press is handed on with its question.
+    press(withId([first], "option")[1]!);
+    press(byTestId([first], "escape-reply"));
+    press(byTestId([first], "escape-chat"));
+    press(withId([second], "option")[0]!);
+    press(byTestId([second], "escape-chat"));
+    expect(done).toEqual(["answer " + POLL + " 2", "reply " + POLL, "chat " + POLL, "answer " + DIALOG + " 3", "chat " + DIALOG]);
+  });
+
+  it("noQuestionDrawsNothing", () => {
+    expect(panels([]).nodes).toEqual([]);
+  });
+
+  // While John writes the list says each panel is collapsed, with what it keeps: the box says so, and the panel draws that alone.
+  it("aCollapsedPanelSaysSoAndKeepsItsQuestionsLineItsCommandAndItsBar", () => {
+    const of = dialog();
+    const { nodes } = panels([pinnedOf(card(), { collapsed: { command: null, wholeQuestion: false } }), pinnedOf(of, { collapsed: { command: of.command, wholeQuestion: true } })]);
+    const [first, second] = nodes as [El, El];
+    expect([first.props["data-collapsed"], second.props["data-collapsed"]]).toEqual(["true", "true"]);
+    expect(ids([first])).toEqual(["pinned", "panel", "panel-question", "bar", "bar-options", "option", "option", "option", "escape-reply", "escape-chat"]);
+    expect(byTestId([first], "panel-question").props["data-cut"]).toBe("true");
+    // The dialog's question stays whole, and its command with it.
+    expect([byTestId([second], "panel-question").props["data-cut"], textOf(byTestId([second], "panel-command"))]).toEqual([undefined, of.command!.text]);
+    expect(withId([second], "panel-default")).toEqual([]);
+  });
+
+  // The pre-flight's D4: a pinned panel's controls that start a write wait while the list says so, and while a write of the bottom's is under way.
+  it("thePanelsControlsWaitWithTheBottomAndWhileAWriteOfItsIsUnderWay", () => {
+    const controls = (nodes: Node[]): [unknown, unknown][] => [...withId(nodes, "option"), byTestId(nodes, "escape-reply"), byTestId(nodes, "escape-chat")].map(held);
+    expect(controls(panels([pinnedOf(card())]).nodes)).toEqual([[undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
+    for (const waiting of [panels([pinnedOf(card(), { waits: true })]).nodes, panels([pinnedOf(card())], true).nodes])
+      expect(controls(waiting)).toEqual([[true, "true"], [true, "true"], [true, "true"], [true, "true"], [true, "true"]]);
+  });
+
+  it("aQuestionThatLeftTheStreamHasItsLineAndNextWhichIsTheChatsWayOnWhileItsPanelIsWhole", () => {
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    const gone = { ...card(), stream: null, reason };
+    const whole = panels([pinnedOf(gone)]);
+    expect([(whole.nodes[0] as El).props["data-bar"], textOf(byTestId(whole.nodes, "bar-line"))]).toEqual(["resolved", "Answered in the pane: 2"]);
+    press(byTestId(whole.nodes, "bar-next"));
+    expect(whole.done).toEqual(["next"]);
+    // Collapsed, it is its line alone: the Next under the composer is the same one.
+    const collapsed = panels([pinnedOf(gone, { collapsed: { command: null, wholeQuestion: false } })]).nodes;
+    expect([textOf(byTestId(collapsed, "bar-line")), withId(collapsed, "bar-next")]).toEqual(["Answered in the pane: 2", []]);
+  });
+
+  it("aChangedQuestionHasItsOneButtonAndOneThatNeedsThePaneThePaneOfTheSessionThatAsksIt", () => {
+    const poll = card();
+    // The version John read under the bar of the item as it stands: the one button, which takes the new version.
+    const screen = shownScreen({ item: { ...poll, rev: poll.rev + 1, display_digest: "1".repeat(64) }, version: poll, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS,
+      offline: false });
+    const changed = panels([pinnedOf(poll, { screen })]);
+    expect([(changed.nodes[0] as El).props["data-bar"], textOf(byTestId(changed.nodes, "bar-changed"))]).toEqual(["changed", "Changed \u00B7 Show new version"]);
+    press(byTestId(changed.nodes, "bar-changed"));
+    expect(changed.done).toEqual(["new " + POLL]);
+    // A question that needs the pane: its reason and the Pane, which names the session that asks it; Not a question is not offered here.
+    const needs = item("d3-permission");
+    const pane = panels([pinnedOf(needs)]);
+    expect([(pane.nodes[0] as El).props["data-bar"], ids(pane.nodes).slice(-3)]).toEqual(["needsPane", ["bar", "bar-reason", "bar-pane"]]);
+    press(byTestId(pane.nodes, "bar-pane"));
+    expect(pane.done).toEqual(["pane " + needs.asker.session_id!]);
+    // A Positron question before its text says so on its box, and its bar is the loading line.
+    const withheld = panels([pinnedOf(item("c17-positron"), { shown: null })]).nodes;
+    expect([(withheld[0] as El).props["data-positron"], (withheld[0] as El).props["data-bar"], textOf(byTestId(withheld, "bar-loading"))]).toEqual(["true", "loading", "Positron item"]);
+  });
+
+  // The bar drawn is the bar as core pins it (pinnedBar, held by questions.test.ts): a steward's question has no letter Reply, no More and no Chat that would open this chat.
+  it("thePanelDrawsTheBarAsCorePinsIt", () => {
+    const steward = item("steward-ready");
+    const whole = shownScreen({ item: steward, version: steward, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false });
+    expect(whole.bar.type === "options" && [whole.bar.reply?.enabled, whole.bar.chat?.enabled, whole.bar.more?.enabled]).toEqual([true, true, true]);
+    const { nodes } = panels([pinnedOf(steward)]);
+    expect(ids(nodes).filter((id) => id.startsWith("escape-") || id === "more-options")).toEqual([]);
+    expect(readText("src/ui/chat/PinnedQuestions.tsx")).toContain("const bar = pinnedBar(question);");
+  });
+
+  // The bottom stands the pinned questions first, over the chips and the composer, in a region of their own (the fix wave's
+  // W12): that region alone scrolls in itself where the bottom has not the room, so the chips, John's replies and the panel
+  // with the composer are its siblings, and never in it.
+  it("thePinnedQuestionsStandFirstInTheBottomOverTheChips", () => {
+    const view: ChatView = { id: "chat:0a1b2c3d-1794000000", title: "ares-pipeline", navigationTitle: "ares-pipeline", positron: false, listed: true, more: false, entries: [],
+      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false,
+      sendWaits: false };
+    const hands: PinnedHands = { answer: () => undefined, showNewVersion: () => undefined, next: () => undefined, reply: () => undefined, chat: () => undefined, pane: () => undefined };
+    const nothing = (): void => undefined;
+    const [bottom] = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, pinned: h(PinnedQuestions, { questions: [pinnedOf(card()), pinnedOf(dialog())], sending: false, hands }),
+      tapWord: () => nothing, onSend: nothing, onTyped: (text) => text, onFocus: nothing, onBlur: nothing, onLeave: nothing, onNext: nothing, onNotAQuestion: nothing, onPane: null })) as [El];
+    expect((bottom.children as El[]).map((el) => [el.tag, el.props.class])).toEqual([["div", "chat-pins"], ["div", "chips"], ["div", "replies"], ["section", "panel"]]);
+    const pins = bottom.children[0] as El;
+    expect([pins.props["data-testid"], (pins.children as El[]).map((el) => [el.props.class, el.props["data-item"]])]).toEqual(["chat-pins", [["pinned", POLL], ["pinned", DIALOG]]]);
+    // Nothing else of the bottom stands in the region, and no pinned panel stands outside it.
+    expect(ids([pins]).filter((id) => ["chips", "chip", "replies", "composer", "send", "chat-line", "done-for-now"].includes(id))).toEqual([]);
+    expect(withId(bottom.children.slice(1), "pinned")).toEqual([]);
+  });
+
+  // The screen's wiring of the pinned questions, read from its text and the
+  // hook's: one list for the model drawn, brought into step at the session's
+  // signals; each press handed to core's own hands; and the sheet a press
+  // opens kept by core's record of what stands over the chat.
+  it("theScreenHoldsOneListOfThemAndHandsEachPressToCoresOwnHands", () => {
+    const pinned = readText("src/ui/chat/PinnedQuestions.tsx"), screen = readText("src/ui/chat/ChatScreen.tsx");
+    // One list, for the session's model of the chat, on the clock of that chat's bottom, closed with it.
+    expect(pinned.match(/new OpenQuestions\(/g)).toHaveLength(1);
+    expect(pinned).toContain("still: model.still,");
+    expect(pinned).toContain("})), [app, session, model, now, timeZone]);\n  useEffect(() => () => list?.close(), [list]);");
+    // It is brought into step after each change of the stream, of the device's marks and of the connection, when the page may show Positron text again, and once a minute; a purge takes its Positron text.
+    expect(pinned).toContain("const refresh = (): void => list.refresh(model.chat, latest.current.writing);");
+    expect(pinned).toContain("session.stream.view.subscribe(refresh), session.local.subscribe(refresh), app.syncState.subscribe(refresh),");
+    expect(pinned).toMatch(/session\.shows\.subscribe\(\(shows\) => \{\n\s+if \(shows\) refresh\(\);\n\s+\}\),/);
+    expect(pinned).toContain("session.purges.subscribe(() => list.forgetPositronText()),");
+    expect(pinned).toContain("const minute = window.setInterval(refresh, AGE_TICK_MS);");
+    // And when John begins or ends writing, or the size of type changes.
+    expect(pinned).toMatch(/useEffect\(\(\) => \{\n\s+if \(list !== null && model !== null\) list\.refresh\(model\.chat, writing\);\n\s+\}, \[list, model, writing, size\]\);/);
+    // No pinned option is armed, no Context button is offered, and Next is handed only where core offers it.
+    expect(pinned).toContain("armedKey={null} contextOffered={false} contextFront={false} busy={question.waits || sending}");
+    expect(pinned).toContain("next: offersNext(question) ? hands.next : null,");
+    expect(pinned).toContain("notAQuestion: null,");
+    // The drawing keeps nothing and waits for nothing: the hook alone holds the list.
+    expect(pinned.match(/use[A-Z]\w*\(/g)).toEqual(["usePinnedQuestions(", "useRef(", "useMemo(", "useEffect(", "useEffect(", "useEffect("]);
+    expect(pinned).not.toMatch(/await|async|\.heldChat\(|\.tapOption\(|\.chatAbout\(|session\.flow/);
+    // The screen: the list is the hook's, for the model drawn, with whether John writes and the size of type the page is read at.
+    expect(screen).toContain("const pinned = usePinnedQuestions({ app: props.app, session, model, writing: johnWrites, now, timeZone, size: props.size });");
+    // An option's tap and Chat about this are writes of the bottom's, begun through its record inside the press; the list answers, and holds the Chat.
+    expect(screen).toContain("answer: (questionId, key) => void (pins === null ? undefined : writes.run(() => pins.tapOption(questionId, key))),");
+    expect(screen).toContain("void writes.run(() => pins.chatAbout(question.id));");
+    expect(screen).toContain("showNewVersion: (questionId) => pins?.takeNewVersion(questionId),");
+    expect(screen).toContain("next: goOn,");
+    // What a press on Reply or on Chat opens is the list's to say at the press; a sheet is opened by core's record, on the version the list gives at each Send.
+    expect(screen).toContain('if (pins === null || pins.opens(question.id, "reply") !== "replySheet") return;\n'
+      + '      over.open(question, { kind: "reply", text: new TextSheet(session.flow, "reply", () => pins.version(question.id)) }, pressed(event));');
+    expect(screen).toContain('over.open(question, { kind: "no-then-chat", text: new TextSheet(session.flow, "noThenChat", () => pins.version(question.id)) }, pressed(event));');
+    expect(screen.match(/over\.open\(/g)).toHaveLength(2);
+    expect(screen.match(/new TextSheet\(/g)).toHaveLength(2);
+    // The Pane of a question is the pane of the session that asks it, pushed over the chat.
+    expect(screen).toContain('pane: (sessionId) => page.current.over({ v: 1, item_id: id, session_id: sessionId, view: "pane" }),');
+    // The sheet drawn is the one core's record says stands; its Send, the button's and the send key's, closes it once it has ended, where it is still the one open.
+    expect(screen).toContain("const sheet = stood.sheet;");
+    expect(screen).toContain("if (open.text.state.get().closed !== null && over.isOpen(open)) over.close();");
+    expect(screen).toContain("const standing = over.standing;\n    if (standing !== null) sendText(standing);\n    return standing !== null;");
+    expect(screen).toContain("sendSheet,");
+    expect(screen).toContain("onSend={() => sendText(sheet)}");
+    expect(screen).toContain("pinned={<PinnedQuestions questions={questions} sending={sending} hands={hands} />}");
+    // The item's screen hands the chat's screen the app and the size of type.
+    expect(readText("src/ui/item/ItemScreen.tsx")).toContain("<ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}");
+  });
+});

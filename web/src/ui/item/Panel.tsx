@@ -14,8 +14,18 @@
 // What shows is the version John read (ShownScreen.content), under the bar
 // of the item as it now stands. Every word is the gateway's or core's; it is
 // a function of its props and keeps nothing.
+//
+// A chat pins the same panel over its composer, for each open question of
+// its session (S7.1; ui/chat/PinnedQuestions.tsx), and collapses it while
+// John writes, so that the bar stays in reach and the messages keep their
+// room (S7.2). What a collapsed panel keeps is core's to say
+// (`collapsedPanel` of item/itemScreen.ts): its question, cut to one line
+// by the chat's sheet unless it is kept whole, as a risky or protected
+// item's is; the command, whole with its clipped word and its warning,
+// since that is the one guard beside a tap that answers (S6.7); and the bar.
+// It draws no default line, no step and no slot for a proposal.
 import type { VNode } from "preact";
-import type { ShownScreen } from "../../core/item/itemScreen";
+import type { CollapsedPanel, ShownScreen } from "../../core/item/itemScreen";
 import { commandClipped } from "../../core/lines";
 import { AnswerBar } from "./AnswerBar";
 import type { BarActions } from "./AnswerBar";
@@ -30,22 +40,27 @@ export interface PanelProps {
   contextFront: boolean;
   // A write the screen started is under way.
   busy: boolean;
+  // What the panel keeps while it is collapsed, as a chat's pinned panel is while John writes; null while it is whole, as an item's own screen's always is.
+  collapsed: CollapsedPanel | null;
   actions: BarActions;
 }
 
-export function Panel({ screen, armedKey, contextOffered, contextFront, busy, actions }: PanelProps): VNode {
-  const content = screen.content, command = content.command;
+export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions }: PanelProps): VNode {
+  const content = screen.content, whole = collapsed === null;
+  const command = collapsed === null ? content.command : collapsed.command;
+  // A collapsed panel's question is cut to one line, unless it is kept whole.
+  const cut = collapsed !== null && !collapsed.wholeQuestion ? "true" : undefined;
   return (
     <section class="panel" data-testid="panel">
-      {content.question !== null && <p class="panel-question" data-testid="panel-question" tabindex={-1}>{content.question}</p>}
+      {content.question !== null && <p class="panel-question" data-testid="panel-question" data-cut={cut} tabindex={-1}>{content.question}</p>}
       {command !== null && <pre class="panel-command" data-testid="panel-command">{command.text}</pre>}
       {command !== null && command.clipped && <p class="option-reason" data-testid="panel-clipped">{commandClipped}</p>}
       {command !== null && command.warning !== null && <p class="quote" data-tone="danger" data-testid="panel-warning">{command.warning}</p>}
-      {content.defaultLine !== null && (
+      {whole && content.defaultLine !== null && (
         <p class="panel-default" data-tone={screen.item.deadline === null ? undefined : "attention"} data-testid="panel-default">{content.defaultLine}</p>
       )}
-      {content.step !== null && <p class="panel-step" data-testid="panel-step">{content.step}</p>}
-      <div class="panel-proposal" data-testid="panel-proposal" />
+      {whole && content.step !== null && <p class="panel-step" data-testid="panel-step">{content.step}</p>}
+      {whole && <div class="panel-proposal" data-testid="panel-proposal" />}
       <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
         busy={busy} actions={actions} />
     </section>

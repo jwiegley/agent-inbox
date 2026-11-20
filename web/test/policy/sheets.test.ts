@@ -7,7 +7,7 @@ import { decl, expectDecls, rules } from "../support/css";
 import { readText } from "../support/node";
 
 const base = readText("src/styles/base.css");
-// The chat's own sheet, which main.tsx imports after the base: the quick replies' strip, for now.
+// The chat's own sheet, which main.tsx imports after the base: the quick replies' strip, and where the parts of the chat's screen stand.
 const chat = readText("src/styles/chat.css");
 
 // The condition of the block that holds what changes for a reader who asked for less motion (2.4).
@@ -679,6 +679,119 @@ describe("base.css", () => {
     // The chat's sheet, the stream's and the item's stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
     expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css"]);
+  });
+
+  // The chat's screen (the pre-flight's D5): its list holds controls that
+  // start a write, Undo and Send again under a message of John's, and a list
+  // away from its end keeps its place by its top. So nothing that stands
+  // above the list may change the list's box while it comes, steps or goes:
+  // the screen is a grid whose rows are named by what stands in them, and the
+  // strip's row is a room of one height always, the strip at its tallest,
+  // the measure the list's pane keeps at its scroller's foot for it. The
+  // strip is laid over that room. And the line under the composer has the
+  // room of one line always, cut at its end, so that neither the composer nor
+  // Send moves when it comes or goes.
+  it("nothingAboveTheChatsListTakesRoomFromItAndTheLineUnderTheComposerKeepsItsRoom", () => {
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    expectDecls(chat, ".chat", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
+      "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(4.5rem, 1fr) minmax(0, auto)" });
+    for (const [part, row] of [[".bar", "1"], [".freshness", "2"], [".notice", "3"], [".failed", "4"], [".strip", "5"], [".chat-list", "6"], [".chat-bottom", "7"]] as const)
+      expectDecls(chat, ".chat > " + part, { "grid-row": row });
+    // The room is the one the list's pane keeps for the strip, and the item's screen with the context behind: the strip's padding twice, a control's least height, the space under it, and the bar of the hold.
+    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + room + ")");
+    expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toBe("auto auto auto auto calc(" + room + ") minmax(0, 1fr)");
+    // The strip stands at the top of its room, over the list's head where it is ever taller than the room, and no rule of the chat's gives it a height, a margin or a place by which it would take room again.
+    expectDecls(chat, ".chat > .strip", { "align-self": "start", "z-index": "var(--z-bar)" });
+    const own = rules(chat);
+    for (const rule of own.filter((one) => /\.strip(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // The list is the pane's scroller, which keeps its scroll to itself (base.css), and the browser's own anchoring is off: the place kept is the screen's own.
+    expectDecls(chat, ".chat > .chat-list", { "overflow-anchor": "none" });
+    expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    // The screen's rows, and what stands above the list, are the same at every width: no rule of them stands under a condition.
+    expect(own.filter((one) => one.media !== null && (one.selector === ".chat" || /^\.chat > \.(?:bar|freshness|notice|failed|strip)(?![\w-])/.test(one.selector)))).toEqual([]);
+    // The line under the composer: one line's room, whatever it holds.
+    expectDecls(chat, ".chat-line", { "flex": "none", "height": "1.45em", "line-height": "1.45", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
+  });
+
+  // The chat's list as its scroll measures it, and the chat at the three
+  // widths (section 8; the chat plan's Task 16). The list is the box its
+  // entries are measured in: a row's place is its element's offset in the
+  // list's content, which holds only while the list is positioned. At every
+  // width the chat fills its pane and a message is a row as wide as the
+  // list, whose text is at most a column of reading wide: that is the
+  // base's, and the chat's sheet gives no entry a width. In large type the
+  // chat's own chips wrap as John's replies do. The app's root is as tall as
+  // what an on-screen keyboard leaves, and the base's panel adds the bottom
+  // inset: the chat's sheet says neither again, and nothing of it stands
+  // under a condition of width. Nothing of the chat is animated: its sheet
+  // names no animation and no transition, and the working dot's is the
+  // base's, which a reader who asked for less motion does not get.
+  it("theChatsListIsTheBoxItsRowsAreMeasuredInAndTheChatIsOneLayoutAtEveryWidth", () => {
+    expectDecls(chat, ".chat > .chat-list", { "position": "relative", "overflow-anchor": "none" });
+    expectDecls(base, ".msg-text", { "max-width": "var(--w-read)" });
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--w-read")).toBe("46rem");
+    const own = rules(chat);
+    expect(own.filter((one) => /\.chat-list|\.msg(?![\w-])/.test(one.selector) && Object.keys(one.decls).some((property) => /^(?:width|max-width|min-width)$/.test(property)))).toEqual([]);
+    expectDecls(chat, '.app[data-type="large"] .chat-bottom > .chips', { "flex-wrap": "wrap", "overflow-x": "visible" });
+    expectDecls(base, ".app", { "height": "var(--vvh, 100dvh)" });
+    expect(own.filter((one) => one.media !== null)).toEqual([]);
+    expect(own.filter((one) => Object.keys(one.decls).some((property) => /^(?:animation|transition|scroll-behavior)/.test(property)))).toEqual([]);
+    expect(own.filter((one) => Object.values(one.decls).some((value) => value.includes("--vvh") || value.includes("dvh")))).toEqual([]);
+  });
+
+  // The chat's pinned bottom (3.2; section 8; the chat plan's Task 15): the
+  // screen's last row, under the list. Its parts stand one under another:
+  // the questions pinned over the composer, in a region of their own; the
+  // chat's own chips, laid as John's own replies' strip is; then that strip;
+  // then the look's panel, which adds the bottom inset itself, with the
+  // composer, the line and what stands under them. The composer grows by its
+  // rows alone, and Send stands on its last line. What stands under the
+  // composer takes no room while there is nothing of it. The sheet gives the
+  // bottom no colour and no size of type: those are the base's classes',
+  // which the components name.
+  //
+  // The bound (the fix wave's W12; S7.2: the pinned bottom holds the
+  // composer, and the messages keep their room). The list's row keeps a
+  // least height and the bottom's row takes what it needs up to what is
+  // left; the bottom may shrink; and of its parts only the region of the
+  // pinned questions gives way, scrolling in itself, its scroll kept to
+  // itself and the browser's anchoring off. The chips, the replies' strip
+  // and the panel with the composer never shrink, so the composer, Send and
+  // the way out stay in the pane however many questions are pinned.
+  it("theChatsBottomIsTheScreensLastRowAndItsPartsStandOneUnderAnother", () => {
+    expectDecls(chat, ".chat > .chat-bottom", { "grid-row": "7", "min-width": "0", "min-height": "0", "display": "flex", "flex-direction": "column" });
+    expect(decl(chat, ".chat", "grid-template-rows")?.endsWith(" minmax(4.5rem, 1fr) minmax(0, auto)")).toBe(true);
+    // The region of the pinned questions: these five declarations, under its own selector and under no condition, and no other.
+    const pins = rules(chat).filter((one) => /\.chat-pins(?![\w-])/.test(one.selector));
+    expect(pins.map((one) => [one.selector, one.media, one.decls])).toEqual([[".chat-pins", null,
+      { "flex": "0 1 auto", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain", "overflow-anchor": "none" }]]);
+    // Every other part of the bottom keeps its height: the chips, the replies' strip, a pinned panel, and the look's panel.
+    for (const part of [".chat-bottom > .chips", ".replies", ".pinned"]) expect(decl(chat, part, "flex"), part).toBe("none");
+    expect(decl(base, ".panel", "flex")).toBe("none");
+    expectDecls(chat, ".chat-bottom > .chips", { "flex": "none", "padding": "var(--s-3) var(--s-6)" });
+    expect(decl(chat, ".replies", "padding")).toBe(decl(chat, ".chat-bottom > .chips", "padding"));
+    expectDecls(chat, ".chat-compose", { "display": "flex", "align-items": "flex-end", "gap": "var(--s-3)" });
+    expectDecls(chat, ".chat-compose > .field", { "flex": "1", "min-width": "0", "resize": "none" });
+    expectDecls(chat, ".chat-acts", { "display": "flex", "flex-wrap": "wrap", "gap": "var(--s-3)" });
+    expectDecls(chat, ".chat-acts:empty", { "display": "none" });
+    // The panel the composer stands in is the base's, which adds the inset once; no rule of the chat's adds it again, or gives the field a height.
+    expect(decl(base, ".panel", "padding")).toBe("var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))");
+    const own = rules(chat);
+    expect(own.filter((one) => Object.values(one.decls).some((value) => value.includes("--inset-b") || value.includes("safe-area-inset")))).toEqual([]);
+    // No rule of the bottom's gives a height, a colour or a size of type, but the one `min-height: 0` by which the bottom's own box may shrink.
+    for (const rule of own.filter((one) => /\.chat-compose|\.chat-bottom|\.chat-acts/.test(one.selector)))
+      for (const [property, value] of Object.entries(rule.decls)) {
+        const allowed = rule.selector === ".chat > .chat-bottom" && property === "min-height" && value === "0";
+        expect(!allowed && /^(?:height|min-height|max-height|color|background|border|font)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+      }
+    expect(own.filter((one) => /\.chat-compose|\.chat-bottom|\.chat-acts/.test(one.selector) && one.decls["min-height"] !== undefined).map((one) => one.selector))
+      .toEqual([".chat > .chat-bottom"]);
+    // The components name the base's classes for the look: the field, the chips, the panel, and the field's status line for the line under the composer.
+    const bottom = readText("src/ui/chat/ChatBottom.tsx");
+    for (const named of ['<section class="panel">', 'class="field-status chat-line"', 'class="quote" data-tone="attention"']) expect(bottom, named).toContain(named);
+    expect(readText("src/ui/chat/Composer.tsx")).toContain('<textarea class="field" data-testid="composer"');
+    expect(readText("src/ui/chat/Chips.tsx").match(/class="btn chip"/g)).toHaveLength(2);
   });
 
   // The countdown bar is motion (4.11): for a reader who asked for less it is

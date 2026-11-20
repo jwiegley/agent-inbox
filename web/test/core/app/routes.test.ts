@@ -80,6 +80,23 @@ describe("what history.state keeps", () => {
     expect(cleanHistoryState(Object.create({ view: "pane" }) as unknown)).toStrictEqual({ v: 1 });
     expect(cleanHistoryState({ view: "session", scroll: 0, ask: "Shall I?" })).toStrictEqual({ v: 1, view: "session", scroll: 0 });
   });
+
+  // The chat plan's row X2: a chat opened over an item's screen says so, by the client's own word, so that Next
+  // and Done for now in it go back to the item.
+  it("the state's from is the client's one word", () => {
+    const over = { v: 1, item_id: "chat:e6f7a8b9-1794060000", from: "item" };
+    expect(cleanHistoryState(over)).toEqual(over);
+    for (const from of ["Item", "stream", "archive-migrate", 7, null]) expect(cleanHistoryState({ v: 1, from })).toEqual({ v: 1 });
+  });
+
+  it("a from that is dropped is absent, and one that is inherited is none", () => {
+    expect(cleanHistoryState({ from: "item " })).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState({ from: ["item"] })).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState(Object.create({ from: "item" }) as unknown)).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState({ from: "item", view: "pane", scroll: 0, ask: "Shall I?" })).toStrictEqual({ v: 1, view: "pane", from: "item", scroll: 0 });
+    // The word says where a screen was opened from and nothing of the way back, which the item's id and the view decide.
+    expect([wayBack(cleanHistoryState({ from: "item" })), wayBack(cleanHistoryState({ item_id: "chat:e6f7a8b9-1794060000", from: "item" }))]).toEqual(["stream", "back"]);
+  });
 });
 
 // The only three callers of pushState and replaceState under src (the policy

@@ -14,10 +14,10 @@
 //   once which option Return would send.
 // - stewardNotReady: the reason, the options disabled under it, and More.
 // - needsPane: `Answer in the pane`, the reason, the Pane button, and Not a
-//   question one tap away.
+//   question one tap away, where the screen offers it.
 // - notice: Next, and Chat where the session can take one.
 // - settled, resolved: the line in the answers' place, and Next for an item
-//   that left the stream.
+//   that left the stream, where the screen offers it.
 // - changed: the one button, `Changed \u00B7 Show new version`.
 // - loading: `Positron item`, where the text will be.
 //
@@ -27,6 +27,11 @@
 // its opener the press, whose control takes the focus back when the sheet
 // closes. Every word is the gateway's or a line of core's; it is a function
 // of its props and keeps nothing.
+//
+// The bar is drawn from what it is handed, so that a chat's pinned panel
+// draws it for a question no pass walks (ui/chat/PinnedQuestions.tsx): that
+// screen hands it the bar as core pins it, and no hand for what it does not
+// offer there.
 import { h } from "preact";
 import type { ComponentChildren, JSX, VNode } from "preact";
 import { optionButtons } from "../../core/item/answerBar";
@@ -52,10 +57,10 @@ export interface BarActions {
   context: () => void;
   // The pane of the session that asks the item; null for an item no session asks.
   pane: (() => void) | null;
-  // Not a question, on an item that needs the pane.
-  notAQuestion: () => void;
-  // Next, on a bar that offers it.
-  next: () => void;
+  // Not a question, on an item that needs the pane; null where the screen offers none, and the bar then draws none.
+  notAQuestion: (() => void) | null;
+  // Next, on a bar that offers it; null where the screen offers none, and the bar then draws none.
+  next: (() => void) | null;
   // The one button of a bar that says the item changed.
   showNewVersion: () => void;
 }
@@ -198,7 +203,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           </div>
           <div class="item-escapes">
             {actions.pane !== null && <Button variants={["primary"]} icon="pane" testid="bar-pane" onClick={actions.pane}>{L.pane}</Button>}
-            <Button variants={["quiet"]} testid="bar-noise" busy={busy} onClick={actions.notAQuestion}>{L.notAQuestionAction}</Button>
+            {actions.notAQuestion !== null && <Button variants={["quiet"]} testid="bar-noise" busy={busy} onClick={actions.notAQuestion}>{L.notAQuestionAction}</Button>}
           </div>
         </div>
       );
@@ -206,7 +211,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
       return (
         <div class="item-bar" data-testid="bar">
           <div class="item-escapes">
-            <Next onNext={actions.next} busy={busy} />
+            {actions.next !== null && <Next onNext={actions.next} busy={busy} />}
             <Escape which="chat" button={bar.chat} itemId={itemId} busy={busy} onPress={actions.chat} />
           </div>
         </div>
@@ -221,9 +226,11 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
       return (
         <div class="item-bar" data-testid="bar">
           <Line line={bar.line} />
-          <div class="item-escapes">
-            <Next onNext={actions.next} busy={busy} />
-          </div>
+          {actions.next !== null && (
+            <div class="item-escapes">
+              <Next onNext={actions.next} busy={busy} />
+            </div>
+          )}
         </div>
       );
     case "changed":

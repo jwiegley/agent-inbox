@@ -24,9 +24,9 @@
 //   Swift passes it over until the health reports it back or the app comes
 //   to the front. What the flow knows of an entry's host and session it
 //   learned at the tap, in this page; the Swift reads its store.
-// - A chat's message in the outbox is the chat's to send (W3): the flush
-//   here passes over it, and the Swift's lines on a message it sends are
-//   owed with the chat.
+// - A chat's message in the outbox goes in the flush as the Swift's does
+//   (W3, Task 8). Its own tests are flowMessages.test.ts's; here a message
+//   is planted as the record its entering keeps.
 // - The line an Undo shows while hera cannot be heard is `Offline`, where
 //   the Swift's is `Offline \u00B7 last synced 14:20`.
 // - A store that cannot remove is an Outbox whose `remove` and `take` reject,
@@ -255,7 +255,7 @@ async function plant(db: IDBDatabase, key: string, value: unknown): Promise<void
 }
 
 // A message to the sample's chat waiting in the outbox, given at `at` under
-// `id`: the record its entering will keep (W3), planted.
+// `id`: the record its entering keeps, planted.
 async function message(db: IDBDatabase, text: string, id: string, at: number): Promise<void> {
   const entry: OutboxEntry = { id, kind: "message", target: CHAT, key: null, condition: null, path: null, digest: null, text, title: "ingest-worker-3",
     run: "rest", given_at: formatWireTime(at), hold_ms: 3000, shown_message_id: null };
@@ -615,10 +615,10 @@ describe("AnswerFlowContractTests.swift", () => {
   // or `router_drift`, keeps its entry, and the flush passes over it and
   // every later entry in the scope it names, its item's host, its item's
   // session or the write path, and goes on to the next. Any other 503 ends
-  // the flush. Here a scope is passed over for the one flush, and the next
-  // tries it again; and a chat's messages are the chat's to send (W3), so
-  // they stay, in their order, where the Swift holds them to the pause of
-  // their path.
+  // the flush. The entries passed over keep their order, a chat's messages
+  // too: the second is not sent before the first. Here a scope is passed
+  // over for the one flush, and the next tries it again, where the Swift
+  // waits for the health to report the path back.
   it("aRefusalForItsTargetPassesOverItsScopeAndTheFlushGoesOn", async () => {
     const clioPath = answerOf(MENU), stqPath = answerOf(STQ), chatPath = "/v1/chats/" + CHAT + "/messages";
     // The clio poll asks in the poll's session, so that a pause of that session reaches it.
@@ -634,17 +634,21 @@ describe("AnswerFlowContractTests.swift", () => {
     await message(w.db, "second", B, w.clock.now());
     w.knobs.offline = false;
 
-    // clio is unreachable: its entry stays, and the rest go on.
+    // clio is unreachable: its entry stays, and the rest go on; the discussion path is paused, so the chat's first message
+    // stays and its second is not sent before it.
     w.f.on("POST", clioPath, paused("host_unreachable", CLIO_UNREACHABLE, { host: "clio" }));
     w.f.on("POST", ANSWER, accepted(H));
     w.f.on("POST", stqPath, accepted(H2, { target: STQ }));
+    w.f.on("POST", chatPath, paused("router_drift", "Answers paused on discussion until you approve the refresh.", { path: "discussion" }));
     await w.flow.flush();
-    expect([posted(w.f, clioPath), posted(w.f, ANSWER), posted(w.f, stqPath), posted(w.f, chatPath)]).toEqual([1, 1, 1, 0]);
+    expect([posted(w.f, clioPath), posted(w.f, ANSWER), posted(w.f, stqPath), posted(w.f, chatPath)]).toEqual([1, 1, 1, 1]);
     expect([await targetsIn(w.outbox), queued(w)]).toEqual([[MENU, CHAT, CHAT], [MENU]]);
-    // The next flush tries clio again.
+    // The next flush tries clio again, and the chat's messages go, in their order.
     w.f.on("POST", clioPath, accepted(H3, { target: MENU }));
+    w.f.on("POST", chatPath, accepted("7e4f1c3a-0d5f-4b8c-9e3a-4f5b6c7d8e9f", { op: "message", target: CHAT }));
     await w.flow.flush();
-    expect([posted(w.f, clioPath), posted(w.f, chatPath), await targetsIn(w.outbox)]).toEqual([2, 0, [CHAT, CHAT]]);
+    const texts = posts(w.f).filter((i) => w.f.requests[i]!.path === chatPath).map((i) => bodyOf(w.f, i).text);
+    expect([posted(w.f, clioPath), texts, await targetsIn(w.outbox)]).toEqual([2, ["first", "first", "second"], []]);
 
     // A host the refusal does not name is the item's own: the later entry on clio is not sent in that flush.
     const h = await world();
