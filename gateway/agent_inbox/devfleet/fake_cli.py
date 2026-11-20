@@ -26,7 +26,11 @@ passes it:
   exactly, appended to the session's transcript as a human prompt, and the session's reply after it as the
   assistant's turn that ends, the fixture steward's (`fixture_steward.respond`) or a scripted one
   (`talkback.scripted_reply`), and made its live `response`; and answered as agent-deck 1.16.38 answers a submitted
-  send, `delivery` `submitted`, `submitted` true, untagged;
+  send, `delivery` `submitted`, `submitted` true, untagged. One send fails where its typing would begin, exit 1 with
+  nothing on stdout, nothing typed and no record written, while the fleet's one-use switch is armed for its session
+  (`<state>/fleet/send-fails/<id>`, which `fleet.fail_next_send` writes): that send takes the switch off again,
+  and a send refused before that point leaves it armed. It is how the fleet shows a send whose outcome its caller
+  cannot know, which the director's worker, having claimed its turn first, holds as `uncertain` (C8.4);
 - `conductor status --json`: the conductors, the director's, each steward's and any other, with `enabled` fleet.json's
   `conductors_enabled`;
 - `remote list --json`: `[{"name": <name>}]`, each of fleet.json's `remotes`;
@@ -64,6 +68,9 @@ from agent_inbox.devfleet import fixture_steward, talkback
 STATE_ENV = "AGENT_INBOX_STATE"
 FLEET_FILE = Path("fleet") / "fleet.json"  # under the state directory
 STEWARDS = Path("fleet") / "conductor"  # under the state directory: each steward's directory, `sources.stewards_dir`
+# Under the state directory: the one-use switch that fails a send, a file named by the session's id while it is armed
+# (`fleet.fail_next_send`). Nothing but `_send` reads it, and a fleet as written has none (`fleet.write_fleet`).
+SEND_FAILS = Path("fleet") / "send-fails"
 TMUX_DIR = "tmux"  # under the state directory: the fleet's TMUX_TMPDIR, `cfg.tmux_tmpdir`
 TMUX_TIMEOUT_S = 10
 REFUSED = 2  # agent-deck's exit for a call it refuses before it types
@@ -247,12 +254,24 @@ def _send(state: Path, fleet: dict, args: list[str]) -> dict:
     target = row["tmux_session"]
     if _tmux(state, "has-session", "-t", target).returncode:
         raise Refused(f"the pane of {session_id} is gone")
+    if _fails_once(state, session_id):
+        raise Failed(f"the send to {session_id} was failed by the fleet's one-use switch; nothing was typed")
     if (_tmux(state, "send-keys", "-t", target, "-l", "--", text).returncode
             or _tmux(state, "send-keys", "-t", target, "Enter").returncode):
         raise Failed(f"typing into the pane of {session_id} failed")
     _talk_back(state, row, text)
     return {"success": True, "session_id": session_id, "session_title": row["title"], "message": text,
             "tagged": False, "delivery": "submitted", "submitted": True, "confirmation": "confirmed"}
+
+
+def _fails_once(state: Path, session_id: str) -> bool:
+    """Whether the fleet's one-use switch is armed for the session `session_id`, one that the fleet lists, and the
+    switch off from here on: its file's removal is the taking, so of two sends at once one fails and one is typed."""
+    try:
+        (state / SEND_FAILS / session_id).unlink()
+    except OSError:
+        return False
+    return True
 
 
 def _talk_back(state: Path, row: dict, text: str) -> None:

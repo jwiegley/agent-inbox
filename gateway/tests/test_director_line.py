@@ -2,8 +2,9 @@
 """What the gateway reads of the recomposed director's line, R1 to R8 on AR1 (the conductor's 8290d01 and 10abc17; the
 whole-branch review's slice D): the router's refusal `box_open`, and an agent inbox turn that the line holds, read from
 rows and a store written as the line writes them. The words below are the line's own, copied from
-`director/discord_qna.py` and `director/direct_threads.py` at 10abc17, and the last test, on hera, holds them to the
-commit that AGENT_INBOX_DIALOG_COMMIT names."""
+`director/discord_qna.py` and `director/direct_threads.py` at 10abc17, and the last tests, on hera, hold them to the
+commit that AGENT_INBOX_DIALOG_COMMIT names. What the gateway reads of the corrected line, 01a6eb0, is held to a
+commit that carries it by one of them, which skips at an earlier one (`_lacking`)."""
 import ast
 import json
 import logging
@@ -20,16 +21,17 @@ from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import SHOWN, stored_message
 from agent_inbox.executors.router import OUTCOMES, send_router_answer, send_router_op
-from agent_inbox.readers.discussions import read_discussions
+from agent_inbox.readers.discussions import find_turn, read_discussions
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import shape_discussion_chat
 from agent_inbox.store import get_item, get_messages
 from agent_inbox.vocab import DELIVERY, RECEIPTS
 from tests import test_session_chats as chats
 from tests.fakes import FakeSources
-from tests.helpers import DIALOG_COMMIT_ENV, discussion_store_of, make_ctx, run
+from tests.helpers import DIALOG_COMMIT_ENV, contract_section, discussion_store_of, make_ctx, run
 from tests.test_handover import SHOWN_BAD, SHOWN_GOOD
-from tests.test_router_executor import ANSWER, ITEM, T0, answered, events, op_ctx, r1, recording, write
+from tests.test_router_executor import (ANSWER, ITEM, T0, answered, answers_row, events, op_ctx, r1, recording,
+                                        router_calls, write)
 
 # director/discord_qna.py at 10abc17: what `answer_app` refuses `box_open` with, after `Q:<id>: `.
 BOX_OPEN = ("pi-ask-user's box or Pi's input form is open in the session, over this question. No input sent; "
@@ -46,6 +48,16 @@ INBOX_AFTER_HOLD = (
     f"has stood for {INBOX_SHOWN_AFTER} seconds. A reply made before that post is not typed.")
 INBOX_NO_SURFACE = ("This discussion has no Discord thread in which the session's current message could be shown. "
                     "Check this session locally.")
+# The commit of the director's corrected line that the words below and the contracts' C8.2 to C8.4 were read at.
+CORRECTED_TIP = "01a6eb0"
+# director/direct_threads.py at 01a6eb0, the corrected line: the form that the result of a turn handed over with what
+# the chat showed ends with where its own hold followed a send (`held_notice`; C8.3).
+INBOX_AFTER_SENT_HOLD_SHOWN = (
+    "The session may have moved on, so nothing that stood before is answered now. Its current message is posted to "
+    "this discussion in Discord once it has one, and a reply made to that post there is put to it. From this chat a "
+    "reply is typed again only where it was written under a message that was made after this reply was held: that "
+    "post, a message shown after a later hold, a later message, or the answer to a reply made since. One written "
+    "under an earlier message is not typed, though that post repeats it.")
 NOT_IN_INBOX = ("the discussion now stands on a message that was posted to Discord and that the agent inbox does not "
                 "show, so this reply was written for an earlier one")
 ANOTHER_TURNS_SEND = "the session holds these words as an earlier reply of yours, which has its own turn"
@@ -156,6 +168,92 @@ def test_a_reply_or_a_held_chat_refused_under_an_open_box_goes_back_open_too(tmp
     assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
 
 
+# The two refusals that the corrected line adds before any claim (C8.2, C11.2): `box_card`, the question being a
+# pi-ask-user box's own card whose box is not drawn in the pane, and `pane_in_mode`, the pane being in a tmux mode
+# at the answer's read. Each leaves its row `pending` and types nothing, as `box_open` does, so each is treated as
+# `box_open` is: no bug, not counted, no re-reading, the item back `open`. Neither has a line or a receipt code of
+# its own: `box_card` reads by `box_open`'s, and `pane_in_mode` is the plain `not_sent`.
+
+UNCLAIMED = [("box_card", "box_open", "Not sent: a box is open in the session; answer it there first"),
+             ("pane_in_mode", "not_sent", "Not sent")]
+UNCLAIMED_IDS = [reason for reason, _, _ in UNCLAIMED]
+# What R1 says beside the reason is the director's, which the gateway reads nothing of and logs nothing of: a
+# stand-in of this test's own, since the corrected line's words are not the gateway's to hold.
+SAID = "the corrected line's own sentence for this refusal. No input sent."
+
+
+def unclaimed(reason, **extra):
+    """R1's stdout for an answer refused `reason` before any claim: the row left `pending`, no key sent."""
+    return r1("refused", reason, **{"row_status": "pending", "response": f"Q:2b3b5c56de32: {SAID}", "op": "answer",
+                                    "body_typed": None, **extra})
+
+
+@pytest.mark.parametrize("reason,code,text", UNCLAIMED, ids=UNCLAIMED_IDS)
+def test_a_refusal_before_any_claim_has_its_row_and_an_existing_line(reason, code, text):
+    assert OUTCOMES[("refused", reason)] == ("refused", "open")
+    assert RECEIPTS[("refused", code)] == text and ("refused", reason) not in RECEIPTS     # no line of its own
+
+
+@pytest.mark.parametrize("reason,code,text", UNCLAIMED, ids=UNCLAIMED_IDS)
+def test_an_answer_refused_before_any_claim_is_not_sent_and_its_question_stays_open(tmp_path, caplog, reason, code,
+                                                                                    text):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx)
+    calls, reads = [], []
+    ctx.run = recording([unclaimed(reason)], calls)
+    ctx.read_row = lambda qid: reads.append(qid)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == item["answer"]["receipt"] == answers_row(ctx) == {
+        "state": "refused", "code": code, "text": text, "at": ts(T0)}
+    # nothing was claimed and the row is `pending` as R1 left it: the question is open again in its run, with no
+    # reason, to be answered again; the gateway settles nothing from the row, and reads it for nothing
+    assert (item["state"], item["stream"], item["reason"]) == ("open", "blocking", None)
+    assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (None, False)
+    assert len(calls) == 1 and reads == []                                  # never called again
+    assert [(body["status"], body["reason"]) for body in router_calls(ctx)] == [("calling", None), ("refused", reason)]
+    # the refusal is one the gateway knows: no `router.bug`, and nothing of the director's sentence in the log
+    assert [e for e in events(caplog) if e["event"] == "router.bug"] == []
+    assert SAID not in caplog.text
+
+
+@pytest.mark.parametrize("reason", UNCLAIMED_IDS)
+def test_a_refusal_before_any_claim_never_pauses_the_sessions_answers(tmp_path, reason):
+    # the box and the pane's mode are the session's own state, and R1 typed nothing: no count toward `target_paused`
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([unclaimed(reason)] * 3, [])
+    for _ in range(3):
+        run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert get_item(ctx.db, ITEM)["state"] == "open"
+    assert ctx.switches.target_paused(get_item(ctx.db, ITEM)["asker"]["session_id"], T0) is False
+
+
+@pytest.mark.parametrize("op", ["text", "chat", "no-then-chat"])
+@pytest.mark.parametrize("reason,code,text", UNCLAIMED, ids=UNCLAIMED_IDS)
+def test_a_reply_or_a_held_chat_refused_before_any_claim_goes_back_open_too(tmp_path, caplog, op, reason, code, text):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, item = op_ctx(tmp_path, op, [unclaimed(reason, op=op, body_typed=False if op == "no-then-chat" else None)], [])
+    result = run(send_router_op(ctx, item, write(op)))
+    stored = get_item(ctx.db, item["id"])
+    assert (result.receipt["state"], result.receipt["code"], result.receipt["text"]) == ("refused", code, text)
+    assert (stored["state"], stored["stream"], stored["reason"], result.status) == ("open", "blocking", None, "refused")
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+    assert [e for e in events(caplog) if e["event"] == "router.bug"] == []
+
+
+def test_a_refusal_that_the_table_does_not_know_still_falls_to_the_bug_line(tmp_path, caplog):
+    # The fallback stays: a reason that a later line may add, and that C8.2 names no row for, is Not sent, the item
+    # refused, and its reason goes to the log alone, as `router.bug`, until the table knows it.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([unclaimed("box_gone")], [])
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
+    assert (item["state"], item["stream"]) == ("refused", "blocking")
+    assert [(e["target"], e["reason"]) for e in events(caplog) if e["event"] == "router.bug"] == [(ITEM, "box_gone")]
+
+
 # An agent inbox turn that the line holds (C8.3, C8.4, C2.2, C11.4).
 
 def held_result(lead, reason, after):
@@ -251,6 +349,87 @@ def test_a_turn_the_line_holds_after_a_send_is_never_offered_again(tmp_path, hol
     delivery = dict(messages)[f"turn:{app_event(1)}"]["delivery"]
     assert (delivery["state"], delivery["line"], delivery["resend"]) == (state, DELIVERY[(state, None)], resend)
     assert f"reply:{app_event(1)}" not in dict(messages)
+
+
+@pytest.mark.parametrize("hold,state", [("uncertain", "held_uncertain"), ("no-reply", "held_no_reply")])
+def test_a_handed_over_turn_held_after_a_send_reads_by_its_hold_alone_whatever_its_result_ends_with(tmp_path, hold,
+                                                                                                    state):
+    # The corrected line's third form (C8.3): the result of a turn handed over with what the chat showed, itself held
+    # after a send, ends with INBOX_AFTER_SENT_HOLD_SHOWN. The gateway parses no result and serves none: the turn
+    # reads by its `hold`, is never offered again, and none of the form's words reaches the item or a message.
+    result = held_result(UNCERTAIN, "Native receipt check did not prove this answer is still unsent",
+                         INBOX_AFTER_SENT_HOLD_SHOWN)
+    path = line_store(tmp_path, [(app_event(1), NOW - 12, "held", hold, result)])
+    item, messages = shaped(path)
+    by_key = dict(messages)
+    delivery = by_key[f"turn:{app_event(1)}"]["delivery"]
+    assert (delivery["state"], delivery["line"], delivery["resend"]) == (state, DELIVERY[(state, None)], False)
+    assert delivery["line"] == {"held_uncertain": "Held: input may have landed; check the session",
+                                "held_no_reply": "Held: no reply yet; check the session"}[state]
+    assert f"reply:{app_event(1)}" not in by_key and item["ask"] == "Should the index be rebuilt now?"
+    served = repr(item) + repr(messages)
+    assert "Delivery held" not in served and "From this chat" not in served and "Discord" not in served
+
+
+def test_the_engine_stores_a_turn_held_after_a_send_by_its_hold_and_none_of_its_results_words(tmp_path, caplog):
+    # The same at the engine, where a held turn is settled: John's message is stored with the hold's line, the
+    # chat stays open and bound, and `handover.held`, the count of the holds before a send, is not logged for it.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = chats.setup(tmp_path)
+    store = discussion_store_of(ctx.cfg, tmp_path)
+    store.unlink()
+    result = held_result(UNCERTAIN, "Native receipt check did not prove this answer is still unsent",
+                         INBOX_AFTER_SENT_HOLD_SHOWN)
+    line_store(tmp_path, [(app_event(1), NOW - 12, "held", "uncertain", result)], path=store)
+    read(ctx, Engine(ctx, None), store, NOW)
+    chat = get_item(ctx.db, f"chat:{SESSION}")
+    held = stored_message(ctx.db, f"turn:{app_event(1)}")
+    assert (held["delivery"]["state"], held["delivery"]["line"], held["delivery"]["resend"]) == (
+        "held_uncertain", "Held: input may have landed; check the session", False)
+    assert (chat["state"], chat["chat"]["route"], chat["chat"]["binding"], chat["chat"]["turn"]) == (
+        "open", "discussion", DISCUSSION, "john")
+    stored = repr(chat) + repr(get_messages(ctx.db, chat["id"], None, 50))
+    assert "From this chat" not in stored and "Delivery held" not in stored and "From this chat" not in caplog.text
+    assert "handover.held" not in caplog.text
+
+
+def test_a_column_that_the_line_adds_to_turns_changes_nothing_that_the_gateway_reads(tmp_path):
+    # The corrected line (01a6eb0) adds `turns.held_at`, the moment a turn came into its hold, a fifth column beyond
+    # the store's own after R2's four. The reader names each column that it takes (`readers.discussions._turns`), so
+    # a store that has gained the column, with a moment on its held turn, reads and shapes as it did before.
+    path = line_store(tmp_path, [(app_event(1), NOW - 12, "held", "uncertain", held_result(
+        UNCERTAIN, "Agent Deck refused or could not verify this operation", INBOX_AFTER_SENT_HOLD_SHOWN))],
+        shown=[("0123456789abcdef", "The index is rebuilt. Anything else?")])
+    with closing(sqlite3.connect(path)) as db:
+        assert "held_at" not in [name for _, name, *_ in db.execute("PRAGMA table_info(turns)")]
+    read, made, found = read_discussions(path), shaped(path), find_turn(path, app_event(1))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("ALTER TABLE turns ADD COLUMN held_at REAL")
+        db.execute("UPDATE turns SET held_at = created + 1 WHERE state = 'held'")
+    assert (read_discussions(path), shaped(path), find_turn(path, app_event(1))) == (read, made, found)
+    assert (found.state, found.hold) == ("held", "uncertain") and not hasattr(found, "held_at")
+
+
+def test_the_contracts_name_the_tip_the_corrected_line_was_read_at_and_say_how_a_hold_gets_its_moment():
+    # C8.2 to C8.4 state the director's corrected line as it was read at one commit, CORRECTED_TIP, and name no
+    # earlier tip of it. And a held turn with no moment on record is given one at a later connect, not always the
+    # next: the moments are given in bounded batches, and until then a reply after that hold fails closed.
+    for section in ("8.2", "8.3", "8.4"):
+        text = contract_section(section)
+        assert CORRECTED_TIP in text and not any(earlier in text for earlier in ("b0b7e3b", "8e50c74")), section
+    rule = contract_section("8.4")
+    assert "the next connect gives" not in rule and "until the next connect" not in rule
+    assert "a later connect" in rule and "in bounded batches" in rule
+
+
+def test_the_contracts_print_the_three_forms_names_and_the_third_ones_words(tmp_path):
+    # C8.3: a held result ends with one of three constants, and the third's words are the corrected line's, printed
+    # whole, so that the hera test below holds one text to the director's source and this one holds it to the contracts.
+    section = contract_section("8.3")
+    assert "one of three constants" in section and "one of two constants" not in section
+    assert all(f"`{name}`" in section for name in ("INBOX_AFTER_HOLD", "INBOX_AFTER_HOLD_SHOWN",
+                                                   "INBOX_AFTER_SENT_HOLD_SHOWN", "INBOX_NO_SURFACE"))
+    assert f"`{INBOX_AFTER_SENT_HOLD_SHOWN}`" in section
 
 
 def test_the_lines_tables_and_a_held_turns_words_change_nothing_else_that_is_read(tmp_path):
@@ -470,6 +649,111 @@ def test_a_compiled_pattern_of_the_source_is_read_as_its_text_and_nothing_of_it_
         f"C = re.compile(open({str(marker)!r}, 'w').name)", "D = compile('x')", "E = 'x'", "def f(): return 3"))
     assert [_compiled(source, name) for name in "ABCDEF"] == ["^(?:one:[0-9]+|two)$", None, None, None, None, None]
     assert not marker.exists()
+
+
+# What the gateway reads of the director's corrected line (the conductor's 01a6eb0; C8.2, C8.3, C8.4), beyond the words
+# above: the third form of a held result; the digest of the message shown for a hold, which `shape.chats.shown_digest`
+# repeats; the count of a hold after a send, a hold with no kind among them, which `shape.chats.row_messages`
+# repeats; which form a held result ends with; and the two refusals before any claim, which
+# `executors.router.OUTCOMES` maps. A line carries them from the commit that has the third form's name.
+CORRECTED_MARK = "INBOX_AFTER_SENT_HOLD_SHOWN"
+CORRECTED_WORDS = {"direct_threads.py": {CORRECTED_MARK: INBOX_AFTER_SENT_HOLD_SHOWN}}
+# Each a function of the file and a text that its source holds, white space folded.
+CORRECTED_FUNCTIONS = {
+    "direct_threads.py": (
+        ("shown_digest", "return hashlib.sha256((event + '\\n' + body).encode()).hexdigest()[:16]"),
+        ("held_before",
+         "state IN ('held','notice') \" + (\"AND (hold IS NULL OR hold<>'not-sent') \" if sent else '')"),
+        ("held_notice",
+         "INBOX_AFTER_HOLD if not handed else INBOX_AFTER_SENT_HOLD_SHOWN if sent else INBOX_AFTER_HOLD_SHOWN"),
+    ),
+    "discord_qna.py": (
+        ("answer_app", 'return refused("pane_in_mode", row, f"Q:{row[\'id\']}: " + PANE_IN_MODE)'),
+        ("answer_app", 'return refused("box_card", row, f"Q:{row[\'id\']}: " + BOX_CARD_APP)'),
+    ),
+}
+
+
+def _function(source, name):
+    """The text of the module-level function `name` of `source`, each run of white space one space; None where the
+    source has none. Nothing of the source is run, as for `_constants`."""
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return " ".join(ast.get_source_segment(source, node).split())
+    return None
+
+
+def _lacking(sources):
+    """What `sources`, the corrected line's files by their names, lack of what the gateway reads of that line
+    (CORRECTED_WORDS, CORRECTED_FUNCTIONS), each as `<file>: <name>` with, for a function, the text looked for; an
+    empty list where nothing is missing. A constant counts by its value, word for word."""
+    found = []
+    for name, words in CORRECTED_WORDS.items():
+        constants = _constants(sources[name])
+        found += [f"{name}: {word}" for word, text in words.items() if constants.get(word) != text]
+    for name, functions in CORRECTED_FUNCTIONS.items():
+        for function, text in functions:
+            body = _function(sources[name], function)
+            if body is None or " ".join(text.split()) not in body:
+                found.append(f"{name}: {function}: {text}")
+    return found
+
+
+def corrected_sources():
+    """A stand-in for the corrected line's two files, made here of nothing but what `_lacking` looks for."""
+    threads = "\n".join((
+        "import hashlib", f"{CORRECTED_MARK} = ({INBOX_AFTER_SENT_HOLD_SHOWN[:40]!r}",
+        f"    {INBOX_AFTER_SENT_HOLD_SHOWN[40:]!r})",
+        "def held_before(db, discussion, reply, sent=False):",
+        "    return db.execute(\"SELECT event FROM turns WHERE state IN ('held','notice') \"",
+        "                      + (\"AND (hold IS NULL OR hold<>'not-sent') \" if sent else '') + 'LIMIT 1')",
+        "def shown_digest(event, body):",
+        "    return hashlib.sha256((event + '\\n' + body).encode()).hexdigest()[:16]",
+        "def held_notice(event, exc):",
+        "    after = (INBOX_AFTER_HOLD if not handed",
+        "             else INBOX_AFTER_SENT_HOLD_SHOWN if sent else INBOX_AFTER_HOLD_SHOWN)", "    return after"))
+    qna = "\n".join((
+        "def answer_app(row, live):", "    if pane_in_mode(live):",
+        "        return refused(\"pane_in_mode\", row, f\"Q:{row['id']}: \" + PANE_IN_MODE)",
+        "    if row.get('box'):",
+        "        return refused(\"box_card\", row, f\"Q:{row['id']}: \" + BOX_CARD_APP)"))
+    return {"direct_threads.py": threads, "discord_qna.py": qna}
+
+
+def test_a_source_that_carries_the_corrected_line_lacks_nothing_and_each_thing_gone_is_named():
+    # The hera test below cannot be run here, so its reading is held to a stand-in: whole, it lacks nothing; and
+    # with one thing changed, a word of the form, the digest's length, the count of a hold with no kind, the form
+    # chosen, or a refusal's reason, it names that thing and nothing else.
+    whole = corrected_sources()
+    assert _lacking(whole) == []
+    changes = {
+        "direct_threads.py: INBOX_AFTER_SENT_HOLD_SHOWN": ("direct_threads.py", "though that post repeats it", "x"),
+        "direct_threads.py: shown_digest": ("direct_threads.py", "hexdigest()[:16]", "hexdigest()[:24]"),
+        "direct_threads.py: held_before": ("direct_threads.py", "hold IS NULL OR hold<>'not-sent'", "hold<>'not-sent'"),
+        "direct_threads.py: held_notice": ("direct_threads.py", "INBOX_AFTER_SENT_HOLD_SHOWN if sent", "X if sent"),
+        'discord_qna.py: answer_app: return refused("pane_in_mode"': ("discord_qna.py", '"pane_in_mode", row',
+                                                                      '"in_mode", row'),
+        'discord_qna.py: answer_app: return refused("box_card"': ("discord_qna.py", '"box_card", row',
+                                                                  '"box_open", row'),
+    }
+    for named, (name, old, new) in changes.items():
+        assert old in whole[name]
+        (lacked,) = _lacking({**whole, name: whole[name].replace(old, new)})
+        assert lacked.startswith(named), (named, lacked)
+    assert len(_lacking({"direct_threads.py": "A = 1", "discord_qna.py": "B = 2"})) == 6    # a line from before it
+
+
+@pytest.mark.hera
+def test_the_corrected_lines_words_are_the_dialog_commits_own():
+    commit = os.environ.get(DIALOG_COMMIT_ENV)
+    if not commit or not (CONDUCTOR / ".git").exists():
+        pytest.skip(f"needs hera's conductor and {DIALOG_COMMIT_ENV}")
+    sources = {name: subprocess.run(["git", "-C", str(CONDUCTOR), "show", f"{commit}:director/{name}"], check=True,
+                                    capture_output=True, text=True, timeout=30).stdout
+               for name in CORRECTED_FUNCTIONS}
+    if CORRECTED_MARK not in sources["direct_threads.py"]:
+        pytest.skip(f"the commit is from before the corrected line: it has no {CORRECTED_MARK}")
+    assert _lacking(sources) == []
 
 
 @pytest.mark.hera

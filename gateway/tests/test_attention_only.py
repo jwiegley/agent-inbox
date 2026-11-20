@@ -414,7 +414,11 @@ def test_a_main_channel_discussion_moved_while_its_chat_is_open(tmp_path):
     assert (held["state"], held["line"], held["resend"]) == ("held_unsent", "Held: nothing sent", True)
     assert newest_message(ctx.db, CHAT_ID, "agent")[0] == f"shown:{DISCUSSION}:{F16}"
     assert get_item(ctx.db, CHAT_ID)["since"] == ts(NOW + 14)
-    chats.calls(ctx, d, (chats.resend_path(CHAT_ID, SECOND), {"resend_id": AGAIN, "hold_ms": 0}), tick=NOW + 18)
+    # Send again names it by the app's own word, `shown_message_id`: a body without the key never names a message
+    # shown after a hold, whatever the chat ends with (C3.4), and is handed over as `other`.
+    shown = newest_message(ctx.db, CHAT_ID, "agent")[1]["message_id"]
+    chats.calls(ctx, d, (chats.resend_path(CHAT_ID, SECOND), {"resend_id": AGAIN, "hold_ms": 0,
+                                                             "shown_message_id": shown}), tick=NOW + 18)
     assert chats.submits(ctx)[-1] == {"discussion_id": DISCUSSION, "body": "Rebuild it now.",
                                       "event_id": f"app:{d}:{AGAIN}", "shown": f"shown:{DISCUSSION}:{F16}"}
     line_takes(store, f"app:{d}:{AGAIN}", NOW + 19, "Rebuilding the index now.")
