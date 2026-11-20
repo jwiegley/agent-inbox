@@ -15,7 +15,10 @@
 //    `granted(signal, 0)`, and the lock is held until the tab lets it go
 //    (rules 2, 4 and 5). Two viewers that ask before the answer came share
 //    the one request. A viewer that left while the answer was on its way is
-//    told nothing, and a lock granted for nobody is let go at once.
+//    told nothing, and a lock granted for nobody is let go at once. Where
+//    the tab has just let the lock go and the browser has not freed it yet
+//    (below), the tab asks once it is free: until then its own hold would
+//    refuse it.
 // 2. `leave(v)`: `v` wants no more, and is told nothing. Where `v` holds,
 //    its signal is aborted; the viewer of this tab that was displaced last
 //    and still wants is then granted under the same hold, with the
@@ -37,6 +40,17 @@
 // So, while a tab holds the lock, the viewer that asked last reads and every
 // other viewer of the tab has been told `here`; while it does not, every
 // viewer whose answer has come has been told `elsewhere`.
+//
+// A hold on its way out. A browser frees a lock only once the promise its
+// callback returned has settled, some jobs after the tab resolved it, and a
+// request made before then meets the tab's own hold: without waiting it
+// would be refused, and its viewers told of another window where there is
+// none, with nothing to ask again for them. So a tab that let the lock go
+// asks without waiting only once that hold's request has settled, which a
+// port does when the lock is free (core/ports.ts, src/ports.ts): a view
+// hidden and shown again, or one screen closed and the next shown, in one
+// turn, reads. Where another window waited for the lock, it has it by then,
+// and `elsewhere` is true. A take-over waits for the lock in any case.
 //
 // The hand-over's wait keeps the device's captures a second apart (C3.2:
 // never two within a second), whoever read last: a viewer granted where
@@ -90,8 +104,10 @@ export class PaneLease {
   #wanting: Wanter[] = [];
   // The viewer granted, and the end of its turn; null while nobody of this tab reads.
   #holder: { readonly wanter: Wanter; readonly turn: AbortController } | null = null;
-  // Lets the lock go: it resolves the promise the lock's callback returned. Null while the tab does not hold the lock.
+  // Lets the lock go: it resolves the promise the lock's callback returned, and notes the hold as on its way out. Null while the tab does not hold the lock.
   #release: (() => void) | null = null;
+  // The hold the tab let go last, while the browser has not freed its lock: it settles when the lock is free. Null while no hold is on its way out.
+  #freeing: Promise<void> | null = null;
   // The request on its way, at most one: whether it waits for the lock (a take-over's) or not (an entering's), and its answer's coming.
   #request: { readonly waits: boolean; readonly answered: Promise<void> } | null = null;
   #stopped = false;
@@ -174,44 +190,64 @@ export class PaneLease {
   // Asks for the lock, waiting for it or not, and resolves once the answer
   // has come and the viewers have been told. The lock's callback returns a
   // promise that the lease resolves when it lets go, so the lock is held
-  // exactly as long as `#release` stands.
+  // exactly as long as `#release` stands. An asking that does not wait is
+  // made once a hold on its way out is free; it is the tab's request from
+  // now all the same, so that whoever asks meanwhile shares it.
   #ask(waits: boolean): Promise<void> {
-    let told: () => void = () => {};
+    let told: () => void = () => {}, freed: () => void = () => {};
     const answered = new Promise<void>((resolve) => {
       told = resolve;
     });
+    // Settles once the request has: where the lock came, once it is free again.
+    const over = new Promise<void>((resolve) => {
+      freed = resolve;
+    });
     const mine = { waits, answered };
     this.#request = mine;
-    this.#deps.locks
-      .request(LOCK_PANE, waits ? { mode: "exclusive" } : { mode: "exclusive", ifAvailable: true }, (granted) => {
-        if (this.#request === mine) this.#request = null;
-        try {
-          return this.#answered(granted, waits ? PANE_HANDOVER_MS : 0);
-        } finally {
+    const place = (): void => {
+      this.#deps.locks
+        .request(LOCK_PANE, waits ? { mode: "exclusive" } : { mode: "exclusive", ifAvailable: true }, (granted) => {
+          if (this.#request === mine) this.#request = null;
+          try {
+            return this.#answered(granted, waits ? PANE_HANDOVER_MS : 0, over);
+          } finally {
+            told();
+          }
+        })
+        // A browser that refuses the request holds nothing for the tab: the pane is not this tab's to read.
+        .catch((error: unknown) => {
+          if (this.#request === mine) this.#request = null;
+          this.#fault(error);
+          if (this.#release === null && this.#request === null) this.#arrange(0);
           told();
-        }
-      })
-      // A browser that refuses the request holds nothing for the tab: the pane is not this tab's to read.
-      .catch((error: unknown) => {
-        if (this.#request === mine) this.#request = null;
-        this.#fault(error);
-        if (this.#release === null && this.#request === null) this.#arrange(0);
-        told();
-      });
+        })
+        .finally(freed);
+    };
+    const freeing = waits ? null : this.#freeing;
+    if (freeing === null) place();
+    else void freeing.then(place);
     return answered;
   }
 
   // The lock's answer, and what the lock's callback returns: a promise that
   // resolves when the tab lets the lock go, at once where the lock did not
   // come. A lock that comes when nobody wants it any more is let go in the
-  // arranging, before the promise is returned.
-  #answered(granted: boolean, firstWaitMs: number): Promise<void> {
+  // arranging, before the promise is returned. `over` is the request's own
+  // settling: from the letting go until it settles, the hold is on its way
+  // out.
+  #answered(granted: boolean, firstWaitMs: number, over: Promise<void>): Promise<void> {
     if (!granted) {
       this.#arrange(0);
       return Promise.resolve();
     }
     return new Promise<void>((release) => {
-      this.#release = release;
+      this.#release = () => {
+        this.#freeing = over;
+        void over.then(() => {
+          if (this.#freeing === over) this.#freeing = null;
+        });
+        release();
+      };
       this.#arrange(firstWaitMs);
     });
   }
