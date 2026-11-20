@@ -379,8 +379,9 @@ each as the page kept it. What several specs find and do on the item's
 screen and a row stands there once: `option(page, key)` is the option of a
 key on the item's screen; `queuedMark(row)` is a row's mark `queued` and
 `answersOf(row)` the answers that the row itself offers;
-`backToTheStream(page)` goes back from an item's screen, or from the screen
-a later plan fills, by the screen's own way back; and `holdPointer(page, on,
+`backToTheStream(page)` goes back by the screen's own way back, from an
+item's screen, from a chat's (`chat-back`) or from a screen a later plan
+fills, and holds that none of the three stands after; and `holdPointer(page, on,
 touch)` brings a pointer down at the middle of an element and holds it, the
 mouse or, with `touch`, a touch as dispatched pointer events, and gives back
 the function that lifts it away from any control. `rowOf(page, id)` is the
@@ -559,7 +560,7 @@ for a phone project and eight for a desktop one.
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
 | `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
 | `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
-| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the screens that later plans fill, and what the history's state holds of each | all four |
+| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the pane's and the session's screens, which later plans fill, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
 | `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` | item | S6.5, the item's wait: at an item's first drawing, and on the item the pass moves on to, the options are drawn disabled and busy, a tap where one stands sends nothing, and one tap answers once the wait is over | phone |
 | `aKeyAtOnceAfterTheScreenChangedAnswersNothing` | item | the same wait for the keys: a digit at once after Show new version, and at once after J, answers nothing, and the same digit answers once the wait is over | desktop |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
@@ -619,12 +620,17 @@ by running them:
   was read stays read for the projects after. The test that reads a notice
   makes its own: `dev-fleet set dev-limited hold=<a reason of its own>`, a
   pass, and at its end `hold=none`.
-- **A pass ends at a chat that waits on John.** A chat's screen is a later
-  plan's (W3): it shows its heading and the way back, and no way on. The
-  fleet's stream always holds `dev-prose`'s chat, so a pass through the whole
-  stream cannot reach its last line by skipping. The pass walks the stream
-  under its filter, so the two tests that take a pass to its end filter the
-  stream first: to the notices, and to the polls that are risky or protected.
+- **A pass goes on through a chat, by the chat's own controls.** A chat in
+  a pass is drawn by its own screen since W3 (`ChatScreen`, under the test
+  id `chat`, with `chat-back`), whose bottom offers Next or Done for now:
+  the pass goes on through it, but by neither the item's chevron
+  (`item-next`) nor anything else that the item's screen draws. The fleet's
+  stream always holds `dev-prose`'s chat, and the tests that take a pass to
+  its end walk it by the item's chevron or by J and read the item's screen
+  at each step. The pass walks the stream under its filter, so they still
+  filter the stream first: to the notices (`item.spec.ts`), to the polls
+  that are risky or protected (`dialog.spec.ts`), and to the polls and the
+  yes/no questions (`states.spec.ts`).
 - **WebKit reports each `select` as an inline style.** In Playwright's build
   of WebKit, a `select` attached to the document under the page's policy is
   reported once as `style-src-attr`, with the engine's own line in the

@@ -550,7 +550,7 @@ test("aReturnHeldOnMoreOpensItsMenuAndPressesNothing", async ({ page, profile },
   await expect(marked).toHaveAttribute("data-action", "pane");
   await page.waitForTimeout(NOTHING_SENT_MS);
   await expect(menu.getByTestId("row-menu")).toBeVisible();
-  await expect(item.or(page.getByTestId("later"))).toHaveCount(0);
+  await expect(item.or(page.getByTestId("later")).or(page.getByTestId("chat"))).toHaveCount(0);
   expect(itemWrites(seen), "nothing was written from the row's menu").toEqual([]);
   await page.keyboard.press("Escape");
   await expect(menu.getByTestId("row-menu")).toHaveCount(0);
