@@ -75,7 +75,8 @@ describe("what stands over a chat's screen", () => {
     expect([over.open(POLL, first.sheet, "escape-reply"), over.kind(), over.covers(), moves()]).toEqual([true, "sheet", true, 1]);
     expect([over.open(POLL, second.sheet, "escape-chat"), first.ended(), second.ended(), moves()]).toEqual([true, 1, 0, 2]);
     expect(over.drawn([POLL], false).sheet).toMatchObject({ kind: "no-then-chat", itemId: POLL.id, positron: false, opener: "escape-chat" });
-    // A confirmation hera asks for meanwhile waits behind the sheet John writes in, and is drawn once the sheet has gone.
+    // A confirmation hera asks for meanwhile is not drawn over the sheet John writes in. Left to the record alone it would be
+    // drawn once the sheet has gone; the screen says `behind` when hera asks, which cancels it (the next case but three).
     asked.prompt = CONTROL;
     expect([over.kind(), over.drawn([POLL], false).prompt]).toEqual(["sheet", null]);
     over.close();
@@ -153,6 +154,35 @@ describe("what stands over a chat's screen", () => {
     expect(hearing()).toBe(1);
     over.gone();
     expect([hearing(), last.ended(), over.covers(), cancels()]).toEqual([0, 1, false, 0]);
+  });
+
+  // The fix wave's m26. A confirmation that waited behind a sheet would be drawn, when the sheet went, where the sheet stood,
+  // with its Send live: its wait is counted from the moment hera asked, long past by then. So it does not wait: the screen
+  // says `behind` when hera asks, and a confirmation that stands behind a sheet is cancelled, as under the cover: the composer
+  // keeps its text, and John sends again.
+  it("aConfirmationAskedBehindASheetIsCancelled", () => {
+    const { over, asked, cancels, moves } = world();
+    // Nothing stands over the chat; and a confirmation with no sheet over it is the one John reads: neither is touched.
+    over.behind();
+    asked.prompt = COMMAND;
+    over.behind();
+    expect([cancels(), over.kind(), over.drawn([POLL], false).prompt]).toEqual([0, "confirm", COMMAND]);
+    asked.prompt = null;
+    // A sheet with nothing asked behind it stays as it is.
+    const reply = sheetOf();
+    over.open(POLL, reply.sheet, "escape-reply");
+    over.behind();
+    expect([cancels(), over.kind(), reply.ended()]).toEqual([0, "sheet", 0]);
+    // hera asks while the sheet stands: the confirmation is cancelled through the model, and the sheet stays, John's text in it.
+    asked.prompt = CONTROL;
+    const before = moves();
+    over.behind();
+    expect([cancels(), asked.prompt, over.kind(), reply.ended(), moves()]).toEqual([1, null, "sheet", 0, before]);
+    // Once the sheet goes, nothing comes into its place.
+    over.close();
+    expect([over.kind(), over.drawn([POLL], false)]).toEqual(["none", { sheet: null, prompt: null }]);
+    over.behind();
+    expect(cancels()).toBe(1);
   });
 
   it("escapeClosesTheSheetFirstThenCancelsTheConfirmation", () => {

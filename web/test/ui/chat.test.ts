@@ -715,9 +715,10 @@ describe("the chat's pinned bottom", () => {
     // The strip's Undo and Z are the session's Undo on a chat, and go back only while this screen still shows the chat.
     expect(screen).toContain("const undoLatest = (): void => void thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack());");
     expect(screen).toContain("const shows = (): boolean => stands.current && page.current.session === session && page.current.chat.id === id;");
-    // What stands over the chat is core's record, over the model drawn: asked in each drawing, under the cover of a hidden page too, and told when the cover comes.
+    // What stands over the chat is core's record, over the model drawn: asked in each drawing, under the cover of a hidden page too, and told when the cover
+    // comes, and when hera asks for a confirmation, which it cancels where one stands behind a pinned question's sheet (the fix wave's m26).
     expect(screen).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(questions, props.hidden);");
-    expect(screen).toMatch(/useEffect\(\(\) => \{\n\s+if \(hidden\) over\.covered\(\);\n\s+\}, \[hidden, over, prompted\]\);/);
+    expect(screen).toMatch(/useEffect\(\(\) => \{\n\s+if \(hidden\) over\.covered\(\);\n\s+else over\.behind\(\);\n\s+\}, \[hidden, over, prompted\]\);/);
     expect(screen).toContain("prompt: () => live.current?.view.get().prompt ?? null,\n    cancel: () => live.current?.cancelPrompt(),");
     expect(screen).toContain("shut: () => over.shut(),");
     // The detail's taker finds this screen while it stands, reads what stands over the chat off that record, and whether the list has the focus off the document.

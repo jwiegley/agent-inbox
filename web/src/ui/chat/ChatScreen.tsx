@@ -66,7 +66,8 @@
 //   only what the record answers;
 // - what stands over the chat (chat/over.ts): the confirmation hera asks
 //   for, which the model opens and this screen draws while core's record
-//   says so, and which is cancelled when the root is covered. Its Send
+//   says so, and which is cancelled when the root is covered, and when hera
+//   asks for it behind a pinned question's sheet. Its Send
 //   waits with the bottom, as the model's view says in each drawing: hera's
 //   answer brings the confirmation, and no press of John's. And a pinned
 //   question's text sheet, which that record opens, keeps to its question,
@@ -335,13 +336,17 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // the confirmation the model asks for, each while nothing covers the root.
   // Under the cover of a hidden page none is drawn, since the browser draws
   // a modal dialog above the cover: the sheet is closed and the confirmation
-  // cancelled, when the cover comes and when hera asks under it.
+  // cancelled, when the cover comes and when hera asks under it. And a
+  // confirmation hera asks for while a pinned question's sheet stands is
+  // cancelled as hera asks, by the same record: it does not wait behind the
+  // sheet to be drawn, its Send live, where the sheet stood.
   void signalOf(over.changes).value;
   const stood = over.drawn(questions, props.hidden);
   const prompted = view?.prompt ?? null;
   const hidden = props.hidden;
   useEffect(() => {
     if (hidden) over.covered();
+    else over.behind();
   }, [hidden, over, prompted]);
 
   // John's own quick replies in this drawing, as core gives them of his list, and of whether a pinned panel offers options.

@@ -15,7 +15,11 @@
 //
 // One thing stands at a time. A sheet is opened over a pinned question only
 // while no confirmation is asked; a confirmation hera asks for while John
-// writes in a sheet waits behind it, and is drawn once the sheet has gone.
+// writes in a sheet is not drawn over it, and does not wait behind it
+// either: the screen says so when hera asks (`behind`), and it is cancelled,
+// as under the cover. Were it to wait, it would be drawn when the sheet
+// goes, where the sheet stood, with its Send live: its wait is counted from
+// the moment hera asked, which is long past by then.
 //
 // A sheet is its question's. It is let go of, for good, by the first
 // drawing that pins that question no more, so that no drawing shows it over
@@ -144,12 +148,22 @@ export class ChatOver<O> {
     if (this.#confirming.prompt() !== null) this.#confirming.cancel();
   }
 
+  // hera asked for a confirmation, or may have: one that stands behind a
+  // sheet is cancelled, for good, through the model, so that the composer
+  // keeps its text and John sends again once the sheet has gone. The sheet
+  // stays as it is. Nothing changes where no sheet stands, and where none is
+  // asked: a confirmation with nothing over it is the one John reads.
+  behind(): void {
+    if (this.#sheet !== null && this.#confirming.prompt() !== null) this.#confirming.cancel();
+  }
+
   // What stands over the chat in a drawing that pins the questions `pinned`,
   // `covered` while the cover of a hidden page lies over the root. A sheet
   // whose question is pinned no more, and any sheet under the cover, is let
   // go of here, for good: the drawing draws without it, and so does every
   // later one. The confirmation is drawn while no sheet stands and nothing
-  // covers the root.
+  // covers the root; one asked behind a sheet is the screen's to cancel
+  // (`behind`), and is not drawn meanwhile.
   drawn(pinned: readonly { id: string }[], covered: boolean): ChatOverDrawn<O> {
     const open = this.#sheet;
     if (open !== null && (covered || !pinned.some((question) => question.id === open.itemId))) this.#let();
