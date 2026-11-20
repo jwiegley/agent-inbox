@@ -65,6 +65,8 @@ const CLEAR_TEXT = "Is lane seven clear?";
 const WORDS: readonly string[] = ["lane seven", "Lane seven status", "half a thought", "Retry it", "Skip it", POSITRON];
 // What dev-positron's pane shows once it has taken option A.
 const RETRIED = "> Retry it";
+// What the session replies to every message (`_ANY` of gateway/agent_inbox/devfleet/talkback.py).
+const REPLY = "Noted.";
 // What stands where a Positron chat's text is not held, and as its screen's and the page's title always (the design, section 8).
 const POSITRON_ITEM = "Positron item";
 // The lines under the composer (C11.7): of a message that was not sent and stays in the composer, and of a chat that is not listed.
@@ -75,8 +77,22 @@ const ON_ITS_WAY = /^(?:Sending|Saved|Sent; no reply matched yet|Sent \d{2}:\d{2
 // A chat's id (C0.5), and the path of a chat's own address.
 const CHAT_ID = /^chat:[0-9a-f]{8}-\d+$/;
 const ITEM_PATH = /^\/item\/[0-9a-f]{16}$/;
-// The fewest characters of a line of the pane that nothing the page keeps may hold.
+// The fewest characters of a text that is searched for inside the strings of what the page keeps: a shorter one,
+// as the session's reply `Noted.`, may stand inside another's words, and is searched for as a whole string.
 const LONG_LINE = 10;
+// What the pane's program draws before a line of the session's: `> ` before a line that was typed, the bullet
+// before a response's first line, and the composer's prompt (gateway/agent_inbox/devfleet/panes.py, `composer`,
+// `_said`). A stored message would hold the line without them.
+const PANE_PREFIXES: readonly string[] = ["> ", "\u23FA ", "\u276F "];
+// The lines that the fleet's programs draw in every session's pane alike, which are no word of dev-positron's: the
+// response that every declared question begins with, which a personal session's question holds too and the page
+// may rightly keep of it (`DECLARED_LEAD` of gateway/agent_inbox/devfleet/fleet.py), and the composer's footer.
+const FLEETS_OWN: readonly string[] = ["Declared by the development fleet.", "\u23F5\u23F5 bypass permissions on (shift+tab to cycle)"];
+// A line of the pane that is a rule and no words.
+const RULE_LINE = /^[\u2500-\u257F]+$/;
+// How long a hidden page is given before its reads are counted: two of the page's ticks (`TICK_MS` of
+// src/main.tsx, 1 s), at which a page that read while hidden would begin its read, and a margin.
+const HIDDEN_SETTLE_MS = 2_500;
 
 // How long a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
@@ -185,17 +201,68 @@ function stringsOf(value: unknown): string[] {
   return Object.values(value).flatMap(stringsOf);
 }
 
-// The lines of dev-positron's pane of LONG_LINE characters or more, each without the white space about it.
+// The lines of dev-positron's pane as a stored message would hold them: each without the white space about it and
+// without what the pane's program draws before it (PANE_PREFIXES), of LONG_LINE characters or more, and none of
+// the lines that the fleet's programs draw in every pane alike (FLEETS_OWN, a rule).
 function paneLines(): string[] {
-  return paneText(POSITRON).split("\n").map((line) => line.trim()).filter((line) => line.length >= LONG_LINE);
+  const bare = (line: string): string => {
+    const drawn = line.trim();
+    const prefix = PANE_PREFIXES.find((one) => drawn.startsWith(one));
+    return prefix === undefined ? drawn : drawn.slice(prefix.length).trim();
+  };
+  return paneText(POSITRON).split("\n").map(bare).filter((line) => line.length >= LONG_LINE && !FLEETS_OWN.includes(line) && !RULE_LINE.test(line));
+}
+
+// What the chat's list draws of its messages: the text of each message of the agent's, whole and line by line, and
+// the id of every message, the agent's and John's.
+interface Shown { texts: string[]; ids: string[] }
+
+// What the chat's list draws now (Shown), which must hold a message of the agent's: read while the chat is listed,
+// before the page is loaded again or hidden, for the search of what the page keeps after.
+async function shownInTheList(page: Page): Promise<Shown> {
+  const whole = await page.locator(AGENTS).getByTestId("message-text").evaluateAll((all) => all.map((one) => (one instanceof HTMLElement ? one.innerText : one.textContent ?? "")));
+  const ids = await page.getByTestId("message").evaluateAll((all) => all.map((one) => one.getAttribute("data-message-id") ?? ""));
+  const texts = new Set<string>();
+  for (const text of whole) for (const one of [text, ...text.split("\n")]) if (one.trim() !== "") texts.add(one.trim());
+  expect(texts.size, "the list draws a message of the agent's, with its text").toBeGreaterThan(0);
+  expect(ids.filter((id) => id !== "").length, "each message of the list is drawn with its id").toBe(ids.length);
+  return { texts: [...texts], ids };
+}
+
+// Whether `text` names the message `id`: it is the id, or holds it with no letter, digit or hyphen about it, so
+// that `m-15` is not found in `m-150`.
+function names(text: string, id: string): boolean {
+  let from = text.indexOf(id);
+  while (from !== -1) {
+    const before = text[from - 1] ?? "", after = text[from + id.length] ?? "";
+    if (!/[0-9A-Za-z-]/.test(before) && !/[0-9A-Za-z-]/.test(after)) return true;
+    from = text.indexOf(id, from + 1);
+  }
+  return false;
 }
 
 // Everything the page keeps (`dump`), which holds no word of the chat, of
-// the question, of the session or of that session's pane: as parsed JSON.
-async function keepsNoWord(page: Page, when: string): Promise<unknown> {
+// the question, of the session or of that session's pane, and, with
+// `shown`, no text of a message of the agent's that the list drew and no id
+// of a message it drew: as parsed JSON.
+//
+// A word of WORDS is searched for in the dump's text as it stands. A line
+// of the pane and a text of a message may hold a quotation mark or a
+// backslash, which the dump's JSON writes escaped: each is searched for as
+// JSON writes it, and a text shorter than LONG_LINE as a whole string of
+// the parsed dump, at any depth. An id is searched for in every string of
+// the parsed dump, a record's key among them: an id is the surest sign that
+// a message was stored.
+async function keepsNoWord(page: Page, when: string, shown: Shown | null = null): Promise<unknown> {
   const kept = await dump(page);
-  for (const text of [...WORDS, ...paneLines()]) expect(kept.includes(text), "what the page keeps " + when + " holds: " + text).toBe(false);
   const parsed: unknown = JSON.parse(kept);
+  const strings = stringsOf(parsed);
+  const holds = (text: string): boolean =>
+    (text.length >= LONG_LINE ? kept.includes(JSON.stringify(text).slice(1, -1)) : strings.some((one) => one.trim() === text));
+  for (const text of WORDS) expect(kept.includes(text), "what the page keeps " + when + " holds: " + text).toBe(false);
+  for (const line of paneLines()) expect(holds(line), "what the page keeps " + when + " holds the pane's line: " + line).toBe(false);
+  for (const text of shown?.texts ?? []) expect(holds(text), "what the page keeps " + when + " holds the text of a message of the agent's: " + text).toBe(false);
+  for (const id of shown?.ids ?? []) expect(strings.filter((one) => names(one, id)), "what the page keeps " + when + " names the message " + id).toEqual([]);
   return parsed;
 }
 
@@ -310,7 +377,11 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   await composer.fill(HALF_WRITTEN);
   await expect(composer).toHaveValue(HALF_WRITTEN);
   expect(await page.evaluate(() => history.state as unknown)).toEqual({ v: 1, item_id: chatId, from: "item" });
-  await keepsNoWord(page, "while the chat is on screen");
+  // What the list draws, read before the reload: the session's reply among its texts, and John's message among its ids.
+  const shown = await shownInTheList(page);
+  expect(shown.texts, "the session's reply is drawn").toContain(REPLY);
+  expect(shown.ids, "John's message is drawn").toContain(mine);
+  await keepsNoWord(page, "while the chat is on screen", shown);
 
   // After a reload the chat lists nothing and reads `Positron item`, and its composer is empty, until its text is read again.
   const reads = await holdBack(page, readsOf(chatId));
@@ -327,7 +398,7 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
 
   // And nothing the page keeps holds a word of the messages, of the half-written one, of the question, of its
   // options, of its session or of that session's pane.
-  const kept = await keepsNoWord(page, "after the reload");
+  const kept = await keepsNoWord(page, "after the reload", shown);
   expect(member(kept, "title")).toBe(POSITRON_ITEM);
   expect(new URL(String(member(kept, "href"))).pathname).toMatch(ITEM_PATH);
   // The entry's state names the chat, and every string in it is the client's own word or has a form of C0.5's.
@@ -348,7 +419,7 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   await expect(composer).toHaveValue("");
   // Of the chat the page keeps the mark of the last message seen, a number and a time, and still no word.
   await expect.poll(() => seenMark(page, chatId), "the mark of the last message seen").toEqual({ seq: expect.any(Number), at: expect.any(Number) });
-  await keepsNoWord(page, "once the chat is listed again");
+  await keepsNoWord(page, "once the chat is listed again", shown);
 });
 
 test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
@@ -372,6 +443,10 @@ test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
   await composer.fill(HALF_WRITTEN);
   await expect(list).toHaveAttribute("data-at-end", "true");
   await expect(cover).toBeHidden();
+  // What the list draws, read before the page is hidden: the session's reply among its texts, and John's message among its ids.
+  const shown = await shownInTheList(page);
+  expect(shown.texts, "the session's reply is drawn").toContain(REPLY);
+  expect(shown.ids, "John's message is drawn").toContain(mine);
 
   // Hidden, the page is covered and the chat lists nothing: no message is in the document, and no word of one, of the
   // question or of the session is drawn or kept. A hidden page asks for no text.
@@ -382,7 +457,10 @@ test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
   await expect(screen).not.toHaveAttribute("data-listed");
   const hidden = await drawn(page);
   for (const text of WORDS) expect(hidden.includes(text), "what the hidden page draws holds: " + text).toBe(false);
-  await keepsNoWord(page, "while it is hidden");
+  for (const id of shown.ids) expect(names(hidden, id), "what the hidden page draws names the message " + id).toBe(false);
+  await keepsNoWord(page, "while it is hidden", shown);
+  // The hidden page is given its ticks before its reads are counted: a read that it made would be begun at one.
+  await page.waitForTimeout(HIDDEN_SETTLE_MS);
   expect(reads.asked(), "a hidden page asks for no text").toBe(0);
 
   // Shown again, the chat lists nothing until the read it then makes has brought its text back; John's own
@@ -400,7 +478,7 @@ test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
   await expect(list).toHaveAttribute("data-at-end", "true");
   await expect.poll(() => outside(page.locator(AGENTS).last(), list), "the session's reply, within the list").toBeLessThanOrEqual(STILL_PX);
   await expect(composer).toHaveValue(HALF_WRITTEN);
-  await keepsNoWord(page, "once it is shown again");
+  await keepsNoWord(page, "once it is shown again", shown);
 });
 
 test("offlineAPositronMessageStaysInItsComposer", async ({ fresh, guard, browserName }) => {
