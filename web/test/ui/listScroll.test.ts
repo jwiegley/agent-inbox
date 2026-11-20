@@ -754,4 +754,19 @@ describe("what the adapter tells of the rows' places", () => {
     s.scroll.committed();
     expect([s.el.scrollTop, s.moved.length]).toEqual([1520, 2]);
   });
+
+  // The residual round's E9: a scroll event is handed on as John's only where the rule reads it as his. The opening's own
+  // event is the screen's by the rule's reading, and no scroll of John's: where a row above grew before it came, and no
+  // commit has read that yet, the rows stand elsewhere than at the opening, and the controls are told once, as after any
+  // step that was not his. Handed on as his, it would tell of a changed box alone, and of nothing here.
+  it("aScrollEventTheRuleReadsAsTheScreensOwnIsNotHandedOnAsJohns", () => {
+    const s = stage();
+    s.scroll.opened(null);
+    expect([s.el.scrollTop, s.moved]).toEqual([1420, []]);
+    const grown = messages(20);
+    grown[1] = ["m-2", 163];
+    s.el.lay(grown);
+    s.el.fire("scroll");
+    expect([s.el.scrollTop, s.el.writes, s.moved.length]).toEqual([1420, [1420], 1]);
+  });
 });

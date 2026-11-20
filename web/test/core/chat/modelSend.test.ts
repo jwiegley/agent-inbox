@@ -1180,6 +1180,47 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect(await held(model)).toEqual(["Keep it greppable.\nnext thought.", NOT_SENT, "Keep it greppable.\nnext thought."]);
   });
 
+  // The residual round's E7: the rule that the stored draft shows the other window's move is what brings the words back
+  // where hera is not heard, as it usually is not at an expiry. In the two cases above hera's page answers, and would
+  // bring them back without the rule; here this window's read of the chat fails. The words stand in the composer at once,
+  // not in the model's memory alone, where John's next key would have written the stored copy over.
+  it("aMessageMovedAtItsExpiryComesBackAtOnceThoughHerasPageDoesNotCome", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    f.on("GET", TALK_POST, { fail: true });
+    await clock.advance(601_000);
+    await ticks(other);
+    expect([await outbox.all(), await drafts.get(TALK), view(model).draft]).toEqual([[], "Keep it greppable.", ""]);
+    await ticks(mine);
+    // The page that was asked did not come, and the connection's line is the newer of the two.
+    expect(await held(model)).toEqual(["Keep it greppable.", OFFLINE, "Keep it greppable."]);
+    // John's next key keeps the words in both.
+    model.typed("Keep it greppable.!");
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.!", OFFLINE, "Keep it greppable.!"]);
+    // hera answers again and lists no such message: the line says the words were not sent, and they go under their id.
+    offline = false;
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.!", NOT_SENT, "Keep it greppable.!"]);
+    model.typed("Keep it greppable.");
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id, view(model).draft]).toEqual([1, M, ""]);
+  });
+
+  it("aMessageMovedAtItsExpiryComesBackBeforeANewerDraftThoughHerasPageDoesNotCome", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    model.typed("next thought");
+    await settle();
+    f.on("GET", TALK_POST, { fail: true });
+    await clock.advance(601_000);
+    await ticks(other);
+    expect([await drafts.get(TALK), view(model).draft]).toEqual(["Keep it greppable.\nnext thought", "next thought"]);
+    await ticks(mine);
+    expect(await held(model)).toEqual(["Keep it greppable.\nnext thought", OFFLINE, "Keep it greppable.\nnext thought"]);
+  });
+
   it("aQueuedMessageAnotherWindowsFlushWasRefusedForComesBack", async () => {
     const { model, mine, other } = await twoWindows("/compact the archive");
     // hera is heard again, and the other window's flush gets the lock first: hera asks whether the text goes as a command.
@@ -1711,6 +1752,43 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     expect(view(model)).toMatchObject({ waits: false, sendWaits: false });
     await model.send(tap(model));
     expect([posts().length, sentBody(-1).text]).toEqual([1, "one\ntwo\nthree\nyes, go on"]);
+  });
+
+  // The residual round's E8 (W7, first half): the composer's rows alone move the bottom. hera lists a kept message whose
+  // text stands at the head of a composer that holds more: its lines leave, neither a join nor a send, the control under
+  // the composer stays Send, and every panel pinned over the composer drops by three rows.
+  it("aKeptTextThatHeraListsLeavesTheComposerAndMovesTheBottom", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    model.takeBack("one\ntwo\nthree", NOT_SENT, A);
+    await settled();
+    model.typed("one\ntwo\nthree\nmine");
+    expect(view(model)).toMatchObject({ draft: "one\ntwo\nthree\nmine", bottom: { type: "send" }, waits: false, sendWaits: false });
+    const before = model.still.until;
+    await clock.advance(1000);
+    incoming(model, message(A, 2010, { chat: CHAT, at: "2026-11-07T22:20:05.000Z", from: "john", via: "app", text: "one\ntwo\nthree",
+      delivery: delivery("sent", "Sent") }));
+    expect(view(model)).toMatchObject({ draft: "mine", bottom: { type: "send" }, line: null });
+    expect([view(model).waits, model.still.until, view(model).sendWaits], "three rows left the composer: the bottom moved, and Send is not held")
+      .toEqual([true, clock.now() + SETTLE_MS, false]);
+    expect(model.still.until).toBeGreaterThan(before);
+  });
+
+  // The residual round's E9 (W7, second half): Send's wait ends at its own time, and the view says so then, though the
+  // bottom moved again meanwhile and waits still: the two waits are compared each by itself when the view is set.
+  it("sendsWaitEndsAtItsOwnTimeThoughTheBottomMovedAgain", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    model.typed("yes, go on");
+    model.takeBack("came back", NOT_SENT, A);
+    expect(view(model)).toMatchObject({ waits: true, sendWaits: true });
+    await clock.advance(200);
+    model.still.moved();
+    await clock.advance(SETTLE_MS - 200);
+    expect([view(model).waits, view(model).sendWaits], "the view at Send's own time").toEqual([true, false]);
+    await model.send(tap(model));
+    expect(posts()).toHaveLength(1);
   });
 
   // W7: at the composer's six rows a text that comes back adds none, and is a move of the bottom all the same.
