@@ -44,7 +44,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DrawnList } from "../../../src/core/chat/drawn";
 import type { ShownAtTap } from "../../../src/core/chat/drawn";
 import { entryId } from "../../../src/core/chat/entries";
@@ -177,13 +177,15 @@ let snapshots: Map<string, Item>, wholes: Map<string, Item>;
 let nextIds: string[];
 let deps: ChatDeps;
 
-// A flow over the test's hera and stores: the session's answer on a Positron chat is its snapshot's.
-async function flowOver(over: { outbox?: Outbox; drafts?: DraftStore; client?: (inner: FlowDeps["client"]) => FlowDeps["client"] } = {}): Promise<AnswerFlow> {
+// A flow over the test's hera and stores: the session's answer on a Positron chat is its snapshot's. It asks a lock manager of
+// its own, as one tab alone does, unless `over` hands it one that another flow asks too, as two tabs of a browser do.
+async function flowOver(over: { outbox?: Outbox; drafts?: DraftStore; client?: (inner: FlowDeps["client"]) => FlowDeps["client"];
+  locks?: TestLocks } = {}): Promise<AnswerFlow> {
   const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
   const inner = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   const client = over.client?.(inner) ?? inner;
-  const made = new AnswerFlow({ client, outbox: over.outbox ?? outbox, drafts: over.drafts ?? drafts, locks: new TestLocks().port(), holdMs: () => hold,
+  const made = new AnswerFlow({ client, outbox: over.outbox ?? outbox, drafts: over.drafts ?? drafts, locks: (over.locks ?? new TestLocks()).port(), holdMs: () => hold,
     offline: () => offline, now: clock.now, timeZone: "UTC", deviceId: DEVICE, heldAsPositron: async (chatId) => snapshots.get(chatId)?.positron === true });
   await made.start();
   return made;
@@ -460,9 +462,14 @@ describe("the plan's own cases", () => {
     await model.send(tap(model));
     expect(view(model)).toMatchObject({ draft: "", line: QUEUED, bottom: { type: "next" } });
     expect((await outbox.all()).map((entry) => [entry.id, entry.shown_message_id])).toEqual([[M, "m-2004"]]);
+    // It leaves the outbox as another window's flush sends it: the line goes at this window's next reading, and hera's page, which
+    // the model then asks, lists the message, so nothing comes back to the composer (the fix wave's W4).
+    f.on("GET", POST, page([...rawMessagesOf(CHAT), { ...handover[2]!, message_id: M, seq: 2005, text: "Skip them and migrate.", delivery: delivery("saved", "Saved") }]));
     await outbox.remove(M);
     await flow.refreshQueued();
     expect(view(model).line).toBeNull();
+    await settle();
+    expect([view(model).draft, view(model).line, ids(model).includes(M)]).toEqual(["", null, true]);
     // A proxy's answer under 500 is no word of hera's: its line shows, nothing is queued, nothing is asked, and nothing is concluded,
     // so the same text goes again under the same id.
     f.on("POST", POST, { status: 404, text: "<html><body>Not Found</body></html>" });
@@ -1098,6 +1105,221 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await model.sendQuickReply("Yes", tap(model));
     expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "Yes"]);
   });
+
+  // W4: a second window is a supported daily mode (the design, 7.8), and both tick and flush: which of them gets the lock
+  // `outbox` is chance. Two flows over the one database under one lock manager, as two tabs' are, the Swift tests' chat open
+  // on the first alone; and `text`, typed there and sent while hera is not heard, so that it waits in the outbox under M.
+  interface Windows { model: ChatModel; mine: AnswerFlow; other: AnswerFlow }
+  async function twoWindows(text: string): Promise<Windows> {
+    const locks = new TestLocks();
+    const mine = await flowOver({ locks }), other = await flowOver({ locks, outbox: new Outbox(db, DEVICE), drafts: new DraftStore(db) });
+    const model = await open(item("chat-discussion"), [], depsOver(mine, outbox));
+    offline = true;
+    model.typed(text);
+    await model.send(tap(model));
+    expect([view(model).draft, view(model).line, (await outbox.all()).map((entry) => entry.id), posts().length]).toEqual(["", QUEUED, [M], 0]);
+    return { model, mine, other };
+  }
+
+  // The window `flow` ticks: it reads the outbox, and moves what no longer goes by itself.
+  async function ticks(of: AnswerFlow): Promise<void> {
+    await of.refreshQueued();
+    await settle();
+  }
+
+  // What the composer of `model` and the store of drafts hold of the Swift tests' chat, and the line under the composer.
+  const held = async (model: ChatModel): Promise<[string, string | null, string | null]> => [view(model).draft, view(model).line, await drafts.get(TALK)];
+
+  it("aQueuedMessageAnotherWindowMovedAtItsExpiryComesBackToTheOpenComposer", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    await clock.advance(601_000);
+    // The other window ticks first: it has no composer of the chat, and moves the message to the stored draft.
+    await ticks(other);
+    expect([await outbox.all(), await drafts.get(TALK), view(model).draft]).toEqual([[], "Keep it greppable.", ""]);
+    // This window's own reading shows that the message has left: the words come back to the composer John looks at.
+    await ticks(mine);
+    expect(await held(model)).toEqual(["Keep it greppable.", NOT_SENT, "Keep it greppable."]);
+    // One more character typed, and the words are still in both.
+    model.typed("Keep it greppable.!");
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.!", NOT_SENT, "Keep it greppable.!"]);
+    // The text as it came back goes under the id it was queued under, with the tap of its new send.
+    offline = false;
+    model.typed("Keep it greppable.");
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id, view(model).draft]).toEqual([1, M, ""]);
+  });
+
+  it("aQueuedMessageAnotherWindowMovedAtItsExpiryComesBackToTheOpenComposerWithANewerDraftInTheComposer", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    model.typed("next thought");
+    await settle();
+    expect(await drafts.get(TALK)).toBe("next thought");
+    await clock.advance(601_000);
+    await ticks(other);
+    expect([await outbox.all(), await drafts.get(TALK), view(model).draft]).toEqual([[], "Keep it greppable.\nnext thought", "next thought"]);
+    await ticks(mine);
+    expect(await held(model)).toEqual(["Keep it greppable.\nnext thought", NOT_SENT, "Keep it greppable.\nnext thought"]);
+    model.typed("Keep it greppable.\nnext thought.");
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.\nnext thought.", NOT_SENT, "Keep it greppable.\nnext thought."]);
+  });
+
+  it("aQueuedMessageAnotherWindowsFlushWasRefusedForComesBack", async () => {
+    const { model, mine, other } = await twoWindows("/compact the archive");
+    // hera is heard again, and the other window's flush gets the lock first: hera asks whether the text goes as a command.
+    offline = false;
+    f.on("POST", TALK_POST, refuses(422, "confirm_command", "Send as a command?"));
+    await other.flush();
+    await settle();
+    expect([posts().length, sentBody(-1).message_id, await outbox.all(), await drafts.get(TALK)]).toEqual([1, M, [], "/compact the archive"]);
+    expect([other.strip.get()?.text, mine.strip.get(), view(model).draft]).toEqual(["Send as a command?", null, ""]);
+    await ticks(mine);
+    expect(await held(model)).toEqual(["/compact the archive", NOT_SENT, "/compact the archive"]);
+    model.typed("/compact the archive now");
+    await settle();
+    expect(await held(model)).toEqual(["/compact the archive now", NOT_SENT, "/compact the archive now"]);
+    expect(posts()).toHaveLength(1);
+  });
+
+  // hera's copy of the queued message as its list shows it from its 202: John's, in its hold.
+  const taken = (text: string): ChatMessage => message(M, 1000, { at: "2026-11-07T22:20:05.000Z", from: "john", via: "app", text,
+    delivery: { ...delivery("in_hold"), hold_id: H, due_at: "2026-11-07T22:20:08.000Z" } });
+
+  // The id leaves the outbox when another window's flush sent the message too: hera lists it, and `Not sent` is never said of it.
+  it("aQueuedMessageAnotherWindowSentIsNotPutBack", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    f.on("GET", TALK_POST, page([taken("Keep it greppable.")]));
+    await other.flush();
+    await settle();
+    expect([posts().length, await outbox.all(), await drafts.get(TALK)]).toEqual([1, [], null]);
+    const asked = f.requests.length;
+    await ticks(mine);
+    // The stored draft says nothing of it, so hera's page is asked, and lists it.
+    expect(f.requests.slice(asked).map((request) => [request.method, request.path])).toEqual([["GET", TALK_POST]]);
+    expect([await held(model), ids(model)]).toEqual([["", null, null], [M]]);
+    // No pair is kept: the same words typed anew are a new message.
+    model.typed("Keep it greppable.");
+    f.on("POST", TALK_POST, accepted(G, TALK));
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id === M]).toEqual([2, false]);
+  });
+
+  // A page that was asked before the departure was read may have been answered before hera took the message: it judges nothing.
+  it("aPageAskedBeforeADepartureWasReadJudgesNothing", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    offline = false;
+    // A page of this window's is on its way, asked while the message still waited: it lists no such message.
+    const early = gate("GET", TALK_POST, page([]));
+    const gets = (): number => f.requests.filter((request) => request.method === "GET").length;
+    const before = gets();
+    model.changed({ messages: [], resynced: true, unread: false });
+    await until(() => gets() === before + 1);
+    const late = gate("GET", TALK_POST, page([taken("Keep it greppable.")]));
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    await other.flush();
+    await settle();
+    await ticks(mine);
+    expect([gets(), await held(model)]).toEqual([before + 1, ["", null, null]]);
+    // The early page lands: it puts nothing back, and the chat is asked for again.
+    early.open();
+    await settle();
+    expect([gets(), await held(model), ids(model)]).toEqual([before + 2, ["", null, null], []]);
+    // The page asked after the departure lists the message: it was sent.
+    late.open();
+    await settle();
+    expect([gets(), await held(model), ids(model)]).toEqual([before + 2, ["", null, null], [M]]);
+  });
+
+  it("aDepartureReadWhileTheFetchFailsPutsBackOnlyAtTheNextPage", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    await clock.advance(601_000);
+    await ticks(other);
+    // John's own key in the chat's window writes the composer over the stored draft: the words are in this model's memory alone.
+    model.typed("n");
+    await settle();
+    expect([await outbox.all(), await drafts.get(TALK)]).toEqual([[], "n"]);
+    // hera is not heard: its page cannot say whether another window sent the message, and nothing is put back.
+    f.on("GET", TALK_POST, { fail: true });
+    await ticks(mine);
+    expect(await held(model)).toEqual(["n", OFFLINE, "n"]);
+    await ticks(mine);
+    model.changed(NOTHING);
+    await settle();
+    expect(await held(model)).toEqual(["n", OFFLINE, "n"]);
+    // hera answers again, and its page lists no such message: the text stands before what was typed, in both.
+    offline = false;
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.\nn", NOT_SENT, "Keep it greppable.\nn"]);
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id]).toEqual([1, M]);
+  });
+
+  // The window may have read the stored draft into its empty composer first, as its screen does when the page may show text
+  // again: the words stand there with no id and no line. They are not put back a second time: the pair is kept, the line
+  // says they were not sent, and nothing is written.
+  it("aMovedMessageTheComposerAlreadyHoldsIsKeptUnderItsIdAndPutBackNoSecondTime", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    await clock.advance(601_000);
+    await ticks(other);
+    f.on("GET", TALK_POST, { fail: true });
+    await model.load();
+    expect(await held(model)).toEqual(["Keep it greppable.", OFFLINE, "Keep it greppable."]);
+    const written = vi.spyOn(drafts, "set");
+    await ticks(mine);
+    expect([await held(model), written.mock.calls]).toEqual([["Keep it greppable.", NOT_SENT, "Keep it greppable."], []]);
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id, view(model).draft]).toEqual([1, M, ""]);
+  });
+
+  // The same at the page that judges: John typed the very words again meanwhile, with more under them.
+  it("aDepartedMessageWhoseWordsStandAtTheComposersHeadWhenThePageLandsIsNotPutBeforeThem", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    await clock.advance(601_000);
+    await ticks(other);
+    model.typed("n");
+    await settle();
+    f.on("GET", TALK_POST, { fail: true });
+    await ticks(mine);
+    model.typed("Keep it greppable.\nand more");
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.\nand more", OFFLINE, "Keep it greppable.\nand more"]);
+    offline = false;
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.\nand more", NOT_SENT, "Keep it greppable.\nand more"]);
+    // hera's list of that id then takes the words off the composer's head, as of any kept text.
+    incoming(model, taken("Keep it greppable."));
+    expect([view(model).draft, view(model).line]).toEqual(["and more", null]);
+  });
+
+  it("aMessageThisWindowsOwnFlowHandedBackIsNotPutBackTwice", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    model.typed("next thought");
+    await clock.advance(601_000);
+    // This window ticks first: its own flow hands the message to the open composer, with its id.
+    await ticks(mine);
+    expect(await held(model)).toEqual(["Keep it greppable.\nnext thought", NOT_SENT, "Keep it greppable.\nnext thought"]);
+    await ticks(other);
+    await ticks(mine);
+    // hera is heard, and a page that lists no such message lands: nothing more comes back.
+    offline = false;
+    const asked = f.requests.length;
+    model.changed({ messages: [], resynced: true, unread: false });
+    await settle();
+    expect(f.requests.slice(asked).map((request) => request.method)).toEqual(["GET"]);
+    expect(await held(model)).toEqual(["Keep it greppable.\nnext thought", NOT_SENT, "Keep it greppable.\nnext thought"]);
+  });
 });
 
 describe("ChatModelTests.swift", () => {
@@ -1613,9 +1835,15 @@ describe("ChatModelContractTests.swift", () => {
     const third = (await outbox.all()).find((entry) => entry.id !== first && entry.id !== second)!.id;
     model.changed(NOTHING);
     expect(view(model).line).toBe(QUEUED);
+    // Here another window's flush sent it: hera's page, which the model asks once the message has left unseen, lists it, and
+    // its words do not come back (the fix wave's W4).
+    f.on("GET", TALK_POST, page([reply, saved(first, 1001, 21, "Keep it greppable."), saved(second, 1002, 22, "And the 2025 archive."),
+      saved(third, 1003, 23, "Then compact.")]));
     await outbox.remove(third);
     await flow.refreshQueued();
     expect([view(model).line, ids(model)]).toEqual([null, ["m-1000", first, second]]);
+    await settle();
+    expect([view(model).line, view(model).draft, ids(model)]).toEqual([null, "", ["m-1000", first, second, third]]);
   });
 
   it("aSyncLeavesTheLineOfARefusedSend", async () => {

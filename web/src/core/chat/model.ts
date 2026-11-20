@@ -76,6 +76,18 @@
 // confirmed nothing for; any other stays in the composer, kept with its id,
 // so that the same text goes again under it and hera takes it once (C3.1).
 //
+// Two windows (the design, 7.8). A message this model put into the outbox
+// may leave it by another window's doing, whose flow has no composer of the
+// chat: its flush sent it, hera refused it there, or its 600 s ran out
+// there, and the last two put its words into the stored draft, which this
+// window's next key would write over. The model sees each such departure in
+// its own flow's readings of the outbox, by the message's id, and brings
+// the words back to the composer John looks at, with their id and `Not sent
+// \u00B7 Send`: at once where the stored draft shows the other window's
+// move, and otherwise once a page of hera's, asked after the departure was
+// read, lists no such message (`departed`, `judgeAwaited`). A message hera
+// lists was sent, and is never put back.
+//
 // The stillness. The model owns the one clock of the chat's bottom
 // (still.ts): it says that the bottom moved at its first drawing, when the
 // chat becomes listed or stops being so, when the chips' words come, go or
@@ -241,6 +253,11 @@ function afterSending(text: string, draft: string): string {
   return rest.startsWith("\n") ? rest.slice(1) : rest;
 }
 
+// Whether `text` stands at the head of the composer's `draft` as whole lines: it is the draft, or the draft begins with it and a line feed.
+function standsAtHead(text: string, draft: string): boolean {
+  return draft === text || draft.startsWith(text + "\n");
+}
+
 // The control hera asks John to confirm, as its refusal's `args` name it (C11.1's `confirm_control`), or null where they name none.
 function controlOf(args: JsonValue | null): { name: string; effect: string } | null {
   if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
@@ -327,6 +344,16 @@ export class ChatModel {
   // until hera's list shows the message or its text comes back under its id.
   // A chat that turns Positron takes them back into its composer.
   readonly #queued = new Map<string, string>();
+  // Those of them that a reading of the flow's has shown in the outbox: one
+  // that a later reading shows no longer, while it is still queued here, has
+  // departed by another's doing (`outboxRead`).
+  readonly #shownWaiting = new Set<string>();
+  // The departed messages that wait for a page of hera's to say whether one
+  // was sent, by id, each with the number of fetches begun when its
+  // departure was read: only a page asked after that judges it.
+  readonly #awaited = new Map<string, number>();
+  // How many fetches of the chat's messages were begun.
+  #fetchesBegun = 0;
   // A message went since the composer last changed: the bottom offers Next.
   #justSent = false;
   // A message is on its way, to hera or into the outbox: another Send waits, so that one tap sends one message.
@@ -994,6 +1021,11 @@ export class ChatModel {
       if (this.#closed) return false;
       this.#left(message);
       this.#queued.set(message.id, message.text);
+      // It waits anew, whatever was noted of an earlier wait under its id. A reading made since the outbox took it has
+      // shown it there already, and the next may be no news.
+      this.#awaited.delete(message.id);
+      if (this.#deps.flow.waitingMessages.get().has(message.id)) this.#shownWaiting.add(message.id);
+      else this.#shownWaiting.delete(message.id);
       this.#setSendLine(L.queued, message.id);
       this.#set();
       // The flow reads the outbox again, so that its count of what waits holds the message.
@@ -1022,14 +1054,102 @@ export class ChatModel {
   // once a reading that had shown the message there shows it no longer, sent
   // or moved back to its composer. A reading that has not shown it yet
   // leaves the line: the message was put there a moment ago.
+  //
+  // And each message this model queued is followed by its id: one that a
+  // reading had shown in the outbox, and that a later reading shows no
+  // longer while it is still queued here, having neither come back through
+  // `takeBack` nor been listed by hera, has departed, by this window's flush
+  // or by another window's flush or move (`departed`).
   #outboxRead(): void {
+    if (this.#closed) return;
+    const waiting = this.#deps.flow.waitingMessages.get();
     const id = this.#queuedId;
-    if (this.#closed || id === null) return;
-    if (this.#deps.flow.waitingMessages.get().has(id)) {
+    if (id !== null && waiting.has(id)) {
       this.#queuedSeen = true;
-    } else if (this.#queuedSeen) {
+    } else if (id !== null && this.#queuedSeen) {
       this.#setSendLine(null);
       this.#set();
+    }
+    for (const shown of [...this.#shownWaiting]) if (!this.#queued.has(shown)) this.#shownWaiting.delete(shown);
+    for (const queued of [...this.#queued.keys()]) {
+      if (waiting.has(queued)) this.#shownWaiting.add(queued);
+      else if (this.#shownWaiting.delete(queued)) void this.#departed(queued);
+    }
+  }
+
+  // Whether the chat is Positron's, by the model's own copy or by the session's snapshot of it.
+  #isPositrons(): boolean {
+    return this.#chat.positron || this.#deps.stored(this.#chat.id)?.positron === true;
+  }
+
+  // The message `id`, which this model queued, has left the outbox, and
+  // neither this window's flow handed it back nor does hera's list show it.
+  // Another window's flow, with no composer of the chat, may have moved its
+  // words into the stored draft, at its 600 s or on hera's refusal, where
+  // this composer's next write would destroy them; or a flush, this
+  // window's or another's, sent it. The stored draft is read once, and then
+  // the model looks again: a closed model, a pair that came back or was
+  // listed meanwhile, and a chat that is Positron's end it, the last being
+  // the turn's own to mend (`takeSnapshot`). Then, in this order:
+  //
+  // - The composer already holds the text at its head, as after a load that
+  //   read the stored draft: the pair is kept, `Not sent \u00B7 Send` shows,
+  //   and nothing is written.
+  // - The stored draft is exactly the text before what this composer holds:
+  //   the other window put it there. It comes back (`putBack`), before what
+  //   the composer holds, kept with its id, and the composer's own write
+  //   leaves it in the store once.
+  // - Else the store says nothing of it, the message may have been sent,
+  //   and only hera can tell: it is awaited, and the chat is fetched; a
+  //   fetch on its way runs again, since its page was asked before this
+  //   (`judgeAwaited`).
+  async #departed(id: string): Promise<void> {
+    if (this.#closed || this.#isPositrons()) return;
+    const stored = await this.#deps.drafts.get(this.#chat.id).catch(() => null);
+    const text = this.#queued.get(id);
+    if (this.#closed || text === undefined || this.#isPositrons()) return;
+    if (standsAtHead(text, this.#draft)) {
+      this.#keepAtHead(id, text);
+    } else if (stored === putBefore(text, this.#draft)) {
+      this.#putBack(text, L.notSentSend, id);
+    } else {
+      this.#awaited.set(id, this.#fetchesBegun);
+      void this.#fetch();
+    }
+    this.#set();
+  }
+
+  // The composer holds `text`, a message this model queued under `id`, at
+  // its head already: the pair is kept, so that the same text goes again
+  // under its id, it is queued no longer, and `Not sent \u00B7 Send` shows.
+  // Nothing is written.
+  #keepAtHead(id: string, text: string): void {
+    this.#kept.set(id, text);
+    this.#queued.delete(id);
+    this.#setSendLine(L.notSentSend);
+  }
+
+  // A page of hera's landed, the `asked`-th fetch begun, and the messages
+  // are listed anew: each awaited message is judged. One queued no longer
+  // is forgotten: hera lists it, since a window sent it, or it came back
+  // meanwhile. One still queued is judged only by a page asked after its
+  // departure was read, which lists no such message: no window sent it, and
+  // its words come back to the composer with their id and `Not sent \u00B7
+  // Send`, before what the composer holds, unless they stand at its head
+  // already. A fetch that failed lands no page, and the message stays
+  // awaited for the next; so it does while the chat is Positron's, whose
+  // turn takes its queued messages back itself.
+  #judgeAwaited(asked: number): void {
+    for (const [id, since] of [...this.#awaited]) {
+      const text = this.#queued.get(id);
+      if (text === undefined) {
+        this.#awaited.delete(id);
+        continue;
+      }
+      if (asked <= since || this.#isPositrons()) continue;
+      this.#awaited.delete(id);
+      if (standsAtHead(text, this.#draft)) this.#keepAtHead(id, text);
+      else this.#putBack(text, L.notSentSend, id);
     }
   }
 
@@ -1138,6 +1258,8 @@ export class ChatModel {
   async #fetchOnce(): Promise<void> {
     const id = this.#chat.id, epoch = this.#epoch;
     const meanwhile = new Map<string, ChatMessage>();
+    this.#fetchesBegun += 1;
+    const asked = this.#fetchesBegun;
     this.#fetchFailed = false;
     this.#meanwhile = meanwhile;
     try {
@@ -1148,7 +1270,7 @@ export class ChatModel {
       }
       const reply = await this.#deps.flow.call(() => chatMessages(id, null));
       if (this.#epoch !== epoch) return;
-      if (reply.type === "accepted") this.#landed(reply.value, meanwhile);
+      if (reply.type === "accepted") this.#landed(reply.value, meanwhile, asked);
       else {
         this.#fetchFailed = reply.type !== "dropped";
         this.#setConnectionLine(this.#lineOf(reply));
@@ -1182,8 +1304,9 @@ export class ChatModel {
   // that lists a chat not listed, whichever read brings it: the page of a
   // read made again after the load's own got no answer, or after the chat
   // turned Positron, is where the chat opens, and the mark the last load
-  // read still says what John has seen.
-  #landed(page: MessagesPage, meanwhile: ReadonlyMap<string, ChatMessage>): void {
+  // read still says what John has seen. `asked` is the fetch's number, by
+  // which the messages that left the outbox unseen are judged (`judgeAwaited`).
+  #landed(page: MessagesPage, meanwhile: ReadonlyMap<string, ChatMessage>, asked: number): void {
     const opens = this.#opening || !this.#listed;
     const messages = new Map<string, ChatMessage>();
     for (const message of page.messages) if (message !== null) keepNewer(messages, message);
@@ -1193,6 +1316,7 @@ export class ChatModel {
     this.#listed = true;
     this.#setConnectionLine(null);
     this.#relist();
+    this.#judgeAwaited(asked);
     if (opens) this.#resume();
   }
 
@@ -1275,9 +1399,8 @@ export class ChatModel {
       if (held === undefined) continue;
       this.#kept.delete(id);
       if (held.delivery?.state === "cancelled") continue;
-      if (this.#draft === text) this.#setDraft("");
-      else if (this.#draft.startsWith(text + "\n")) this.#setDraft(this.#draft.slice(text.length + 1));
-      else continue;
+      if (!standsAtHead(text, this.#draft)) continue;
+      this.#setDraft(this.#draft === text ? "" : this.#draft.slice(text.length + 1));
       this.#setSendLine(null);
     }
   }
