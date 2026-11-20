@@ -88,7 +88,7 @@ const ahead = (millis: number): string => formatWireTime(NOW + millis);
 // agent's, so that the tap names the second, `m-2002`.
 const HANDOVER = item("chat-handover");
 const M = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d";
-const said = { messageId: M, text: "And the cache size?", givenAt: "2026-11-07T22:20:05.000Z", holdMs: 3000, tap: tapOf(handover.slice(0, 2)) };
+const said = { messageId: M, text: "And the cache size?", givenAt: "2026-11-07T22:20:05.000Z", holdMs: 3000, tap: tapOf(handover.slice(0, 2)), tried: false };
 
 // The tap of a list whose newest agent message is `m-999`: the discussion
 // chat as it listed at 21:31:00Z, when that message was its last. The wire's
@@ -130,7 +130,7 @@ async function plant(key: string, value: unknown): Promise<void> {
 // `at` under `id`, on a list that drew no message, and gives the id back.
 async function message(text: string, p: { id?: string; at: string; holdMs?: number; to?: Item }, into: Outbox = outbox): Promise<string> {
   const id = p.id ?? newUuid();
-  await into.enqueueMessage(p.to ?? sample(CHAT), { messageId: id, text, givenAt: p.at, holdMs: p.holdMs ?? 3000, tap: tapOf([]) });
+  await into.enqueueMessage(p.to ?? sample(CHAT), { messageId: id, text, givenAt: p.at, holdMs: p.holdMs ?? 3000, tap: tapOf([]), tried: false });
   return id;
 }
 
@@ -543,9 +543,9 @@ describe("HandoverWireContractTests.swift", () => {
   it("theOutboxKeepsTheMessageNamedAcrossAReopening", async () => {
     const factory = new IDBFactory();
     const first = await openDb(factory), o = new Outbox(first, DEVICE);
-    await o.enqueueMessage(DISCUSSION, { messageId: M, text: "Keep it greppable.", givenAt: ago(0), holdMs: 3000, tap: SHOWN_999 });
+    await o.enqueueMessage(DISCUSSION, { messageId: M, text: "Keep it greppable.", givenAt: ago(0), holdMs: 3000, tap: SHOWN_999, tried: false });
     // This one names none.
-    await o.enqueueMessage(DISCUSSION, { messageId: SMALL, text: "And small.", givenAt: ahead(1), holdMs: 3000, tap: tapOf([]) });
+    await o.enqueueMessage(DISCUSSION, { messageId: SMALL, text: "And small.", givenAt: ahead(1), holdMs: 3000, tap: tapOf([]), tried: false });
     first.close();
 
     const again = await openDb(factory), reopened = new Outbox(again, DEVICE);
@@ -563,7 +563,7 @@ describe("HandoverWireContractTests.swift", () => {
   it("anEntryKeptByABuildThatNamedNoneReadsAsNamingNone", async () => {
     await plant(OLD, { id: OLD, kind: "message", target: "chat:48d63b54-1793914207", text: "Keep it greppable.", title: "ingest-worker-3",
       run: "rest", given_at: "2026-11-07T22:20:05.000Z", hold_ms: 3000, device_id: DEVICE });
-    await outbox.enqueueMessage(DISCUSSION, { messageId: M, text: "And small.", givenAt: ahead(1), holdMs: 3000, tap: SHOWN_999 });
+    await outbox.enqueueMessage(DISCUSSION, { messageId: M, text: "And small.", givenAt: ahead(1), holdMs: 3000, tap: SHOWN_999, tried: false });
     // One old row breaks no read.
     const all = await outbox.all();
     expect(ids(all)).toEqual([OLD, M]);
@@ -642,6 +642,35 @@ describe("a chat's waiting message (the chat plan's own cases)", () => {
     expect(await outbox.moveMessageToDraft(M)).toBe("tried");
     expect([await records(), await drafts.get(HANDOVER.id)]).toEqual([before, "typed since"]);
     expect(ids(await outbox.expiredMessages(NOW))).toEqual([M]);
+  });
+
+  // The fix wave's W1: a message that was POSTed before it was entered, or
+  // that goes under an id that went out before, is entered with the mark, in
+  // the one write that enters it: the record is the one `markTried` would
+  // leave, the entry reads as any other, and it never moves to a stored
+  // draft.
+  it("aMessageEnteredAsTriedAnswersTriedAndStays", async () => {
+    await drafts.set(HANDOVER.id, "typed since", { positron: false });
+    const opened = vi.spyOn(db, "transaction");
+    await outbox.enqueueMessage(HANDOVER, { ...said, givenAt: ago(700_000), tried: true });
+    expect(opened.mock.calls).toEqual([[["outbox", "cache"], "readwrite"]]);
+    opened.mockRestore();
+    const before = await records();
+    expect(before).toEqual([[M, { id: M, kind: "message", target: HANDOVER.id, key: null, condition: null, path: null, digest: null,
+      text: "And the cache size?", title: "archive-migrate", run: "rest", given_at: ago(700_000), hold_ms: 3000, shown_message_id: "m-2002",
+      device_id: DEVICE, tried: true }]]);
+    expect("tried" in (await outbox.all())[0]!).toBe(false);
+    expect(await outbox.moveMessageToDraft(M)).toBe("tried");
+    expect([await records(), await drafts.get(HANDOVER.id)]).toEqual([before, "typed since"]);
+    expect(ids(await outbox.expiredMessages(NOW))).toEqual([M]);
+  });
+
+  // And one entered as never tried carries no such key at all, as before, and moves.
+  it("aMessageEnteredUntriedCarriesNoMark", async () => {
+    await outbox.enqueueMessage(HANDOVER, { ...said, givenAt: ago(700_000), tried: false });
+    expect(Object.hasOwn((await records())[0]?.[1] as object, "tried")).toBe(false);
+    expect(await outbox.moveMessageToDraft(M)).toBe("moved");
+    expect([await records(), await drafts.get(HANDOVER.id)]).toEqual([[], "And the cache size?"]);
   });
 
   // D20: the message of a chat the cache's record holds as Positron goes to

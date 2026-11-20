@@ -199,11 +199,12 @@ const NOT_WHITE_SPACE = /\P{White_Space}/u;
 
 // A message of John's, from the tap that sends it.
 // - id: its `message_id`, the device's own.
+// - again: whether that id was kept from an earlier send of the same text, which may have reached hera; false for a new id.
 // - tap: what the list had drawn at the tap, which every transmission of the message carries.
 // - atMs: the page's clock at the tap.
 // - fromComposer: whether the text is the composer's, which leaves the composer once hera or the outbox holds it; a chip's word is not.
 // - asCommand, confirm: what John has confirmed for it (C3.4, C8.6).
-interface Outgoing { id: string; text: string; tap: ShownAtTap; atMs: number; fromComposer: boolean; asCommand: boolean; confirm: string | null }
+interface Outgoing { id: string; again: boolean; text: string; tap: ShownAtTap; atMs: number; fromComposer: boolean; asCommand: boolean; confirm: string | null }
 
 // Whether `text` has more than `most` code points; the count stops once it is past `most`.
 function longerThan(text: string, most: number): boolean {
@@ -714,20 +715,22 @@ export class ChatModel {
     } else if (longerThan(text, LONGEST_TEXT)) {
       this.#setSendLine(L.textTooLong);
     } else {
-      return this.#submit({ id: this.#idFor(text), text, tap, atMs: this.#deps.now(), fromComposer, asCommand: false, confirm: null });
+      return this.#submit({ ...this.#idFor(text), text, tap, atMs: this.#deps.now(), fromComposer, asCommand: false, confirm: null });
     }
     this.#set();
     return false;
   }
 
-  // The id `text` goes under: the one kept with exactly this text, which is kept no longer, else a new one.
-  #idFor(text: string): string {
+  // The id `text` goes under: the one kept with exactly this text, which is
+  // kept no longer, else a new one; and `again`, whether it was a kept one,
+  // under which an earlier send may have reached hera.
+  #idFor(text: string): { id: string; again: boolean } {
     for (const [id, kept] of this.#kept) {
       if (kept !== text) continue;
       this.#kept.delete(id);
-      return id;
+      return { id, again: true };
     }
-    return this.#newId();
+    return { id: this.#newId(), again: false };
   }
 
   // A new id of the device's own, for a message or a Send again.
@@ -773,7 +776,8 @@ export class ChatModel {
     this.#posting = true;
     try {
       const chatId = this.#chat.id, holdMs = flow.holdMs();
-      if (this.#deps.offline()) return await this.#keep(message, holdMs);
+      // Nothing is sent: only an id that went out before may be with hera.
+      if (this.#deps.offline()) return await this.#keep(message, holdMs, message.again);
       this.#set();
       const body = { message_id: message.id, text: message.text, as_command: message.asCommand, confirm: message.confirm, hold_ms: holdMs,
         shown_message_id: message.tap.shown_message_id };
@@ -790,7 +794,8 @@ export class ChatModel {
           this.#refused(message, reply.refusal);
           break;
         case "lost":
-          return await this.#keep(message, holdMs);
+          // The POST was made, and hera may hold the message.
+          return await this.#keep(message, holdMs, true);
         case "unreadable":
           this.#left(message);
           this.#setSendLine(L.uncertain);
@@ -917,6 +922,15 @@ export class ChatModel {
   // with `Not sent \u00B7 Send`, kept with their id, so that the same text
   // goes again under it.
   //
+  // `tried` says whether a send of the message may have reached hera: its
+  // POST was made and got no answer, or it goes under an id kept from an
+  // earlier send. The outbox enters such a message with its mark, in the
+  // one write, so that it never moves to a stored draft, which keeps no id
+  // (the pre-flight's D3 (3)): it waits there for its chat's composer. Only
+  // a new id that was refused at the tap for being offline is entered
+  // without the mark. A kept id is marked whether or not its earlier send
+  // was made: the model cannot tell, and the mark only makes it wait.
+  //
   // The chat is first the kind its newest snapshot says; and a chat the
   // session holds as Positron queues nothing, whatever copy the model
   // holds: that closes the race of a model that has not been handed the
@@ -925,12 +939,12 @@ export class ChatModel {
   //
   // It says whether the outbox took the message while this model's screen
   // still stood.
-  async #keep(message: Outgoing, holdMs: number): Promise<boolean> {
+  async #keep(message: Outgoing, holdMs: number, tried: boolean): Promise<boolean> {
     if (this.#takeSnapshot()) void this.#fetch();
     const chat = this.#chat;
     const personal = !chat.positron && this.#deps.stored(chat.id)?.positron !== true;
     const confirmed = message.asCommand || message.confirm !== null;
-    if (personal && !confirmed && (await this.#enqueue(chat, message, holdMs))) {
+    if (personal && !confirmed && (await this.#enqueue(chat, message, holdMs, tried))) {
       if (this.#closed) return false;
       this.#left(message);
       this.#queued.set(message.id, message.text);
@@ -947,11 +961,11 @@ export class ChatModel {
     return false;
   }
 
-  // Puts `message` into the outbox as a message to `chat`, and says whether the outbox took it.
-  async #enqueue(chat: Item, message: Outgoing, holdMs: number): Promise<boolean> {
+  // Puts `message` into the outbox as a message to `chat`, marked as tried where `tried`, and says whether the outbox took it.
+  async #enqueue(chat: Item, message: Outgoing, holdMs: number, tried: boolean): Promise<boolean> {
     try {
       await this.#deps.outbox.enqueueMessage(chat, { messageId: message.id, text: message.text, givenAt: formatWireTime(message.atMs), holdMs,
-        tap: message.tap });
+        tap: message.tap, tried });
       return true;
     } catch {
       return false;

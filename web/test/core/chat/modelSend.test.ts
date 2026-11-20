@@ -712,7 +712,7 @@ describe("the plan's own cases", () => {
     const slow = new Slow(db, DEVICE), slowFlow = await flowOver({ outbox: slow });
     // Another chat's message waits, and the flow has read it.
     await slow.enqueueMessage(item("chat-discussion"), { messageId: A, text: "Keep it greppable.", givenAt: "2026-11-07T22:20:05.000Z", holdMs: 3000,
-      tap: tap(await open(item("chat-discussion")))! });
+      tap: tap(await open(item("chat-discussion")))!, tried: false });
     await slowFlow.refreshQueued();
     expect([...slowFlow.waitingMessages.get()]).toEqual([A]);
     offline = true;
@@ -888,6 +888,82 @@ describe("the plan's own cases", () => {
     model.close();
     expect(await late).toBe(false);
     await settle();
+  });
+});
+
+// The cases of the fix wave that followed the whole-branch review of W3
+// (rulings W1 to W5 of that wave, and its minors m15 and m17): what reaches a
+// session reaches it once, and none of John's words is lost on the way back.
+describe("the fix wave's cases: once only, and nothing lost", () => {
+  // The outbox's record of the message `id`, as IndexedDB holds it; undefined for none.
+  async function recordOf(id: string): Promise<Record<string, unknown> | undefined> {
+    const found = (await recordsOf("outbox")).find((record) => (record as { id?: unknown }).id === id);
+    return found as Record<string, unknown> | undefined;
+  }
+
+  // W1: a message that was POSTed is entered with the mark `tried`, in the write that enters it.
+  it("aSendLostOnItsWayIsEnteredAsTried", async () => {
+    f.on("POST", TALK_POST, { fail: true });
+    const talk = await open(item("chat-discussion"), [message("m-999", 999)]);
+    talk.typed("Keep it greppable.");
+    await talk.send(tap(talk));
+    expect([posts().length, sentBody(-1).message_id, view(talk).line]).toEqual([1, M, QUEUED]);
+    expect(await recordsOf("outbox")).toHaveLength(1);
+    expect((await recordOf(M))?.["tried"]).toBe(true);
+  });
+
+  // W1: so it never becomes a stored draft without its id (D3 (3)): it waits for its chat's composer, and goes again under its id.
+  it("aLostSendWaitsInTheOutboxForItsComposerAndGoesAgainUnderItsId", async () => {
+    f.on("POST", TALK_POST, { fail: true });
+    const talk = await open(item("chat-discussion"), [message("m-999", 999)]);
+    talk.typed("Keep it greppable.");
+    await talk.send(tap(talk));
+    expect(sentBody(-1).message_id).toBe(M);
+    talk.close();
+    await clock.advance(601_000);
+    await flow.moveExpiredMessages(clock.now());
+    await settle();
+    expect([(await outbox.all()).map((entry) => entry.id), await drafts.get(TALK)]).toEqual([[M], null]);
+    // The chat opens again: its composer takes the text with its id, and the same text goes under the first POST's id.
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    const again = await open(item("chat-discussion"), [message("m-999", 999)]);
+    await settle();
+    expect([view(again).draft, view(again).line, (await outbox.all()).length]).toEqual(["Keep it greppable.", NOT_SENT, 0]);
+    await settled();
+    await again.send(tap(again));
+    expect([posts().length, sentBody(-1).message_id, view(again).draft]).toEqual([2, M, ""]);
+  });
+
+  // W1: an id that went out before may be bound at hera: its text sent again while offline is entered marked too.
+  it("aKeptTextSentAgainOfflineIsEnteredAsTried", async () => {
+    const talk = await open(item("chat-discussion"), [message("m-999", 999)]);
+    talk.takeBack("Keep it greppable.", NOT_SENT, A);
+    offline = true;
+    await talk.send(tap(talk));
+    expect([posts().length, view(talk).draft, view(talk).line]).toEqual([0, "", QUEUED]);
+    expect(await recordOf(A)).toMatchObject({ id: A, text: "Keep it greppable.", tried: true });
+    talk.close();
+    await clock.advance(601_000);
+    await flow.moveExpiredMessages(clock.now());
+    await settle();
+    expect([(await outbox.all()).map((entry) => entry.id), await drafts.get(TALK)]).toEqual([[A], null]);
+  });
+
+  // W1: only a new id refused at the tap for being offline was sent by no one, and is entered without the mark: at its 600 s
+  // it moves to the stored draft as before.
+  it("aNewMessageRefusedAtTheTapOfflineIsEnteredUnmarked", async () => {
+    offline = true;
+    const talk = await open(item("chat-discussion"), [message("m-999", 999)]);
+    talk.typed("Keep it greppable.");
+    await talk.send(tap(talk));
+    expect([posts().length, view(talk).line]).toEqual([0, QUEUED]);
+    const kept = await recordOf(M);
+    expect([kept?.["id"], Object.hasOwn(kept ?? {}, "tried")]).toEqual([M, false]);
+    talk.close();
+    await clock.advance(601_000);
+    await flow.moveExpiredMessages(clock.now());
+    await settle();
+    expect([await outbox.all(), await drafts.get(TALK)]).toEqual([[], "Keep it greppable."]);
   });
 });
 

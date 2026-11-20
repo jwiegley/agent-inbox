@@ -55,16 +55,20 @@
 // `removeOthers`, which the start of a session calls, takes it out.
 //
 // A record also carries, once a send of its entry was tried, the mark
-// `tried` (`markTried`): whoever sends an entry writes it before the POST,
-// and sends only what it marked. So an entry taken out of the store with no
-// mark (`take`) was sent by no window and will be sent by none, the store's
-// own transactions deciding which came first, the mark or the taking; one
-// taken out with the mark may have reached hera. The mark is the record's
-// alone: an entry reads the same with it, and is due as before, since every
-// send of it is the same answer to hera (C3.1). `moveMessageToDraft` moves
-// no message that carries the mark: from a stored draft its text would go
-// again under a new id, and hera would type it twice had the first send
-// arrived.
+// `tried`. Whoever sends an entry out of the outbox writes it before the
+// POST (`markTried`), and sends only what it marked: so an entry taken out
+// of the store with no mark (`take`) was sent out of the outbox by no window
+// and will be sent by none, the store's own transactions deciding which
+// came first, the mark or the taking; one taken out with the mark may have
+// reached hera. And a message that was POSTed before it was put here, or
+// that goes under an id that went out before, is entered with the mark, in
+// the one write that enters it (`enqueueMessage`, whose caller says which):
+// a message's record without the mark was sent by no one. The mark is the
+// record's alone: an entry reads the same with it, and is due as before,
+// since every send of it is the same answer to hera (C3.1).
+// `moveMessageToDraft` moves no message that carries the mark: from a stored
+// draft its text would go again under a new id, and hera would type it twice
+// had the first send arrived.
 import type { ShownAtTap } from "../chat/drawn";
 import { digestOfItem } from "../digest";
 import { deviceCanAct } from "../item/canAct";
@@ -190,8 +194,9 @@ function isOf(stored: unknown, deviceId: string): stored is object {
 }
 
 // Whether a record of the store carries the mark that a send of it was
-// tried: anything under `tried` but false. Only `markTried` writes the key,
-// and what cannot be read under it is read as a send tried.
+// tried: anything under `tried` but false. `markTried` writes the key, and
+// `enqueueMessage` for a message its caller says was tried already, each as
+// `true`; what cannot be read under it is read as a send tried.
 function wasTried(stored: unknown): boolean {
   if (typeof stored !== "object" || stored === null) return false;
   const kept: { tried?: unknown } = stored;
@@ -313,7 +318,14 @@ export class Outbox {
   // stream. What it names as shown is the tap's value and no other: there is
   // no parameter here for an id, and a tap is made by the record of what the
   // chat's list drew alone (chat/drawn.ts; 7.7 points 2 and 4).
-  async enqueueMessage(chat: Item, message: { messageId: string; text: string; givenAt: string; holdMs: number; tap: ShownAtTap }): Promise<void> {
+  //
+  // `tried` says whether a send of the message may have reached hera before
+  // it was put here: it was POSTed and got no answer, or it goes under an id
+  // that went out before. Such a record carries the mark `tried` from the
+  // one write that enters it, as `markTried` would leave it, so that no
+  // moment exists in which the store holds it unmarked (the head of this
+  // file); one that was sent by no one carries no such key.
+  async enqueueMessage(chat: Item, message: { messageId: string; text: string; givenAt: string; holdMs: number; tap: ShownAtTap; tried: boolean }): Promise<void> {
     if (chat.positron) throw new OutboxRefused("positron");
     const entry: OutboxEntry = {
       id: message.messageId, kind: "message", target: chat.id, key: null, condition: null, path: null, digest: null, text: message.text,
@@ -329,7 +341,9 @@ export class Outbox {
     kept.addEventListener("success", () => {
       positron = keptAsPositron(kept.result);
       // `add`, not `put`: under an id already kept it fails, and the transaction with it.
-      if (!positron) tx.objectStore(STORE).add({ ...entry, device_id: this.#deviceId }, entry.id);
+      if (positron) return;
+      const record = { ...entry, device_id: this.#deviceId };
+      tx.objectStore(STORE).add(message.tried ? { ...record, tried: true } : record, entry.id);
     });
     await done;
     if (positron) throw new OutboxRefused("positron");

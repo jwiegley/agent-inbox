@@ -346,7 +346,7 @@ async function everyStore(b: Bench): Promise<Map<string, string>> {
 
 // Keeps the message `text` to `chat` in the outbox of `db`, given at `givenAtMs` under a tap that named no message, as an earlier visit left it.
 function waitingMessage(chat: Item, text: string, givenAtMs: number): (db: IDBDatabase) => Promise<void> {
-  return (db) => new Outbox(db, DEVICE).enqueueMessage(chat, { messageId: newUuid(), text, givenAt: formatWireTime(givenAtMs), holdMs: 3000, tap: tapOf([]) });
+  return (db) => new Outbox(db, DEVICE).enqueueMessage(chat, { messageId: newUuid(), text, givenAt: formatWireTime(givenAtMs), holdMs: 3000, tap: tapOf([]), tried: false });
 }
 
 // A spy a failed case left on a store's prototype is taken off before the next case.

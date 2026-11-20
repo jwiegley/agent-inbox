@@ -213,11 +213,11 @@ const deletes = (of: ScriptedFetch = f): string[] => of.requests.filter((request
 
 // John's message to the plan's chat in the outbox, given at T0 with a hold of 3 s, on the tap `tap`.
 const queue = (tap: ReturnType<typeof tapOf>, into: Outbox = outbox): Promise<void> =>
-  into.enqueueMessage(item("chat-handover"), { messageId: M, text: WORDS, givenAt: "2026-11-07T22:20:05.000Z", holdMs: 3000, tap });
+  into.enqueueMessage(item("chat-handover"), { messageId: M, text: WORDS, givenAt: "2026-11-07T22:20:05.000Z", holdMs: 3000, tap, tried: false });
 
 // The Swift's `queueMessage`: `text` to ingest-worker-3's chat in `of`'s outbox under `id`, given now with a hold of 6 s, on a list that drew no message.
 const queueMessage = (of: World, text: string = "Keep it greppable.", id: string = A, to: Item = sample(TALK)): Promise<void> =>
-  of.outbox.enqueueMessage(to, { messageId: id, text, givenAt: formatWireTime(of.clock.now()), holdMs: 6000, tap: tapOf([]) });
+  of.outbox.enqueueMessage(to, { messageId: id, text, givenAt: formatWireTime(of.clock.now()), holdMs: 6000, tap: tapOf([]), tried: false });
 
 // Every record of the store `outbox` of `db`, as IndexedDB holds it.
 const recordsIn = (db: IDBDatabase): Promise<unknown[]> => requested(db.transaction("outbox").objectStore("outbox").getAll());
@@ -1273,7 +1273,7 @@ describe("AnswerFlowTests.swift", () => {
   // outbox would refuse, is planted as a build before that refusal left it.
   it("anExpiredMessageOfAChatTheStoreHoldsAsPositronGoesBackInMemoryOnly", async () => {
     const chat = sample(TALK), old = clock.now() - 700_000;
-    const said = (text: string, id: string): Promise<void> => outbox.enqueueMessage(chat, { messageId: id, text, givenAt: formatWireTime(old), holdMs: 3000, tap: tapOf([]) });
+    const said = (text: string, id: string): Promise<void> => outbox.enqueueMessage(chat, { messageId: id, text, givenAt: formatWireTime(old), holdMs: 3000, tap: tapOf([]), tried: false });
     await stored(w, chat, true);
     await expect(said("Migrate it.", A)).rejects.toMatchObject({ why: "positron" });
     await plant(w.db, A, record(A, TALK, "Migrate it.", old));
@@ -1318,7 +1318,7 @@ describe("AnswerFlowTests.swift", () => {
     await stored(g, chat, true);
     await stored(g, other, false);
     await plant(g.db, A, record(A, TALK, "Migrate it.", g.clock.now()));
-    await g.outbox.enqueueMessage(other, { messageId: B, text: "Skip the slow ones.", givenAt: formatWireTime(g.clock.now()), holdMs: 3000, tap: tapOf([]) });
+    await g.outbox.enqueueMessage(other, { messageId: B, text: "Skip the slow ones.", givenAt: formatWireTime(g.clock.now()), holdMs: 3000, tap: tapOf([]), tried: false });
     expect(await idsIn(g.outbox)).toEqual([A, B]);
     await g.flow.flush();
     expect(g.f.requests.map((request) => request.path)).toEqual([messagesOf(OTHER)]);
