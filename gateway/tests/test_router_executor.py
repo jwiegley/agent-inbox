@@ -785,11 +785,12 @@ def test_a_claimed_receipt_names_an_enrolled_winners_device(tmp_path):
     assert run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))["text"] == "Already answered on iPhone: 2."
 
 def test_outcomes_maps_only_the_replies_it_settles():
-    # amended for Task 8 of the dialog plan: C8.8's rows of R6 and R8; and for the recomposed director's line: AR1's
-    # `box_open` (tests/test_director_line.py)
+    # amended for Task 8 of the dialog plan: C8.8's rows of R6 and R8; for the recomposed director's line: AR1's
+    # `box_open`; and for its corrected line: `box_card` and `pane_in_mode` (tests/test_director_line.py)
     assert set(OUTCOMES) == {("recorded", None), ("awaiting_confirmation", None), ("unconfirmed", None),
                              ("refused", "changed"), ("refused", "session_changed"), ("refused", "label_mismatch"),
-                             ("refused", "box_open"), ("refused", "no_text_path"), ("refused", "draft_mismatch"),
+                             ("refused", "box_open"), ("refused", "box_card"), ("refused", "pane_in_mode"),
+                             ("refused", "no_text_path"), ("refused", "draft_mismatch"),
                              ("unconfirmed", "draft_mismatch"), ("refused", "always_allow")}
 
 

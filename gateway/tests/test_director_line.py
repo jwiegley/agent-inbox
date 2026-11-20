@@ -29,7 +29,8 @@ from tests import test_session_chats as chats
 from tests.fakes import FakeSources
 from tests.helpers import DIALOG_COMMIT_ENV, discussion_store_of, make_ctx, run
 from tests.test_handover import SHOWN_BAD, SHOWN_GOOD
-from tests.test_router_executor import ANSWER, ITEM, T0, answered, events, op_ctx, r1, recording, write
+from tests.test_router_executor import (ANSWER, ITEM, T0, answered, answers_row, events, op_ctx, r1, recording,
+                                        router_calls, write)
 
 # director/discord_qna.py at 10abc17: what `answer_app` refuses `box_open` with, after `Q:<id>: `.
 BOX_OPEN = ("pi-ask-user's box or Pi's input form is open in the session, over this question. No input sent; "
@@ -154,6 +155,92 @@ def test_a_reply_or_a_held_chat_refused_under_an_open_box_goes_back_open_too(tmp
         "refused", "box_open", RECEIPTS[("refused", "box_open")])
     assert (stored["state"], stored["stream"], stored["reason"], result.status) == ("open", "blocking", None, "refused")
     assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+
+
+# The two refusals that the corrected line adds before any claim (C8.2, C11.2): `box_card`, the question being a
+# pi-ask-user box's own card whose box is not drawn in the pane, and `pane_in_mode`, the pane being in a tmux mode
+# at the answer's read. Each leaves its row `pending` and types nothing, as `box_open` does, so each is treated as
+# `box_open` is: no bug, not counted, no re-reading, the item back `open`. Neither has a line or a receipt code of
+# its own: `box_card` reads by `box_open`'s, and `pane_in_mode` is the plain `not_sent`.
+
+UNCLAIMED = [("box_card", "box_open", "Not sent: a box is open in the session; answer it there first"),
+             ("pane_in_mode", "not_sent", "Not sent")]
+UNCLAIMED_IDS = [reason for reason, _, _ in UNCLAIMED]
+# What R1 says beside the reason is the director's, which the gateway reads nothing of and logs nothing of: a
+# stand-in of this test's own, since the corrected line's words are not the gateway's to hold.
+SAID = "the corrected line's own sentence for this refusal. No input sent."
+
+
+def unclaimed(reason, **extra):
+    """R1's stdout for an answer refused `reason` before any claim: the row left `pending`, no key sent."""
+    return r1("refused", reason, **{"row_status": "pending", "response": f"Q:2b3b5c56de32: {SAID}", "op": "answer",
+                                    "body_typed": None, **extra})
+
+
+@pytest.mark.parametrize("reason,code,text", UNCLAIMED, ids=UNCLAIMED_IDS)
+def test_a_refusal_before_any_claim_has_its_row_and_an_existing_line(reason, code, text):
+    assert OUTCOMES[("refused", reason)] == ("refused", "open")
+    assert RECEIPTS[("refused", code)] == text and ("refused", reason) not in RECEIPTS     # no line of its own
+
+
+@pytest.mark.parametrize("reason,code,text", UNCLAIMED, ids=UNCLAIMED_IDS)
+def test_an_answer_refused_before_any_claim_is_not_sent_and_its_question_stays_open(tmp_path, caplog, reason, code,
+                                                                                    text):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx)
+    calls, reads = [], []
+    ctx.run = recording([unclaimed(reason)], calls)
+    ctx.read_row = lambda qid: reads.append(qid)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == item["answer"]["receipt"] == answers_row(ctx) == {
+        "state": "refused", "code": code, "text": text, "at": ts(T0)}
+    # nothing was claimed and the row is `pending` as R1 left it: the question is open again in its run, with no
+    # reason, to be answered again; the gateway settles nothing from the row, and reads it for nothing
+    assert (item["state"], item["stream"], item["reason"]) == ("open", "blocking", None)
+    assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (None, False)
+    assert len(calls) == 1 and reads == []                                  # never called again
+    assert [(body["status"], body["reason"]) for body in router_calls(ctx)] == [("calling", None), ("refused", reason)]
+    # the refusal is one the gateway knows: no `router.bug`, and nothing of the director's sentence in the log
+    assert [e for e in events(caplog) if e["event"] == "router.bug"] == []
+    assert SAID not in caplog.text
+
+
+@pytest.mark.parametrize("reason", UNCLAIMED_IDS)
+def test_a_refusal_before_any_claim_never_pauses_the_sessions_answers(tmp_path, reason):
+    # the box and the pane's mode are the session's own state, and R1 typed nothing: no count toward `target_paused`
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([unclaimed(reason)] * 3, [])
+    for _ in range(3):
+        run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert get_item(ctx.db, ITEM)["state"] == "open"
+    assert ctx.switches.target_paused(get_item(ctx.db, ITEM)["asker"]["session_id"], T0) is False
+
+
+@pytest.mark.parametrize("op", ["text", "chat", "no-then-chat"])
+@pytest.mark.parametrize("reason,code,text", UNCLAIMED, ids=UNCLAIMED_IDS)
+def test_a_reply_or_a_held_chat_refused_before_any_claim_goes_back_open_too(tmp_path, caplog, op, reason, code, text):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, item = op_ctx(tmp_path, op, [unclaimed(reason, op=op, body_typed=False if op == "no-then-chat" else None)], [])
+    result = run(send_router_op(ctx, item, write(op)))
+    stored = get_item(ctx.db, item["id"])
+    assert (result.receipt["state"], result.receipt["code"], result.receipt["text"]) == ("refused", code, text)
+    assert (stored["state"], stored["stream"], stored["reason"], result.status) == ("open", "blocking", None, "refused")
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+    assert [e for e in events(caplog) if e["event"] == "router.bug"] == []
+
+
+def test_a_refusal_that_the_table_does_not_know_still_falls_to_the_bug_line(tmp_path, caplog):
+    # The fallback stays: a reason that a later line may add, and that C8.2 names no row for, is Not sent, the item
+    # refused, and its reason goes to the log alone, as `router.bug`, until the table knows it.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([unclaimed("box_gone")], [])
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
+    assert (item["state"], item["stream"]) == ("refused", "blocking")
+    assert [(e["target"], e["reason"]) for e in events(caplog) if e["event"] == "router.bug"] == [(ITEM, "box_gone")]
 
 
 # An agent inbox turn that the line holds (C8.3, C8.4, C2.2, C11.4).
