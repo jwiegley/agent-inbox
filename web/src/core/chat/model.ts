@@ -1250,9 +1250,16 @@ export class ChatModel {
   // that waited for a confirmation, and the lines. A write the first read
   // of the stored draft owes stays owed: for a Positron chat it only takes
   // out of the store what the chat left there before it turned
-  // (`keepDraft`). The view is then set once, to that drawing, with no
-  // wait; that is the last thing done, so a listener of the view that
-  // throws leaves the model closed and empty.
+  // (`keepDraft`). What a move of the bottom is judged by is set again
+  // from the emptied drawing, since it held hera's chips' words and the
+  // newest agent message's id, and nothing sets it once the model is
+  // closed. No unit test reads that private text, and none is given a way
+  // to: it was read once in a scratch copy, through a getter added there.
+  // Without these lines it held the chips' words and the message's id
+  // after the close as before it; with them it holds neither. The view is
+  // then set once, to that drawing, with no wait; that is the last thing
+  // done, so a listener of the view that throws leaves the model closed
+  // and empty.
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -1280,7 +1287,9 @@ export class ChatModel {
     this.#line = null;
     this.#queuedId = null;
     this.#queuedSeen = false;
-    const view: ChatView = { ...this.#drawn(), waits: false, sendWaits: false };
+    const drawn = this.#drawn();
+    this.#face = this.#faceOf(drawn);
+    const view: ChatView = { ...drawn, waits: false, sendWaits: false };
     if (!sameView(view, this.view.get())) this.view.set(view);
   }
 
