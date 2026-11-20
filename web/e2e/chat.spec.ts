@@ -43,7 +43,7 @@ import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { agentIds, agentsAfter, box, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
-import { declare, fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { declare, fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import {
   alter, dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
@@ -755,6 +755,7 @@ test("aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites", async ({ fres
   await paneHolds(MENU, STRICT_TAKEN);
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "one press, one write").toHaveLength(1);
+  expect(times(paneText(MENU), STRICT_TAKEN), "the pane says once what it took").toBe(1);
 });
 
 test("aHeldPressOnAChipSendsItOnceWhileJohnWrites", async ({ fresh }, info) => {

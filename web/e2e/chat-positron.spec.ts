@@ -259,8 +259,10 @@ function names(text: string, id: string): boolean {
 // backslash, which the dump's JSON writes escaped: each is searched for as
 // JSON writes it, and a text shorter than LONG_LINE as a whole string of
 // the parsed dump, at any depth. An id is searched for in every string of
-// the parsed dump, a record's key among them: an id is the surest sign that
-// a message was stored.
+// the parsed dump, a record's key among them, and in the dump's text as it
+// stands, where a key of an object is found too, as of a map kept by
+// message id, which is no string of the parsed dump (stringsOf): an id is
+// the surest sign that a message was stored.
 async function keepsNoWord(page: Page, when: string, shown: Shown | null = null): Promise<unknown> {
   const kept = await dump(page);
   const parsed: unknown = JSON.parse(kept);
@@ -271,6 +273,7 @@ async function keepsNoWord(page: Page, when: string, shown: Shown | null = null)
   for (const line of paneLines()) expect(holds(line), "what the page keeps " + when + " holds the pane's line: " + line).toBe(false);
   for (const text of shown?.texts ?? []) expect(holds(text), "what the page keeps " + when + " holds the text of a message of the agent's: " + text).toBe(false);
   for (const id of shown?.ids ?? []) expect(strings.filter((one) => names(one, id)), "what the page keeps " + when + " names the message " + id).toEqual([]);
+  for (const id of shown?.ids ?? []) expect(names(kept, id), "the text of what the page keeps " + when + " names the message " + id + ", as a key or in a value").toBe(false);
   return parsed;
 }
 
