@@ -1403,6 +1403,60 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   });
 });
 
+// The cases of the fix wave's second slice (its rulings W7 and W8): what else
+// is a move of the chat's bottom, after which its controls that start a write
+// wait a settle time, so that no press lands on a control, or names a
+// question, other than the one John saw when he began it.
+describe("the fix wave's cases: what moves the chat's bottom", () => {
+  // The Swift tests' chat, whose own chips are hera's Yes and No, listing one question of the agent's; and its bottom has had its time.
+  async function asked(): Promise<ChatModel> {
+    const chat = item("chat-discussion");
+    expect(chat.chat!.quick_replies).toContain("Yes");
+    const model = await open(chat, [message("m-2004", 4, { text: "Shall I delete the temp files?" })]);
+    await settled();
+    expect([view(model).waits, view(model).quickReplies]).toEqual([false, chat.chat!.quick_replies]);
+    return model;
+  }
+
+  // W8: a chip answers the newest agent message's question, and its tap names that message (the design, 7.7). One that joins
+  // changes what a chip acts on, though the chips' words stay: the bottom moved, and a chip waits before it names it.
+  it("aNewAgentMessageMovesTheBottomAndAChipWaits", async () => {
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    const model = await asked();
+    const drawn = drawnOf(model);
+    expect(drawn.takeAtTap()?.shown_message_id).toBe("m-2004");
+    // A second question joins 100 ms before the tap, under the same chips; the list draws and commits it.
+    incoming(model, message("m-2005", 5, { text: "Shall I force-push to main?" }));
+    expect([ids(model).at(-1), view(model).quickReplies.includes("Yes"), view(model).waits]).toEqual(["m-2005", true, true]);
+    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    drawn.commit(view(model).entries, view(model).listed);
+    await clock.advance(100);
+    await model.sendQuickReply("Yes", drawn.takeAtTap());
+    expect(posts(), "a chip inside the wait names no question John has not read").toHaveLength(0);
+    await clock.advance(SETTLE_MS - 100);
+    expect(view(model).waits).toBe(false);
+    await model.sendQuickReply("Yes", drawn.takeAtTap());
+    expect([posts().length, sentBody(-1).text, sentBody(-1).shown_message_id]).toEqual([1, "Yes", "m-2005"]);
+  });
+
+  // W8: only another newest agent message is such a move. The same message under a newer `rev`, a message of John's, and an
+  // older message of the agent's each leave what a chip names as it was.
+  it("aNewRevOfTheNewestMessageOrAMessageOfJohnsMovesNothing", async () => {
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    const model = await asked();
+    const until = model.still.until;
+    incoming(model, message("m-2004", 4, { text: "Shall I delete the temp files now?", rev: 2 }));
+    expect([listedMessage(model, "m-2004")?.text, view(model).waits]).toEqual(["Shall I delete the temp files now?", false]);
+    incoming(model, message(A, 5, { at: "2026-11-07T22:20:05.000Z", from: "john", via: "app", text: "One moment.", delivery: delivery("sent", "Sent") }));
+    expect([ids(model).at(-1), view(model).waits]).toEqual([A, false]);
+    incoming(model, message("m-2003", 3, { at: time(1), text: "Reading the tree." }));
+    expect([ids(model), view(model).waits]).toEqual([["m-2003", "m-2004", A], false]);
+    expect(model.still.until).toBe(until);
+    await model.sendQuickReply("Yes", tap(model));
+    expect([posts().length, sentBody(-1).shown_message_id]).toEqual([1, "m-2004"]);
+  });
+});
+
 describe("ChatModelTests.swift", () => {
   // The send of it, after which the composer is empty and the bottom offers Next; the rest is modelRead.test.ts's and entries.test.ts's.
   it("entriesUnreadAndBottom", async () => {
