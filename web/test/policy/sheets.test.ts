@@ -694,7 +694,7 @@ describe("base.css", () => {
   it("nothingAboveTheChatsListTakesRoomFromItAndTheLineUnderTheComposerKeepsItsRoom", () => {
     const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
     expectDecls(chat, ".chat", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
-      "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr) auto" });
+      "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(4.5rem, 1fr) minmax(0, auto)" });
     for (const [part, row] of [[".bar", "1"], [".freshness", "2"], [".notice", "3"], [".failed", "4"], [".strip", "5"], [".chat-list", "6"], [".chat-bottom", "7"]] as const)
       expectDecls(chat, ".chat > " + part, { "grid-row": row });
     // The room is the one the list's pane keeps for the strip, and the item's screen with the context behind: the strip's padding twice, a control's least height, the space under it, and the bar of the hold.
@@ -741,16 +741,34 @@ describe("base.css", () => {
   });
 
   // The chat's pinned bottom (3.2; section 8; the chat plan's Task 15): the
-  // screen's last row, which keeps its own height under the list. Its parts
-  // stand one under another: the chat's own chips, laid as John's own
-  // replies' strip is, then that strip, then the look's panel, which adds
-  // the bottom inset itself, with the composer, the line and what stands
-  // under them. The composer grows by its rows alone, and Send stands on its
-  // last line. What stands under the composer takes no room while there is
-  // nothing of it. The sheet gives the bottom no colour and no size of type:
-  // those are the base's classes', which the components name.
+  // screen's last row, under the list. Its parts stand one under another:
+  // the questions pinned over the composer, in a region of their own; the
+  // chat's own chips, laid as John's own replies' strip is; then that strip;
+  // then the look's panel, which adds the bottom inset itself, with the
+  // composer, the line and what stands under them. The composer grows by its
+  // rows alone, and Send stands on its last line. What stands under the
+  // composer takes no room while there is nothing of it. The sheet gives the
+  // bottom no colour and no size of type: those are the base's classes',
+  // which the components name.
+  //
+  // The bound (the fix wave's W12; S7.2: the pinned bottom holds the
+  // composer, and the messages keep their room). The list's row keeps a
+  // least height and the bottom's row takes what it needs up to what is
+  // left; the bottom may shrink; and of its parts only the region of the
+  // pinned questions gives way, scrolling in itself, its scroll kept to
+  // itself and the browser's anchoring off. The chips, the replies' strip
+  // and the panel with the composer never shrink, so the composer, Send and
+  // the way out stay in the pane however many questions are pinned.
   it("theChatsBottomIsTheScreensLastRowAndItsPartsStandOneUnderAnother", () => {
-    expectDecls(chat, ".chat > .chat-bottom", { "grid-row": "7", "min-width": "0", "display": "flex", "flex-direction": "column" });
+    expectDecls(chat, ".chat > .chat-bottom", { "grid-row": "7", "min-width": "0", "min-height": "0", "display": "flex", "flex-direction": "column" });
+    expect(decl(chat, ".chat", "grid-template-rows")?.endsWith(" minmax(4.5rem, 1fr) minmax(0, auto)")).toBe(true);
+    // The region of the pinned questions: these five declarations, under its own selector and under no condition, and no other.
+    const pins = rules(chat).filter((one) => /\.chat-pins(?![\w-])/.test(one.selector));
+    expect(pins.map((one) => [one.selector, one.media, one.decls])).toEqual([[".chat-pins", null,
+      { "flex": "0 1 auto", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain", "overflow-anchor": "none" }]]);
+    // Every other part of the bottom keeps its height: the chips, the replies' strip, a pinned panel, and the look's panel.
+    for (const part of [".chat-bottom > .chips", ".replies", ".pinned"]) expect(decl(chat, part, "flex"), part).toBe("none");
+    expect(decl(base, ".panel", "flex")).toBe("none");
     expectDecls(chat, ".chat-bottom > .chips", { "flex": "none", "padding": "var(--s-3) var(--s-6)" });
     expect(decl(chat, ".replies", "padding")).toBe(decl(chat, ".chat-bottom > .chips", "padding"));
     expectDecls(chat, ".chat-compose", { "display": "flex", "align-items": "flex-end", "gap": "var(--s-3)" });
@@ -761,8 +779,14 @@ describe("base.css", () => {
     expect(decl(base, ".panel", "padding")).toBe("var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))");
     const own = rules(chat);
     expect(own.filter((one) => Object.values(one.decls).some((value) => value.includes("--inset-b") || value.includes("safe-area-inset")))).toEqual([]);
+    // No rule of the bottom's gives a height, a colour or a size of type, but the one `min-height: 0` by which the bottom's own box may shrink.
     for (const rule of own.filter((one) => /\.chat-compose|\.chat-bottom|\.chat-acts/.test(one.selector)))
-      for (const property of Object.keys(rule.decls)) expect(/^(?:height|min-height|max-height|color|background|border|font)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+      for (const [property, value] of Object.entries(rule.decls)) {
+        const allowed = rule.selector === ".chat > .chat-bottom" && property === "min-height" && value === "0";
+        expect(!allowed && /^(?:height|min-height|max-height|color|background|border|font)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+      }
+    expect(own.filter((one) => /\.chat-compose|\.chat-bottom|\.chat-acts/.test(one.selector) && one.decls["min-height"] !== undefined).map((one) => one.selector))
+      .toEqual([".chat > .chat-bottom"]);
     // The components name the base's classes for the look: the field, the chips, the panel, and the field's status line for the line under the composer.
     const bottom = readText("src/ui/chat/ChatBottom.tsx");
     for (const named of ['<section class="panel">', 'class="field-status chat-line"', 'class="quote" data-tone="attention"']) expect(bottom, named).toContain(named);

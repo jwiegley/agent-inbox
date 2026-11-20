@@ -500,7 +500,7 @@ describe("the chat's pinned bottom", () => {
     expect([root.tag, root.props.class, root.props["data-testid"]]).toEqual(["div", "chat-bottom", "chat-bottom"]);
     // The bottom's root and the composer's field say which part of the chat they are, and nothing else in the bottom does (the fix wave's W11).
     expect(all(nodes, (el) => el.props["data-part"] !== undefined).map((el) => [el.props["data-testid"], el.props["data-part"]])).toEqual([["chat-bottom", "bottom"], ["composer", "composer"]]);
-    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "composer", "send", "chat-line", "done-for-now"]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-line", "done-for-now"]);
     // The composer: a text area of the look's field, named, of one row while it holds one line, with the draft as its text.
     const composer = byTestId(nodes, "composer");
     expect([composer.tag, composer.props.class, composer.props["aria-label"], composer.props.rows, composer.props.value]).toEqual(["textarea", "field", "Message", 1, ""]);
@@ -515,14 +515,16 @@ describe("the chat's pinned bottom", () => {
     expect([leave.tag, textOf(leave), leave.props["data-leave"], held(leave)]).toEqual(["button", "Done for now", "done", [undefined, undefined]]);
     press(leave);
     expect(done).toEqual(["leave"]);
-    // The composer and what is under it stand in the look's panel, under the strips.
-    expect((root.children as El[]).map((el) => [el.tag, el.props.class])).toEqual([["div", "replies"], ["section", "panel"]]);
-    expect(((root.children[1] as El).children as El[]).map((el) => el.props.class)).toEqual(["chat-compose", "field-status chat-line", "chat-acts"]);
+    // The composer and what is under it stand in the look's panel, under the strips; over them stands the region of the pinned
+    // questions, which is always there and holds nothing while none is pinned.
+    expect((root.children as El[]).map((el) => [el.tag, el.props.class])).toEqual([["div", "chat-pins"], ["div", "replies"], ["section", "panel"]]);
+    expect([(root.children[0] as El).props["data-testid"], (root.children[0] as El).children]).toEqual(["chat-pins", []]);
+    expect(((root.children[2] as El).children as El[]).map((el) => el.props.class)).toEqual(["chat-compose", "field-status chat-line", "chat-acts"]);
   });
 
   it("aComposerThatHoldsTextOffersSendAndNothingUnderIt", () => {
     const { nodes, done, blurs } = bottom(viewOf({ draft: "Skip them\nand migrate.", bottom: { type: "send" }, line: "Not sent \u00B7 Send" }));
-    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "composer", "send", "chat-line"]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-line"]);
     const composer = byTestId(nodes, "composer"), send = byTestId(nodes, "send");
     expect([composer.props.value, composer.props.rows, held(send), textOf(byTestId(nodes, "chat-line"))]).toEqual(["Skip them\nand migrate.", 2, [undefined, undefined], "Not sent \u00B7 Send"]);
     press(send);
@@ -568,7 +570,7 @@ describe("the chat's pinned bottom", () => {
 
   it("nextStandsUnderAComposerThatAMessageJustLeftAndWaitsWithTheBottom", () => {
     const { nodes, done } = bottom(viewOf({ bottom: { type: "next" } }));
-    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "composer", "send", "chat-line", "chat-next"]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-line", "chat-next"]);
     const next = byTestId(nodes, "chat-next");
     expect([next.tag, next.props.class, textOf(next), held(next)]).toEqual(["button", "btn btn--primary", "Next", [undefined, undefined]]);
     press(next);
@@ -580,7 +582,7 @@ describe("the chat's pinned bottom", () => {
 
   it("theChatsOwnChipsStandOverTheComposerEachAButtonOfItsWord", () => {
     const { nodes, done } = bottom(viewOf({ quickReplies: ["Yes", "No"] }));
-    expect(ids(nodes)).toEqual(["chat-bottom", "chips", "chip", "chip", "replies", "composer", "send", "chat-line", "done-for-now"]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "chips", "chip", "chip", "replies", "composer", "send", "chat-line", "done-for-now"]);
     const row = byTestId(nodes, "chips"), chips = withId(nodes, "chip");
     expect([row.tag, row.props.class]).toEqual(["div", "chips"]);
     expect(chips.map((el) => [el.tag, el.props.class, el.props.type, el.props["data-word"], textOf(el), held(el)])).toEqual([
@@ -612,7 +614,7 @@ describe("the chat's pinned bottom", () => {
     const empty = expand(Replies({ words: [], disabled: false, tap: () => () => undefined }));
     expect(empty).toEqual([{ tag: "div", props: { "class": "replies", "role": "group", "aria-label": "Quick replies", "data-testid": "replies" }, children: [] }]);
     const { nodes, done } = bottom(viewOf(), { replies: { words: ["Go ahead", "Not now"], disabled: false } });
-    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "reply", "reply", "composer", "send", "chat-line", "done-for-now"]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "reply", "reply", "composer", "send", "chat-line", "done-for-now"]);
     const replies = withId(nodes, "reply");
     expect(replies.map((el) => [el.tag, el.props.class, el.props["data-word"], textOf(el), el.props.disabled])).toEqual([
       ["button", "btn chip", "Go ahead", "Go ahead", undefined], ["button", "btn chip", "Not now", "Not now", undefined]]);
@@ -626,7 +628,7 @@ describe("the chat's pinned bottom", () => {
   it("aChatThatTakesNoTextHasItsLineTheReasonThePaneAndItsLeavingInTheComposersPlace", () => {
     const reason = "Chat with this session in the pane for now.";
     const { nodes, done } = bottom(viewOf({ bottom: { type: "needsPane", reason }, line: "Answer in the pane." }));
-    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "done-for-now"]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "done-for-now"]);
     expect(textOf(byTestId(nodes, "chat-line"))).toBe("Answer in the pane.");
     // The reason is the look's quote, in the attention's tone, under its heading.
     const quote = all(nodes, (el) => el.props.class === "quote")[0]!;
@@ -645,7 +647,7 @@ describe("the chat's pinned bottom", () => {
   it("aPageThatIsAChatByItsKindOffersNotAQuestionAndMarkRead", () => {
     const page = viewOf({ id: PAGE, listed: false, entries: [], bottom: { type: "needsPane", reason: "Answer in the pane." }, leaveTitle: "Mark read" });
     const { nodes, done } = bottom(page);
-    expect(ids(nodes)).toEqual(["chat-bottom", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "chat-noise", "done-for-now"]);
+    expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "chat-noise", "done-for-now"]);
     const noise = byTestId(nodes, "chat-noise"), leave = byTestId(nodes, "done-for-now");
     expect([noise.props.class, textOf(noise), held(noise)]).toEqual(["btn btn--quiet", "Not a question", [undefined, undefined]]);
     expect([textOf(leave), leave.props["data-leave"]]).toEqual(["Mark read", "read"]);
@@ -885,7 +887,9 @@ describe("the questions pinned over a chat's composer", () => {
     expect(readText("src/ui/chat/PinnedQuestions.tsx")).toContain("const bar = pinnedBar(question);");
   });
 
-  // The bottom stands the pinned questions first, over the chips and the composer.
+  // The bottom stands the pinned questions first, over the chips and the composer, in a region of their own (the fix wave's
+  // W12): that region alone scrolls in itself where the bottom has not the room, so the chips, John's replies and the panel
+  // with the composer are its siblings, and never in it.
   it("thePinnedQuestionsStandFirstInTheBottomOverTheChips", () => {
     const view: ChatView = { id: "chat:0a1b2c3d-1794000000", title: "ares-pipeline", navigationTitle: "ares-pipeline", positron: false, listed: true, more: false, entries: [],
       firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false,
@@ -894,7 +898,12 @@ describe("the questions pinned over a chat's composer", () => {
     const nothing = (): void => undefined;
     const [bottom] = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, pinned: h(PinnedQuestions, { questions: [pinnedOf(card()), pinnedOf(dialog())], sending: false, hands }),
       tapWord: () => nothing, onSend: nothing, onTyped: (text) => text, onFocus: nothing, onBlur: nothing, onLeave: nothing, onNext: nothing, onNotAQuestion: nothing, onPane: null })) as [El];
-    expect((bottom.children as El[]).map((el) => [el.props.class, el.props["data-item"]])).toEqual([["pinned", POLL], ["pinned", DIALOG], ["chips", undefined], ["replies", undefined], ["panel", undefined]]);
+    expect((bottom.children as El[]).map((el) => [el.tag, el.props.class])).toEqual([["div", "chat-pins"], ["div", "chips"], ["div", "replies"], ["section", "panel"]]);
+    const pins = bottom.children[0] as El;
+    expect([pins.props["data-testid"], (pins.children as El[]).map((el) => [el.props.class, el.props["data-item"]])]).toEqual(["chat-pins", [["pinned", POLL], ["pinned", DIALOG]]]);
+    // Nothing else of the bottom stands in the region, and no pinned panel stands outside it.
+    expect(ids([pins]).filter((id) => ["chips", "chip", "replies", "composer", "send", "chat-line", "done-for-now"].includes(id))).toEqual([]);
+    expect(withId(bottom.children.slice(1), "pinned")).toEqual([]);
   });
 
   // The screen's wiring of the pinned questions, read from its text and the

@@ -52,14 +52,17 @@
    of its hold, its Undo's going, the outcome and its emptying, moves a
    message. The freshness line, the notice and a failed pairing's line, which
    the frame pins here in the one pane, keep their rows above it. The list
-   takes the rest, over the pinned bottom, which keeps its own height at the
-   screen's foot. */
+   takes the rest, over the pinned bottom at the screen's foot, and keeps at
+   least the room of three lines of a message: the bottom takes what it
+   needs up to what that leaves, and gives up the rest inside itself (the
+   pinned questions' region, below), so that its foot, the composer, Send
+   and the way out, never leaves the pane. */
 .chat {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(4.5rem, 1fr) minmax(0, auto);
 }
 
 .chat > .bar {
@@ -140,15 +143,35 @@
   text-overflow: ellipsis;
 }
 
-/* The pinned bottom (3.2; section 8), under the list: the chat's own chips,
-   John's own quick replies, and the look's panel (.panel of base.css) with
-   the composer and what stands under it, one under another. The panel is
-   the screen's last part, and adds the bottom inset itself. */
+/* The pinned bottom (3.2; section 8), under the list: the questions pinned
+   over the composer, the chat's own chips, John's own quick replies, and the
+   look's panel (.panel of base.css) with the composer and what stands under
+   it, one under another. The panel is the screen's last part, and adds the
+   bottom inset itself. The bottom's own box may be smaller than what it
+   holds, where the pane has not the room: then its one part that gives way
+   is the pinned questions' region, and every other keeps its height. */
 .chat > .chat-bottom {
   grid-row: 7;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* The pinned questions' region (S7.2): the panels of the questions pinned
+   over the composer, and nothing else of the bottom. It takes the room its
+   panels need, and where the bottom has less it shrinks and scrolls in
+   itself, handing its scroll to nothing, so that the chips, the replies and
+   the panel with the composer stay in the pane. The browser's own anchoring
+   is off, as in the list: nothing here moves an option but John's own
+   scroll, or a change of the bottom, after which its controls wait. With no
+   question pinned it is empty, and takes no room. */
+.chat-pins {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
 }
 
 /* The chat's own chips: a row of the bottom, laid as the replies' strip is. */
@@ -204,9 +227,10 @@
 
 /* A question pinned over the composer (section 8's Chat row): the item
    screen's panel (.panel of base.css) in a box of its own, each a part of
-   the bottom, one under another over the chips. The base's panel adds the
-   bottom inset, as the screen's last part; a pinned one is not the last,
-   and ends at the panel's own measure. */
+   the pinned questions' region, one under another over the chips. It keeps
+   its height: the region scrolls, and no panel is squeezed. The base's
+   panel adds the bottom inset, as the screen's last part; a pinned one is
+   not the last, and ends at the panel's own measure. */
 .pinned {
   flex: none;
   min-width: 0;

@@ -5,6 +5,11 @@
 // John's own quick replies; and the look's panel with the composer and what
 // stands under it. `chatPanel` of ChatView.swift, carried as a drawing.
 //
+// The pinned questions stand in a region of their own, the bottom's first
+// part, and nothing else stands in it: where the pane has not the room for
+// all of the bottom, that region alone scrolls in itself (chat.css), and
+// the chips, the replies and the panel with the composer stay in the pane.
+//
 // What the panel holds is the model's to say, by the view's bottom:
 //
 // - send: the composer and Send, the line, and nothing under them.
@@ -55,7 +60,7 @@ export interface ChatBottomProps {
   replies: OwnReplies;
   // A write of the bottom's own is under way.
   sending: boolean;
-  // The questions pinned over the composer, drawn: they stand first, over the chips.
+  // The questions pinned over the composer, drawn: they stand first, over the chips, in the region that scrolls in itself.
   pinned?: ComponentChildren;
   // The composer's field, for the screen that puts the focus in it and takes it out.
   composerRef?: Ref<HTMLTextAreaElement>;
@@ -91,7 +96,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
   const bottom = view.bottom;
   return (
     <div class="chat-bottom" data-testid="chat-bottom" data-part="bottom">
-      {props.pinned}
+      <div class="chat-pins" data-testid="chat-pins">{props.pinned}</div>
       <Chips words={view.quickReplies} busy={chipsWait(view, props.sending)} tap={props.tapWord} />
       <Replies words={props.replies.words} disabled={props.replies.disabled} tap={props.tapWord} />
       {bottom.type === "needsPane" ? (
