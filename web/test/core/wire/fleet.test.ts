@@ -8,6 +8,7 @@
 // answered: it stands here with its file's others, on the calls the endpoints
 // build.
 import { describe, expect, it } from "vitest";
+import * as L from "../../../src/core/lines";
 import { sessionDetail, sessionsRead, stewardDetail } from "../../../src/core/net/endpoints";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";
@@ -295,8 +296,9 @@ describe("FleetWireContractTests.swift", () => {
   // arrives as null, in `last_activity_at`, `said_at`, `last_response.at`, a
   // Topic's `last_post_at`, `status.last_post_at` and `paused_since`, and its
   // row is otherwise whole. A doing line comes cut by the gateway and is kept
-  // as it stands. The Swift test's lines on what a row and a line then read
-  // are the tasks' that build the rows and the lines.
+  // as it stands. The Swift test's lines on what a row then reads are the
+  // task's that builds the rows; its line on the heading of a last response
+  // that carries no time stands here since the lines were composed.
   it("aTimeTheGatewayDoesNotKeepIsNullAndItsRowIsWhole", () => {
     let json = fixture("fleet-full");
     for (const [stamp, key] of [["2026-11-07T22:08:10.000Z", "last_activity_at"], ["2026-11-06T17:02:44.000Z", "last_post_at"],
@@ -327,6 +329,7 @@ describe("FleetWireContractTests.swift", () => {
     expect(Array.from(read.sessions[1]!.doing ?? "").length).toBe(200);
     const detail = decodeSessionDetail(parseJson(String.raw`{"session": {"id": "0a1b2c3d-1794000000", "host": "hera", "title": "ares-pipeline", "tool": "claude", "group": "my-sessions", "positron": false, "role": null, "conductor": null, "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"}, "as_of": "2026-11-07T22:20:01.000Z", "last_activity_at": null, "open_items": ["qna:2b3b5c56de32"], "chat_id": null}, "said": "Done.", "said_at": null, "doing": null, "last_response": {"text": "Done.", "format": "markdown", "at": null, "truncated": false}, "as_of": "2026-11-07T22:20:05.000Z", "at": "2026-11-07T22:20:05.000Z"}`));
     expect([detail.session.last_activity_at, detail.said_at, detail.last_response!.at, detail.last_response!.text]).toEqual([null, null, null, "Done."]);
+    expect(L.lastResponse(null)).toBe("Last response");
     // A steward paused since a time the gateway does not keep: the key is null, the fields whole.
     const fields = conductorOf({ ...(parseJson(BARE_STEWARD) as JsonObject),
       steward: { status: null, stale: false, paused_since: null, open_questions: ["stq:nix-steward:nix-4"], purpose: null } })!.steward;

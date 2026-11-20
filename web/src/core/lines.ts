@@ -7,8 +7,8 @@
 // "the design" is the web app's own.
 //
 // The middle dot of C10.2's lines is written as its escape, "\u00B7", and so
-// are the pill's arrow, the full swipe's star and the deadline's clock: this
-// file is ASCII like every other.
+// are the pill's arrow, the full swipe's star, the deadline's clock and the
+// Stopped group's mark: this file is ASCII like every other.
 
 // The freshness line (C10.2)
 
@@ -630,6 +630,9 @@ export const conditionTooLong = "Too long: at most 300 characters.";
 // C11.1 (`text_too_long`, with CC-24's 4000): a chat's message.
 export const textTooLong = "Too long: at most 4000 characters.";
 
+// C11.1 (`chat_unavailable`); Lines.swift. For a conductor the fleet lists with no session, which has no chat to open.
+export const chatUnavailable = "Chat with this session in the pane for now.";
+
 // The strip (C11.2)
 
 // A dialog write's held line (C11.0, C11.2): the word, the title when one shows, and Undo.
@@ -691,6 +694,11 @@ export function moreHeld(qId: string): string {
 // Lines.swift (`drop(qId:)`): a steward question's Drop, in its hold. The word alone is `dropQuestion`.
 export function dropHeld(qId: string): string {
   return "Drop \u00B7 " + qId + " \u00B7 Undo";
+}
+
+// C11.2; Lines.swift (`digest(steward:)`): a steward's Digest, in its hold. The word alone is `stewardDigest`.
+export function digestHeld(steward: string): string {
+  return "Digest \u00B7 " + steward + " \u00B7 Undo";
 }
 
 // Lines.swift (`markedReadNotices`): a batch of notices marked read under one hold.
@@ -850,6 +858,301 @@ export const quickReplyRepeated = "Not added: already in the list.";
 // C11.12: a thirteenth reply refused.
 export const quickRepliesFull = "Not added: the list holds 12.";
 
+// The dashboard (S10, S11; C11.10)
+//
+// A session's `reason.text`, its `doing` and its `said` are hera's (C3.8,
+// C11.9) and pass through no member: the members below put them in their
+// places as they stand.
+
+// C3.8's Word column; Lines.swift. A session's word, a map of its served status; null for a status outside the nine, which shows its reason alone.
+export function fleetWord(status: string): string | null {
+  switch (status) {
+    case "unreachable": return "Unreachable";
+    case "needs_you": return "Needs you";
+    case "error": return "Error";
+    case "limited": return "Limited";
+    case "paused": return "Paused";
+    case "stale": return "Stale";
+    case "working": return "Working";
+    case "idle": return "Idle";
+    case "stopped": return "Stopped";
+    default: return null;
+  }
+}
+
+// C11.10; Lines.swift. A session's role mark (C3.7); null for a role outside the three.
+export function roleMark(role: string): string | null {
+  switch (role) {
+    case "director": return "director";
+    case "steward": return "steward";
+    case "conductor": return "conductor";
+    default: return null;
+  }
+}
+
+// C10.2; Lines.swift. The Fleet's header: hera and the sessions it lists.
+export function fleetHostCount(host: string, n: number): string {
+  return host + " " + n;
+}
+
+// C10.2; Lines.swift. The Fleet's header: the sessions the remotes list, summed.
+export function fleetRemotes(n: number): string {
+  return "remotes " + n;
+}
+
+// C10.2; Lines.swift (its two functions of that name). The Fleet's header while agent-mail is paused on `host`; `asOf` is the {time} of C11.0 while the read behind it is old, and null leaves it out.
+export function mailPaused(host: string, asOf: string | null): string {
+  return asOf === null ? "mail paused on " + host : "mail paused on " + host + " as of " + asOf;
+}
+
+// C10.2; Lines.swift. The failure line of one of the fleet's three readers, by its name in the health's `sources`; null for any other source.
+export function fleetSourceFailed(source: string): string | null {
+  switch (source) {
+    case "channels": return "Topics unreadable: agent-mail channels failed";
+    case "mail_doctor": return "Mail pause unknown: agent-mail doctor failed";
+    case "session_output": return "Last responses unreadable: agent-deck session output failed";
+    default: return null;
+  }
+}
+
+// C11.10; Lines.swift. The first section's heading: the sessions whose word is Needs you, and how many.
+export function needsYou(n: number): string {
+  return "Needs you " + n;
+}
+
+// C11.10; Lines.swift. The first section's entry, without its count.
+export const needsYouEntry = "Needs you";
+
+// C11.10; Lines.swift. A section's heading.
+export const stewardsAndConductors = "Stewards and conductors";
+
+// C11.10; Lines.swift. A section's heading.
+export const topics = "Topics";
+
+// C11.10; Lines.swift. The entry for the hosts' sections.
+export const hosts = "Hosts";
+
+// C11.10; Lines.swift. A host's section's heading.
+export function sessionsOn(host: string): string {
+  return "Sessions \u00B7 " + host;
+}
+
+// C11.10; Lines.swift. A host's line: its archived sessions, which the snapshot leaves out and counts.
+export function archived(n: number): string {
+  return n + " archived";
+}
+
+// C11.10; Lines.swift. A host's line while its listing fails. `time` is the {time} of C11.0, of the host's `since`.
+export function hostUnreachableSince(time: string): string {
+  return "unreachable since " + time;
+}
+
+// C11.10; Lines.swift. A host's collapsed group of stopped sessions.
+export function stoppedGroup(n: number): string {
+  return "Stopped " + n + " \u203A";
+}
+
+// C11.10; Lines.swift. One of the Fleet table's sort orders, and the heading of a steward's detail over its word and its line.
+export const status = "Status";
+
+// C11.10; Lines.swift. One of the Fleet table's sort orders.
+export const sortHost = "Host";
+
+// C11.10; Lines.swift. One of the Fleet table's sort orders.
+export const sortLastActivity = "Last activity";
+
+// Lines.swift, where it is the palette's word; here the Fleet table's second column.
+export const sessions = "Sessions";
+
+// C11.10; Lines.swift. A grey value's time, and the Fleet's header's while its snapshot is old: `time` is the {time} of C11.0, and a pane's capture gives the {time_s}.
+export function asOf(time: string): string {
+  return "as of " + time;
+}
+
+// C11.10; Lines.swift. A session row's last line while the session does something its doing line names; `doing` is hera's (C11.9), as it stands.
+export function doing(doing: string): string {
+  return "doing: " + doing;
+}
+
+// C11.10; Lines.swift. A session row's last line otherwise: the first line of its last response. `time` is the {time} of C11.0, of `said_at`, and null, when the read gives none, leaves it out.
+export function said(said: string, time: string | null): string {
+  return time === null ? 'said "' + said + '"' : "said " + time + ' "' + said + '"';
+}
+
+// C11.10; Lines.swift. A topic or a channel as agent-mail writes it.
+export function plus(name: string): string {
+  return "+" + name;
+}
+
+// C11.10; Lines.swift. A steward's line, from its STATUS. `lastPost` is an age as ageWithin gives it, and null, when STATUS gives no stamp, ends the line `last post none`.
+export function stewardLine(tick: number, open: number, active: number, lastPost: string | null): string {
+  return "tick " + tick + " \u00B7 open " + open + " \u00B7 active " + active + " \u00B7 " + (lastPost === null ? "last post none" : "last post " + lastPost + " ago");
+}
+
+// C11.10; Lines.swift. After a steward's line while its STATUS reports its doorbell missing.
+export const doorbellMissing = "doorbell missing";
+
+// C11.10; Lines.swift. A steward's line while its STATUS is missing or out of its form.
+export const noStatus = "no STATUS";
+
+// C11.10; Lines.swift. The line of a conductor that has no session, and of the director while it does not run.
+export const notRunning = "not running";
+
+// C11.10; Lines.swift. The director's line. `lastScan` is an age as ageWithin gives it, of the scanner's last pass, and null, when the health gives none, leaves it out.
+export function directorLine(running: boolean, lastScan: string | null): string {
+  if (!running) return notRunning;
+  return lastScan === null ? "running" : "running \u00B7 last scan " + lastScan + " ago";
+}
+
+// C11.10; Lines.swift. A topic's posts in the last 7 days.
+export function posts(n: number): string {
+  return n === 1 ? "1 post in 7 days" : n + " posts in 7 days";
+}
+
+// C11.10; Lines.swift. A topic's newest post. `time` is hmZ's, and null, without one, reads `last post none`.
+export function lastPost(time: string | null): string {
+  return time === null ? "last post none" : "last " + time;
+}
+
+// C11.10; Lines.swift. A topic's listed subscribers, counted.
+export function members(n: number): string {
+  return n === 1 ? "1 member" : n + " members";
+}
+
+// C11.10; Lines.swift. Under the topics while agent-mail cut its text.
+export const topicsCut = "Topics cut at 8 KB";
+
+// The design's own, by the coordinator's ruling of 2026-11-19 on the fleet
+// plan's first open decision (E19): C11.10's line for a Mac that has idled,
+// said of the page, since the idle purge is every device's (section 8). In
+// the Fleet's list while the idle purge stands; it joins C11.10's amendment.
+export const hiddenWhileIdle = "Hidden while this page is idle";
+
+// C11.10; Lines.swift. In the Fleet's list, under its header, where there is no snapshot to draw and hera cannot be reached.
+export const nothingToShowWhileUnreachable = "Nothing to show while hera is unreachable";
+
+// A topic, a session's detail and a steward's (S10.5, S10.6; C11.10)
+
+// C11.10; Lines.swift. A heading of a topic's screen and of a steward's detail.
+export const purpose = "Purpose";
+
+// C11.10; Lines.swift. A topic's screen: the heading over the names agent-mail lists.
+export const subscribersListed = "Subscribers listed";
+
+// C11.10; Lines.swift. A topic's screen: the steward whose topic it is.
+export function stewardNamed(name: string): string {
+  return "Steward " + name;
+}
+
+// C11.10; Lines.swift. A topic's screen, for a topic that no steward keeps.
+export const noSteward = "No steward";
+
+// C11.10; Lines.swift. A session's detail: the heading over its last response. `time` is the {time} of C11.0, and null, when the response carries none, leaves it out.
+export function lastResponse(time: string | null): string {
+  return time === null ? "Last response" : "Last response " + time;
+}
+
+// C11.10; Lines.swift. A session's detail, for a session that has said nothing yet.
+export const noLastResponse = "No last response";
+
+// C11.10; Lines.swift. A session's detail, under a last response that hera cut.
+export const lastResponseCut = "Last response cut at 64 KB";
+
+// C11.10; Lines.swift. A session's detail: the heading over its doing line.
+export const doingHeading = "Doing";
+
+// C11.10; Lines.swift. A session's detail: the heading over its open items.
+export const openItems = "Open items";
+
+// C11.10; Lines.swift. A steward's detail: the heading over TOPIC.md's members.
+export const membersHeading = "Members";
+
+// C11.10; Lines.swift. A steward's detail: the heading over its open questions.
+export const openQuestions = "Open questions";
+
+// C11.10; Lines.swift. A steward's detail: the heading over its newest decisions.
+export const decisions = "Decisions";
+
+// C11.10; Lines.swift. A steward's Digest, the control whose write the strip shows as digestHeld.
+export const stewardDigest = "Digest";
+
+// C11.10; Lines.swift. A steward's detail: the control that reads DIGEST.md's text.
+export const readDigest = "Read DIGEST.md";
+
+// C11.10; Lines.swift. A steward's detail, for a steward that has no DIGEST.md.
+export const noDigest = "No DIGEST.md";
+
+// C11.10; Lines.swift. A steward's detail, under a DIGEST.md that hera cut.
+export const digestCut = "DIGEST.md cut at 32 KB";
+
+// C11.10; Lines.swift. A member's row, each cell as TOPIC.md writes it.
+export function member(name: string, host: string, harness: string): string {
+  return name + " \u00B7 " + host + " \u00B7 " + harness;
+}
+
+// C11.10; Lines.swift. A decision's line. `time` is hmZ's, of its stamp. Its
+// question is `{q_id} {letter}`, the q-id alone without a letter, and nothing
+// without a q-id. Its last part is by `by`: John, the steward's default, a
+// worker, and for `other` and any value outside the list, `who`, the field as
+// the steward wrote it (C3.7).
+export function decision(decision: string, time: string, qId: string | null, letter: string | null, by: string, who: string): string {
+  const question = qId === null ? null : letter === null ? qId : qId + " " + letter;
+  return [decision + " " + time, question, decider(by, who)].filter((part): part is string => part !== null).join(" \u00B7 ");
+}
+
+// C11.10: who decided, by a decision's `by`.
+function decider(by: string, who: string): string {
+  switch (by) {
+    case "john": return "by John";
+    case "default": return "by steward default";
+    case "worker": return "by a worker";
+    default: return "by " + who;
+  }
+}
+
+// The rows as a screen reader says them
+
+// Lines.swift (`spoken`). A row's parts joined by `, `, then each of `after` after `. `; a null of either is left out.
+function spoken(parts: readonly (string | null)[], after: readonly (string | null)[]): string {
+  const present = (list: readonly (string | null)[]): string[] => list.filter((part): part is string => part !== null);
+  return [present(parts).join(", "), ...present(after)].join(". ");
+}
+
+// Lines.swift. A session's row: its word, title, host, reason, role mark and age, a part the row lacks left out, then each of `after`: the row's last line and the `as of` of what is grey. `age` is ageSpokenSeconds'.
+export function fleetRowSpoken(word: string | null, title: string, host: string, reason: string, role: string | null, age: string | null, after: readonly string[]): string {
+  return spoken([word, title, "on " + host, reason, role, age], after);
+}
+
+// Lines.swift. A conductor's row: its name, its topic as `plus` gives it, its word and its reason, a part the row lacks left out, then its line and, while the row is grey, its `asOf`.
+export function conductorRowSpoken(name: string, topic: string | null, word: string | null, reason: string | null, line: string, asOf: string | null): string {
+  return spoken([name, topic, word, reason], [line, asOf]);
+}
+
+// Lines.swift. A topic's row: its name as `plus` gives it, then its line and, while the row is grey, its `asOf`.
+export function topicRowSpoken(name: string, line: string, asOf: string | null): string {
+  return spoken([name], [line, asOf]);
+}
+
+// The pane, the search, the inspector and the way back (S6.9, S11; the design, 7.8 and section 8)
+
+// Lines.swift. The pane's one control, which copies the command that attaches a terminal to the session.
+export const copy = "Copy";
+
+// Lines.swift. The control that shows and hides the inspector.
+export const inspector = "Inspector";
+
+// Lines.swift. The Fleet's search field.
+export const search = "Search";
+
+// Lines.swift. The way back from a pushed screen.
+export const back = "Back";
+
+// The design, 7.8. A pane's view while another view of the device polls the pane.
+export const paneOpenElsewhere = "The pane is open in another window.";
+
+// The design, 7.8. The control that takes the pane's polling over to this view.
+export const showItHere = "Show it here";
+
 // Clock times (C11.0)
 
 // The fields of `millis` in `timeZone`, two digits each and joined by colons.
@@ -871,4 +1174,9 @@ export function hm(millis: number, timeZone: string): string {
 // C11.0's {time_s}: HH:MM:SS, 24-hour, in `timeZone`, whatever the browser's locale.
 export function hms(millis: number, timeZone: string): string {
   return clock(millis, timeZone, "2-digit");
+}
+
+// C11.0; Lines.swift. A steward's and a topic's time, which keeps its own UTC form: {HH:MM}Z, whatever the device's zone.
+export function hmZ(millis: number): string {
+  return hm(millis, "UTC") + "Z";
 }
