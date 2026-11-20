@@ -122,6 +122,9 @@ NOT_DIRECTORS = "not_directors"
 # The source key's head of a reply to a send of the direct route's, `<it><send_id>` (`executors.conductor.REPLY_KEY`,
 # which is this): the direct route's own, and none of the director's rows, whatever its `reply:` says (`directors`)
 SEND_REPLY_KEY = "reply:send:"
+# The source key's head of a message shown after a hold (`shape.chats.shape_discussion_chat`; C8.3): the one message
+# that only the client's own naming of it may name (`capture`)
+_SHOWN_KEY = "shown:"
 _SAVED_LINE = DELIVERY[("saved", None)]  # "Saved"
 # The lines that John's message takes on its way, defined here once for the routes and the chat calls (the coordinator's
 # ruling on Task 33, in 35c): C11.2's plain "Not sent", which the app reads "Not sent · Send", and C11.4's "Sending".
@@ -244,7 +247,13 @@ def capture(db: sqlite3.Connection, chat_id: str, discussion: str, named: bool,
     `routed_direct`) and the gateway's log counts the director's holds (C8.4). With `named`, the body gave
     `shown_message_id`, and the message is this chat's agent message whose id is `message_id`. Without, a body with
     no such key or a notification's reply (C7.3), it is the chat's newest agent message as the chat lists its
-    messages, by `at`, then `seq`.
+    messages, by `at`, then `seq`; but never a message shown after a hold, `shown:`. After a hold that followed a
+    send the director types a reply only where it names the message shown for that hold or a newer one, the name
+    being its proof that the reply was written after that message (C8.4), and the gateway's own newest at
+    acceptance proves nothing of the kind: a body kept in an outbox, or a reply typed under a notification, may
+    have been written before the message was shown. So where that newest is a shown message nothing is named,
+    neither it nor the message before it, which the session may have moved past: `other`, of the kind `none`, as
+    for a chat that holds no agent message, which the director holds.
 
     A message of one of the director's row kinds (`directors`) is named, and its kind is `another_discussion` where
     its `binding` is not `discussion`, its name handed over as it is, for the director to hold (C8.4), else
@@ -252,10 +261,11 @@ def capture(db: sqlite3.Connection, chat_id: str, discussion: str, named: bool,
     `other` to the director, who does not hold it, and its kind is `not_directors` where it is the chat's newest
     agent message now, the one case that goes by the direct route (John's decision of 2026-11-15), and `not_newest`
     where the chat has taken an agent message since. Where no message is found the name is `other` too: `none` for
-    a null and for a chat that holds no agent message, and `unknown` for an id of no agent message of this chat."""
+    a null, for a chat that holds no agent message and, without the client's naming, for one whose newest is a
+    message shown after a hold; and `unknown` for an id of no agent message of this chat."""
     newest = newest_message(db, chat_id, "agent")
     if not named:
-        found = newest
+        found = None if newest is None or newest[0].startswith(_SHOWN_KEY) else newest
     elif message_id is None:
         found = None
     else:

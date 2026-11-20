@@ -739,7 +739,8 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     that carries it, the via, by which its turn's event is read again (`discussion.event_of`), the nonce's hash and
     the user id, and in a chat that a discussion binds what the chat showed, `shown` and `shown_kind`, read before
     the checks and kept here and never after, as the gateway's own newest agent message of the chat, since a
-    notification names no message of it (`_reply_captured`; C3.4, C7.3); and the accepted `ha-answer` record. No
+    notification names no message of it, and as `other` where that message is one shown after a hold
+    (`_reply_captured`; C3.4, C7.3); and the accepted `ha-answer` record. No
     nonce is voided, and the chat stays where it is: a reply closes nothing (C7.9). The event streams are told, and the message is handed to a task of
     its own (`_carry`), which the context keeps until it ends (`_spawn`)."""
     db, now = ctx.db, ctx.clock.now()
@@ -770,7 +771,9 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
 def _reply_captured(db: sqlite3.Connection, chat: dict | None) -> dict | None:
     """What a notification's reply to `chat` captures of what the chat showed (C7.3, C3.4): a notification names no
     message of the chat, so it is the capture of the chat's own newest agent message, as for a body without
-    `shown_message_id` (`chats.captured_of`); None for no chat and for one that binds no discussion. The
+    `shown_message_id` (`chats.captured_of`); None for no chat and for one that binds no discussion. As for such
+    a body, a message shown after a hold is never named so (`discussion.capture`): the reply may have been typed
+    under the notification before that message was shown, so it is `other`, of the kind `none`, and held. The
     notification showed the item's ask, to which its nonce is bound by the display digest (C5.1), and nothing says
     that it showed the chat's newest message where the two differ, or where the item asks nothing, two asks that
     are both null being no match: a capture of the direct route's kind, `not_directors`, then becomes `not_newest`,
