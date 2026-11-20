@@ -284,14 +284,6 @@ describe("LiveContractTests.swift: reconnection (C2.4)", () => {
   });
 });
 
-describe("FleetAppContractTests.swift", () => {
-  // The two lines of aFleetFrameIsReadAsItsRevisionAndStoresNothing that read a frame; the rest of it is the app's.
-  it("aFleetFrameIsReadAsItsRevisionAndStoresNothing", () => {
-    expect(decodeFrame({ id: null, event: "fleet", data: C24_FLEET }).kind).toBe("fleet");
-    expect(() => decodeFrame({ id: null, event: "fleet", data: "{}" })).toThrow(DecodeError);
-  });
-});
-
 describe("the stream's bytes as its lines", () => {
   it("lines come whole whatever the chunks", () => {
     const lines = new SseLines();

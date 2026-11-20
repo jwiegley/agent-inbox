@@ -154,13 +154,14 @@ export interface Bench {
 }
 
 // A session over `db`, a fresh database unless one is given, on a scripted
-// hera that takes every presence report, the clock at T0 in UTC, and the
-// device 7c1e2b9a40d3; started on `snapshot`, an empty cache unless given.
-// `prepare` runs on the database before the session is made. C5.1's check of
-// the served digests is on while `checkDigests` says so, and off without it.
-// The session's timers are the clock's.
+// hera that takes every presence report, the clock at T0, in UTC unless
+// `timeZone` names another zone, and the device 7c1e2b9a40d3; started on
+// `snapshot`, an empty cache unless given. `prepare` runs on the database
+// before the session is made. C5.1's check of the served digests is on while
+// `checkDigests` says so, and off without it. The session's timers and its
+// sleep are the clock's.
 export async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void>;
-  checkDigests?: () => boolean } = {}): Promise<Bench> {
+  checkDigests?: () => boolean; timeZone?: string } = {}): Promise<Bench> {
   const db = on.db ?? await openDb(new IDBFactory());
   const f = new ScriptedFetch(), clock = on.clock ?? new TestClock(T0), locks = new TestLocks(), channel = new TestChannel();
   f.on("POST", PRESENCE, { status: 204 });
@@ -170,8 +171,8 @@ export async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; cl
     clearTimeout: clock.clearTimeout });
   const cache = new Cache(db), settings = new SettingsStore(db);
   const mismatches: string[] = [], faults: unknown[] = [];
-  const session = new InboxSession({ db, client, cache, settings, locks: locks.port(), channel: channel.port(), deviceId: DEVICE, timeZone: "UTC",
-    now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, checkDigests: on.checkDigests,
+  const session = new InboxSession({ db, client, cache, settings, locks: locks.port(), channel: channel.port(), deviceId: DEVICE, timeZone: on.timeZone ?? "UTC",
+    now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, checkDigests: on.checkDigests,
     onDigestMismatch: (itemId) => { mismatches.push(itemId); }, onFault: (error) => { faults.push(error); } });
   await session.start(on.snapshot ?? NO_CACHE);
   return { db, f, clock, locks, channel, cache, settings, session, mismatches, faults };

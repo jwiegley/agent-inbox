@@ -836,6 +836,21 @@ describe("the stream's messages (C2.4)", () => {
     expect(engine.state.get()).toEqual({ name: "live" });
   });
 
+  // FleetAppContractTests.swift's case on the engine (C2.4, CC-52): a `fleet`
+  // frame is its change's `fleet` and nothing else, written nowhere and
+  // moving no cursor, and one that cannot be read changes nothing and is not
+  // counted.
+  it("theEngineReportsAFleetFrameAndStoresNoneOfIt", async () => {
+    await goLive(10, []);
+    const kept = await records();
+    s.push(frame("event: fleet", 'data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}'));
+    s.push(frame("event: fleet", "data: {}"));
+    s.push(frame("event: fleet", "data: not JSON"));
+    await settle();
+    expect(changes.slice(1)).toEqual([change({ fleet: { fleet_rev: 13, at: "2026-11-07T22:10:10.000Z" } }), change(), change()]);
+    expect([await cache.cursor(), await records(), engine.unreadable.get(), engine.state.get()]).toEqual([10, kept, 0, { name: "live" }]);
+  });
+
   it("aStreamedEventTheDeviceCannotUseStillMovesTheCursor", async () => {
     // A type this build does not list is passed silently; a log event that cannot be read is passed and counted.
     const rows: [string, number][] = [

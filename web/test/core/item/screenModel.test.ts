@@ -115,7 +115,7 @@ async function synced(items: Item[]): Promise<void> {
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(),
-    channel: new TestChannel().port(), deviceId: DEVICE, timeZone: "UTC", now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+    channel: new TestChannel().port(), deviceId: DEVICE, timeZone: "UTC", now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   await session.start(NO_CACHE);
   session.connectionChanged("live", CONNECTION);
   await session.changed(page(items));
