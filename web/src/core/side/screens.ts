@@ -15,7 +15,16 @@
 // How such a screen is opened is not said here: every open is a push, of a
 // row of the Fleet's list as of a row of the stream's, and what a push comes
 // to is pushStep's.
-import type { HistoryState } from "../app/routes";
+//
+// And the chat that a row of the Fleet's list or a detail opens (S7.8, S11;
+// C3.4): one function for the key and the button alike (openFleetChat), with
+// the name of what stands on top that its arrival is judged by (topKey).
+import type { HistoryState, Route } from "../app/routes";
+import type { InboxSession } from "../app/session";
+import * as L from "../lines";
+import type { JsonValue } from "../wire/json";
+import type { FleetKeyTarget } from "./detailScreens";
+import { chatArrives } from "./keys";
 import type { FleetShown } from "./shown";
 
 // A screen pushed over another: the pane of the session `sessionId`; the
@@ -76,4 +85,52 @@ export function screenOf(shown: FleetShown): SideScreen | null {
     case "steward": return { type: "steward", name: shown.name };
     case "topic": return { type: "topic", channel: shown.channel };
   }
+}
+
+// What stands on top beside the Fleet's list, as a chat's arrival compares
+// it (chatArrives): `list` for nothing there, and each screen by its kind and
+// its identifier, so that no two read alike. The screen that asks for a chat
+// gives this while it stands, and null once it has gone.
+export function topKey(screen: SideScreen | null): string {
+  if (screen === null) return "list";
+  switch (screen.type) {
+    case "pane": return "pane:" + screen.sessionId;
+    case "session": return "session:" + screen.id;
+    case "steward": return "steward:" + screen.name;
+    case "topic": return "topic:" + screen.channel;
+  }
+}
+
+// Opens the chat of `target`, a session's or a steward's session's, from the
+// Fleet's list or from a detail, and pushes the chat's screen (S7.8, S11).
+//
+// hera is asked through the fleet's model, which always asks it, and asks
+// nothing for a target with no session. No chat comes with the line to
+// show, which goes to the session's passing line, the page's notice: hera's
+// refusal as it stands, the connection's line, or, for a target with no
+// session, that it has none to chat with. A chat whose path cannot be had
+// while hera is not heard says so there too.
+//
+// Each of the two waits may last seconds. So what stood on top when the chat
+// was asked for is noted first (`shownNow`: topKey's name, or null once the
+// asking screen has gone), and only with every wait behind it is it judged
+// whether the chat still arrives (chatArrives): what was on top is on top
+// still, and the page may show text (`shows`), so that a call that comes
+// back once the page is hidden pushes no chat that would read Positron text
+// after the purge. The chat is then pushed at its own tag's path with its id
+// and nothing else, as the stream's own Chat pushes it, and as a chat that
+// was not held: no held Chat's return stands over it.
+export async function openFleetChat(session: Pick<InboxSession, "fleet" | "tagOf" | "line" | "shows" | "heldChatPushed">, target: FleetKeyTarget,
+  shownNow: () => string | null, push: (to: Route, state: JsonValue) => void): Promise<void> {
+  const asked = shownNow();
+  const opened = await session.fleet.openChat(target.chatSession);
+  if (opened.chatId === null) {
+    if (opened.line !== null) session.line.set(opened.line);
+    return;
+  }
+  const tag = await session.tagOf(opened.chatId);
+  if (tag === null) return session.line.set(L.offlineThatItemOpens);
+  if (!chatArrives(asked, shownNow()) || !session.shows.get()) return;
+  session.heldChatPushed.set(null);
+  push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
 }

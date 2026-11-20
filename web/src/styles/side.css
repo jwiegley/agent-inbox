@@ -1,0 +1,166 @@
+/* The Fleet's own sheet (S10.1, S11; the look-and-feel addendum, 4.2, 4.3,
+   4.8 and 12.2): where the parts of the Fleet's list stand. How a tag and its
+   dot, a row button, a table's row, its grey and its selected row, a run
+   heading, a mark and a field look is base.css's, on the tokens: nothing
+   here names a colour, a size of type or a corner, and nothing is fetched.
+   A control's least size (.btn), the two lines a line is cut to (.row-line),
+   the tabular numerals of an age (time) and a section heading's keeping to
+   the top of its scroller (.run-head) are base.css's too.
+
+   The list stands in the list's pane, which is never wider than a phone
+   (--w-list), so it is one layout at every width: a row of a table is laid
+   out as a row of a list, its word, its host and its age on one line and
+   the row's control, with the title and its lines, under them. */
+
+/* The Fleet's own line and the room of the one line under it: one line each
+   always, whatever its words, cut at its end, so that neither's coming,
+   changing or going moves a row under a finger. The words are in the page
+   whole. */
+.fleet-header,
+.fleet-line {
+  display: block;
+  height: 1.45em;
+  line-height: 1.45;
+  padding-inline: var(--s-5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fleet-header {
+  margin-block-start: var(--s-3);
+}
+
+/* The search: a field as wide as the list, clear of its edges. It is drawn
+   as the look's field and not as the engine's own search box, which keeps
+   its own frame and corners. */
+.fleet-search {
+  padding: var(--s-3) var(--s-5);
+}
+
+.fleet-search > .field {
+  appearance: none;
+}
+
+/* A table of the Fleet. Each of its rows is a grid of the same three
+   columns, so that the columns stand under one another without the table's
+   own layout, which the pane has no width for: the word, of one width on
+   every row; the host; and the age, at the row's end. */
+.fleet-table,
+.fleet-table > thead,
+.fleet-table > tbody {
+  display: block;
+}
+
+.fleet-table tr {
+  display: grid;
+  grid-template-columns: 7.25rem minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+}
+
+/* A cell is as wide as its row unless it is one of the three of line one;
+   so a row's control, a heading, a host's line and a stopped group's button
+   each take a line of their own, after line one where the row has one. */
+.fleet-table tr > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.fleet-table tr > .fleet-cell--status {
+  grid-area: 1 / 1 / 2 / 2;
+}
+
+/* A host's name breaks where it must, and never widens its column. */
+.fleet-table tr > .fleet-cell--host {
+  grid-area: 1 / 2 / 2 / 3;
+  overflow-wrap: anywhere;
+}
+
+.fleet-table tr > .fleet-cell--age {
+  grid-area: 1 / 3 / 2 / 4;
+}
+
+/* A cell is as tall as what it holds. From 700 the table gives its cells a
+   height, which is a least height in the table's own layout and the whole
+   height of a cell laid out here: it would cut a row's lines. */
+.fleet-table td {
+  height: auto;
+}
+
+/* The rule under a row is the one under its control's cell: the table draws
+   a rule under every cell from 700, which would stand between a row's two
+   lines. */
+.fleet-table td.fleet-cell--status,
+.fleet-table td.fleet-cell--host,
+.fleet-table td.fleet-cell--age {
+  border-bottom-style: none;
+}
+
+/* The cell of a row's control, of a heading and of a stopped group's
+   button: what it holds brings its own padding, to the row's edges. */
+.fleet-table td.fleet-cell--session {
+  padding: 0;
+}
+
+/* A sorting head's button is as its head: in a column of line one it has
+   the room of its column and no more. */
+.fleet-table th .btn {
+  padding-inline: var(--s-3);
+  gap: var(--s-2);
+}
+
+/* The lines of a row, one under another, in its control. */
+.fleet-lines {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--s-1);
+}
+
+/* A row's name and the mark after it, on one line: the name is cut, the mark keeps its width. */
+.fleet-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.fleet-name > .row-mark {
+  flex: none;
+}
+
+/* A conductor's word and the reason after it, which wraps under it where it must. */
+.fleet-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-3);
+  min-width: 0;
+}
+
+/* A row that opens nothing is its words, where a control's would stand. */
+.fleet-plain {
+  display: flex;
+  padding: var(--s-4) var(--s-5);
+}
+
+/* A host's heading stays at the top of the scroller while its sessions are
+   under it, as a section's heading does: its row is what stays, since the
+   heading itself cannot leave its cell. */
+.fleet-heading {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+}
+
+/* A grey row is grey whole. The table mutes the words of a grey row's cells
+   (base.css); a row's control, its name and its lines say their own colours,
+   and here take their cell's instead, as a grey last line's does its own
+   holder's. No colour is named: what is grey says so in its words too. */
+.fleet-table tr[data-grey="true"] .btn,
+.fleet-table tr[data-grey="true"] .row-name,
+.fleet-table tr[data-grey="true"] .row-line,
+.fleet-last[data-grey="true"] > .row-line {
+  color: inherit;
+}

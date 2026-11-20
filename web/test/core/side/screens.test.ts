@@ -9,10 +9,16 @@
 // push of such a state comes to is `pushStep`'s, held by routes.test.ts.
 import { describe, expect, it } from "vitest";
 import { cleanHistoryState, pushedOver } from "../../../src/core/app/routes";
-import type { HistoryState } from "../../../src/core/app/routes";
-import { screenOf, shownOf, sideScreenOf, stateFor } from "../../../src/core/side/screens";
+import type { HistoryState, Route } from "../../../src/core/app/routes";
+import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
+import { Cell } from "../../../src/core/observe";
+import { keyTargetOf } from "../../../src/core/side/detailScreens";
+import type { FleetKeyTarget } from "../../../src/core/side/detailScreens";
+import { openFleetChat, screenOf, shownOf, sideScreenOf, stateFor, topKey } from "../../../src/core/side/screens";
 import type { SideScreen } from "../../../src/core/side/screens";
 import type { FleetShown } from "../../../src/core/side/shown";
+import type { JsonValue } from "../../../src/core/wire/json";
+import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
 import { IDS } from "../../support/fleetSamples";
 
 // The four screens, each of the sample fleet's own.
@@ -82,5 +88,114 @@ describe("the plan's own cases", () => {
     const shown: FleetShown[] = [{ type: "fleet" }, { type: "session", id: IDS.ares }, { type: "steward", name: "nix-steward" }, { type: "topic", channel: "nix-config" }];
     expect(shown.map(screenOf)).toEqual([null, SCREENS[1], SCREENS[2], SCREENS[3]]);
     for (const screen of SCREENS.slice(1)) expect(screenOf(shownOf(screen)!)).toEqual(screen);
+  });
+
+  // What stands on top beside the Fleet's list, as a chat's arrival compares
+  // it: one word for nothing there, and each screen by its kind and its
+  // identifier, so that no two screens read alike and none reads as nothing.
+  it("whatStandsOnTopIsNamedByItsKindAndItsIdentifier", () => {
+    expect(topKey(null)).toBe("list");
+    expect(SCREENS.map(topKey)).toEqual(["pane:" + IDS.ares, "session:" + IDS.ares, "steward:nix-steward", "topic:nix-config"]);
+    expect(new Set([topKey(null), ...SCREENS.map(topKey)]).size).toBe(5);
+  });
+});
+
+// The chat a row or a detail of the fleet opens (S7.8, S11; the pre-flight's
+// ruling E21): one function for the list's key and for a detail's button.
+// hera is asked through the fleet's model; a line goes to the page's notice,
+// which is the session's passing line; and the chat's screen is pushed only
+// once every wait is behind it, while what was on top when it was asked is
+// still on top and the page may show text.
+describe("the chat a screen of the fleet opens: the plan's own cases", () => {
+  const CHAT = "chat:" + IDS.andoria, TAG = "0123456789abcdef";
+
+  // A session as the function reads it: the fixture's fleet, with a chat for
+  // every session hera is asked for; a tag for every chat, unless `tag` says
+  // otherwise; and what was set on the line, pushed and asked, noted.
+  async function fixture(given: { tag?: (chatId: string) => Promise<string | null> } = {}) {
+    const { f, model } = await fleetFixture();
+    scriptFleet(f);
+    f.on("POST", "/v1/chats", { status: 200, json: { chat_id: CHAT, created: true } });
+    await model.show({ type: "fleet" });
+    const pushed: [Route, JsonValue][] = [], tagsAsked: string[] = [];
+    const session = {
+      fleet: model, line: new Cell<string | null>(null), shows: new Cell<boolean>(true),
+      heldChatPushed: new Cell<HeldChatReturn | null>({ itemId: "qna:2b3b5c56de32", chatId: "chat:1" }),
+      tagOf: (chatId: string): Promise<string | null> => {
+        tagsAsked.push(chatId);
+        return given.tag === undefined ? Promise.resolve(TAG) : given.tag(chatId);
+      },
+    };
+    const push = (to: Route, state: JsonValue): void => void pushed.push([to, state]);
+    const target = keyTargetOf(model, { type: "session", id: IDS.andoria })!;
+    const chats = (): number => f.requests.filter((request) => request.method === "POST" && request.path === "/v1/chats").length;
+    return { f, model, session, push, pushed, tagsAsked, target, chats };
+  }
+
+  it("aChatHeraOpensIsPushedAtItsTagWithItsIdAndNoWordOfWhereItCameFrom", async () => {
+    const s = await fixture();
+    await openFleetChat(s.session, s.target, () => "list", s.push);
+    expect(s.pushed).toStrictEqual([[{ name: "item", tag: TAG }, { v: 1, item_id: CHAT }]]);
+    expect(s.tagsAsked).toEqual([CHAT]);
+    // The chat was opened unheld: no held Chat's return stands over it.
+    expect([s.session.heldChatPushed.get(), s.session.line.get(), s.chats()]).toEqual([null, null, 1]);
+  });
+
+  it("aTargetWithNoSessionSaysSoOnThePagesNoticeAndAsksNothing", async () => {
+    const s = await fixture();
+    const none: FleetKeyTarget = { chatSession: null, positron: false, pane: null };
+    await openFleetChat(s.session, none, () => "list", s.push);
+    expect([s.session.line.get(), s.pushed, s.chats(), s.tagsAsked]).toEqual(["Chat with this session in the pane for now.", [], 0, []]);
+    // What a held Chat's return was is left as it stood: nothing was pushed.
+    expect(s.session.heldChatPushed.get()).toEqual({ itemId: "qna:2b3b5c56de32", chatId: "chat:1" });
+  });
+
+  it("aRefusedOpeningsLineIsHerasAsItStandsAndNothingIsPushed", async () => {
+    const s = await fixture();
+    s.f.on("POST", "/v1/chats", { status: 503, json: { error: { code: "restarting", reason: "hera is restarting.", retry_after_s: null, details: null } } });
+    await openFleetChat(s.session, s.target, () => "list", s.push);
+    expect([s.session.line.get(), s.pushed, s.tagsAsked]).toEqual(["hera is restarting.", [], []]);
+  });
+
+  it("aChatWhosePathCannotBeHadSaysThatItOpensWhenHeraAnswers", async () => {
+    const s = await fixture({ tag: () => Promise.resolve(null) });
+    await openFleetChat(s.session, s.target, () => "list", s.push);
+    expect([s.session.line.get(), s.pushed]).toEqual(["Offline: that item opens when hera answers.", []]);
+  });
+
+  // S11: a chat asked beside one screen never comes over another that John has opened meanwhile, nor once the Fleet's screen has gone.
+  it("aChatAskedBesideOneScreenNeverComesOverAnother", async () => {
+    for (const [asked, now] of [["list", "session:" + IDS.ares], ["session:" + IDS.andoria, "list"], ["list", null]] as const) {
+      const s = await fixture();
+      let top: string | null = asked;
+      await openFleetChat(s.session, s.target, () => top, s.push);
+      expect(s.pushed, asked).toHaveLength(1);                             // nothing changed: it arrives
+      const again = await fixture({ tag: (): Promise<string | null> => {
+        top = now;
+        return Promise.resolve(TAG);
+      } });
+      top = asked;
+      await openFleetChat(again.session, again.target, () => top, again.push);
+      expect([again.pushed, again.session.line.get()], String(now)).toEqual([[], null]);
+      expect(again.session.heldChatPushed.get(), String(now)).not.toBeNull();
+    }
+  });
+
+  // The ruling E21's one test: the check is made with every wait behind it.
+  it("aPageThatMayShowTextNoLongerOnceTheTagIsHadPushesNothing", async () => {
+    const s = await fixture({ tag: (): Promise<string | null> => {
+      s.session.shows.set(false);
+      return Promise.resolve(TAG);
+    } });
+    await openFleetChat(s.session, s.target, () => "list", s.push);
+    expect([s.pushed, s.session.line.get(), s.tagsAsked]).toEqual([[], null, [CHAT]]);
+    // And one that may not show text while hera is asked, but may again by then, pushes.
+    const back = await fixture({ tag: (): Promise<string | null> => {
+      back.session.shows.set(true);
+      return Promise.resolve(TAG);
+    } });
+    back.session.shows.set(false);
+    await openFleetChat(back.session, back.target, () => "list", back.push);
+    expect(back.pushed).toHaveLength(1);
   });
 });

@@ -35,7 +35,12 @@
 // this device. An item's screen is the detail's whole: it draws its own bar
 // and has its own scroller over its pinned panel, so the frame gives it the
 // pane and what it pins there, the strip among it, and draws no bar of its
-// own over it. The other screens are the later plans'.
+// own over it. On the Fleet's route the list's scroller holds the Fleet's
+// list, which the app draws; from 1,100 the sidebar holds the Fleet's four
+// entries; and a side screen that stands on top of the Fleet, a session's
+// detail, a steward's, a topic or the pane, is given the detail whole as an
+// item's screen is, and in one column the one pane in the list's place. The
+// other screens are the later plans'.
 import type { ComponentChildren, VNode } from "preact";
 import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
@@ -83,6 +88,17 @@ export interface FrameProps {
   // alone beside a list, which has the others. Nothing while no pairing's
   // session stands.
   item?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
+  // The Fleet's list, which the app draws and the frame places in the list's
+  // scroller on the Fleet's route; nothing while no pairing's session stands.
+  fleet?: ComponentChildren;
+  // The side screen on top of the Fleet, on the Fleet's route: the app draws
+  // it, around what the frame pins under a bar, and the frame gives it the
+  // detail's pane whole, as it gives an item's screen; under 700 it takes
+  // the one pane, in the list's place. Nothing while none is on top.
+  side?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
+  // The Fleet's own entries, which the app draws and the frame places in the
+  // sidebar's scroller, from 1,100 on the Fleet's route.
+  fleetNav?: ComponentChildren;
 }
 
 // The routes whose screen stands in the detail (section 8's table); every other route's stands in the list.
@@ -104,7 +120,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item }: FrameProps): VNode {
+export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, side, fleetNav }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -138,9 +154,12 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
       {failed}
     </>
   );
-  // The detail as an item's screen fills it: the pane, and in it the screen whole.
-  const itemScreen = route.name === "item" && typeof item === "function" ? item : null;
-  const itemPane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
+  // The detail as a screen of its own fills it: the pane, and in it the
+  // screen whole. An item's screen on the item's route; on the Fleet's, the
+  // side screen on top of the Fleet.
+  const onFleet = route.name === "fleet";
+  const whole = route.name === "item" && typeof item === "function" ? item : onFleet && typeof side === "function" ? side : null;
+  const wholePane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
     <section class="col col--detail" data-testid="detail">
       {screen(under)}
     </section>
@@ -153,23 +172,23 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
         {strip}
       </>
     );
-    if (itemScreen !== null) return itemPane(itemScreen, all);
+    if (whole !== null) return wholePane(whole, all);
     const inDetail = IN_DETAIL.includes(route.name);
     return (
       <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all}>
-        {inDetail ? detail : route.name === "stream" ? stream : null}
+        {inDetail ? detail : route.name === "stream" ? stream : onFleet ? fleet : null}
       </Pane>
     );
   }
-  // Beside the detail the list keeps the stream while an item is open in it.
-  const listed = route.name === "stream" || route.name === "item" ? stream : null;
+  // Beside the detail the list keeps the stream while an item is open in it, and the Fleet's list on the Fleet's route.
+  const listed = route.name === "stream" || route.name === "item" ? stream : onFleet ? fleet : null;
   return (
     <>
-      {layout === "three" && <Pane which="side" testid="sidebar" />}
+      {layout === "three" && <Pane which="side" testid="sidebar">{onFleet ? fleetNav : null}</Pane>}
       <Pane which="list" testid="list" head={heading} pinned={pinned}>
         {listed}
       </Pane>
-      {itemScreen !== null ? itemPane(itemScreen, strip ?? null) : (
+      {whole !== null ? wholePane(whole, strip ?? null) : (
         <Pane which="detail" testid="detail" pinned={strip}>
           {detail}
         </Pane>

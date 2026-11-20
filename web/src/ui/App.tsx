@@ -16,7 +16,10 @@
 // the item's screen's where one stands and else that screen's; it tells the
 // session the page is hidden in the moment it covers it, so that the
 // Positron text goes as the cover comes; and it reads the size of type off
-// the root, which the root then says and the item's screen lays out for.
+// the root, which the root then says and the item's screen lays out for. On
+// the Fleet's route it draws the Fleet's list and, from 1,100, the sidebar's
+// entries under Fleet, for the frame to place, and keeps for the pairing
+// what that list keeps between two drawings.
 import { useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
@@ -31,6 +34,8 @@ import type { ThemeController } from "../core/app/theme";
 import { typeSizeFor } from "../core/item/answerBar";
 import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
+import { fleetListInFront, FleetKept } from "../core/side/fleetScreen";
+import { sideScreenOf } from "../core/side/screens";
 import { LinkArrival, ReturnPlace } from "../core/stream/screen";
 import type { JsonValue } from "../core/wire/json";
 import { Frame } from "./Frame";
@@ -43,6 +48,8 @@ import { Strip } from "./item/Strip";
 import { frontOf, keyDown, pressOf, undoTaker } from "./keys";
 import type { KeyFronted, KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
+import { FleetNav } from "./side/FleetNav";
+import { FleetScreen } from "./side/FleetScreen";
 import { StreamScreen } from "./stream/StreamScreen";
 import { watchViewport } from "./viewport";
 
@@ -195,13 +202,19 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // a repeat of either on a control is stopped, on every route, so that a
   // key held down presses a control once. The stream's screen takes the
   // keys of the stream's route and an item's screen those of the item's,
-  // each where it puts itself while it stands; on every other route a key
-  // is the browser's, but for that repeat.
+  // each where it puts itself while it stands; the Fleet's list takes those
+  // of the Fleet's route, and a side screen on top, a session's detail, a
+  // steward's, a topic or the pane, puts itself where the listener looks for
+  // the screen on top; on every other route a key is the browser's, but for
+  // that repeat.
   const streamKeys = useRef<KeyTaker | null>(null);
   const itemKeys = useRef<KeyTaker | null>(null);
+  const fleetKeys = useRef<KeyTaker | null>(null);
+  const sideKeys = useRef<KeyTaker | null>(null);
   // The screen in front, which takes the keys, under the key map's name for
   // it; null where none does (frontOf).
-  const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current);
+  const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,
+    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
       if (keyDown(document.activeElement, pressOf(event), inFrontNow())) event.preventDefault();
@@ -256,6 +269,12 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // in front there, as a value the item's screen does not clear as it goes,
   // and the next screen of the stream takes it, once.
   const place = useMemo(() => new ReturnPlace(), []);
+  // What the Fleet's list keeps between two drawings: its order, the words
+  // sought, the open stopped groups and the selected row. A tab's own and a
+  // pairing's, kept here and not in the Fleet's screen, which the frame
+  // draws anew at each return to the Fleet: none of it reaches a URL, an
+  // entry of the history or a store, and a reload begins it anew.
+  const fleetKept = useMemo(() => new FleetKept(), [session]);
 
   // The title carries the count the Inbox entry's badge carries, so that the
   // two agree; and while the item on screen is a Positron item, as its
@@ -327,10 +346,16 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
         inFront.value = shown;
       }} pinned={pinned} keys={itemKeys} size={type.value} />
   ));
+  // The Fleet's list, which the frame places in the list on the Fleet's
+  // route, and from 1,100 its four entries in the sidebar.
+  const fleet = framed && session !== null && shown === "fleet" && (
+    <FleetScreen app={app} session={session} kept={fleetKept} state={entry.value} front={fleetListInFront(layout.value, sideScreenOf(entry.value))} layout={layout.value} now={now} timeZone={timeZone} push={push} onBack={back} keys={fleetKeys} />
+  );
+  const fleetNav = fleet !== false && layout.value === "three" && <FleetNav />;
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} fleet={fleet} fleetNav={fleetNav} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}
