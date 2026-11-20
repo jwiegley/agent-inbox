@@ -439,7 +439,8 @@ def test_guard_holds_a_stores_path_until_the_store_is_clear(tmp_path, store):
 # printed it when it was run, once, on the files of each commit of the conductor's repository, and written out here
 # so that no test reads that repository. MAIN is the conductor's main, 0e68b82. The line as it was reviewed, abe264a,
 # adds the router's `claims`, the discussion store's `turn_answers` and `turn_shown`, and R2's four columns on
-# `turns`; the corrected line, 8e50c74, adds one column more, `turns.held_at`, the moment a turn came into its hold.
+# `turns`; the corrected line adds one column more, `turns.held_at`, the moment a turn came into its hold, at 8e50c74,
+# and its tip, 01a6eb0, makes the same stores.
 
 MAIN = {
     "router": {
@@ -494,7 +495,8 @@ def opened_by(cfg, schema):
     table that the store lacks made, and each column that a table of it lacks added, nothing dropped or changed,
     as `CREATE TABLE IF NOT EXISTS` and a migration's `ALTER TABLE ... ADD COLUMN` do. A discussion store that it
     makes holds one held turn; one that gains `turns.held_at` has its held turns given their moment, as the
-    corrected line's connect gives one to each turn in its hold that has none (`give_moments`)."""
+    corrected line's connect gives one to a turn in its hold that has none (`give_moments`; at its tip the newest
+    200 at a connect, so a store of more is through only after several)."""
     for path, name in routercopy.STORES.items():
         data_dir(cfg).mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(data_dir(cfg) / name)) as live, live:

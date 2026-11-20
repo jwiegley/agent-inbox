@@ -319,7 +319,7 @@ def test_after_a_hold_the_shown_message_joins_the_chat_and_a_reply_to_it_is_type
         assert typed(h, STALE) == [] and len(typed(h, AGAIN_TEXT)) == 1 and LATER_TEXT in typed(h, AGAIN_TEXT)[0]
 
 
-# After a hold that followed a send (C8.4, at the director's 8e50c74; C8.3's message shown for a hold after a send;
+# After a hold that followed a send (C8.4, at the director's 01a6eb0; C8.3's message shown for a hold after a send;
 # C3.4's capture without the client's naming). The fleet's one-use switch fails dev-prose's next send where its typing
 # would begin (`fleet.fail_next_send`): the worker has claimed the turn by then, so it holds it `uncertain`, though in
 # the fixture nothing of that reply lands, and shows the session's current message, the opening's own words again.
