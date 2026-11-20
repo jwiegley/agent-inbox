@@ -137,14 +137,17 @@ describe("whether John writes in a chat", () => {
   });
 
   it("aPressElsewhereEndsWriting", () => {
-    // On the list's text or its padding, on the bar, anywhere that is neither the bottom nor a write control of the list.
-    const { writing, told } = begun();
-    writing.pressed("elsewhere");
-    expect([writing.drawn(true), told()]).toEqual([false, 1]);
-    // The blur that follows, with nothing taking the focus while that pointer is down, changes nothing more.
-    writing.blurred(null);
-    writing.released();
-    expect([writing.drawn(true), told()]).toEqual([false, 1]);
+    // On the list's text or its padding, on the bar, anywhere that is neither the bottom nor a write control of the list:
+    // on a desktop the composer's blur follows the press, to what took the focus or to nothing, and ends writing, the
+    // pointer being down on no control.
+    for (const to of ["elsewhere", null] as const) {
+      const { writing, told } = begun();
+      writing.pressed("elsewhere");
+      writing.blurred(to);
+      expect([to, writing.drawn(true), told()]).toEqual([to, false, 1]);
+      writing.released();
+      expect([to, writing.drawn(true), told()]).toEqual([to, false, 1]);
+    }
     // After a press on the bottom that no focus followed, the next press elsewhere ends it: the panels do not stay collapsed for good.
     const after = begun();
     after.writing.pressed("bottom");
@@ -153,6 +156,39 @@ describe("whether John writes in a chat", () => {
     expect(after.writing.drawn(true)).toBe(true);
     after.writing.pressed("elsewhere");
     expect([after.writing.drawn(true), after.told()]).toEqual([false, 1]);
+  });
+
+  // The residual round's E2: on a phone a touch on the list leaves the field focused and the keyboard up, and no blur
+  // follows. Were writing to end at the touch's down, the collapsed panels would open out under the finger between a
+  // scroll's or a tap's down and its up, the bottom grow and the list move. So a press elsewhere ends writing only where
+  // the composer has not the focus; while it has, its blur decides.
+  it("aPressElsewhereWhileTheComposerKeepsTheFocusEndsNothing", () => {
+    const { writing, told } = begun();
+    writing.pressed("elsewhere");
+    expect([writing.drawn(true), told()]).toEqual([true, 0]);
+    writing.released();
+    expect([writing.drawn(true), told()]).toEqual([true, 0]);
+    // A second touch, and a press in the field itself, end nothing either.
+    writing.pressed("elsewhere");
+    writing.released();
+    writing.pressed("composer");
+    writing.released();
+    expect([writing.drawn(true), told()]).toEqual([true, 0]);
+    // Once the composer lost the focus to a control, which kept writing, a press elsewhere ends it.
+    writing.pressed("bottom");
+    writing.blurred("bottom");
+    writing.focused("bottom");
+    writing.released();
+    expect([writing.drawn(true), told()]).toEqual([true, 0]);
+    writing.pressed("elsewhere");
+    expect([writing.drawn(true), told()]).toEqual([false, 1]);
+    // And the focus back in the composer is noted anew: the next press elsewhere is the blur's to decide again.
+    writing.released();
+    writing.focused("composer");
+    writing.pressed("elsewhere");
+    expect([writing.drawn(true), told()]).toEqual([true, 2]);
+    writing.blurred(null);
+    expect([writing.drawn(true), told()]).toEqual([false, 3]);
   });
 
   it("theFocusGoingElsewhereEndsWriting", () => {

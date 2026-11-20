@@ -19,7 +19,12 @@
 // The rules:
 //
 // - The composer's focus begins writing.
-// - The focus going elsewhere, and a press elsewhere, end it.
+// - The focus going elsewhere ends it, and so does a press elsewhere once
+//   the composer has not the focus. While the composer keeps the focus a
+//   press elsewhere ends nothing, and the blur decides: on a desktop the
+//   blur follows the press, and on a phone a touch on the list, a scroll's
+//   or a tap's on a link, leaves the field focused and the keyboard up, and
+//   the collapsed panels do not open out under the finger.
 // - A focus or a press on the bottom or on a write control of the list
 //   changes nothing. While John writes, a press on a pinned option, a chip,
 //   Send again or a message's Undo is a press on a control he sees; were
@@ -64,6 +69,8 @@ export class Writing {
   readonly changes = new Cell<number>(0);
 
   #writing = false;
+  // Whether the composer has the focus, as its focus and its blur said.
+  #composerFocused = false;
   // The part a pointer is down on; null while none is.
   #down: ChatPart | null = null;
 
@@ -81,20 +88,26 @@ export class Writing {
   // control of the list; to the bottom or a write control of the list,
   // nothing changes.
   focused(part: ChatPart): void {
-    if (part === "composer") this.#set(true);
-    else if (part === "elsewhere" && !keeps(this.#down)) this.#set(false);
+    if (part === "composer") {
+      this.#composerFocused = true;
+      this.#set(true);
+    } else if (part === "elsewhere" && !keeps(this.#down)) {
+      this.#set(false);
+    }
   }
 
   // The composer lost the focus, which `to` took, null where nothing did:
   // the rules above say which of these ends writing.
   blurred(to: ChatPart | null): void {
+    this.#composerFocused = false;
     if ((to === "elsewhere" || to === null) && !keeps(this.#down)) this.#set(false);
   }
 
-  // A pointer came down on `part`: it is noted until the pointer is lifted, and a press elsewhere ends writing.
+  // A pointer came down on `part`: it is noted until the pointer is lifted,
+  // and a press elsewhere ends writing where the composer has not the focus.
   pressed(part: ChatPart): void {
     this.#down = part;
-    if (part === "elsewhere") this.#set(false);
+    if (part === "elsewhere" && !this.#composerFocused) this.#set(false);
   }
 
   // The pointer was lifted, or cancelled: it is down on nothing.
