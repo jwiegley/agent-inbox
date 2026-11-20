@@ -21,11 +21,12 @@
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
-import { OpenQuestions, offersNext, offersOptions, pinnedBar } from "../../../src/core/chat/questions";
+import { OpenQuestions, barFace, offersNext, offersOptions, pinnedBar } from "../../../src/core/chat/questions";
 import type { PinnedQuestion } from "../../../src/core/chat/questions";
 import { BottomStill } from "../../../src/core/chat/still";
 import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
+import type { AnswerBar } from "../../../src/core/item/answerBar";
 import { shownScreen } from "../../../src/core/item/itemScreen";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
@@ -379,6 +380,128 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
     questions.refresh(withAsker(chat, { session_id: "ffffffff-1794000000" }), false);
     expect([questions.view.get(), moves]).toEqual([[], 7]);
     await settle();
+  });
+
+  // The fix wave's W9. The offline line is drawn in flow over a bar's
+  // options, and follows the connection alone. With two panels pinned, the
+  // line of the lower one comes or goes at every return to the page and
+  // shifts the options of the upper one by about one option: its coming and
+  // its going are moves of the bottom, and no option answers until the
+  // bottom has had its time.
+  it("theBottomMovesWhenTheOfflineLineComesOrGoes", async () => {
+    await synced([chatItem(), poll(), permission({ seq: 1051 })]);
+    f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+    const chat = chatItem();
+    await drawn(chat);
+    const lines = (): (string | null)[] => questions.view.get().map((question) => question.screen.offlineLine);
+    const waits = (): boolean[] => questions.view.get().map((question) => question.waits);
+    expect([bars(), lines(), waits()]).toEqual([[[POLL, "options"], [PERMISSION, "options"]], [null, null], [false, false]]);
+    let moves = 0;
+    still.watch(() => {
+      moves += 1;
+    });
+    // hera is heard no longer: both lines come, each over its options.
+    live = false;
+    questions.refresh(chat, false);
+    expect(lines().every((line) => line !== null && line.startsWith("Offline: "))).toBe(true);
+    expect([moves, waits(), await questions.tapOption(POLL, "1")]).toEqual([1, [true, true], null]);
+    await clock.advance(SETTLE_MS - 1);
+    expect([waits(), await questions.tapOption(POLL, "1")]).toEqual([[true, true], null]);
+    await clock.advance(1);
+    expect(waits()).toEqual([false, false]);
+    // A drawing that changes nothing of it moves nothing.
+    questions.refresh(chat, false);
+    expect(moves).toBe(1);
+    // hera is heard again, as at every return to the page: both lines go, and the options wait anew.
+    live = true;
+    questions.refresh(chat, false);
+    expect([lines(), moves, waits(), await questions.tapOption(POLL, "1")]).toEqual([[null, null], 2, [true, true], null]);
+    await clock.advance(SETTLE_MS - 1);
+    expect(await questions.tapOption(POLL, "1")).toBeNull();
+    expect(posts()).toEqual([]);
+    await clock.advance(1);
+    expect(waits()).toEqual([false, false]);
+    expect((await questions.tapOption(POLL, "1"))!.type).toBe("held");
+    expect(posts()).toHaveLength(1);
+    await settle();
+  });
+
+  // W9: an option's `enabled` and its reason are no part of the digest, so a
+  // newer snapshot under the same digest may disable one and put its reason
+  // under it, a line that pushes what stands above it up; and so with an
+  // escape's. Each is a move of the bottom.
+  it("theBottomMovesWhenAnOptionsReasonComesOrGoes", async () => {
+    f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+    const chat = chatItem();
+    await drawn(chat);
+    let moves = 0;
+    still.watch(() => {
+      moves += 1;
+    });
+    const served = (JSON.parse(fixture("c17-poll")) as { options: ItemOption[] }).options;
+    const options = served.map((option) => (option.key === "1" ? { ...option, enabled: false, disabled_reason: "Not offered now" } : option));
+    // A newer snapshot of the same digest, with the first option disabled under its reason.
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { rev: 2, options }));
+    await session.changed(changeWith(poll({ rev: 2, options })));
+    questions.refresh(chat, false);
+    await settle(); questions.refresh(chat, false);
+    const first = (): unknown[] => {
+      const bar = only().screen.bar;
+      return bar.type === "options" ? [bar.buttons[0]!.enabled, bar.buttons[0]!.disabledReason] : [];
+    };
+    expect([only().screen.bar.type, first(), moves, only().waits]).toEqual(["options", [false, "Not offered now"], 1, true]);
+    expect(await questions.tapOption(POLL, "2")).toBeNull();
+    await clock.advance(SETTLE_MS);
+    expect(only().waits).toBe(false);
+    // The reason goes again, under a newer snapshot still.
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { rev: 3 }));
+    await session.changed(changeWith(poll({ rev: 3 })));
+    questions.refresh(chat, false);
+    await settle(); questions.refresh(chat, false);
+    expect([first(), moves, only().waits, await questions.tapOption(POLL, "2")]).toEqual([[true, null], 2, true, null]);
+    expect(posts()).toEqual([]);
+    await clock.advance(SETTLE_MS);
+    expect((await questions.tapOption(POLL, "2"))!.type).toBe("held");
+  });
+
+  // W9: what of a bar the face carries, and what it leaves to the digest and to the clock.
+  it("theFaceOfABarIsWhatItDrawsBeyondItsDigest", () => {
+    const button = (key: string, over: Partial<{ label: string; detail: string | null; enabled: boolean; disabledReason: string | null }> = {}) =>
+      ({ key, label: "Label " + key, detail: null, recommended: false, enabled: true, disabledReason: null, ...over });
+    const escape = (over: Partial<{ title: string; enabled: boolean; reason: string | null }> = {}) => ({ title: "Reply", enabled: true, reason: null, ...over });
+    const options = (over: Partial<Extract<AnswerBar, { type: "options" }>> = {}): AnswerBar =>
+      ({ type: "options", buttons: [button("1"), button("2")], moreSheet: null, reply: escape(), chat: null, more: null, style: "stacked", armed: false, ...over });
+    const face = barFace(options(), null);
+    // The same bar gives the same face; its labels, its details, its titles and its layout are not in it.
+    expect(barFace(options(), null)).toBe(face);
+    expect(barFace(options({ buttons: [button("1", { label: "Other words", detail: "And a detail" }), button("2")], reply: escape({ title: "Reply\u2026" }),
+      style: "sideBySide" }), null)).toBe(face);
+    // The offline line, by its coming and by its words.
+    const offline = barFace(options(), "Offline: sends within 10 min of reconnecting");
+    expect(offline).not.toBe(face);
+    expect(barFace(options(), "Offline: answer it when hera is reachable.")).not.toBe(offline);
+    // An option's enabled and its reason; an option more or fewer; an escape come, gone, disabled, or under a reason.
+    const others = [
+      options({ buttons: [button("1", { enabled: false }), button("2")] }),
+      options({ buttons: [button("1", { enabled: false, disabledReason: "Not offered now" }), button("2")] }),
+      options({ buttons: [button("1")] }),
+      options({ buttons: [button("2"), button("1")] }),
+      options({ reply: null }),
+      options({ reply: escape({ enabled: false }) }),
+      options({ reply: escape({ enabled: false, reason: "Reply in the pane." }) }),
+      options({ chat: escape({ title: "Chat about this" }) }),
+    ].map((bar) => barFace(bar, null));
+    expect(new Set([face, ...others]).size).toBe(others.length + 1);
+    // A steward's bar that is not ready: its options and its reason. A bar that needs the pane: its reason.
+    const notReady = (reason: string, enabled: boolean): AnswerBar => ({ type: "stewardNotReady", reason, buttons: [button("a", { enabled })], more: null, style: "stacked" });
+    expect(new Set([barFace(notReady("Not ready", false), null), barFace(notReady("Still reading", false), null), barFace(notReady("Not ready", true), null)]).size).toBe(3);
+    expect(barFace({ type: "needsPane", reason: "Answer in the pane." }, null)).not.toBe(barFace({ type: "needsPane", reason: "It asks for a file." }, null));
+    // The settled and the resolved lines carry ages and outcomes that a drawing reads again: only the bar's type is in the face.
+    expect(barFace({ type: "settled", line: "Recorded 2m ago" }, null)).toBe(barFace({ type: "settled", line: "Recorded 3m ago" }, null));
+    expect(barFace({ type: "resolved", line: "Answered elsewhere" }, null)).toBe(barFace({ type: "resolved", line: "Dropped" }, null));
+    expect(new Set((["settled", "resolved"] as const).map((type) => barFace({ type, line: "x" }, null))).size).toBe(2);
+    expect(new Set([barFace({ type: "changed" }, null), barFace({ type: "loading" }, null), barFace({ type: "notice", chat: null }, null),
+      barFace({ type: "notice", chat: escape() }, null)]).size).toBe(4);
   });
 });
 

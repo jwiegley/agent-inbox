@@ -47,14 +47,17 @@
 //
 // The stillness. The questions stand in the chat's bottom and share its one
 // clock (still.ts). The list says that the bottom moved when a question
-// comes or goes, when the version of one on screen is another, or its text
-// comes or goes, when its bar becomes another, and when a panel collapses or
-// opens; each question says that its controls wait (`waits`), a tap and
-// Chat about this are refused here meanwhile, whatever a screen drew, and
-// the list sets its view again once the wait has had its time.
+// comes or goes; when the version of one on screen is another, or its text
+// comes or goes; when its bar becomes another; when what its bar draws
+// beyond the version's digest changes (`barFace`): the offline line, which
+// follows the connection alone, an option's or an escape's being enabled,
+// and the reason under one; and when a panel collapses or opens. Each
+// question says that its controls wait (`waits`), a tap and Chat about this
+// are refused here meanwhile, whatever a screen drew, and the list sets its
+// view again once the wait has had its time.
 import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
-import type { AnswerBar, TypeSize } from "../item/answerBar";
+import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../item/answerBar";
 import type { FlowResult, HeldChat } from "../item/answerFlow";
 import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
@@ -147,17 +150,59 @@ export function offersOptions(questions: readonly { screen: { bar: Pick<AnswerBa
   return questions.some((question) => question.screen.bar.type === "options");
 }
 
+// What a pinned panel draws of `bar`, the bar as the panel pins it
+// (`pinnedBar`), beyond what the item's digest binds, as one text to
+// compare; `offlineLine` is its screen's line while hera is not heard, null
+// for none. A move of the bottom is judged by it: each part is a line or a
+// control that comes, goes, or takes a press or not, under the same version
+// of the question, and shifts every panel pinned above it.
+//
+// - The bar's type.
+// - The offline line, by its words: it is drawn in flow over the options,
+//   and follows the connection alone.
+// - Of an options bar, and of a steward's that is not ready: each button's
+//   key, whether it is enabled, and the reason under a disabled one.
+// - Each escape the bar holds, Reply, Chat and More: whether it is enabled,
+//   and its reason.
+// - The reason of a bar that has one of its own.
+//
+// Not in it: an option's label and its detail, which the digest binds; an
+// escape's title and the options' layout, which follow what the digest
+// binds and the size of type; and the lines of a settled and of a resolved
+// bar, which stand in the answers' place and carry an age, so that a drawing
+// that only reads the ages again moves nothing.
+export function barFace(bar: AnswerBar, offlineLine: string | null): string {
+  const escape = (button: EscapeButton | null): unknown => (button === null ? null : [button.enabled, button.reason]);
+  const buttons = (of: readonly OptionButton[]): unknown => of.map((button) => [button.key, button.enabled, button.disabledReason]);
+  switch (bar.type) {
+    case "options":
+      return JSON.stringify([bar.type, offlineLine, buttons(bar.buttons), escape(bar.reply), escape(bar.chat), escape(bar.more)]);
+    case "stewardNotReady":
+      return JSON.stringify([bar.type, offlineLine, bar.reason, buttons(bar.buttons), escape(bar.more)]);
+    case "needsPane":
+      return JSON.stringify([bar.type, offlineLine, bar.reason]);
+    case "notice":
+      return JSON.stringify([bar.type, offlineLine, escape(bar.chat)]);
+    default:
+      return JSON.stringify([bar.type, offlineLine]);
+  }
+}
+
 // A question as drawn, but for the wait.
 type Drawn = Omit<PinnedQuestion, "waits">;
 
-// What of a question a move of the bottom is judged by: the version on screen, which bar stands under it, and what its panel keeps collapsed.
+// What of a question a move of the bottom is judged by: the version on
+// screen; what its pinned bar draws beyond that version's digest, the
+// screen's offline line with it (`barFace`); and what its panel keeps
+// collapsed.
 interface Face { id: string; version: Item; bar: string; collapsed: string | null }
 
 // Whether the two drawings show the same questions to answer, each in its
 // place: the same ids, each with a version hera served under the same
-// digest, its text there or withheld in both, the same bar, and the same
-// panel, whole or collapsed. A newer snapshot under the same digest, and a
-// drawing that only reads the ages again, are the same faces.
+// digest, its text there or withheld in both, the same bar with the same
+// lines and the same controls enabled, and the same panel, whole or
+// collapsed. A newer snapshot under the same digest that changes none of
+// these, and a drawing that only reads the ages again, are the same faces.
 function sameFaces(before: readonly Face[], now: readonly Face[]): boolean {
   return before.length === now.length && before.every((was, at) => {
     const is = now[at];
@@ -373,7 +418,7 @@ export class OpenQuestions {
       const screen = shownScreen({ item, version: version.item, nowMs, timeZone: this.#deps.timeZone, size, local, offline: !live });
       const collapsed = this.#writing ? collapsedPanel(screen.content, screen.bar) : null;
       drawn.push({ id: item.id, positron: item.positron, screen, shown: version.item.withheld ? null : version, collapsed });
-      faces.push({ id: item.id, version: version.item, bar: screen.bar.type, collapsed: collapsed === null ? null : JSON.stringify(collapsed) });
+      faces.push({ id: item.id, version: version.item, bar: barFace(pinnedBar({ screen }), screen.offlineLine), collapsed: collapsed === null ? null : JSON.stringify(collapsed) });
     }
     const moved = !sameFaces(this.#faces, faces);
     this.#drawn = drawn;
