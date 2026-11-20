@@ -115,9 +115,10 @@ export async function laterSoon(title: string, text: string): Promise<void> {
   await soon(["scan"]);
 }
 
-// The fleet's loop held still and let go on (gateway.ts): by the process id
-// of the run's file alone, and only while that process is the loop.
-export { pauseLoop, resumeLoop } from "./gateway";
+// The fleet's loop held still and let go on, and the state of its process
+// as `ps` gives it (gateway.ts): by the process id of the run's file alone,
+// and only while that process is the loop.
+export { loopState, pauseLoop, resumeLoop } from "./gateway";
 
 // The fleet started again as new (gateway/README.md, step 8): its loop ended
 // and awaited, since a loop left running would carry on against the new

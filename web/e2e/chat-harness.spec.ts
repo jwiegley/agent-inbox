@@ -4,10 +4,11 @@
 // what a message names means anything (the chat plan's row X9); a prose
 // question of the fleet is a chat's row, and its chat opens listed; the
 // recorder of taps reads the document at a sending click, before the page's
-// own listener hears it; the fleet's loop is held still and let go on; and a
-// chat is made long enough to scroll, by hera's own page with messages of the
-// test's put beside hera's, and is then scrolled as John scrolls it, by the
-// wheel in the desktop projects and by a touch in the phone ones.
+// own listener hears it; the fleet's loop is held still and let go on, read
+// by the state of its process; and a chat is made long enough to scroll, by
+// hera's own page with messages of the test's put beside hera's, and is then
+// scrolled as John scrolls it, by the wheel in the desktop projects and by a
+// touch in the phone ones.
 //
 // The run has one fleet, which the four projects use one after another: the
 // one message this file sends, in each project, is typed into dev-prose's
@@ -17,7 +18,7 @@ import {
   agentIds, BEFORE_FROM, box, capabilities, chatRow, listTop, longChat, openChat, own, recordTaps, say, taps, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
-import { pauseLoop, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
+import { loopState, pauseLoop, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
 import { ACT_WAIT_MS, openStream, ROW_WAIT_MS } from "./support/page";
 
 // The line of the first test where the approved copy lacks the handover (the chat plan's row X9).
@@ -28,6 +29,10 @@ const PROSE = "dev-prose";
 const BEFORE = 30;
 // How far the long chat is scrolled back, in CSS pixels: a wheel's notches, or a finger's way.
 const SCROLLED_PX = 400;
+// How long the loop's process has to show what a signal did to it: a signal is taken a moment after it is sent.
+const LOOP_STATE_WAIT_MS = 5_000;
+// The first letter of a process's state in `ps` while a signal holds it stopped.
+const STOPPED = /^T/;
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -68,9 +73,21 @@ test("theTapsRecorderSeesTheDomAtTheClick", async ({ page, profile }, info) => {
   await typedOnce(PROSE, typed, "> " + text);
 });
 
-test("theLoopHoldsStillAndGoesOn", () => {
+// What this shows is what the two signals did to the loop's own process: stopped, by its state in `ps`, and then
+// stopped no more, with a pass by hand ending beside it. It does NOT show that nothing ticks: SIGSTOP stops the
+// loop's process and no child of it, so a pass or a tick that the loop had begun (`dev-scan`, `dev-tick`) runs on
+// to its end under a loop in the state `T`. That the hold works for a whole pass is row 7's proof
+// (zzz-handover-rows.spec.ts, row7ADirectReplyWaitsForTheDiscussionsOwnWriter: a message stays `Saved` for 15 s).
+// The loop is let go on in a `finally`: a throw between the two signals would leave the run's one loop stopped for
+// every file after this one.
+test("theLoopHoldsStillAndGoesOn", async () => {
   pauseLoop();
-  resumeLoop();
+  try {
+    await expect.poll(loopState, { message: "the loop's process is stopped", timeout: LOOP_STATE_WAIT_MS }).toMatch(STOPPED);
+  } finally {
+    resumeLoop();
+  }
+  await expect.poll(loopState, { message: "the loop's process goes on", timeout: LOOP_STATE_WAIT_MS }).not.toMatch(STOPPED);
   scan();
 });
 

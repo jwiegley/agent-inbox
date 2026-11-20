@@ -441,10 +441,20 @@ What the chat's specs meet in the fleet, beside its limits above:
   send SIGSTOP and SIGCONT to the loop's process, as the run's file names it
   (`loopPid`) and only while `ps` shows that process to be the run's loop: a
   loop ends by itself on a pass that fails, and its id may be another
-  process's later. Held, the loop scans and ticks nothing. A loop stopped
-  in the middle of a pass may hold what another command of the fleet waits
-  for, which no test here has tried: a test holds it for a moment, and lets
-  it go on in a `finally`.
+  process's later. Held, the loop begins no pass and no tick; the signal
+  stops the loop's own process and no child of it, so a pass or a tick that
+  it had begun (the launcher's `dev-scan`, `dev-tick`) runs on to its end.
+  `loopState()` is that process's state as `ps` gives it (`ps -o stat= -p
+  <pid>`), whose first letter is `T` while it is stopped:
+  `theLoopHoldsStillAndGoesOn` of the harness's proof reads `T` after the
+  one signal and no `T` after the other, and makes a pass by hand beside
+  the loop; it shows what the signals did to the process, not that nothing
+  ticks. A loop stopped in the middle of a pass may hold what another
+  command of the fleet waits for: row 7 of the handover's run holds the
+  loop for 15 s with a pass by hand and a `dev-fleet later` beside it, and
+  each ended with nothing waiting on the stopped loop (below, "Row 7 as it
+  was seen"). A test holds the loop no longer than it must, and lets it go
+  on in a `finally`.
 - **The fleet is started again as new by `restartFleet()`**: the loop ended,
   by its id, and awaited; `dev-fleet reset`; and a new loop started, its id
   written into the run's file, so that the teardown stops that one. The new

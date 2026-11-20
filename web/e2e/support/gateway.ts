@@ -192,19 +192,34 @@ function isLoop(pid: number, stateDir: string): boolean {
   return shown.status === 0 && shown.stdout.includes(inboxArgs(stateDir, LOOP).join(" "));
 }
 
+// The signal `signal` sent to the process `pid`: whether the process was
+// there to take it. A process that ended between the look at `ps` and the
+// signal is gone (ESRCH), which is what its stopping wanted of it; any other
+// refusal is thrown.
+function signalled(pid: number, signal: NodeJS.Signals): boolean {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && Reflect.get(error, "code") === "ESRCH") return false;
+    throw error;
+  }
+}
+
 // The loop of the process id `pid` ended, where it is the fleet's under
 // `stateDir` still: continued first, since a test may have left it stopped,
 // then SIGTERM, and SIGKILL after 10 s. The loop need be no child of this
-// process: a test's worker starts one, and the teardown ends it.
+// process: a test's worker starts one, and the teardown ends it. A loop ends
+// by itself on a pass that fails, so one that is gone by the time a signal
+// is sent has ended, and nothing is thrown for it.
 async function stopLoop(pid: number, stateDir: string): Promise<void> {
   if (!isLoop(pid, stateDir)) return;
-  process.kill(pid, "SIGCONT");
-  process.kill(pid, "SIGTERM");
+  if (!signalled(pid, "SIGCONT") || !signalled(pid, "SIGTERM")) return;
   const killAt = Date.now() + KILL_AFTER_MS;
   let killed = false;
   while (isLoop(pid, stateDir)) {
     if (!killed && Date.now() >= killAt) {
-      process.kill(pid, "SIGKILL");
+      if (!signalled(pid, "SIGKILL")) return;
       killed = true;
     }
     await sleep(GONE_POLL_MS);
@@ -215,14 +230,30 @@ async function stopLoop(pid: number, stateDir: string): Promise<void> {
 // own tmux server. The loop is the setup's own child and, where a test
 // started the fleet again, the one that the run's file names since
 // (`loopPid`, which the teardown reads from the file as it stands then).
+// The fleet is brought down whatever became of the stops before it, each of
+// which is awaited to its end: the teardown removes the state directory
+// next, and a tmux server left running would stand over a directory that is
+// gone. The first stop that failed is thrown once the fleet is down; a
+// `dev-fleet down` that failed after it is thrown in its place, with the
+// stop's own words in what it says.
 export async function stopGateway(stateDir: string, fleet: boolean, loopPid: number = 0): Promise<void> {
   const own = running.fleetLoop;
-  await Promise.all([stop(running.serve), stop(own), own?.pid === loopPid ? undefined : stopLoop(loopPid, stateDir)]);
-  running.serve = null;
-  running.fleetLoop = null;
-  if (!fleet) return;
-  const down = runInbox(stateDir, ["dev-fleet", "down"]);
-  if (down.status !== 0) throw new Error("dev-fleet down failed; it printed:\n" + said(down));
+  let stopFailed = "";
+  try {
+    const stops = await Promise.allSettled([stop(running.serve), stop(own), own?.pid === loopPid ? undefined : stopLoop(loopPid, stateDir)]);
+    for (const one of stops) {
+      if (one.status !== "rejected") continue;
+      stopFailed = "\nand, before it, a process of the run could not be stopped: " + String(one.reason);
+      throw one.reason;
+    }
+  } finally {
+    running.serve = null;
+    running.fleetLoop = null;
+    if (fleet) {
+      const down = runInbox(stateDir, ["dev-fleet", "down"]);
+      if (down.status !== 0) throw new Error("dev-fleet down failed; it printed:\n" + said(down) + stopFailed);
+    }
+  }
 }
 
 // The process id of the fleet's loop as the run's file names it, where that
@@ -236,16 +267,34 @@ function runningLoop(): number {
   return env.loopPid;
 }
 
-// The fleet's loop stopped where it stands, scanning and ticking nothing, and
-// let go on again: the scanner's stand-in and the discussion worker's are
-// still for as long. A loop that is stopped in the middle of a pass may hold
-// what another command of the fleet waits for, so a test holds it briefly.
+// The fleet's loop stopped where it stands, beginning no pass and no tick,
+// and let go on again: the scanner's stand-in and the discussion worker's
+// are begun by nothing for as long. The signal stops the loop's own process:
+// a pass or a tick that it had begun as a child runs on to its end. A loop
+// that is stopped in the middle of a pass may hold what another command of
+// the fleet waits for, so a test holds it briefly, and lets it go on in a
+// `finally` (loopState reads what the signal did).
 export function pauseLoop(): void {
   process.kill(runningLoop(), "SIGSTOP");
 }
 
 export function resumeLoop(): void {
   process.kill(runningLoop(), "SIGCONT");
+}
+
+// The state of the loop's process as `ps` gives it (`ps -o stat= -p <pid>`),
+// by the process id of the run's file and by nothing else: its first letter
+// is `T` while a signal holds the process stopped. It says so of the loop's
+// own process alone: a pass or a tick that the loop had begun as a child
+// (the launcher's `dev-scan`, `dev-tick`) before it was stopped is another
+// process, and runs on to its end. A caller asks only whether the state
+// begins with `T`: for a process that sleeps one build of `ps` prints `S`
+// and another no letter at all (seen: the system's, and nixpkgs').
+export function loopState(): string {
+  const shown = spawnSync("ps", ["-o", "stat=", "-p", String(runningLoop())], { encoding: "utf8", timeout: COMMAND_WAIT_MS });
+  if (shown.error !== undefined) throw shown.error;
+  if (shown.status !== 0) throw new Error("ps gave no state for the fleet's loop; it printed:\n" + shown.stdout + shown.stderr);
+  return shown.stdout.trim();
 }
 
 // The fleet's loop ended, by its process id as the run's file names it and by
