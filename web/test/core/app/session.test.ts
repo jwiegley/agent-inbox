@@ -730,6 +730,59 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(await b.settings.read()).toEqual({ ...DEFAULT_SETTINGS, quick_replies: [], hold_seconds: 5, theme: "dark" });
     expect(b.session.settings.get()).toMatchObject({ hold_seconds: 5, theme: "dark" });
   });
+
+  // The fleet plan's row N1, whose `showsText` is the cell `shows` here, with
+  // `holdsText` as its value: no read of the fleet, of a detail or of a pane
+  // begins while the page may show no text. It is true while the page is
+  // visible, no idle purge stands and the session is not closed.
+  it("showsTextFollowsVisibilityTheIdlePurgeAndInput", async () => {
+    const b = await bench();
+    const may = (): boolean[] => [b.session.shows.get(), b.session.holdsText];
+    expect(may()).toEqual([false, false]);
+    b.session.setVisible(true);
+    expect(may()).toEqual([true, true]);
+    b.session.setVisible(false);
+    expect(may()).toEqual([false, false]);
+    b.session.setVisible(true);
+    expect(may()).toEqual([true, true]);
+    // Ten minutes with no input: the idle purge, once, and the page stands idle.
+    const purges = b.session.purges.get();
+    await b.clock.advance(600_000);
+    b.session.tick(b.clock.now());
+    expect([b.session.purges.get(), ...may()]).toEqual([purges + 1, false, false]);
+    await b.clock.advance(1_000);
+    b.session.tick(b.clock.now());
+    expect([b.session.purges.get(), ...may()]).toEqual([purges + 1, false, false]);
+    b.session.inputNoted();
+    expect(may()).toEqual([true, true]);
+    // The close: the cell tells it once, and nothing John does afterwards brings it back.
+    const told: boolean[] = [];
+    b.session.shows.subscribe((shows) => told.push(shows));
+    await b.session.close();
+    expect([...may(), told]).toEqual([false, false, [false]]);
+    b.session.inputNoted();
+    b.session.setVisible(true);
+    expect([...may(), told]).toEqual([false, false, [false]]);
+    // Nor does the page's coming to the front bring it back to a session that was closed while hidden.
+    const hidden = await bench();
+    await hidden.session.close();
+    hidden.session.setVisible(true);
+    hidden.session.inputNoted();
+    expect([hidden.session.shows.get(), hidden.session.holdsText]).toEqual([false, false]);
+  });
+
+  // A listener of `shows` that throws at the close keeps nothing of the close from being done: the Positron text still goes.
+  it("aListenerOfShowsThatThrowsAtTheCloseKeepsNothingOfTheCloseFromBeingDone", async () => {
+    const b = await bench();
+    b.session.setVisible(true);
+    const thrown = new Error("a listener of shows");
+    b.session.shows.subscribe(() => {
+      throw thrown;
+    });
+    const purges = b.session.purges.get();
+    await b.session.close();
+    expect([b.session.shows.get(), b.session.purges.get(), b.faults]).toEqual([false, purges + 1, [thrown]]);
+  });
 });
 
 describe("one session for a pairing: what the flow, the stream and the log are told", () => {

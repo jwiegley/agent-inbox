@@ -4,11 +4,12 @@
 // import that leaves src) are tried on planted text in look.test.ts and run
 // on the project here, with the rest. So are the chat's two: who names the
 // message a send carries and who takes it at the tap, and who moves the
-// chat's list.
+// chat's list. And so are the fleet's three: no store, no status word and no
+// reason's code of the client's own, and no parser before pane text.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanChatScroll, scanCore, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanShownCast, scanSinks, scanStyleWrite, scanTap,
-  scanTitleAndHistory, scanWorker } from "./scan";
+import { scanAscii, scanChatScroll, scanCore, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanPaneParser, scanServedWords, scanShownCast,
+  scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTitleAndHistory, scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -385,6 +386,71 @@ describe("the scans, on planted text", () => {
     expect(scanChatScroll(list, "setTimeout(() => refresh(), 50); requestAnimationFrame(measure);")).toEqual([]);
   });
 
+  // The fleet plan's Global Constraint and its Review Focus 5: the fleet is memory only.
+  it("noModuleOfTheFleetReachesAStore", () => {
+    expect(scanSideStore("src/core/side/fleetModel.ts", 'import { Cache } from "../store/cache";')).toEqual([expect.objectContaining({ rule: "side-store" })]);
+    expect(scanSideStore("src/ui/side/FleetScreen.tsx", "const db = await indexedDB.open('inbox');")).toHaveLength(1);
+    expect(scanSideStore("src/core/side/pane.ts", "await caches.open('x')")).toHaveLength(1);
+    expect(scanSideStore("src/core/side/fleetModel.ts", 'import type { FleetSnapshot } from "../wire/fleet";\n// nothing here is stored\nconst cachesOfLines = 1;')).toEqual([]);
+    expect(scanSideStore("src/core/app/session.ts", 'import { Cache } from "../store/cache";')).toEqual([]);
+  });
+
+  // The fleet plan's Review Focus 1: the server's words are shown, never made.
+  it("noFileButLinesNamesAStatusWordAndNoneReadsAReasonsCode", () => {
+    for (const word of ["Unreachable", "Needs you", "Error", "Limited", "Paused", "Stale", "Working", "Idle", "Stopped"]) {
+      expect(scanServedWords("src/core/side/rows.ts", "const word = '" + word + "';"), word).toEqual([expect.objectContaining({ rule: "status-word" })]);
+      expect(scanServedWords("src/core/lines.ts", 'case "x": return "' + word + '";'), word).toEqual([]);
+    }
+    expect(scanServedWords("src/ui/side/SessionRow.tsx", "if (session.reason.code === 'menu_open') {}")).toEqual([expect.objectContaining({ rule: "reason-code" })]);
+    expect(scanServedWords("src/core/side/rows.ts", 'session.reason ["code"]')).toHaveLength(1);
+    expect(scanServedWords("src/core/side/rows.ts", "reason: session.reason.text, // Needs you is the word of needs_you\nthrow new Error(message);")).toEqual([]);
+    expect(scanServedWords("src/core/wire/fleet.ts", "a.reason.code === b.reason.code")).toEqual([]);
+  });
+
+  // The fleet plan's Review Focus 4: pane text is text. The plan's unclosed `<a href={routePath(route)}>` is closed here, so that the planted text is whole syntax for the parser.
+  it("thePaneFilesImportNoParser", () => {
+    expect(scanPaneParser("src/ui/side/PaneScreen.tsx", 'import { Markdown } from "../markdown/Markdown";')).not.toEqual([]);
+    expect(scanPaneParser("src/core/side/pane.ts", 'import { parseBlocks } from "../markdown/blocks";')).toHaveLength(1);
+    expect(scanPaneParser("src/ui/side/PaneScreen.tsx", "<a href={routePath(route)}></a>")).toHaveLength(1);
+    expect(scanPaneParser("src/ui/side/PaneScreen.tsx", '<pre data-testid="pane-text">{drawn.text}</pre>')).toEqual([]);
+    expect(scanPaneParser("src/ui/side/SessionDetail.tsx", 'import { Markdown } from "../markdown/Markdown";')).toEqual([]);
+  });
+
+  // The three scans read the parsed code: each rule is found however it is
+  // written, on its line, and a comment, a string that only holds the word
+  // and a longer name are none.
+  it("theFleetsRulesAreFoundHoweverTheyAreWritten", () => {
+    const rows = "src/core/side/rows.ts", row = "src/ui/side/SessionRow.tsx", pane = "src/ui/side/PaneScreen.tsx";
+    const found = (file: string, rule: string): Finding[] => [{ file, line: 2, rule }];
+    // A store, by every way a module is asked for and from either directory, and the three names wherever the code names them.
+    for (const line of ['const m = await import("../store/db");', 'export * from "../store/outbox";', 'import type { Cache } from "../store/cache";', 'type Db = typeof import("../store/db");',
+      "let db: IDBDatabase;", "self.caches.keys();", "void indexedDB;"])
+      expect(scanSideStore(rows, "ok();\n" + line + "\n"), line).toEqual(found(rows, "side-store"));
+    expect(scanSideStore(row, 'ok();\nimport { openDb } from "../../core/store/db";\n')).toEqual(found(row, "side-store"));
+    for (const line of ['const stored = "../store/db"; // indexedDB, caches', "const indexedDBs = 1, cachesOfLines = 2;", 'import { restore } from "./restore";'])
+      expect(scanSideStore(rows, line), line).toEqual([]);
+    // A status word in each kind of quote and as an attribute's value; a reason's code however the member is read.
+    for (const line of ['const word = "Working";', "const word = `Needs you`;", "const words = { Idle: 1, 'Stopped': 2 };", 'if (word === "Stale") {}'])
+      expect(scanServedWords(rows, "ok();\n" + line + "\n"), line).toEqual(found(rows, "status-word"));
+    expect(scanServedWords(row, 'ok();\n<Tag label="Paused" />;\n')).toEqual(found(row, "status-word"));
+    for (const line of ["reason?.code", "(session.reason)!.code", "row.session.reason [ 'code' ]", "reason[`code`]"])
+      expect(scanServedWords(rows, "ok();\n" + line + "\n"), line).toEqual(found(rows, "reason-code"));
+    // The finding is on the line that names the code, wherever the expression began.
+    expect(scanServedWords(rows, "const code = sessions\n  .find(first)!\n  .reason\n  .code;\n")).toEqual([{ file: rows, line: 4, rule: "reason-code" }]);
+    for (const line of ['const word = "working"; // Working', "const line = `Idle ${age}`;", 'const said = "Working on it";', "const Idle = 1; throw new Error(Idle);",
+      "reasons.code", "reason.codes", "reason.text", "reason[code]", "error.code"])
+      expect(scanServedWords(rows, line), line).toEqual([]);
+    // A parser's module in any case; in the pane's screen its names and an href, on an element or on a component.
+    for (const file of ["src/core/side/pane.ts", "src/core/side/paneScreen.ts", pane])
+      expect(scanPaneParser(file, 'ok();\nimport { blocks } from "../../core/Markdown/blocks";\n'), file).toEqual(found(file, "pane-parser"));
+    for (const line of ["<Markdown text={drawn.text} />;", "parseInline(drawn.text);", "setLinkTarget(anchor, target);", '<Link href="/fleet" />;', "<a xlink:href={target} />;"])
+      expect(scanPaneParser(pane, "ok();\n" + line + "\n"), line).toEqual(found(pane, "pane-parser"));
+    for (const line of ["const parseInlines = 1; // no Markdown, no parseInline", 'const href = "markdown";', "<pre>{drawn.text}</pre>;"])
+      expect(scanPaneParser(pane, line), line).toEqual([]);
+    // The parser's names are the screen's rule alone: core's two files of the pane draw nothing.
+    expect(scanPaneParser("src/core/side/pane.ts", "export const parseBlocks = 1;")).toEqual([]);
+  });
+
   it("a byte outside printable ASCII and LF is found", () => {
     const bytes = (s: string) => new TextEncoder().encode(s);
     for (const bad of ["a\tb", "a\r\n", "caf\u00e9", "a\u200bb", "x\u00a0y"]) expect(scanAscii("f", bytes(bad)), JSON.stringify(bad)).toHaveLength(1);
@@ -412,7 +478,8 @@ describe("the project's own sources", () => {
       const text = readText(file);
       findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
         ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text),
-        ...scanShownCast(file, text), ...scanJsxHref(file, text), ...scanTap(file, text), ...scanChatScroll(file, text));
+        ...scanShownCast(file, text), ...scanJsxHref(file, text), ...scanTap(file, text), ...scanChatScroll(file, text),
+        ...scanSideStore(file, text), ...scanServedWords(file, text), ...scanPaneParser(file, text));
     }
     expect(findings).toEqual([]);
   });

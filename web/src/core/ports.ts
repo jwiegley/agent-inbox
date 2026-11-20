@@ -20,5 +20,8 @@ export const LOCK_OUTBOX = "outbox";
 // this lock in shared mode, and a tab that hides asks for it exclusively to
 // learn whether it was the last (7.8; net/presence.ts).
 export const LOCK_FRONT = "front";
+// One view of the device reads a pane: the view that polls holds this lock,
+// exclusively, for as long as it does (7.8).
+export const LOCK_PANE = "pane";
 // The one channel between the tabs of the browser (7.8).
 export const CHANNEL_NAME = "inbox";

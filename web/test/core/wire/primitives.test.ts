@@ -123,6 +123,9 @@ describe("WirePrimitivesContractTests.swift", () => {
       holdOp: ["answer", "reply", "chat", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest", "undo-decision"],
       deviceState: ["pending", "active", "revoked"],
       proxyState: ["ok", "no_forwarded_address"],
+      fleetStatus: ["unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped"],
+      fleetRole: ["director", "steward", "conductor"],
+      decisionBy: ["john", "default", "worker", "other"],
     };
     expect(Object.keys(KNOWN)).toEqual(Object.keys(wire));
     for (const [name, values] of Object.entries(wire)) {
@@ -257,6 +260,16 @@ describe("the wire's primitives, as the plan gives them", () => {
     expect(isBundleId("a".repeat(64)) && !isBundleId("A".repeat(64)) && !isBundleId("a".repeat(63))).toBe(true);
     expect(isSessionId("48d63b54-1793914207") && isStewardName("nix-steward") && isChannel("dev-fleet") && !isChannel("a--b") && !isChannel("a-")).toBe(true);
     expect(newUuid()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  // The fleet's three lists (the fleet plan's row N2): a session's status in
+  // C3.8's order, which is the words' precedence, a session's role (C3.7) and
+  // who made a steward's decision (C3.7).
+  it("theFleetsListsAreC38sAndC37s", () => {
+    expect([...KNOWN.fleetStatus]).toEqual(["unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped"]);
+    expect([...KNOWN.fleetRole]).toEqual(["director", "steward", "conductor"]);
+    expect([...KNOWN.decisionBy]).toEqual(["john", "default", "worker", "other"]);
+    expect(isKnown(KNOWN.fleetStatus, "napping")).toBe(false);
   });
 });
 

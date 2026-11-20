@@ -242,8 +242,8 @@ const PAGE = 0.9;
 //   sheet the focus is; the key is taken where a sheet with a Send is open,
 //   and is the browser's otherwise.
 //
-// `open` is the stream's and `sendAndNext` a chat's, and neither is taken
-// here.
+// `open` is the stream's and `sendAndNext` a chat's, and `inspector` is no
+// hand of an item's screen: none of the three is taken here.
 export function itemKey(action: KeyAction, hands: ItemHands): boolean {
   hands.input();
   switch (action.type) {
@@ -282,6 +282,7 @@ export function itemKey(action: KeyAction, hands: ItemHands): boolean {
       return hands.send();
     case "open":
     case "sendAndNext":
+    case "inspector":
       return false;
   }
 }

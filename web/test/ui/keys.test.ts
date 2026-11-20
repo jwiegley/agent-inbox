@@ -318,6 +318,15 @@ describe("the item's keys (section 8)", () => {
     expect([done, inputs]).toEqual([[], [[]]]);
   });
 
+  // The inspector's key (section 8; the fleet plan's row N5) is no hand of an
+  // item's screen: the screen does not take it, and no hand of it acts on it.
+  // Like every key it is John's input first.
+  it("theInspectorsKeyIsNotTheItemsScreensToTake", () => {
+    const { done, inputs, hands: given } = hands({ sheet: true, open: true, armed: true });
+    expect(itemKey({ type: "inspector" }, given)).toBe(false);
+    expect([done, inputs]).toEqual([[], [[]]]);
+  });
+
   // Every key of an item's row of section 8's table, from the press to the hand: 1 to 9, Y, N, Return while an answer is armed, R, C, P, E, J, K, Space, Shift-Space, Z, Escape.
   it("everyKeyOfTheItemsRowReachesItsHand", () => {
     const on = { screen: "item", fieldFocused: false, sheetOpen: false, armed: true } as const;
@@ -374,7 +383,8 @@ describe("what an item's screen takes of its keys (section 8)", () => {
       } } };
   }
   const ACTIONS: KeyAction[] = [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "next" }, { type: "previous" }, { type: "reply" },
-    { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }, { type: "send" }, { type: "open" }];
+    { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }, { type: "send" }, { type: "open" },
+    { type: "inspector" }];
   const STANDS: ItemScreenState = { model: true, covered: false, chat: false, busy: false };
   const BENEATH: [string, ItemScreenState][] = [["no model", { ...STANDS, model: false }], ["covered", { ...STANDS, covered: true }], ["chat", { ...STANDS, chat: true }],
     ["chat, busy", { ...STANDS, chat: true, busy: true }], ["all", { model: false, covered: true, chat: true, busy: true }]];
@@ -440,7 +450,7 @@ describe("what a chat's screen takes of its keys (section 8)", () => {
   }
   const EVERY: KeyAction[] = [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "next" }, { type: "previous" }, { type: "reply" },
     { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }, { type: "send" }, { type: "sendAndNext" },
-    { type: "open" }, { type: "escape" }];
+    { type: "open" }, { type: "inspector" }, { type: "escape" }];
   const SENDS: ChatScreenState = { bottom: "send", over: "none" };
   // What each action comes to on a chat in `state`: whether it was taken, and what the hands were asked.
   function taken(state: ChatScreenState, can: Parameters<typeof noted>[0] = {}): Record<string, [boolean, string[]]> {
@@ -460,6 +470,8 @@ describe("what a chat's screen takes of its keys (section 8)", () => {
       markReadOrDone: NOT_TAKEN, escape: [true, ["blur", "back"]],
       // No key answers a question pinned over the composer, and a chat has no previous item, no row to open, no Reply and no context to page.
       choose: NOT_TAKEN, yes: NOT_TAKEN, no: NOT_TAKEN, confirm: NOT_TAKEN, previous: NOT_TAKEN, reply: NOT_TAKEN, pageDown: NOT_TAKEN, pageUp: NOT_TAKEN, open: NOT_TAKEN,
+      // Nor is the inspector's key a chat's.
+      inspector: NOT_TAKEN,
     });
   });
 

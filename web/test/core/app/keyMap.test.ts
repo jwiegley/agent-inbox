@@ -199,6 +199,23 @@ describe("the plan's own cases", () => {
     for (const k of ["ArrowUp", " ", "PageUp", "PageDown", "Home", "End"]) expect(keyAction(press(k), onList), k).toBeNull();
     expect(keyAction(press("ArrowDown"), { ...chat, listFocused: false })).toEqual({ type: "next" });
   });
+
+  // The Fleet's row of the table (section 8: J, K, O, C, P), as the plan of
+  // W4 gives it, and the inspector's key, I, which is an action on the stream
+  // and on an item too and none on a chat, whose row lists no I.
+  it("theFleetsKeysAndTheInspectors", () => {
+    const fleet: KeyContext = { screen: "fleet", fieldFocused: false, sheetOpen: false, armed: false };
+    expect(["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "c", "p", "z", "Escape", "i"].map((k) => keyAction(press(k), fleet)?.type))
+      .toEqual(["next", "next", "previous", "previous", "open", "open", "chat", "pane", "undo", "escape", "inspector"]);
+    for (const k of ["1", "9", "y", "n", "r", "e", " ", "/", "?", "g"]) expect(keyAction(press(k), fleet), k).toBeNull();
+    for (const screen of ["stream", "item"] as const) expect(keyAction(press("I"), { ...fleet, screen })).toEqual({ type: "inspector" });
+    expect(keyAction(press("i"), { ...fleet, screen: "chat" })).toBeNull();
+    expect(keyAction(press("i", { repeat: true }), fleet)).toBeNull();
+    expect(keyAction(press("i", { meta: true }), fleet)).toBeNull();
+    expect(keyAction(press("i"), { ...fleet, fieldFocused: true })).toBeNull();
+    expect(keyAction(press("i"), { ...fleet, sheetOpen: true })).toBeNull();
+    expect(keyAction(press("Escape"), { ...fleet, sheetOpen: true })).toEqual({ type: "escape" });
+  });
 });
 
 describe("KeyMapTests.swift", () => {

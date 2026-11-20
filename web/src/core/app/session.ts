@@ -225,11 +225,12 @@ export class InboxSession {
   // read off a cache that was just replaced or emptied.
   readonly synced = new Cell<boolean>(false);
   // Whether the page may show Positron text now (C1.6), `holdsText` as a
-  // cell: while the page is visible, and not from an idle purge until John's
-  // next input. A screen pushes a chat only while it is true, so that a call
-  // that comes back once the page is hidden opens no chat that would read
-  // Positron text after the purge; and each time it turns true the Positron
-  // chats that a screen shows are read again.
+  // cell: while the page is visible, not from an idle purge until John's
+  // next input, and never once the session is closed. A screen pushes a chat
+  // only while it is true, so that a call that comes back once the page is
+  // hidden opens no chat that would read Positron text after the purge; and
+  // each time it turns true the Positron chats that a screen shows are read
+  // again.
   readonly shows = new Cell<boolean>(false);
   // The held Chat whose chat was pushed over the screen of the item it was
   // asked on, in memory: null while none was. The screen that pushes a chat
@@ -465,8 +466,9 @@ export class InboxSession {
   }
 
   // Whether the page may hold Positron text now (C1.6): while it is visible,
-  // and not from an idle purge until John's next input. A screen asks for no
-  // Positron item whole meanwhile, since what came would not be kept.
+  // not from an idle purge until John's next input, and never once the
+  // session is closed. A screen asks for no Positron item whole meanwhile,
+  // since what came would not be kept.
   get holdsText(): boolean {
     return this.#mayHoldText();
   }
@@ -797,8 +799,9 @@ export class InboxSession {
   }
 
   // The pairing ended, at a revocation or before a replacing pairing's
-  // commit: every chat's model is closed, the flow is closed, the Positron
-  // text goes, the voice stops, and the four stores take no further write.
+  // commit: every chat's model is closed, the flow is closed, the page may
+  // show Positron text no longer (`shows`), the Positron text goes, the voice
+  // stops, and the four stores take no further write.
   // All of it is done before this returns, with no wait, and nothing moves
   // the session afterwards. The stores are emptied by the path that ended
   // the pairing. A Positron chat's model tells its view's listeners as it
@@ -817,6 +820,7 @@ export class InboxSession {
     this.#outbox.end();
     this.timing.end();
     this.flow.close();
+    this.#tellShows();
     this.purge();
     this.#voice.stop();
     const waits = this.#waits;
@@ -825,15 +829,16 @@ export class InboxSession {
     return Promise.resolve();
   }
 
-  // Whether the page may hold Positron text now: while it is visible, and not from an idle purge until John's next input.
+  // Whether the page may hold Positron text now: while it is visible, not from an idle purge until John's next input, and never once the session is closed.
   #mayHoldText(): boolean {
-    return this.#visible && !this.#idled;
+    return !this.#closed && this.#visible && !this.#idled;
   }
 
   // Brings `shows` into step with whether the page may hold Positron text,
-  // wherever the page's visibility or its idle spell changed. Each time it
-  // turns true, the Positron chats that a screen shows are read again: a
-  // model kept for its hold alone reads nothing until a screen takes it.
+  // wherever the page's visibility or its idle spell changed, and at the
+  // close. Each time it turns true, the Positron chats that a screen shows
+  // are read again: a model kept for its hold alone reads nothing until a
+  // screen takes it.
   #tellShows(): void {
     const shows = this.#mayHoldText();
     if (shows === this.shows.get()) return;
