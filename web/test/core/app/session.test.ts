@@ -2717,6 +2717,45 @@ describe("one session for a pairing: one read of an item serves every asker (the
     expect(reads(b)).toBe(3);
   });
 
+  // The review of the mend, F4: hera's 409 `item_changed` by itself, apart from the write's own beginning and end.
+  it("heras409ItemChangedEndsACopyThatLandedAfterTheWriteWasAnswered", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    await b.session.whole(POLL);
+    const replyable = sample(POLL, { escapes: { ...sample(POLL).escapes, reply: { enabled: true, via: "router-text", reason: null } } });
+    b.f.on("POST", "/v1/items/" + POLL + "/reply", { status: 409, json: refusal("item_changed", "This item changed.") });
+    const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
+    const replied = b.session.flow.reply(show(replyable), "Strict, with the audit log on");
+    // hera has refused the Reply, and the flow reads the item again (C3.3): the write is over, and with it what the write itself ends.
+    await until(() => reads(b) === 2);
+    // An asker comes now, and its read is out beside the flow's.
+    const asker = b.session.whole(POLL);
+    await until(() => reads(b) === 3);
+    g.open();
+    expect((await asker).item?.id).toBe(POLL);
+    expect((await replied).type).toBe("refused");
+    await settle();
+    // The flow then told that the item changed: whatever the asker's read left is not the item as hera holds it.
+    await b.session.whole(POLL);
+    expect(reads(b), "the copy read while the refusal was being taken was ended by the telling").toBe(4);
+  });
+
+  // The review of the mend, F4: the snapshot the session holds stands against a copy, as against a screen's.
+  it("aCopyTheSessionsSnapshotStandsAgainstIsNotKept", async () => {
+    const b = await following();
+    // hera serves the item whole at a rev below the snapshot the stream brought: the asker has it, to judge as a screen does, and it is kept for no one.
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV - 1));
+    expect((await b.session.whole(POLL)).item?.rev).toBe(REV - 1);
+    await b.session.whole(POLL);
+    expect(reads(b), "a copy below the snapshot's rev").toBe(2);
+    // The snapshot is marked as superseded, and hera still serves the item at the snapshot's own rev: that copy would hide the mark.
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    expect((await b.session.whole(POLL)).item?.rev).toBe(REV);
+    await b.session.whole(POLL);
+    expect(reads(b), "a copy at the rev of a snapshot marked as superseded").toBe(4);
+  });
+
   it("aPositronItemIsReadForEachAskerOnceItsReadHasLanded", async () => {
     const b = await following();
     b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: fetchedPositron("SHARD CONTEXT WORDS") } });
@@ -2826,6 +2865,29 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     await later(b, 1_000);
     expect(opened).toEqual({ type: "item", id: STEWARD, tag: STEWARD_TAG });
     expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(2);
+  });
+
+  // The review of the mend, F4: the read of a link's tag at both ends of the rule.
+  it("aLinksTagRefusedTwiceOrWithALongWaitOpensNothingAndIsNotAskedAThirdTime", async () => {
+    const b = await bench();
+    await live(b);
+    b.f.on("GET", ITEMS, limited(2));
+    let opened: unknown = "out";
+    void b.session.resolveTag(STEWARD_TAG).then((came) => {
+      opened = came;
+    });
+    await settle();
+    expect([opened, sentTo(b.f, "GET", ITEMS).length]).toEqual(["out", 1]);
+    await later(b, 2_000);
+    // What a link came to has no member for hera's line: it reads as a link whose item opens when hera answers.
+    expect([opened, sentTo(b.f, "GET", ITEMS).length]).toEqual([{ type: "offline" }, 2]);
+    await later(b, 10_000);
+    expect(sentTo(b.f, "GET", ITEMS), "no third read follows by itself").toHaveLength(2);
+    // A wait past a few seconds is not waited out.
+    b.f.on("GET", ITEMS, limited(30));
+    expect(await b.session.resolveTag("ffffffffffffff02")).toEqual({ type: "offline" });
+    await later(b, 30_000);
+    expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(3);
   });
 
   // The review of the mend, F3: no read is sent once the session has closed, the second try of a read that waited among them.
