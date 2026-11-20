@@ -39,7 +39,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { entryId } from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import { ChatModel } from "../../../src/core/chat/model";
@@ -58,7 +58,7 @@ import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { ChatInfo, Item, Marks } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
-import { handover, rawMessagesOf } from "../../support/chat";
+import { handover, rawMessagesOf, tapOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
@@ -974,6 +974,147 @@ describe("the plan's own cases", () => {
     await late.markSeen();
     await settle();
     expect(view(late).draft).toBe("too late");
+  });
+});
+
+// The fix wave that followed the whole-branch review of W3, its ruling W5
+// (the parked finding F1, widened by the minor m1): nothing the composer
+// takes before the first read of the stored draft costs John that draft. A
+// personal chat's half-written words are the one thing the store keeps for
+// him (the design, 7.3); the composer's own write, made before the load had
+// read them, wrote over them.
+describe("the fix wave's cases: the stored draft and what the composer took before it was read", () => {
+  // The texts the store of drafts was asked to keep, in their order.
+  function writes(): { texts: () => (string | null)[] } {
+    const spied = vi.spyOn(drafts, "set");
+    return { texts: () => spied.mock.calls.map(([, text]) => text) };
+  }
+
+  it("aTextHandedBackBeforeTheStoredDraftIsReadStandsBeforeIt", async () => {
+    await drafts.set(TALK, "old words", { positron: false });
+    f.on("GET", TALK_MESSAGES, page([]));
+    const written = writes();
+    const model = new ChatModel(item("chat-discussion"), deps);
+    const loading = model.load();
+    model.takeBack("Waited.", NOT_SENT, A);
+    // Nothing is written until the store has been read.
+    expect([view(model).draft, written.texts()]).toEqual(["Waited.", []]);
+    await loading;
+    await settle();
+    expect([view(model).draft, view(model).line, view(model).bottom]).toEqual(["Waited.\nold words", NOT_SENT, { type: "send" }]);
+    expect([await drafts.get(TALK), written.texts()]).toEqual(["Waited.\nold words", ["Waited.\nold words"]]);
+  });
+
+  it("aKeyTypedBeforeTheStoredDraftIsReadCostsNothing", async () => {
+    await drafts.set(TALK, "old words", { positron: false });
+    f.on("GET", TALK_MESSAGES, page([]));
+    const written = writes();
+    const model = new ChatModel(item("chat-discussion"), deps);
+    const loading = model.load();
+    model.typed("x");
+    expect([view(model).draft, noted, written.texts()]).toEqual(["x", 1, []]);
+    await loading;
+    await settle();
+    expect([view(model).draft, await drafts.get(TALK), written.texts()]).toEqual(["x\nold words", "x\nold words", ["x\nold words"]]);
+    // From then on each edit is written as it is made.
+    model.typed("x\nold words, and new");
+    expect(written.texts()).toEqual(["x\nold words", "x\nold words, and new"]);
+    await settle();
+    expect(await drafts.get(TALK)).toBe("x\nold words, and new");
+  });
+
+  // What he typed in that moment is his own, and is stored with the draft though the chat's screen closed before the read ended.
+  it("aKeyTypedBeforeTheStoredDraftIsReadIsStoredThoughTheScreenClosedMeanwhile", async () => {
+    await drafts.set(TALK, "old words", { positron: false });
+    f.on("GET", TALK_MESSAGES, page([]));
+    const model = new ChatModel(item("chat-discussion"), deps);
+    const loading = model.load();
+    model.typed("x");
+    model.close();
+    const before = view(model);
+    await loading;
+    await settle();
+    expect([view(model) === before, before.draft, await drafts.get(TALK), f.requests.length]).toEqual([true, "x", "x\nold words", 0]);
+    // A closed model that owes no write reads nothing and writes nothing.
+    const written = writes();
+    const read = vi.spyOn(drafts, "get");
+    const other = new ChatModel(item("chat-discussion"), deps);
+    const again = other.load();
+    other.close();
+    await again;
+    await settle();
+    expect([read.mock.calls.length, written.texts(), await drafts.get(TALK)]).toEqual([0, [], "x\nold words"]);
+  });
+
+  it("aLoadThatReadsFirstTakesTheStoredDraftAndWritesNothing", async () => {
+    await drafts.set(TALK, "old words", { positron: false });
+    f.on("GET", TALK_MESSAGES, page([]));
+    const written = writes();
+    const model = await open(item("chat-discussion"));
+    await settle();
+    expect([view(model).draft, view(model).bottom, view(model).line, written.texts()]).toEqual(["old words", { type: "send" }, null, []]);
+    expect(await drafts.get(TALK)).toBe("old words");
+    // A chat with no stored draft and a key typed before the read ended: the one write that was owed, of what he typed.
+    f.on("GET", MESSAGES, page([]));
+    const empty = new ChatModel(item("chat-handover"), deps);
+    const loading = empty.load();
+    empty.typed("first words");
+    await loading;
+    await settle();
+    expect([view(empty).draft, await drafts.get(CHAT), written.texts()]).toEqual(["first words", "first words", ["first words"]]);
+  });
+
+  it("aLaterLoadWithTheComposerEqualToTheStoreChangesNothing", async () => {
+    await drafts.set(TALK, "old words", { positron: false });
+    f.on("GET", TALK_MESSAGES, page([]));
+    const written = writes();
+    // The first read itself: a composer that came to hold exactly the stored text is not given it a second time.
+    const model = new ChatModel(item("chat-discussion"), deps);
+    const loading = model.load();
+    model.typed("old words");
+    await loading;
+    await settle();
+    expect([view(model).draft, await drafts.get(TALK), written.texts()]).toEqual(["old words", "old words", ["old words"]]);
+    // A later load, the screen's when the page may show text again: the same, and nothing is written.
+    await model.load();
+    await settle();
+    expect([view(model).draft, await drafts.get(TALK), written.texts()]).toEqual(["old words", "old words", ["old words"]]);
+    // A later load holds no write back, and joins nothing: the stored draft goes only into an empty composer, as before.
+    await drafts.set(TALK, "another window's words", { positron: false });
+    const later = model.load();
+    model.typed("old words, typed on");
+    expect(written.texts().at(-1)).toBe("old words, typed on");
+    await later;
+    await settle();
+    expect([view(model).draft, await drafts.get(TALK)]).toEqual(["old words, typed on", "old words, typed on"]);
+    model.typed("");
+    await settle();
+    await drafts.set(TALK, "another window's words", { positron: false });
+    await model.load();
+    expect(view(model).draft).toBe("another window's words");
+  });
+
+  // D3 (2), widened so that the join does not defeat it: a message a send of which was tried waited in the outbox for this
+  // chat's composer, which takes it as it registers, before the stored draft behind it. hera's list then shows that message:
+  // the words are in the chat, and leave the composer's head with their line, the stored draft staying.
+  it("aTriedMessageHandedBackAtRegistrationLeavesTheComposerOnceHeraListsIt", async () => {
+    await drafts.set(TALK, "old words", { positron: false });
+    await outbox.enqueueMessage(item("chat-discussion"), { messageId: A, text: "Waited.", givenAt: "2026-11-07T22:05:00.000Z", holdMs: 3000,
+      tap: tapOf([]), tried: true });
+    // Its 600 s are over with no composer open: it is left in the outbox, since hera may hold it.
+    await flow.moveExpiredMessages(clock.now());
+    expect([(await outbox.all()).map((entry) => entry.id), await drafts.get(TALK)]).toEqual([[A], "old words"]);
+    const johns = message(A, 1000, { at: "2026-11-07T22:05:00.000Z", from: "john", via: "app", text: "Waited.", delivery: delivery("sent", "Sent") });
+    const held = gate("GET", TALK_MESSAGES, page([message("m-999", 999), johns]));
+    const model = new ChatModel(item("chat-discussion"), deps);
+    const loading = model.load();
+    await settle();
+    expect([view(model).draft, view(model).line, await drafts.get(TALK), (await outbox.all()).length]).toEqual(["Waited.\nold words", NOT_SENT,
+      "Waited.\nold words", 0]);
+    held.open();
+    await loading;
+    await settle();
+    expect([view(model).draft, view(model).line, ids(model), await drafts.get(TALK)]).toEqual(["old words", null, ["m-999", A], "old words"]);
   });
 });
 

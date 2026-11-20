@@ -41,13 +41,17 @@
 // then on, and its composer's text is stored.
 //
 // The composer. A personal chat's draft is kept in the store of drafts as it
-// changes, and comes back from there when the chat loads. Text that comes
-// back to the composer (`takeBack`) stands before what it holds, on a line of
-// its own; one that waited in the outbox comes with its message id, kept with
-// the text until hera's list shows that message, which then takes the text
-// out of the composer again where it still holds exactly that. A text whose
-// message hera's list shows already does not come back at all: the words are
-// in the chat.
+// changes, and comes back from there when the chat loads. Whatever the
+// composer takes before the chat's first load has read that store, a text
+// handed back, an Undo's text or John's own first key, costs him nothing of
+// it: no write is made until the read has ended, and the stored draft then
+// stands after what the composer took, on a line of its own (`load`). Text
+// that comes back to the composer (`takeBack`) stands before what it holds,
+// on a line of its own; one that waited in the outbox comes with its message
+// id, kept with the text until hera's list shows that message, which then
+// takes the text out of the composer again where it still holds exactly
+// that, or begins with it on a line of its own. A text whose message hera's
+// list shows already does not come back at all: the words are in the chat.
 //
 // The lines. Under the composer stands the line about the last send, or the
 // connection's, a read that failed: the newer of the two, and the other once
@@ -303,6 +307,11 @@ export class ChatModel {
   #opening = false;
   #firstUnreadId: string | null = null;
   #draft = "";
+  // The first read of the stored draft, which the chat's first load makes:
+  // not begun, under way, or over. While it is under way no draft is written
+  // (`keepDraft`), and `#draftOwed` notes that a write was asked for.
+  #firstRead: "none" | "reading" | "over" = "none";
+  #draftOwed = false;
   // The texts that are John's to send again under the id they went under, by
   // that id, until hera's list shows the message: each came back to the
   // composer out of the outbox, or stayed with him after a send that may
@@ -406,6 +415,14 @@ export class ChatModel {
   // load once it may. An item that is no chat by its id asks hera nothing:
   // hera serves messages of `chat:` ids alone.
   //
+  // The first load of a chat makes the first read of its stored draft, and
+  // nothing the composer takes before that read has ended costs John the
+  // draft: from before the load's first wait until then no draft is written,
+  // only noted as owed, whatever fills the composer, a text handed back, an
+  // Undo's text or his own first key (`endFirstRead`). A later load, as the
+  // screen's when the page may show text again, holds no write back: the
+  // stored draft goes into an empty composer alone.
+  //
   // A fetch hera refuses shows its `error.reason`; one that gets no answer
   // shows `Offline: opens when hera answers` while the chat is not listed,
   // and the connection's line once it is. Each store that cannot be read is
@@ -417,15 +434,21 @@ export class ChatModel {
     this.#set();
     const id = this.#chat.id;
     if (!isChatId(id)) return;
+    // The first read begins before the load's first wait, and nothing between here and its end can throw: it always ends.
+    const first = this.#firstRead === "none";
+    if (first) this.#firstRead = "reading";
     const seen = await this.#deps.marks.lastSeen(id).catch(() => null);
-    if (this.#closed) return;
-    this.#seen = seen;
-    if (!this.#chat.positron && this.#draft === "") {
+    if (!this.#closed) this.#seen = seen;
+    if (first) {
+      // A model closed meanwhile reads the store only for a write it owes, of what John typed in that moment.
+      const reads = !this.#chat.positron && (!this.#closed || this.#draftOwed);
+      this.#endFirstRead(reads ? await this.#deps.drafts.get(id).catch(() => null) : null);
+    } else if (!this.#closed && !this.#chat.positron && this.#draft === "") {
       const kept = await this.#deps.drafts.get(id).catch(() => null);
-      if (this.#closed) return;
       // What the store keeps is the composer's: nothing is written for it.
-      if (kept !== null && !this.#chat.positron && this.#draft === "") this.#draft = kept;
+      if (kept !== null && !this.#closed && !this.#chat.positron && this.#draft === "") this.#draft = kept;
     }
+    if (this.#closed) return;
     if (this.#chat.positron) {
       if (!this.#deps.mayShowPositronText()) {
         this.#set();
@@ -1226,9 +1249,11 @@ export class ChatModel {
 
   // The messages changed: their entries are made anew. A text kept under
   // the id of a message hera now holds is kept no longer; where hera lists
-  // that message and the composer still holds exactly its text, the
-  // composer is emptied and its line cleared, since the words are in the
-  // chat. A message that was undone is not listed, and its words stay.
+  // that message and the composer still holds exactly its text, or begins
+  // with it on a line of its own, as it does once a stored draft or what
+  // John typed since stands after it, that text and its line feed leave
+  // the composer and its line is cleared, since the words are in the chat.
+  // A message that was undone is not listed, and its words stay.
   //
   // John's own messages in their hold are listed with hera's, each until
   // hera's list shows a message of its id. A hold is over once hera lists
@@ -1249,8 +1274,10 @@ export class ChatModel {
       const held = this.#messages.get(id);
       if (held === undefined) continue;
       this.#kept.delete(id);
-      if (held.delivery?.state === "cancelled" || this.#draft !== text) continue;
-      this.#setDraft("");
+      if (held.delivery?.state === "cancelled") continue;
+      if (this.#draft === text) this.#setDraft("");
+      else if (this.#draft.startsWith(text + "\n")) this.#setDraft(this.#draft.slice(text.length + 1));
+      else continue;
       this.#setSendLine(null);
     }
   }
@@ -1287,9 +1314,37 @@ export class ChatModel {
   // Keeps the composer's text as the chat's draft: a personal chat's in the
   // store, the empty text deleting it; a Positron chat's nowhere, the store
   // being told so. A store that takes no write, as once the pairing has
-  // ended, keeps nothing.
+  // ended, keeps nothing. While the first read of the stored draft is under
+  // way nothing is written, and the write is owed (`endFirstRead`): the
+  // store still holds what John had typed before, which no load has read.
   #keepDraft(): void {
+    if (this.#firstRead === "reading") {
+      this.#draftOwed = true;
+      return;
+    }
     void this.#deps.drafts.set(this.#chat.id, this.#draft, { positron: this.#chat.positron }).catch(() => undefined);
+  }
+
+  // The first read of the stored draft has ended, with `kept`, what the
+  // store held for a personal chat, null for none, and for a Positron chat,
+  // which reads no store. An empty composer takes it, and nothing is
+  // written for that: what the store keeps is the composer's. A composer
+  // that took something meanwhile keeps that first, and the stored draft
+  // stands after it, on a line of its own; one that holds exactly the
+  // stored text is left as it is. Then the write that was owed is made,
+  // once, of the composer as it now stands, by `keepDraft`, which says
+  // what kind of chat it is by then. A model closed meanwhile is given its
+  // draft and its owed write all the same, and shows nothing of it: the
+  // words John typed in that moment are his.
+  #endFirstRead(kept: string | null): void {
+    this.#firstRead = "over";
+    let owed = this.#draftOwed;
+    this.#draftOwed = false;
+    if (kept !== null && !this.#chat.positron && this.#draft !== kept) {
+      if (this.#draft !== "") owed = true;
+      this.#draft = this.#draft === "" ? kept : this.#draft + "\n" + kept;
+    }
+    if (owed) this.#keepDraft();
   }
 
   // Puts `text` before what the composer holds, on a line of its own, with
