@@ -180,6 +180,40 @@ This run collects neither spike S5 (`e2e/spikes/s5-css.spec.ts`), which has a
 configuration of its own and no gateway and is run by `sh scripts/engines.sh`,
 nor anything under `e2e/gallery`, the gallery being a test's entry and no spec.
 
+**The two router copies.** `AGENT_INBOX_DIALOG_COMMIT` names one of two
+commits of the conductor's repository, and the suite is right for either:
+`abe264a777681d92969d10dae91ef60ae1f66f46`, against which every spec was
+first written, whose Health reads `R1 R2 R6 R8 Handover`; and
+`01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`, the director's corrected answer
+path, whose Health reads `R1 R2 R6 R8 (answers only) Handover`. Both carry
+the handover, so no test skips at one that runs at the other. For the specs
+they differ in one capability, C8.9's `no_then_chat`: the first copy takes
+No, then chat, and the second does not, so that hera serves a permission
+dialog's Chat disabled, under the reason `Needs the pane for now` (C1.2).
+Four cases read the capability from a sync (`carriesNoThenChat` of
+`e2e/support/chat.ts`) and hold either way: `row6NoThenChat`,
+`row12TheSamePathsWithHeraUnreachable` and `row13TheKeys` of
+`e2e/dialog.spec.ts`, and `theItemScreenReadsAsTheDesignDrawsIt` of
+`e2e/item.spec.ts`. With the capability they are what they were: the
+sheet, the strip's `No, then chat`, the pane's reply, the text kept in the
+sheet while hera is out of reach, C opening the sheet, and the bar's `Chat
+(No, then chat)`. Without it they assert what the app shows in that
+place (`chatNeedsThePane` of `e2e/support/page.ts`): the button titled
+`Chat` and no more, disabled and described by hera's reason, which stands
+under it; a press of it and C opening no sheet and writing nothing; and
+the dialog left standing in its pane. Row 6 then types nothing, which is one
+typed operation fewer in each project than at the first commit. The second
+commit's other changes have no case of their own: a reply after a hold that
+followed a send is typed only where it names a message made after the hold
+(C8.4), and `e2e/handover.spec.ts`, `e2e/zzz-handover-rows.spec.ts` and the
+chat's specs run at it as they are; and its refusals `box_card` and
+`pane_in_mode` (C8.2), which send an item back to open under lines the app
+has, are provoked by no session of the fleet. Seen on 2026-11-20, each file
+in a run of its own: every spec file at the second commit in
+`chromium-desktop`, and what skips there in `chromium-phone`; the two files
+that were changed, at the second commit in the four projects and at the
+first in `chromium-desktop`.
+
 **What a run starts, and removes.** `npm run e2e` is `scripts/e2e.sh`: it
 builds the client (`npm run build`) and runs Playwright with `TMUX` removed.
 The global setup (`e2e/global-setup.ts`) then makes a development gateway of
@@ -197,7 +231,11 @@ variable the setup refuses, naming it and `INBOX_E2E_NO_FLEET`; with
 `INBOX_E2E_NO_FLEET=1` no fleet is started and no commit is asked for, which
 serves the tests that need no fleet. The teardown stops `serve` and the fleet's loop (SIGTERM, then
 SIGKILL after 10 s), brings the fleet's tmux server down and removes the
-state directory, the browsers' profiles under it included. After a run no
+state directory, the browsers' profiles under it included. It reads the
+run's file again before it stops the loop, since a test may have started the
+fleet again with a loop of its own (below, "The chat's harness"), and it
+stops that one, by its process id and only while `ps` shows that process to
+be this run's loop. After a run no
 process of it is left and no `/tmp/aiw-*`: `pgrep -f 'aiw-'` prints nothing.
 
 Every page a test opens is `http://127.0.0.1:<port>` of that gateway, which
@@ -246,7 +284,15 @@ policy and the engine's own lines for them, and `takeLines(guard, line)`
 takes one named line out of `console` and says how many there were
 (`FORBIDDEN_LINE` for hera's 403, `UNAUTHORIZED_LINE` for its 401). A page
 that waits for the terminal is refused every 2 s until hera confirms it, so
-`pairIn` takes its own page's refusals out again. That each list holds what
+`pairIn` takes its own page's refusals out again. The browser's line for an
+answer of 429 names neither the call nor the limit, so the guard's failure
+names them beside it, one line for each such answer: the call, hera's own
+answer, whose `error` says the limit by its `code` and the wait by its
+`retry_after_s`, and what the minute before held, the requests of the page's
+context, its reads of an item whole and of the rows on screen among them,
+and the requests of every context of the worker, since hera gives a device
+30 reads of an item a minute and an address 300 requests. The note changes
+no verdict: a test fails by the guard's four lists, as before. That each list holds what
 was planted, and so fails a test that leaves it there, is proved in every
 project: `e2e/smoke.spec.ts` plants a request to another origin (a second
 page of the profile, sent to the test's own loopback server; a load that the
@@ -262,13 +308,16 @@ being replaced still shows; the page is left on Settings.
 the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
 `revoke`, a tripped breaker reset at the terminal (`resetBreaker`), the
 gateway stopped and continued (`pauseGateway`, `resumeGateway`), hera's own
-check of a raw signature (`verifyRaw`) and a device name used once
-(`uniqueName`). `readEnv()` (`e2e/support/env.ts`)
+check of a raw signature (`verifyRaw`), a device name used once
+(`uniqueName`), and the tool begun and not awaited (`inboxSoon`). `readEnv()` (`e2e/support/env.ts`)
 gives what the setup wrote of the run: the origin and the port, the state
 directory, the bundle's id, the gallery's directory, whether the fleet is up
-(`fleet`), and the two directories of the fleet under the state directory,
+(`fleet`), the two directories of the fleet under the state directory,
 `fleetDir` (its `fleet`, the fleet's files) and `tmuxDir` (its `tmux`, the
-fleet's own tmux server), which are there only while the fleet is up.
+fleet's own tmux server), which are there only while the fleet is up, and
+`loopPid`, the process of the fleet's loop as it runs now, 0 without a
+fleet: the setup's, until a test starts the fleet again and writes its new
+loop's there (`writeEnv`).
 
 **No service worker over a test's page.** The contexts of the fixtures,
 `profile` and `fresh`, are opened with Playwright's `serviceWorkers: "block"`,
@@ -406,8 +455,12 @@ each as the page kept it. What several specs find and do on the item's
 screen and a row stands there once: `option(page, key)` is the option of a
 key on the item's screen; `queuedMark(row)` is a row's mark `queued` and
 `answersOf(row)` the answers that the row itself offers;
-`backToTheStream(page)` goes back from an item's screen, or from the screen
-a later plan fills, by the screen's own way back; and `holdPointer(page, on,
+`chatNeedsThePane(page)` holds that the Chat of the permission dialog on
+screen is the one hera serves under a router copy without `no_then_chat`:
+titled `Chat`, disabled, and described by the reason under it;
+`backToTheStream(page)` goes back by the screen's own way back, from an
+item's screen, from a chat's (`chat-back`) or from a screen a later plan
+fills, and holds that none of the three stands after; and `holdPointer(page, on,
 touch)` brings a pointer down at the middle of an element and holds it, the
 mouse or, with `touch`, a touch as dispatched pointer events, and gives back
 the function that lifts it away from any control. `rowOf(page, id)` is the
@@ -432,6 +485,126 @@ page goes offline and comes back; a hidden page stops its stream and shows
 its cover; a test's clock is its own; and the dump of a paired page names
 the nine stores, the key by its type, the title and the URL, while a page
 without the database gets none.
+
+**The chat's harness** (`e2e/support/chat.ts`, and what
+`e2e/support/fleet.ts` gained for the chat's specs; its proof is
+`e2e/chat-harness.spec.ts`, in the four projects). **`AGENT_INBOX_DIALOG_COMMIT`
+must name a router copy that carries the handover**, one whose Health reads
+`R1 R2 R6 R8 Handover` (`gateway/README.md`, "The development gateway",
+step 2), as `abe264a777681d92969d10dae91ef60ae1f66f46`, or `R1 R2 R6 R8
+(answers only) Handover`, as `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`
+(above, "The two router copies"): what a message
+names is judged by hera only while the copy carries that marker (C8.9).
+`theApprovedCopyCarriesTheHandover`, the first test of a project, reads the
+copy's capabilities from a sync (`capabilities(page)`) and fails with
+`AGENT_INBOX_DIALOG_COMMIT names a router copy without the handover: see row
+X9 of the chat plan` where it does not.
+
+What the chat's specs meet in the fleet, beside its limits above:
+
+- **A session is bound once for a fleet.** `bind(title, { channel })` is
+  `dev-fleet bind`: a thread's discussion without a thread, or with
+  `channel` one with a main-channel surface. A session bound without it is
+  refused `--channel` until the fleet is started again (`gateway/README.md`,
+  "The development gateway", step 5); bound with it, a second bind without
+  it is taken (seen).
+- **A later message is posted only under a main-channel discussion that
+  stands under the session's last request.** `later(title, text)` is
+  `dev-fleet later`, and on a `dev-prose` that a test has written to since
+  the bind, or that was bound without `channel`, the session says the text
+  and the command fails, `no main-channel discussion stands under that
+  request`, which `later` throws: seen so after this file's own message.
+  With `unposted` the session says the text and nothing is posted, on any
+  fleet. `laterSoon(title, text)` is the unposted saying and then a pass, as
+  processes that the test's next line does not wait for; its promise
+  resolves once both have ended. A text that ends with a question mark is
+  paged by that pass as a prose question, a message of its own in the chat.
+- **The loop is held still by a signal.** `pauseLoop()` and `resumeLoop()`
+  send SIGSTOP and SIGCONT to the loop's process, as the run's file names it
+  (`loopPid`) and only while `ps` shows that process to be the run's loop: a
+  loop ends by itself on a pass that fails, and its id may be another
+  process's later. Held, the loop begins no pass and no tick; the signal
+  stops the loop's own process and no child of it, so a pass or a tick that
+  it had begun (the launcher's `dev-scan`, `dev-tick`) runs on to its end.
+  `loopState()` is that process's state as `ps` gives it (`ps -o stat= -p
+  <pid>`), whose first letter is `T` while it is stopped:
+  `theLoopHoldsStillAndGoesOn` of the harness's proof reads `T` after the
+  one signal and no `T` after the other, and makes a pass by hand beside
+  the loop; it shows what the signals did to the process, not that nothing
+  ticks. A loop stopped in the middle of a pass may hold what another
+  command of the fleet waits for: row 7 of the handover's run holds the
+  loop for 15 s with a pass by hand and a `dev-fleet later` beside it, and
+  each ended with nothing waiting on the stopped loop (below, "Row 7 as it
+  was seen"). A test holds the loop no longer than it must, and lets it go
+  on in a `finally`.
+- **The fleet is started again as new by `restartFleet()`**: the loop ended,
+  by its id, and awaited; `dev-fleet reset`; and a new loop started, its id
+  written into the run's file, so that the teardown stops that one. The new
+  loop is a child of the worker that started it and runs on after that
+  worker has ended (seen: a file of a worker of its own held it still and
+  let it go on). The gateway keeps its store through a reset: the chat of
+  `dev-prose` keeps the old fleet's messages, and the new fleet's join
+  them. A reset undoes what every spec before it left in the fleet, and
+  the specs after it meet a fleet as new behind a gateway that is not, so
+  only the last ordinary file of a project makes one.
+- **hera's ids are small in a new fleet.** A message of the agent's is `m-`
+  and a seq of hera's event log, which begins at 1: the first two of
+  `dev-prose` in a run are `m-5` and `m-15`. So a test invents no `m-` id
+  with a small number.
+
+The helpers of `e2e/support/chat.ts`: `chatRow(page, title)` is the row of
+a session's chat, the last of that title whose kind is `chat`;
+`openChat(page, title)` opens it by the row's own control and waits until
+the chat's screen is listed (`chat` with `data-listed`), and
+`carriesNoThenChat(page)` says whether the approved copy takes No, then
+chat, by `capabilities`, and so loads the page again and awaits it live;
+`openSessionChat(page, itemTitle)` opens the chat of the session that asks
+an item's question, from that item's menu. `say(page, text)` fills the
+composer and presses Send, which is one typed operation of the device;
+`own(page)` is John's newest message in the list, and `agentIds(page)` the
+ids of the agent's messages, in the document's order.
+`recordTaps(context)` has every page of a context record its taps, by an
+init script that is added once for the context, and empties what a page
+that is open has recorded: at each click inside Send, a chip, one of
+John's own replies or Send again, in the capture phase at the document and
+so before the page's own listener, the page notes the id of the last agent
+message its document holds at that moment, or null; `taps(page)` reads the
+list. A test calls `recordTaps` at its start, before its page is loaded.
+`longChat(page, { before, after })` makes the chat that the page reads
+long, by `alter` on the read of a chat's messages: hera's own page, with
+that many agent messages of the test's put before hera's and after them,
+each of six lines, their ids from `m-800000001` and from `m-900000001` on
+(`BEFORE_FROM`, `AFTER_FROM`), their times a second apart before hera's
+oldest and after hera's newest. Each carries a seq below hera's lowest, so
+that the mark of the last message seen stays what it would be; a new
+fleet's lowest is 5, which leaves no room for thirty seqs of their own, and
+the oldest then share 0, the list ordering by time first. It gives back the
+function that ends the route. `wheel(page, deltaY)` turns the wheel over
+the middle of the chat's list, in the desktop projects, and
+`touchScroll(page, deltaY)` draws a finger along it in the phone ones;
+`listTop(page)` is the list's offset and `box(locator)` where an element
+stands. And what the specs of the chat's rows and of the handover share,
+each in this one home: `ownDevice(fresh, hold)` pairs a device of the
+test's own and gives its page at the stream, live, under that hold, with
+its taps recorded and its context's calls noted (`watch`);
+`message(page, id)` is a message of the list by its id;
+`said(page, seen, text)` is `say` and the id that the page gave the
+message, read from the request; `agentsAfter(page, id)` is how many of the
+agent's messages stand after a message; and `recordLines(page)` has the page
+record, at each change of its document, the strip's lines and the lines
+under each message of John's, which stand for less than a poll's time.
+
+**WebKit's touch scroll is dispatched events.** In Chromium `touchScroll`
+is the engine's own touch, through a DevTools session: a touch down, ten
+moves a frame apart, a rest of 150 ms so that the lift is no flick, and the
+lift; the engine scrolls by it, by 15 CSS pixels less than the finger's way
+(seen: 385 for 400, 135 for 150). Playwright's WebKit has no such door:
+there the list is sent `touchstart`, `touchmove` and `touchend` events, and
+its offset is moved by a tenth of the way after each move, as the engine
+would move it, so the page hears a touch and then that touch's scroll
+events, and the list moves by the whole way. Neither is a finger on a
+phone: whether the list keeps still under John's own touch scroll in iOS
+Safari is John's row.
 
 **The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
 `e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"
@@ -467,25 +640,26 @@ for a phone project and eight for a desktop one.
 | `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` | stream | the ruling Q4, cases 6 and 7 of the reviews' list, on dev-menu's question and a declared poll, the list filtered to the two: J at once after the filter panel's Done gives the first row the focus, and the row keeps it; with the focus taken by Tab to the Filter's button a digit only selects; with the selected row wheeled out of the scroller's box the first digit sends nothing and brings it back, and the second answers it once, by the keyboard's path; and after Tab from the first row onto the second row's control the second is the selected one, a digit answers it, and nothing goes to the first | desktop |
 | `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
-| `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
+| `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first, and its Chat as the router copy has it: `Chat (No, then chat)`, or `Chat` disabled under hera's reason | all four |
 | `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
 | `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
-| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the screens that later plans fill, and what the history's state holds of each | all four |
+| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the pane's and the session's screens, which later plans fill, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
 | `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` | item | S6.5, the item's wait: at an item's first drawing, and on the item the pass moves on to, the options are drawn disabled and busy, a tap where one stands sends nothing, and one tap answers once the wait is over | phone |
 | `aKeyAtOnceAfterTheScreenChangedAnswersNothing` | item | the same wait for the keys: a digit at once after Show new version, and at once after J, answers nothing, and the same digit answers once the wait is over | desktop |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
 | `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
 | `row4ChatAboutThis` | dialog | row 4, as far as the item goes: the strip, the chat's screen, the pane's question | all four |
 | `row5ThePermissionDialogsYes` | dialog | row 5 | all four |
-| `row6NoThenChat` | dialog | row 6, as far as the item goes: the sheet, the strip, the pane's reply | all four |
-| `row12TheSamePathsWithHeraUnreachable` | dialog | row 12 | all four |
-| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, which sends the Reply once, Y, Return, C | desktop |
+| `row6NoThenChat` | dialog | row 6, as far as the item goes: the sheet, the strip, the pane's reply; under a router copy without `no_then_chat`, the dialog's Chat disabled under hera's reason, a press of it opening no sheet and writing nothing | all four |
+| `row12TheSamePathsWithHeraUnreachable` | dialog | row 12; under a router copy without `no_then_chat`, the Reply's half, and the dialog's Chat disabled offline too | all four |
+| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, which sends the Reply once, Y, Return, C; under a router copy without `no_then_chat`, C opens nothing | desktop |
 | `returnConfirmsTheArmedAnswerWhereverTheFocusIs` | dialog | S6.7: with an answer armed, Return sends the armed option, once and by the keyboard's path, while the focus is on the list's row that opened the item, by J and Return or by a click, and while it is on another option's button | desktop |
 | `aDigitOnAProtectedPollSendsNothingUntilReturn` | dialog | S6.7 on a declared, protected poll: a digit arms, the arming lapses when the screen changes, and only Return sends | desktop |
 
 Rows that these three specs leave. Of "Phase 2A's dialog run": row 1,
 Health's capabilities, which is W5's; rows 7 to 11, the chat's own, which
-are W3's; and of rows 2, 4 and 6 what the history and the chat show. Of
+are W3's (below, "The W3 runbook rows"); and of rows 2, 4 and 6 what the
+history and the chat show. Of
 "What fixture mode cannot run": the line of an item that changed while it
 was shown is Task 31's (`e2e/digest.spec.ts`); the sheet of more than four
 options and the pass's count of questions marked read and still waiting are
@@ -529,12 +703,17 @@ by running them:
   was read stays read for the projects after. The test that reads a notice
   makes its own: `dev-fleet set dev-limited hold=<a reason of its own>`, a
   pass, and at its end `hold=none`.
-- **A pass ends at a chat that waits on John.** A chat's screen is a later
-  plan's (W3): it shows its heading and the way back, and no way on. The
-  fleet's stream always holds `dev-prose`'s chat, so a pass through the whole
-  stream cannot reach its last line by skipping. The pass walks the stream
-  under its filter, so the two tests that take a pass to its end filter the
-  stream first: to the notices, and to the polls that are risky or protected.
+- **A pass goes on through a chat, by the chat's own controls.** A chat in
+  a pass is drawn by its own screen since W3 (`ChatScreen`, under the test
+  id `chat`, with `chat-back`), whose bottom offers Next or Done for now:
+  the pass goes on through it, but by neither the item's chevron
+  (`item-next`) nor anything else that the item's screen draws. The fleet's
+  stream always holds `dev-prose`'s chat, and the tests that take a pass to
+  its end walk it by the item's chevron or by J and read the item's screen
+  at each step. The pass walks the stream under its filter, so they still
+  filter the stream first: to the notices (`item.spec.ts`), to the polls
+  that are risky or protected (`dialog.spec.ts`), and to the polls and the
+  yes/no questions (`states.spec.ts`).
 - **WebKit reports each `select` as an inline style.** In Playwright's build
   of WebKit, a `select` attached to the document under the page's policy is
   reported once as `style-src-attr`, with the engine's own line in the
@@ -566,6 +745,237 @@ by running them:
 
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.
+
+**The W3 runbook rows** (`e2e/chat.spec.ts`, `e2e/handover.spec.ts`,
+`e2e/zzz-handover-rows.spec.ts`). The rows of "Phase 2A's dialog run" that
+are the chat's own, 7 to 11, and the rows of "The handover's run" of both
+runbooks (`gateway/README.md`, rows 1 to 4, 6 and 7; `app/README.md`, rows
+1 to 6), each a test named for it against the fixture fleet, and beside
+them what a chat sends and keeps, and the proof, in every project, that
+what a request names is what the document listed at its click. Each test
+pairs a device of its own (below, "A device's reads of an item"), and runs
+under no hold unless it undoes. `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e
+-- e2e/chat.spec.ts` runs the first file, in some two minutes for a phone
+project and three for a desktop one as its task timed it, and with the fix
+wave's four held presses, at background priority on a loaded machine, in
+three and a half and in six; `... npm run e2e --
+e2e/handover.spec.ts e2e/zzz-handover-rows.spec.ts` the other two, the
+first in some ninety seconds a project and the second, in
+`chromium-desktop` alone, in some three minutes.
+
+**Left out, and why:** the gateway's row 5, its log's `handover.held`
+lines, which no page shows: it is the gateway's own
+`tests/test_e2e_handover.py`. And the runbooks' rows in WebKit: they need a
+`dev-prose` that nothing has written to and their own order, and one fleet
+serves the four projects, so they run once, in the last project (the plan's
+open decision 3; W7 takes them should one engine not be enough).
+
+| Test | Spec | The row it stands for | Projects |
+|---|---|---|---|
+| `row7AProseQuestionsChat` | chat | row 7: `dev-prose`'s chat shows its question set apart, in bold; a message sent there has `Message to dev-prose` on the strip, reads one of hera's lines for a message on its way, and the session's reply joins after it; it names the newest agent message that the document listed at the tap | all four |
+| `row8AQueuedMessageReadsHerasLine` | chat | row 8, drawn from a sample: the fleet's stand-in for agent-deck queues nothing, so John's queued message of the wire sample `chat-messages` is put on hera's own page of the chat's messages, as his last, by interception; it reads `Queued; the session is working` and offers no Send again | all four |
+| `row9AMessageIntoASessionAtItsMenuIsNotSent` | chat | row 9: Chat with the session on `dev-menu` while its menu is open; the chat shows the menu's question pinned over the composer, with its options; a message reads `Not sent: a menu or a draft is open in the session`, with Send again, and nothing is typed into the pane | all four |
+| `row10AnsweredInThePinnedBarThenSentAgain` | chat | row 10: the menu answered in the pinned bar, by the path `screen`; then Send again on row 9's message: `Message to dev-menu` with Undo on the strip, a new message of John's that reads `Sent; no reply matched yet`, the session's reply after it, and no Send again under the first; the one Send again carries its own id, the hold and what the document listed at its tap | all four |
+| `row11ChatWithTheSessionOpensAChatWithNextAndLeavingWritesNothing` | chat | row 11: Chat with the session from the menu of a notice of `dev-limited`'s: a chat that lists no agent message, with Next; Back sends no Done for now. Then a message in it, which hera holds unsent, and the chat left out of the stream | all four |
+| `anEmptyChatsFirstMessageNamesNullExplicitly` | chat | the design's 7.7, point 5: the first message of a chat that lists no agent message holds `"shown_message_id":null` in its body as sent, and the key is never left out | all four |
+| `aChipSendsItsWord` | chat | S7.2: a yes/no question of the session's brings the chips `Yes` and `No`, which go while the composer holds text; a chip's tap sends its word as John's message, naming the question; once the session has replied the chips are gone | all four |
+| `aConfirmedCommandKeepsItsIdAndItsFirstTapsValue` | chat | S7.4, C3.4 and 7.7, point 4: a text that begins with a slash is answered 422 and asked about, `Send as a command?`; Cancel sends nothing and the composer keeps the text; sent again, and confirmed once the session has said more, it goes under the same id, as a command, with the value of its own tap, which is the newest agent message no longer; undone inside its hold, with nothing typed | all four |
+| `aStewardsControlAsksWithItsEffect` | chat | S7.4, C11.6: `pause` in the steward's chat is answered 422 and asked about by what it does, `Confirm: pause dev-steward` and the rest; cancelled, with the text kept and nothing typed, and never confirmed | all four |
+| `aPersonalChatsDraftSurvivesAReload` | chat | the design's 7.3: a personal chat's draft is in the store `drafts` and nowhere else that the page keeps, stands in the composer after a reload, and leaves the store once the composer is emptied | all four |
+| `theKeysOfAChat` | chat | the design's section 8, the Chat row: a digit and Y answer no pinned question; C puts the focus in the composer, where J is a letter, and Escape takes it out; Cmd-Return or Ctrl-Return sends one message; E is Done for now with its Undo and leaves the chat, and Z brings the chat's row back; Cmd-Shift-Return or Ctrl-Shift-Return sends and goes on once hera holds the message; each message sent by a key names the newest agent message in the document | desktop |
+| `anUndoOfAHeldChatReturnsToItsItem` | chat | S6.9: Chat about this on `dev-menu`'s question, held, pushes the session's chat over the item; Undo inside the hold brings the item's screen back, its question open, with hera's hold cancelled and the pane untouched | all four |
+| `eOnAChatsRowIsDoneForNowOnlyWithTheFocusInsideIt` | chat | the pre-flight ruling D16: on a chat's row selected by J, E with the focus on the Filter's button only selects, and sends nothing; with the focus inside the row it is one Done for now, held, after which the row leaves, and Undo brings the row back | desktop |
+| `aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites` | chat | the fix wave's W11 and W21, in `dev-menu`'s chat at its open menu: with the composer focused, the pinned question collapsed and the list at its end, the mouse is held down for 150 ms on option 1 where it stood; the panel is collapsed still between the down and the up, and the one press is one answer, by the path `screen`, which the session takes in its pane, once | desktop |
+| `aHeldPressOnAChipSendsItOnceWhileJohnWrites` | chat | the same for hera's chips, in `dev-prose`'s chat: a yes/no question of the session's brings the chips, and a poll declared after it is pinned over the composer; held so on `Yes`, the press is one message, which names the question and is typed once | desktop |
+| `aHeldPressOnSendAgainResendsWhileJohnWrites` | chat | the same for a write control of the list: held so on Send again under a message that was not sent at the menu, the press is one Send again, which hera holds at the menu still, with nothing typed | desktop |
+| `aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites` | chat | the same for a message's Undo: a message sent by Cmd-Return or Ctrl-Return, the focus staying in the composer, is undone inside its 5 s hold by a press held so on its Undo: one cancelled hold, the text the composer's again, and the pane as it stood | desktop |
+| `whatWasSentIsWhatTheDomListedAtTheClick` | handover | the design's 7.7, points 1 to 3, as an invariant under a race: three messages, each sent while a question of the session's is on its way to the list, with Send pressed at once, at the very drawing that lists a new message of the agent's, and once the round's question stands; each request's `shown_message_id` is the newest agent message that the document listed at its own click | all four |
+| `aMessageQueuedOfflineCarriesTheValueOfItsTap` | handover | 7.7's point 4, and the app's row 2, its first half: a message sent while hera cannot be reached reads `Queued: sends when hera answers`, has no place in the list, and waits in the outbox with what the document listed at its tap; hera's chat takes a newer message meanwhile; once hera answers the message goes, once, with the tap's value, though the document lists a newer message by then | all four |
+| `aQueuedMessageKeepsItsValueAcrossAReload` | handover | 7.7's point 4 across a reload: the page loaded again while cut off shows the chat not listed, `Offline: opens when hera answers` under its composer, and the outbox's record as it was; once hera answers the message goes, once, with the tap's value | all four |
+| `aChatNotListedTakesNoSend` | handover | 7.7's point 6: in a chat that is not listed, a text written and Send pressed ask nothing of hera and keep nothing in the outbox, and the composer keeps the text; once hera answers the chat lists, and Send sends the text with what the document lists at that tap | all four |
+| `twoTabsSendAQueuedMessageOnce` | handover | 7.8: a message that waited while two tabs were open on its chat goes once when both find hera again together, under the id it was kept by | all four |
+| `aQuickReplyNamesWhatTheDomListedAtItsTap` | handover | the pre-flight ruling D22: one of John's own quick replies, given through the page's own settings record, is a tap that sends, and its message names what the document listed at that tap | all four |
+| `row1AReplyUnderTheOpeningIsTypedUnderIt` | zzz-handover-rows | the gateway's row 1, the app's row 1: a message sent at once after a discussion's opening names the opening, is typed under the director's lead with the opening as its context, is never held, and the session's reply joins | chromium-desktop |
+| `row2AStaleReplyIsHeldAndSendAgainGoesUnderTheNewerMessage` | zzz-handover-rows | the gateway's rows 2 and 3, the app's row 2: a message that waited in the outbox while the session said more names the message it was written under, and is held, `Held: nothing sent`, with Send again and nothing typed; the later message is in the chat once, its newest; Send again, tapped with it on screen, names it and is typed with it as its context | chromium-desktop |
+| `row3ALaterMessageBringsTheChatBackToTheStream` | zzz-handover-rows | the gateway's row 3, seen apart, and the app's row 3: a chat left by Done for now is back in the stream within 15 s of a later message, which the chat holds once, as its newest; where the list stands away from its top, as in a whole run, whose list is longer than its window and was scrolled to the chat's row at its opening, the row waits behind the pill as every arrival does (S5.7), and the case presses the pill | chromium-desktop |
+| `row4AMessageShownAfterAHoldIsAnswered` | zzz-handover-rows | the gateway's row 4, the app's row 4: after a hold the later message joins, and after it the session's current message, shown after the hold, the chat's newest; a reply written under it names it and is typed with it as its context | chromium-desktop |
+| `row6AReplyUnderAMessageTheDirectorDoesNotHoldGoesByTheDirectRoute` | zzz-handover-rows | the gateway's row 6, the app's row 5: a reply under a prose question's page in a chat that a discussion binds names that page, reads `Sent; no reply matched yet`, is typed bare, one line and no lead of the director's, and the session's reply joins; the chat stays in the stream and its row never reads `Answered in the pane` | chromium-desktop |
+| `row7ADirectReplyWaitsForTheDiscussionsOwnWriter` | zzz-handover-rows | the gateway's row 7, the app's row 6: with the fleet's loop held still, a message under the opening stays `Saved`, and a reply under a prose question's page reads `Held: nothing sent` with Send again, for 15 s, with nothing typed; once the loop runs again and the first turn has settled, Send again is typed bare and reads `Sent; no reply matched yet` | chromium-desktop |
+
+What these rows found of hera, of the fleet and of the page:
+
+- **A press is held, or it shows nothing.** Playwright's `click()` is down
+  and up at once, before the page has drawn what the blur of the composer
+  began, so a click on a control of the bottom while John writes passed
+  before the fix wave too. The four cases of a held press read the
+  control's box first, move the mouse there, hold it down for 150 ms
+  (`HELD_PRESS_MS`) and lift it at the same point, and read the pinned
+  panel between the down and the up. Run against a build whose composer's
+  blur ended `writing`, as before the wave, each of the four was red in
+  `chromium-desktop`: no answer, no message, no Send again and no
+  cancelled hold within 15 s, the press taken by nothing.
+- **In WebKit a press on a write control of the list ended `writing`,
+  until the wave's residual round.** As the wave's four slices ended, the
+  two cases of Send again and of a message's Undo were red in
+  `webkit-desktop` and green in `chromium-desktop`. Read off the page
+  between the down and the up, in WebKit: the focus was on `chat-list`,
+  `data-writing` was gone, the panel was whole again, and both controls
+  were drawn busy and disabled. WebKit gives a button no focus at a press,
+  and the list can take the focus (`tabIndex` 0), so the composer's blur
+  names the list as what took it, and the focus comes into the list
+  besides: `Writing` (`src/core/chat/writing.ts`) ended at a blur to, and
+  at a focus on, a part that is `elsewhere`, whatever a pointer was down
+  on. The two cases of the bottom's controls were green in both engines,
+  the bottom having nothing between a button and the page that takes the
+  focus. The residual round mended it in core (below, "What the fix wave
+  changed", its E1): while a pointer is down on the bottom or on a write
+  control of the list, neither that blur nor that focus ends `writing`.
+  All four held presses are green in `webkit-desktop` and in
+  `chromium-desktop` since.
+- **A chat leaves the stream once its question has left the pane.** The
+  chip's case declares a poll for `dev-prose` after the session's yes/no
+  question, so that the chips and a pinned question stand together. The
+  pane then asks the yes/no question no more, and at the tick that reads
+  the pass after the declaration hera takes the chat out of the stream,
+  as for a question answered in the pane: the bottom offers Next where it
+  offered Done for now, which is a move of the bottom, and the chips wait
+  after it. The case awaits that move before its press; without the wait
+  the move fell inside the press once, and the chip took nothing, as it
+  must. The session's reply to the chip's word ends the declaration and
+  brings the chat back into the stream, both awaited at the case's end.
+- **A device's reads of an item.** hera gives a device 30 reads of an item
+  a minute, the rows on screen among them, and the page spends several as
+  a screen opens: from the opening of `dev-menu`'s item to its session's
+  chat listed, seven reads of an item whole in a desktop project. Run on
+  the worker's one device, the file's first five tests made 34 such reads
+  in 28 s in Chromium, beside their reads of the rows on screen, and the
+  next was answered 429 `rate_limited`, with the browser's line in the
+  console. So each test of this file pairs a device of its own
+  (`ownDevice`), as "hera paces a device" has it; no test then meets a
+  hold or a draft that another left in a profile. Whether a screen should
+  read so often was ruled on 2026-11-20: it should not, and one read of an
+  item now serves every asker of an opening (below, "One read of an item
+  for every asker").
+- **A message to a session that the fleet only lists is held.** `dev-limited`
+  has no pane, the stand-in refuses the send before anything is typed, and
+  the message reads `Held: nothing sent`.
+- **A chat left for now stays out of the stream when John sends in it.**
+  A chat that hera had made empty comes into the stream as its first
+  message is sent, and its bottom then offers Done for now. Once it was
+  left for now, only the agent's reply brings it back (S7.3), and
+  `dev-limited` never replies: after every later message its bottom offers
+  Next, and there is nothing to leave. The two tests on that chat leave it
+  by Done for now where the bottom offers it, and expect it wherever hera
+  made the chat in that very test.
+- **After a send the bottom offers Next until the composer changes** (S7.2).
+  Done for now, and E, are offered again once John has written in the
+  composer and emptied it, or has opened the chat anew: a test that wants
+  them after its own message does the first.
+- **The fleet pages a prose question for `dev-prose` and `dev-positron`
+  alone.** `dev-fleet later` has `dev-menu` say a text, and no pass pages
+  it, since that session asks by its menu (`questions` of
+  `gateway/agent_inbox/devfleet/fleet.py`). So the chip's case and the
+  confirmed command's, which the plan wrote for `dev-menu`'s chat, run in
+  `dev-prose`'s; each has the session say a text with the project's name in
+  it, so that each project's question is a page of its own.
+- **Under no hold the strip's line stands for less than a tick.** A
+  message's line, with its Undo, is drawn at hera's 202 and gone at the
+  page's next tick, and a message that is sent may have its reply a moment
+  later. A test under no hold reads the strip's lines and the lines under a
+  message from a recorder in the page, which notes them at each change of
+  the document (`recordLines`).
+- **hera's 422 is `Unprocessable Content` in the console**, in both
+  engines: a test whose message needs a confirmation takes that line out
+  of the guard, once for each time hera asked.
+
+What the handover's two files found, and what they leave:
+
+- **hera judges the name in `zzz-handover-rows` alone.** No ordinary spec
+  binds `dev-prose` a discussion, so in `e2e/handover.spec.ts` its chat's
+  route is the direct one: hera types every message bare into the pane,
+  whatever it names. What those tests hold is the page's half, read off the
+  wire: the request's `shown_message_id` against the document at the click.
+- **The race is pressed at three moments.** Sent at once while the session
+  speaks, as the plan wrote all three rounds, each click found the document
+  as the click before had found it: the session's question and its reply
+  reach the list seconds later, at hera's tick. So the second round presses
+  Send in the page, inside the callback of an observer of the document, at
+  the very change that lists another message of the agent's, and the third
+  once the round's question stands in the list. Planted, a record of the
+  list written in an effect after the paint, where `MessageList.tsx`
+  writes it in a layout effect, failed the second round in both engines:
+  the request named the message before the one that the document listed.
+  And a tap that names nothing failed all six tests. What no browser test
+  can stage is the other order, a message in the page's memory and not yet
+  drawn (the plan's open decision 4): that is the unit tests'.
+- **A chat that is not listed has no `data-listed`.** The plan wrote
+  `data-listed="false"`; the screen writes the attribute only while the
+  chat is listed (`flag`, `src/ui/chat/ChatScreen.tsx`).
+- **A fleet started again asks `dev-prose`'s first question anew.**
+  `restartFleet()`, a pass and the bind at once, as the plan has them, left
+  the chat without the opening as its newest message the second time the
+  fleet was started in a run: once anything had been written to the
+  session, hera takes the new fleet's first question, paged before the
+  bind, for a new asking, and puts its message into the chat at the time of
+  the tick that read the pass, which is after the bind's. A reply then goes
+  under a message that the director does not hold, by the direct route. So
+  the file gives hera three of its ticks, 15 s, between the pass and the
+  bind, and each row that follows a start reads hera's own page of the
+  chat's messages until its newest agent message is a discussion's, by a
+  reload, no more often than every 10 s: reloading at each turn of a poll
+  spent the device's 30 reads of an item a minute, and was answered 429.
+  `dev-fleet reset` beside the running gateway refused no bind, and the
+  chat took each new opening (the plan's open decision 3).
+- **hera may never read `Sent {time}` for a turn.** hera reads a turn from
+  the director's store at its own tick, every 5 s, as the fleet's worker
+  runs every 5 s, and a message that has its reply reads no line. Where
+  hera's tick fell after the worker had read the reply, the message went
+  from `Saved` to no line, with the reply after it: seen in two runs of
+  both files on one fleet, and in none of three of the second file alone.
+  A row that awaits a typed turn takes either (`typedAsATurn`), holds
+  that the message was never held and never read the direct route's line,
+  and reads the pane for the director's lead.
+- **A later message is posted after a turn of the discussion's own.**
+  `dev-fleet later` posted its message after each turn that the rows had
+  typed through the discussion (rows 2 to 4). The refusal that "The chat's
+  harness" names for a `dev-prose` written to since the bind was not met
+  by such a turn; no row asks for a posted message after one of the direct
+  route's.
+- **A pane draws a prompt of several lines as one.** The director's prompt
+  for a turn from the inbox, its lead, `Question/context:`, the message
+  answered, `John:` and John's words, is drawn as one typed line, which
+  the terminal breaks wherever its 120 columns end. The rows look for a
+  prompt's words with every white space taken out of the pane and of the
+  words; that one line more was typed, and no lead, is `typedOnce`'s.
+- **Row 7 as it was seen.** The loop held still by its signal, a pass by
+  hand beside it and `dev-fleet later` each ended, and nothing waited on
+  the stopped loop (the plan's open decision 8). Once the loop ran again
+  the first message, written under the opening that the session had since
+  moved past, read `Held: nothing sent`, as the gateway's run saw the
+  director hold that turn; its Send again is not pressed.
+- **What the two files type, and leave.** `handover.spec.ts` sends eight
+  messages a project, three of them from one device, each typed into
+  `dev-prose`'s pane by the direct route, and pairs six devices; it leaves
+  the session at its prompt, bound to nothing, with no message waiting
+  anywhere. `zzz-handover-rows.spec.ts` sends seven messages and two Send
+  agains, of which five are typed into the pane and four are held with
+  nothing typed, and one Done for now, on six devices; it starts the fleet
+  again twice, so that what every spec before it left in the fleet is
+  gone, and leaves `dev-prose` bound a discussion with a main-channel
+  surface, two messages of John's held in its chat with their Send again
+  (row 4's first and row 7's first), the loop running as a child of the
+  worker that started it, and a pass made. Only the files that allow a
+  service worker run after it in a project: `policy.spec.ts`,
+  `spikes/s4-policy.spec.ts` and `look.spec.ts`. The first two were seen
+  green there: `... npm run e2e -- e2e/handover.spec.ts
+  e2e/zzz-handover-rows.spec.ts e2e/policy.spec.ts
+  e2e/spikes/s4-policy.spec.ts --project=chromium-desktop`, 21 tests in
+  some five minutes. `look.spec.ts`, whose sixteen tests run after the
+  two resets of the fleet too, was not in that run and has not been run
+  after the rows by itself: it is seen there at the coordinator's whole
+  run. Named without a file of the ordinary kind that sorts
+  before them, those two run first: Playwright runs the files of one
+  worker's options together, in the order of each group's first file.
 
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
 `e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
@@ -758,8 +1168,22 @@ leave:
   project of `item.spec.ts`, and two in each desktop project of
   `dialog.spec.ts`. And 24 into `dev-positron`: one of `digest.spec.ts`
   and four of `positron.spec.ts` in each project, two of `stream.spec.ts`
-  in each desktop one. Many of those lines are the same words, `> Keep`
-  above all. A check that counted how often a line stood in the pane
+  in each desktop one. W3's specs type more: 50 lines into `dev-prose`
+  before the last file of the last project starts the fleet again (in
+  each project one of `chat-harness.spec.ts`, two of `chat.spec.ts`, and
+  in a desktop project a third of it, the held press's chip, one of
+  `chat-scroll.spec.ts` and eight of `handover.spec.ts`), and five
+  into the new fleet's pane after it (`zzz-handover-rows.spec.ts`); 16
+  into `dev-positron`, the three messages and the one answer of
+  `chat-positron.spec.ts` in each project; and 12 into `dev-menu`'s pane
+  once its menu is answered, one Send again of `chat.spec.ts` and a
+  message and a Send again of `chat-scroll.spec.ts` in each project; the
+  fix wave's held presses type nothing there, the option's being the
+  menu's own answer and the other two made at an open menu. So a
+  whole run of the three phases would type 76 to 78 lines into
+  `dev-prose` and 40 into `dev-positron`. Many of those lines are the
+  same words, `> Keep` above all. A check that counted how often a line
+  stood in the pane
   before and after, as these specs did, stops holding there: the count
   does not rise once an older line of the same words has left as the new
   one came. Seen so in one fleet, both panes typed 22 lines first:
@@ -777,7 +1201,14 @@ leave:
   words between. A pane that reads as it read before was typed nothing,
   so that no check passes before its answer is typed. A spec that adds
   answers of `dev-positron`, or of `dev-prose`, does the same. `dev-menu`'s pane is another program's, which shows its
-  session's last response alone, and is still counted.
+  session's last response alone, and is still counted. That pane draws a
+  typed line only once its menu is answered: while the menu stands, a key
+  moves the menu's selection or writes into its input row, and `typedIn`,
+  which keeps the lines that begin with `> `, reads none before and none
+  after whatever was typed. So a check that nothing was typed into
+  `dev-menu` at its open menu holds the whole pane to itself (`paneText`
+  read before the test acts and expected equal after), as `chat.spec.ts`
+  does in its three places and `dialog.spec.ts` in its one.
 - **A J in the frame after a panel shut lost the focus.** In a whole run
   `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView`
   failed once, in `chromium-desktop`: after J the row was selected and its
@@ -925,6 +1356,33 @@ What the cases of these waits found of hera and of the fleet:
   that answers and undoes several times, or that follows such cases, pairs
   a device of its own (`fresh`, `pairIn`), and answers a protected poll, which
   is no risky answer of that budget, where it needs more than two.
+- **A 429 that a whole run met, and no run of a file showed.** In the
+  whole run of 2026-11-20 at 01a6eb0, `thePaneTheChatAndTheSessionOpenTheirLaterScreens`
+  of `e2e/item.spec.ts` was answered 429 in the two Chromium projects, twice
+  on the phone, where the case went on, and once on the desktop, where the
+  session's chat then never showed; the two WebKit projects were green. Which
+  call hera refused, and by which limit, that run did not keep. Counted
+  since, by the requests of the page in runs of that file alone, in both
+  engines, and after `dialog`, `digest`, `harness` and `hostile` on one
+  fleet: the case makes eight reads of an item whole, two at each of its two
+  items, the item and the one the pass comes to next, and four at the chat,
+  the chat's item twice, the second asked 32 ms after the first was
+  answered, the next item a third time, and the session's question, which
+  is pinned over the chat; the five cases before it, on the same device,
+  make 23 in a desktop project, the three by a tag among them; and that
+  device's 30 reads a minute never stood below 21, nor the address's 60
+  requests below 48, at the pace of the whole run too. None of those runs
+  was answered 429. So the guard now names each such answer (above, "The
+  fixtures"), and the second whole run of that day said which call and
+  which limit, in `chromium-desktop`: `GET /v1/items/{id}` of the next item
+  of the pass and then of the chat, each refused `rate_limited`, after 32
+  reads of an item whole and 13 of the rows on screen or of a tag by that
+  device in the minute before. It is the device's 30 reads of an item a
+  minute: a whole run at its own pace goes through the file's cases inside
+  a minute in Chromium, and a run of the file alone starts on a full
+  budget. The coordinator ruled it a matter of the product, since John
+  triaging briskly meets it the same way: the redundant reads went (below,
+  "One read of an item for every asker").
 - **The stream's order is by `since`,** oldest first, and a fresh menu or
   dialog has a `since` of its own: which item stands first, and so which
   item a pass moves on to, depends on what the specs before left open. A
@@ -995,15 +1453,22 @@ holds Q27; `theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow`
 holds Q28; and `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind`
 holds Q29.
 
-**No whole run yet.** Every spec has run green by itself, in the four
+**The whole runs.** Every spec has run green by itself, in the four
 projects, each run on a gateway and a fleet of its own. One whole
-`npm run e2e` at the phase's last head, in the four projects on one
-carried gateway and fleet, is the coordinator's to make, and its last
-lines and the breaker's reading go into the phase's record then. Until it
-is made, what this section says of a whole run (how many answers a pane is
-typed, which test stands first in a project, what one test leaves for the
-next) is what is expected of it, read from the specs, and not what was
-seen.
+`npm run e2e`, in the four projects on one carried gateway and fleet, is
+the coordinator's to make, and W2's was made on 2026-11-18, at the merged
+first-use tree (`work/web-first-use` e6a5880, which holds `work/web-app`
+66d0322): 485 passed, none failed and 75 were skipped, in 73 minutes. A
+first whole run the same day, at 3d705d9, ended with 479 passed and 2
+failed: the digit's case, which showed a real fault one frame wide, the
+panel's opener taking the focus back after a key had moved it (mended in
+66d0322; above, "A J in the frame after a panel shut lost the focus"), and
+spike S2's two keepalives in a row, not reproduced since (above, "Two
+keepalives in a row need a fleet that is still for 30 s"). The breaker's
+reading was taken at neither run's end. What this section says of how many
+lines a pane is typed in a whole run is still read from the specs, and was
+counted in no run. W3's own whole run is the coordinator's again, after
+that phase's last task (below, "A whole run with W3 in it").
 
 | No. | The case | Where it went |
 |---|---|---|
@@ -1413,6 +1878,95 @@ holds the device's own stores beside the foundation's, `marks`, `drafts`,
 `outbox` and `timing`. It ends with its pairing, and no store takes a write
 of it after.
 
+**One read of an item for every asker** (`src/core/app/itemReads.ts`; the
+coordinator's ruling R1 of 2026-11-20). hera gives a device 30 reads of an
+item a minute, and one opening had several askers of the same item whole:
+the item's screen, made anew at each opening, for the item it shows and for
+the one the pass comes to next; the questions pinned over a chat; a
+Positron chat's model; and the session, for the tag a chat's path is
+written with. Each asks the session's `whole`, and the session asks hera
+once. A read that is out is shared by every asker that comes under the
+same word, the text cache's epoch and the item's marks, by which each
+judges what comes. And a personal item's copy that landed while hera was
+heard is given in place of a read until something says that the item may
+have changed. No clock says so: hera writes one event for each change of
+an item, under the item's next `rev` (C2.1), and the stream carries every
+event, so a copy at the `rev` of hera's latest word is the item as hera
+holds it. What ends a copy: a snapshot of the item above its `rev`; a
+snapshot marked as superseded, hera's 409 `item_changed`, and a write of
+this device to the item, as it begins and as it is answered; and, for
+every copy, a resync, hera heard no longer or anew, a purge, which the
+page's leaving the front makes, and the session's end. A read that is out
+when one of these comes serves the askers it had and is joined by no later
+one, who begins a read of its own; it leaves no copy, but where a snapshot
+was heard over it and it brings that snapshot's `rev` or above. Nothing
+of it is weaker than a screen's own copies were (`src/core/item/copies.ts`):
+a screen kept its copy by the same rules for as long as it drew the item,
+and the session now keeps it from one screen to the next, 32 at the most,
+in memory only. No Positron item is kept: its text is the text cache's
+alone, under its epoch (C1.6). An answer is still given against the
+version on screen, by that version's digest, and hera judges it (C5.1): a
+copy that hera has since replaced costs a refused answer and never a wrong
+one. The reads kept, each by its rule: the item shown, whose context comes
+only with a whole read (the contracts' `context`); the item the pass comes to
+next, read ahead so that it shows at once (S6.5), once while nothing
+changed; a Positron item for each asker once its read has landed (C1.6);
+and a read again after each of the events above. Counted on
+`thePaneTheChatAndTheSessionOpenTheirLaterScreens` of `e2e/item.spec.ts`,
+in `chromium-desktop` at the whole run's pace: eight reads of an item
+whole before, and four after, the menu's item, the next item of the pass,
+the steward's item and the chat's, each once. So an item opened costs two
+reads, or one where the item was the one read ahead; an item and then its
+session's chat one more, with one for each question pinned over the chat
+that no screen had read; and a pass by Next one for each item it comes to,
+as before. Held by `the reads of a brisk minute` of
+`test/core/item/screenModel.test.ts` (the ruling R3), over a session on a
+scripted hera: one item opened, two reads; ten items by Next, ten; ten
+items opened from the list one after another, ten, where the session
+without its copies made twenty; and the same ten opened again with nothing
+changed, none. The rows' fetch of Positron text is paid from the same 30 a
+minute, one read for all the rows in view and no more often than every 2 s
+while a row's text is still withheld (`src/core/positron/rowFetch.ts`): the
+whole run's minute held 13 reads of the rows or of a tag beside its 32 of
+an item whole.
+
+**A read that hera refuses for its rate is asked once more** (the
+coordinator's ruling R2 of 2026-11-20; `onceMoreAfterHerasWait` of
+`src/core/app/itemReads.ts`). The second whole run showed what a refused
+read did to a screen: the read for the tag of a chat's path was answered
+429, the session gave no tag, and the chat's screen never showed, under the
+line of a device that is offline. A screen's read of an item, the whole
+read, the read for a path's tag and the read of a link's tag, is now asked
+again once where hera refuses it with a 429 that names a wait of 5 s at the
+most (`RETRY_WAIT_MOST_S`; hera's own waits are 2 s for a device's reads
+and 1 s for an address), at the session's first tick at or after that
+wait, the asker waiting meanwhile; every asker of the read shares the one
+second try. Where the second try is refused too, or hera asks for a longer
+wait, the read ends with nothing and with hera's own `error.reason` as it
+stands, `Too many requests: wait 2 s.`, which the asker puts on the
+session's passing line where John is looking at what it asked for: the
+item's screen for the item it shows, the questions pinned over a chat, and
+a Positron chat's own read; never for the item read ahead, which he did
+not ask for. `tagOf` gives its caller that line in place of
+`Offline: that item opens when hera answers.`, which stays the line of a
+read that got no answer. Before, a whole read waited out every 429 without
+end and said nothing, and the read for a tag gave up at the first. No write
+goes through the rule: a write that hera refuses is John's to send again.
+The rows' fetch of Positron text keeps its own pace and its own wait
+(`src/core/positron/rowFetch.ts`). What the rule leaves: a link's tag that
+hera refuses twice still reads `Offline: that item opens when hera
+answers.`, since what a link came to has no member for hera's line; and an
+item whose whole read ended so shows its snapshot, with no context, until
+it is opened again or something says that it changed. A read that ended so
+does not spend the screen's asking of its item for good (the review of the
+mend, F1): the item's screen keeps that the read is owed, and asks once
+more when the pass comes to the item, by the coming alone, so that an item
+read ahead and refused shows whole when John reaches it, and neither a
+timer nor an item that stays on screen asks a device past its rate again.
+The questions pinned over a chat are asked anew when they are pinned anew
+or change, as before. And no read is sent once the session has closed,
+the second try of one that waited among them.
+
 **The two tab rules** (7.8). W2 adds two coordinations between the tabs of
 a browser. The flush of the outbox runs under the exclusive Web Lock
 `outbox`, so that one tab sends an entry and a tab whose turn comes second
@@ -1478,9 +2032,9 @@ pages of one browser, here:
 | `theDeviceIsInFrontWhileAnyTabIsVisible` | tabs | presence's one voice, by the lock `front` and the channel `inbox`, read from what each page reported, since no call of the gateway returns a device's presence | all four |
 | `eachTabHasItsOwnStreamAndItsOwnHolding` | tabs | 7.8's limit, so that nobody takes it for a fault: every tab holds its own stream, and the holding of arrivals is each tab's own | all four |
 
-A whole run has one fleet, and is expected to take more than an hour over
-the four projects; none has been made yet, and it is the coordinator's to
-make at the phase's last head (above, "No whole run yet"). At the phase's
+A whole run has one fleet, and W2's took 73 minutes over the four
+projects: it is the coordinator's to make, and was made once the phase had
+ended (above, "The whole runs"). At the phase's
 end the specs were run in parts, each with a fleet of its own: for each
 project the specs that use the fleet in two runs, in their order, and the
 others (`gallery`, `look`, `pair`, `policy`, `smoke` and the spikes) in
@@ -1512,10 +2066,10 @@ is owed before the merge:
   `part`; and the end-to-end cases of the reviews' list that went to it
   (above, "The cases the reviews' fixes owe, by number").
 - **Before this branch is merged into the first-use line.** The one whole
-  run of the end-to-end specs, on one carried gateway and fleet, which is
-  the coordinator's (above, "No whole run yet"). The three cases that were
-  owed before the merge, 6, 7 and the focus half of 14 of that list, are
-  built.
+  run of the end-to-end specs, on one carried gateway and fleet, which was
+  the coordinator's, and is made (above, "The whole runs"). The three cases
+  that were owed before the merge, 6, 7 and the focus half of 14 of that
+  list, are built.
 
 And what the phase found and did not settle, each recorded where it was
 found:
@@ -1534,8 +2088,9 @@ found:
 - The outbox is read at every tick of a visible tab, three read-only
   transactions a second; folding them into one, or a notice between tabs,
   is parked for the parity pass.
-- A pane shows some eighteen typed lines, and a whole run would type 27 or
-  28 into `dev-prose` and 24 into `dev-positron`: no check of a session's
+- A pane shows some eighteen typed lines, and a whole run of W2's specs
+  would type 26 to 28 into `dev-prose` and 24 into `dev-positron`, to which
+  W3's add 48 and 16: no check of a session's
   pane counts its lines any more (the pre-flight ruling A8; above, "A pane
   shows some eighteen typed lines").
 
@@ -1556,6 +2111,651 @@ name, and what he finds wrong is fixed in the next phase.
 | 3 | Open `dev-menu`'s question and answer it by a tap | The strip reads Answered, with the option's key, `dev-menu` and Undo, and then Recorded; the session's pane has taken the answer | | |
 | 4 | Have the session ask it again (`dev-fleet menu dev-menu`), answer by a tap, and tap Undo inside the hold | The question is back on screen with its options, and its pane is untouched: the menu still stands there | | |
 | 5 | Swipe a routine row to the right, to its end, and read the label before lifting the finger | Before the finger lifts, the row's edge names the answer the swipe would give: its key, its words, and the star where hera recommends it | | |
+
+## W3: what is built
+
+W3 is the plan `docs/superpowers/plans/2026-11-17-web-client-chat.md`: the
+chat with a session, and the handover of what the chat showed, on W2. This
+is the phase as its twenty-two tasks left it, under the rulings that its
+pre-flight made of the plan against the code as W2 had built it. A chat is
+an item: it opens at the item's route by its tag, stands in the pass that
+the item's screen walks, and the item's screen draws the chat's screen in
+its own place for an item of kind `chat` (`src/ui/chat/ChatScreen.tsx`),
+where W2 drew the screen a later plan fills. What a chat is, which messages
+it lists and what a send does are core's (`src/core/chat`), which compiles
+without the DOM; the components draw what core gives them and keep no rule.
+
+**The chat's screen** (`src/ui/chat`; the system design's S7.2 to S7.7; the
+design's section 8, the Chat row). Its bar holds the way back, the title,
+the Pane control, which pushes W2's screen for a later plan, and `Open in
+New Window`, an anchor at the chat's own address (D14, 7.8). The list is the
+chat's entries, oldest first (`entries.ts`): a message of the agent's as
+Markdown where its format says so, under the session's title, folded past
+its first lines with Show more unless it is the agent's newest, and the
+question it ends with set apart; a message of John's with hera's delivery
+line under it, shown as hera composed it, with Undo while the strip's Undo
+is that message's hold and Send again where hera offers it
+(`listControls.ts`); the dividers of a session started again and of a fresh
+context; the lines of input from outside the chat; and the agent's live
+line. The pinned bottom (`ChatBottom.tsx`) is the open questions of the
+chat's session, each on the item screen's own panel and collapsed while
+John writes (`questions.ts`, `pinned.ts`); the chat's chips, hera's words
+for the newest question; John's own quick replies, a strip that draws
+nothing while his list is empty; the composer, a `textarea` of one to six
+rows, with Send and one line under it for the last send or the connection;
+and Done for now or Next. A chat that takes no text shows hera's reason
+under `Answer in the pane`, with the Pane control. hera's two questions
+before a message goes, `Send as a command?` and a steward's control by what
+it does, are a confirmation over the chat (`over.ts`,
+`ConfirmDialog.tsx`). The keys are the key map's (`src/core/app/keyMap.ts`,
+`chatKey` of `src/ui/keys.ts`): Cmd-Return or Ctrl-Return sends, with Shift
+it sends and goes on, and of the bare keys a chat has J and the down arrow,
+C, P, E, Z and Escape and no other, so that no key answers a question
+pinned over the composer.
+
+**A chat's messages are in memory** (the design's 7.3; `model.ts`). No
+store holds a message that hera served. A chat is read from hera when its
+screen shows it, a page of 200 messages, and the page before the oldest
+message when John's own scroll brings the list within 200 CSS pixels of its
+top; the stream's messages join an open personal chat by id and `rev`; and
+after a resync the chat is read again. Of a personal chat the stores hold
+its draft (`drafts`), the seq of the last message seen (`marks`) and its
+own messages that wait (`outbox`). A chat for which no page has come since
+the page was loaded is not listed: it shows no message, reads `Offline:
+opens when hera answers` under its composer, and takes no send.
+
+**The handover** (the design's 7.7; C3.4, CC-74), which is safety-critical:
+a message, a chip's word, a quick reply and a Send again each name the
+newest agent message that the list showed when John tapped, so that hera
+types his words only under the question he had read. Where the value is
+read: from `DrawnList` (`src/core/chat/drawn.ts`), the record that the list
+component writes in a layout effect after every render of it that reached
+the DOM, and never from the model or a store; at the tap, synchronously,
+before anything is awaited (`atTap` of `src/ui/chat/tap.ts`). What a tap
+took is a `ShownAtTap`, a type that `DrawnList.takeAtTap` alone makes and
+every send takes, so that an id read anywhere else does not compile as what
+a message names (`test/types/tap.typetest.ts`; the scans `shown-name`,
+`tap-take`, `tap-await` and `tap-cast` of `test/policy/scan.ts`). The value
+stays with the message from that moment:
+in the request, in a confirmation's second send, and in the outbox entry of
+a message that waits, whatever the chat lists by then. A text that came
+back to the composer and is sent from it again is a new tap. The key
+`shown_message_id` is always sent, with an id or an explicit `null`, and a
+chat that is not listed gives no tap and so sends nothing.
+
+**Sending** (S7.4; the design's 7.5; `model.ts`, `answerFlow.ts`). hera's
+202 puts John's message into the list in its hold, with `Message to` and
+the chat's title on the strip, whose Undo puts the text back before what
+the composer holds. A message that hera did not answer for waits in the
+outbox, a personal chat's alone and one John confirmed nothing for, under
+`Queued: sends when hera answers`, and goes by itself, under the lock
+`outbox`, when hera answers within 600 s of its tap; older, its text goes
+back to the composer. A failed call is read in one place, the flow's
+`call`.
+
+**Where the list stands** (S7.2; `src/core/chat/scroll.ts`,
+`src/ui/chat/listScroll.ts`). `ChatScroll` is the native rule, carried rule
+for rule: a list at its end keeps its newest message in sight as messages
+join and as the bottom, the keyboard and the window change; a list John has
+scrolled back is left where he reads; a chat opens at its first unread
+agent message, or at its end. `ChatList` is the browser's rule around it,
+built against the native Mac build's fault, a scroll target put back after
+a scroll by wheel so that a click missed Send again. The scroll is two
+assignments and no other, both in the one adapter (`listScroll.ts`, the one
+file under `src/ui/chat` that assigns `scrollTop`; `scanChatScroll`). A
+move, to the list's end or to the top of a message's row, is made at once,
+in the task that decided it, or not at all: it is refused while John
+scrolls, never kept for later and never animated. And the place kept: when
+content above what John reads changes height, the offset is moved by
+exactly that much, so that what he sees stays where it was. No style of the
+chat sets `scroll-behavior`, and the list sets `overflow-anchor: none`, so
+that both engines do the same. The height that an on-screen keyboard leaves
+is `--vvh`, written by `src/ui/viewport.ts`.
+
+**A Positron chat is in memory only** (C1.6; P9, extended to a chat). Its
+messages, and the chat itself read whole, are held by its model alone and
+only while the page may show Positron text; what hera served of it goes at
+every purge, when the page is hidden, at `pagehide` and `freeze` and after
+ten idle minutes, and is read again when the page may show it. No store is
+read or written for its composer, and no message of it ever waits in the
+outbox: one that could not be sent stays in the composer under `Not sent`,
+kept with its id, so that the same text goes again under it. Its screen and
+the page are titled `Positron item` whatever memory holds, and the stores
+hold of it the seq of the last message seen and nothing else. A personal
+chat whose session moves to the Positron group has its stored draft and its
+waiting messages taken out of the stores by the cache's own write of that
+snapshot, in the same transaction (`src/core/store/cache.ts`), and its
+texts go back to the composer, in memory.
+
+**The chats of a pairing** (`src/core/app/session.ts`,
+`src/core/chat/sessionChat.ts`). The session keeps one model for a chat in
+a tab, hands the stream's messages on to it, and drops what hera served of
+every Positron chat at a purge. `Chat with the session`, on the menu of
+every item that is no chat and whose asker has a session, is `POST
+/v1/chats`. A held Chat pushes its chat over the item, and its Undo returns
+to the item. Next and Done for now go back, where the chat was pushed over
+an item's screen (the entry's own word `from`), and else on through the
+pass (`goOn.ts`).
+
+**What the pre-flight ruled.** The plan was written before W2 was built,
+and these rules stand over its text wherever the two differ:
+
+- D2, as John reversed it on 2026-11-18: John's own typed words for a
+  Positron chat, the composer's text and what came back to it, stay in the
+  page's memory through a purge, and go at a reload and when the chat's
+  screen closes. What goes at every purge is what hera served. No text of a
+  Positron chat reaches a store either way.
+- D3: text that returns from the outbox to a composer comes with its
+  message id. A send of exactly that text goes under that id, with the new
+  tap's value, so that hera takes a message once though a call that
+  returned nothing may have been taken; an edited text takes a new id.
+- D4: one clock for the whole bottom (`still.ts`). Every control there that
+  starts a write, a pinned option, a chip, the leaving, a confirmation's
+  Send, takes nothing for the settle time, 300 ms, after anything in the
+  bottom came, went or changed. Send is not held by that wait: its control
+  is John's own text's. It waits a settle time of its own only after the
+  model itself joined a text to one the composer held (below, "What the
+  fix wave changed"). The list's write controls wait in the same way, and
+  anew whenever the screen itself moves the list (`listControls.ts`).
+- D5: what stands above the chat's list takes no room from it. The strip is
+  laid over a room of its own between the bar and the list, as tall as the
+  strip at its tallest, so that none of its steps changes the list's box,
+  and the line under the composer has the constant room of one line.
+- D16: Done for now from the stream is a row's write, in the row's menu, by
+  the trailing swipe and by E, and is none of the row's own buttons; E makes
+  it only with the focus inside the selected row and the row in view.
+- D32: the rule of who scrolls goes beyond the plan's words, `every scroll
+  event the screen cannot prove its own is John's`, in two places, both
+  found by the scroll's end-to-end cases and accepted as built. The
+  browser's bound of the offset, after a layout that left the list beyond
+  its new end, is an event the screen takes for its own, on the proof
+  `boundBy` gives and no wider; and John's own act on a control of the list
+  ends his scroll, so that the list goes to its end at Send again.
+
+**What the fix wave changed.** A review of the whole branch, after the
+phase's last task, left 19 findings and 26 minors standing, and a fix wave
+mended all but what it parked by name (below, "What W3 leaves"). The rules
+it changed, each under the ruling that made it (W1 to W24), which stand
+over the paragraphs above wherever the two differ:
+
+- **A message that may have reached hera is marked so as it is queued**
+  (W1). The outbox's record of a chat message carries `tried` from the
+  write that makes it wherever the message was POSTed and got no answer,
+  or goes under an id that went out before; only a new id refused at the
+  tap for being offline is unmarked. A marked message never moves to a
+  stored draft at its expiry: it waits for its chat's composer, and goes
+  again under its id.
+- **A kept id stays kept through every refusal that is not hera's word on
+  the message itself** (W2; `bindsNothing` of `answerFlow.ts`): a proxy's
+  refusal, and hera's own 401, 429 and 5xx, which it raises before it
+  looks the id up.
+- **One tap, one word** (W3). A send that was taken is a move of the
+  bottom though the bottom's face is what it was, so a second tap of a
+  double tap on a chip takes nothing; and hera's chips take nothing while
+  the list shows a message of John's in its hold (`showsAHold` of
+  `entries.ts`, `chipsWait` of `replies.ts`), as his own strip of replies
+  does.
+- **Two windows** (W4). A message this window queued that another window
+  of the device moved out of the outbox, at its expiry or because hera
+  refused that window's send of it, comes back to the open composer with
+  its id, under `Not sent` with its Send: at once where the stored draft
+  shows the other window's move, and else at the next page of the chat
+  that does not list it. One that the other window sent is not put back.
+- **The first read of the stored draft costs nothing** (W5). What the
+  composer takes before a chat's stored draft has been read, a text handed
+  back, an Undo's text or John's own first key, stands before the stored
+  draft, each on its own lines, and the store is written once after the
+  read; a kept text that hera then lists leaves the composer's head.
+- **What moves the bottom** (W6 to W9). Beside what D4 names: a kept model
+  taken by another screen (`drawnAnew`); a new newest message of the
+  agent's, so that a chip and a quick reply wait before they name it; the
+  composer's rows where the model changed them; and, of a pinned bar, the
+  offline line's coming and going and each option's and each escape's
+  being enabled and its reason (`barFace` of `questions.ts`).
+- **Send waits after a join** (W7). Where the model puts a text into a
+  composer that holds text, a text handed back, an Undo's, a chip's word
+  that stays with John, or the stored draft joined at the first read, Send
+  and both of its chords take nothing for a settle time of Send's own
+  (`view.sendWaits`), so that a press aimed at John's words alone does not
+  send the joined text.
+- **The list's write controls wait whenever a row stands elsewhere** (W10).
+  The adapter measures the rows' places after every step and tells the
+  controls once where a row drawn before and after stands elsewhere or the
+  list's box changed (`placesMoved`, `boxChanged` of `listControls.ts`),
+  the browser's own bound of the offset among the causes; a scroll of
+  John's tells nothing but a changed box. They also wait whenever the
+  bottom's clock moves (`follow`).
+- **Whether John writes is core's** (W11; `src/core/chat/writing.ts`,
+  `src/ui/chat/part.ts`). The composer's focus begins it; a press or the
+  focus elsewhere ends it; a press or the focus on the bottom or on a
+  write control of the list (`data-part`) changes nothing, so that a
+  pinned option, a chip, Send again and a message's Undo are taken while
+  the panels stay collapsed. After such a press the panels stay collapsed
+  until John presses or focuses elsewhere. The residual round changed
+  three of its rules (below, E1 to E3).
+- **The pinned panels scroll in a region of their own** (W12; `chat-pins`,
+  `src/styles/chat.css`). The list keeps at least 4.5rem, the bottom takes
+  what it needs up to what is left, and the region with the pinned panels
+  gives up the rest and scrolls in itself; the chips, John's replies and
+  the panel with the composer, its line and the way out never scroll.
+- **A confirmation asked behind a pinned question's sheet is cancelled**
+  (the minor m26; `behind` of `over.ts`), as under the cover, and is not
+  drawn later where the sheet stood.
+- **A Positron chat's model lets go of everything as it is closed** (W13),
+  what hera served and John's words alike, and the session closes each
+  model guarded. The composer's draft write asks the session's snapshot
+  too, the model itself takes a turned chat's draft out of the store, and
+  the chats hear of a change though a step before them threw (W14).
+
+**The residual round.** The wave's four slices were each reviewed again,
+and one more slice, E, built what those reviews left (rulings E1 to E12).
+What it changed:
+
+- **A press held on a control keeps John writing through WebKit's blur**
+  (E1). While a pointer is down on the bottom or on a write control of the
+  list, a blur of the composer to elsewhere or to nothing, and a focus
+  elsewhere, end writing no more; at the release nothing ends it by
+  itself. In Safari on a Mac a press on Send again or on a message's Undo
+  was taken by nothing before, and for an Undo the hold's seconds ran on.
+- **A press elsewhere ends writing only where the composer has not the
+  focus** (E2). While the composer keeps the focus the blur decides: on a
+  desktop the blur follows the press, and on a phone a touch on the list,
+  which leaves the field focused and the keyboard up, opens no collapsed
+  panel out under the finger. No browser of the fixture fleet shows a
+  finger with a keyboard up: the proof on a real phone is John's own row
+  (below), scrolling the list by touch with the composer focused and a
+  question pinned.
+- **A pointer lifted outside the chat is noted as down no longer** (E3).
+  Core forgets the pointer when the composer takes the focus and at the
+  next press, and the chat's screen hears `pointerup` and `pointercancel`
+  on the window for as long as it stands.
+- **A closed Positron chat's model keeps none of hera's chips' words and
+  no agent message's id** (E4): what a move of the bottom is judged by is
+  set again from the emptied drawing at the close.
+- **A message the other window sent and John undid there goes again under
+  a new id** (E5). hera's page is asked at every departure of a queued
+  message, also where the composer or the stored draft already shows the
+  words; where hera lists the id the pair is let go, and the words of an
+  undone message stand in the composer with no id and no line; where it
+  lists no such message the pair stays, and a tried message goes again
+  under its own id. While that page does not come the connection's line
+  is the newer of the two lines under the composer, and `Not sent` with
+  its Send shows once hera answers.
+- **The page asked to judge a departure joins the chat's list** (E6), as a
+  message of the stream does, and costs John no earlier page he had read
+  back to; a page asked for any other reason is the chat anew, and a read
+  that failed runs again as what it was asked for.
+
+It also added the cases that the second reviews found wanting, each seen
+to fail with its rule taken out of a scratch copy (E7 to E11): W4's rule
+that the stored draft shows the other window's move, where this window's
+read of the chat fails; the composer's rows alone moving the bottom, and
+Send's own wait in the view; a scroll event handed on as John's only
+where the rule reads it so; a Positron chat's close by the session's
+snapshot alone, with its confirmation and its lines, and the purge's read
+of a chat that turned personal; each clause that ends a departure; and
+what the model notes of a message as the outbox takes it, where one line
+that no order of events reaches went. And two browser cases assert what
+their rulings ask (E12): the held press on a pinned option reads that the
+pane says once what it took, and the Positron chat's proof searches the
+dump's text for each id, so that a key of an object is found too.
+
+What was seen in a browser, each file run by itself at background
+priority, on a fleet of its own: `chat.spec.ts` in `webkit-desktop` and in
+`chromium-desktop`, 17 passed in each, the four held presses among them;
+in `webkit-phone`, 11 passed and 6 skipped, the desktop's; `chat-scroll.spec.ts`
+in `webkit-phone` and in `chromium-phone`, 11 passed and 2 skipped in
+each; and `chat-positron.spec.ts` in `chromium-desktop`, 4 passed.
+`tabs.spec.ts` stages two tabs for an answer and none for a chat's
+message, and was not run. The round parked three matters by name (below,
+"What W3 leaves").
+
+**How it is held.** `npm test` runs 2,713 tests in 112 files, the Swift
+chat cases that have a web counterpart among them, each under its Swift
+name: `test/PORT-LEDGER.md` has a row for every Swift chat test file, says
+which cases have none (the row `ChatModelContractTests.swift`), and marks
+`SessionChatContractTests.swift` `part`, one test of it owed to W4. The
+fix wave's unit cases, which are this client's own and no Swift file's,
+are noted in the rows whose blocks hold them. The scans and the type tests hold the handover and
+the scroll as rules of the source. The end-to-end specs run against the
+fixture fleet, whose router copy must carry the handover (above, "The
+chat's harness"): the harness's own proof (`chat-harness`); the chat's rows
+of phase 2A and the handover's rows (`chat`, `handover`,
+`zzz-handover-rows`), with their table above ("The W3 runbook rows"); and
+the scroll and a Positron chat, here. `AGENT_INBOX_DIALOG_COMMIT=<id> npm
+run e2e -- e2e/chat-positron.spec.ts` runs the last, in under two minutes a
+project as its task timed it, and in two and a half at background priority
+on a loaded machine.
+
+| Test | Spec | What it holds | Projects |
+|---|---|---|---|
+| `afterAWheelScrollAClickOnSendAgainHitsSendAgain` | chat-scroll | the plan's Review Focus 4, in `dev-menu`'s chat made long, its menu answered in the pane: Send again under a held message is brought to the middle of the list by the wheel; a message sent from a second tab joins at the list's end, typed into the session, and the session's reply after it; the list's offset and Send again's box are what they were, to the pixel; a click at the place noted before the messages joined hits Send again, once; and the list goes to its end by that act of John's and keeps it through the message sent again and its reply | desktop |
+| `afterATouchScrollATapOnSendAgainHitsSendAgain` | chat-scroll | the same by a finger's scroll and a tap | phone |
+| `aScrollByKeyIsJohnsToo` | chat-scroll | PageUp on the focused list scrolls it back, and a message that joins then moves nothing | desktop |
+| `aMessageThatJoinsUnderJohnsFingerDoesNotMoveTheList` | chat-scroll | a finger comes down on a list at its end and rests: a message joins, and the list's offset is the same while the finger is down and after the lift, no move having been kept for later | phone |
+| `aChatSeenWholeOpensAtItsEndAndKeepsItsEndInSight` | chat-scroll | a chat seen whole opens at its end, and a message that joins is brought into sight; with the composer focused and the window made 480 CSS pixels tall, the on-screen keyboard's stand-in, the root says that a keyboard is open, the list is shorter with its end in sight over the pinned bottom, and the composer, Send and the bottom end within the window; taller again, the list is as tall as it was and at its very end | all four |
+| `aChatOpensAtItsFirstUnreadMessage` | chat-scroll | with the mark of the last message seen set back to the tenth of thirty messages, the chat opens with the first message above the mark at the list's top, within 2 CSS pixels, and not at its end; a message that joins leaves the list there | all four |
+| `thePinnedPanelsScrollInThemselvesAndTheComposerStaysInThePane` | chat-scroll | the fix wave's W12, in a window 390 by 480 with one question pinned whole and no field focused: the composer, Send, Done for now and the whole bottom stand within the chat's pane, the list keeps its least height, 4.5rem, and ends where the bottom begins, the pinned panels hold more than their region shows, and the question's last option, scrolled into the region, shows as much of itself as the region can show and takes a press at the middle of what shows; the same with the composer focused and the question collapsed | phone |
+| `focusingTheComposerBringsTheEndIntoSight` | chat-scroll | a list scrolled back by the project's gesture goes to its end when the composer takes the focus; that a send's own act does the same is the two cases of Send again | all four |
+| `thePlaceIsKeptWhenEarlierMessagesComeAbove` | chat-scroll | scrolled by the project's gesture to within 200 CSS pixels of its top, the list asks for the page before its oldest message; once that page's twenty messages are drawn above, the message that stood first stands where it stood, within 1 CSS pixel | all four |
+| `aShowMoreWhereJohnReadsLeavesTheReadingInPlace` | chat-scroll | a folded message of twenty lines opened by Show more where John reads: its top and the list's offset are what they were. No delivery line changes under it in this case | all four |
+| `theUndoStripMovesNoSendAgainOfTheList` | chat-scroll | the pre-flight ruling D5, under the stopped clock and a hold, with the list away from its end and Send again in view: the session's question is answered on the panel pinned over the composer, and through every step of the strip, its coming with Undo, the bar of its hold, Undo gone, the outcome and its emptying, each read at the change of the document, Send again and the list's offset stand where they stood | all four |
+| `theChatIsLaidOutAtTheThreeWidths` | chat-scroll | section 8's widths: in one column the chat is the window above the bottom navigation, and no stream is drawn; at 800 the list and the detail, the chat in the detail; at 1,440 the sidebar beside them; at each the pinned bottom ends within the window, the list ends where the bottom begins, and the document is no wider than the window | all four: one column in the phone projects, two and three in the desktop ones |
+| `aChatOpensInASecondTabByItsTag` | chat-scroll | 7.8 and D14: `Open in New Window` is an anchor at the chat's own address, `/item/` and its tag, opened apart; a second tab at that address lists the same chat, and a message sent in the first shows in the second; after Done for now in the first, a third tab at the address reads the chat still, by its tag, with Next; and the session's next question brings the chat's row back | all four |
+| `noTextOfAPositronChatOutlivesItsScreen` | chat-positron | P9, extended to a chat, in `dev-positron`'s chat, opened from the menu of a question declared for the session: the screen and the page are titled `Positron item` and the screen says the chat is a Positron one; a message of John's shows with one of hera's lines under it, and the session's reply joins under the session's title; with half a message left in the composer, the history's entry holds the chat's id and the client's own word `from` alone, and nothing the page keeps holds a word; after a reload the chat lists nothing, reads `Positron item` and has an empty composer until its text is read again, and the dump holds no word of the messages, of the half-written one, of the question, of its options, of the session or of that session's pane, no text of a message of the agent's that the list drew before the reload, the session's `Noted.` among them, and no id of a message it drew, under a URL that is `/item/` and 16 hex, with no draft and no waiting message of the chat; read again, the chat lists its messages, and of the chat the page keeps the mark of the last message seen, a seq and a time | all four |
+| `hidingThePageDropsAPositronChatsText` | chat-positron | the cover and the purge (section 8; the pre-flight ruling D2): with the chat's messages on screen and half a message in the composer, the page is hidden: it is covered, the chat lists nothing, no message is in the document, no word of one, of the question or of the session is drawn or kept, nor a text or an id of a message that the list drew, and through two of the page's ticks no text is asked for; shown again, the chat lists nothing until the read it then makes has brought its text back, with John's own half-written message in the composer still; listed anew, it opens as a chat opens, the list at its end with the session's reply in sight | all four |
+| `offlineAPositronMessageStaysInItsComposer` | chat-positron | C1.6 for a message that cannot be sent (the pre-flight ruling D30): the message's own request is cut on its way, hera in reach otherwise and the page never hidden: the chat stays listed, the text stays in the composer under `Not sent`, and neither the outbox nor the drafts hold anything of it; out of hera's reach, which hides the page for a moment, the chat is not listed and reads `Offline: opens when hera answers`, John's text is in the composer still, and a tap on Send sends and keeps nothing; in reach again the chat lists and nothing is sent by itself; Send then sends it, once, under the id its first send gave it, and each request names what the document listed at its own tap, the tap on a chat not listed having named nothing | all four |
+| `aPinnedPositronQuestionIsAnsweredOnlyOnceItsTextIsRead` | chat-positron | 7.6 for a Positron question pinned over the composer: the panel reads its question whole by itself, and while that read is held back it reads `Positron item`, with no question and no option, and nothing is written; its text read, a tap on option A is taken by hera, 202, by the path `screen`, with a digest of 64 hex that is the client's own of the item as hera served it whole; the session's pane takes the answer once, and the guard holds no violation | all four |
+
+What the Positron chat's tests found of hera, of the fleet and of the page:
+
+- **A message of John's closes his session's declared question.** hera
+  takes the newest message that John sent in a session's chat after a
+  declared question of that session was asked for his answer to it, in his
+  own words (`gateway/agent_inbox/declared.py`, "John's own words"): the
+  question's item is closed as answered, and its panel over the composer
+  reads what it resolved on. The way into `dev-positron`'s chat is the menu
+  of a question of the session's, so each test declares one, and the three
+  that send a message end with their question closed so; the fourth answers
+  its own on the pinned panel.
+- **`dev-positron` replies `Noted.` to every message,** a moment after the
+  message is typed into its pane, and that reply joins its chat as a
+  message of the agent's.
+- **What is searched for in what the page keeps** (`keepsNoWord`). The
+  words of the file's own messages, question and session, in the dump's
+  text. Each line of the session's pane as a stored message would hold
+  it, without what the pane's program draws before it (`> ` before a typed
+  line, the bullet before a response, the composer's prompt): the raw
+  lines, with those prefixes, could match nothing. The text of each
+  message of the agent's that the list drew, read off the document before
+  the reload and before the hide, whole and line by line; and the id of
+  every message it drew, in every string of the parsed dump, a record's
+  key among them, and in the dump's text as it stands, where a key of an
+  object is found too, an id being the surest sign that a message was
+  stored.
+  A line or a text is searched for as JSON writes it, so that a quotation
+  mark or a backslash in it hides nothing; one shorter than ten
+  characters, as `Noted.`, is searched for as a whole string, since so
+  short a text may stand inside another's words. Two of the pane's lines
+  are left out by name, being the fleet's and no session's: the lead of
+  every declared question's response, `Declared by the development
+  fleet.`, which a personal session's question holds too and the page may
+  rightly keep of it, and the composer's footer. Planted in a store, the
+  session's `Noted.` and the id of a drawn message each turned its case
+  red.
+- **A message's request can be cut by itself.** `goOffline` hides the page
+  for a moment, which purges, so a Positron chat is not listed after it. To
+  see a message that hera did not answer for in a chat that is listed, the
+  test cuts the POST of the message alone, by a route of its own, and takes
+  Chromium's line for it out of the guard with the lines of `goOffline`.
+- **The marks hold two records of a chat.** The item's screen notes that
+  John opened the chat, `opened:` and its id, and the chat's screen the last
+  message seen, `seen:` and its id, a seq and a time; the second is written
+  once the chat is first drawn listed with a message in it, so a chat that
+  listed none then has its mark at its next opening.
+- **What a field holds is no markup.** The composer's text is the field's
+  value, which the document's markup does not hold: the hidden page's
+  drawing is searched for hera's words, and John's own half-written message
+  is read off the composer.
+
+**A whole run with W3 in it.** W3's own whole run is the coordinator's to
+make, after this phase's last task and its fix wave (above, "The whole
+runs"). Read from the specs as the fix wave leaves them, W3 adds 164 tests
+to a whole run's count and 40 to its skipped: in each project five of
+`chat-harness`, four of `chat-positron` and six of `handover`; eleven of
+`chat-scroll` and eleven of `chat` in a phone project, ten of
+`chat-scroll` and seventeen of `chat` in a desktop one; and the six of
+`zzz-handover-rows` in `chromium-desktop` alone. By the times their own runs took, four of the six
+files add some 26 minutes over the four projects (`chat` ten, `handover`
+six, `zzz-handover-rows` three and `chat-positron` seven); the harness's
+twenty tests and the scroll's forty were not timed apart. With W2's 73
+minutes, a whole run of the three phases is expected to take close to two
+hours. The fix wave ran its files one at a time at background priority on
+a loaded machine, where `chat` took three and a half minutes in a phone
+project and six in a desktop one, `chat-scroll` four to six in a phone
+project, and `chat-harness` under a minute.
+
+`chat-positron.spec.ts` leaves `dev-positron`'s chat in the unread stream,
+in its rest run, as a Positron row: hera made the chat for the file's
+first call, each message and each reply keeps it there, nothing leaves it
+by Done for now in any project, and the gateway keeps its store across the
+fleet's resets. Every page loaded at the stream after that file reads the
+row's text once where the row stands in the list's box, one `GET
+/v1/items?ids=` at the first tick after `live`. The look's idle case, which
+runs after every ordinary file of its project and allows no request at
+all, gives a page that has gone live the rows' pace and two ticks before
+it listens (`ROWS_TEXT_MS` of `e2e/look.spec.ts`), and still allows
+nothing after: seen green after `chat-positron.spec.ts` on one fleet, in
+`chromium-phone` and in `chromium-desktop`, the two files named in one
+invocation with the look's other tests left out by `-g`.
+
+Of hera's typed operations, which it paces by device and counts across
+devices for its breaker (30 in a minute, 300 in an hour), W3's ordinary
+files make some 32 to 35 in a phone project and 38 to 41 in a desktop one:
+one of `chat-harness`, four of `chat-positron`, nine of `chat-scroll`,
+eight of `handover`, and ten to thirteen of `chat` in a phone project and
+sixteen to nineteen in a desktop one, as its three sends that hera refuses
+with a 422 are counted or not. The four of a desktop project that the fix
+wave added are its held presses: an answer of `dev-menu`'s menu, a chip's
+word, a Send again and a message that is undone; the Send again's case
+sends a message of its own besides where the chat holds none that was not
+sent, as in a run of that case alone. The budget of a project's ordinary
+W3 files, 40 by the pre-flight's D18, is 44 in the two desktop projects by
+the fix wave's ruling W21.
+`zzz-handover-rows` makes ten more in `chromium-desktop`. That is some 150
+to 162 in a whole run, each test on a device of its own where it makes more
+than two in ten seconds. W2's own count has not been measured, so the
+margin under the hour's 300 is an estimate, and the breaker's reading at
+the end of a whole run is the coordinator's to take.
+
+### What W3 leaves
+
+By the plan that takes each (the plan's Appendix B, and what the pre-flight
+parked by name):
+
+- **W4, the dashboard.** The pane behind the chat's Pane control and behind
+  a pinned question's Pane: W3 pushes W2's screen for a later plan, a
+  pinned question's with the chat's id as its item and the asker's session,
+  so that the pane's host is the fleet's to give. Starting a chat from the
+  Fleet's rows and the conductors' list, by the session's `startChat`
+  (`SessionChatContractTests.theConductorsOpenTheirsTheSameWay`). The
+  pinned questions on a session's and a steward's detail, by
+  `OpenQuestions`. A session's detail in P9's end-to-end test.
+- **W5.** History's rows of a chat (`Done for now` with its time,
+  `Answered 3, then chat`). Health's `Capabilities` line with `Handover`
+  (`HandoverWireContractTests.theCopysSixthMarkerReadsFalseWhenAbsentAndIsNamedLast`).
+  The key map's sheet, which names Cmd-Shift-Return. The editor of John's
+  own quick replies in Settings: the strip is built, and draws nothing
+  while his list is empty. The design's 9.3 test of a tab with something to
+  lose, which a chat's composer that holds text is.
+- **W6.** A chat's notification and its reply from a card, which names no
+  message (C7.3).
+- **The plan that builds `security/`.** The journal that records a
+  message's and a Send again's id, which the chat's endpoints name.
+- **W7, the parity pass.** Every row of the ledger that this phase left
+  `part`, and each of these, parked by name with what would bring it
+  forward:
+  - A scroll of John's that no input told of, no wheel, touch or key in
+    the 200 ms before, whose new offset is first read by a commit that also
+    changes what the list draws, is answered with a move to the end, by the
+    native rule's own branch. It is brought forward by John's report that
+    the list jumped to its end while he dragged the scroll bar, or while a
+    screen reader moved it.
+  - Under 700 the freshness line, the notice line and a failed pairing's
+    line stand in flow above the chat's list, as above the item's panel
+    with the context behind; the strip, the one part that steps while John
+    reads, has its constant room.
+  - The strip's constant room while the on-screen keyboard is open, when a
+    phone's list is short: a finding for John's row, step 2.
+  - The composer growing by rows while John types moves the pinned panels
+    above it.
+  - A chat opened from an item after the pass had moved on returns, by
+    Next, by Done for now and by a held Chat's Undo, to the route's item on
+    a new pass, and not to the item it was opened from.
+  - A chat beneath a pane or a session's detail is unmounted, and made
+    anew at the return: a Positron chat's half-typed text goes when such a
+    screen is pushed over it, as John's ruling allows (gone when the chat's
+    screen closes); a personal chat's draft is stored, and returns.
+  - Done for now's trailing swipe and full swipe on a chat's row, in a
+    browser case; `swipeOffer`, the row's writes and the selection hold it
+    in unit tests, and E has its case.
+  - A row for the chat, and for the item's screen, in `SCREENS` of
+    `e2e/support/look.ts`, so that the look's shared browser assertions run
+    on them.
+  - A browser case with the stopped clock for the bottom's wait: a chip and
+    a pinned option that take no tap for the settle time after the bottom
+    changed. Unit tests in core hold it.
+  - A working fixture session for phase 2A's row 8 (`Queued; the session is
+    working`), which is drawn from a sample until then; and the handover's
+    runbook rows in WebKit, should one engine not be enough.
+  - Folding the tick's reads of the outbox into one transaction: the
+    reading now also feeds the messages that wait and the expiry of
+    messages, at no new transaction.
+  - Two Swift tests that W3 built the rule of and did not carry under their
+    names, each named in its ledger row:
+    `aChatsFirstPositronSnapshotTakesItsQueuedMessagesOutOfTheOutbox` of
+    `InboxStoreContractTests.swift`, and the `resend` record of
+    `theJournalComesBeforeTheFirstSignature` of
+    `GatewayClientContractTests.swift`.
+- **W7, what the fix wave parked,** each under the name its ruling gave
+  it, with what would bring it forward:
+  - `a Positron chat's words once its screen has gone`: an Undo pressed
+    after a Positron chat's screen closed discards the message's words
+    without a sign, as John's ruling has them go when the screen closes;
+    hera drops the message, nothing is typed and nothing is stored.
+    Brought forward by John's answer to one question, whether that Undo
+    should give the words back at his return, or by his first report.
+  - `two windows, an Undo pressed in the other window of a message this
+    window queued`: the words go to the stored draft and the open composer
+    is not told; they come back at the chat's next load.
+  - A browser case for two windows and a queued message past its 600 s:
+    unit cases with two flows over one database hold the rule, and which
+    of two visible tabs ticks first cannot be staged.
+  - `a chip or a quick reply tapped again while its first word still
+    waits in the outbox sends a second`: the line reads Queued, and the
+    double tap is held by the wave's own move.
+  - `Send armed at a chat's first drawing by a stored draft`: Send takes a
+    press at once in a chat that opens on a stored draft or a text handed
+    back.
+  - `the on-screen keyboard moves the bottom and begins no wait`, with the
+    confirmation's sheet as the keyboard goes: John's row on the phone.
+  - The bound's event read before any layout has read the offset is taken
+    for John's, and the list is left unfollowed, and the list's controls
+    are not told: the safe side for the list, pinned by a unit case of
+    `scroll.test.ts`. A content shrink whose bound is read first by its
+    scroll event begins no wait of the list's controls.
+  - `the line of a chat that is not listed shows twice, and may be a
+    send's`, a matter of wording.
+  - `every keystroke draws the whole list again`: to be measured on the
+    phone's row with a long chat.
+  - `the offline row does not order the flush after the page's learning
+    of the newer message`: the handover's offline row and rows 2 and 4 of
+    `zzz-handover-rows` share it; unit tests hold the rule.
+  - `a tap carries no mark of its chat`: the record and the model are both
+    keyed on the session and the chat's id.
+  - `the Pane button of a chat that needs the pane is no part of the
+    face`.
+  - Not a question, a steward's letter sheet and a steward's More on a
+    pinned panel, and `a chat's bar: More and Copy id`, with More options
+    and Drop.
+  - `a screen's reads of an item against the device's 30 a minute`.
+  - A refetch replaces the chat's list, earlier pages included; the page
+    asked only to judge a message that left the outbox joins it instead
+    (the residual round's E6).
+  - Two queued messages moved by another window between two readings
+    match rule (b) for neither (W4's, that the stored draft is exactly
+    the message's text before what the composer holds), so both wait for
+    hera's page; closing the
+    screen before hera answers can lose both from the composer (they stay
+    in the stored draft unless a key overwrote it). W7, with the other
+    two-window items.
+  - The look's tuning of W12: at 390 by 480 the pinned panels' region is
+    65 px against an option of 77 px; the bound holds; the number is
+    John's to tune on his phone row.
+  - `an answer lost on its way is entered unmarked`: the answer's analogue
+    of the wave's mark for a message, to be read against the gateway's
+    rule for an answer sent twice.
+- **W5, with the editor of John's own quick replies:** the words of his
+  strip change under a button with no wait, which cannot happen until the
+  editor exists.
+
+And what the phase found and did not settle, each recorded where it was
+found:
+
+- **On a question pinned over a chat's composer.** The pinned panel offers
+  the question's options, Show new version, Next once the question has left
+  the stream, Reply by the one-line text sheet, Chat where it is held (Chat
+  about this, and No, then chat), and Pane. It does not offer More options
+  and Drop (the pre-flight's ruling D21), nor Not a question, a steward's
+  letter sheet (its Reply with a condition) and a steward's More: the bar
+  draws no control for any of them there, and past four options it shows the
+  four the item's own bar shows. The item's own screen has them all, opened
+  from its row. They wait for W7's parity pass, or for W4, when a session's
+  detail pins the same panels.
+- **The pinned panels scroll in a region of their own, and the room they
+  are left is the look's to tune.** Before the fix wave nothing of the
+  bottom scrolled, and with a question pinned whole in a short window the
+  bottom pushed its own foot, the composer, Send and the way out, under
+  the window's (45.75 CSS pixels at 390 by 480, in both phone engines).
+  The wave's ruling W12 bounds the panels and not the composer: they
+  scroll in `chat-pins`, the composer and the way out stay in the pane,
+  and the list keeps at least 4.5rem
+  (`thePinnedPanelsScrollInThemselvesAndTheComposerStaysInThePane`).
+  Measured in that window, in both phone engines: the pane is 427 high
+  over the navigation, the list 72, and the region of the pinned panels
+  65, which holds a whole question of 236 and a collapsed one of 186; an
+  option of two lines is 77 high, so the region never shows one whole,
+  and John reaches the options by a scroll inside the bottom. The least
+  height of the list, and so the room the panels are left, is a number for
+  John's W3 row on the phone. A scroll of the region by John's own finger,
+  wheel or key begins no wait, as for the list; that his own typing and
+  the on-screen keyboard move what the region holds without a wait is
+  parked above.
+- **A device's reads of an item.** A screen spends several of a device's 30
+  reads of an item a minute as it opens, and the chat's rows ran into
+  hera's 429 on one device (above, "The W3 runbook rows"); each of those
+  tests pairs a device of its own. Whether a screen should read so often is
+  not ruled on.
+- **Touch scrolling in WebKit is dispatched events**, and the on-screen
+  keyboard is a shorter window under a focused field (above, "WebKit's
+  touch scroll is dispatched events"): a finger and a keyboard on a real
+  phone are John's row, below.
+- **The frame of the tap is staged in no browser.** No test of a page can
+  hold a message in the page's memory and stop the render before a click:
+  that a message is named from what was drawn is held in Vitest on the
+  record and the model, by the type and the scans, and in a browser as an
+  invariant under a race (`whatWasSentIsWhatTheDomListedAtTheClick`).
+
+### John's row on staging
+
+The design's section 13 ends each phase with one row that John runs on his
+own phone, against staging; this is W3's, in six steps. It is run once
+`inbox-dev.hera.lan` fronts the build session's development gateway and
+its fixture fleet, on a router copy that carries the handover (Health reads
+`R1 R2 R6 R8 Handover`), in the phone's Safari, paired as W2's row has it.
+No test opens the staging name, and what he finds wrong is fixed in the
+next phase; a fault of the keyboard's room is mended in
+`src/ui/viewport.ts` and `src/styles/chat.css` alone.
+
+For step 5 the session must say more with no prompt of John's before it:
+`dev-fleet later dev-prose <text>` posts a later message only under a
+main-channel discussion that stands under the session's last request
+(`dev-fleet bind dev-prose --channel`, on a fleet started anew); on any
+fleet, `dev-fleet later --unposted dev-prose <text>` with a text that ends
+with a question mark, and then `dev-fleet scan`, brings the text as a prose
+question's message. For step 6 a held message is one sent in `dev-menu`'s
+chat while its menu is open (`dev-fleet menu dev-menu`), which reads `Not
+sent: a menu or a draft is open in the session` with Send again; the menu
+is then answered on the panel pinned over the composer.
+
+| Row | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| 1 | Open `dev-prose`'s chat from its row in the Inbox | The chat opens at its first unread message, or at its end where nothing is unread | | |
+| 2 | Tap the composer | The keyboard comes up, the composer stays above it, and the list keeps its end in sight | | |
+| 3 | Type a message on the keyboard and tap Send | The strip reads `Message to dev-prose` with Undo, and then hera's lines stand under the message in the list | | |
+| 4 | Dictate a message by the keyboard's own microphone and tap Send | The dictated words are the composer's text, and they go as the typed message did | | |
+| 5 | Scroll the list back by touch, and have the build session make the session say more (above) | The list stays where it is read: the new message joins below, out of sight, and nothing moves under the finger | | |
+| 6 | On a held message, scroll the list by touch so that its Send again stands in view, and tap Send again | The one tap sends the message again: the strip reads `Message to dev-menu` with Undo, and nothing else on the screen was pressed | | |
 
 ## Spikes
 

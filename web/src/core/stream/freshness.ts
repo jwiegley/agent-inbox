@@ -27,35 +27,48 @@ function faultLine(kind: FaultKind): string {
   }
 }
 
-// The first segment, for the engine's `state` and `connection` at `nowMs` by
-// the page's clock, with clock times in `timeZone`.
+// What the page says of the connection where it does not read `Live`, with
+// clock times in `timeZone`: the first segment's line of a paired browser
+// that does not hear hera, and the line a screen shows for a call that got
+// no answer, whatever the engine's state, so that a chat never reads
+// `Offline` under a freshness line that says the clock differs.
 //
 // While the device's clock is off, the clock line (7.4). Else, while hera's
 // last answer was a refusal, hera's own line as it stands (C11.0). Else,
-// while the `internal` fault stands, its line, whatever the state: the page
-// itself stopped on an error, its session's among them, so what it shows may
-// no longer follow hera though the engine goes on syncing, and John reads
-// the line that says to reload where `Live` would stand. Else, in the state
-// `live` and in no other, `Live`, with the whole seconds since hera was last
-// heard, rounded down and never negative, so that a clock set back reads 0.
-// Else, while another fault stands, the fault's line: the page is not
-// offline, and the line says what is wrong instead. Else, in the state
-// `unpaired`, with no pairing in force, the pairing screens' own line that
-// the browser is not paired: nothing is wrong there, and nothing is offline.
-// Else `Offline`, which is for a paired browser that cannot reach hera, with
-// the time of the last sync that reached hera's head, or alone when the page
-// has never synced.
-export function connectionSegment(state: SyncState["name"], connection: Connection, nowMs: number, timeZone: string): string {
+// while a fault stands, the fault's line: the page is not offline, and the
+// line says what is wrong instead. Else `Offline`, with the time of the last
+// sync that reached hera's head, or alone when the page has never synced.
+export function unheardLine(connection: Connection, timeZone: string): string {
   if (connection.clockOff) return clockDiffers;
   if (connection.refusalLine !== null) return connection.refusalLine;
-  if (connection.fault === "internal") return faultLine(connection.fault);
-  if (state === "live") {
+  if (connection.fault !== null) return faultLine(connection.fault);
+  return offline(connection.lastSyncedMs === null ? null : hm(connection.lastSyncedMs, timeZone));
+}
+
+// The first segment, for the engine's `state` and `connection` at `nowMs` by
+// the page's clock, with clock times in `timeZone`.
+//
+// While the device's clock is off, hera's last answer was a refusal, or the
+// `internal` fault stands, the line of that (`unheardLine`), whatever the
+// state: under the `internal` fault the page itself stopped on an error, its
+// session's among them, so what it shows may no longer follow hera though
+// the engine goes on syncing, and John reads the line that says to reload
+// where `Live` would stand. Else, in the state `live` and in no other,
+// `Live`, with the whole seconds since hera was last heard, rounded down and
+// never negative, so that a clock set back reads 0. Else, in the state
+// `unpaired` with no fault, with no pairing in force, the pairing screens'
+// own line that the browser is not paired: nothing is wrong there, and
+// nothing is offline. Else the line of a page that does not hear hera
+// (`unheardLine`): another fault's, or `Offline`, which is for a paired
+// browser that cannot reach hera.
+export function connectionSegment(state: SyncState["name"], connection: Connection, nowMs: number, timeZone: string): string {
+  const stands = connection.clockOff || connection.refusalLine !== null || connection.fault === "internal";
+  if (state === "live" && !stands) {
     const heard = connection.lastHeardMs;
     return live(heard === null ? 0 : Math.max(0, Math.floor((nowMs - heard) / 1000)));
   }
-  if (connection.fault !== null) return faultLine(connection.fault);
-  if (state === "unpaired") return notPaired;
-  return offline(connection.lastSyncedMs === null ? null : hm(connection.lastSyncedMs, timeZone));
+  if (state === "unpaired" && !stands && connection.fault === null) return notPaired;
+  return unheardLine(connection, timeZone);
 }
 
 // `scanner.silent_s` from which the line says the scanner is silent: 5 min (C10.2).

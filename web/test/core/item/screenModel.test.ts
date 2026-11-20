@@ -115,7 +115,7 @@ async function synced(items: Item[]): Promise<void> {
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
   session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(),
-    channel: new TestChannel().port(), deviceId: DEVICE, timeZone: "UTC", now: clock.now });
+    channel: new TestChannel().port(), deviceId: DEVICE, timeZone: "UTC", now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   await session.start(NO_CACHE);
   session.connectionChanged("live", CONNECTION);
   await session.changed(page(items));
@@ -405,6 +405,63 @@ describe("the item screen's model: this client's own", () => {
     expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().waits]).toEqual([NOTICE, "notice", false]);
     expect([await m.tapOption("1"), await m.key({ type: "yes" }), await m.more(), await m.drop()]).toEqual([null, null, null, null]);
     expect(posts()).toHaveLength(1);
+  });
+});
+
+// A chat is an item: its screen stands in the item's screen's place, under
+// this model and in its pass, and going on from it, by Next, Done for now
+// and J, is this model's `next` (S5.7; the chat plan's Task 15 and the
+// pre-flight's D8, which keeps the pass here and builds no function of the
+// chat's own for it). The values are that plan's: the prose chat, the poll
+// c17 and the permission d3. The stream lists what blocks first, so the
+// chat, which blocks nothing, is its last: a pass begun at the chat goes on
+// at the stream's top.
+describe("the item screen's model: going on from a chat", () => {
+  const CHAT = "chat:0a1b2c3d-1794000000", RISKY = "qna:9f3c0d1e2a4b";
+  const chat = (): Item => item("prose-chat"), poll = (): Item => item("c17-poll", { context: null }), risky = (): Item => item("d3-permission", { context: null });
+
+  // A session whose sync brought `items`, none of which hera serves whole again.
+  async function passOver(items: Item[]): Promise<void> {
+    await synced(items);
+    for (const id of [CHAT, RISKY]) f.on("GET", wholeOf(id), { status: 404, json: refusal("unknown_item", "No such item.") });
+  }
+
+  it("fromAChatThePassGoesToTheFirstItemItWouldComeTo", async () => {
+    await passOver([chat(), poll(), risky()]);
+    expect(session.stream.orderedIds).toEqual([POLL, RISKY, CHAT]);
+    const m = await opened(CHAT);
+    expect([m.view.get().id, m.view.get().screen?.item.kind, m.view.get().position]).toEqual([CHAT, "chat", "3 of 3"]);
+    m.next();
+    expect(m.view.get().id).toBe("qna:2b3b5c56de32");
+    m.close();
+
+    // One with an answer on its way is passed over.
+    f.on("POST", ANSWER, { hang: true });
+    const answering = await opened(POLL);
+    void answering.tapOption("1");
+    await settle();
+    expect(session.stream.orderedIds).toEqual([RISKY, CHAT]);
+    const second = await opened(CHAT);
+    second.next();
+    expect(second.view.get().id).toBe("qna:9f3c0d1e2a4b");
+    second.close();
+    answering.close();
+
+    // With the chat alone nothing is left: the pass ends, on the line that counts the chat as skipped.
+    await passOver([chat()]);
+    const alone = await opened(CHAT);
+    alone.next();
+    expect([alone.view.get().id, alone.view.get().endLine]).toEqual([null, "End of stream \u00B7 1 skipped"]);
+    alone.close();
+
+    // A pass begins again at the top: the poll stands before the chat, and the chat goes on to it.
+    await passOver([poll(), chat()]);
+    expect(session.stream.orderedIds).toEqual([POLL, CHAT]);
+    const last = await opened(CHAT);
+    last.next();
+    expect(last.view.get().id).toBe("qna:2b3b5c56de32");
+    last.close();
+    await settle();
   });
 });
 
@@ -1333,5 +1390,133 @@ describe("the item screen's model: an answer given through a sheet", () => {
     session.purge();
     expect([session.letters.of(STEWARD)?.text, session.letters.of(item("steward-nix-ready").id)]).toEqual(["only on the staging lock", null]);
     again.close(); await settle();
+  });
+});
+
+// The coordinator's ruling R3 of 2026-11-20: what a brisk minute costs of
+// hera's 30 reads of an item, counted over a session that asks hera once for
+// every asker of an item (src/core/app/itemReads.ts; the ruling R1).
+describe("the item screen's model: the reads of a brisk minute", () => {
+  // Ten polls of the stream, in its order, each hera's own under its id.
+  const TEN = Array.from({ length: 10 }, (_, n) => "qna:" + String(n).padStart(12, "0"));
+  const poll = (id: string, n: number, context: string | null): Item =>
+    item("c17-poll", { id, tag: String(n).padStart(16, "0"), seq: 1001 + n, since: formatWireTime(T0 - 600_000 + n * 1_000), context });
+  const wholeReads = (): number => f.requests.filter((r) => r.method === "GET" && TEN.some((id) => r.path === wholeOf(id))).length;
+  const tenPolls = async (): Promise<void> => {
+    await synced(TEN.map((id, n) => poll(id, n, null)));
+    for (const [n, id] of TEN.entries()) f.on("GET", wholeOf(id), { status: 200, json: { item: poll(id, n, "CONTEXT " + String(n)) } });
+  };
+
+  it("anItemOpenedReadsItselfAndTheNextAndAPassByNextOneMoreForEachItem", async () => {
+    await tenPolls();
+    const m = new ItemScreenModel(session, TEN[0] ?? "", deps);
+    m.refresh();
+    await settle();
+    expect([m.view.get().id, wholeReads()], "the item shown, and the one the pass comes to next (S6.5)").toEqual([TEN[0], 2]);
+    for (let step = 1; step < TEN.length; step += 1) {
+      m.next();
+      await settle();
+    }
+    expect([m.view.get().id, wholeReads()], "ten items by Next: each read once").toEqual([TEN[9], 10]);
+    m.close();
+  });
+
+  it("tenItemsOpenedFromTheListOneAfterAnotherAreReadOnceEach", async () => {
+    await tenPolls();
+    // Each opening from the list makes the screen's model anew, which keeps no copy of the one before.
+    for (const id of TEN) {
+      const m = new ItemScreenModel(session, id, deps);
+      m.refresh();
+      await settle();
+      expect(m.view.get().screen?.item.context, id).toBe("CONTEXT " + String(TEN.indexOf(id)));
+      m.close();
+    }
+    expect(wholeReads(), "the item read ahead at one opening is not read again at the next").toBe(10);
+    // The same ten opened again, with nothing changed: no read at all.
+    for (const id of [...TEN].reverse()) {
+      const m = new ItemScreenModel(session, id, deps);
+      m.refresh();
+      await settle();
+      m.close();
+    }
+    expect(wholeReads()).toBe(10);
+  });
+});
+
+// The review of the item-read mend, F1 (the coordinator's ruling of
+// 2026-11-20): a whole read that hera refused for its rate, twice, does not
+// spend the screen's asking of the item. The item is asked again when the
+// pass comes to it, once, and by no timer; and hera's line is said for the
+// item John is looking at, never for the one read ahead.
+describe("the item screen's model: a read hera refused for its rate", () => {
+  const limited = (waitS: number): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.",
+    args: { n: waitS }, retry_after_s: waitS } } });
+  // The page's clock moved on by `ms`, the session's tick of that moment, and the screen brought into step.
+  const later = async (m: ItemScreenModel, ms: number): Promise<void> => {
+    await clock.advance(ms);
+    session.tick(clock.now());
+    await settle();
+    m.refresh();
+    await settle();
+  };
+  // hera's answers to the whole reads of `id`, in order, and its own item with `context` after them.
+  const answers = (id: string, name: string, context: string, first: Scripted[]): void => {
+    f.on("GET", wholeOf(id), () => first.shift() ?? whole(name, context));
+  };
+
+  it("theItemReadAheadAndRefusedTwiceIsAskedAgainWhenThePassComesToIt", async () => {
+    // Both reads of the opening are refused; hera has earned one read by its wait, so the second try of the other is refused too.
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2)]);
+    answers(PERMISSION, "permission-r8", "THE DIALOG'S CONTEXT", [limited(2), limited(1)]);
+    const m = new ItemScreenModel(session, POLL, deps);
+    m.refresh();
+    await settle();
+    await later(m, 2_000);
+    expect([m.view.get().screen?.item.context, readsOf(POLL), readsOf(PERMISSION)]).toEqual(["THE POLL'S CONTEXT", 2, 2]);
+    expect(session.line.get(), "John did not ask for the next item: its refusal says nothing").toBeNull();
+    // Half a minute of ticks and drawings asks nothing: no timer asks, and the item has not become the one shown.
+    for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+    expect(readsOf(PERMISSION)).toBe(2);
+    // The pass comes to it: it is asked again, and shows whole.
+    m.next();
+    await settle();
+    expect([m.view.get().id, readsOf(PERMISSION), m.view.get().screen?.item.context, m.view.get().loading]).toEqual([PERMISSION, 3, "THE DIALOG'S CONTEXT", false]);
+    expect(session.line.get()).toBeNull();
+    m.close();
+  });
+
+  it("theItemShownAndRefusedTwiceSaysHerasLineAndIsNotAskedAgainByItself", async () => {
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(1)]);
+    const m = new ItemScreenModel(session, POLL, deps);
+    m.refresh();
+    await settle();
+    expect(session.line.get()).toBeNull();
+    await clock.advance(2_000);
+    session.tick(clock.now());
+    await settle();
+    expect([readsOf(POLL), session.line.get()], "the item John is looking at: hera's own line").toEqual([2, "Too many requests: wait 1 s."]);
+    for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+    expect([readsOf(POLL), m.view.get().screen?.item.context], "it stays the one shown, and is not asked again").toEqual([2, null]);
+    m.close();
+  });
+
+  it("anItemReadAheadThatIsRefusedAgainOnceItIsShownSaysHerasLineThenAndNoMore", async () => {
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", []);
+    answers(PERMISSION, "permission-r8", "THE DIALOG'S CONTEXT", [limited(2), limited(1), limited(2), limited(2)]);
+    const m = new ItemScreenModel(session, POLL, deps);
+    m.refresh();
+    await settle();
+    await later(m, 2_000);
+    expect([readsOf(PERMISSION), session.line.get()]).toEqual([2, null]);
+    m.next();
+    await settle();
+    await clock.advance(2_000);
+    session.tick(clock.now());
+    await settle();
+    expect([m.view.get().id, readsOf(PERMISSION), session.line.get()]).toEqual([PERMISSION, 4, "Too many requests: wait 2 s."]);
+    // One new asking for its becoming the one shown, and none after it.
+    for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+    expect(readsOf(PERMISSION)).toBe(4);
+    m.close();
   });
 });

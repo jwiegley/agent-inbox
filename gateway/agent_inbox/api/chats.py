@@ -41,10 +41,11 @@ message that the chat listed at the tap: `m-` and a seq, or null for none, anyth
 body's shape on either route; a body without the key is accepted, and is not read as null (`_shown_given`). On the
 route `discussion` the accepting transaction settles from it, and never after, the director's own name for that
 message and its kind (`executors.discussion.capture`), kept in the payload of the write's row of `answers` as `shown`
-and `shown_kind`: the message named, or without the key the chat's own newest agent message, against the discussion
-that the turn goes to, the chat's binding for a message and the original's for a Send again. The key is no part of the
-binding tuple, so a replay changes nothing of it; the submit hands it to R2 while the copy carries the handover
-(`executors.discussion`). In a chat that no discussion binds nothing is captured.
+and `shown_kind`: the message named, or without the key the chat's own newest agent message, but never a message
+shown after a hold, which only the client's own naming of it names (a body without the key is then `other`, `none`,
+and held), against the discussion that the turn goes to, the chat's binding for a message and the original's for a
+Send again. The key is no part of the binding tuple, so a replay changes nothing of it; the submit hands it to R2
+while the copy carries the handover (`executors.discussion`). In a chat that no discussion binds nothing is captured.
 
 Which route carries it (C1.2, C3.4, CC-75; John's decision of 2026-11-15, as the coordinator's ruling 22 builds it).
 A message goes by its chat's route, with one exception: in a chat that a discussion binds, while the approved copy

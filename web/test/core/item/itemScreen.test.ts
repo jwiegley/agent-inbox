@@ -29,7 +29,7 @@ import { answerBar, offersContext, offlineLine, optionButtons, standsUnderTheScr
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { headerLines } from "../../../src/core/item/headerLine";
-import { itemScreen, shownScreen } from "../../../src/core/item/itemScreen";
+import { collapsedPanel, itemScreen, shownScreen } from "../../../src/core/item/itemScreen";
 import type { ItemScreen, ShownScreen } from "../../../src/core/item/itemScreen";
 import * as L from "../../../src/core/lines";
 import { NO_MARKS } from "../../../src/core/stream/local";
@@ -924,6 +924,30 @@ describe("ItemScreenContractTests.swift", () => {
     expect(L.answerInThePaneHeading).toBe("Answer in the pane");
   });
 
+  // A chat's pinned panel, collapsed while John writes, keeps a screen's
+  // command whole whenever it has one, and the question whole for a bar that
+  // arms, a risky or protected item's; a routine poll keeps its question's
+  // line alone.
+  it("aCollapsedPanelKeepsTheCommandAndAnArmedQuestion", () => {
+    const riskyScreen = screen(sample(YESNO));
+    expect(options(riskyScreen.bar).armed, "the fixture's risky yes/no arms its bar").toBe(true);
+    expect(collapsedPanel(riskyScreen, riskyScreen.bar)).toEqual({ command: riskyScreen.command, wholeQuestion: true });
+    const command = { text: "rm -rf build/ && make install", warning: "Deletes build/", clipped: true };
+    const dialogScreen = screen(sample(YESNO, { command }));
+    expect(dialogScreen.command).not.toBeNull();
+    expect(collapsedPanel(dialogScreen, dialogScreen.bar).command).toEqual(dialogScreen.command);
+    // Whole: its text, its warning and its clipped mark, as the item has them.
+    expect(collapsedPanel(dialogScreen, dialogScreen.bar)).toEqual({ command, wholeQuestion: true });
+    const routine = screen(poll());
+    expect(collapsedPanel(routine, routine.bar)).toEqual({ command: null, wholeQuestion: false });
+    // A routine item whose screen has a command keeps it, though its bar does not arm.
+    const commanded = screen(poll({ command: { text: "make test", warning: null, clipped: false } }));
+    expect(collapsedPanel(commanded, commanded.bar)).toEqual({ command: commanded.command, wholeQuestion: false });
+    expect(commanded.command).toEqual({ text: "make test", warning: null, clipped: false });
+    // The bar the panel shows decides the question: a version John took on a changed item reads its own bar.
+    expect(collapsedPanel(riskyScreen, { type: "changed" }).wholeQuestion).toBe(false);
+  });
+
   // A bar that offers Next, one whose answer has settled, one whose question
   // has left the stream and a notice's, stands under the panel's scrolling
   // region, never in it, so that its Next is drawn whole; every other bar
@@ -1193,6 +1217,28 @@ describe("the answer bar and the screen, on what no Swift test holds", () => {
     expect([frozen.bar, frozen.offlineLine], "a changed bar offers no options").toEqual([{ type: "changed" }, null]);
     const taken = shown(changed, { version: changed, offline: true });
     expect(taken.offlineLine).toBe("Offline: sends within 10 min of reconnecting");
+  });
+
+  // What a collapsed panel keeps (collapsedPanel) is read of the bar it is
+  // given and of nothing else: only an options bar that arms keeps the
+  // question whole, a risky item's and a protected one's alike, and every
+  // other bar, a risky item's too once it offers no answers, keeps the
+  // question's first line. The command is the screen's own, whatever the bar.
+  it("only an options bar that arms keeps a collapsed panel's question whole", () => {
+    const command = { text: "git push --force", warning: null, clipped: false };
+    const risky = screen(sample(YESNO, { command }));
+    for (const level of ["risky", "protected"]) {
+      const armed = screen(atRisk(poll(), level));
+      expect(collapsedPanel(armed, armed.bar), level).toEqual({ command: null, wholeQuestion: true });
+    }
+    const unarmed = options(bar(poll()));
+    expect([unarmed.armed, collapsedPanel(risky, unarmed)]).toEqual([false, { command, wholeQuestion: false }]);
+    expect(collapsedPanel(risky, { ...unarmed, armed: true })).toEqual({ command, wholeQuestion: true });
+    const others: AnswerBar[] = [bar(sample(NOT_READY)), { type: "needsPane", reason: PANE_LINE }, { type: "notice", chat: null },
+      { type: "settled", line: "Sending 1" }, { type: "resolved", line: "" }, { type: "changed" }, { type: "loading" }];
+    for (const other of others) expect(collapsedPanel(risky, other), other.type).toEqual({ command, wholeQuestion: false });
+    // The command kept is the screen's own, not a copy cut or changed.
+    expect(collapsedPanel(risky, risky.bar).command).toBe(risky.command);
   });
 
   it("the screen changes nothing of the item it is given", () => {

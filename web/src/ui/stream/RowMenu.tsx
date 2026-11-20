@@ -7,8 +7,9 @@
 // of its items takes the focus as it opens is said here (menuFocus): the
 // first that starts no write.
 //
-// A chat's Done for now is the chat's own screen's, and is drawn nowhere
-// here: neither as an item of the menu nor as a button of the row.
+// A chat's Done for now is an item of its row's menu, a write as Mark read
+// is (S5.6; C3.4): it waits with the row's writes, and never takes the focus
+// as the menu opens.
 import type { VNode } from "preact";
 import { more } from "../../core/lines";
 import { rowActionName, startsWrite } from "../../core/stream/rowActions";
@@ -32,11 +33,6 @@ export function actionCode(action: RowAction): string {
   }
 }
 
-// The actions of `actions` that a row and its menu draw: all but a chat's Done for now.
-export function drawnActions(actions: readonly RowAction[]): RowAction[] {
-  return actions.filter((action) => action.type !== "doneForNow");
-}
-
 // Whether an action starts a write to hera is core's to say (rowActions.ts),
 // since the list's stillness reads it too; the rows' drawings take it here.
 export { startsWrite };
@@ -44,11 +40,12 @@ export { startsWrite };
 // The item of the menu of `actions` that takes the focus as the menu opens,
 // by its code: the first that starts no write, so that a key which reaches
 // the menu before John has looked at it, as a Return held on More would,
-// presses no answer, no Mark read, no Chat and no Not a question. Every menu
+// presses no answer, no Mark read, no Done for now, no Chat and no Not a
+// question. Every menu
 // of a row ends with Copy id, so there is one; null for a menu of writes
 // alone, which then takes no focus.
 export function menuFocus(actions: readonly RowAction[]): string | null {
-  const first = drawnActions(actions).find((action) => !startsWrite(action));
+  const first = actions.find((action) => !startsWrite(action));
   return first === undefined ? null : actionCode(first);
 }
 
@@ -76,7 +73,7 @@ export function RowMenu({ actions, busy, onAct }: RowMenuProps): VNode {
   const focus = menuFocus(actions);
   return (
     <div class="menu" role="group" aria-label={more} data-testid="row-menu">
-      {drawnActions(actions).map((action) => {
+      {actions.map((action) => {
         const code = actionCode(action);
         // The item that takes the focus as the menu opens says so, for the screen that puts the focus there.
         const data: Readonly<Record<string, string>> = code === focus ? { action: code, focus: "true" } : { action: code };

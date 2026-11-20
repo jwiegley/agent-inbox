@@ -404,7 +404,9 @@ test("aQuestionMarkedReadIsCountedAtTheEndOfThePass", async ({ page, guard, brow
     await expect(dialog).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
     // The pass walks the stream under its filter, here its questions: unfiltered it would come to a session's chat
-    // that waits on John, whose screen is a later plan's and has no way on.
+    // that waits on John. A chat in a pass is drawn by its own screen (ChatScreen: `chat`, `chat-back`), with Next
+    // and Done for now, so the pass goes on through it; but this walk goes on by the item's own chevron and reads
+    // the item's screen, neither of which a chat's screen draws.
     await page.getByTestId("filter-open").click();
     await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
     await page.locator('[data-testid="filter-kind"][data-kind="yesno"]').check();

@@ -5,11 +5,14 @@
 //
 // An id goes into a path or a query as it is, every id alphabet of C0.5 being
 // legal there, but only once it has passed the test of its form (ids.ts). An
-// item's id, a hold's and a tag come from hera's answers, from a link and from
-// the address bar, and nothing a session wrote may reach a request's target
-// unchecked: one out of form is refused here with a RangeError, whose message
-// holds nothing of it, before anything is built. The client proves each
-// target again before it sends it (client.ts).
+// item's id, a chat's, a message's, a hold's and a tag come from hera's
+// answers, from a link and from the address bar, and nothing a session wrote
+// may reach a request's target unchecked: one out of form is refused here
+// with a RangeError, whose message holds nothing of it, before anything is
+// built. So is a session's id, which goes in a body and names where hera
+// opens a chat, and the id of the message shown, which a body carries (the
+// chat calls, below). The client proves each target again before it sends it
+// (client.ts).
 //
 // The digest that a body carries is the one the page computed from what it
 // showed (the design, 7.6). Its key on the wire is spelt in this file alone,
@@ -17,7 +20,10 @@
 // digest handed in, so that no other file needs the name (the scan
 // `digest-read`).
 import type { QueryItem } from "../crypto/query";
-import { isItemId, isTag, isUuid } from "../wire/ids";
+import { decodeMessagesPage } from "../wire/chat";
+import type { MessagesPage } from "../wire/chat";
+import { isAgentMessageId, isItemId, isSessionId, isTag, isUuid } from "../wire/ids";
+import { isChatId } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
 import type { OpenItemsResponse, PairAccepted } from "../wire/responses";
@@ -371,4 +377,138 @@ export function cancelHold(holdId: string): Endpoint<HoldCancelled> {
 // `POST /v1/presence` (CC-16), which hera answers with an empty 204.
 export function presence(body: PresenceBody): Endpoint<null> {
   return { method: "POST", path: "/v1/presence", query: [], body: { ...body }, signWith: "sig", journal: null, decode: () => null };
+}
+
+// The chat calls (C3.2's page of messages, C3.4).
+
+// The body of `POST /v1/chats/{chat_id}/messages` (C3.4), every key present
+// (C0.2), and none of them optional: an object without `shown_message_id` is
+// no body of a message (the design, 7.7 point 5).
+export interface MessageBody {
+  // A new lowercase UUID v4, or the id a message kept that may have reached hera (C3.1).
+  message_id: string;
+  // John's text, 1 to 4,000 characters, as he wrote it.
+  text: string;
+  // True for a text that starts with ! or / once John has confirmed it as a command (C3.4).
+  as_command: boolean;
+  // The control a message to a steward asks for, once John has confirmed its effect (C8.6); else null.
+  confirm: string | null;
+  hold_ms: number;
+  // The id of the newest agent message the chat's list showed at the tap that
+  // sends, m- and a seq; null when it listed none. It is taken at the tap and
+  // kept with the message, and every transmission carries the tap's value
+  // (the design, 7.7). Hera reads a missing key as an old build's and names
+  // its own newest message, which may be one that came after the tap (C3.4),
+  // so the key is always sent.
+  shown_message_id: string | null;
+}
+
+// The body of `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4;
+// CC-20, CC-74), likewise with no optional key.
+export interface ResendBody {
+  // A new lowercase UUID v4, which becomes the new message's id.
+  resend_id: string;
+  hold_ms: number;
+  // The newest agent message the list showed at the tap of Send again, never what the original was sent under; null for none.
+  shown_message_id: string | null;
+}
+
+// The most messages one page carries (C3.2), and what a page asks for unless its caller says otherwise.
+export const MESSAGES_LIMIT = 200;
+
+// A chat's id as it goes into a target: chat:<session> of C0.5, or the call
+// is refused. An item of kind chat whose id is of another family has no chat
+// call (C3.3).
+function chatIdOf(id: string): string {
+  if (!isItemId(id) || !isChatId(id)) throw new RangeError("a chat id out of form");
+  return id;
+}
+
+// The message shown as a body carries it: null, or an agent message's id
+// (C2.2). Anything else is refused, a value that is no string and a key that
+// is not there among them: a body is never sent without the key, and never
+// with a null that no tap gave it.
+function shownOf(shown: string | null): string | null {
+  if (shown !== null && (typeof shown !== "string" || !isAgentMessageId(shown))) throw new RangeError("a shown message id out of form");
+  return shown;
+}
+
+// `POST /v1/chats` (C3.4): the chat of an agent-deck session, opened or made
+// now. It types nothing, so it is not held, and the answer is a 200 that
+// names the chat.
+export function startChat(sessionId: string): Endpoint<ChatOpened> {
+  if (!isSessionId(sessionId)) throw new RangeError("a session id out of form");
+  return {
+    method: "POST",
+    path: "/v1/chats",
+    query: [],
+    body: { session: sessionId },
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeChatOpened(answer),
+  };
+}
+
+// `GET /v1/chats/{chat_id}/messages` (C3.2): a page of the chat's messages,
+// newest first, at most `limit`; with `before`, the seq of one of the chat's
+// messages as the page read it, those placed before that message. Its answer
+// is read part by part, so that a message which cannot be read costs no
+// other.
+export function chatMessages(chatId: string, before: number | null, limit: number = MESSAGES_LIMIT): Endpoint<MessagesPage> {
+  const query: QueryItem[] = before === null ? [] : [["before", String(before)]];
+  query.push(["limit", String(limit)]);
+  return {
+    method: "GET",
+    path: "/v1/chats/" + chatIdOf(chatId) + "/messages",
+    query,
+    body: null,
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeMessagesPage(answer),
+    byParts: true,
+  };
+}
+
+// A held write of a chat (C3.1): `POST /v1/chats/{chat_id}/<rest>` with
+// `body`, whose 202 says where the hold ends.
+function heldChatWrite(chatId: string, rest: string, body: JsonValue, journal: Endpoint<HoldAccepted>["journal"]): Endpoint<HoldAccepted> {
+  return {
+    method: "POST",
+    path: "/v1/chats/" + chatIdOf(chatId) + "/" + rest,
+    query: [],
+    body,
+    signWith: "sig",
+    journal,
+    decode: (answer) => decodeHoldAccepted(answer),
+  };
+}
+
+// `POST /v1/chats/{chat_id}/messages` (C3.4): John's message in a chat.
+// `journalId` is the body's message id, handed in beside it. What goes is the
+// keys the call names and no other, the message shown always among them.
+export function postMessage(chatId: string, body: MessageBody, journalId: string): Endpoint<HoldAccepted> {
+  const sent: MessageBody = {
+    message_id: body.message_id,
+    text: body.text,
+    as_command: body.as_command,
+    confirm: body.confirm,
+    hold_ms: body.hold_ms,
+    shown_message_id: shownOf(body.shown_message_id),
+  };
+  return heldChatWrite(chatId, "messages", { ...sent }, { id: journalId, kind: "message" });
+}
+
+// `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4): Send again,
+// of a message of John's own, whose id is a lowercase UUID v4; an agent's
+// message is never sent again. `journalId` is the body's resend id, which
+// becomes the new message's id and is journalled as a message's.
+export function resendMessage(chatId: string, messageId: string, body: ResendBody, journalId: string): Endpoint<HoldAccepted> {
+  if (!isUuid(messageId)) throw new RangeError("a message id out of form");
+  const sent: ResendBody = { resend_id: body.resend_id, hold_ms: body.hold_ms, shown_message_id: shownOf(body.shown_message_id) };
+  return heldChatWrite(chatId, "messages/" + messageId + "/resend", { ...sent }, { id: journalId, kind: "message" });
+}
+
+// `POST /v1/chats/{chat_id}/done` (C3.4): Done for now, which types nothing into the session.
+export function chatDone(chatId: string, holdMs: number): Endpoint<HoldAccepted> {
+  return heldChatWrite(chatId, "done", { hold_ms: holdMs }, null);
 }

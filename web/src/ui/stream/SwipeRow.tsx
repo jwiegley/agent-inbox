@@ -1,5 +1,6 @@
 // A row of the stream that a finger swipes (S5.6; the design, section 8):
-// the answers from the leading edge, Read and Chat from the trailing one. It
+// the answers from the leading edge, Read, or a chat's Done for now, and
+// Chat from the trailing one. It
 // is for pointers of the type `touch` alone: a mouse and a pen have the row's
 // own buttons and its menu (Row.tsx). Vertical panning stays the browser's,
 // by the look's `touch-action` on a row, and when the browser takes a touch
@@ -16,7 +17,8 @@
 //   session (stream/swipeSession.ts);
 // - the hold: an answer by a swipe is the session's swipe answer, a held
 //   write with its Undo, by the path `swipe`, which hera refuses for a risky
-//   item besides; and a full swipe's Read is the flow's held write;
+//   item besides; and a full swipe's Read, as its Done for now on a chat,
+//   is the flow's held write;
 // - the measurement: the session logs the answer, as full or not, and its
 //   2% rule turns the full swipe off, which the row's actions then follow.
 //
@@ -26,10 +28,10 @@
 // no label and takes nothing at its release, whenever it is lifted. The
 // release is judged again as it comes, as a tap on a revealed button is.
 //
-// Three parts. `swipeOffer` is what a swipe is offered of a row's actions.
-// `SwipeHolder` holds one row's touch: it is plain code over core's session,
-// which a test drives by samples as a pointer gives them, and it asks its
-// host for everything it does. `SwipeRow` hangs a holder on a row: it hands
+// Two parts. `SwipeHolder` holds one row's touch: it is plain code over
+// core's session, which a test drives by samples as a pointer gives them,
+// and it asks its host for everything it does. A swipe is offered the row's
+// actions as they are. `SwipeRow` hangs a holder on a row: it hands
 // it the row's pointer events, draws what it says, and ends its touch when
 // the row goes, as when the drawn stream gives the row a new identity
 // because its item changed or moved.
@@ -50,17 +52,7 @@ import { SwipeSession } from "../../core/stream/swipeSession";
 import { setSwipe } from "../viewport";
 import { Row } from "./Row";
 import type { RowControls, RowProps, RowSwipe } from "./Row";
-import { drawnActions, startsWrite } from "./RowMenu";
-
-// What a swipe is offered of a row's actions: all but a chat's Done for now,
-// which is the chat's own screen's and is offered nowhere on the stream
-// (RowMenu.tsx). The full swipe that would commit it is not offered either,
-// so that it never commits the action that stands after it.
-export function swipeOffer(actions: RowActions): RowActions {
-  const trailing = drawnActions(actions.trailing);
-  if (trailing.length === actions.trailing.length) return actions;
-  return { ...actions, trailing, trailingFullSwipe: actions.trailingFullSwipe && actions.trailing[0]?.type !== "doneForNow" };
-}
+import { startsWrite } from "./RowMenu";
 
 // A sample of a pointer, as its event gives it: which pointer, of what type,
 // and where it is in CSS pixels of the viewport.
@@ -131,7 +123,7 @@ export class SwipeHolder {
   down(point: SwipePoint, rowWidth: number): void {
     if (point.pointerType !== "touch") return;
     if (this.#slot.held !== null) return this.#slot.held.end();
-    const session = new SwipeSession(swipeOffer(this.#host.actions()), rowWidth, this.#host.busy());
+    const session = new SwipeSession(this.#host.actions(), rowWidth, this.#host.busy());
     session.down(point.clientX, point.clientY);
     this.#touch = { id: point.pointerId, session };
     this.#slot.held = this;
@@ -151,8 +143,8 @@ export class SwipeHolder {
   }
 
   // The finger lifted: the row goes back, and the release is done. A full
-  // swipe's answer, or its Read, is committed; from one button's width on,
-  // the edge's buttons stay; else nothing.
+  // swipe's answer, its Read, or its Done for now on a chat, is committed;
+  // from one button's width on, the edge's buttons stay; else nothing.
   up(point: SwipePoint): void {
     const touch = this.#mine(point);
     if (touch === null) return;
@@ -213,13 +205,13 @@ export class SwipeHolder {
   }
 
   // Does `action`. One that starts a write waits while the row's writes
-  // wait, as the row's own buttons do. A full swipe commits an answer or a
-  // Read and nothing else: no other action stands first on an edge that
-  // offers one.
+  // wait, as the row's own buttons do. A full swipe commits an answer, a
+  // Read or a chat's Done for now, and nothing else: no other action stands
+  // first on an edge that offers one.
   #act(action: RowAction, full: boolean, clicks: number): void {
     if (this.#host.busy() && startsWrite(action)) return;
     if (action.type === "answer") this.#host.onAnswer(action.key, full, clicks);
-    else if (!full || action.type === "read") this.#host.onAct(action, clicks);
+    else if (!full || action.type === "read" || action.type === "doneForNow") this.#host.onAct(action, clicks);
   }
 }
 
@@ -258,7 +250,7 @@ export function SwipeRow(props: SwipeRowProps): VNode {
   // What the row offers a swipe changed under the finger, as when its answer
   // went on its way by a key or the full swipe was turned off: the touch ends
   // with nothing done, so that no release commits what the row no longer offers.
-  const offered = swipeOffer(props.controls.actions);
+  const offered = props.controls.actions;
   const offer = JSON.stringify([offered.leading, offered.leadingFullSwipe, offered.trailing, offered.trailingFullSwipe]);
   useEffect(() => holder.end(), [holder, offer]);
 

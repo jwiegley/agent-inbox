@@ -278,6 +278,47 @@ function emphasisDeep(spans: readonly InlineSpan[]): number {
   return inner === undefined || inner.type !== "em" ? 0 : 1 + emphasisDeep(inner.children);
 }
 
+// The cases on the reader's time bound how its time GROWS, not how long a
+// parse takes: what they guard is a search that remembers what it found,
+// against one made again from every place, and the speed of a machine that
+// other work shares says nothing of that. An input is `build(fold)`, the
+// case's unit `fold` times over: the one of FOLD units is timed against the
+// one of FOLD_LESS, an eighth of it, built the same way.
+const FOLD = 20_000, FOLD_LESS = 2_500;
+// Eight times the input takes eight times as long where the work is linear,
+// and sixty-four times where a search is made again from each place. The
+// reader's work is linear in its steps, and its time grows somewhat faster,
+// by the memories it keeps: measured on a loaded machine, each doubling of
+// the input took about 2 to 3 times as long, and FOLD units up to 18 times
+// as long as FOLD_LESS. The ratio must stay under this, half of what a
+// quadratic search gives.
+const GROWTH_MOST = 32;
+// No one parse may take this long, whatever the ratio: 20 s.
+const CEILING_MS = 20_000;
+// The time a case that times its parses is given: more than the suite gives a test, and more than one parse's ceiling.
+const TIMED_CASE_MS = 120_000;
+
+// Expects the parse of `build(FOLD)` to take under GROWTH_MOST times as long
+// as the parse of `build(FOLD_LESS)`; `name` says which input it was. Each
+// is parsed three times, the two in turn, and the least
+// time of each is taken, so that one run the machine took away from does not
+// decide; the smaller time counts as a millisecond at least, under which a
+// clock says little. A parse that takes CEILING_MS fails at once.
+function growth(build: (fold: number) => string, name: string): void {
+  const texts = [build(FOLD_LESS), build(FOLD)], least = [Infinity, Infinity];
+  for (let run = 0; run < 3; run++) {
+    texts.forEach((text, which) => {
+      const started = performance.now();
+      parseInline(text);
+      const took = performance.now() - started;
+      expect(took, name + ": one parse, in milliseconds").toBeLessThan(CEILING_MS);
+      least[which] = Math.min(least[which]!, took);
+    });
+  }
+  const ratio = least[1]! / Math.max(least[0]!, 1);
+  expect(ratio, name + ": the time of " + String(FOLD) + " units over the time of " + String(FOLD_LESS)).toBeLessThan(GROWTH_MOST);
+}
+
 describe("inline Markdown's small subset (P3, E14)", () => {
   it("the inline vectors", () => {
     const rows = JSON.parse(readText("test/fixtures/inline.json")) as { name: string; input: string; spans: unknown[] }[];
@@ -317,11 +358,11 @@ describe("inline Markdown's small subset (P3, E14)", () => {
 
   it("a text of marks with no closers is read in linear time", () => {
     for (const unit of ["*a ", "_a ", "[a ", "`a ", "**a ", "<a ", "\\"]) {
-      const text = unit.repeat(20_000), started = performance.now();
+      const text = unit.repeat(FOLD);
       expect(inlineText(parseInline(text)).length, unit).toBeLessThanOrEqual(text.length);
-      expect(performance.now() - started, unit).toBeLessThan(1_000);
+      growth((fold) => unit.repeat(fold), unit);
     }
-  });
+  }, TIMED_CASE_MS);
 
   // The searches remember what they found, and the memories change no
   // reading: over texts of the alphabet, and over longer ones, where a
@@ -577,15 +618,16 @@ describe("inline Markdown's small subset (P3, E14)", () => {
     const units = ["[a ", "]a ", "[a](", "[a](b ", "*a **b _c __d ", "![", "<https://a ", "<https://a`> [ ", "`a ``b ```c ", "[[[[", "]]]]", "\\[\\*", "_a* *b_ ",
                    "[](b) ", "![ ](b)", "![` `](b", "[<https://a>](b) "];
     for (const unit of units) {
-      const text = unit.repeat(20_000), started = performance.now();
+      const text = unit.repeat(FOLD);
       expect(inlineText(parseInline(text)).length, unit).toBeLessThanOrEqual(text.length);
-      expect(performance.now() - started, unit).toBeLessThan(1_000);
+      growth((fold) => unit.repeat(fold), unit);
     }
     // A label with nothing to read is read for its one `[` and then as the text it is, however long it is: here
     // each of three is 20,000 code spans of one space, and what is shown is the text less their backticks.
-    const blank = "![" + " ` ` ".repeat(20_000) + "](b)", began = performance.now();
-    expect(inlineText(parseInline(blank.repeat(3))).length).toBe((blank.length - 40_000) * 3);
-    expect(performance.now() - began).toBeLessThan(1_000);
+    const blanks = (fold: number): string => ("![" + " ` ` ".repeat(fold) + "](b)").repeat(3);
+    const blank = blanks(FOLD);
+    expect(inlineText(parseInline(blank)).length).toBe(blank.length - 3 * 2 * FOLD);
+    growth(blanks, "three labels with nothing to read");
     // What one search found is told to another only from a place both stand on. Here the first star's search reads
     // the backticks as code and finds no closer; the second's begins inside that code, once the address has taken
     // the backtick that opened it, and comes to the first's places only at the `d`; and the third's begins on the
@@ -598,5 +640,5 @@ describe("inline Markdown's small subset (P3, E14)", () => {
     const brackets = "[".repeat(20_000) + "a" + "]".repeat(20_000);
     expect(parseInline(brackets).map(written)).toEqual([T(brackets)]);
     expect(parseInline(brackets + "(https://example.com)").map(written)).toEqual([L("https://example.com", T(brackets.slice(1, -1)))]);
-  });
+  }, TIMED_CASE_MS);
 });

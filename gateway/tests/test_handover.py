@@ -20,8 +20,11 @@ from agent_inbox.ids import UUID4
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.readers.discussions import Turn
+from agent_inbox.api.app import build_app
 from agent_inbox.store import put_message, txn
-from tests.helpers import contract_section, run, set_capabilities
+from tests.helpers import client_for, contract_section, run, set_capabilities
+from tests.test_ha_dispatch import ASK, REPLY, answers_row, chat_card, chat_says, replied, submitting
+from tests.test_ha_dispatch import DISC as CARD_DISC
 from tests.test_session_chats import (AGAIN, BOUND, DISC, MID, NOW, ORIGINAL, RESEND, WORKER, calls, held_original,
                                       held_turn_sources, message, msg, resend_path, setup, submits)
 
@@ -143,6 +146,68 @@ def test_a_body_without_the_key_in_a_chat_that_holds_no_agent_message_is_other(t
     ctx, d = bound_chat(tmp_path)
     assert calls(ctx, d, (MESSAGES, msg()))[0][0] == 202
     assert (payload(ctx, MID)["shown"], payload(ctx, MID)["shown_kind"]) == ("other", "none")
+
+# A capture that the client did not name never names a message shown after a hold (C3.4, C7.3, CC-74). After a hold
+# that followed a send the director types a reply only where it names the message shown for that hold or a newer one
+# (C8.4): the name is the proof that the reply was written after it. A body without the key and a notification's
+# reply name nothing, and the gateway's own newest agent message at acceptance may be that message though John wrote
+# before it, in an outbox or on a Lock Screen. So such a capture is `other`, of the kind `none`, and is held.
+
+SHOWN_KEY = f"shown:{DISC}:{DIGEST}"
+
+
+@pytest.mark.parametrize("before", [None, f"disc:{DISC}", f"reply:{DISCORD_EVENT}", f"later:{DISC}:{DIGEST}"])
+def test_a_body_without_the_key_never_names_a_message_shown_after_a_hold(tmp_path, before):
+    # Nor the message before it, which the session may have moved past: nothing is named, whatever the chat held.
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    if before is not None:
+        said(ctx, before, NOW - 600)
+    said(ctx, SHOWN_KEY, NOW - 60)
+    ((status, _),) = calls(ctx, d, (MESSAGES, msg()), tick=NOW + 4)
+    got = payload(ctx, MID)
+    assert status == 202 and (got["shown"], got["shown_kind"], got["handed_over"]) == ("other", "none", True)
+    assert submits(ctx) == [{"discussion_id": DISC, "body": "Append speed most.", "event_id": f"app:{d}:{MID}",
+                             "shown": "other"}]
+
+
+def test_a_body_that_names_a_message_shown_after_a_hold_still_names_it(tmp_path):
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    said(ctx, f"disc:{DISC}", NOW - 600)
+    shown = said(ctx, SHOWN_KEY, NOW - 60)
+    calls(ctx, d, (MESSAGES, named(shown)), tick=NOW + 4)
+    assert (payload(ctx, MID)["shown"], payload(ctx, MID)["shown_kind"]) == (SHOWN_KEY, "own_discussion")
+    assert submits(ctx)[0]["shown"] == SHOWN_KEY
+
+
+@pytest.mark.parametrize("given,shown,kind", [("missing", "other", "none"), ("named", SHOWN_KEY, "own_discussion")])
+def test_a_send_again_without_the_key_never_names_a_message_shown_after_a_hold(tmp_path, given, shown, kind):
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    held_original(ctx, d, CHAT)
+    newest = said(ctx, SHOWN_KEY, NOW - 5)
+    body = AGAIN if given == "missing" else {**AGAIN, "shown_message_id": newest}
+    calls(ctx, d, (resend_path(CHAT), body), tick=NOW + 4)
+    assert (payload(ctx, RESEND)["shown"], payload(ctx, RESEND)["shown_kind"]) == (shown, kind)
+    assert submits(ctx)[0]["shown"] == shown
+
+
+def test_a_reply_from_a_notification_never_names_a_message_shown_after_a_hold(tmp_path):
+    # The notification showed the item's ask, and the message shown after a hold has that very ask where it repeats
+    # the chat's last message: the reply may have been written under either, so it is handed over as `other`.
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=CARD_DISC)
+    set_capabilities(ctx, HANDOVER)
+    submitted = submitting(ctx)
+    chat_says(ctx, chat, f"disc:{CARD_DISC}", CARD_DISC, ASK)
+    chat_says(ctx, chat, f"shown:{CARD_DISC}:{DIGEST}", CARD_DISC, ASK)
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], ctx=ctx)
+    answer_id = run(go())
+    got = answers_row(ctx, answer_id)["payload"]
+    assert (got["route"], got["shown"], got["shown_kind"], got["handed_over"]) == ("discussion", "other", "none", True)
+    assert submitted == [{"discussion_id": CARD_DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}",
+                          "shown": "other"}]
+
 
 def test_a_body_without_the_key_takes_the_kind_of_the_chats_own_newest_agent_message(tmp_path):
     # An older build names no message, and the gateway's own newest agent message stands for what it showed (ruling

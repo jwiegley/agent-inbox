@@ -404,11 +404,14 @@ export function answersOf(row: Locator): Locator {
   return row.locator('[data-testid="row-action"][data-action^="answer:"]');
 }
 
-// From an item's screen, or from the screen a later plan fills, where the
-// pass came to a chat, back to the stream: the screen's own way back.
+// Back to the stream by the screen's own way back, from whichever screen
+// stands: an item's (`item`, `item-back`); a chat's, which has a screen of
+// its own with its own way back since W3 (`chat`, `chat-back`), where the
+// pass came to a chat; or a screen that a later plan fills, the pane's or
+// the session's (`later`, `later-back`). None of the three stands after it.
 export async function backToTheStream(page: Page): Promise<void> {
-  await page.getByTestId("item-back").or(page.getByTestId("later-back")).click();
-  await expect(page.getByTestId("item").or(page.getByTestId("later"))).toHaveCount(0);
+  await page.getByTestId("item-back").or(page.getByTestId("later-back")).or(page.getByTestId("chat-back")).click();
+  await expect(page.getByTestId("item").or(page.getByTestId("later")).or(page.getByTestId("chat"))).toHaveCount(0);
   await expect(page.getByTestId("stream")).toBeVisible();
 }
 
@@ -434,6 +437,20 @@ export async function holdPointer(page: Page, on: Locator, touch: boolean): Prom
     await page.mouse.move(2, 2);
     await page.mouse.up();
   };
+}
+
+// The Chat of a permission dialog's item on screen where the router copy
+// takes no No, then chat (C1.2: an escape that the form offers and no route
+// carries): the button is there, titled `Chat` and no more, disabled, and
+// described by hera's reason, which stands under it; and the item's screen
+// holds no other escape with a reason, a permission dialog having no Reply
+// and no More.
+export async function chatNeedsThePane(page: Page): Promise<void> {
+  const chat = page.getByTestId("escape-chat"), reason = page.getByTestId("escape-reason");
+  await expect(chat).toHaveText("Chat");
+  await expect(chat).toBeDisabled();
+  await expect(reason).toHaveText("Needs the pane for now");
+  expect(await chat.getAttribute("aria-describedby")).toBe(await reason.getAttribute("id"));
 }
 
 // WebKit reports each select it draws as an inline style of its own making

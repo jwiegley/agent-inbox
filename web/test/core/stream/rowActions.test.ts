@@ -17,7 +17,7 @@ import type { TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
-import { ROW_BUTTONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer } from "../../../src/core/stream/rowActions";
+import { offeredWrites, ROW_BUTTONS_MOST, rowActionName, rowActions, rowButtons, rowKeyAnswer, startsWrite } from "../../../src/core/stream/rowActions";
 import type { RowAction, RowActions, RowKey } from "../../../src/core/stream/rowActions";
 import { KNOWN } from "../../../src/core/wire/enums";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
@@ -230,6 +230,21 @@ describe("RowContractTests.swift", () => {
     // A row that offers Open alone has Open, and the menu's button last; a chat's Done for now is no button of its row.
     expect(rowButtons(actions(item("d3-permission")))).toEqual({ actions: [OPEN, READ], last: "menu" });
     expect(rowButtons(actions(item(CHAT)))).toEqual({ actions: [OPEN, CHAT_ACTION], last: "menu" });
+  });
+
+  // The chat plan's Task 17 (row X6; the pre-flight's D16): a chat's Done for
+  // now is a write of its row's, as Mark read is, which the row's controls
+  // wait for and the list's stillness counts among what the row offers; it
+  // is in the row's menu and first on its trailing edge, and no button of
+  // the row's own.
+  it("aChatsDoneForNowIsAWriteOfItsRowAndNoButtonOfIt", () => {
+    expect([DONE_FOR_NOW, READ, NOT_A_QUESTION, CHAT_ACTION, OPEN, MORE, OPEN_PANE, COPY_ID].map(startsWrite)).toEqual([true, true, true, true, false, false, false, false]);
+    const chat = actions(item(CHAT));
+    expect([chat.trailing, chat.menu]).toEqual([[DONE_FOR_NOW, CHAT_ACTION], [OPEN, DONE_FOR_NOW, CHAT_ACTION, OPEN_PANE, COPY_ID]]);
+    expect(offeredWrites(chat)).toEqual(["doneForNow", "chat"]);
+    expect(rowButtons(chat).actions).toEqual([OPEN, CHAT_ACTION]);
+    // A question's row offers none.
+    expect(offeredWrites(actions(poll()))).toEqual(["answer:1", "answer:2", "answer:3", "read", "notAQuestion"]);
   });
 
   it("aDisabledOptionIsNeverOfferedAndDoesNotCount", () => {

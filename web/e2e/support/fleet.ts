@@ -5,13 +5,16 @@
 // into a pane through paneKeys alone. And what several specs ask of a pane's
 // text: that it comes to hold a line, that a session's pane was typed exactly
 // one line more, however full it is (typed.ts), and dev-menu's question
-// answered where it stands.
+// answered where it stands. And what the chat's specs ask beside: a session
+// bound a discussion, a session that says more with no prompt before it,
+// awaited or while the test's next line runs, the fleet's loop held still,
+// and the fleet started again as new.
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { readEnv } from "./env";
-import { inbox } from "./gateway";
+import { endLoop, inbox, inboxSoon, startLoop } from "./gateway";
 import type { Done } from "./gateway";
 import { RECORDED_WAIT_MS } from "./page";
 import { oneMoreTyped, typedLines } from "./typed";
@@ -69,6 +72,66 @@ export function declare(title: string, args: string[]): string {
   const done = fleet(["declare", title, ...args]);
   if (done.status !== 0) throw new Error("dev-fleet declare " + title + " failed; it printed:\n" + said(done));
   return done.stdout.trim();
+}
+
+// The fixture session `title` bound an active discussion through the approved
+// copy (`dev-fleet bind <title>`; gateway/README.md, "The development
+// gateway", step 5): a thread's without a thread, or with `channel` one with
+// a main-channel surface, in which a hold is followed by the session's
+// current message and under which a later message is posted. A session that
+// was bound without `channel` is refused one with it until the fleet is
+// started again (restartFleet). A bind that the fleet refuses throws what it
+// wrote on its standard error.
+export function bind(title: string, options: { channel?: boolean } = {}): void {
+  const done = fleet(["bind", title, ...(options.channel === true ? ["--channel"] : [])]);
+  if (done.status !== 0) throw new Error("dev-fleet bind " + title + " failed: " + done.stderr.trimEnd());
+}
+
+// The fixture session `title` says `text` as a further response with no
+// prompt of John's before it, posted as a later message of its main-channel
+// discussion (`dev-fleet later <title> <text>`); with `unposted` the session
+// says it and nothing is posted, so that the chat gains it only as the
+// message shown after the next hold, or, where the text ends with a question
+// mark, as a prose question's message once a pass has paged it. A refusal
+// throws what the fleet wrote on its standard error.
+export function later(title: string, text: string, options: { unposted?: boolean } = {}): void {
+  const done = fleet(["later", ...(options.unposted === true ? ["--unposted"] : []), title, text]);
+  if (done.status !== 0) throw new Error("dev-fleet later " + title + " failed: " + done.stderr.trimEnd());
+}
+
+// `dev-fleet` and `args`, begun and not awaited: thrown, once it has ended, where it failed.
+async function soon(args: string[]): Promise<void> {
+  const done = await inboxSoon(["dev-fleet", ...args]);
+  if (done.status !== 0) throw new Error("dev-fleet " + args.join(" ") + " failed: " + done.stderr.trimEnd());
+}
+
+// The session `title` says `text`, unposted, and then a pass is made, while
+// the test's next lines run: the first command is begun before this
+// returns, neither is awaited by the caller's next line, and the promise
+// resolves once both have ended, the pass after the saying. For a test that
+// acts on the page while a message of the session's is on its way to it.
+export async function laterSoon(title: string, text: string): Promise<void> {
+  await soon(["later", "--unposted", title, text]);
+  await soon(["scan"]);
+}
+
+// The fleet's loop held still and let go on, and the state of its process
+// as `ps` gives it (gateway.ts): by the process id of the run's file alone,
+// and only while that process is the loop.
+export { loopState, pauseLoop, resumeLoop } from "./gateway";
+
+// The fleet started again as new (gateway/README.md, step 8): its loop ended
+// and awaited, since a loop left running would carry on against the new
+// fleet; `dev-fleet reset`, which kills the fleet's tmux server, removes its
+// files, its stores and its pass, and brings it up; and the loop started
+// again, its process written into the run's file. The gateway keeps its own
+// store: the cards of the old fleet's questions stand until each is
+// answered, marked or withdrawn, and a session may be bound anew.
+export async function restartFleet(): Promise<void> {
+  await endLoop();
+  const done = fleet(["reset"]);
+  if (done.status !== 0) throw new Error("dev-fleet reset failed; it printed:\n" + said(done));
+  startLoop();
 }
 
 // tmux with `args` on the fleet's own server: TMUX removed, and TMUX_TMPDIR

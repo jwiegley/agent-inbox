@@ -414,8 +414,8 @@ export class InboxApp {
     // what the engine brings and on what the session reads itself.
     const checkDigests = (): boolean => this.health.get()?.gateway?.env === "dev";
     const session: InboxSession = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks,
-      channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, onFault: sessionFault, checkDigests,
-      onDigestMismatch: this.#fn.onDigestMismatch });
+      channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, setTimeout: this.#fn.setTimeout,
+      clearTimeout: this.#fn.clearTimeout, onFault: sessionFault, checkDigests, onDigestMismatch: this.#fn.onDigestMismatch });
     await session.start(kept ?? NO_CACHE);
     // The session's changes, each after the one before it has been taken.
     let taken: Promise<void> = Promise.resolve();

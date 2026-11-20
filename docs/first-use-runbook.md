@@ -10,6 +10,12 @@ Corrected on 2026-11-18 for your decision of that day: the agent inbox is served
 
 Corrected again on 2026-11-18, after the stream and answering (the phase W2) were merged into `work/web-first-use` at 5f45b98: "What is not in the app yet" and "What you give up for now" say what first use has, what it has not, and how the pages behave as they were built.
 
+Corrected on 2026-11-19 from the nix-config session's answer to the vhost's request (its candidate branch `candidate/agent-inbox-input`, not published and not switched): the two files of the certificate, the sources the vhost admits, that the vhost is declared off until you turn it on, and that the phone is not among the sources until you give that session its address. The legend and sections A, B, C, D and I follow it.
+
+Corrected on 2026-11-20, after the gateway's changes for the director's corrected line (`work/web-gateway` at 3a09c63) and the chat with a session (the phase W3, `work/web-app` at 87f874e) were merged into `work/web-first-use`. Three things changed. The director's line that first use needs is now its reviewed candidate, `work/agent-inbox-r1-r8-on-main-8` at `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`, which is not landed yet; section F says how it lands and what the router copy's approval now depends on. `No, then chat` is off in that line, and the app does not offer it. And the switch of hera is written as it is practised: the nix-config session publishes and switches, on your word given in its own session; your act in such a step is that word, and being at hera's screen where the step says so. The legend's `<commit>`, sections C, D, F, J and K, "What is not in the app yet" and "After each later update" follow it.
+
+Corrected again on 2026-11-20, at the close of the phase W3, which is built, reviewed and mended on `work/web-first-use` through f220f9a: the commit of first use holds the chat with a session. "What is not in the app yet" now names the chat among what first use has, as it was built, and no longer among what arrives later. "What you give up for now" gains what the chat's reviews and the mend of the reads of an item parked or accepted, where you can meet it.
+
 Commands are for the packaged tool, `agent-inbox` on hera's `PATH`. The README spells the same commands `gateway/bin/agent-inbox`, from a checkout; that spelling is the development gateway's from now on. Never run the checkout's tool without `--env dev`: against the production state directory it may move the store to a version the packaged gateway refuses.
 
 ## Placeholders
@@ -18,12 +24,12 @@ No address, secret or token is written in this file. The table is a legend: wher
 
 | Placeholder | Stands for | Who fills it | Value |
 |---|---|---|---|
-| `<commit>` | the commit that first use runs; its first form is on the branch `work/web-first-use` | the coordinator | not named yet |
+| `<commit>` | the commit that first use runs; its first form is on the branch `work/web-first-use` | the coordinator | named on 2026-11-18: `e6a5880ba933e770ab9ef9724d08df4f0deaad85`, on `github/work/web-first-use` and, since that night, reachable from `github/main`; the nix-config session's candidate pins it. Since 2026-11-20 that commit is no longer enough: it lacks the gateway's changes for the director's corrected line, so no router copy is approved on its package (F3), and the coordinator names a later commit that holds them (D1) |
 | `<P_gw>` | the gateway's loopback port on hera, to which hera's vhost proxies | the nix-config session, in its answer to the route's request of 2026-11-17 | chosen on 2026-11-17: `7443`, which is also the gateway's default; it stays |
 | `<P_route>` | until 2026-11-18, the port of the route's own server on hera's listen addresses | nobody any more | no longer used since 2026-11-18: `8447` was chosen on 2026-11-17, and the vhost on port 443 takes the route's place |
 | `<Vulcan_addr>` | until 2026-11-18, Vulcan's address as hera sees it, for `forwarders` | nobody any more | no longer used since 2026-11-18: `forwarders` is the empty list (D4) |
-| `<HA_addr>` | Home Assistant's address as hera's nginx sees it: Vulcan's address as hera sees it, since Home Assistant runs on Vulcan; an IPv4 address | the nix-config session reports what it knows, in its answer to the vhost's request, or you measure it at hera; you confirm it | not reported yet |
-| `<cert_file>`, `<key_file>` | the two files from which hera's nginx reads the certificate for `inbox.hera.lan` and its key | the nix-config session, in the same answer | not named yet |
+| `<HA_addr>` | Home Assistant's address as hera's nginx sees it: Vulcan's address as hera sees it, since Home Assistant runs on Vulcan; an IPv4 address | the nix-config session reports what it knows, in its answer to the vhost's request, or you measure it at hera; you confirm it | reported on 2026-11-19, not confirmed: the nix-config session proposes Vulcan's LAN address as its host registry holds it (`hosts.vulcan.ipv4.lan`), inferred from Home Assistant running as a service of the host; C1 says how you measure it |
+| `<cert_file>`, `<key_file>` | the two files from which hera's nginx reads the certificate for `inbox.hera.lan` and its key | the nix-config session, in the same answer | named on 2026-11-19: `~/hera/inbox.hera.lan.crt` and `~/hera/inbox.hera.lan.key`, beside the key of `hera.lan` |
 | `<bundle_dir>` | the path `web_root` names | the nix-config session | reported on 2026-11-17: `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory, which follows the bundle across upgrades |
 | `<token>` | the read-only GitHub token | John | never written here |
 | `<device id>` | a device's id, 12 lowercase hex, as `agent-inbox devices` prints it | read at the step | read at the step |
@@ -38,6 +44,8 @@ No address, secret or token is written in this file. The table is a legend: wher
 
 One decision of yours comes before A1 and A2, and it is not made yet. The nix-config session proposes that the token live in your pass store and be placed only in your user Nix configuration on hera, as an include file of mode 0600 that holds an `access-tokens` line, and never in the system configuration. The name of the pass entry is not settled either: the nix-config session proposes it, and you decide. Your user configuration already has one `access-tokens` line, and Nix takes one token for a host name. So you decide whether the token that is there already serves, or one token must cover both uses. Where the existing token serves, there is no token to create at A1. Where one token is to cover both uses, it needs what the existing use needs beside A1's one permission, and A1's "If not" line is read with that in mind.
 
+Reported on 2026-11-19: the nix-config session relocked the input at `<commit>` on hera, and hera's Nix fetched the private repository with the token it already has. So on hera the existing token serves, and there is nothing to do at A1 and A2 unless you want a token limited to this one repository in its place. A3 still stands.
+
 - [ ] **A1. Create the token.** On GitHub: Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token. Repository access: Only select repositories, `jwiegley/agent-inbox`. Repository permissions: Contents, Read-only. Nothing else.
   - See: the token shown once.
   - If not: a token with more than read access to that one repository is not the one asked for; delete it and make another.
@@ -50,23 +58,29 @@ One decision of yours comes before A1 and A2, and it is not made yet. The nix-co
 
 ## B. The certificate and the DNS record
 
-B2 may be done today. B1 needs one answer of the nix-config session's first, where the certificate's two files go, which comes at step C1. So B1 is done after C1 and before C2.
+Both may be done today: the nix-config session named the certificate's two files on 2026-11-19.
 
-- [ ] **B1. Issue the certificate** for `inbox.hera.lan`, from your own root CA, the one your devices already trust, by the means you issue your other names' certificates with. The act is yours and never an assistant's. Put the certificate at `<cert_file>` and its key at `<key_file>`, the two paths the nix-config session names in its answer, with the owner and mode it names.
+- [ ] **B1. Issue the certificate** for `inbox.hera.lan`, from your own root CA, the one your devices already trust, by the means you issue your other names' certificates with. The act is yours and never an assistant's. Put the certificate at `~/hera/inbox.hera.lan.crt` (owner `johnw`, mode 0644 is enough) and its key at `~/hera/inbox.hera.lan.key`: a regular file and not a symbolic link, owner `johnw`, mode 0600, and the key of that certificate. hera's launcher checks the key's four properties before it starts nginx and refuses to start it otherwise. Neither file goes into a repository. nix-config has no renewal list for hera's certificates: this one is renewed by your hand, as `hera.lan`'s is.
   - See: `ls -l <cert_file> <key_file>` lists both files, and `openssl x509 -in <cert_file> -noout -text | grep -A1 'Subject Alternative Name'` prints a line that holds `DNS:inbox.hera.lan`.
-  - If not: do not switch hera at C2. nginx does not load a vhost whose certificate file is absent.
-- [ ] **B2. Add the DNS record** for `inbox.hera.lan` in Technitium's console, pointing at hera, unless a wildcard for hera's names already answers. The address is yours to choose: one of hera's that your devices reach on the LAN and over WireGuard, and one that the vhost listens on (the nix-config session's answer says which those are).
+  - If not: do not turn the vhost on at C2. The vhost shares port 443 with hera's oMLX gateway in one nginx for each listen address, and nginx starts none of its servers while one server's certificate or key is missing: a vhost turned on without its files would stop the whole gateway, oMLX's routes included. That is why the vhost is declared off (`enable = false`) until you say otherwise.
+- [ ] **B2. Add the DNS record** for `inbox.hera.lan` in Technitium's console, pointing at hera, unless a wildcard for hera's names already answers. The address is yours to choose: one of hera's that your devices reach on the LAN and over WireGuard, and one that the vhost listens on. By the nix-config session's answer the vhost listens on the two addresses hera's gateway listens on today, hera's LAN address and its overlay address (`hosts.hera.ipv4.lan` and `hosts.hera.ipv4.overlay` in its registry), and WireGuard peers reach hera at its LAN address.
   - See: on hera, `host inbox.hera.lan` prints that address.
   - If not: correct the record before step C2.
 
-## C. The request, its build, and your switch
+## C. The request, its build, and the switch on your word
 
 The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordinator sends it to the nix-config session, which owns hera's configuration. It is the only request: the two of 2026-11-17 are closed, hera's route superseded by this one and Vulcan's vhost withdrawn. For the name and its proxy there is no Vulcan session to wake and no switch of Vulcan.
 
 - [ ] **C1. Wait for the answer.** The gateway's loopback port stays 7443, as the nix-config session chose it; the route's port, 8447, is no longer used. The answer holds what the request's five questions ask: how hera's nginx serves the name on port 443, and on which of hera's addresses; `<cert_file>` and `<key_file>`, for B1; the sources the vhost admits; whether hera's nginx adds anything to every vhost; and `<HA_addr>`, as far as that session knows it. The sources are yours to confirm: the request's default is the same sources that hera's other LAN-facing names admit, and they must hold your Macs on the LAN, your phone over WireGuard, and hera itself.
-  - See: the session says its change is built and waits for your switch, names the commit it made, and has answered each of the five.
+  - See: the session says its change is built and waits for your word to switch, names the commit it made, and has answered each of the five.
   - If not: nothing is switched on a request that is not answered. A question left open goes back through the coordinator.
-- [ ] **C2. Review and switch hera** for the vhost, by your usual switch. B1 and B2 come first.
+  - Answered on 2026-11-19, from a candidate that is not published: the five answers are in `~/Products/nix-session/agent-inbox-answers.md` and that session's report in `~/Products/nix-session/agent-inbox-report.md`. What they leave to you:
+    - **The sources, to confirm.** The vhost admits six single addresses and no other: hera's two listen addresses and Clio's four (LAN, WiFi, WireGuard and overlay, as the registry names them). That is narrower than the gateway's own list on purpose: Vulcan, another WireGuard peer and the three servers that use oMLX are left out.
+    - **The phone, to add.** The phone is NOT admitted. nix-config's registry holds no address of the phone, and the module takes single addresses, never a subnet. Give the nix-config session the phone's WireGuard address, for its registry and the vhost's list, before step I1; until then the phone's Safari is answered by nginx's 403. The same holds for an iPad and for any other device of yours that is not Clio or hera.
+    - **`<HA_addr>`, to confirm.** `/v1/ha/` admits Vulcan's LAN address alone, by inference. To measure it: on Vulcan, `ip route get` with the address that `inbox.hera.lan` resolves to prints the `src` Vulcan would use; or on hera, while Home Assistant makes a real call, `sudo tcpdump -n -i any 'tcp dst port 443 and tcp[tcpflags] & tcp-syn != 0'` prints the source of each new connection and nothing of a request. While the line is wrong, Home Assistant's call is refused by nginx's 403 before it reaches the gateway and counts toward no breaker.
+    - **Nothing is added to the vhost's responses** but nginx's own `Server` and `Date` in place of the gateway's. Two nginx defaults apply that the request did not name, and both are right for the inbox: a request body of at most 1 MiB (the gateway's own cap is 64 KiB) and a client send timeout of 60 s (it runs only while a client takes nothing of a write that is waiting, never while the stream is idle).
+    - **Before that session publishes**, it still runs the gateway's and the client's suites as a build under nixpkgs' own aiohttp 3.14.5.
+- [ ] **C2. Review, turn the vhost on, and give your word for the switch of hera.** B1 and B2 come first. The candidate declares the vhost with `enable = false`, so a switch made before then renders nothing of it and restarts nothing of hera's nginx. With both files in place, tell the nix-config session to set `enable = true` (one line of `config/darwin.nix` in its candidate) and give it your word for the publication and the switch. That session then publishes and switches hera, in its own session; you do not run the switch yourself.
   - See: on hera, `curl -s -o /dev/null -w '%{http_code}\n' https://inbox.hera.lan/pair` prints `502`, since no gateway runs yet.
   - If not: a certificate error means the Mac does not trust the root, or B1's files are not the name's; a failure to resolve is B2. A refused connection means hera's nginx does not serve port 443 on the address the record names, and `403` means the vhost does not admit hera's own address; for either, the nix-config session reads its own change again.
 - **C3.** (step removed 2026-11-18: there is no vhost on Vulcan and no switch of Vulcan. Production is one vhost, hera's, switched in at C2.)
@@ -74,12 +88,13 @@ The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordina
   - See: `403`.
   - If not: the vhost's `allow` line for `/v1/ha/` is wrong. Report it to the nix-config session before step H. Do not run this check on Vulcan: Home Assistant runs there, so a call from Vulcan may come from the allowed address and pass, and once the notifier is on a call without the secret counts toward the breaker.
 
-## D. The package, `gateway.toml`, the tag key, and your switch of hera
+## D. The package, `gateway.toml`, the tag key, and the switch of hera on your word
 
 - [ ] **D1. Wait for the coordinator to name `<commit>`**, and for the nix-config session to say that it passes the five rows of the packaging brief's section 7.1: the store at version 11, `ha_iphone` by name, `push_contact` and the commit's variable present, a whole bundle, and, since 2026-11-18, a production gateway that takes `forwarders = []`.
-  - See: the session's statement, with the bundle's id, 64 hex.
+  - See: the session's statement, with the bundle's id, 64 hex. Reported on 2026-11-19 for `e6a5880`: the package's install checks hold the rows, so a commit that fails one fails to build; the three packages built and passed; the bundle's id is `b5379cc29a28961c39e14b42e434db48d4f12725a1efdb1fe810dae37091a643`.
   - If not: a commit whose build says `not yet whole` cannot serve in production, and a commit without the fifth row refuses the `gateway.toml` of D4. First use waits for a commit that passes all five.
   - When the coordinator names the final commit, only the pin and its lock node change in nix-config, and the lock node needs your token (A2).
+  - Since 2026-11-20 the commit must hold one thing more, which is no row of section 7.1 and which no install check reads: the gateway's changes for the director's corrected line, merged into `work/web-first-use` on that day. `e6a5880` does not hold them. The coordinator's check of the commit it names: `git merge-base --is-ancestor <change> <commit>` exits 0 for each of `ab968368220c4b31511028305584f5d4ac462383`, `0873a049d46b2d7aeaae2a503cd39f594bb3a79e` and `b0869ca3e3fbfbef437c76e7d93df569ebcf95c7`. A package pinned at `e6a5880` may be switched in, paired and read, but the router copy is not approved on it (F3).
 - [ ] **D2. Wait for the package's build** and its checklist (the brief's section 10), which the nix-config session runs without touching hera's state.
   - See: its statement that the gateway, the bundle and `inbox-declare` build, and that the rendered agent holds `AGENT_INBOX_COMMIT` equal to `<commit>`. The value of `<bundle_dir>` is reported already: `~/.local/share/agent-inbox-web`.
   - If not: nothing is switched.
@@ -111,7 +126,7 @@ The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordina
 - [ ] **D5. Make the tag key**, in the login keychain: `security add-generic-password -s agent-inbox-tag-key -a "$USER" -T /usr/bin/security -w "$(head -c 32 /dev/urandom | base64)"`.
   - See: no output. The key is made once and kept: it names every item's tag.
   - If not: a refusal that says the item already exists in the keychain means an earlier trial made one; it may stand.
-- [ ] **D6. Switch hera** for the package, at hera's own screen, with the package's two options on. Both are off by default in nix-config: one is for the tools and the bundle's link, the other for the agent, and the nix-config session names the two. The agent starts at the switch.
+- [ ] **D6. Give the nix-config session your word to switch hera** for the package, with the package's two options on. Both are off by default in nix-config: one is for the tools and the bundle's link, the other for the agent, and the nix-config session names the two. That session publishes and switches, on your word given in its own session. Be at hera's own screen for it: the agent starts at the switch, and what it may ask is asked there.
   - See: nothing asks anything on hera's screen. `tail -n 5 ~/.local/share/agent-inbox/gateway.log` shows `server.started` and then `server.listening` with the listener `loopback`; `cat ~/.local/share/agent-inbox/launchd.log` prints nothing.
   - If the keychain asks: answer Always Allow, then `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`, until a start asks nothing.
   - If `launchd.log` holds a sentence: it names the fault and the key. `index.html is not a file of the bundle` or `manifest.webmanifest is not a file of the bundle` is the bundle or `web_root`, the nix-config session's; `origin is required`, or another key's name, is D4; `the keychain would not give up the tag key` is D5. launchd tries again every 10 s, so correct the cause and read the log again.
@@ -140,11 +155,17 @@ The request is `docs/requests/2026-11-18-production-vhost-hera.md`. The coordina
 
 ## F. The director's line, then the router copy, in that order
 
-The gateway types nothing into a session until a copy of the director's router is approved. The order matters: the live director is reloaded first, and only then is its commit approved. The other way round pauses the discussion path until the reloaded director has opened its stores.
+The gateway types nothing into a session until a copy of the director's router is approved. The order matters: the live director is reloaded first, and only then is its commit approved. The other way round pauses answers until the reloaded director has opened its stores.
 
-- [ ] **F1. Give your word in the director's pane** for the line `work/agent-inbox-r1-r8-on-main-7`, at `abe264a777681d92969d10dae91ef60ae1f66f46`, once the director has reviewed it. The director lands it on the conductor's main and reloads the bridge and the heartbeat together.
-  - See: the director reports the reload and the commit that is live. `git -C ~/.local/share/agent-deck/conductor rev-parse HEAD` prints that commit.
-  - If the commit is not the one above: the line was rebased at landing. Ask the coordinator to confirm the new id before F3.
+As of 2026-11-20 the director's line is NOT landed. The line that carries what the inbox needs is the director's reviewed candidate, the conductor repository's branch `work/agent-inbox-r1-r8-on-main-8` at `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`, the corrected line. It takes the place of `work/agent-inbox-r1-r8-on-main-7` at abe264a, which this runbook named before and which is neither landed nor approved. First use now depends on three things, in this order:
+
+1. The director is reloaded on the candidate's commit: your word, given in the director's own session (F1).
+2. The package on hera is of a commit that carries the gateway's changes for the corrected line (D1). The package pinned at `e6a5880` does not, and must not be used for the approval.
+3. Only then is that commit approved as the gateway's copy (F3).
+
+- [ ] **F1. Give your word in the director's own session** for the candidate, `work/agent-inbox-r1-r8-on-main-8` at `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`. Its landing is your word there and no other session's act. It goes by the procedure of the paired landing package, `~/Products/agent-inbox-paired-landing-20261119/LANDING.md`: its section 3 is the procedure, and its section 5 the question it puts to you, with what each answer costs. By that procedure the director announces an hour, stops the bridge and every writer of its stores, lands the commit on the conductor's main, makes the migration of its two stores alone, and starts the bridge and the heartbeat again. Discord's ingress is down for some minutes meanwhile, and what you write in Discord in those minutes is not read later: send it again.
+  - See: the director reports the landing verified and the commit that is live. `git -C ~/.local/share/agent-deck/conductor rev-parse HEAD` prints that commit.
+  - If the commit is not the one above: the line was composed again before its landing. Ask the coordinator to confirm the new id before F3; the gateway's contracts and tests name the candidate by its id.
 - [ ] **F2. Read the commit's markers.**
 
   ```sh
@@ -152,11 +173,14 @@ The gateway types nothing into a session until a copy of the director's router i
   git -C ~/.local/share/agent-deck/conductor grep -e '^APP_HANDOVER' HEAD -- director/direct_threads.py
   ```
 
-  - See: `APP_OPS` naming `text` and `chat`, `APP_ONE_TIME = True`, and `APP_HANDOVER = True`.
+  - See: `APP_OPS` naming `answer`, `text` and `chat` and nothing else, `APP_ONE_TIME = True`, and `APP_HANDOVER = True`.
   - If one is missing: the live commit is not the line the inbox needs. Do not approve it; tell the coordinator.
-- [ ] **F3. Approve the live commit as the router copy.** `agent-inbox approve-router <the commit F1 printed>`.
-  - See: `No router copy is approved yet.`, the commit with its time and subject, the six `director/` files each with its SHA-256, and a question. Read the commit with git before `y`.
-  - If it warns that the commit lacks R1 and R2: answer no. If, just after approving, a page reads `Answers paused on router until you approve the refresh` or the same of `discussion`: the reload had not yet opened its store; it clears by itself within seconds, and no second approval is needed.
+  - If `APP_OPS` names `no-then-chat`: the wrong commit is live. Do not approve it; tell the director and the coordinator.
+- [ ] **F3. Approve the live commit as the router copy.** `agent-inbox approve-router <the commit F1 printed>`. Two things come first, and both must hold: the director has reported its landing verified, so that the reloaded director has opened its stores (F1); and the package on hera is of a commit that carries the gateway's changes for the corrected line (D1), never the package pinned at `e6a5880`. Without those changes the gateway names its own newest message for a reply that named none, which after a hold that followed a send can be the message shown for that hold.
+  - See: `No router copy is approved yet.`, the commit with its time and subject, the six `director/` files each with its SHA-256, and a question. Read the commit with git before `y`. After it no page reads paused, and the copy's record gives the capability `no_then_chat` as false.
+  - If it warns that the commit lacks R1 and R2: answer no.
+  - If the copy was approved before the director was reloaded on that commit: answers are paused, and nothing is typed. A page reads `Answers paused on router until you approve the refresh.`, or the same of `discussion`, and each write through a paused path is refused. It reads like a fault and is none. No second approval clears it: it clears by itself at the gateway's first check of the stores after the reloaded director has opened them. So wait for F1, and approve nothing again.
+- **`No, then chat` is off in the corrected line.** Its `APP_OPS` holds `answer`, `text` and `chat`, the approved copy gives the capability as false, and the app does not offer `No, then chat`. It comes back only by a later change of the director's line, a commit of its own, and F1 to F3 again for that commit.
 
 ## G. inbox-declare and the stewards' text
 
@@ -208,6 +232,8 @@ The whole of it is `homeassistant/README.md` at `<commit>`, steps 1 to 10, on Ho
 
 Each pairing takes hera's factor twice and is confirmed at hera's terminal. The link is good once, for 5 minutes.
 
+Before I1: the phone's address must be among the vhost's sources (step C1). A phone that is not admitted sees nginx's `403 Forbidden` page in place of `Pair this browser`.
+
 - [ ] **I1. The phone, under the name `phone`.** At hera's terminal: `agent-inbox pair --name phone`. Approve the factor. The terminal shows a QR code and the link `https://inbox.hera.lan/pair#...` on its own line. Open it with the phone's camera, in Safari.
   - See, on the phone: `Pair this browser`, one button. Tap it. The page shows `Confirm on hera:` and six digits.
   - See, at the terminal: `Confirm on phone (web, no roster key): NNN NNN matches? [y/N]`. When the six digits are the phone's, `y`, then the factor again. `paired <device id>` ends it, and the phone shows the stream, its first line reading `Live` and the seconds since the last sync.
@@ -236,7 +262,7 @@ Each pairing takes hera's factor twice and is confirmed at hera's terminal. The 
   - See: nothing is typed in the session's pane, and the item is back in the stream.
 - [ ] **J5. Answer one from the Watch**, by a card's button.
   - See: the answer typed in the session's pane, and the card withdrawn.
-  - If the card reads `Not sent: hera refused the answer`: Home Assistant's call was refused. Three refusals for the address or the secret within 10 minutes trip the breaker and pause every answer. The cause is `ha_host` against `<HA_addr>`, or the secret's hash; correct `gateway.toml`, restart, and `agent-inbox breaker reset`. Where the address that the vhost's `/v1/ha/` location allows is the wrong one, hera's nginx refuses the call before the gateway sees it; that is the nix-config session's to correct, and your switch.
+  - If the card reads `Not sent: hera refused the answer`: Home Assistant's call was refused. Three refusals for the address or the secret within 10 minutes trip the breaker and pause every answer. The cause is `ha_host` against `<HA_addr>`, or the secret's hash; correct `gateway.toml`, restart, and `agent-inbox breaker reset`. Where the address that the vhost's `/v1/ha/` location allows is the wrong one, hera's nginx refuses the call before the gateway sees it; that is the nix-config session's to correct and, on your word, to switch.
 - [ ] **J6. Once, with the phone's Wi-Fi off and the tunnel up**, open the page.
   - See: the stream, live.
   - If the name does not resolve: the tunnel's DNS does not answer it; the page works at home meanwhile. If the page is refused with `403`, or the connection is refused: hera's vhost does not admit the tunnel's addresses, or does not listen on the address the tunnel reaches; the nix-config session's, by the request's questions on sources and addresses.
@@ -254,8 +280,8 @@ Each act is yours, at hera's terminal, and each stands alone. Take them in this 
   - See: `lsof -nP -iTCP:7443 -sTCP:LISTEN` prints nothing, and the name answers 502. A later switch of hera loads a managed agent again unless the agent's option is turned off in nix-config; ask the nix-config session for that change, or roll back (K4).
 - [ ] **K4. Roll back the switch of hera**, by your usual rollback to the generation before D6, when the package itself is at fault.
   - See: no agent `org.newartisans.agent-inbox` in `launchctl print gui/$(id -u)`. The state directory, the keychain items and `gateway.toml` stay as they are, and a later switch finds them.
-  - The vhost on hera, switched in at C2, stays through this rollback: with no gateway it answers 502 and opens nothing. To take the name down as well, roll back to the generation before C2, or ask the nix-config session to take the vhost out, and switch. Home Assistant's package may stay: its calls are refused or unanswered, and each tap ends in `Not sent`.
-- [ ] **K5. To resume**: the switch again, or `launchctl enable gui/$(id -u)/org.newartisans.agent-inbox` and your switch; then, once `gateway.log` shows `server.started`, `agent-inbox enable`.
+  - The vhost on hera, switched in at C2, stays through this rollback: with no gateway it answers 502 and opens nothing. To take the name down as well, roll back to the generation before C2, or ask the nix-config session to take the vhost out and, on your word, to switch. Home Assistant's package may stay: its calls are refused or unanswered, and each tap ends in `Not sent`.
+- [ ] **K5. To resume**: the switch again, which the nix-config session makes on your word, or `launchctl enable gui/$(id -u)/org.newartisans.agent-inbox` and that switch; then, once `gateway.log` shows `server.started`, `agent-inbox enable`.
 
 If hera's nginx or your CA is what is suspected, the order is the design's, read with hera's nginx where the design says Vulcan: fix it, revoke every device (K2), clear the site's data in each browser, and pair again.
 
@@ -267,15 +293,20 @@ At first use the app has:
 
 - pairing;
 - the stream of items, and an item's screen;
-- answering: by a button, by a key (a digit, Y, N or E on the selected row; on a risky or protected item a key arms the answer and Return confirms it), and on the phone by a swipe; Reply, No then chat, and a steward's condition;
+- answering: by a button, by a key (a digit, Y, N or E on the selected row; on a risky or protected item a key arms the answer and Return confirms it), and on the phone by a swipe; Reply, and a steward's condition; No then chat is off, and the app does not offer it, until a later change of the director's line enables it (section F);
 - Undo, for the answer's hold, 3 seconds;
 - the review of unsent answers: an answer given while hera cannot be reached waits on the device and goes by itself once hera answers again, within 10 minutes of its tap; an older one waits under `Not sent` for your Send or Discard;
 - Positron text shown on demand and never stored;
+- the chat with a session (the phase W3). A chat is an item of the stream: its row, tagged `CHAT`, opens it, and so does `Chat` on a row, by its button, its menu or the trailing swipe, where it types nothing into the session. From an item, `Chat` on its bar opens the session's chat where hera offers it, and where that is a held write its Undo brings you back to the item; `Chat with the session`, in the item's menu, opens it for an item that is no chat and whose asker has a session. No then chat is off, and the app does not offer it (section F);
+- reading a chat: its messages stand oldest first, read from hera when the screen shows the chat, 200 at a time, with the earlier ones as you scroll to the top; they are kept in the page's memory and in no store. The chat opens at the agent's first unread message, or at its end; an older long message of the agent's is folded under `Show more`; and a list you have scrolled back stays where you read while messages join. A chat opened while hera cannot be reached shows no message, reads `Offline: opens when hera answers` under its composer, and sends nothing until hera answers;
+- writing in a chat: the composer under the list, of one to six rows, where Return begins a new line and Send, Cmd-Return or Ctrl-Return sends; and hera's chips, where hera offers them, short answers to the agent's newest question that go at a tap. A message sent stands in the list in its hold, the strip reads `Message to <title>` with its `Undo` for the hold's 3 seconds, and Undo puts the words back into the composer; after the hold hera's delivery line stands under the message, with `Send again` where hera held the message and offers that. Half-written words of a personal chat are stored on the device and return when the chat opens again. Under the composer, `Done for now` closes the chat until the agent writes again, and a chat that takes no text says why under `Answer in the pane`;
+- a message that was not sent: while hera cannot be reached, a message to a personal chat waits on the device under `Queued: sends when hera answers` and goes by itself once hera answers, within 10 minutes of its tap; an older one comes back to the chat's composer for your Send. A message that could not be sent and does not wait stays in the composer under `Not sent` with its `Send`: Send sends the same message again, and hera takes it once. A chat has no Discard: clear the words from the composer to drop them;
+- the questions pinned over a chat: the open questions of the chat's session stand over the composer, each on the panel that an item's screen gives it, collapsed while you write. A press on an option answers at once, a risky or protected question's too, and no key answers a pinned question. Reply, `Chat` where it is a held write, Pane and the new version of a question that changed are offered there; `More options`, Drop, `Not a question`, and a steward's Reply with a condition and its More stay on the item's own screen, opened from its row, and a question of more than four options shows four of them there;
+- a Positron session's chat: its screen and the page are titled `Positron item`. Its messages are read from hera when the page shows the chat, are held in the page's memory alone, and go whenever the page is hidden and after ten minutes without input; they are read again once the page may show them. By your decision, your own half-typed words for a Positron chat stay in the page's memory while the page is hidden, are never stored, and are lost at a reload or when the chat's screen closes. No message of a Positron chat waits on the device: one that could not be sent stays in the composer under `Not sent` with its `Send`;
 - Home Assistant's cards on the phone and the Watch, with their buttons and a tap that opens the item in the browser.
 
 These arrive in later updates, each with the phase that brings it:
 
-- chat with a session (W3): until then No then chat sends the answer, and the chat's own screen shows only its heading and the way back;
 - the fleet dashboard, a session's pane and its detail (W4);
 - the history and its search (W5);
 - Health's screen (W5);
@@ -284,7 +315,7 @@ These arrive in later updates, each with the phase that brings it:
 - the installed Home Screen app and its offline rules (W5): until then the phone's client is Safari, and nothing is added to the Home Screen;
 - web push in a browser (W5): until then the Mac gets no notification, and the phone and the Watch get Home Assistant's;
 - the client-side answer journal and the device alarms;
-- the parity pass (W7), which settles what the reviews of the stream and answering parked; what of it you can meet is named below and under "What you give up for now".
+- the parity pass (W7), which settles what the reviews of the stream, of answering and of the chat parked; what of it you can meet is named below and under "What you give up for now".
 
 How the pages behave, as they were built:
 
@@ -307,6 +338,14 @@ Three things of the packaging brief are not done by the nix-config session eithe
 - **No Health screen.** The gateway's state is read at hera: `gateway.log`, `launchd.log`, and the checks of section E. The page's first line still says live or offline, and names paused answers and failed notifications. That line and the list's heading are cut to one line, and until Health is built the page shows the cut words whole nowhere.
 - **Large type on an upright phone can still move an item's options.** At the large type size, with the phone held upright, a notice or a failed pairing's line that comes or goes above an item moves its options down or up. It is parked for the parity pass (W7). Both lines are rare: when one comes or goes, wait for it before you press.
 - **A press aimed at Undo as the hold ends.** On the phone's list the strip lies over a row, and a press that arrives just as the strip's Undo goes may land on that row. It is parked for the parity pass (W7). Press Undo early in its 3 seconds.
+- **hera allows a device 30 whole reads of items a minute.** A brisk pass can spend them (an item opened costs one or two, each step by Next one, each question pinned over a chat one, and the list's fetch of Positron text is paid from the same 30); a read that hera then refuses is asked once more after hera's wait, and you see only a delay. Where the second try is refused too, the notice line shows hera's own words for 2 seconds, `Too many requests: wait 2 s.` (the number is hera's wait, 1 or 2), and the item shows without its context: wait a few seconds and open it again.
+- **Next pressed too soon can leave an item without its context.** Where you press Next while the read of the next item still waits out hera's refusal, and hera refuses it again, the item is shown without its context, with hera's line for 2 seconds, and is not read again by itself. Press `Previous item` and then `Next item`; it is parked for the parity pass (W7), to be weighed with the question of the limit's number, which is kept for you.
+- **A link refused for the rate reads as offline.** A link to an item whose read hera refuses twice for the rate shows `Offline: that item opens when hera answers.` though hera is reached. Open the link again after a few seconds; the wording is parked for the parity pass (W7).
+- **The connection's line can stand where `Not sent` with its `Send` would.** When a message that waited leaves the queue unsent while hera is not heard, the line under the chat's composer can be the connection's, such as `Offline` with `last synced <time>`, until hera answers, and `Not sent` with its `Send` shows then. The words stand in the composer throughout, and Send sends them.
+- **Undo after a Positron chat's screen has closed gives no words back.** An Undo pressed on a message to a Positron chat once that chat's screen has closed discards the message's words without a sign: hera drops the message, nothing is typed into the session and nothing is stored, as your decision has such words go when the screen closes. Press Undo while the chat's screen is open; whether that Undo should give the words back at your return is a question kept for you at the parity pass (W7).
+- **A screen pushed over a Positron chat takes its half-typed words.** Pane, pressed in a chat, pushes a screen over it, which until W4 shows only its heading and the way back, and the chat is made anew at the return: a Positron chat's half-typed words are gone, as your decision allows, and a personal chat's draft returns. Send your words before you press Pane in a Positron chat; it is parked for the parity pass (W7).
+- **A chat open in two windows.** Where a message that one window queued was sent by another window and undone there, the line `Not sent` with its `Send` of another text kept in the composer is cleared as the undone message is let go: no word is lost and nothing is typed twice, and Send still sends what the composer holds. It is parked for the parity pass (W7) with the other two-window matters; write to a chat from one window at a time.
+- **Questions pinned over a chat on a short screen.** The pinned panels scroll in a region of their own above the composer, and in a short window (measured at 390 by 480) that region is lower than one option of two lines, so that no such option shows whole. Scroll inside the region to reach the options; the room it is left is a number for you to tune on your phone, parked for the parity pass (W7).
 - **No history.** An item that is answered leaves the stream, and the app cannot show it again until the history arrives. The session's pane holds what was typed.
 - **No notification on the Mac.**
 - **Home Assistant's calls are taken over IPv4 only.** `ha_host` in `gateway.toml` is `<HA_addr>`, Vulcan's address as hera sees it, and an IPv4 address. A tap on a card's button that reaches hera over IPv6 is refused (H6, J5).
@@ -320,13 +359,13 @@ What the web app gives up for good, against the native app, is in the design's s
 A new version of the page reaches you in three acts, and only the second and third are yours:
 
 1. The coordinator names a new commit, and the nix-config session pins and builds it.
-2. You switch hera. The agent's command waits on the bundle's store path, so the gateway restarts on the new bundle: a hold still pending at that moment is dropped as `Not sent: gateway restarted`, and open pages read offline for some seconds.
+2. You give the nix-config session your word, in its own session, and it publishes and switches hera. The agent's command waits on the bundle's store path, so the gateway restarts on the new bundle: a hold still pending at that moment is dropped as `Not sent: gateway restarted`, and open pages read offline for some seconds.
 3. You reload each open page. Check E3 shows that the new bundle is the one served.
 
 Nothing else is asked of you, unless the update's own note says one of these:
 
 - **The store's version rose.** The step is one-way: a rollback of hera to the generation before it leaves the gateway refusing its store. To keep a way back, stop the agent (K3) and copy `inbox.sqlite3`, with `inbox.sqlite3-wal` and `inbox.sqlite3-shm` where they stand, aside before the switch.
 - **The Home Assistant package changed.** Paste it again and restart Home Assistant (H1, H3).
-- **The director's line moved.** F1 to F3 again, in that order.
+- **The director's line moved.** F1 to F3 again, in that order, the approval only after the director's reload and only on a package whose commit holds the gateway's side of that line.
 - **Web push arrives.** `agent-inbox vapid new`; the key into the keychain item `agent-inbox-vapid-key`, made as H5's is; `push_contact = "mailto:<John's address>"` in `gateway.toml`, by your own hand; a restart; then the control in each browser's Settings. Web push stays off, and everything else works, while that key is absent.
 - **A new key of `gateway.toml`.** The note names it and its form; the gateway reads the file at its next start.

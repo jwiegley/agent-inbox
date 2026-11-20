@@ -47,7 +47,7 @@ import { ReviewList } from "../../src/ui/stream/ReviewSheet";
 import { Row, rowControls } from "../../src/ui/stream/Row";
 import type { RowControls, RowSwipe } from "../../src/ui/stream/Row";
 import { actionCode, menuFocus, RowMenu } from "../../src/ui/stream/RowMenu";
-import { NO_SWIPE, SwipeHolder, swipeOffer } from "../../src/ui/stream/SwipeRow";
+import { NO_SWIPE, SwipeHolder } from "../../src/ui/stream/SwipeRow";
 import type { SwipeDrawn, SwipePoint, SwipeSlot } from "../../src/ui/stream/SwipeRow";
 import { T0 } from "../support/keys";
 import { rules } from "../support/css";
@@ -316,7 +316,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       model.update(polls, counts, null, local);
       return new Promise(() => undefined);
     };
-    const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown.item.id) }, () => now);
+    const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
     // One drawing: the rows of the screen's value, each with what its row is handed, made as the screen makes it (rowControls).
     const draw = (): El[] => {
       drawn.update(model, false, () => null);
@@ -384,7 +384,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       return new Promise(() => undefined);
     };
     const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key),
-      write: (op, shown) => sent(shown.item.id + " " + op.type) }, () => now);
+      write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
     model.update([poll], counts, null, NO_MARKS);
     drawn.update(model, false, () => null);
     writes.drew(streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
@@ -435,7 +435,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       return new Promise(() => undefined);
     };
     const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key),
-      write: (op, shown) => sent(shown.item.id + " " + op.type) }, () => now);
+      write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
     const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
     model.update([poll, notice], counts, null, NO_MARKS);
     // One drawing, as the screen makes it: the rows are told of it, and each row is handed its controls. The row of the poll, drawn.
@@ -503,7 +503,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       const row = itemRows(rows).find((one) => one.itemId === id)!;
       const controls = rowControls(row, { writes, local, fullSwipe, menuId: null, picked: null }, hands);
       const [li] = expand(Row({ ...PLAIN, row, controls })) as [El];
-      const offer = swipeOffer(controls.actions);
+      const offer = controls.actions;
       return [row.grouped, buttons(li).map((button) => button.props["data-action"]), offer.leading.map(actionCode), offer.leadingFullSwipe, offer.trailingFullSwipe];
     };
     const ITEMS = [poll, menu, notice, away];
@@ -562,13 +562,20 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       expect(all([opened], (el) => el.props["data-testid"] === "menu-item").map((entry) => [entry.props["data-action"], textOf(entry)]).slice(3, 5), String(count))
         .toEqual([["more", "More options"], ["read", "Mark read"]]);
     }
-    // A chat's Done for now is the chat's own screen's: its row draws no button for it, and its menu no item.
+    // A chat's Done for now is no button of its row (the pre-flight's D16): its menu has it, under its words, a write that waits with the row's.
     const chat = item("c17-steward", { id: "chat:48d63b54-1793914207", kind: "chat", options: null });
     const actions = rowActions(chat, NO_MARKS, true, false);
     expect(actions.trailing.map((action) => action.type)).toContain("doneForNow");
-    const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: { ...controlsOf(chat), menuOpen: true } })) as [El];
-    expect(all([talk], (el) => String(el.props["data-action"] ?? "").startsWith("done"))).toEqual([]);
+    const acted: [string, RowAction, RowPress][] = [];
+    const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: { ...controlsOf(chat, { onAct: (id, action, press) => acted.push([id, action, press]) }), menuOpen: true } })) as [El];
     expect(buttons(talk).map((button) => button.props["data-action"])).toEqual(actions.leading.concat(actions.trailing).filter((action) => action.type !== "doneForNow").map(actionCode));
+    const done = all([talk], (el) => String(el.props["data-action"] ?? "").startsWith("done"));
+    expect(done.map((el) => [el.props["data-testid"], el.props.class, textOf(el), el.props.disabled, el.props["data-focus"]])).toEqual([["menu-item", "btn btn--row", "Done for now", undefined, undefined]]);
+    expect(all([talk], (el) => el.props["data-testid"] === "menu-item").map((entry) => entry.props["data-action"])).toEqual(actions.menu.map(actionCode));
+    (done[0]!.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(acted).toEqual([[chat.id, { type: "doneForNow" }, { by: "menu", clicks: 1 }]]);
+    const [waiting] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: { ...controlsOf(chat, { busy: true }), menuOpen: true } })) as [El];
+    expect(all([waiting], (el) => el.props["data-action"] === "done").map((el) => [el.props.disabled, el.props["aria-busy"]])).toEqual([[true, "true"]]);
   });
 
   it("aWriteUnderWayStopsTheRowsWritesAndNothingElse", () => {
@@ -643,7 +650,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(focusOf({ ...poll, options: fifth })).toEqual(["more", [["more", "true"]]]);
     // An item no session asks has no pane: Copy id, which every menu ends with.
     expect(focusOf({ ...poll, asker: { ...poll.asker, session_id: null } })).toEqual(["copy", [["copy", "true"]]]);
-    // By the action alone: every one that starts a write is passed over, a chat's Done for now is not drawn, and a menu of writes alone marks none.
+    // By the action alone: every one that starts a write is passed over, a chat's Done for now among them, and a menu of writes alone marks none.
     const writes: RowAction[] = [{ type: "answer", key: "1", title: "1", label: "Yes", recommended: true }, { type: "read" }, { type: "chat" }, { type: "notAQuestion" }, { type: "doneForNow" }];
     expect(menuFocus(writes)).toBeNull();
     for (const quiet of [{ type: "more" }, { type: "open" }, { type: "openPane" }, { type: "copyId" }] as const) expect(menuFocus([...writes, quiet]), quiet.type).toBe(actionCode(quiet));
@@ -765,15 +772,21 @@ describe("a swipe on a row (S5.6)", () => {
     expect(revealed(busy).map((button) => [button.props["data-action"], button.props.disabled, button.props["aria-busy"]])).toEqual([["read", true, "true"], ["chat", true, "true"]]);
   });
 
-  it("aRiskyRowsEdgeLeavesOpenAloneAndAChatsNoDoneForNow", () => {
+  it("aRiskyRowsEdgeLeavesOpenAloneAndAChatsItsDoneForNow", () => {
     for (const name of ["d3-permission", "declared-poll", "c17-positron"]) {
       const risky = item(name);
       const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], risky.id), controls: controlsOf(risky), swipe: swipeOf({ edge: "leading" }) })) as [El];
       expect(revealed(li).map((button) => [button.props["data-action"], textOf(button)]), name).toEqual([["open", "Open"]]);
     }
+    // A chat's trailing edge leaves Done for now, under its words, and Chat: each a tap's, and a write that waits with the row's.
     const chat = item("chat-discussion");
-    const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: controlsOf(chat), swipe: swipeOf({ edge: "trailing" }) })) as [El];
-    expect(all([talk], (el) => String(el.props["data-action"] ?? "").startsWith("done"))).toEqual([]);
+    const taps: [RowAction, number][] = [];
+    const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: controlsOf(chat), swipe: swipeOf({ edge: "trailing", onAct: (action, clicks) => taps.push([action, clicks]) }) })) as [El];
+    expect(revealed(talk).map((button) => [button.props["data-action"], textOf(button), button.props.disabled])).toEqual([["done", "Done for now", undefined], ["chat", "", undefined]]);
+    (revealed(talk)[0]!.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(taps).toEqual([[{ type: "doneForNow" }, 1]]);
+    const [busy] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: controlsOf(chat, { busy: true }), swipe: swipeOf({ edge: "trailing" }) })) as [El];
+    expect(revealed(busy).map((button) => [button.props["data-action"], button.props.disabled, button.props["aria-busy"]])).toEqual([["done", true, "true"], ["chat", true, "true"]]);
   });
 
   it("aRowWithNoSwipeAndOneWithNoControlsDrawNoneOfIt", () => {
@@ -1025,25 +1038,35 @@ describe("a swipe on a row (S5.6)", () => {
     expect([h.answers, h.clicks]).toEqual([[["1", true]], [0]]);
   });
 
-  // A chat's Done for now is the chat's own screen's (W3): a swipe offers it
-  // nowhere, and the full swipe that would commit it is not offered, so that
-  // it never commits the action that stands after it.
-  it("aSwipeIsOfferedNoDoneForNowAndNoFullSwipeInItsPlace", () => {
+  // A chat's Done for now by a swipe (the chat plan's Task 17, row X6; the
+  // pre-flight's D16): the trailing edge of a chat's row begins with it, and
+  // a chat that asks nothing closes by a full swipe, which shows its name
+  // before the release and commits it as the row's own action, a release
+  // that is no click. A swipe that began while the row's writes waited
+  // commits none, and leaves the edge's buttons.
+  it("aChatsTrailingSwipeIsDoneForNowAndItsFullSwipeCommitsIt", () => {
     const done = rowActions({ ...item("chat-discussion"), ask: null }, NO_MARKS, true, false);
     expect([done.trailing[0], done.trailingFullSwipe]).toEqual([{ type: "doneForNow" }, true]);
-    const offered = swipeOffer(done);
-    expect([offered.trailing.some((action) => action.type === "doneForNow"), offered.trailingFullSwipe, offered.leading, offered.leadingFullSwipe, offered.menu]).toEqual([
-      false, false, done.leading, done.leadingFullSwipe, done.menu]);
     const h = held(done);
     h.holder.down(at(300), 390); h.holder.move(at(20));
-    expect(h.holder.drawn).toEqual({ swiping: true, edge: null, label: null });
+    expect(h.holder.drawn).toEqual({ swiping: true, edge: "trailing", label: "Done for now" });
     h.holder.up(at(20));
-    expect([h.answers, h.acts]).toEqual([[], []]);
-    // Every other row's offer is its actions as they are.
-    for (const name of ["c17-poll", "notice-stall", "d3-permission", "c17-steward"]) {
-      const actions = rowActions(item(name), NO_MARKS, true, false);
-      expect(swipeOffer(actions), name).toEqual(actions);
-    }
+    expect([h.answers, h.acts, h.clicks, h.holder.drawn]).toEqual([[], [{ type: "doneForNow" }], [0], NO_SWIPE]);
+    // A chat that asks something offers no full swipe: the release leaves its edge's buttons, and a tap on Done for now is the row's action.
+    const asks = rowActions(item("chat-discussion"), NO_MARKS, true, false);
+    expect([asks.trailing[0], asks.trailingFullSwipe]).toEqual([{ type: "doneForNow" }, false]);
+    const tapped = held(asks);
+    tapped.holder.down(at(300), 390); tapped.holder.move(at(20)); tapped.holder.up(at(20));
+    expect([tapped.acts, tapped.holder.drawn]).toEqual([[], { swiping: false, edge: "trailing", label: null }]);
+    tapped.holder.tap({ type: "doneForNow" }, 1);
+    expect([tapped.acts, tapped.clicks, tapped.holder.drawn]).toEqual([[{ type: "doneForNow" }], [1], NO_SWIPE]);
+    // While the row's writes wait, a tap on it starts none; and a swipe begun then is never full.
+    const waiting = held(done, { busy: true });
+    waiting.holder.tap({ type: "doneForNow" }, 1);
+    waiting.holder.down(at(300), 390); waiting.holder.move(at(20));
+    expect(waiting.holder.drawn.label).toBeNull();
+    waiting.holder.up(at(20));
+    expect(waiting.acts).toEqual([]);
   });
 
   // The component that hangs the holder on a row, and the screen behind it:

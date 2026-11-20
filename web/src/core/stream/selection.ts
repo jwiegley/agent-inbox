@@ -1,8 +1,8 @@
 // The selected row of the stream, and what a key does there (the design,
 // section 8): J and K move the selection, Return and O open the selected
-// row, a digit, Y and N answer it, E marks it read and Z undoes. The
-// selection is this client's own: the native stream opened a row at each J
-// and K, and took no key for an answer.
+// row, a digit, Y and N answer it, E marks it read, or leaves a chat with
+// Done for now, and Z undoes. The selection is this client's own: the native
+// stream opened a row at each J and K, and took no key for an answer.
 //
 // This file says what a key comes to and does none of it: the screen that
 // takes the effect sets the selection, opens the item, and answers through
@@ -11,9 +11,9 @@
 // item, and on any other the row may not answer, the key opens the item,
 // where an answer is armed first (S6.7).
 //
-// And a key that writes, an answer's or Mark read's, writes only what John
-// is looking at: while the focus is inside the selected row and that row is
-// within the scroller's box. Tab moves the focus alone, and a wheel scrolls
+// And a key that writes, an answer's, Mark read's or Done for now's, writes
+// only what John is looking at: while the focus is inside the selected row
+// and that row is within the scroller's box. Tab moves the focus alone, and a wheel scrolls
 // the selected row away under a pointer that rests on another; a row under
 // the focus or the pointer shows its own `1 2 3`, and a digit pressed there
 // would answer the selected row, unseen. Such a key selects the row instead,
@@ -49,9 +49,10 @@ import { rowKeyAnswer } from "./rowActions";
 // - open: the item `id` is opened.
 // - answer: the item `id` is answered with the option `key`, from the keyboard.
 // - read: the item `id` is marked read.
+// - done: the chat `id` is left with Done for now.
 // - undo: John's latest write is undone within its hold.
 export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "open"; id: string } | { type: "answer"; id: string; key: string }
-  | { type: "read"; id: string } | { type: "undo" } | null;
+  | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | null;
 
 // What an effect is judged on: the model, whose rows the keys move through;
 // the unreachable hosts' groups that are open; the item of an id as its row
@@ -169,15 +170,17 @@ export class StreamSelection {
   // - choose, yes, no: answer the selected row with the option the key names
   //   (rowKeyAnswer), and open it where the row may not answer or the key
   //   names no option of it.
-  // - markReadOrDone: marks the selected notice or question read. On a chat
-  //   it does nothing here: Done for now is the chat's own.
+  // - markReadOrDone: marks the selected notice or question read; and
+  //   leaves the selected chat, an item that is a chat by its id, with Done
+  //   for now, since hera refuses every read of one (C3.3, `use_done`).
   // - undo: undoes, whatever is selected.
   //
-  // An answer and a read are writes, and are given only while the focus is
-  // inside the selected row and that row is within the scroller's box
-  // (#seen); otherwise the key selects that row, and writes nothing. And
-  // on a row just drawn anew for a changed version a digit, Y, N and E only
-  // select, whatever the row may answer, until its settle time has passed.
+  // An answer, a read and a Done for now are writes, and are given only
+  // while the focus is inside the selected row and that row is within the
+  // scroller's box (#seen); otherwise the key selects that row, and writes
+  // nothing. And on a row just drawn anew for a changed version a digit, Y,
+  // N and E only select, whatever the row may answer, until its settle time
+  // has passed.
   //
   // A key that acts on the selected row does nothing while none is selected,
   // while the selected row takes no key, and for an item the page holds no
@@ -207,8 +210,9 @@ export class StreamSelection {
       }
       case "markReadOrDone": {
         const item = this.#selectedItem(p);
-        if (item === null || isChatId(item.id)) return null;
-        return !p.changed(item.id) && this.#seen(item.id, p) ? { type: "read", id: item.id } : { type: "select", id: item.id };
+        if (item === null) return null;
+        if (p.changed(item.id) || !this.#seen(item.id, p)) return { type: "select", id: item.id };
+        return { type: isChatId(item.id) ? "done" : "read", id: item.id };
       }
       case "undo":
         return { type: "undo" };

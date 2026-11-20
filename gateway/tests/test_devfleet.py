@@ -491,6 +491,93 @@ def test_the_wrapper_runs_nothing_without_tmux_tmpdir(tmp_path):
     assert (out.returncode, out.stdout) == (2, "") and "TMUX_TMPDIR is unset" in out.stderr
 
 
+# The fleet's one-use switch that fails a send (`fleet.fail_next_send`; C4.6): the next `session send` to the fixture
+# session named exits 1 where its typing would begin, nothing typed and nothing said, and the switch is then off.
+# The director's worker has claimed its turn before it calls the send, so the turn is held after a send, `uncertain`
+# (C8.4), which nothing else in the fleet can bring about. It is off in a fleet as written, a production
+# configuration cannot arm it, and nothing but agent-deck's stand-in reads it, which answers only in a fixture fleet.
+
+PROSE_SEND = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt",
+              "--"]
+
+
+def recording_tmux(tmp_path):
+    """A tmux of the test's own, first on the PATH of the environment returned with its log: it records each call
+    and types nothing, so that a send of the stand-in's wrapper runs with no tmux server at all."""
+    bin_dir, log = tmp_path / "bin", tmp_path / "tmux.log"
+    bin_dir.mkdir()
+    (bin_dir / "tmux").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\n')
+    (bin_dir / "tmux").chmod(0o755)
+    log.write_text("")
+    env = {**os.environ, "AGENT_INBOX_STATE": str(tmp_path), "TMUX": DECOY_TMUX,
+           "TMUX_TMPDIR": str(tmp_path / "tmux"), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    return env, log
+
+
+@needs_venv
+def test_the_switch_fails_one_send_to_its_session_with_nothing_typed_and_is_then_off(tmp_path):
+    cfg = dev(tmp_path); fleet.write_fleet(cfg)
+    env, log = recording_tmux(tmp_path)
+    transcript = Path(listed(tmp_path, "dev-prose")["transcript_path"])
+    kept, target = transcript.read_bytes(), listed(tmp_path, "dev-prose")["tmux_session"]
+    assert fleet.send_failure_armed(cfg, "dev-prose") is False              # off in a fleet as written
+    fleet.fail_next_send(cfg, "dev-prose")
+    assert fleet.send_failure_armed(cfg, "dev-prose") is True
+
+    def send(session_id, text="Append speed most."):
+        return subprocess.run([cfg.agent_deck, *PROSE_SEND, session_id], input=text, capture_output=True, text=True,
+                              env=env, timeout=30)
+    other = send(STEWARD_ID, "dev-1 A")                                     # another session's send is not its
+    assert other.returncode == 0 and fleet.send_failure_armed(cfg, "dev-prose") is True
+    log.write_text("")
+    failed = send(PROSE_ID)
+    assert (failed.returncode, failed.stdout) == (1, "") and "one-use switch" in failed.stderr
+    assert "Append speed most." not in failed.stderr                        # nothing of the text is said
+    assert log.read_text().splitlines() == [f"has-session -t {target}"]     # no key was sent
+    assert transcript.read_bytes() == kept and talkback.read_live(tmp_path, PROSE_ID).get("response") is None
+    assert fleet.send_failure_armed(cfg, "dev-prose") is False              # used once: off
+    again = send(PROSE_ID)
+    assert again.returncode == 0 and json.loads(again.stdout)["delivery"] == "submitted"
+    assert log.read_text().splitlines()[1:] == [
+        f"has-session -t {target}", f"send-keys -t {target} -l -- Append speed most.", f"send-keys -t {target} Enter"]
+    assert transcript.read_bytes() != kept
+
+
+@needs_venv
+def test_a_send_that_the_stand_in_refuses_before_typing_leaves_the_switch_armed(tmp_path):
+    # The switch stands where the typing would begin: a send that agent-deck would refuse first, to an open menu,
+    # is refused as ever and uses nothing up.
+    cfg = dev(tmp_path); fleet.write_fleet(cfg)
+    env, log = recording_tmux(tmp_path)
+    fleet.fail_next_send(cfg, "dev-menu")
+    out = subprocess.run([cfg.agent_deck, *PROSE_SEND, MENU_ID], input="hello", capture_output=True, text=True,
+                         env=env, timeout=30)
+    assert out.returncode == 1 and json.loads(out.stdout)["delivery"] == "menu_open"
+    assert log.read_text() == "" and fleet.send_failure_armed(cfg, "dev-menu") is True
+
+
+def test_the_switch_is_armed_only_in_a_fixture_fleet_for_a_pane_of_its_own_and_a_fleet_written_again_is_off(tmp_path):
+    cfg = dev(tmp_path)
+    with pytest.raises(fleet.FleetError, match="not written"):              # no fleet: nothing to arm
+        fleet.fail_next_send(cfg, "dev-prose")
+    assert not (tmp_path / fake_cli.SEND_FAILS).exists()
+    fleet.write_fleet(cfg)
+    with pytest.raises(fleet.FleetError, match="no fixture session"):       # a session the fleet only lists has no pane
+        fleet.fail_next_send(cfg, fleet.LISTED[0].title)
+    prod = load_config("prod", state_dir=tmp_path)
+    for refused in (fleet.fail_next_send, fleet.send_failure_armed):
+        with pytest.raises(fleet.FleetError, match="--env dev"):            # never the live conductor's fleet
+            refused(prod, "dev-prose")
+    assert not (tmp_path / fake_cli.SEND_FAILS).exists()
+    fleet.fail_next_send(cfg, "dev-prose")
+    fleet.fail_next_send(cfg, "dev-prose")                                  # armed is armed: one failure, not two
+    marker = tmp_path / fake_cli.SEND_FAILS / PROSE_ID
+    assert [path.name for path in (tmp_path / fake_cli.SEND_FAILS).iterdir()] == [PROSE_ID]
+    assert stat.S_IMODE(marker.stat().st_mode) == 0o600 and stat.S_IMODE(marker.parent.stat().st_mode) == 0o700
+    fleet.write_fleet(cfg)                                                  # a fleet written again starts with it off
+    assert fleet.send_failure_armed(cfg, "dev-prose") is False
+
+
 # The fleet's files, read by the gateway's own readers.
 
 def test_the_steward_s_files_are_read_by_the_gateway_s_readers_and_its_last_response_ends_with_its_question(tmp_path):
@@ -1709,6 +1796,22 @@ def test_up_starts_a_lacking_dialog_pane_in_the_form_its_open_call_was_opened_in
     talkback.write_live(cfg.state_dir, fleet.session_id(cfg, "dev-menu"), substate="interactive-menu", form="esc")
     assert fleet._open_form(cfg, fleet._fixture("dev-permission")) == "esc"
     assert fleet._open_form(cfg, fleet._fixture("dev-menu")) is None
+
+
+def test_the_switch_fails_one_send_into_a_real_pane_and_the_next_is_typed(fleet_up):
+    # On the fleet's own tmux server: the failed send leaves the pane and the transcript as they were, and the
+    # send after it is typed and answered as any is.
+    cfg = fleet_up
+    transcript = Path(listed(cfg.state_dir, "dev-prose")["transcript_path"])
+    kept, pane = transcript.read_bytes(), fleet.capture(cfg, "dev-prose")
+    fleet.fail_next_send(cfg, "dev-prose")
+    failed = run_fake_cli(cfg, [*PROSE_SEND, PROSE_ID], stdin="Append speed most.")
+    assert (failed.returncode, failed.stdout) == (1, "") and fleet.send_failure_armed(cfg, "dev-prose") is False
+    assert transcript.read_bytes() == kept and fleet.capture(cfg, "dev-prose") == pane
+    sent = run_fake_cli(cfg, [*PROSE_SEND, PROSE_ID], stdin="Append speed most.")
+    assert sent.returncode == 0 and json.loads(sent.stdout)["delivery"] == "submitted"
+    until_sync(lambda: "> Append speed most." in fleet.capture(cfg, "dev-prose"))
+    assert fleet.capture(cfg, "dev-prose").count("> Append speed most.") == 1
 
 
 @needs_tmux

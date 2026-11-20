@@ -616,11 +616,19 @@ export const oneLine = "One line only: no line break or tab.";
 // C11.1 (`confirm_command`).
 export const sendAsCommand = "Send as a command?";
 
+// C11.1 (`confirm_control`), C11.6. The question asked before a steward's control goes; `effect` is C11.6's {effect}, as hera gave it.
+export function confirmControl(effect: string): string {
+  return "Confirm: " + effect + ".";
+}
+
 // C11.1 (`text_too_long`, with C11.0's 2000): a Reply's text and a No, then chat's.
 export const replyTooLong = "Too long: at most 2000 characters.";
 
 // C11.1 (`text_too_long`, with C11.0's 300): a steward question's condition.
 export const conditionTooLong = "Too long: at most 300 characters.";
+
+// C11.1 (`text_too_long`, with CC-24's 4000): a chat's message.
+export const textTooLong = "Too long: at most 4000 characters.";
 
 // The strip (C11.2)
 
@@ -690,6 +698,16 @@ export function markedReadNotices(n: number): string {
   return n === 1 ? "Marked read: 1 notice \u00B7 Undo" : "Marked read: " + n + " notices \u00B7 Undo";
 }
 
+// Lines.swift (`messageTo`); phase 2A's row 10. A message to a chat, in its hold.
+export function messageTo(title: string): string {
+  return "Message to " + title + " \u00B7 Undo";
+}
+
+// Lines.swift (`doneForNow`). A chat's Done for now, in its hold. The words alone are `doneForNowAction`.
+export function doneForNow(title: string): string {
+  return "Done for now \u00B7 " + title + " \u00B7 Undo";
+}
+
 // The sheets (C11.7)
 
 // C11.7: the No, then chat sheet's prompt.
@@ -697,6 +715,44 @@ export const noThenChatPrompt = "What should the agent do instead?";
 
 // C11.7: under the field of the Reply sheet and of the No, then chat sheet.
 export const oneLineHint = "One line, at most 2,000 characters";
+
+// The chat (S7)
+
+// S7.7, C2.2; Lines.swift. The divider of a message that marks a restart (`restarted`, `binding-lost`). `time` is the {time} of C11.0, of the message's `at`.
+export function sessionRestarted(time: string): string {
+  return "Session restarted " + time + ": new conversation";
+}
+
+// S7.7, C2.2; Lines.swift. The divider of a session that began a new conversation (`fresh-context`). `time` is the {time} of C11.0, of the message's `at`.
+export function freshContext(time: string): string {
+  return "Fresh context " + time;
+}
+
+// S7.5, C2.2; Lines.swift. The muted line for what John typed in the session's pane: `text` as it stands, and null, for a message withheld, leaves it out.
+export function youInThePane(text: string | null): string {
+  return text === null ? "You, in the pane" : "You, in the pane: " + text;
+}
+
+// S7.5, C2.2; Lines.swift. The muted line for a message another session sent into the chat's session.
+export const anotherSessionSentAMessage = "Another session sent a message";
+
+// C11.4. The mark on an agent's message that follows other input in its session; hera sends the flag alone.
+export const afterOtherInput = "after other input";
+
+// Lines.swift. The composer's field.
+export const message = "Message";
+
+// Lines.swift. Under an older agent message folded to its first lines, which opens it whole.
+export const showMore = "Show more";
+
+// Lines.swift. Under a message of John's that hera held before its send and offers to send again.
+export const sendAgain = "Send again";
+
+// The design, 7.3 (E15). Under the composer of a chat whose messages this page has not listed, which takes no send.
+export const offlineOpens = "Offline: opens when hera answers";
+
+// Lines.swift. The anchor that opens a chat in a tab of its own.
+export const openInNewWindow = "Open in New Window";
 
 // A link to an item (D14)
 

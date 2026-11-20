@@ -79,7 +79,8 @@ async function loggedAnswers(page: Page): Promise<unknown[]> {
 }
 
 // The stream filtered to its polls, so that the pass, which walks the stream under its filter, comes to no chat:
-// a chat's screen is a later plan's, and has no way back to the question whose answer is undone.
+// a chat is drawn by its own screen (ChatScreen: `chat`, `chat-back`), on which these tests could read nothing of
+// the question whose answer is undone.
 async function onlyPolls(page: Page): Promise<void> {
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();

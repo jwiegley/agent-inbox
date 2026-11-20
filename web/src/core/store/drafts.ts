@@ -19,6 +19,13 @@ import { committed, requested } from "./db";
 const STORE = "drafts";
 const DRAFT = "draft:";
 
+// The key a draft is kept under: `draft:` and the id of its item or chat. The
+// cache's sweep of a Positron snapshot deletes that key in its own
+// transaction (cache.ts), and the prefix is spelt here alone.
+export function draftKey(id: string): string {
+  return DRAFT + id;
+}
+
 export class DraftStore {
   readonly #db: IDBDatabase;
   #ended = false;
@@ -34,7 +41,7 @@ export class DraftStore {
 
   // The draft kept under the id, or null when there is none. A record that is no text is none.
   async get(id: string): Promise<string | null> {
-    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(DRAFT + id));
+    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(draftKey(id)));
     return typeof kept === "string" && kept !== "" ? kept : null;
   }
 
@@ -55,8 +62,8 @@ export class DraftStore {
   async #keep(id: string, text: string | null): Promise<void> {
     if (this.#ended) throw new Error("the pairing these drafts were kept for has ended");
     const tx = this.#db.transaction(STORE, "readwrite");
-    if (text === null) tx.objectStore(STORE).delete(DRAFT + id);
-    else tx.objectStore(STORE).put(text, DRAFT + id);
+    if (text === null) tx.objectStore(STORE).delete(draftKey(id));
+    else tx.objectStore(STORE).put(text, draftKey(id));
     await committed(tx);
   }
 }

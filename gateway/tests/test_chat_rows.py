@@ -2,6 +2,7 @@
 CC-74): the rows of `surface_messages` and `shown_messages` as the reader reads them with their receipts, and the agent
 messages that the shaper makes of them while the approved copy carries the marker `handover` (C8.9)."""
 import dataclasses
+import hashlib
 import json
 import logging
 import re
@@ -17,6 +18,7 @@ from agent_inbox.executors.conductor import _with_reply
 from agent_inbox.executors.discussion import capture, routed_direct, stored_message
 from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_message
+from agent_inbox.notify import policy
 from agent_inbox.readers.discussions import Row, read_discussions
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.shape import chats as shaper
@@ -25,7 +27,8 @@ from agent_inbox.store import get_item, newest_message, put_item, put_message
 from tests import test_engine_withdraw as W
 from tests import test_session_chats as chats
 from tests.fakes import FakeSources
-from tests.helpers import discussion_store_of, make_ctx, make_discussion_db, run, set_capabilities
+from tests.helpers import (contract_section, discussion_store_of, make_ctx, make_discussion_db, run,
+                           set_capabilities)
 from tests.test_director_line import (ANSWERED, DISCUSSION, MASKED_TOKEN, NOW, OPENING, SESSION, TZ, app_event,
                                       line_store, read)
 
@@ -152,6 +155,112 @@ def test_a_row_that_discord_does_not_hold_or_that_is_too_old_or_out_of_form_make
 def test_an_equal_shown_row_makes_no_message(tmp_path, native, context, makes):                        # ruling 7
     path = rows_store(tmp_path, shown=[(E16, native, context, NOW - 30)], posts=done("shown", E16))
     assert (row_keys(path) == [f"shown:{DISCUSSION}:{E16}"]) is makes
+
+
+# The message shown for a hold that followed a send, the recovery post (C8.3, "The message shown for a hold after a
+# send always joins the chat"): after such a hold the director types a reply only where it names that message or a
+# newer one (C8.4), so the chat must hold it, though it repeats the message before it.
+
+HELD = app_event(1)                                                          # the turn that the director held
+HELD_AT, SHOWN_AT, AFTER = NOW + 600, NOW + 602, NOW + 700                   # its row, the message shown for it, a read
+UNCERTAIN = "Delivery held: the send's outcome is not known. Your reply may have reached the session."
+
+
+def recovery(event, context):
+    """The digest that the director gives the message it shows for the hold of the turn `event` (`show_current`),
+    written out here and never taken from the shaper: the first 16 hex of SHA-256 over the event, a line feed and
+    the message's words as the director wrote them."""
+    return hashlib.sha256((event + "\n" + context).encode()).hexdigest()[:16]
+
+
+def held_store(tmp_path, hold, *, state="held", result=UNCERTAIN, context=REPEATED, native="conv:req-2", digest=None,
+               posted=True, more=()):
+    """`rows_store` with the turn HELD held at HELD_AT, in `state` with `hold`, and one shown row at SHOWN_AT of
+    `context` under `native`, by default the reply's request and its words, folded: under `digest`, else under the
+    digest of HELD's own recovery post, its post held by Discord unless `posted` is false; `more` are further shown
+    rows, each posted. The store, and the shown row's key."""
+    digest = recovery(HELD, context) if digest is None else digest
+    key = f"shown:{DISCUSSION}:{digest}"
+    posts = done("shown", digest) if posted else [(key + ":0", "posting", None)]
+    path = rows_store(tmp_path, turns=[(HELD, HELD_AT, state, hold, result)],
+                      shown=[(digest, native, context, SHOWN_AT), *more],
+                      posts=posts + [post for row in more for post in done("shown", row[0])])
+    return path, key
+
+
+@pytest.mark.parametrize("state,hold", [
+    ("held", "uncertain"), ("held", "no-reply"),    # R2's two holds after a send
+    ("held", None),                                 # a hold with no kind on its row counts as one, as the director counts it
+    ("notice", "uncertain"),                        # a Discord turn's hold whose notice is still to post
+])
+def test_a_send_holds_recovery_row_makes_its_message_though_equal_to_the_one_before_it(tmp_path, state, hold):
+    # A turn in `notice` is read as answered, its result as the session's reply (C8.3), so the row is given none here:
+    # the message before the shown row is then the reply that it repeats, as for the held ones.
+    path, key = held_store(tmp_path, hold, state=state, result=None if state == "notice" else UNCERTAIN)
+    item, messages = shaped(path, now=AFTER)
+    assert [k for k, _ in messages if k.startswith("shown:")] == [key]       # once, and under its own name
+    shown = dict(messages)[key]
+    assert (shown["from"], shown["text"], shown["at"], shown["binding"]) == ("agent", REPEATED, ts(SHOWN_AT), DISCUSSION)
+    assert (item["since"], item["chat"]["last_agent_at"]) == (ts(SHOWN_AT), ts(SHOWN_AT))   # the chat ends with it
+
+
+@pytest.mark.parametrize("case", ["not-sent", "another-digest", "another-discussion", "not-held"])
+def test_an_equal_shown_row_that_is_no_send_holds_recovery_post_still_makes_none(tmp_path, case):
+    # The exception is the recovery post's alone, by its digest and by its turn: a hold before which nothing was typed
+    # keeps the rule (a reply that waited behind it is bound to the message it names, C8.4); so does a shown row of
+    # any other digest, though a send hold stands; one whose digest is of a turn of another discussion; and one whose
+    # turn is not held.
+    path, key = held_store(tmp_path, "not-sent" if case == "not-sent" else "uncertain",
+                           state="waiting" if case == "not-held" else "held",
+                           digest=E16 if case == "another-digest" else None)
+    (discussion,), turns = read_discussions(path)
+    if case == "another-discussion":
+        turns = [dataclasses.replace(turn, discussion="0f" * 12) if turn.event == HELD else turn for turn in turns]
+    assert row_messages(discussion, turns, AFTER) == []
+
+
+def test_a_hold_with_no_kind_on_its_row_is_read_as_none_and_counts_as_a_hold_after_a_send(tmp_path):
+    # The director's own count (`held_before` with `sent`, at 01a6eb0): `hold IS NULL OR hold<>'not-sent'`, the first
+    # half written out because in SQL `hold<>'not-sent'` is not true of NULL. The gateway compares in Python, where
+    # the reader gives a NULL as None and None is other than `not-sent`: so a hold from before R2's column, whose
+    # row has no kind, counts, in a store that has the column and in one that lacks it, which reads it as NULL.
+    path, key = held_store(tmp_path, None)
+    for lacks_the_column in (False, True):
+        if lacks_the_column:
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("ALTER TABLE turns DROP COLUMN hold")
+        _, turns = read_discussions(path)
+        assert [(turn.state, turn.hold) for turn in turns if turn.event == HELD] == [("held", None)]
+        assert row_keys(path, now=AFTER) == [key]
+
+
+def test_a_recovery_row_that_repeats_nothing_makes_its_message_once(tmp_path):
+    path, key = held_store(tmp_path, "uncertain", context=SHOWN_TEXT, native="conv:req-7")
+    assert [k for k, _ in shaped(path, now=AFTER)[1] if k.startswith(("later:", "shown:"))] == [key]
+
+
+def test_a_recovery_row_stands_before_a_later_shown_row_that_repeats_it(tmp_path):
+    # It made a message, so it is the message before the next shown row: one of a later hold that repeats it makes
+    # none, and the chat ends with the recovery post, which a reply may name.
+    path, key = held_store(tmp_path, "uncertain", more=[(E16, "conv:req-2", REPEATED, SHOWN_AT + 100)])
+    assert row_keys(path, now=SHOWN_AT + 200) == [key]
+
+
+@pytest.mark.parametrize("posted,now", [(False, AFTER), (True, SHOWN_AT + 30 * DAY + 60)])
+def test_a_recovery_row_that_discord_does_not_hold_or_that_is_too_old_makes_no_message(tmp_path, posted, now):
+    # "Only once Discord holds it" and the 30 days are every row's: the director counts the post as a question that a
+    # reply may name only once every part of it is done.
+    path, _ = held_store(tmp_path, "uncertain", posted=posted)
+    assert row_keys(path, now=now) == []
+
+
+def test_the_recovery_posts_digest_is_the_directors(tmp_path):
+    # C8.3 states the formula, and the shaper's is that one: over the event and the words as the director wrote
+    # them, before the sanitizer, in UTF-8.
+    leaked = f"The token is {MASKED_TOKEN} \u2014 use it?"
+    assert shaper.shown_digest(HELD, leaked) == recovery(HELD, leaked) != recovery(HELD, shaper.sanitize(leaked))
+    assert re.fullmatch(r"[0-9a-f]{16}", shaper.shown_digest(HELD, leaked))
+    assert "sha256(event + \"\\n\" + context)" in contract_section("8.3")
 
 
 def test_the_message_before_a_shown_row_may_be_one_of_the_rows_own_time(tmp_path):
@@ -310,6 +419,39 @@ def test_a_rows_message_brings_the_chat_back_only_when_it_is_the_chats_newest_ag
     read(ctx, engine, store, NOW + 10)
     back = get_item(ctx.db, CHAT_ID)
     assert (back["state"], back["stream"] is not None, back["since"]) == ("open", True, ts(NOW - 30))
+
+
+@pytest.mark.parametrize("context,moved", [(ANSWERED, False), (REPEATED, True)])
+def test_a_recovery_message_is_stored_once_brings_a_closed_chat_back_and_notifies_by_no_rule_of_its_own(tmp_path, context,
+                                                                                                    moved):
+    # What the message that now appears does besides (C8.3, "The message shown for a hold after a send always joins
+    # the chat"). It is an agent's new message as any row's is: stored once, the chat reading from it, and a chat
+    # done for now coming back unread (section 7.3). The notifier knows no message, only the item (C7.8): a
+    # discussion's chat is blocking by nothing of its own, so the chat takes no arrival for it, and one that a
+    # declaration made notify has its one row already; and the card of an item changes with its display digest
+    # alone (C5.1), which covers the ask and not `since`, so the same words move nothing, and words that differ in
+    # their white space move the ask as any newest agent message's do.
+    digest = recovery(HELD, context)
+    key = f"shown:{DISCUSSION}:{digest}"
+    ctx, store, engine = rows_ctx(tmp_path, turns=[(HELD, HELD_AT, "held", "uncertain", UNCERTAIN)],
+                                  shown=[(digest, "conv:req-2", context, SHOWN_AT)],
+                                  posts=[(key + ":0", "posting", None)])
+    read(ctx, engine, store, AFTER)
+    before = get_item(ctx.db, CHAT_ID)
+    assert key not in keys(ctx) and before["since"] == ts(NOW - 598)
+    done_for_now(ctx, AFTER + 1)
+    post_done(store, key + ":0")
+    read(ctx, engine, store, AFTER + 5)
+    stored, after = stored_message(ctx.db, key), get_item(ctx.db, CHAT_ID)
+    assert keys(ctx)[-1] == key and newest_message(ctx.db, CHAT_ID, "agent")[0] == key and stored["rev"] == 1
+    assert (after["state"], after["stream"], after["since"]) == ("open", "rest", ts(SHOWN_AT))
+    assert (after["display_digest"] != before["display_digest"]) is moved
+    assert (after["ask"] != before["ask"]) is moved and after["chat"]["binding"] == before["chat"]["binding"]
+    assert policy.level_of(after) is None
+    policy.note_arrivals(ctx.db, AFTER + 5)
+    assert ctx.db.execute("SELECT COUNT(*) FROM ha_arrivals").fetchone()[0] == 0
+    read(ctx, engine, store, AFTER + 10)
+    assert keys(ctx).count(key) == 1 and stored_message(ctx.db, key)["seq"] == stored["seq"]   # stored once
 
 
 # The chat's newest agent message is the newest that the store holds of any source (C8.3, "When the chat is shaped
