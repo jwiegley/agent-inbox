@@ -12,8 +12,10 @@
 // Its text is the model's draft. What John types goes to the model at each
 // input (`onTyped`), and what the model kept of it is written back where it
 // differs from what was typed, so that what he sees is what is sent. Its
-// focus is John's act and tells the screen that he writes; its blur, that
-// he no longer does.
+// focus is John's act, and its blur is handed on with its event, which says
+// what took the focus: whether he writes is core's to decide of both
+// (core/chat/writing.ts). The field says that it is the composer
+// (`data-part`, read by part.ts).
 //
 // Send takes a press only while the bottom offers it, and is drawn waiting
 // while a send of the bottom's is under way, and while core says that Send
@@ -40,9 +42,9 @@ export interface ComposerProps {
   fieldRef?: Ref<HTMLTextAreaElement>;
   // John's edit of the field: hands the model the field's text, and gives back what the model kept of it.
   onTyped: (text: string) => string;
-  // The field took the focus, and lost it.
+  // The field took the focus; and lost it, with the blur's event, which names what took it.
   onFocus: () => void;
-  onBlur: () => void;
+  onBlur: (event: FocusEvent) => void;
   // Send's press: the tap's own listener.
   onSend: () => void;
 }
@@ -59,8 +61,8 @@ export function Composer(props: ComposerProps): VNode {
   };
   return (
     <div class="chat-compose">
-      <textarea class="field" data-testid="composer" rows={composerRows(props.draft)} value={props.draft} aria-label={name} ref={props.fieldRef}
-        onInput={typed} onFocus={props.onFocus} onBlur={props.onBlur} />
+      <textarea class="field" data-testid="composer" data-part="composer" rows={composerRows(props.draft)} value={props.draft} aria-label={name}
+        ref={props.fieldRef} onInput={typed} onFocus={props.onFocus} onBlur={props.onBlur} />
       <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable} busy={props.sending || props.sendWaits} onClick={props.onSend}>{L.send}</Button>
     </div>
   );

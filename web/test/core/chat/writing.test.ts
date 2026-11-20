@@ -1,0 +1,158 @@
+// Whether John writes in a chat (the system design's S7.2; the fix wave's
+// W11, the parked finding F3 as widened): while he does, the questions
+// pinned over the composer are collapsed, so that the messages keep their
+// room. Writing begins with the composer's focus, and ends when the press or
+// the focus leaves the chat's bottom and the list's write controls, never at
+// a press on one of those: a panel that opened out under such a press moved
+// the control away from under the pointer before the hand's mouseup, and the
+// press was taken by nothing.
+//
+// This client's own cases: the native screen collapsed its panels by the
+// keyboard's coming and going, and no Swift test names the rule. What a
+// press or a focus landed on is the screen's to say, by the part of the chat
+// it stands in (ui/chat/part.ts, with its own cases).
+import { describe, expect, it } from "vitest";
+import { Writing } from "../../../src/core/chat/writing";
+import type { ChatPart } from "../../../src/core/chat/writing";
+
+// A record whose composer has the focus, and how often it said to draw again since.
+function begun(): { writing: Writing; told: () => number } {
+  const writing = new Writing();
+  writing.focused("composer");
+  const from = writing.changes.get();
+  return { writing, told: () => writing.changes.get() - from };
+}
+
+// The two parts whose controls John presses while he writes.
+const KEPT: readonly ChatPart[] = ["bottom", "listControl"];
+
+describe("whether John writes in a chat", () => {
+  it("theComposersFocusBeginsWriting", () => {
+    const writing = new Writing();
+    expect([writing.drawn(true), writing.changes.get()]).toEqual([false, 0]);
+    writing.focused("composer");
+    expect([writing.drawn(true), writing.changes.get()]).toEqual([true, 1]);
+    // The focus told of again, as by a press in the field that has it, changes nothing, and nothing is drawn again for it.
+    writing.pressed("composer");
+    writing.focused("composer");
+    writing.released();
+    expect([writing.drawn(true), writing.changes.get()]).toEqual([true, 1]);
+    // No other part's focus or press begins it.
+    for (const part of ["bottom", "listControl", "elsewhere"] as const) {
+      const other = new Writing();
+      other.focused(part);
+      other.pressed(part);
+      other.released();
+      expect([part, other.drawn(true), other.changes.get()]).toEqual([part, false, 0]);
+    }
+  });
+
+  // F3: a press on a control of the bottom, a pinned option, a chip, Send, Done for now, a confirmation's or a sheet's.
+  it("aPressOnTheBottomWhileWritingKeepsWriting", () => {
+    // The button takes the focus, as in Chromium: the composer's blur names the bottom.
+    const taken = begun();
+    taken.writing.pressed("bottom");
+    taken.writing.blurred("bottom");
+    taken.writing.focused("bottom");
+    expect(taken.writing.drawn(true)).toBe(true);
+    taken.writing.released();
+    expect([taken.writing.drawn(true), taken.told()]).toEqual([true, 0]);
+    // Nothing takes the focus, as WebKit gives a button none at a click: the pointer is down on the bottom, and that keeps it.
+    const none = begun();
+    none.writing.pressed("bottom");
+    none.writing.blurred(null);
+    expect(none.writing.drawn(true)).toBe(true);
+    none.writing.released();
+    expect([none.writing.drawn(true), none.told()]).toEqual([true, 0]);
+    // The focus going from control to control of the bottom, as by Tab, keeps it too.
+    const tabbed = begun();
+    tabbed.writing.blurred("bottom");
+    tabbed.writing.focused("bottom");
+    tabbed.writing.focused("bottom");
+    expect([tabbed.writing.drawn(true), tabbed.told()]).toEqual([true, 0]);
+  });
+
+  // S4 and S19: Send again and Undo under a message stand in the list, and a press on one is no more the end of writing.
+  it("aPressOnAWriteControlOfTheListKeepsWriting", () => {
+    const taken = begun();
+    taken.writing.pressed("listControl");
+    taken.writing.blurred("listControl");
+    taken.writing.focused("listControl");
+    taken.writing.released();
+    expect([taken.writing.drawn(true), taken.told()]).toEqual([true, 0]);
+    const none = begun();
+    none.writing.pressed("listControl");
+    none.writing.blurred(null);
+    none.writing.released();
+    expect([none.writing.drawn(true), none.told()]).toEqual([true, 0]);
+  });
+
+  it("aPressElsewhereEndsWriting", () => {
+    // On the list's text or its padding, on the bar, anywhere that is neither the bottom nor a write control of the list.
+    const { writing, told } = begun();
+    writing.pressed("elsewhere");
+    expect([writing.drawn(true), told()]).toEqual([false, 1]);
+    // The blur that follows, with nothing taking the focus while that pointer is down, changes nothing more.
+    writing.blurred(null);
+    writing.released();
+    expect([writing.drawn(true), told()]).toEqual([false, 1]);
+    // After a press on the bottom that no focus followed, the next press elsewhere ends it: the panels do not stay collapsed for good.
+    const after = begun();
+    after.writing.pressed("bottom");
+    after.writing.blurred(null);
+    after.writing.released();
+    expect(after.writing.drawn(true)).toBe(true);
+    after.writing.pressed("elsewhere");
+    expect([after.writing.drawn(true), after.told()]).toEqual([false, 1]);
+  });
+
+  it("theFocusGoingElsewhereEndsWriting", () => {
+    // The composer's blur names where the focus went.
+    const blurred = begun();
+    blurred.writing.blurred("elsewhere");
+    expect([blurred.writing.drawn(true), blurred.told()]).toEqual([false, 1]);
+    // After a press on the bottom, whose button took the focus: the focus going on from there, as by Tab into the list.
+    const later = begun();
+    later.writing.pressed("bottom");
+    later.writing.blurred("bottom");
+    later.writing.focused("bottom");
+    later.writing.released();
+    later.writing.focused("elsewhere");
+    expect([later.writing.drawn(true), later.told()]).toEqual([false, 1]);
+    // The focus back in the composer begins it again.
+    later.writing.focused("composer");
+    expect([later.writing.drawn(true), later.told()]).toEqual([true, 2]);
+  });
+
+  it("aBlurThatNoPressCausedEndsWriting", () => {
+    // Escape's blur, and the window losing the focus: nothing took it, and no pointer is down.
+    const { writing, told } = begun();
+    writing.blurred(null);
+    expect([writing.drawn(true), told()]).toEqual([false, 1]);
+    // A pointer that was down on the bottom and was lifted, or cancelled, keeps nothing afterwards.
+    for (const part of KEPT) {
+      const lifted = begun();
+      lifted.writing.pressed(part);
+      lifted.writing.released();
+      lifted.writing.blurred(null);
+      expect([part, lifted.writing.drawn(true), lifted.told()]).toEqual([part, false, 1]);
+    }
+    // A pointer down in the composer itself keeps nothing either: a blur with it down was caused by no press on a control.
+    const own = begun();
+    own.writing.pressed("composer");
+    own.writing.blurred(null);
+    expect(own.writing.drawn(true)).toBe(false);
+  });
+
+  // m4: a chat that needs the pane has no composer, and a chat before its model has none yet. The rule is asked in each
+  // drawing, and it ends writing: the composer that comes back is not written in until it takes the focus.
+  it("aChatThatTakesNoTextIsNotWrittenIn", () => {
+    const { writing, told } = begun();
+    expect(writing.drawn(true)).toBe(true);
+    expect(writing.drawn(false)).toBe(false);
+    // It ended, and the drawing that asked is the one that draws it: nothing is told.
+    expect([writing.drawn(true), told()]).toEqual([false, 0]);
+    writing.focused("composer");
+    expect([writing.drawn(true), told()]).toEqual([true, 1]);
+  });
+});

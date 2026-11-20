@@ -58,8 +58,12 @@
 //   either the chat stays as it is. A question that left the stream offers
 //   Next, which goes on from the chat, and Pane pushes the pane of the
 //   session that asks, over the chat. No key answers a pinned question;
-// - that John writes, while the composer has the focus, which the screen
-//   says of itself;
+// - whether John writes (chat/writing.ts): core's record decides, one for a
+//   session's chat, asked in each drawing with whether the chat takes text.
+//   The screen tells it where the focus went and where a pointer came down,
+//   each by the part of the chat it landed on (part.ts), when a pointer was
+//   lifted, and what took the focus the composer lost; it says of itself
+//   only what the record answers;
 // - what stands over the chat (chat/over.ts): the confirmation hera asks
 //   for, which the model opens and this screen draws while core's record
 //   says so, and which is cancelled when the root is covered. Its Send
@@ -109,6 +113,8 @@ import { ownReplies } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
 import { ChatList } from "../../core/chat/scroll";
 import { titleBeforeLoading } from "../../core/chat/sessionChat";
+import { Writing } from "../../core/chat/writing";
+import type { ChatPart } from "../../core/chat/writing";
 import type { TypeSize } from "../../core/item/answerBar";
 import { TextSheet } from "../../core/item/sheets";
 import type { Item } from "../../core/wire/item";
@@ -122,6 +128,7 @@ import { ChatBottom } from "./ChatBottom";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { ListScroll } from "./listScroll";
 import { MessageList } from "./MessageList";
+import { partOf, takerOf } from "./part";
 import { PinnedQuestions, usePinnedQuestions } from "./PinnedQuestions";
 import type { PinnedHands } from "./PinnedQuestions";
 import { atTap } from "./tap";
@@ -184,7 +191,7 @@ export interface ChatRegionProps {
   positron: boolean;
   // Which control stands under the composer, by its type; none before the chat has its model.
   bottom: string | undefined;
-  // Whether John writes: the composer has the focus.
+  // Whether John writes, as core's record says in this drawing.
   writing: boolean;
   // The screen's title: a line of core's, or a title made by core.
   title: string;
@@ -193,6 +200,11 @@ export interface ChatRegionProps {
   onBack: () => void;
   // Opens the pane of the chat's session; null for a chat with no pane session.
   onPane: (() => void) | null;
+  // The focus went to something in the screen, and a pointer came down on something in it: each with the part of the chat it landed on.
+  onFocused: (part: ChatPart) => void;
+  onPressed: (part: ChatPart) => void;
+  // A pointer was lifted in the screen, or cancelled.
+  onReleased: () => void;
   // What the frame pins under the bar.
   pinned?: ComponentChildren;
   // The list, the pinned bottom, and what stands over the chat.
@@ -200,12 +212,14 @@ export interface ChatRegionProps {
 }
 
 // The screen as it stands: what it says of the chat, its bar, what is pinned
-// under the bar, then the list and the pinned bottom. It is a function of
-// its props and keeps nothing.
+// under the bar, then the list and the pinned bottom. Its root hears where
+// the focus goes and where a pointer comes down in all of it, and hands on
+// the part each landed on. It is a function of its props and keeps nothing.
 export function ChatRegion(props: ChatRegionProps): VNode {
   return (
     <div class="chat" data-testid="chat" data-item={props.id} data-listed={flag(props.listed)} data-positron={flag(props.positron)} data-bottom={props.bottom}
-      data-writing={flag(props.writing)}>
+      data-writing={flag(props.writing)} onFocusIn={(event) => props.onFocused(partOf(event.target))}
+      onPointerDown={(event) => props.onPressed(partOf(event.target))} onPointerUp={() => props.onReleased()} onPointerCancel={() => props.onReleased()}>
       <ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} />
       {props.pinned}
       {props.children}
@@ -303,16 +317,17 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   void signalOf(controls.changes).value;
   const offered = controls.drawn(entries, strip, id);
 
-  // John writes while the composer has the focus. A chat that takes no text has no composer, and he writes in none.
-  const writing = useSignal(false);
+  // Whether John writes, in this drawing: core's record says, of where the
+  // focus and each press landed, and of whether the chat takes text. A chat
+  // that takes none has no composer, and he writes in none.
+  const writing = useMemo(() => new Writing(), [session, id]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const takesText = view !== null && view.bottom.type !== "needsPane";
-  useEffect(() => {
-    if (!takesText) writing.value = false;
-  }, [takesText, writing]);
+  void signalOf(writing.changes).value;
+  const johnWrites = writing.drawn(takesText);
 
   // The questions pinned over the composer, as their list shows them in this drawing: the list is this screen's, for the model drawn.
-  const pinned = usePinnedQuestions({ app: props.app, session, model, writing: writing.value, now, timeZone, size: props.size });
+  const pinned = usePinnedQuestions({ app: props.app, session, model, writing: johnWrites, now, timeZone, size: props.size });
   const questions = pinned.questions;
 
   // What stands over the chat in this drawing, as core's record says: a
@@ -493,8 +508,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const sheet = stood.sheet;
   const asked = sheet === null ? null : questions.find((question) => question.id === sheet.itemId)?.screen.content.question ?? null;
   return (
-    <ChatRegion id={id} listed={listed} positron={view?.positron ?? chat.positron} bottom={view?.bottom.type} writing={writing.value} title={title} tag={chat.tag}
-      onBack={props.onBack} onPane={props.onPane} pinned={props.pinned}>
+    <ChatRegion id={id} listed={listed} positron={view?.positron ?? chat.positron} bottom={view?.bottom.type} writing={johnWrites} title={title} tag={chat.tag}
+      onBack={props.onBack} onPane={props.onPane} pinned={props.pinned}
+      onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
       <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
         liveLine={view?.liveLine ?? null} unloaded={view !== null && !view.listed ? view.line : null}
         name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.waits}
@@ -509,13 +525,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
             model.typed(text);
             return model.view.get().draft;
           }}
-          onFocus={() => {
-            toEnd();
-            writing.value = true;
-          }}
-          onBlur={() => {
-            writing.value = false;
-          }}
+          onFocus={toEnd} onBlur={(event) => writing.blurred(takerOf(event.relatedTarget))}
           onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onPane={props.onPane} />
       )}
       {model !== null && view !== null && stood.prompt !== null && (

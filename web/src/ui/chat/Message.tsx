@@ -16,7 +16,9 @@
 // - John's is the tinted block at the end, his words as he wrote them, never
 //   read as Markdown; under it the line hera gives about its delivery, as it
 //   stands, in the tone of its state, then Undo and Send again where the
-//   list's controls say they stand.
+//   list's controls say they stand. Each of the two says that it is a write
+//   control of the list (`data-part`, read by part.ts): a press on one
+//   while John writes does not end his writing (core/chat/writing.ts).
 // - A divider and a muted line are their words, centred.
 // - Every entry's element says which message it stands for, a divider and a
 //   muted line as a message does: the list's scroll finds an entry's row by
@@ -69,6 +71,9 @@ function flag(on: boolean): "true" | undefined {
   return on ? "true" : undefined;
 }
 
+// The mark of a write control of the list, as the button's `data-part`.
+const LIST_CONTROL = { part: "list-control" } as const;
+
 // A text of the agent's by its `format` (C0.4).
 function formatted(text: string, format: string, origin: string): VNode {
   if (format === "markdown") return <Markdown text={text} origin={origin} />;
@@ -111,8 +116,8 @@ function Johns({ message, controls, busy, onUndo, onSendAgain }: { message: Chat
       {delivery !== null && (line !== null || controls.undo || controls.sendAgain) && (
         <div class="msg-delivery" data-tone={deliveryTone(delivery.state) ?? undefined}>
           {line !== null && <span data-testid="delivery-line">{line}</span>}
-          {controls.undo && <Button icon="undo" testid="message-undo" busy={busy} onClick={onUndo}>{L.undo}</Button>}
-          {controls.sendAgain && <Button icon="send" testid="send-again" busy={busy} onClick={onSendAgain}>{L.sendAgain}</Button>}
+          {controls.undo && <Button icon="undo" testid="message-undo" data={LIST_CONTROL} busy={busy} onClick={onUndo}>{L.undo}</Button>}
+          {controls.sendAgain && <Button icon="send" testid="send-again" data={LIST_CONTROL} busy={busy} onClick={onSendAgain}>{L.sendAgain}</Button>}
         </div>
       )}
     </article>

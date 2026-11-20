@@ -32,6 +32,10 @@
 // held). John's own replies take no tap where core's own rule says so (the
 // same file).
 //
+// The bottom's root says that it is the chat's bottom (`data-part`, read by
+// part.ts): a press or the focus on anything in it, while John writes, does
+// not end his writing (core/chat/writing.ts).
+//
 // Every press is handed in: the screen wires each to core. It is a function
 // of its props and keeps nothing.
 import type { ComponentChildren, Ref, VNode } from "preact";
@@ -61,9 +65,9 @@ export interface ChatBottomProps {
   onSend: () => void;
   // John's edit of the composer: hands the model the field's text, and gives back what the model kept of it.
   onTyped: (text: string) => string;
-  // The composer took the focus, and lost it.
+  // The composer took the focus; and lost it, with the blur's event.
   onFocus: () => void;
-  onBlur: () => void;
+  onBlur: (event: FocusEvent) => void;
   // The leaving of the chat, Next, and Not a question.
   onLeave: () => void;
   onNext: () => void;
@@ -86,7 +90,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
   const { view } = props;
   const bottom = view.bottom;
   return (
-    <div class="chat-bottom" data-testid="chat-bottom">
+    <div class="chat-bottom" data-testid="chat-bottom" data-part="bottom">
       {props.pinned}
       <Chips words={view.quickReplies} busy={chipsWait(view, props.sending)} tap={props.tapWord} />
       <Replies words={props.replies.words} disabled={props.replies.disabled} tap={props.tapWord} />
