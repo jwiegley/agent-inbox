@@ -284,7 +284,15 @@ policy and the engine's own lines for them, and `takeLines(guard, line)`
 takes one named line out of `console` and says how many there were
 (`FORBIDDEN_LINE` for hera's 403, `UNAUTHORIZED_LINE` for its 401). A page
 that waits for the terminal is refused every 2 s until hera confirms it, so
-`pairIn` takes its own page's refusals out again. That each list holds what
+`pairIn` takes its own page's refusals out again. The browser's line for an
+answer of 429 names neither the call nor the limit, so the guard's failure
+names them beside it, one line for each such answer: the call, hera's own
+answer, whose `error` says the limit by its `code` and the wait by its
+`retry_after_s`, and what the minute before held, the requests of the page's
+context, its reads of an item whole and of the rows on screen among them,
+and the requests of every context of the worker, since hera gives a device
+30 reads of an item a minute and an address 300 requests. The note changes
+no verdict: a test fails by the guard's four lists, as before. That each list holds what
 was planted, and so fails a test that leaves it there, is proved in every
 project: `e2e/smoke.spec.ts` plants a request to another origin (a second
 page of the profile, sent to the test's own loopback server; a load that the
@@ -1346,6 +1354,26 @@ What the cases of these waits found of hera and of the fleet:
   that answers and undoes several times, or that follows such cases, pairs
   a device of its own (`fresh`, `pairIn`), and answers a protected poll, which
   is no risky answer of that budget, where it needs more than two.
+- **A 429 that a whole run met, and no run of a file has shown.** In the
+  whole run of 2026-11-20 at 01a6eb0, `thePaneTheChatAndTheSessionOpenTheirLaterScreens`
+  of `e2e/item.spec.ts` was answered 429 in the two Chromium projects, twice
+  on the phone, where the case went on, and once on the desktop, where the
+  session's chat then never showed; the two WebKit projects were green. Which
+  call hera refused, and by which limit, the run did not keep. Counted
+  since, by the requests of the page in runs of that file alone, in both
+  engines, and after `dialog`, `digest`, `harness` and `hostile` on one
+  fleet: the case makes eight reads of an item whole, two at each of its two
+  items, the item and the one the pass comes to next, and four at the chat,
+  the chat's item twice, the second asked 32 ms after the first was
+  answered, the next item a third time, and the session's question, which
+  is pinned over the chat; the five cases before it, on the same device,
+  make 23 in a desktop project, the three by a tag among them; and that
+  device's 30 reads a minute never stood below 21, nor the address's 60
+  requests below 48, at the pace of the whole run too. None of those runs
+  was answered 429. So the guard now names each such answer (above, "The
+  fixtures"), and the next whole run that meets one says which call and
+  which limit. Whether the chat's item need be read twice at its opening,
+  and the next item again at each opening, is not ruled on.
 - **The stream's order is by `since`,** oldest first, and a fresh menu or
   dialog has a `since` of its own: which item stands first, and so which
   item a pass moves on to, depends on what the specs before left open. A

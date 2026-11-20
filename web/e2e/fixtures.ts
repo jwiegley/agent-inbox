@@ -26,6 +26,42 @@ export interface Guard { violations: string[]; foreign: string[]; errors: string
 // whichever test is running, and to none between two tests.
 let current: Guard | null = null;
 
+// What hera answered 429 to during the test that runs now, which the guard's
+// failure names beside the browser's line for it, since that line names
+// neither the call nor the limit: the call, hera's own answer, which says
+// the limit by its code and the wait it asks, and what the worker's contexts
+// had asked of hera in the minute before, since hera gives a device 30 reads
+// of an item a minute, the rows on screen among them, and an address 300
+// requests (gateway/agent_inbox/limits.py). A note changes no verdict: the
+// test fails by the guard's lists, as before.
+interface Refused { call: string; before: string; said: string }
+let refused: Refused[] = [];
+// Each request of each context of the worker in the last minute: when, by which context, and what.
+const MINUTE_MS = 60_000;
+const asked: { at: number; context: number; method: string; path: string }[] = [];
+let contexts = 0;
+
+// A request of the context `context`, kept for a minute.
+function noteAsked(context: number, method: string, url: URL): void {
+  const now = Date.now();
+  while (asked.length > 0 && now - (asked[0]?.at ?? now) > MINUTE_MS) asked.shift();
+  asked.push({ at: now, context, method, path: url.pathname + url.search });
+}
+
+// What the minute before now holds: the requests of the context `context`, its reads of an item whole and of the rows on screen among them, and the requests of every context.
+function minuteBefore(context: number): string {
+  const now = Date.now(), within = asked.filter((one) => now - one.at <= MINUTE_MS), own = within.filter((one) => one.context === context);
+  const reads = own.filter((one) => one.method === "GET" && one.path.startsWith("/v1/items"));
+  const whole = reads.filter((one) => /^\/v1\/items\/[^/?]+$/.test(one.path)).length;
+  return "in the minute before, its context asked " + String(own.length) + " times, " + String(whole) + " reads of an item whole and " + String(reads.length - whole)
+    + " of the rows on screen or of a tag among them; every context of the worker, " + String(within.length) + " times";
+}
+
+// The notes of the answers of 429, for the guard's failure: empty where there was none.
+function refusedLines(): string {
+  return refused.map((one) => "\n  hera answered 429 to " + one.call + (one.said === "" ? "" : ": " + one.said) + "; " + one.before).join("");
+}
+
 // The console messages that count as a violation: the browser's own report of
 // a refused load or sink, and the page's line for a digest that differs (C5.1).
 const NAMED: readonly string[] = ["Content Security Policy", "Trusted Type", "C5.1:"];
@@ -83,9 +119,19 @@ async function watch(context: BrowserContext, origin: string): Promise<void> {
     if (NAMED.some((name) => text.includes(name))) current?.violations.push(text);
     if (message.type() === "error") current?.console.push(text);
   });
+  const serial = ++contexts;
   context.on("request", (request) => {
     if (request.isNavigationRequest()) lastLoadAt = Date.now();
     if (!URL.canParse(request.url()) || new URL(request.url()).origin !== origin) current?.foreign.push(request.url());
+    else noteAsked(serial, request.method(), new URL(request.url()));
+  });
+  context.on("response", (response) => {
+    if (response.status() !== 429 || current === null || !URL.canParse(response.url())) return;
+    const url = new URL(response.url());
+    const noted: Refused = { call: response.request().method() + " " + url.pathname + url.search, before: minuteBefore(serial), said: "" };
+    refused.push(noted);
+    // hera's answer is read a moment later, where the page still stands: its `error` names the code and `retry_after_s`.
+    void response.text().then((body) => { noted.said = body.replace(/\s+/g, " ").slice(0, 300); }, (fault: unknown) => { noted.said = "(its answer was not read: " + String(fault).slice(0, 120) + ")"; });
   });
   context.on("weberror", (thrown) => {
     current?.errors.push(String(thrown.error()));
@@ -292,12 +338,13 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profi
   guard: [async ({}, use) => {
     const guard: Guard = { violations: [], foreign: [], errors: [], console: [] };
     current = guard;
+    refused = [];
     try {
       await use(guard);
     } finally {
       current = null;
     }
-    expect(guard, "the page broke its policy, asked another origin, threw, or wrote an error to the console")
+    expect(guard, "the page broke its policy, asked another origin, threw, or wrote an error to the console" + refusedLines())
       .toEqual({ violations: [], foreign: [], errors: [], console: [] });
   }, { auto: true }],
 
