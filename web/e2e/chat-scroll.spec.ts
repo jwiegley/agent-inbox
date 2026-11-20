@@ -111,6 +111,10 @@ const SECOND_TAB_WAIT_MS = 15_000;
 const REPLY_WAIT_MS = 60_000;
 // A test that waits for the fleet more than once: a pass, a pane and a reply.
 const LONG_TEST_MS = 240_000;
+// How long John's scroll back to near the list's top may take before the earlier messages are asked for: a dozen
+// gestures, each of which took some 2 s in Chromium's phone project on a loaded machine at background priority
+// (seen: ten gestures in 19.8 s, where one action's 20 s then ran out with the list still 380 CSS pixels down).
+const SCROLLED_BACK_WAIT_MS = 90_000;
 // How much later than the newest message a page has read a joining message is sent, so that it is the chat's newest.
 const AFTER_THE_NEWEST_MS = 1_000;
 
@@ -738,6 +742,7 @@ test("focusingTheComposerAndSendingBringTheEndIntoSight", async ({ fresh }, info
 });
 
 test("thePlaceIsKeptWhenEarlierMessagesComeAbove", async ({ fresh }, info) => {
+  test.setTimeout(LONG_TEST_MS);
   const phone = isPhone(info);
   // hera's first page is said to have more before it, and the read of what stands before is held back until the test has measured.
   let open: () => void = () => undefined;
@@ -747,7 +752,7 @@ test("thePlaceIsKeptWhenEarlierMessagesComeAbove", async ({ fresh }, info) => {
   });
   const { page } = stage;
   try {
-    const asked = page.waitForRequest((request) => request.method() === "GET" && new URL(request.url()).searchParams.has("before"), { timeout: ACT_WAIT_MS });
+    const asked = page.waitForRequest((request) => request.method() === "GET" && new URL(request.url()).searchParams.has("before"), { timeout: SCROLLED_BACK_WAIT_MS });
     // John scrolls back, by the project's gesture, until the list is near its top: the earlier messages are asked for.
     for (let turn = 0; turn < MOST_GESTURES && (await listTop(page)) >= EARLIER_AT_PX; turn += 1) await gesture(page, phone, -GESTURE_PX);
     expect(await listTop(page), "the list was scrolled to near its top").toBeLessThan(EARLIER_AT_PX);
@@ -955,23 +960,27 @@ test("aChatOpensInASecondTabByItsTag", async ({ fresh }, info) => {
   await expect(chat).toHaveAttribute("data-bottom", "send");
   await composer.fill("");
   await expect(chat).toHaveAttribute("data-bottom", "doneForNow", { timeout: RECORDED_WAIT_MS });
-  await page.getByTestId("done-for-now").click();
-  await expect.poll(() => seen.responses("POST", "/done").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-  await openStream(page);
-  await expect(chatRow(page, PROSE), "the chat's row has left the stream").toHaveCount(0, { timeout: RECORDED_WAIT_MS });
-  await second.close();
+  // From the press on, the chat may be out of the stream: whatever becomes of the checks that follow, it is brought back in the `finally`.
+  try {
+    await page.getByTestId("done-for-now").click();
+    await expect.poll(() => seen.responses("POST", "/done").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await openStream(page);
+    await expect(chatRow(page, PROSE), "the chat's row has left the stream").toHaveCount(0, { timeout: RECORDED_WAIT_MS });
+    await second.close();
 
-  // A third tab at the address: the chat shows again, read by its tag, and offers Next, there being nothing to leave.
-  const third = await fresh.newPage();
-  third.setDefaultTimeout(ACT_WAIT_MS);
-  await paced(third);
-  await third.goto(address);
-  await expect(listedChat(third, id)).toBeVisible({ timeout: LIVE_WAIT_MS });
-  await expect(third.getByTestId("chat")).toHaveAttribute("data-bottom", "next");
-  await expect(message(third, sent)).toHaveCount(1);
-
-  // The session asks again, and a pass pages it: the chat is a row of the stream again.
-  later(PROSE, "And which tab now, " + info.project.name + "?", { unposted: true });
-  scan();
+    // A third tab at the address: the chat shows again, read by its tag, and offers Next, there being nothing to leave.
+    const third = await fresh.newPage();
+    third.setDefaultTimeout(ACT_WAIT_MS);
+    await paced(third);
+    await third.goto(address);
+    await expect(listedChat(third, id)).toBeVisible({ timeout: LIVE_WAIT_MS });
+    await expect(third.getByTestId("chat")).toHaveAttribute("data-bottom", "next");
+    await expect(message(third, sent)).toHaveCount(1);
+  } finally {
+    // The session asks again, and a pass pages it: the chat is a row of the stream again, for the tests after this
+    // one, which open it from its row, and where a check above failed too.
+    later(PROSE, "And which tab now, " + info.project.name + "?", { unposted: true });
+    scan();
+  }
   await expect(chatRow(page, PROSE), "the chat's row is back in the stream").toBeVisible({ timeout: ROW_WAIT_MS });
 });

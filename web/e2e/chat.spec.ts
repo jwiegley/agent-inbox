@@ -70,6 +70,9 @@ const REPLY_WAIT_MS = 60_000;
 const NOTHING_SENT_MS = 2_000;
 // How long after an Undo a pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
+// How long a row has to leave the list while the hold that took it out still runs: with a hand's time after it,
+// well inside the 5 s of a test that undoes (HOLD_S).
+const LEFT_IN_HOLD_MS = 2_000;
 // A test that waits for the fleet more than once: a pass, a hold's end, a pane and a reply.
 const LONG_TEST_MS = 240_000;
 // Every read of a page of a chat's messages.
@@ -145,15 +148,24 @@ async function openMenusChat(page: Page): Promise<string> {
   return id;
 }
 
+// dev-menu's pane while its menu is open, whole, as a test reads it before it acts: the pane it holds to itself
+// where it says that nothing was typed there. The pane draws a typed line (`> `) only once its menu is answered:
+// while the menu stands, a key moves the menu's selection or writes into its input row, neither of which typedIn
+// reads, so the lines that typedIn gives are none before and none after whatever was typed.
+function menusPane(): string {
+  const pane = paneText(MENU);
+  expect(pane, "the menu stands in the pane").toContain(MENU_OPEN);
+  return pane;
+}
+
 // Row 9's message sent in dev-menu's chat while the session's menu is open: its id, once it reads hera's line for a
 // message that agent-deck refused at a menu, with Send again, and nothing was typed into the pane.
 async function saidAtTheMenu(page: Page, seen: Watched): Promise<string> {
-  const typed = typedIn(MENU);
+  const pane = menusPane();
   const id = await said(page, seen, ROW9_TEXT);
   await expect(message(page, id).getByTestId("delivery-line")).toHaveText(NOT_SENT_AT_A_MENU, { timeout: RECORDED_WAIT_MS });
   await expect(message(page, id).getByTestId("send-again")).toBeVisible();
-  expect(typedIn(MENU), "nothing was typed into dev-menu's pane").toEqual(typed);
-  expect(paneText(MENU), "the menu stands in the pane").toContain(MENU_OPEN);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
   return id;
 }
 
@@ -441,6 +453,12 @@ test("aConfirmedCommandKeepsItsIdAndItsFirstTapsValue", async ({ fresh, guard },
   // The confirmation's Send is no tap of the list's: the message goes again under its id, as a command, with what
   // its own tap took, which is no longer the newest agent message that the document lists.
   await page.getByTestId("confirm-send").click();
+  // Undo first, inside the hold: between hera's 202 and the press stands the reading of the hold's id and nothing
+  // else, so that no load on the machine lets the hold's 5 s run out and the command be typed into the pane. hera
+  // cancels the hold; what was sent is read after.
+  const hold = await holdOf(seen, "/messages", 3);
+  await page.getByTestId("strip-undo").click();
+  await cancelled(seen, hold);
   await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([422, 422, 202]);
   const [, asked, confirmed] = posted(seen);
   const tapped = await taps(page);
@@ -452,10 +470,7 @@ test("aConfirmedCommandKeepsItsIdAndItsFirstTapsValue", async ({ fresh, guard },
   expect(member(asked, "as_command")).toBe(false);
   expect((await agentIds(page)).at(-1), "the newest agent message in the document by then").not.toBe(tapped[1]);
 
-  // Undo inside the hold: hera cancels it, the text is the composer's again, and nothing of it reaches the pane.
-  const hold = await holdOf(seen, "/messages", 3);
-  await page.getByTestId("strip-undo").click();
-  await cancelled(seen, hold);
+  // The text is the composer's again, and nothing of it reaches the pane.
   await expect(composer).toHaveValue(COMMAND);
   await page.waitForTimeout(AFTER_UNDO_MS);
   expect(typedIn(PROSE), "nothing was typed into dev-prose's pane").toEqual(typed);
@@ -523,7 +538,8 @@ test("theKeysOfAChat", async ({ fresh }, info) => {
   openForm(MENU);
   const { page, seen } = await ownDevice(fresh, HOLD_S);
   const menu = await openMenusChat(page);
-  const typed = typedIn(MENU);
+  const pane = menusPane();
+  const lines = await recordLines(page);
   // The newest agent message that the document lists now, null for none: what a message sent now names. The session
   // is at its menu throughout, and says nothing.
   const shown = async (): Promise<string | null> => (await agentIds(page)).at(-1) ?? null;
@@ -572,15 +588,18 @@ test("theKeysOfAChat", async ({ fresh }, info) => {
   await expect(chat).toHaveAttribute("data-bottom", "doneForNow", { timeout: RECORDED_WAIT_MS });
   await waitedOut(page, SETTLE_MS);
   await page.keyboard.press("e");
-  await expect(line).toHaveText("Done for now \u00B7 " + MENU);
-  await expect(page.getByTestId("strip-undo")).toBeVisible();
-  await expect(chat).toHaveCount(0);
-  await expect(item).toHaveAttribute("data-item", menu);
+  // Z first, inside the hold: between hera's 202 and the key stand the reading of the hold's id, the row's leaving,
+  // which is given a time well inside the hold, and a hand's time, so that no load on the machine lets the hold's
+  // 5 s run out before the Undo. What the strip read while the hold ran is the recorder's (recordLines), and where
+  // the screen went is read after.
   const done = await holdOf(seen, "/done", 1);
-  await expect(chatRow(page, MENU)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await expect(chatRow(page, MENU), "the chat's row has left the list, inside the hold").toHaveCount(0, { timeout: LEFT_IN_HOLD_MS });
   await page.waitForTimeout(HAND_MS);
   await page.keyboard.press("z");
   await cancelled(seen, done);
+  expect(await lines.strip(), "the strip's lines, each with whether Undo stood beside it").toContainEqual(["Done for now \u00B7 " + MENU, true]);
+  await expect(chat).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", menu);
   await expect(chatRow(page, MENU)).toBeVisible({ timeout: WRITE_WAIT_MS });
 
   // With text in the composer, Cmd-Shift-Return sends, and the screen goes on once hera holds the message: here
@@ -598,15 +617,14 @@ test("theKeysOfAChat", async ({ fresh }, info) => {
   // Once the second hold is over nothing was typed into the pane, where the menu still stands.
   await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
   await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(typedIn(MENU), "nothing was typed into dev-menu's pane").toEqual(typed);
-  expect(paneText(MENU), "the menu stands in the pane").toContain(MENU_OPEN);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
   expect(itemWrites(seen), "nothing was written to an item").toEqual([]);
 });
 
 test("anUndoOfAHeldChatReturnsToItsItem", async ({ fresh }) => {
   openForm(MENU);
   const { page, seen } = await ownDevice(fresh, HOLD_S);
-  const typed = typedIn(MENU);
+  const pane = menusPane();
   const id = await openItem(page, MENU);
   // Chat about this is held, and the session's chat is pushed over the item once hera has taken it.
   await page.getByTestId("escape-chat").click();
@@ -620,8 +638,7 @@ test("anUndoOfAHeldChatReturnsToItsItem", async ({ fresh }) => {
   await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
   await cancelled(seen, hold);
   await page.waitForTimeout(AFTER_UNDO_MS);
-  expect(typedIn(MENU), "nothing was typed into dev-menu's pane").toEqual(typed);
-  expect(paneText(MENU), "the menu stands in the pane").toContain(MENU_OPEN);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
 });
 
 // The pre-flight ruling D16: Done for now from the stream is a row's write, which E makes only with the focus
