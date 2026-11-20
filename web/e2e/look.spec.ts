@@ -23,6 +23,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
+import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
 import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, paced, pairCode, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { galleryStates, openGallery } from "./support/gallery";
@@ -52,6 +53,15 @@ const OTHER_ROUTES: readonly (readonly [string, string])[] = [[NO_SUCH_ITEM, "it
 
 // How long a page is left alone, in seconds (10.2).
 const IDLE_S = 30;
+// The page's tick: `TICK_MS` of src/main.tsx, which the entry keeps to itself.
+const PAGE_TICK_MS = 1_000;
+// How long a page that has gone live is given before it is left alone: the one read by which the stream's rows
+// fetch their Positron text. A withheld Positron row inside the list's box is read once, at the session's first
+// tick after `live` (GET /v1/items?ids=), and no sooner than the rows' own pace after a read before it
+// (ROW_FETCH_PACE_MS): so the pace and two ticks. A run's fleet holds such a row whenever a spec before this one
+// left it there, as chat-positron.spec.ts leaves dev-positron's chat. It is one read and no poll: a page that
+// asks again after it still fails, nothing being allowed while the page is left alone.
+const ROWS_TEXT_MS = ROW_FETCH_PACE_MS + 2 * PAGE_TICK_MS;
 
 const THEMES = ["light", "dark"] as const;
 // The page's background in each theme, as an engine computes it, and the two values the index gives the theme-color metas.
@@ -286,14 +296,16 @@ async function tabTo(page: Page, testid: string): Promise<void> {
 }
 
 test("anIdlePageAsksOnlyForItsStream", async ({ page }) => {
-  // Each screen is left alone for its 30 s, after a load that is paced and awaited until it is live.
-  test.setTimeout(SCREENS.length * (IDLE_S * 1_000 + LIVE_WAIT_MS) + 60_000);
+  // Each screen is left alone for its 30 s, after a load that is paced and awaited until it is live, and after the
+  // one read of its rows' Positron text that such a load may make (ROWS_TEXT_MS).
+  test.setTimeout(SCREENS.length * (IDLE_S * 1_000 + LIVE_WAIT_MS + ROWS_TEXT_MS) + 60_000);
   const left: string[] = [];
   for (const one of SCREENS) {
     // A screen that polls is no quiet one: its own test names its reads to idle.
     if (!one.quiet) continue;
     await one.open(page);
     await live(page);
+    await page.waitForTimeout(ROWS_TEXT_MS);
     await idle(page, IDLE_S);
     left.push(one.name);
   }

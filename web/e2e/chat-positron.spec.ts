@@ -35,7 +35,15 @@
 // dev-positron's pane holds what it sent. In a project the file makes four
 // typed operations: three messages and one answer, each typed into
 // dev-positron's pane. It leaves the session at its prompt, with no declared
-// question open, nothing held and nothing waiting.
+// question open, nothing held and nothing waiting. And it leaves
+// dev-positron's chat in the unread stream, in its rest run, as a Positron
+// row: hera made the chat for the first test's call and each message and
+// each reply keeps it there; nothing leaves it by Done for now, in any
+// project, and the gateway keeps its store across the fleet's resets. So
+// every page loaded at the stream after this file reads that row's text
+// once, where the row stands in the list's box: one GET of
+// `/v1/items?ids=` at the first tick after `live`, which the look's idle
+// case lets pass before it listens (e2e/look.spec.ts, ROWS_TEXT_MS).
 import type { Locator, Page, Route } from "@playwright/test";
 import { seenKey } from "../src/core/store/marks";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
