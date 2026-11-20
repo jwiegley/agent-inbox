@@ -315,6 +315,17 @@ async function revoke(): Promise<void> {
   expect(await wipeRevoked(db, DEVICE)).toBe(true);
 }
 
+// An outbox whose readings can be held back once they have read.
+class Slow extends Outbox {
+  held: Promise<void> | null = null;
+
+  override async all(): ReturnType<Outbox["all"]> {
+    const read = await super.all();
+    if (this.held !== null) await this.held;
+    return read;
+  }
+}
+
 describe("the plan's own cases", () => {
   it("aMessageThatArrivedSinceTheLastCommitIsNotNamed", async () => {
     const model = await open(item("chat-handover"), rawMessagesOf(CHAT).slice(0, 3));
@@ -720,16 +731,6 @@ describe("the plan's own cases", () => {
   // A reading of the outbox made before a message was put there says nothing of it: the line that says it waits stands until a
   // reading that had shown it there shows it no longer.
   it("aReadingOfTheOutboxFromBeforeAMessageWasPutThereLeavesItsLine", async () => {
-    // An outbox whose readings can be held back once they have read.
-    class Slow extends Outbox {
-      held: Promise<void> | null = null;
-
-      override async all(): ReturnType<Outbox["all"]> {
-        const read = await super.all();
-        if (this.held !== null) await this.held;
-        return read;
-      }
-    }
     const slow = new Slow(db, DEVICE), slowFlow = await flowOver({ outbox: slow });
     // Another chat's message waits, and the flow has read it.
     await slow.enqueueMessage(item("chat-discussion"), { messageId: A, text: "Keep it greppable.", givenAt: "2026-11-07T22:20:05.000Z", holdMs: 3000,
@@ -1141,6 +1142,9 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settle();
   }
 
+  // How many reads hera was asked for.
+  const gets = (): number => f.requests.filter((request) => request.method === "GET").length;
+
   // What the composer of `model` and the store of drafts hold of the Swift tests' chat, and the line under the composer.
   const held = async (model: ChatModel): Promise<[string, string | null, string | null]> => [view(model).draft, view(model).line, await drafts.get(TALK)];
 
@@ -1492,12 +1496,159 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect([view(model).draft, view(model).line]).toEqual(["and more", null]);
   });
 
+  // The residual round's E11: what ends a departure, each clause with a case that fails without it. The Swift tests' chat,
+  // one message of this model's waiting in the outbox, which this window's flow has read.
+  async function queuedAndRead(): Promise<ChatModel> {
+    const model = await open(item("chat-discussion"), []);
+    offline = true;
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    await ticks(flow);
+    expect([view(model).line, (await outbox.all()).map((entry) => entry.id)]).toEqual([QUEUED, [M]]);
+    return model;
+  }
+
+  // Holds the answer of every read of the store of drafts until `open` is called; `asked` says how many were made.
+  function heldReads(): { open: () => void; asked: () => number } {
+    const read = drafts.get.bind(drafts);
+    let release: () => void = () => {};
+    const waited = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spied = vi.spyOn(drafts, "get").mockImplementation((id) => {
+      const answer = read(id);
+      return waited.then(() => answer);
+    });
+    return { open: () => release(), asked: () => spied.mock.calls.length };
+  }
+
+  // The chat as the session holds it once it is Positron's: a newer snapshot, withheld. The model is not handed the turn.
+  const turned = (): Item => withheldForm(item("chat-discussion", { positron: true, rev: 99 }));
+
+  // The chat's turn, handed to the model: it takes its queued message back into its composer itself, in memory.
+  function turnsAndTakesItBack(model: ChatModel): void {
+    mayShow = false;
+    model.changed(NOTHING);
+    expect([view(model).positron, view(model).draft, view(model).line]).toEqual([true, "Keep it greppable.", NOT_SENT]);
+  }
+
+  // A departure in a chat the session holds as Positron reads no store and asks hera nothing: the turn mends it.
+  it("aDepartureInAChatTheSessionHoldsAsPositronReadsNoStoreAndAsksHeraNothing", async () => {
+    const model = await queuedAndRead();
+    snapshots.set(TALK, turned());
+    const read = vi.spyOn(drafts, "get"), before = gets();
+    await outbox.remove(M);
+    await ticks(flow);
+    expect([read.mock.calls.length, gets() - before, view(model).draft]).toEqual([0, 0, ""]);
+    turnsAndTakesItBack(model);
+  });
+
+  // The same where the chat turns while the departure's read of the stored draft is out: the model looks again, and ends it.
+  it("aChatThatTurnsPositronWhileADeparturesStoredDraftIsReadEndsTheDeparture", async () => {
+    const model = await queuedAndRead();
+    const held = heldReads(), before = gets();
+    await outbox.remove(M);
+    await ticks(flow);
+    expect(held.asked()).toBe(1);
+    snapshots.set(TALK, turned());
+    held.open();
+    await settle();
+    expect([gets() - before, view(model).draft]).toEqual([0, ""]);
+    turnsAndTakesItBack(model);
+  });
+
+  // And where the chat turns while the page that judges is on its way: the page puts nothing back, and the message stays awaited.
+  it("aChatThatTurnsPositronWhileTheJudgingPageIsOnItsWayIsPutNothingBackByThePage", async () => {
+    const model = await queuedAndRead();
+    const late = gate("GET", TALK_POST, page([]));
+    const before = gets();
+    await outbox.remove(M);
+    await ticks(flow);
+    expect(gets() - before).toBe(1);
+    snapshots.set(TALK, turned());
+    late.open();
+    await settle();
+    expect([view(model).positron, view(model).draft, view(model).line]).toEqual([false, "", null]);
+    turnsAndTakesItBack(model);
+  });
+
+  // A model closed while the departure's read of the stored draft is out takes nothing back and writes nothing: the words
+  // the other window moved stay in the stored draft, for the chat's next composer, and no write of a closed model's can
+  // fall on what that composer has stored by then.
+  it("aModelClosedWhileADeparturesStoredDraftIsReadTakesNothingBackAndWritesNothing", async () => {
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    await clock.advance(601_000);
+    await ticks(other);
+    expect(await drafts.get(TALK)).toBe("Keep it greppable.");
+    const held = heldReads();
+    await ticks(mine);
+    expect(held.asked()).toBe(1);
+    const shown = view(model), written = vi.spyOn(drafts, "set");
+    model.close();
+    held.open();
+    await settle();
+    expect([view(model) === shown, written.mock.calls, await drafts.get(TALK)]).toEqual([true, [], "Keep it greppable."]);
+  });
+
+  // A message that waits anew is awaited no longer. It left the outbox while the store said nothing of it and hera's page
+  // did not come, so it is awaited; its words then come back under its id, as from this window's own flow, and John sends
+  // them again while hera is not heard. The page that comes after that judges no departure of a message that waits.
+  it("aMessageQueuedAgainUnderItsIdIsJudgedByNoEarlierDeparture", async () => {
+    const model = await queuedAndRead();
+    f.on("GET", TALK_POST, { fail: true });
+    await outbox.remove(M);
+    await ticks(flow);
+    expect(await held(model)).toEqual(["", OFFLINE, null]);
+    model.takeBack("Keep it greppable.", NOT_SENT, M);
+    await model.send(tap(model));
+    await ticks(flow);
+    expect([view(model).draft, view(model).line, (await outbox.all()).map((entry) => entry.id)]).toEqual(["", QUEUED, [M]]);
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect([view(model).draft, view(model).line, (await outbox.all()).map((entry) => entry.id)]).toEqual(["", QUEUED, [M]]);
+  });
+
+  // A message queued again while an older reading still shows it in the outbox is followed from its enqueue: the reading
+  // after it is no news, and tells the model nothing. Here a reading held back since before the message came back to its
+  // composer shows it, with another chat's message; the model had let go of it by then. Sent again under its id, it is in
+  // the outbox as that reading says, and its departure is seen.
+  it("aMessageQueuedAgainWhileAnOlderReadingShowsItIsFollowedFromItsEnqueue", async () => {
+    const slow = new Slow(db, DEVICE), slowFlow = await flowOver({ outbox: slow });
+    offline = true;
+    const model = await open(item("chat-discussion"), [], depsOver(slowFlow, slow));
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    expect([...slowFlow.waitingMessages.get()]).toEqual([M]);
+    // Another chat's message joins the outbox, and a reading that has read both is held back.
+    await slow.enqueueMessage(item("chat-handover"), { messageId: A, text: "And the cache size?", givenAt: "2026-11-07T22:20:05.000Z", holdMs: 3000,
+      tap: tap(model)!, tried: false });
+    let release: () => void = () => {};
+    slow.held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reading = slowFlow.refreshQueued();
+    await settle();
+    slow.held = null;
+    // The message comes back to its composer under its id, out of the outbox; then the held reading tells of it still.
+    await slow.remove(M);
+    model.takeBack("Keep it greppable.", NOT_SENT, M);
+    release();
+    await reading;
+    expect([[...slowFlow.waitingMessages.get()].sort(), view(model).draft]).toEqual([[A, M].sort(), "Keep it greppable."]);
+    await model.send(tap(model));
+    expect([view(model).draft, view(model).line, (await slow.all()).map((entry) => entry.id).sort()]).toEqual(["", QUEUED, [A, M].sort()]);
+    // It leaves the outbox, and hera's page lists no such message: the departure is seen, and the words come back.
+    await slow.remove(M);
+    await ticks(slowFlow);
+    expect([view(model).draft, view(model).line]).toEqual(["Keep it greppable.", NOT_SENT]);
+  });
+
   // The residual round's E6: a page asked only to judge a departure joins the chat's list, as a message of the stream does,
   // and costs John no page he had read back to. The Swift tests' chat, read back: hera's newest page lists m-2 and m-3 and
   // says older ones remain, and the page before them, m-1 alone, is loaded too. One message waits in the outbox, which
   // hera takes at the next flush, this window's own, and lists from then on: the flush reads the outbox again, and that
   // reading shows the departure.
-  const gets = (): number => f.requests.filter((request) => request.method === "GET").length;
   const LISTED_AFTER = [message("m-2", 2), message("m-3", 3), taken("Keep it greppable.")];
   async function readBackAndQueued(): Promise<ChatModel> {
     f.on("GET", TALK_POST, (request) => (request.query.includes("before=") ? page([message("m-1", 1)], false) : page(LISTED_AFTER.slice(0, 2), true)));
@@ -1625,6 +1776,18 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     fourth.open();
     await last;
     expect(view(model).draft).toBe("Is it Done? Or not.\nDone? Maybe");
+    // The rules' order (the residual round's E11): the sent words as a whole line at the end go before the same words at
+    // the head of a longer line are looked for, so that a whole line leaves and no line is cut.
+    await settled();
+    model.typed("");
+    const fifth = gate("POST", TALK_POST, accepted(H3, TALK));
+    model.typed("a");
+    const cut = model.send(tap(model));
+    await posted(5);
+    model.typed("ab\na");
+    fifth.open();
+    await cut;
+    expect(view(model).draft).toBe("ab");
   });
 
   // m17: a chip's word that stays with John is kept under its id, and the line says `Not sent \u00B7 Send`: the word goes
@@ -1864,6 +2027,76 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     expect([view(model).waits, model.still.until]).toEqual([false, until]);
     await model.send(tap(model));
     expect(posts()).toHaveLength(1);
+  });
+});
+
+// The residual round's E10: three clauses of the fix wave's W13 and W14 that could be taken out with every test green. Each
+// case here fails without its clause; no source changed for them.
+describe("the fix wave's cases: a Positron chat's model at its close and at a purge", () => {
+  const positronHandover = (): Item => item("chat-handover", { positron: true });
+  const gets = (): number => f.requests.filter((request) => request.method === "GET").length;
+
+  // W13: a chat is Positron's at its close by the model's own copy or by the session's snapshot. Here the model's copy is
+  // personal and listed, with a draft in the store, and only the session's snapshot says Positron: the model was not
+  // handed the turn. It closes as the Positron chat the session holds, in that snapshot's withheld form.
+  it("aModelNotHandedItsChatsTurnClosesAsThePositronChatTheSessionHolds", async () => {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    model.typed("my own words");
+    await settle();
+    expect([view(model).positron, view(model).listed, ids(model).length, await drafts.get(CHAT)]).toEqual([false, true, 4, "my own words"]);
+    snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true, rev: 99 })));
+    model.close();
+    await settle();
+    expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [], title: "Positron item", draft: "", quickReplies: [], liveLine: null,
+      waits: false, sendWaits: false });
+    expect([model.chat.positron, model.chat.withheld, model.chat.rev]).toEqual([true, true, 99]);
+  });
+
+  // W13: the confirmation hera asked for, and each line under the composer, go at a Positron chat's close where one stood:
+  // the control's name and effect are hera's words, and a line may be.
+  it("aConfirmationAndTheLinesGoAsAPositronChatCloses", async () => {
+    wholes.set(CHAT, positronHandover());
+    // A confirmation open, with the control and what it does.
+    const asked = await open(withheldForm(positronHandover()), rawMessagesOf(CHAT));
+    expect([view(asked).listed, view(asked).title]).toEqual([true, "archive-migrate"]);
+    const effect = "pause ingest-steward: it stops nudging and offering";
+    f.on("POST", POST, refuses(422, "confirm_control", "Confirm: pause ingest-steward.", { control: "pause", effect }));
+    asked.typed("pause");
+    await asked.send(tap(asked));
+    expect(view(asked).prompt).toEqual({ type: "control", name: "pause", effect });
+    asked.close();
+    expect(view(asked)).toMatchObject({ prompt: null, line: null, draft: "", listed: false, entries: [], title: "Positron item" });
+    // hera's reason for a refused send, as the line about the last send.
+    const refused = await open(withheldForm(positronHandover()), rawMessagesOf(CHAT));
+    f.on("POST", POST, refuses(409, "session_gone", "The session about lane seven is gone."));
+    refused.typed("words");
+    await refused.send(tap(refused));
+    expect(view(refused).line).toBe("The session about lane seven is gone.");
+    refused.close();
+    expect(view(refused)).toMatchObject({ prompt: null, line: null, draft: "", listed: false });
+    // The connection's line, of a read that got no answer.
+    const unheard = await open(withheldForm(positronHandover()), rawMessagesOf(CHAT));
+    f.on("GET", POST, { fail: true });
+    unheard.changed({ messages: [], resynced: true, unread: false });
+    await settle();
+    expect(view(unheard).line).toBe(OFFLINE);
+    unheard.close();
+    expect(view(unheard)).toMatchObject({ line: null, listed: false });
+  });
+
+  // W14: a purge takes the session's snapshot first. A chat that was Positron's and not listed, and is a personal chat by
+  // its newest snapshot, of which the model was not told, is fetched by the purge as a change would fetch it: it is a
+  // personal chat from then on, and shows its messages.
+  it("aPurgeOfAChatThatTurnedPersonalBeforeTheModelHeardOfItFetchesIt", async () => {
+    mayShow = false;
+    const model = await open(withheldForm(positronHandover()), rawMessagesOf(CHAT));
+    expect([view(model).positron, view(model).listed, gets()]).toEqual([true, false, 0]);
+    snapshots.set(CHAT, item("chat-handover", { rev: 99 }));
+    model.forgetPositronText();
+    await settle();
+    expect([gets(), f.requests.at(-1)?.path]).toEqual([1, POST]);
+    expect(view(model)).toMatchObject({ positron: false, listed: true, title: "archive-migrate" });
+    expect(ids(model)).toHaveLength(4);
   });
 });
 

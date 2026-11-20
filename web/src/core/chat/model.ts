@@ -1117,11 +1117,12 @@ export class ChatModel {
       if (this.#closed) return false;
       this.#left(message);
       this.#queued.set(message.id, message.text);
-      // It waits anew, whatever was noted of an earlier wait under its id. A reading made since the outbox took it has
-      // shown it there already, and the next may be no news.
+      // It waits anew, and is awaited no longer, whatever was noted of an earlier departure under its id. Where the
+      // flow's newest reading shows the id in the outbox, an older reading that still tells of its earlier wait, the
+      // message is followed from here: the next reading may be no news, and tell the model nothing. A reading that
+      // shows no such id has left no mark of it to take away: each reading that changed took every mark it did not show.
       this.#awaited.delete(message.id);
       if (this.#deps.flow.waitingMessages.get().has(message.id)) this.#shownWaiting.add(message.id);
-      else this.#shownWaiting.delete(message.id);
       this.#setSendLine(L.queued, message.id);
       this.#set();
       // The flow reads the outbox again, so that its count of what waits holds the message.
