@@ -1,0 +1,634 @@
+// What a session's detail, a steward's and the inspector draw of the fleet's
+// model (S10.5 to S10.7, S11; C3.7, C1.6): which copy of a session's row is
+// drawn, what stands under Doing and whether it is grey, the last response
+// and what it is as of, the title that names no Positron session, the line of
+// a read that failed, the open items a detail lists, where the header of an
+// item leads, and what C and P open. Three groups of tests: the cases of
+// FleetDetailScreenTests.swift that need no panel, each under its Swift name;
+// the one case of FleetTableTests.swift that needs the model; and the plan's
+// own.
+//
+// Where a web test differs from the Swift's, each for a rule of the web's:
+// - The Swift's members of FleetModel are plain functions here that are
+//   handed the model: `m.detailRow(of:now:timeZone:)` is
+//   `detailRow(model, id, nowMs, timeZone)`, and so each of them.
+// - hera's answers are scripted. `hera` below is the Swift's fake gateway of
+//   the manifest `fleet-basic`, as the test file of the details has it: it
+//   serves the sample fleet, each session's detail as of the test's clock
+//   with the row the fleet has for it now, and each steward's detail; `once`
+//   is the fake's one scripted answer, `followClock` its `fleetFollowsClock`
+//   and `drops` its `catalogDrops`.
+// - A moment is a number of milliseconds on the test's clock, which starts
+//   at T0, the `at` of the samples; the Swift's `tick(now:)` is the two calls
+//   it is made of, `clockMoved()` and `readDue(nowMs)`.
+// - The Swift's `lastResponseAsOf` gives a wire time, which its view writes
+//   as `as of {time}`; here the view's whole reading is one value,
+//   `lastResponseView`, whose `asOf` is that line.
+// - The connection's line is `Offline \u00B7 last synced 14:20` as the
+//   fixture gives it, where the Swift's fixture says `Offline`.
+// - Every fleet this client reads serves its sessions: there is no older
+//   gateway.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7".
+import { describe, expect, it } from "vitest";
+import { aboveOpenItems, detailAskedBy, detailDoing, detailRow, detailTitle, keyTargetOf, lastResponseView, openItemsOf, paneSessionOf, paneTitleIsPositron,
+  shownConductor, shownLine, shownSession, titleIsPositron } from "../../../src/core/side/detailScreens";
+import type { DetailDoing } from "../../../src/core/side/detailScreens";
+import type { FleetModel } from "../../../src/core/side/fleetModel";
+import { conductorRow, sessionRow } from "../../../src/core/side/rows";
+import type { ConductorRow, FleetRow } from "../../../src/core/side/rows";
+import type { FleetShown } from "../../../src/core/side/shown";
+import { decodeFleetSnapshot } from "../../../src/core/wire/fleet";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import type { JsonValue } from "../../../src/core/wire/json";
+import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
+import type { TestClock } from "../../support/clock";
+import { OFFLINE_LINE, fleetFixture, scriptFleet } from "../../support/fleetFixture";
+import { IDS, detailBody, fleetBody, stewardBody } from "../../support/fleetSamples";
+import { T0 } from "../../support/keys";
+import { fixture } from "../../support/node";
+import { refusal } from "../../support/pages";
+import type { Answer, ScriptedFetch, SentRequest } from "../../support/scriptedFetch";
+
+const FLEET = "/v1/fleet";
+const SESSIONS = "/v1/sessions";
+const ARES = SESSIONS + "/" + IDS.ares;
+const STEWARD = "/v1/stewards/nix-steward";
+const LA = "America/Los_Angeles";
+const NIX: FleetShown = { type: "steward", name: "nix-steward" };
+// A session id in C0.5's form that no sample lists.
+const NOBODY = "ffffffff-1794000000";
+// What the sample session on andoria-08 does, as its detail serves it.
+const LEDGER_CHECK = "workflow ledger-check 3/5 \u00B7 6m12s";
+// The sessions of `fleet-every-word` these tests read: one hera has not read,
+// one whose last response hera cut, one whose last response is plain text,
+// and one hera read that has said nothing.
+const WORDS = { unread: "e0000001-1794100000", cut: "e0000002-1794100000", plain: "e0000003-1794100000", silent: "e0000008-1794100000" };
+
+// A row of a sample's list as its document holds it.
+type Raw = { [key: string]: JsonValue };
+
+// The detail of the session `id`, as a shown screen.
+const session = (id: string): FleetShown => ({ type: "session", id });
+
+// The sample item `name` as the client reads it.
+const item = (name: string): Item => decodeItem(parseJson(fixture(name)));
+
+// How many requests of `path` the gateway has met.
+const count = (f: ScriptedFetch, path: string): number => f.requests.filter((r) => r.path === path).length;
+
+// The wire time of the test's clock.
+const wire = (clock: TestClock): string => formatWireTime(clock.now());
+
+// The moment a sample's stamp names.
+function momentOf(stamp: JsonValue | undefined): number {
+  const moment = typeof stamp === "string" ? parseWireTime(stamp) : null;
+  if (moment === null) throw new Error("the sample holds no wire time there");
+  return moment;
+}
+
+// The Swift's `tick(now:)`: the clock moved, and then what is due is read.
+async function tick(model: FleetModel, clock: TestClock): Promise<void> {
+  model.clockMoved();
+  await model.readDue(clock.now());
+}
+
+// The list `key` of a fleet's document, as it holds its rows.
+function rowsOf(body: JsonValue, key: string = "sessions"): Raw[] {
+  return (body as Raw)[key] as Raw[];
+}
+
+// The row of the session `id` in a fleet's document.
+function rowOf(body: JsonValue, id: string): Raw {
+  const row = rowsOf(body).find((one) => one.id === id);
+  if (row === undefined) throw new Error("the fleet lists no session " + id);
+  return row;
+}
+
+// C3.7's example with the snapshot's `at`, hera's listing and andoria-08's
+// moved on by `seconds`, wherever those three stamps stand: the Swift's
+// `fleetJSON(movedBy:)`, on the document's text as there.
+function fleetMovedBy(seconds: number): JsonValue {
+  let text = JSON.stringify(fleetBody("fleet-full"));
+  for (const stamp of ["2026-11-07T22:20:05.000Z", "2026-11-07T22:20:01.000Z", "2026-11-07T22:19:12.000Z"])
+    text = text.replaceAll(stamp, formatWireTime(momentOf(stamp) + seconds * 1000));
+  return parseJson(text);
+}
+
+// A detail's reply for `ares-pipeline` that carries a last response and no
+// `as_of`, which C3.7 does not serve, with the doing line `doing`, as of `at`.
+function replyWithNoAsOf(doing: string | null, at: string): Answer {
+  return { status: 200, json: { session: rowOf(fleetBody("fleet-full"), IDS.ares), said: null, said_at: null, doing, as_of: null,
+    last_response: { text: "Done.", format: "plain", at: null, truncated: false }, at } };
+}
+
+// hera as these tests script it.
+interface Hera {
+  // The snapshot hera serves from now on.
+  setFleet(body: JsonValue): void;
+  // The snapshot hera serves follows the test's clock from now on: its `at`
+  // is the clock's, and each source's `as_of`, each reachable host's and
+  // that host's sessions' are moved on by the time from the document's own
+  // `at` to the clock, so that what hera keeps reading is no older than the
+  // sample wrote it.
+  followClock(): void;
+  // hera lists the session `id` no more: the snapshot leaves it out, and its detail is 404 `session_not_listed`.
+  drops(id: string): void;
+  // hera answers the next request of `path` with `answer`, and every one after it as it did before.
+  once(path: string, answer: Answer): void;
+}
+
+// hera over the sample fleet `name`: the snapshot; each listed session's
+// detail, as of the test's clock, with the row the served fleet has for it
+// now; and each steward's detail.
+function hera(f: ScriptedFetch, clock: TestClock, name: "fleet-full" | "fleet-every-word" = "fleet-full"): Hera {
+  let fleet = (): JsonValue => fleetBody(name), follows = false;
+  const dropped = new Set<string>();
+  const fleetNow = (): JsonValue => {
+    const body = fleet() as Raw;
+    body.sessions = rowsOf(body).filter((row) => typeof row.id !== "string" || !dropped.has(row.id));
+    if (!follows) return body;
+    const offset = clock.now() - momentOf(body.at);
+    const moved = (row: Raw): void => {
+      if (typeof row.as_of === "string") row.as_of = formatWireTime(momentOf(row.as_of) + offset);
+    };
+    body.at = wire(clock);
+    for (const source of Object.values(body.sources as Raw)) if (source !== null) moved(source as Raw);
+    const reachable = new Set(rowsOf(body, "hosts").filter((host) => host.reachable === true).map((host) => host.host));
+    for (const host of rowsOf(body, "hosts")) if (reachable.has(host.host)) moved(host);
+    for (const row of rowsOf(body)) if (reachable.has(row.host)) moved(row);
+    return body;
+  };
+  const served = new Map<string, (request: SentRequest) => Answer>();
+  const serve = (path: string, how: (request: SentRequest) => Answer): void => {
+    served.set(path, how);
+    f.on("GET", path, how);
+  };
+  serve(FLEET, () => ({ status: 200, json: fleetNow() }));
+  const listed = decodeFleetSnapshot(fleet());
+  for (const { id } of listed.sessions) {
+    serve(SESSIONS + "/" + id, () => {
+      const row = rowsOf(fleetNow()).find((one) => one.id === id);
+      if (row === undefined) return { status: 404, json: refusal("session_not_listed", "Session not listed.") };
+      const body = detailBody(id, wire(clock)) as Raw;
+      body.session = row;
+      return { status: 200, json: body };
+    });
+  }
+  for (const conductor of listed.conductors) {
+    if (conductor.role !== "steward") continue;
+    serve("/v1/stewards/" + conductor.name, () => ({ status: 200, json: stewardBody(conductor.name, false) }));
+  }
+  return {
+    setFleet: (body) => { fleet = () => parseJson(JSON.stringify(body)); },
+    followClock: () => { follows = true; },
+    drops: (id) => { dropped.add(id); },
+    once: (path, answer) => {
+      const before = served.get(path);
+      if (before === undefined) throw new Error("hera serves nothing at " + path);
+      let used = false;
+      f.on("GET", path, (request) => {
+        if (used) return before(request);
+        used = true;
+        return answer;
+      });
+    },
+  };
+}
+
+// The detail's own copy of the session's row, judged as a view would judge
+// it against the held snapshot's clock: the Swift's `copyRow`.
+function copyRow(model: FleetModel, id: string, clock: TestClock): FleetRow {
+  const copy = model.state.get().sessionDetails.get(id)?.session, held = model.clock(clock.now());
+  if (copy === undefined || held === null) throw new Error("no detail of " + id + " is held under a snapshot");
+  return sessionRow({ session: copy, host: model.host(copy.host), read: null, readAt: null, clock: held, timeZone: LA });
+}
+
+describe("FleetDetailScreenTests.swift", () => {
+  // A frame brings a snapshot 28 s on between two reads of the detail, on a
+  // hera whose snapshot's `at` and listings follow the clock: the detail's
+  // own copy of the row is then of a listing more than three of hera's
+  // periods before the snapshot's `at`, and the snapshot's row is fresh. The
+  // detail draws the snapshot's.
+  it("aFrameBetweenTwoDetailReadsLeavesAFreshSessionsHeadNotGrey", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock);
+    h.followClock();
+    await model.show(session(IDS.ares));
+    await clock.advance(28_000); await model.frame({ fleet_rev: 13, at: wire(clock) });
+    expect([count(f, ARES), count(f, FLEET)]).toEqual([1, 2]);
+    expect(copyRow(model, IDS.ares, clock).grey).toBe(true);                    // what a detail drawn from its own copy would show
+    expect(detailRow(model, IDS.ares, clock.now(), LA)).toMatchObject({ grey: false, asOf: null, word: "Needs you", dot: "waiting", reason: "1 waiting on you",
+      lastActivityAt: "2026-11-07T22:08:10.000Z" });
+    expect(shownSession(model, IDS.ares)).toBe(model.session(IDS.ares));
+  });
+
+  // The detail's read is refused 429 for 40 s while the snapshot goes on
+  // being read: the copy the detail holds ages, and the head, the snapshot's
+  // row, stays fresh at each tick.
+  it("aDetailsReadRefusedWithAWaitLeavesAFreshSessionsHeadNotGrey", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock);
+    h.followClock();
+    await model.show(session(IDS.ares));
+    h.once(ARES, { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 40 s.", args: {}, retry_after_s: 40 } } });
+    for (let pass = 0; pass < 2; pass += 1) {
+      await clock.advance(30_000); await tick(model, clock);
+      expect(copyRow(model, IDS.ares, clock).grey, "pass " + pass).toBe(true);
+      expect(detailRow(model, IDS.ares, clock.now(), LA), "pass " + pass).toMatchObject({ grey: false, asOf: null });
+    }
+    expect([count(f, ARES), model.state.get().detailLines.size]).toEqual([2, 0]);
+  });
+
+  // A session the snapshot no longer lists is drawn from its detail's copy,
+  // the last hera served of it, which greys by its listing's age beside
+  // `Session not listed.`; one neither lists has no row at all.
+  it("aSessionTheSnapshotNoLongerListsIsDrawnFromItsDetailAndGreys", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock);
+    h.followClock();
+    await model.show(session(IDS.ares));
+    h.drops(IDS.ares);
+    await clock.advance(35_000); await tick(model, clock);
+    expect([model.session(IDS.ares), model.state.get().detailLines.get("session:" + IDS.ares)]).toEqual([null, "Session not listed."]);
+    const copy = model.state.get().sessionDetails.get(IDS.ares)?.session;
+    expect([copy === undefined, shownSession(model, IDS.ares) === copy]).toEqual([false, true]);
+    expect(detailRow(model, IDS.ares, clock.now(), LA)).toMatchObject({ grey: true, asOf: "as of 14:20", title: "ares-pipeline" });
+    // Its panels go with its row: the snapshot is held and lists it no longer.
+    expect([copy?.open_items, openItemsOf(model, session(IDS.ares))]).toEqual([["qna:2b3b5c56de32"], []]);
+    expect([shownSession(model, NOBODY), detailRow(model, NOBODY, clock.now(), LA)]).toEqual([null, null]);
+    model.forget();
+    expect([shownSession(model, IDS.ares), detailRow(model, IDS.ares, clock.now(), LA)]).toEqual([null, null]);
+  });
+
+  // A grey last response says what it is as of, so that no colour says it
+  // alone: the read its text comes from, and where a reply gave no `as_of`
+  // with its text, that reply's own `at`. A fresh one says nothing.
+  it("aGreyLastResponseSaysWhatItIsAsOf", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock);
+    await model.show(session(IDS.ares)); await model.show(session(IDS.clio));
+    expect(lastResponseView(model, IDS.ares, clock.now(), LA)).toMatchObject({ grey: false, asOf: null });
+    // clio is unreachable: its last response is of hera's last read of it, hours before this reply.
+    expect(model.state.get().sessionDetails.get(IDS.clio)?.as_of).toBe("2026-11-07T20:13:00.000Z");
+    expect(lastResponseView(model, IDS.clio, clock.now(), LA)).toMatchObject({ grey: true, asOf: "as of 12:13" });
+    expect(lastResponseView(model, IDS.andoria, clock.now(), LA)).toBeNull();   // no detail is held
+    // A reply that carries a last response and no `as_of`: once grey it reads its own `at`.
+    h.once(ARES, replyWithNoAsOf(null, "2026-11-07T22:20:35.000Z"));
+    await clock.advance(30_000); await tick(model, clock);
+    const held = model.state.get().sessionDetails.get(IDS.ares);
+    expect([held?.last_response?.text, held?.as_of, count(f, ARES)]).toEqual(["Done.", null, 2]);
+    expect(lastResponseView(model, IDS.ares, clock.now(), LA)).toMatchObject({ grey: false, asOf: null });
+    await clock.advance(91_000);                                                // the snapshot is old: every value greys
+    expect(model.lastResponseIsGrey(IDS.ares, clock.now())).toBe(true);
+    expect(lastResponseView(model, IDS.ares, clock.now(), LA)).toMatchObject({ grey: true, asOf: "as of 14:20" });
+  });
+
+  // A detail's Doing text is the detail's own read, and it greys, with its
+  // own `as of {time}` from that reply's `at`, once the reply is more than
+  // 90 s behind the held snapshot, as a row's last line does: the detail is
+  // kept while its reads fail and after its view has gone, and what it holds
+  // is then not what the session does now. Grey only as its row is, it says
+  // no time of its own, since the row's stands in the head. And a last
+  // response greyed by the same rule whose reply gave no `as_of` reads its
+  // `as of` from the reply's `at`, so that no colour says it alone.
+  it("aDetailsDoingGreysWithItsOwnAsOfOnceItsReplyIsNinetySecondsBehindTheSnapshot", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock);
+    const doing = (id: string): DetailDoing | null => detailDoing(model, id, clock.now(), LA);
+    expect(doing(IDS.andoria)).toBeNull();                                      // no detail is held
+    await model.show(session(IDS.andoria));
+    expect(doing(IDS.andoria)).toEqual({ text: LEDGER_CHECK, grey: false, asOf: null });
+    // An old snapshot greys the row, and the Doing text with it, under the row's own `as of`.
+    await clock.advance(91_000);
+    expect(detailRow(model, IDS.andoria, clock.now(), LA)?.asOf).toBe("as of 14:19");
+    expect(doing(IDS.andoria)).toEqual({ text: LEDGER_CHECK, grey: true, asOf: null });
+    await clock.advance(-91_000);
+    // ares's reply carries a doing line and a last response with no `as_of`.
+    h.once(ARES, replyWithNoAsOf("agent: write the migration", "2026-11-07T22:20:05.000Z"));
+    await model.show(session(IDS.ares));
+    expect(doing(IDS.ares)).toEqual({ text: "agent: write the migration", grey: false, asOf: null });
+    // Both views go, and the details are kept and read no more, while the snapshot is read on: 90 s to the second.
+    model.hide(session(IDS.andoria)); model.hide(session(IDS.ares));
+    h.setFleet(fleetMovedBy(90)); await model.refresh();
+    expect([model.state.get().snapshot?.at, doing(IDS.andoria)?.grey, doing(IDS.ares)?.grey]).toEqual(["2026-11-07T22:21:35.000Z", false, false]);
+    expect(lastResponseView(model, IDS.ares, clock.now(), LA)).toMatchObject({ grey: false, asOf: null });
+    h.setFleet(fleetMovedBy(91)); await model.refresh();
+    expect([count(f, ARES), detailRow(model, IDS.andoria, clock.now(), LA)?.grey]).toEqual([1, false]);
+    expect(doing(IDS.andoria)).toEqual({ text: LEDGER_CHECK, grey: true, asOf: "as of 14:20" });
+    expect(doing(IDS.ares)).toEqual({ text: "agent: write the migration", grey: true, asOf: "as of 14:20" });
+    expect(model.lastResponseIsGrey(IDS.ares, clock.now())).toBe(true);
+    expect(lastResponseView(model, IDS.ares, clock.now(), LA)).toMatchObject({ grey: true, asOf: "as of 14:20" });
+    // A purge drops the details, and the Doing with them.
+    model.forget();
+    expect(doing(IDS.andoria)).toBeNull();
+  });
+
+  // A steward's Conductor is the snapshot's before its detail's copy.
+  it("aStewardsConductorIsTheSnapshotsBeforeItsDetails", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock);
+    await model.show(NIX);
+    expect([shownConductor(model, "nix-steward") === null, shownConductor(model, "nix-steward") === model.conductor("nix-steward")]).toEqual([false, true]);
+    h.setFleet(fleetBody("fleet-full", (raw) => {
+      for (const conductor of rowsOf(raw, "conductors")) if (conductor.name === "nix-steward") conductor.name = "other-steward";
+    }));
+    await model.refresh();
+    const copy = model.state.get().stewardDetails.get("nix-steward")?.conductor;
+    expect([model.conductor("nix-steward"), model.conductor("other-steward")?.name, copy?.name]).toEqual([null, "other-steward", "nix-steward"]);
+    expect(shownConductor(model, "nix-steward")).toBe(copy);
+    expect(shownConductor(model, "no-such")).toBeNull();
+  });
+
+  // The plan's lines, then the Swift's. One rule for both details:
+  // `Positron item` while the fleet has not said which the session is, as
+  // with no model, before the first snapshot and after a purge, and for a
+  // Positron session; else the name, a session's title, or its id when it
+  // has none, and a steward's own name.
+  it("aDetailsTitleIsPositronItemUntilTheFleetSaysOtherwise", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    expect(detailTitle({ type: "session", id: IDS.ares }, null)).toBe("Positron item");
+    expect(detailTitle({ type: "session", id: IDS.ares }, model)).toBe("Positron item");            // nothing read yet
+    expect(detailTitle({ type: "steward", name: "nix-steward" }, model)).toBe("Positron item");
+    await model.show({ type: "fleet" });
+    expect(detailTitle({ type: "session", id: IDS.ares }, model)).toBe("ares-pipeline");
+    expect(detailTitle({ type: "session", id: IDS.positron }, model)).toBe("Positron item");        // its title stands in the content, never in the title
+    expect(detailTitle({ type: "steward", name: "nix-steward" }, model)).toBe("nix-steward");
+    expect([detailTitle({ type: "fleet" }, model), detailTitle({ type: "topic", channel: "nix-config" }, model)]).toEqual(["Fleet", "+nix-config"]);
+    expect([titleIsPositron({ type: "session", id: IDS.positron }, model), titleIsPositron({ type: "session", id: IDS.ares }, model)]).toEqual([true, false]);
+    model.forget();
+    expect(detailTitle({ type: "session", id: IDS.ares }, model)).toBe("Positron item");            // after every purge, until the fleet is read again
+
+    const s = await fleetFixture(), h = hera(s.f, s.clock);
+    const ares = session(IDS.ares), positron = session(IDS.positron);
+    for (const what of [ares, positron, NIX]) {
+      expect(detailTitle(what, null), JSON.stringify(what)).toBe("Positron item");
+      expect(detailTitle(what, s.model), JSON.stringify(what)).toBe("Positron item");               // no snapshot is held
+      expect([titleIsPositron(what, null), titleIsPositron(what, s.model)], JSON.stringify(what)).toEqual([true, true]);
+    }
+    await s.model.refresh();
+    expect([detailTitle(ares, s.model), detailTitle(positron, s.model), detailTitle(NIX, s.model)]).toEqual(["ares-pipeline", "Positron item", "nix-steward"]);
+    expect(detailTitle(session(NOBODY), s.model)).toBe("Positron item");                            // not listed: not known
+    expect(detailTitle({ type: "steward", name: "quiet-steward" }, s.model)).toBe("quiet-steward"); // a steward with no session listed
+    expect([titleIsPositron(NIX, s.model), titleIsPositron(session(NOBODY), s.model)]).toEqual([false, true]);
+    // A session with no title reads its id; and the steward's session turned Positron.
+    h.setFleet(fleetBody("fleet-full", (raw) => {
+      rowOf(raw, IDS.ares).title = null;
+      rowOf(raw, IDS.steward).positron = true;
+    }));
+    await s.model.refresh();
+    expect(s.model.session(IDS.steward)?.positron).toBe(true);
+    expect([detailTitle(ares, s.model), detailTitle(NIX, s.model), titleIsPositron(NIX, s.model)]).toEqual([IDS.ares, "Positron item", true]);
+    s.model.forget();
+    for (const what of [ares, NIX]) expect(detailTitle(what, s.model), JSON.stringify(what)).toBe("Positron item");   // after a purge
+    expect(detailTitle({ type: "topic", channel: "nix-config" }, s.model)).toBe("+nix-config");
+    expect([detailTitle({ type: "fleet" }, null), titleIsPositron({ type: "fleet" }, null), titleIsPositron({ type: "topic", channel: "nix-config" }, null)])
+      .toEqual(["Fleet", false, false]);
+  });
+
+  // A detail shows why its own last read failed; and, while no snapshot is
+  // held, as after a purge, why the snapshot's read failed, since no detail
+  // is read without one. A steward's detail and a session's read the same
+  // line. The Swift's last lines, on a chat that could not be opened from
+  // another screen, stand here on the Fleet's line as this model sets it, a
+  // read of the snapshot that failed under a snapshot still held: no chat's
+  // opening sets that line here.
+  it("aDetailWithNoLineOfItsOwnShowsTheFleetsWhileNoSnapshotIsHeld", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock);
+    const ares = session(IDS.ares);
+    await model.show(ares); await model.show(NIX);
+    expect([shownLine(model, ares), shownLine(model, NIX)]).toEqual([null, null]);
+    h.once(STEWARD, { status: 404, json: refusal("not_a_steward", "No such steward.") });
+    await clock.advance(30_000); await tick(model, clock);
+    expect([shownLine(model, NIX), shownLine(model, ares)]).toEqual(["No such steward.", null]);
+    // A purge, and hera out of reach when the snapshot is read again: both details say so.
+    model.forget();
+    h.once(FLEET, { fail: true });
+    await model.refresh();
+    expect([model.state.get().snapshot, model.state.get().line]).toEqual([null, OFFLINE_LINE]);
+    expect([shownLine(model, NIX), shownLine(model, ares)]).toEqual([OFFLINE_LINE, OFFLINE_LINE]);
+    // With a snapshot held the Fleet's line is the Fleet's own.
+    await model.refresh();
+    h.once(FLEET, { fail: true });
+    await model.refresh();
+    expect([model.state.get().snapshot === null, model.state.get().line]).toEqual([false, OFFLINE_LINE]);
+    expect([shownLine(model, NIX), shownLine(model, ares)]).toEqual([null, null]);
+  });
+
+  // The plan's lines, then the Swift's. Null while the model holds no
+  // snapshot that could say, as after a purge, so that a detail keeps the
+  // panels it drew; the row's list once a snapshot is held, an empty one too;
+  // and none for a session or a steward a held snapshot does not list.
+  it("theOpenItemsAreUnknownWhileNothingIsHeldAndTheRowsOnceItIs", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    expect(openItemsOf(model, { type: "session", id: IDS.ares })).toBeNull();
+    await model.show({ type: "fleet" });
+    expect(openItemsOf(model, { type: "session", id: IDS.ares })).toEqual(["qna:2b3b5c56de32"]);
+    expect(openItemsOf(model, { type: "steward", name: "nix-steward" })).toEqual(["stq:nix-steward:nix-4"]);
+    expect([openItemsOf(model, { type: "session", id: IDS.positron }), openItemsOf(model, { type: "session", id: "ffffffff-1794000000" }), openItemsOf(model, { type: "fleet" })]).toEqual([[], [], []]);
+
+    const s = await fleetFixture(), h = hera(s.f, s.clock), ares = session(IDS.ares);
+    expect([openItemsOf(s.model, ares), openItemsOf(s.model, NIX), openItemsOf(s.model, { type: "fleet" })]).toEqual([null, null, null]);
+    await s.model.show(ares); await s.model.show(NIX);
+    expect([openItemsOf(s.model, ares), openItemsOf(s.model, NIX)]).toEqual([["qna:2b3b5c56de32"], ["stq:nix-steward:nix-4"]]);
+    expect(openItemsOf(s.model, session(IDS.andoria))).toEqual([]);
+    expect([openItemsOf(s.model, session(NOBODY)), openItemsOf(s.model, { type: "steward", name: "no-such" })]).toEqual([[], []]);
+    expect(openItemsOf(s.model, { type: "steward", name: "director" })).toEqual([]);                // a Conductor that is no steward has no questions
+    expect([openItemsOf(s.model, { type: "fleet" }), openItemsOf(s.model, { type: "topic", channel: "nix-config" })]).toEqual([[], []]);
+    s.model.forget();
+    expect([openItemsOf(s.model, ares), openItemsOf(s.model, NIX)]).toEqual([null, null]);
+    // The snapshot is read again and lists the session with no open item: the panels go.
+    h.setFleet(fleetBody("fleet-full", (raw) => { rowOf(raw, IDS.ares).open_items = []; }));
+    await s.model.refresh();
+    expect(openItemsOf(s.model, ares)).toEqual([]);
+  });
+
+  // The plan's lines, then the Swift's. An item whose `asker.steward` names a
+  // Conductor of the fleet's leads to that steward's detail; any other item
+  // to its session's; one that names neither, nowhere. With no snapshot held
+  // the Swift's header leads nowhere; this one leads, by the item alone, to
+  // the steward of a steward's own question and else to the session, since
+  // every gateway this client meets serves details (the dashboard plan's
+  // `Where the design and the Swift reference differ`). The Swift's lines on
+  // an older gateway's fleet have no counterpart: there is none.
+  it("anItemsHeaderLeadsToItsStewardsDetailElseItsSessions", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    const poll = item("c17-poll"), question = item("c17-steward");
+    expect(detailAskedBy(poll, null)).toEqual({ type: "session", id: IDS.ares });
+    expect(detailAskedBy(question, null)).toEqual({ type: "steward", name: "nix-steward" });         // no snapshot: a steward's own question, by its id
+    await model.show({ type: "fleet" });
+    expect(detailAskedBy(question, model)).toEqual({ type: "steward", name: "nix-steward" });
+    expect(detailAskedBy({ ...poll, asker: { ...poll.asker, steward: "no-such-steward" } }, model)).toEqual({ type: "session", id: IDS.ares });
+    expect(detailAskedBy({ ...poll, asker: { ...poll.asker, session_id: null, steward: null } }, model)).toBeNull();
+
+    const s = await fleetFixture();
+    hera(s.f, s.clock);
+    // A model that holds no snapshot is read as no model is.
+    expect([detailAskedBy(poll, s.model), detailAskedBy(question, s.model)]).toEqual([{ type: "session", id: IDS.ares }, { type: "steward", name: "nix-steward" }]);
+    await s.model.refresh();
+    expect([detailAskedBy(poll, s.model), detailAskedBy(question, s.model)]).toEqual([{ type: "session", id: IDS.ares }, { type: "steward", name: "nix-steward" }]);
+    // A steward the fleet does not list: the question leads to the session that asked it.
+    const stray: Item = { ...question, asker: { ...question.asker, steward: "gone-steward" } };
+    expect([stray.asker.session_id, detailAskedBy(stray, s.model)]).toEqual([IDS.steward, { type: "session", id: IDS.steward }]);
+    const nobody: Item = { ...poll, asker: { ...poll.asker, session_id: null } };
+    expect([detailAskedBy(nobody, s.model), detailAskedBy(nobody, null)]).toEqual([null, null]);
+    // With no snapshot held the item alone says where: a steward's own question by its id and its steward, whatever the fleet would list.
+    s.model.forget();
+    expect(detailAskedBy(stray, s.model)).toEqual({ type: "steward", name: "gone-steward" });
+    expect(detailAskedBy({ ...question, asker: { ...question.asker, session_id: null } }, null)).toEqual({ type: "steward", name: "nix-steward" });
+    expect(detailAskedBy({ ...question, asker: { ...question.asker, steward: null } }, null)).toEqual({ type: "session", id: IDS.steward });
+    expect(detailAskedBy({ ...poll, asker: { ...poll.asker, steward: "nix-steward" } }, null)).toEqual({ type: "session", id: IDS.ares });   // no question of a steward's own
+  });
+});
+
+describe("FleetTableTests.swift", () => {
+  // The plan's lines, then the Swift's. What C and P open: a session's chat
+  // and its pane on the host the fleet lists it on; a steward's session's
+  // chat and no pane, and for a steward with no session a chat with none;
+  // nothing until the fleet has listed it, and nothing for the Fleet and a
+  // topic.
+  it("cOpensTheSessionsChatAndPItsPaneAndAStewardHasNoPane", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    await model.show({ type: "fleet" });
+    expect(keyTargetOf(model, { type: "session", id: IDS.andoria })).toEqual({ chatSession: IDS.andoria, positron: false, pane: { sessionId: IDS.andoria, host: "andoria-08" } });
+    expect(keyTargetOf(model, { type: "session", id: IDS.positron })).toMatchObject({ positron: true });
+    expect(keyTargetOf(model, { type: "steward", name: "nix-steward" })).toEqual({ chatSession: IDS.steward, positron: false, pane: null });
+    expect([keyTargetOf(model, { type: "fleet" }), keyTargetOf(model, { type: "topic", channel: "fleet" }), keyTargetOf(model, { type: "session", id: "ffffffff-1794000000" })]).toEqual([null, null, null]);
+    expect(paneSessionOf(item("c17-poll"))).toEqual({ sessionId: IDS.ares, host: "hera" });
+
+    expect(keyTargetOf(model, session(IDS.positron))).toEqual({ chatSession: IDS.positron, positron: true, pane: { sessionId: IDS.positron, host: "hera" } });
+    expect(keyTargetOf(model, { type: "steward", name: "gone-steward" })).toBeNull();
+    const words = await fleetFixture(); scriptFleet(words.f, "fleet-every-word");
+    expect([keyTargetOf(words.model, session(WORDS.plain)), keyTargetOf(words.model, { type: "steward", name: "quiet-steward" })]).toEqual([null, null]);   // nothing until the fleet has listed it
+    await words.model.show({ type: "fleet" });
+    expect(keyTargetOf(words.model, { type: "steward", name: "quiet-steward" })).toEqual({ chatSession: null, positron: false, pane: null });
+  });
+});
+
+describe("the plan's own cases", () => {
+  it("theLastResponseIsDrawnAsServedWithItsOwnAsOfWhenGrey", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    await model.show({ type: "session", id: IDS.ares });
+    expect(lastResponseView(model, IDS.ares, T0, LA)).toMatchObject({ heading: "Last response 14:08", markdown: true, cut: false, none: false, grey: false, asOf: null });
+    expect(lastResponseView(model, IDS.ares, T0 + 90_001, LA)).toMatchObject({ grey: true, asOf: "as of 14:20" });
+    expect(lastResponseView(model, IDS.andoria, T0, LA)).toBeNull();                                // no detail held
+    // The text is hera's, as it stands.
+    expect(lastResponseView(model, IDS.ares, T0, LA)?.text).toBe(model.state.get().sessionDetails.get(IDS.ares)?.last_response?.text);
+    expect(lastResponseView(model, IDS.ares, T0, LA)?.text).toContain("| (2) | rewrites the index | about 4 min |");
+  });
+
+  // A session hera read that has said nothing says so, under no time and in
+  // no grey of its own; one hera has not read says nothing, which would say
+  // of it what nobody has seen. A response is Markdown only where hera says
+  // so, and one hera cut says that it is cut.
+  it("aSessionThatHasSaidNothingSaysSoAndOneHeraHasNotReadSaysNothing", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f, "fleet-every-word");
+    for (const id of Object.values(WORDS)) await model.show(session(id));
+    const details = model.state.get().sessionDetails;
+    expect([details.get(WORDS.silent)?.as_of, details.get(WORDS.unread)?.as_of, details.has(WORDS.unread)]).toEqual(["2026-11-07T22:20:05.000Z", null, true]);
+    const none = { heading: "No last response", text: null, markdown: false, cut: false, none: true, grey: false, asOf: null };
+    expect(lastResponseView(model, WORDS.silent, T0, LA)).toEqual(none);
+    expect(lastResponseView(model, WORDS.silent, T0 + 90_001, LA)).toEqual(none);                   // an old snapshot: still no time and no grey of its own
+    expect(lastResponseView(model, WORDS.unread, T0, LA)).toBeNull();
+    expect(lastResponseView(model, WORDS.plain, T0, LA)).toEqual({ heading: "Last response 14:16", text: "Usage limit reached at **13:58**; it resets at 16:00.",
+      markdown: false, cut: false, none: false, grey: false, asOf: null });
+    expect(lastResponseView(model, WORDS.cut, T0, LA)).toMatchObject({ heading: "Last response 14:17", markdown: true, cut: true, none: false });
+  });
+
+  // A detail's head is the session's row with no line of the on-screen
+  // read's: what the session does stands under a heading of its own.
+  it("aDetailsRowHasNoLastLineWhateverTheRowsOnScreenWereServed", async () => {
+    const { f, clock, model } = await fleetFixture(); scriptFleet(f);
+    expect(detailRow(model, IDS.andoria, clock.now(), LA)).toBeNull();                              // no snapshot to count an age from
+    await model.show({ type: "fleet" });
+    model.rowsShown([IDS.andoria], "list");
+    await model.readDue(clock.now());
+    const listed = model.session(IDS.andoria);
+    if (listed === null) throw new Error("the sample lists no session on andoria-08");
+    const inList = model.fleetRow(listed, clock.now(), LA), head = detailRow(model, IDS.andoria, clock.now(), LA);
+    expect([inList?.last, head?.last, head?.lastAsOf]).toEqual(["doing: " + LEDGER_CHECK, null, null]);
+    expect(head).toEqual({ ...inList, last: null, lastGrey: false, lastAsOf: null, accessibilityLabel: head?.accessibilityLabel });
+    expect(head?.accessibilityLabel).not.toContain(LEDGER_CHECK);
+  });
+
+  // A session the snapshot lists no more, known by its detail's copy alone,
+  // keeps its title, its chat and its pane on the host that copy names.
+  it("aSessionKnownByItsDetailAloneKeepsItsTitleItsChatAndItsPane", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock);
+    await model.show(session(IDS.andoria));
+    h.drops(IDS.andoria);
+    await model.refresh();
+    expect([model.session(IDS.andoria), model.state.get().sessionDetails.has(IDS.andoria)]).toEqual([null, true]);
+    expect(detailTitle(session(IDS.andoria), model)).toBe("ledger-semantics");
+    expect(keyTargetOf(model, session(IDS.andoria))).toEqual({ chatSession: IDS.andoria, positron: false, pane: { sessionId: IDS.andoria, host: "andoria-08" } });
+    expect(openItemsOf(model, session(IDS.andoria))).toEqual([]);
+  });
+
+  // An item's pane is its asker's session on the asker's own host, and an
+  // item no session asks has none, as the item's own rule has it.
+  it("anItemsPaneIsOnItsAskersHostAndAnItemNoSessionAsksHasNone", () => {
+    const poll = item("c17-poll");
+    expect(paneSessionOf(item("c17-steward"))).toEqual({ sessionId: IDS.steward, host: "hera" });
+    expect(paneSessionOf({ ...poll, asker: { ...poll.asker, host: "andoria-08" } })).toEqual({ sessionId: IDS.ares, host: "andoria-08" });
+    expect(paneSessionOf({ ...poll, asker: { ...poll.asker, session_id: null } })).toBeNull();
+  });
+
+  // A pane's page is titled by the judgement of its session's detail: it
+  // names no Positron session, and none the fleet has not said which it is.
+  it("aPanesTitleIsItsSessionsJudgement", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    expect([paneTitleIsPositron(IDS.ares, null), paneTitleIsPositron(IDS.ares, model)]).toEqual([true, true]);
+    await model.show({ type: "fleet" });
+    expect([paneTitleIsPositron(IDS.ares, model), paneTitleIsPositron(IDS.positron, model), paneTitleIsPositron(NOBODY, model)]).toEqual([false, true, true]);
+    model.forget();
+    expect(paneTitleIsPositron(IDS.ares, model)).toBe(true);
+  });
+
+  // What stands over a detail's open items is keyed by the texts whose
+  // change can move them, each in its own place, and by no age: a drawing
+  // that only reads the ages again has the same key. The key holds none of
+  // the texts, so that whoever keeps it over a purge keeps nothing of a
+  // session.
+  it("whatStandsOverTheOpenItemsIsKeyedByItsTextsAndByNoAge", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    await model.show(session(IDS.andoria));
+    const face = (nowMs: number): string => aboveOpenItems({ line: shownLine(model, session(IDS.andoria)), row: detailRow(model, IDS.andoria, nowMs, LA),
+      doing: detailDoing(model, IDS.andoria, nowMs, LA), statusLine: null, purpose: null });
+    const row = detailRow(model, IDS.andoria, T0, LA), later = detailRow(model, IDS.andoria, T0 + 60_000, LA);
+    if (row === null || later === null) throw new Error("the sample session has no row");
+    expect([row.age, later.age]).toEqual(["1m", "2m"]);
+    expect(face(T0 + 60_000)).toBe(face(T0));                                   // a minute on: the age alone moved
+    expect(face(T0 + 90_001)).not.toBe(face(T0));                               // the row greys, and says what it is as of
+
+    const doing: DetailDoing = { text: LEDGER_CHECK, grey: false, asOf: null };
+    const base = { line: null, row, doing, statusLine: null, purpose: null };
+    const key = aboveOpenItems(base);
+    expect(key).toMatch(/^[0-9a-f]{16}$/);
+    // What moves nothing: an age, a colour, and what the head draws in a place of its own size.
+    for (const same of [{ ...base, row: { ...row, age: "9m", lastActivityAt: null, accessibilityLabel: "another" } }, { ...base, row: { ...row, grey: true } },
+      { ...base, doing: { ...doing, grey: true } }, { ...base }])
+      expect(aboveOpenItems(same), JSON.stringify(same)).toBe(key);
+    // What can move them, each by itself.
+    const changed = [{ ...base, line: "Session not listed." }, { ...base, row: { ...row, word: null } }, { ...base, row: { ...row, reason: "turn running" } },
+      { ...base, row: { ...row, asOf: "as of 14:19" } }, { ...base, row: null }, { ...base, doing: { ...doing, text: "agent: read the menu" } },
+      { ...base, doing: { ...doing, asOf: "as of 14:20" } }, { ...base, doing: null }, { ...base, statusLine: "tick 15 \u00B7 open 6" },
+      { ...base, purpose: "Keep the pins agreed" }];
+    const keys = changed.map((parts) => aboveOpenItems(parts));
+    expect(new Set([key, ...keys]).size).toBe(changed.length + 1);
+    // A text is keyed in its own place, and no text is not an empty one.
+    expect(aboveOpenItems({ ...base, statusLine: "x" })).not.toBe(aboveOpenItems({ ...base, purpose: "x" }));
+    expect(aboveOpenItems({ ...base, line: "" })).not.toBe(key);
+    expect(aboveOpenItems({ ...base, row: { ...row, reason: "a", asOf: "b" } })).not.toBe(aboveOpenItems({ ...base, row: { ...row, reason: "ab", asOf: null } }));
+
+    // A steward's: its row's word, reason and `as of`, its STATUS line and its purpose.
+    const s = await fleetFixture(); scriptFleet(s.f);
+    await s.model.show(NIX);
+    const snapshot = s.model.state.get().snapshot, conductor = shownConductor(s.model, "nix-steward"), held = s.model.clock(T0);
+    if (snapshot === null || conductor === null || held === null) throw new Error("the sample steward is not held");
+    const status = conductorRow({ conductor, session: s.model.session(IDS.steward), host: s.model.host("hera"), sources: snapshot.sources, scannerLastPassAt: null,
+      clock: held, timeZone: LA });
+    const steward = { line: shownLine(s.model, NIX), row: status, doing: null, statusLine: status.line, purpose: conductor.steward?.purpose ?? null };
+    expect([status.word, status.reason, steward.purpose?.slice(0, 22)]).toEqual(["Needs you", "1 waiting on you", "Keep nix-config's pins"]);
+    expect(aboveOpenItems(steward)).not.toBe(aboveOpenItems({ ...steward, purpose: null }));
+    expect(aboveOpenItems(steward)).not.toBe(aboveOpenItems({ ...steward, row: { ...status, reason: "at its prompt" } }));
+    const greyer: ConductorRow = { ...status, grey: true, sourceGrey: true, accessibilityLabel: "another" };
+    expect(aboveOpenItems(steward)).toBe(aboveOpenItems({ ...steward, row: greyer }));
+  });
+});
