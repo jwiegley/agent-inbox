@@ -38,7 +38,7 @@ import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { settle } from "../../support/clock";
 import type { TestClock } from "../../support/clock";
 import { OFFLINE_LINE, fleetFixture, scriptFleet } from "../../support/fleetFixture";
-import { AT, IDS, fleetBody, readsBody } from "../../support/fleetSamples";
+import { AT, IDS, detailBody, fleetBody, readsBody } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
 import { refusal } from "../../support/pages";
 import type { Answer, ScriptedFetch } from "../../support/scriptedFetch";
@@ -203,6 +203,7 @@ describe("FleetModelContractTests.swift", () => {
   it("noRowIsAskedForWhileTheFleetIsNotShownOrTheModelMayNotRead", async () => {
     const { f, clock, model, may } = await fleetFixture(), asks = asksOf(f);
     f.on("GET", "/v1/fleet", { status: 200, json: fleetBody("fleet-full") });
+    f.on("GET", "/v1/sessions/" + IDS.ares, { status: 200, json: detailBody(IDS.ares) });      // the detail that the session's view reads
     await model.show({ type: "session", id: IDS.ares });                        // a detail is shown, the Fleet's list is not
     model.rowsShown([IDS.ares], "list");
     await model.readDue(clock.now());

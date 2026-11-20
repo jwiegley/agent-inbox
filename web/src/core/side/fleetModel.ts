@@ -1,8 +1,10 @@
 // The fleet as the dashboard holds it (S10; C2.4, C3.7, C1.6): the snapshot
-// of `GET /v1/fleet`, and when it is read again; and the said and doing lines
-// of the rows on screen, which `GET /v1/sessions?ids=` serves, and when they
-// are asked for. FleetModel of Side/FleetModel.swift, carried: what is held,
-// what is shown, when the snapshot is read, the on-screen read, and
+// of `GET /v1/fleet`, and when it is read again; the said and doing lines of
+// the rows on screen, which `GET /v1/sessions?ids=` serves, and when they are
+// asked for; and a session's and a steward's detail, with a steward's
+// DIGEST.md on John's word. FleetModel of Side/FleetModel.swift and its
+// details of Side/FleetDetails.swift, carried: what is held, what is shown,
+// when the snapshot is read, the on-screen read, the details, and
 // `forget()`.
 //
 // The snapshot is read only while a fleet view is shown: when one opens, on a
@@ -16,6 +18,17 @@
 // snapshot changes one of them, at most once every 2 s, again 30 s after the
 // last ask, and 10 s after one that was not served failed (FleetVisible of
 // visible.ts, which holds the pace).
+//
+// A session's detail (`GET /v1/sessions/{session_id}`: its row, its said and
+// doing lines and its whole last response) and a steward's
+// (`GET /v1/stewards/{name}`: its Conductor, its members and its newest
+// decisions) are read when their view opens, once the snapshot's read has
+// ended; again every 30 s while they are shown; when a read of the snapshot
+// changes the session's row; and a session's that came back with nothing read
+// of its last response, 5 s after that reply, three times in one showing
+// (FleetDetailPace of detailPace.ts, which holds the pace). A steward's
+// DIGEST.md is read only when John asks for it, and once more when hera
+// refused that ask with a 429.
 //
 // The fleet serves every title whole, a Positron session's included, the
 // on-screen read every session's said line and doing text, and the details a
@@ -34,6 +47,33 @@
 // - unsent, or dropped because the pairing ended: nothing is kept, no line
 //   is shown, and no read follows it.
 //
+// A detail's read that fails keeps what is held, and says why on that
+// detail's own line, `detailLines`, never on the Fleet's `line`:
+// - accepted: the detail, kept, and its line taken away.
+// - refused by hera with a 429: no line, and one that stood goes; with a wait
+//   named, no read of that detail begins before the wait is over, and the
+//   detail is read when it ends.
+// - any other refusal of hera's: its `error.reason` as it stands,
+//   `Session not listed.` and `No such steward.` among them.
+// - refused by something between the page and hera, lost, or answered in a
+//   form this build cannot read: the connection's line.
+// - unsent, or dropped because the pairing ended: nothing changes, and no
+//   read follows it.
+//
+// An ask for a DIGEST.md is a state of its own, a `DigestState`, and touches
+// neither line:
+// - accepted: the digest's text, or `absent` when the reply has none.
+// - refused by hera with a 429, at John's own ask: the entry stays `loading`,
+//   and the ask is made again once, when the wait the refusal names has
+//   ended, 30 s on when it names none. A wait it names holds the steward's
+//   own detail too.
+// - a second 429, and any other refusal of hera's: `failed`, with its
+//   `error.reason` as it stands.
+// - refused by something between the page and hera, lost, or answered in a
+//   form this build cannot read: `failed`, with the connection's line.
+// - unsent, or dropped because the pairing ended: the entry goes, so that
+//   John's next tap asks again.
+//
 // An ask for the rows' lines shows no line, whatever it comes to (C3.7):
 // - accepted: each session it serves has its lines replaced.
 // - refused by hera with a 429 that names a wait: no ask goes before the wait
@@ -44,15 +84,18 @@
 //   rows are asked for again at their 30 s.
 // - unsent, or dropped because the pairing ended: nothing changes, and no
 //   wait begins.
-import type { AnswerFlow } from "../item/answerFlow";
-import { fleet, sessionsRead } from "../net/endpoints";
+import type { AnswerFlow, CallResult } from "../item/answerFlow";
+import { fleet, sessionDetail, sessionsRead, stewardDetail } from "../net/endpoints";
+import type { Endpoint } from "../net/endpoints";
 import { Cell } from "../observe";
 import type { FleetFrame } from "../wire/events";
 import { sameContent } from "../wire/fleet";
 import type { Conductor, FleetHost, FleetSession, FleetSnapshot, FleetTopic, SessionDetail, SessionRead, StewardDetail, StewardDigest } from "../wire/fleet";
 import { isHerasOwn } from "../wire/refusal";
 import { parseWireTime } from "../wire/time";
+import { clockOld, heldIsGrey, readIsGrey } from "./clock";
 import type { FleetClock } from "./clock";
+import { DIGEST_AGAIN_MS, FleetDetailPace, keeping, lastResponseNotRead } from "./detailPace";
 import { sessionRow } from "./rows";
 import type { FleetRow } from "./rows";
 import { shownKey } from "./shown";
@@ -67,6 +110,30 @@ const TOO_MANY_REQUESTS = 429;
 const SERVER_ERROR = 500;
 // The Fleet itself, the one screen whose rows are asked for.
 const THE_FLEET: FleetShown = { type: "fleet" };
+// The status of a session whose host hera cannot reach: hera reads no session
+// of such a host (C3.7), so its detail is not asked for early.
+const UNREACHABLE = "unreachable";
+// A steward's DIGEST.md on its way.
+const LOADING: DigestState = { type: "loading" };
+
+// A screen that shows a detail: a session's or a steward's.
+type DetailShown = Extract<FleetShown, { type: "session" | "steward" }>;
+
+// A call that came to an answer the model reads as a failure, and shows a line for.
+type Failed = Exclude<CallResult<never>, { type: "accepted" | "unsent" | "dropped" }>;
+
+// Whether a call that failed was refused by hera with a 429, its own word.
+function isPaced(reply: Failed): reply is Extract<Failed, { type: "refused" }> {
+  return reply.type === "refused" && reply.status === TOO_MANY_REQUESTS && isHerasOwn(reply.refusal);
+}
+
+// `lines` without the line of the detail `key`; `lines` itself when it holds none.
+function withoutLine(lines: ReadonlyMap<string, string>, key: string): ReadonlyMap<string, string> {
+  if (!lines.has(key)) return lines;
+  const rest = new Map(lines);
+  rest.delete(key);
+  return rest;
+}
 
 // What the model is handed.
 // - call: the answer flow's `call`, through which every read goes.
@@ -85,8 +152,12 @@ export interface FleetDeps {
   onFault?: (error: unknown) => void;
 }
 
-// A steward's DIGEST.md as John last asked for it: on its way, its text,
-// absent on hera, or why its read failed.
+// A steward's DIGEST.md as John last asked for it: on its way, or refused
+// with a 429 and asked for again when that wait ends; its text, cut by hera
+// at 32 KiB, and its time; absent, the steward having none or hera being
+// unable to read it; or why the ask failed, hera's `error.reason` as it
+// stands or the connection's line, which the detail's Digest section shows
+// beside the button John asked by.
 export type DigestState = { type: "loading" } | { type: "text"; digest: StewardDigest } | { type: "absent" } | { type: "failed"; line: string };
 
 // What the model holds. A state is set whole, once for each change, and one
@@ -131,8 +202,8 @@ export class FleetModel {
   readonly state: Cell<FleetState> = new Cell(nothingHeld(0, 0));
 
   readonly #deps: FleetDeps;
-  // How many views show each screen, by its shownKey: two views may show the same one.
-  readonly #shown = new Map<string, number>();
+  // Each screen that is shown, by its shownKey, and how many views show it: two views may show the same one.
+  readonly #shown = new Map<string, { what: FleetShown; views: number }>();
   // The read on its way, with the read `#again` asks to follow it; null when none is.
   #reading: Promise<void> | null = null;
   // A read was asked for while one was on its way: one more follows it.
@@ -147,6 +218,11 @@ export class FleetModel {
   readonly #visible = new FleetVisible();
   // An ask for the rows on screen is on its way: none begins until it has ended.
   #asking = false;
+  // When each detail is read, and which reads are on their way.
+  readonly #detailPace = new FleetDetailPace();
+  // A snapshot has been read that the shown sessions' details have not been
+  // held against yet (`#loadDetailsOfChangedRows`).
+  #rowsUnchecked = false;
 
   constructor(deps: FleetDeps) {
     this.#deps = deps;
@@ -225,21 +301,42 @@ export class FleetModel {
     return this.#shown.has(shownKey(what));
   }
 
-  // A view that shows `what` has opened: it is counted, and the snapshot is read (C2.4).
+  // The sessions and the stewards whose details are shown, the sessions first, each kind by its name.
+  #shownDetails(): DetailShown[] {
+    const sessions: string[] = [], stewards: string[] = [];
+    for (const { what } of this.#shown.values()) {
+      if (what.type === "session") sessions.push(what.id);
+      else if (what.type === "steward") stewards.push(what.name);
+    }
+    return [...sessions.sort().map((id): DetailShown => ({ type: "session", id })), ...stewards.sort().map((name): DetailShown => ({ type: "steward", name }))];
+  }
+
+  // A view that shows `what` has opened: it is counted, and the snapshot is
+  // read (C2.4). A session's or a steward's view then has its detail read
+  // (C3.7), once the snapshot's read has ended, while the view is still
+  // shown. Last, as after every read of the snapshot, the sessions whose rows
+  // it changed have theirs read again.
   async show(what: FleetShown): Promise<void> {
     const key = shownKey(what);
-    this.#shown.set(key, (this.#shown.get(key) ?? 0) + 1);
+    this.#shown.set(key, { what, views: (this.#shown.get(key)?.views ?? 0) + 1 });
     await this.#readSnapshot();
+    if (this.isShown(what)) await this.#loadDetail(what);
+    await this.#loadDetailsOfChangedRows();
   }
 
   // A view that showed `what` has gone. What is held stays; it is read again
   // only while another view is shown. A view that goes twice takes no
-  // other's place.
+  // other's place. With the last view of a detail its showing ends, and the
+  // next one has its own early reads.
   hide(what: FleetShown): void {
-    const key = shownKey(what), count = this.#shown.get(key);
-    if (count === undefined) return;
-    if (count > 1) this.#shown.set(key, count - 1);
-    else this.#shown.delete(key);
+    const key = shownKey(what), shown = this.#shown.get(key);
+    if (shown === undefined) return;
+    if (shown.views > 1) {
+      this.#shown.set(key, { what: shown.what, views: shown.views - 1 });
+      return;
+    }
+    this.#shown.delete(key);
+    this.#detailPace.hidden(key);
   }
 
   // The Fleet view named `view` has the rows of the sessions `ids` on
@@ -263,13 +360,15 @@ export class FleetModel {
 
   // When the snapshot is read.
 
-  // Reads the snapshot, shown or not, and returns once it has been read.
-  // There are never two reads at once: a call while one is on its way waits
-  // for it and for one more after it, since what the first brings may be
-  // older than what the caller asked for. No read begins while `mayRead()`
-  // says no.
+  // Reads the snapshot, shown or not, and returns once it has been read, and
+  // once the details of the shown sessions whose rows that read changed have
+  // been read again (`#loadDetailsOfChangedRows`). There are never two reads
+  // of the snapshot at once: a call while one is on its way waits for it and
+  // for one more after it, since what the first brings may be older than
+  // what the caller asked for. No read begins while `mayRead()` says no.
   async refresh(): Promise<void> {
     await this.#readSnapshot();
+    await this.#loadDetailsOfChangedRows();
   }
 
   // The stream brought a `fleet` frame: while a fleet view is shown, the
@@ -303,12 +402,15 @@ export class FleetModel {
 
   // What is due at `nowMs` is read: while a fleet view is shown, the
   // snapshot once 30 s have passed since the last read began, whatever the
-  // frames, so that a quiet fleet neither freezes nor greys (C3.7); and
-  // then the rows on screen are asked for their lines when that is due
-  // (`#askForRows`). It returns once those reads have ended.
+  // frames, so that a quiet fleet neither freezes nor greys (C3.7); then a
+  // DIGEST.md whose refused ask's wait has ended, and each shown detail
+  // that is due (`#loadDueDetails`); and then the rows on screen are asked
+  // for their lines when that is due (`#askForRows`). It returns once those
+  // reads have ended.
   async readDue(nowMs: number): Promise<void> {
     if (!this.showing) return;
     if (this.#snapshotIsDue(nowMs)) await this.refresh();
+    await this.#loadDueDetails(nowMs);
     await this.#askForRows(nowMs);
   }
 
@@ -325,16 +427,20 @@ export class FleetModel {
   // Drops everything held, at once and with nothing awaited: the snapshot,
   // its time, the rows' lines and their times, the details, the digests, the
   // line and the details' lines, and the time of the last read, so that the
-  // next tick reads again; and resets the pace of the rows' asks. The session
-  // calls it at every purge of Positron text (C1.6, S13.13). The views that
-  // are shown stay counted and their rows stay told, and a read that is on
-  // its way, of the snapshot or of the rows, keeps nothing when it arrives.
+  // next tick reads again; and resets the pace of the rows' asks and of the
+  // details' reads, a digest's wait with them. The session calls it at every
+  // purge of Positron text (C1.6, S13.13). The views that are shown stay
+  // counted and their rows stay told, and a read that is on its way, of the
+  // snapshot, of the rows, of a detail or of a digest, keeps nothing when it
+  // arrives.
   //
   // The model's own fields go first and the state is set after them, guarded:
   // a listener that throws stops nothing of it.
   forget(): void {
     this.#lastReadBeganMs = null;
     this.#visible.reset();
+    this.#detailPace.reset();
+    this.#rowsUnchecked = false;
     const held = this.state.get();
     this.#set(nothingHeld(held.epoch + 1, held.ticks));
   }
@@ -377,9 +483,10 @@ export class FleetModel {
   // kept only in the epoch the read began in: after a purge it changes
   // nothing. A read that fails leaves the snapshot and its time as they
   // were. A snapshot that changes a row on screen makes the rows' next ask
-  // due at its 2 s pace (`#changesARowOnScreen`), before it is kept. It
-  // answers whether another read may follow it: none does after a call that
-  // was never sent, or once the pairing has ended.
+  // due at its 2 s pace (`#changesARowOnScreen`), before it is kept, and one
+  // that is kept is one the shown sessions' details are still to be held
+  // against. It answers whether another read may follow it: none does after
+  // a call that was never sent, or once the pairing has ended.
   async #read(): Promise<boolean> {
     const began = this.state.get().epoch;
     this.#lastReadBeganMs = this.#deps.now();
@@ -389,10 +496,18 @@ export class FleetModel {
     if (held.epoch !== began) return true;
     if (reply.type === "accepted") {
       if (this.#changesARowOnScreen(reply.value)) this.#visible.rowsChanged();
+      this.#rowsUnchecked = true;
       this.#set({ ...held, snapshot: reply.value, readAtMs: this.#deps.now(), line: null });
-    } else if (reply.type === "refused" && isHerasOwn(reply.refusal)) this.#set({ ...held, line: reply.refusal.error.reason });
-    else this.#set({ ...held, line: this.#deps.offlineLine() });
+    } else this.#set({ ...held, line: this.#lineOf(reply) });
     return true;
+  }
+
+  // The line for a read that failed with `reply`: hera's own refusal is its
+  // `error.reason` as it stands; a refusal that is not hera's own, a call
+  // that got no answer and an answer this build cannot read are the
+  // connection's line.
+  #lineOf(reply: Failed): string {
+    return reply.type === "refused" && isHerasOwn(reply.refusal) ? reply.refusal.error.reason : this.#deps.offlineLine();
   }
 
   // The on-screen read.
@@ -464,5 +579,251 @@ export class FleetModel {
       if (reply.status === TOO_MANY_REQUESTS && waitS !== null && isHerasOwn(reply.refusal)) this.#visible.rateLimited(waitS * 1000, this.#deps.now());
       else if (reply.status === TOO_MANY_REQUESTS || reply.status >= SERVER_ERROR) this.#visible.notServed(this.#deps.now());
     }
+  }
+
+  // The details.
+
+  // Reads the detail of the session `id` (`GET /v1/sessions/{session_id}`)
+  // and returns once it has been read, as the head of this file has it.
+  //
+  // No read begins while `mayRead()` says no, while one of this detail is on
+  // its way, or within the wait a 429 asked this detail for. The reply is
+  // kept only in the epoch the read began in: after a purge it changes
+  // nothing. One that fails keeps what is held and says why in
+  // `detailLines`.
+  //
+  // A reply with nothing read of the session's last response
+  // (`lastResponseNotRead`) takes away no last response already held
+  // (`keeping`), and makes the detail due again 5 s on, three times in one
+  // showing, while hera can read the session (`#mayBeReadEarly`).
+  //
+  // When a read of the snapshot changed the session's row while this read
+  // was on its way, what it brought may be the row as it was: the detail is
+  // then read once more, if it is still not as its row is.
+  //
+  // It never rejects, whatever a dep throws: the fault is handed on, and no
+  // read is left on its way.
+  async loadSession(id: string): Promise<void> {
+    const key = shownKey({ type: "session", id });
+    try {
+      let again: boolean;
+      do {
+        const rowChanged = await this.#load(key, () => sessionDetail(id), (reply, held) => {
+          if (lastResponseNotRead(reply)) this.#detailPace.notRead(key, this.#deps.now());
+          return { ...held, sessionDetails: new Map(held.sessionDetails).set(id, keeping(reply, held.sessionDetails.get(id) ?? null)) };
+        });
+        again = rowChanged && this.#rowDiffersFromDetail(id);
+      } while (again);
+    } catch (error) {
+      this.#deps.onFault?.(error);
+    }
+  }
+
+  // Reads the detail of the steward `name` (`GET /v1/stewards/{name}`,
+  // without its digest) and returns once it has been read, under
+  // `loadSession`'s rules.
+  async loadSteward(name: string): Promise<void> {
+    try {
+      await this.#load(shownKey({ type: "steward", name }), () => stewardDetail(name, false), (reply, held) =>
+        ({ ...held, stewardDetails: new Map(held.stewardDetails).set(name, reply) }));
+    } catch (error) {
+      this.#deps.onFault?.(error);
+    }
+  }
+
+  // Reads DIGEST.md of the steward `name` (`GET /v1/stewards/{name}?digest=1`),
+  // which only John's word asks for.
+  //
+  // The steward's entry in `digests` is `loading` meanwhile, from before this
+  // returns its promise; then its text, or `absent` when the reply's digest
+  // is null. Of the reply only the digest is kept: the steward's detail
+  // stays as its own read left it, and so does its line, which is of the
+  // detail's read alone.
+  //
+  // hera counts the ask against the details' budget like any detail's read
+  // (C3.2), so it may refuse John's own ask with a 429. His tap must not
+  // vanish: the entry then stays `loading`, and the ask is made again once,
+  // when the wait the refusal names has ended, or 30 s on when it names none
+  // (`#loadDueDetails`). Any other failure, and a second 429, is a state of
+  // its own, `failed`, with hera's reason or the connection's line.
+  //
+  // No ask begins while `mayRead()` says no, or while one for this steward is
+  // on its way or waits to be made again. It never rejects, whatever the call
+  // throws: the fault is handed on, and no entry is left `loading`.
+  async readDigest(name: string): Promise<void> {
+    if (!this.#deps.mayRead() || this.state.get().digests.get(name)?.type === LOADING.type) return;
+    await this.#askForDigest(name, false);
+  }
+
+  // Whether the last response of the session `id` is grey at `nowMs` by the
+  // device's clock (C3.7): the snapshot was read more than 90 s ago, which
+  // greys every value; or the detail's read is more than 180 s older than
+  // the reply that served it (`readIsGrey`), as for a session whose host is
+  // unreachable; or that reply is more than 90 s behind the held snapshot
+  // (`heldIsGrey`), as a row's last line is: a detail is kept after its view
+  // has gone and while its reads fail, and what it holds is then not the
+  // session's last response now. A session with no detail held has no last
+  // response to grey by its read.
+  lastResponseIsGrey(id: string, nowMs: number): boolean {
+    const clock = this.clock(nowMs);
+    if (clock !== null && clockOld(clock)) return true;
+    const { sessionDetails, snapshot } = this.state.get(), detail = sessionDetails.get(id);
+    if (detail === undefined) return false;
+    return readIsGrey(detail.as_of, detail.at) || (snapshot !== null && heldIsGrey(detail.at, snapshot.at));
+  }
+
+  // One read of the detail `key` from `endpoint`, read as the head of this
+  // file has it; `keep` gives the state that holds its reply. It answers
+  // whether the reply was kept and a read of the snapshot changed the
+  // detail's row while it was on its way.
+  //
+  // A reply that is kept takes the detail's line away in the same set. A 429
+  // of hera's has no line, and one that stood goes; with a wait named it
+  // holds that detail's reads for it, after which the detail, whose own read
+  // it was, is read at the next tick; one that names no wait holds nothing,
+  // and the detail is read again at its 30 s. None of them touches the
+  // Fleet's own `line`.
+  //
+  // Whatever the call does, the read is no longer on its way once it has
+  // ended.
+  async #load<D>(key: string, endpoint: () => Endpoint<D>, keep: (reply: D, held: FleetState) => FleetState): Promise<boolean> {
+    if (!this.#deps.mayRead() || !this.#detailPace.begin(key, this.#deps.now())) return false;
+    const began = this.state.get().epoch;
+    let reply: CallResult<D>, rowChanged = false;
+    try {
+      reply = await this.#deps.call(endpoint);
+    } finally {
+      rowChanged = this.#detailPace.end(key);
+    }
+    const held = this.state.get();
+    if (held.epoch !== began || reply.type === "unsent" || reply.type === "dropped") return false;
+    if (reply.type === "accepted") {
+      const kept = keep(reply.value, held);
+      this.#set({ ...kept, detailLines: withoutLine(kept.detailLines, key) });
+      return rowChanged;
+    }
+    if (isPaced(reply)) {
+      const waitS = reply.refusal.error.retry_after_s;
+      if (waitS !== null) this.#detailPace.rateLimited(key, waitS * 1000, this.#deps.now(), true);
+      if (held.detailLines.has(key)) this.#set({ ...held, detailLines: withoutLine(held.detailLines, key) });
+    } else {
+      const line = this.#lineOf(reply);
+      if (held.detailLines.get(key) !== line) this.#set({ ...held, detailLines: new Map(held.detailLines).set(key, line) });
+    }
+    return false;
+  }
+
+  // One ask for the DIGEST.md of the steward `name`: John's own, or, `again`,
+  // the one made after a 429's wait, which is not made a third time. The
+  // reply is kept only in the epoch the ask began in.
+  //
+  // A wait hera names at John's own ask is the steward's detail's too, whose
+  // reads it holds as a refused read of its own would; but that wait's end
+  // makes the detail due no sooner, since its own read was not the one
+  // refused.
+  //
+  // It never rejects, whatever a dep throws: the fault is handed on, and the
+  // entry goes, so that none is left `loading` with no ask behind it.
+  async #askForDigest(name: string, again: boolean): Promise<void> {
+    this.#setDigest(name, LOADING);
+    const began = this.state.get().epoch;
+    try {
+      const reply = await this.#deps.call(() => stewardDetail(name, true));
+      if (this.state.get().epoch !== began) return;
+      if (reply.type === "accepted") this.#setDigest(name, reply.value.digest === null ? { type: "absent" } : { type: "text", digest: reply.value.digest });
+      else if (reply.type === "unsent" || reply.type === "dropped") this.#setDigest(name, null);
+      else if (isPaced(reply) && !again) {
+        const waitS = reply.refusal.error.retry_after_s, now = this.#deps.now();
+        if (waitS !== null) this.#detailPace.rateLimited(shownKey({ type: "steward", name }), waitS * 1000, now, false);
+        this.#detailPace.digestWaits(name, waitS === null ? DIGEST_AGAIN_MS : waitS * 1000, now);
+      } else this.#setDigest(name, { type: "failed", line: this.#lineOf(reply) });
+    } catch (error) {
+      if (this.state.get().epoch === began) this.#setDigest(name, null);
+      this.#deps.onFault?.(error);
+    }
+  }
+
+  // The entry of the steward `name` in `digests` is `digest`, and none for
+  // null. An entry that is `loading` already, and one that is not there to
+  // take away, set no state.
+  #setDigest(name: string, digest: DigestState | null): void {
+    const held = this.state.get(), has = held.digests.get(name);
+    if (digest === null ? has === undefined : digest.type === LOADING.type && has?.type === LOADING.type) return;
+    const digests = new Map(held.digests);
+    if (digest === null) digests.delete(name);
+    else digests.set(name, digest);
+    this.#set({ ...held, digests });
+  }
+
+  // When a detail is read.
+
+  // Reads the detail that the screen `what` shows; the Fleet and a topic have none.
+  async #loadDetail(what: FleetShown): Promise<void> {
+    if (what.type === "session") await this.loadSession(what.id);
+    else if (what.type === "steward") await this.loadSteward(what.name);
+  }
+
+  // The clock moved to `nowMs`.
+  //
+  // First each DIGEST.md whose ask hera refused with a 429 is asked for
+  // again, once, when its wait has ended, while `mayRead()` holds. John's own
+  // ask goes before the details: hera counts both against one budget, which
+  // has earned one token by the end of the wait it named, and a detail's
+  // read made first would take it, so that the retry met a second 429 and
+  // his tap ended as a failure.
+  //
+  // Then each detail that is shown is read again once 30 s have passed since
+  // its last read began, at once when it has not been read since the last
+  // purge, when the wait of its own refused read has ended, and 5 s after a
+  // reply that came with nothing read while hera can read the session
+  // (`FleetDetailPace.isDue`). One that hera refuses in its turn is read
+  // when its own wait ends.
+  async #loadDueDetails(nowMs: number): Promise<void> {
+    if (this.#deps.mayRead()) {
+      for (const name of this.#detailPace.digestsDue(nowMs)) {
+        if (this.state.get().digests.get(name)?.type === LOADING.type) await this.#askForDigest(name, true);
+      }
+    }
+    for (const what of this.#shownDetails()) {
+      if (this.isShown(what) && this.#detailPace.isDue(shownKey(what), nowMs, this.#mayBeReadEarly(what))) await this.#loadDetail(what);
+    }
+  }
+
+  // Whether hera can read now what the detail `what` came back without: a
+  // session's, while its row, the snapshot's or else the detail's own, is not
+  // `unreachable`. hera reads no session of an unreachable host (C3.7), so
+  // asking early for one would spend the details' budget on the same answer.
+  #mayBeReadEarly(what: DetailShown): boolean {
+    if (what.type !== "session") return false;
+    const row = this.session(what.id) ?? this.state.get().sessionDetails.get(what.id)?.session ?? null;
+    return row !== null && row.status !== UNREACHABLE;
+  }
+
+  // After a read of the snapshot: each shown session whose row is no longer
+  // its detail's `session` in anything but its ages has its detail read again
+  // (C3.7). A snapshot is held against the details once, whoever waited for
+  // its read.
+  //
+  // A detail whose read is on its way is not read beside it: the row's
+  // change is noted, and that read looks again when it ends (`loadSession`).
+  async #loadDetailsOfChangedRows(): Promise<void> {
+    if (!this.#rowsUnchecked) return;
+    this.#rowsUnchecked = false;
+    for (const what of this.#shownDetails()) {
+      if (what.type !== "session" || !this.#rowDiffersFromDetail(what.id)) continue;
+      const key = shownKey(what);
+      if (this.#detailPace.isOnItsWay(key)) this.#detailPace.rowChanged(key);
+      else await this.loadSession(what.id);
+    }
+  }
+
+  // Whether the session `id` is shown, listed and held, and its row differs
+  // from its detail's `session` in more than its ages (`sameContent`). A
+  // session the snapshot no longer lists has no row to differ: its detail's
+  // next read, at the 30 s, says so.
+  #rowDiffersFromDetail(id: string): boolean {
+    if (!this.isShown({ type: "session", id })) return false;
+    const row = this.session(id), detail = this.state.get().sessionDetails.get(id);
+    return row !== null && detail !== undefined && !sameContent(row, detail.session);
   }
 }

@@ -275,10 +275,12 @@ describe("FleetModelContractTests.swift", () => {
 });
 
 describe("SideModelsContractTests.swift", () => {
-  // The fleet's half: a read of the snapshot that no answer which could be
-  // read came back from shows the connection's line, `Offline \u00B7 last
-  // synced {time}`. A proxy's page for a gateway it could not reach is such
-  // an answer, and never the device's line for a refusal.
+  // The fleet's part: a read of the snapshot, of a detail or of a steward's
+  // DIGEST.md that no answer which could be read came back from shows the
+  // connection's line, `Offline \u00B7 last synced {time}`: the snapshot's as
+  // the Fleet's line, a detail's on that detail's own line, and a digest's as
+  // its own state. A proxy's page for a gateway it could not reach is such an
+  // answer, and never the device's line for a refusal.
   it("eachSideModelShowsTheConnectionsOfflineLine", async () => {
     const { f, model } = await fleetFixture();
     f.on("GET", FLEET, { fail: true });
@@ -291,6 +293,33 @@ describe("SideModelsContractTests.swift", () => {
     await model.refresh();
     expect([model.state.get().line, model.state.get().snapshot?.fleet_rev]).toEqual([OFFLINE_LINE, 12]);
     expect(model.state.get().line).not.toContain("502");                        // never `Not sent: hera refused (502)`
+
+    // A detail's half, and a digest's: each on its own line, never the Fleet's.
+    const s = await fleetFixture(), key = "session:" + IDS.ares, page = { status: 502, text: "<html><body>502 Bad Gateway</body></html>" };
+    scriptFleet(s.f);
+    const lineOf = (): string | undefined => s.model.state.get().detailLines.get(key);
+    const digestOf = (): unknown => s.model.state.get().digests.get("nix-steward");
+    await s.model.show({ type: "session", id: IDS.ares });
+    const shown = s.model.state.get().sessionDetails.get(IDS.ares);
+    expect([shown === undefined, lineOf()]).toEqual([false, undefined]);
+    s.f.on("GET", "/v1/sessions/" + IDS.ares, { fail: true });
+    await s.model.loadSession(IDS.ares);
+    expect([lineOf(), s.model.state.get().sessionDetails.get(IDS.ares) === shown]).toEqual([OFFLINE_LINE, true]);
+    s.f.on("GET", "/v1/sessions/" + IDS.ares, { status: 200, json: detailBody(IDS.ares) });
+    await s.model.loadSession(IDS.ares);
+    expect(lineOf()).toBeUndefined();
+    s.f.on("GET", "/v1/sessions/" + IDS.ares, page);
+    await s.model.loadSession(IDS.ares);
+    expect(lineOf()).toBe(OFFLINE_LINE);
+    expect(lineOf()).not.toContain("502");
+    s.f.on("GET", "/v1/stewards/nix-steward", { fail: true });
+    await s.model.loadSteward("nix-steward"); await s.model.readDigest("nix-steward");
+    expect([s.model.state.get().detailLines.get("steward:nix-steward"), digestOf()]).toEqual([OFFLINE_LINE, { type: "failed", line: OFFLINE_LINE }]);
+    s.f.on("GET", "/v1/stewards/nix-steward", page);
+    await s.model.readDigest("nix-steward");
+    expect(digestOf()).toEqual({ type: "failed", line: OFFLINE_LINE });
+    expect(JSON.stringify(digestOf())).not.toContain("502");
+    expect([s.model.state.get().line, s.model.state.get().snapshot?.fleet_rev]).toEqual([null, 12]);
   });
 });
 
