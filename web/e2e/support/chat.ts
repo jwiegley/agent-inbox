@@ -24,7 +24,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { formatWireTime, parseWireTime } from "../../src/core/wire/time";
 import { LIVE_WAIT_MS, paced, pairIn } from "../fixtures";
 import { uniqueName } from "./gateway";
-import { ACT_WAIT_MS, alter, member, openItem, openStream, row, ROW_START, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./page";
+import { ACT_WAIT_MS, alter, live, member, openItem, openStream, row, ROW_START, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./page";
 import type { Watched } from "./page";
 
 // A message of the chat's list, by who wrote it (`data-from`).
@@ -57,6 +57,19 @@ export async function capabilities(page: Page): Promise<Record<string, boolean>>
     carried[name] = value;
   }
   return carried;
+}
+
+// Whether the approved router copy takes No, then chat, R8's Chat on a
+// permission dialog (C8.9's `no_then_chat`; C1.2): read by `capabilities`,
+// so the page is loaded again, and awaited here until it is live again. The
+// copy of abe264a carries it; the director's corrected line, 01a6eb0, does
+// not, and hera then serves a permission dialog's Chat disabled. A case of
+// that Chat asks this first, once its page is at the stream and before it
+// opens anything, and asserts what the app shows either way.
+export async function carriesNoThenChat(page: Page): Promise<boolean> {
+  const carried = await capabilities(page);
+  await live(page);
+  return carried["no_then_chat"] === true;
 }
 
 // The row of the chat of the session `title`: the last row of that title whose kind is `chat`.

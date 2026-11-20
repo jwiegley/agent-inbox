@@ -15,13 +15,15 @@
 // answer to it go, and a notice that was read stays read, so the test that
 // reads one makes its own.
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
+import { carriesNoThenChat } from "./support/chat";
 import { digestOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  alter, backToTheStream, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, open, openItem, openStream, option,
-  question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
+  alter, backToTheStream, chatNeedsThePane, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, letPass, live, member, middleOf, open, openItem,
+  openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch,
+  WRITE_WAIT_MS,
 } from "./support/page";
 
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
@@ -92,6 +94,7 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   openForm("dev-menu");
   openForm("dev-permission");
   await openStream(page);
+  const carried = await carriesNoThenChat(page);
   const options = page.getByTestId("option");
 
   await openItem(page, "dev-menu");
@@ -108,10 +111,16 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   await openItem(page, "dev-permission");
   await expect(page.getByTestId("item-header")).toHaveText(/^YES\/NO ! \u00B7 dev-permission \u00B7 hera \u00B7 /);
   await expect(page.getByTestId("panel-command")).toContainText("pytest -q gateway/tests");
-  // The refusing option stands first, and Chat is No, then chat.
+  // The refusing option stands first, and Chat is No, then chat; where the router copy takes none (C8.9's
+  // `no_then_chat`), Chat is titled by itself and disabled under hera's reason.
   await expect(options.first()).toHaveAttribute("data-key", "3");
   await expect(options.first().locator(".item-option-label")).toHaveText("No");
-  await expect(page.getByTestId("escape-chat")).toHaveText("Chat (No, then chat)");
+  if (carried) {
+    await expect(page.getByTestId("escape-chat")).toHaveText("Chat (No, then chat)");
+    await expect(page.getByTestId("escape-chat")).toBeEnabled();
+  } else {
+    await chatNeedsThePane(page);
+  }
 });
 
 test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info) => {

@@ -180,6 +180,40 @@ This run collects neither spike S5 (`e2e/spikes/s5-css.spec.ts`), which has a
 configuration of its own and no gateway and is run by `sh scripts/engines.sh`,
 nor anything under `e2e/gallery`, the gallery being a test's entry and no spec.
 
+**The two router copies.** `AGENT_INBOX_DIALOG_COMMIT` names one of two
+commits of the conductor's repository, and the suite is right for either:
+`abe264a777681d92969d10dae91ef60ae1f66f46`, against which every spec was
+first written, whose Health reads `R1 R2 R6 R8 Handover`; and
+`01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`, the director's corrected answer
+path, whose Health reads `R1 R2 R6 R8 (answers only) Handover`. Both carry
+the handover, so no test skips at one that runs at the other. For the specs
+they differ in one capability, C8.9's `no_then_chat`: the first copy takes
+No, then chat, and the second does not, so that hera serves a permission
+dialog's Chat disabled, under the reason `Needs the pane for now` (C1.2).
+Four cases read the capability from a sync (`carriesNoThenChat` of
+`e2e/support/chat.ts`) and hold either way: `row6NoThenChat`,
+`row12TheSamePathsWithHeraUnreachable` and `row13TheKeys` of
+`e2e/dialog.spec.ts`, and `theItemScreenReadsAsTheDesignDrawsIt` of
+`e2e/item.spec.ts`. With the capability they are what they were: the
+sheet, the strip's `No, then chat`, the pane's reply, the text kept in the
+sheet while hera is out of reach, C opening the sheet, and the bar's `Chat
+(No, then chat)`. Without it they assert what the app shows in that
+place (`chatNeedsThePane` of `e2e/support/page.ts`): the button titled
+`Chat` and no more, disabled and described by hera's reason, which stands
+under it; a press of it and C opening no sheet and writing nothing; and
+the dialog left standing in its pane. Row 6 then types nothing, which is one
+typed operation fewer in each project than at the first commit. The second
+commit's other changes have no case of their own: a reply after a hold that
+followed a send is typed only where it names a message made after the hold
+(C8.4), and `e2e/handover.spec.ts`, `e2e/zzz-handover-rows.spec.ts` and the
+chat's specs run at it as they are; and its refusals `box_card` and
+`pane_in_mode` (C8.2), which send an item back to open under lines the app
+has, are provoked by no session of the fleet. Seen on 2026-11-20, each file
+in a run of its own: every spec file at the second commit in
+`chromium-desktop`, and what skips there in `chromium-phone`; the two files
+that were changed, at the second commit in the four projects and at the
+first in `chromium-desktop`.
+
 **What a run starts, and removes.** `npm run e2e` is `scripts/e2e.sh`: it
 builds the client (`npm run build`) and runs Playwright with `TMUX` removed.
 The global setup (`e2e/global-setup.ts`) then makes a development gateway of
@@ -413,6 +447,9 @@ each as the page kept it. What several specs find and do on the item's
 screen and a row stands there once: `option(page, key)` is the option of a
 key on the item's screen; `queuedMark(row)` is a row's mark `queued` and
 `answersOf(row)` the answers that the row itself offers;
+`chatNeedsThePane(page)` holds that the Chat of the permission dialog on
+screen is the one hera serves under a router copy without `no_then_chat`:
+titled `Chat`, disabled, and described by the reason under it;
 `backToTheStream(page)` goes back by the screen's own way back, from an
 item's screen, from a chat's (`chat-back`) or from a screen a later plan
 fills, and holds that none of the three stands after; and `holdPointer(page, on,
@@ -446,7 +483,9 @@ without the database gets none.
 `e2e/chat-harness.spec.ts`, in the four projects). **`AGENT_INBOX_DIALOG_COMMIT`
 must name a router copy that carries the handover**, one whose Health reads
 `R1 R2 R6 R8 Handover` (`gateway/README.md`, "The development gateway",
-step 2), as `abe264a777681d92969d10dae91ef60ae1f66f46`: what a message
+step 2), as `abe264a777681d92969d10dae91ef60ae1f66f46`, or `R1 R2 R6 R8
+(answers only) Handover`, as `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`
+(above, "The two router copies"): what a message
 names is judged by hera only while the copy carries that marker (C8.9).
 `theApprovedCopyCarriesTheHandover`, the first test of a project, reads the
 copy's capabilities from a sync (`capabilities(page)`) and fails with
@@ -509,6 +548,8 @@ The helpers of `e2e/support/chat.ts`: `chatRow(page, title)` is the row of
 a session's chat, the last of that title whose kind is `chat`;
 `openChat(page, title)` opens it by the row's own control and waits until
 the chat's screen is listed (`chat` with `data-listed`), and
+`carriesNoThenChat(page)` says whether the approved copy takes No, then
+chat, by `capabilities`, and so loads the page again and awaits it live;
 `openSessionChat(page, itemTitle)` opens the chat of the session that asks
 an item's question, from that item's menu. `say(page, text)` fills the
 composer and presses Send, which is one typed operation of the device;
@@ -591,7 +632,7 @@ for a phone project and eight for a desktop one.
 | `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` | stream | the ruling Q4, cases 6 and 7 of the reviews' list, on dev-menu's question and a declared poll, the list filtered to the two: J at once after the filter panel's Done gives the first row the focus, and the row keeps it; with the focus taken by Tab to the Filter's button a digit only selects; with the selected row wheeled out of the scroller's box the first digit sends nothing and brings it back, and the second answers it once, by the keyboard's path; and after Tab from the first row onto the second row's control the second is the selected one, a digit answers it, and nothing goes to the first | desktop |
 | `anOptionTapIsHeldThenRecordedAndThePaneMovesOn` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was | all four; Z in the desktop projects |
-| `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
+| `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first, and its Chat as the router copy has it: `Chat (No, then chat)`, or `Chat` disabled under hera's reason | all four |
 | `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
 | `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
 | `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the pane's and the session's screens, which later plans fill, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
@@ -601,9 +642,9 @@ for a phone project and eight for a desktop one.
 | `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
 | `row4ChatAboutThis` | dialog | row 4, as far as the item goes: the strip, the chat's screen, the pane's question | all four |
 | `row5ThePermissionDialogsYes` | dialog | row 5 | all four |
-| `row6NoThenChat` | dialog | row 6, as far as the item goes: the sheet, the strip, the pane's reply | all four |
-| `row12TheSamePathsWithHeraUnreachable` | dialog | row 12 | all four |
-| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, which sends the Reply once, Y, Return, C | desktop |
+| `row6NoThenChat` | dialog | row 6, as far as the item goes: the sheet, the strip, the pane's reply; under a router copy without `no_then_chat`, the dialog's Chat disabled under hera's reason, a press of it opening no sheet and writing nothing | all four |
+| `row12TheSamePathsWithHeraUnreachable` | dialog | row 12; under a router copy without `no_then_chat`, the Reply's half, and the dialog's Chat disabled offline too | all four |
+| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, which sends the Reply once, Y, Return, C; under a router copy without `no_then_chat`, C opens nothing | desktop |
 | `returnConfirmsTheArmedAnswerWhereverTheFocusIs` | dialog | S6.7: with an answer armed, Return sends the armed option, once and by the keyboard's path, while the focus is on the list's row that opened the item, by J and Return or by a click, and while it is on another option's button | desktop |
 | `aDigitOnAProtectedPollSendsNothingUntilReturn` | dialog | S6.7 on a declared, protected poll: a digit arms, the arming lapses when the screen changes, and only Return sends | desktop |
 
