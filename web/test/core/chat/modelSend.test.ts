@@ -1222,6 +1222,132 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect([posts().length, sentBody(-1).message_id === M]).toEqual([2, false]);
   });
 
+  // hera's copy of the queued message once John undid its hold: cancelled, with no line, and its list keeps it.
+  const undone = (text: string): ChatMessage => message(M, 1000, { at: "2026-11-07T22:20:05.000Z", from: "john", via: "app", text,
+    delivery: delivery("cancelled") });
+
+  // The residual round's E5: the other window's flush sent the message, hera took it, and John undid it there, where no
+  // composer of the chat stands: that window's flow wrote the words to the stored draft, with no id. This window reads the
+  // departure only then, as a tab that did not tick meanwhile does, and the stored draft shows the words. Brought back under
+  // the message's id, their Send would be a replay of an id hera has bound and cancelled (gateway api/chats.py, `_replay`):
+  // hera would answer 202, the composer empty, and nothing reach the session. So hera's page is asked at such a departure
+  // too, and where it lists the id the pair is let go: the words stand as an Undo's do, with no id and no line.
+  it("aQueuedMessageAnotherWindowSentAndJohnUndidThereGoesAgainUnderANewId", async () => {
+    nextIds = [M, A];
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+    await other.flush();
+    await settle();
+    expect([posts().length, sentBody(-1).message_id, await outbox.all(), await drafts.get(TALK)]).toEqual([1, M, [], null]);
+    expect(await other.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect([await drafts.get(TALK), view(model).draft]).toEqual(["Keep it greppable.", ""]);
+    f.on("GET", TALK_POST, page([undone("Keep it greppable.")]));
+    const asked = f.requests.length;
+    await ticks(mine);
+    expect(f.requests.slice(asked).map((request) => [request.method, request.path])).toEqual([["GET", TALK_POST]]);
+    expect([await held(model), ids(model)]).toEqual([["Keep it greppable.", null, "Keep it greppable."], []]);
+    // Send of the unchanged text: one POST, under a new id, which hera takes as a new message; never the bound one.
+    f.on("POST", TALK_POST, accepted(G, TALK));
+    await model.send(tap(model));
+    expect([sentBodies().map((body) => body.message_id), view(model).draft]).toEqual([[M, A], ""]);
+  });
+
+  // E5, where this window had read the stored draft into its empty composer first: the words stand at the composer's head,
+  // the pair is kept at the departure, and hera's page, which lists the id as undone, lets it go just the same.
+  it("anUndoneMessageTheComposerAlreadyHoldsIsLetGoOnceHerasPageListsIt", async () => {
+    nextIds = [M, A];
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+    await other.flush();
+    await settle();
+    expect(await other.undo()).toEqual({ type: "undone" });
+    await settle();
+    // The page of this load was asked before the departure was read; it lists nothing here, as one answered before hera took
+    // the message. The line still says that the message waits: no reading of this window's has shown that it left.
+    await model.load();
+    expect(await held(model)).toEqual(["Keep it greppable.", QUEUED, "Keep it greppable."]);
+    const late = gate("GET", TALK_POST, page([undone("Keep it greppable.")]));
+    const asked = f.requests.length;
+    await ticks(mine);
+    // The pair is kept, and the line says so, until hera's page has come.
+    expect(f.requests.slice(asked).map((request) => [request.method, request.path])).toEqual([["GET", TALK_POST]]);
+    expect(await held(model)).toEqual(["Keep it greppable.", NOT_SENT, "Keep it greppable."]);
+    late.open();
+    await settle();
+    expect(await held(model)).toEqual(["Keep it greppable.", null, "Keep it greppable."]);
+    f.on("POST", TALK_POST, accepted(G, TALK));
+    await model.send(tap(model));
+    expect([sentBodies().map((body) => body.message_id), view(model).draft]).toEqual([[M, A], ""]);
+  });
+
+  // E5: only the line that says `Not sent` goes with the pair. A line about a later send of other words stands.
+  it("theLineOfALaterSendStandsWhenAnUndoneMessagesPairIsLetGo", async () => {
+    nextIds = [M, A];
+    const { model, mine, other } = await twoWindows("Keep it greppable.");
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+    await other.flush();
+    await settle();
+    expect(await other.undo()).toEqual({ type: "undone" });
+    await settle();
+    const late = gate("GET", TALK_POST, page([undone("Keep it greppable.")]));
+    await ticks(mine);
+    expect(await held(model)).toEqual(["Keep it greppable.", NOT_SENT, "Keep it greppable."]);
+    // John writes other words over them and sends those, which hera refuses with a line of its own.
+    f.on("POST", TALK_POST, refuses(409, "session_gone", "The session about lane seven is gone."));
+    model.typed("Other words.");
+    await model.send(tap(model));
+    expect([view(model).draft, view(model).line, sentBody(-1).message_id]).toEqual(["Other words.", "The session about lane seven is gone.", A]);
+    late.open();
+    await settle();
+    expect([view(model).draft, view(model).line]).toEqual(["Other words.", "The session about lane seven is gone."]);
+  });
+
+  // E5 lets the line go only with a pair kept at a departure. A text the flow handed back under its id keeps its line though
+  // hera lists its message as undone, as before: the pair goes, and the words stay.
+  it("aTextHandedBackKeepsItsLineThoughHeraListsItsMessageAsUndone", async () => {
+    const model = await open(item("chat-discussion"), []);
+    model.takeBack("Keep it greppable.", NOT_SENT, M);
+    incoming(model, undone("Keep it greppable."));
+    expect([view(model).draft, view(model).line, ids(model)]).toEqual(["Keep it greppable.", NOT_SENT, []]);
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    nextIds = [A];
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id]).toEqual([1, A]);
+  });
+
+  // E5's other side, and S8's: where hera's page lists no such message the pair stays kept, and the text goes again under
+  // its own id. Here a send of the message was tried, by this window, and got no answer; the other window's flush sent it
+  // again under its id, and hera refused the message itself, so that window moved the words to the stored draft.
+  it("aTriedMessageHeraDoesNotListStaysKeptAndGoesAgainUnderItsOwnId", async () => {
+    const locks = new TestLocks();
+    const mine = await flowOver({ locks }), other = await flowOver({ locks, outbox: new Outbox(db, DEVICE), drafts: new DraftStore(db) });
+    const model = await open(item("chat-discussion"), [], depsOver(mine, outbox));
+    f.on("POST", TALK_POST, { fail: true });
+    model.typed("/compact the archive");
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id, view(model).line, (await recordOf(M))?.["tried"]]).toEqual([1, M, QUEUED, true]);
+    await ticks(mine);
+    f.on("POST", TALK_POST, refuses(422, "confirm_command", "Send as a command?"));
+    await other.flush();
+    await settle();
+    expect([sentBodies().map((body) => body.message_id), await outbox.all(), await drafts.get(TALK)]).toEqual([[M, M], [], "/compact the archive"]);
+    const asked = f.requests.length;
+    await ticks(mine);
+    // The words come back under their id, and hera's page is asked: it lists no such message, and the pair stays.
+    expect(f.requests.slice(asked).map((request) => [request.method, request.path])).toEqual([["GET", TALK_POST]]);
+    expect([await held(model), ids(model)]).toEqual([["/compact the archive", NOT_SENT, "/compact the archive"], []]);
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    await model.send(tap(model));
+    expect([sentBodies().map((body) => body.message_id), view(model).draft]).toEqual([[M, M, M], ""]);
+  });
+
   // A page that was asked before the departure was read may have been answered before hera took the message: it judges nothing.
   it("aPageAskedBeforeADepartureWasReadJudgesNothing", async () => {
     const { model, mine, other } = await twoWindows("Keep it greppable.");
@@ -1289,8 +1415,15 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect(await held(model)).toEqual(["Keep it greppable.", OFFLINE, "Keep it greppable."]);
     const written = vi.spyOn(drafts, "set");
     await ticks(mine);
-    expect([await held(model), written.mock.calls]).toEqual([["Keep it greppable.", NOT_SENT, "Keep it greppable."], []]);
+    // hera's page is asked at this departure too (the residual round's E5), and does not come: the connection's line is the
+    // newer of the two, and nothing is written.
+    expect([await held(model), written.mock.calls]).toEqual([["Keep it greppable.", OFFLINE, "Keep it greppable."], []]);
+    // hera answers again, and its page lists no such message: the pair stays, and the line says the words were not sent.
     offline = false;
+    f.on("GET", TALK_POST, page([]));
+    model.heardHera();
+    await settle();
+    expect([await held(model), written.mock.calls]).toEqual([["Keep it greppable.", NOT_SENT, "Keep it greppable."], []]);
     f.on("POST", TALK_POST, accepted(H, TALK));
     await model.send(tap(model));
     expect([posts().length, sentBody(-1).message_id, view(model).draft]).toEqual([1, M, ""]);

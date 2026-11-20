@@ -86,7 +86,13 @@
 // \u00B7 Send`: at once where the stored draft shows the other window's
 // move, and otherwise once a page of hera's, asked after the departure was
 // read, lists no such message (`departed`, `judgeAwaited`). A message hera
-// lists was sent, and is never put back.
+// lists was sent, and is never put back. hera's page is asked at every
+// such departure: the stored draft also holds the words of a message the
+// other window sent and John undid there, whose id hera has bound, and a
+// text sent again under such an id would be answered as a replay and
+// reach no session. Where hera lists the id the pair is let go, and words
+// of an undone message stand in the composer as an Undo's do, with no id
+// and no line.
 //
 // The stillness. The model owns the one clock of the chat's bottom
 // (still.ts), and says that the bottom moved:
@@ -390,6 +396,11 @@ export class ChatModel {
   // was sent, by id, each with the number of fetches begun when its
   // departure was read: only a page asked after that judges it.
   readonly #awaited = new Map<string, number>();
+  // The ids of the pairs kept at a departure because the composer or the
+  // stored draft held the words (`departed`), each until hera's list shows
+  // its message: where it shows one as undone, the line that said `Not
+  // sent` of its words goes (`relist`).
+  readonly #keptAtDeparture = new Set<string>();
   // How many fetches of the chat's messages were begun.
   #fetchesBegun = 0;
   // A message went since the composer last changed: the bottom offers Next.
@@ -1180,9 +1191,15 @@ export class ChatModel {
   //   the composer holds, kept with its id, and the composer's own write
   //   leaves it in the store once.
   // - Else the store says nothing of it, the message may have been sent,
-  //   and only hera can tell: it is awaited, and the chat is fetched; a
-  //   fetch on its way runs again, since its page was asked before this
-  //   (`judgeAwaited`).
+  //   and only hera can tell: it is awaited (`judgeAwaited`).
+  //
+  // In each case the chat is fetched, and a fetch on its way runs again,
+  // since its page was asked before this. The stored draft shows the words
+  // of a message the other window sent and John undid there too, whose id
+  // hera has bound: a pair kept by the first two is noted as kept at a
+  // departure, and hera's list of its message lets it go (`relist`). Where
+  // hera lists no such message the pair stays, and the text goes again
+  // under its own id.
   async #departed(id: string): Promise<void> {
     if (this.#closed || this.#isPositrons()) return;
     const stored = await this.#deps.drafts.get(this.#chat.id).catch(() => null);
@@ -1190,12 +1207,14 @@ export class ChatModel {
     if (this.#closed || text === undefined || this.#isPositrons()) return;
     if (standsAtHead(text, this.#draft)) {
       this.#keepAtHead(id, text);
+      this.#keptAtDeparture.add(id);
     } else if (stored === putBefore(text, this.#draft)) {
       this.#putBack(text, L.notSentSend, id);
+      if (this.#kept.has(id)) this.#keptAtDeparture.add(id);
     } else {
       this.#awaited.set(id, this.#fetchesBegun);
-      void this.#fetch();
     }
+    void this.#fetch();
     this.#set();
   }
 
@@ -1280,6 +1299,7 @@ export class ChatModel {
     this.#queued.clear();
     this.#shownWaiting.clear();
     this.#awaited.clear();
+    this.#keptAtDeparture.clear();
     this.#prompt = null;
     this.#pending = null;
     this.#sendLine = null;
@@ -1504,7 +1524,10 @@ export class ChatModel {
   // with it on a line of its own, as it does once a stored draft or what
   // John typed since stands after it, that text and its line feed leave
   // the composer and its line is cleared, since the words are in the chat.
-  // A message that was undone is not listed, and its words stay.
+  // A message that was undone is not listed, and its words stay, with no id
+  // from then on: their Send is a new message. Where the pair was kept at a
+  // departure (`departed`), the line that says `Not sent` goes too: the
+  // words are an Undo's, which no line speaks of.
   //
   // John's own messages in their hold are listed with hera's, each until
   // hera's list shows a message of its id. A hold is over once hera lists
@@ -1525,7 +1548,11 @@ export class ChatModel {
       const held = this.#messages.get(id);
       if (held === undefined) continue;
       this.#kept.delete(id);
-      if (held.delivery?.state === "cancelled") continue;
+      const departed = this.#keptAtDeparture.delete(id);
+      if (held.delivery?.state === "cancelled") {
+        if (departed && this.#sendLine === L.notSentSend) this.#setSendLine(null);
+        continue;
+      }
       if (!standsAtHead(text, this.#draft)) continue;
       this.#setDraft(this.#draft === text ? "" : this.#draft.slice(text.length + 1));
       this.#setSendLine(null);
