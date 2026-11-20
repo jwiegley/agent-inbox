@@ -27,7 +27,7 @@ from agent_inbox.store import get_item, get_messages
 from agent_inbox.vocab import DELIVERY, RECEIPTS
 from tests import test_session_chats as chats
 from tests.fakes import FakeSources
-from tests.helpers import DIALOG_COMMIT_ENV, discussion_store_of, make_ctx, run
+from tests.helpers import DIALOG_COMMIT_ENV, contract_section, discussion_store_of, make_ctx, run
 from tests.test_handover import SHOWN_BAD, SHOWN_GOOD
 from tests.test_router_executor import (ANSWER, ITEM, T0, answered, answers_row, events, op_ctx, r1, recording,
                                         router_calls, write)
@@ -47,6 +47,14 @@ INBOX_AFTER_HOLD = (
     f"has stood for {INBOX_SHOWN_AFTER} seconds. A reply made before that post is not typed.")
 INBOX_NO_SURFACE = ("This discussion has no Discord thread in which the session's current message could be shown. "
                     "Check this session locally.")
+# director/direct_threads.py at b0b7e3b, the corrected line: the form that the result of a turn handed over with what
+# the chat showed ends with where its own hold followed a send (`held_notice`; C8.3).
+INBOX_AFTER_SENT_HOLD_SHOWN = (
+    "The session may have moved on, so nothing that stood before is answered now. Its current message is posted to "
+    "this discussion in Discord once it has one, and a reply made to that post there is put to it. From this chat a "
+    "reply is typed again only where it was written under that post or under a message that Discord holds as newer "
+    "than it, or under a later message or an answer that the session has made since to another request than the one "
+    "this reply answered. One written under an earlier message is not typed, though that post repeats it.")
 NOT_IN_INBOX = ("the discussion now stands on a message that was posted to Discord and that the agent inbox does not "
                 "show, so this reply was written for an earlier one")
 ANOTHER_TURNS_SEND = "the session holds these words as an earlier reply of yours, which has its own turn"
@@ -338,6 +346,58 @@ def test_a_turn_the_line_holds_after_a_send_is_never_offered_again(tmp_path, hol
     delivery = dict(messages)[f"turn:{app_event(1)}"]["delivery"]
     assert (delivery["state"], delivery["line"], delivery["resend"]) == (state, DELIVERY[(state, None)], resend)
     assert f"reply:{app_event(1)}" not in dict(messages)
+
+
+@pytest.mark.parametrize("hold,state", [("uncertain", "held_uncertain"), ("no-reply", "held_no_reply")])
+def test_a_handed_over_turn_held_after_a_send_reads_by_its_hold_alone_whatever_its_result_ends_with(tmp_path, hold,
+                                                                                                    state):
+    # The corrected line's third form (C8.3): the result of a turn handed over with what the chat showed, itself held
+    # after a send, ends with INBOX_AFTER_SENT_HOLD_SHOWN. The gateway parses no result and serves none: the turn
+    # reads by its `hold`, is never offered again, and none of the form's words reaches the item or a message.
+    result = held_result(UNCERTAIN, "Native receipt check did not prove this answer is still unsent",
+                         INBOX_AFTER_SENT_HOLD_SHOWN)
+    path = line_store(tmp_path, [(app_event(1), NOW - 12, "held", hold, result)])
+    item, messages = shaped(path)
+    by_key = dict(messages)
+    delivery = by_key[f"turn:{app_event(1)}"]["delivery"]
+    assert (delivery["state"], delivery["line"], delivery["resend"]) == (state, DELIVERY[(state, None)], False)
+    assert delivery["line"] == {"held_uncertain": "Held: input may have landed; check the session",
+                                "held_no_reply": "Held: no reply yet; check the session"}[state]
+    assert f"reply:{app_event(1)}" not in by_key and item["ask"] == "Should the index be rebuilt now?"
+    served = repr(item) + repr(messages)
+    assert "Delivery held" not in served and "From this chat" not in served and "Discord" not in served
+
+
+def test_the_engine_stores_a_turn_held_after_a_send_by_its_hold_and_none_of_its_results_words(tmp_path, caplog):
+    # The same at the engine, where a held turn is settled: John's message is stored with the hold's line, the
+    # chat stays open and bound, and `handover.held`, the count of the holds before a send, is not logged for it.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = chats.setup(tmp_path)
+    store = discussion_store_of(ctx.cfg, tmp_path)
+    store.unlink()
+    result = held_result(UNCERTAIN, "Native receipt check did not prove this answer is still unsent",
+                         INBOX_AFTER_SENT_HOLD_SHOWN)
+    line_store(tmp_path, [(app_event(1), NOW - 12, "held", "uncertain", result)], path=store)
+    read(ctx, Engine(ctx, None), store, NOW)
+    chat = get_item(ctx.db, f"chat:{SESSION}")
+    held = stored_message(ctx.db, f"turn:{app_event(1)}")
+    assert (held["delivery"]["state"], held["delivery"]["line"], held["delivery"]["resend"]) == (
+        "held_uncertain", "Held: input may have landed; check the session", False)
+    assert (chat["state"], chat["chat"]["route"], chat["chat"]["binding"], chat["chat"]["turn"]) == (
+        "open", "discussion", DISCUSSION, "john")
+    stored = repr(chat) + repr(get_messages(ctx.db, chat["id"], None, 50))
+    assert "From this chat" not in stored and "Delivery held" not in stored and "From this chat" not in caplog.text
+    assert "handover.held" not in caplog.text
+
+
+def test_the_contracts_print_the_three_forms_names_and_the_third_ones_words(tmp_path):
+    # C8.3: a held result ends with one of three constants, and the third's words are the corrected line's, printed
+    # whole: the text that this file holds of the director's source is the one that the contracts hold.
+    section = contract_section("8.3")
+    assert "one of three constants" in section and "one of two constants" not in section
+    assert all(f"`{name}`" in section for name in ("INBOX_AFTER_HOLD", "INBOX_AFTER_HOLD_SHOWN",
+                                                   "INBOX_AFTER_SENT_HOLD_SHOWN", "INBOX_NO_SURFACE"))
+    assert f"`{INBOX_AFTER_SENT_HOLD_SHOWN}`" in section
 
 
 def test_the_lines_tables_and_a_held_turns_words_change_nothing_else_that_is_read(tmp_path):
