@@ -1919,6 +1919,32 @@ session's chat one more, with one for each question pinned over the chat
 that no screen had read; and a pass by Next one for each item it comes to,
 as before.
 
+**A read that hera refuses for its rate is asked once more** (the
+coordinator's ruling R2 of 2026-11-20; `onceMoreAfterHerasWait` of
+`src/core/app/itemReads.ts`). The second whole run showed what a refused
+read did to a screen: the read for the tag of a chat's path was answered
+429, the session gave no tag, and the chat's screen never showed, under the
+line of a device that is offline. A screen's read of an item, the whole
+read, the read for a path's tag and the read of a link's tag, is now asked
+again once where hera refuses it with a 429 that names a wait of 5 s at the
+most (`RETRY_WAIT_MOST_S`; hera's own waits are 2 s for a device's reads
+and 1 s for an address), at the session's first tick at or after that
+wait, the asker waiting meanwhile; every asker of the read shares the one
+second try. Where the second try is refused too, or hera asks for a longer
+wait, the read ends with nothing and hera's own `error.reason` goes on the
+session's passing line as it stands, `Too many requests: wait 2 s.`, for
+whichever screen asked; `tagOf` gives its caller that line in place of
+`Offline: that item opens when hera answers.`, which stays the line of a
+read that got no answer. Before, a whole read waited out every 429 without
+end and said nothing, and the read for a tag gave up at the first. No write
+goes through the rule: a write that hera refuses is John's to send again.
+The rows' fetch of Positron text keeps its own pace and its own wait
+(`src/core/positron/rowFetch.ts`). What the rule leaves: a link's tag that
+hera refuses twice still reads `Offline: that item opens when hera
+answers.`, since what a link came to has no member for hera's line; and an
+item whose whole read ended so shows its snapshot, with no context, until
+it is opened again or something says that it changed.
+
 **The two tab rules** (7.8). W2 adds two coordinations between the tabs of
 a browser. The flush of the outbox runs under the exclusive Web Lock
 `outbox`, so that one tab sends an entry and a tab whose turn comes second

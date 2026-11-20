@@ -344,8 +344,9 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // keeps of a held Chat, is core's to say (chatPush).
   const showChat = async (itemId: string, chatId: string, held: boolean): Promise<void> => {
     void session.chatOpenedOn(itemId);
-    const chatTag = await session.tagOf(chatId);
-    if (chatTag === null) return session.line.set(L.offlineThatItemOpens);
+    const found = await session.tagOf(chatId);
+    if (found.tag === null) return session.line.set(found.line);
+    const chatTag = found.tag;
     const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: page.current.state.view !== undefined, shows: session.shows.get() });
     if (push === null) return;
     session.heldChatPushed.set(push.pushed);

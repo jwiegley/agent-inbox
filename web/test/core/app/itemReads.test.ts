@@ -1,14 +1,17 @@
 // The whole reads of items as one session makes them (src/core/app/itemReads.ts;
-// the coordinator's ruling R1 of 2026-11-20 on a device's 30 reads of an
-// item a minute): a read on its way is shared, and a copy that landed is
-// given again until something says that the item changed. Plain code over a
-// read that the test answers by hand: no session and no clock.
+// the coordinator's rulings R1 and R2 of 2026-11-20 on a device's 30 reads
+// of an item a minute): a read on its way is shared, a copy that landed is
+// given again until something says that the item changed, and a read that
+// hera refused for its rate is asked once more after hera's own wait. Plain
+// code over a read that the test answers by hand, and a wait that the test
+// ends by hand: no session, and no clock but the test's.
 import { describe, expect, it } from "vitest";
-import { ItemReads, LANDED_KEPT, writeTarget } from "../../../src/core/app/itemReads";
+import { ItemReads, LANDED_KEPT, RETRY_WAIT_MOST_S, onceMoreAfterHerasWait, writeTarget } from "../../../src/core/app/itemReads";
 import { GatewayError } from "../../../src/core/net/client";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import { settle } from "../../support/clock";
 import { fixture } from "../../support/node";
 
 const POLL = "qna:2b3b5c56de32", OTHER = "qna:c1c2c3c4c5c6";
@@ -36,6 +39,12 @@ function hand(): { read: (id: string) => Promise<Item>; asked: string[]; land: (
 // The reads over `h`, every copy kept unless `mayKeep` says otherwise.
 function reads(h: ReturnType<typeof hand>, mayKeep: (item: Item) => boolean = () => true): ItemReads {
   return new ItemReads({ read: h.read, mayKeep });
+}
+
+// hera's refusal of a read for its rate, with the wait it asks: null for none.
+function rateLimited(waitS: number | null): GatewayError {
+  const reason = "Too many requests: wait " + String(waitS ?? 0) + " s.";
+  return new GatewayError("refused", 429, { error: { code: "rate_limited", reason, args: null, retry_after_s: waitS }, winner: null, receipt: null });
 }
 
 describe("ruling R1: one read serves every asker", () => {
@@ -217,5 +226,86 @@ describe("ruling R1: one read serves every asker", () => {
     expect(call("POST", "/v1/chats")).toBeNull();
     expect(call("POST", "/v1/presence")).toBeNull();
     expect(call("DELETE", "/v1/holds/6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b")).toBeNull();
+  });
+});
+
+describe("ruling R2: a read refused for its rate is asked once more", () => {
+  // A wait that the test ends by hand, and what was asked of it.
+  function waiting(): { wait: (ms: number) => Promise<void>; asked: number[]; over: () => void } {
+    const asked: number[] = [];
+    let go: (() => void) | null = null;
+    return {
+      asked,
+      wait: (ms) => new Promise((resolve) => {
+        asked.push(ms);
+        go = resolve;
+      }),
+      over: () => go?.(),
+    };
+  }
+
+  it("theReadIsAskedAgainOnceHerasWaitIsOver", async () => {
+    const h = hand(), w = waiting();
+    let came: Item | null = null;
+    void onceMoreAfterHerasWait(() => h.read(POLL), w.wait).then((item) => {
+      came = item;
+    });
+    h.fail(rateLimited(2));
+    await settle();
+    expect([h.asked, w.asked, came], "hera's own two seconds, and nothing asked meanwhile").toEqual([[POLL], [2_000], null]);
+    w.over();
+    await settle();
+    expect(h.asked).toEqual([POLL, POLL]);
+    h.land(poll(POLL, 3));
+    await settle();
+    expect(came).toMatchObject({ id: POLL, rev: 3 });
+  });
+
+  it("aSecondRefusalIsTheReadsOwnAndNoThirdIsAsked", async () => {
+    const h = hand(), w = waiting();
+    const read = onceMoreAfterHerasWait(() => h.read(POLL), w.wait);
+    h.fail(rateLimited(1));
+    await settle();
+    w.over();
+    await settle();
+    const second = rateLimited(2);
+    h.fail(second);
+    await expect(read).rejects.toBe(second);
+    expect([h.asked, w.asked], "one wait, and one read after it").toEqual([[POLL, POLL], [1_000]]);
+  });
+
+  it("aWaitPastAFewSecondsIsNotWaitedOut", async () => {
+    const h = hand(), w = waiting();
+    const read = onceMoreAfterHerasWait(() => h.read(POLL), w.wait);
+    const long = rateLimited(RETRY_WAIT_MOST_S + 1);
+    h.fail(long);
+    await expect(read).rejects.toBe(long);
+    expect([h.asked, w.asked]).toEqual([[POLL], []]);
+    // The most that is waited out is waited out.
+    const most = onceMoreAfterHerasWait(() => h.read(POLL), w.wait);
+    h.fail(rateLimited(RETRY_WAIT_MOST_S));
+    await settle();
+    expect(w.asked).toEqual([RETRY_WAIT_MOST_S * 1_000]);
+    w.over();
+    await settle();
+    h.land(poll(POLL, 3));
+    expect((await most).rev).toBe(3);
+  });
+
+  it("noOtherFailureIsAskedAgain", async () => {
+    const h = hand(), w = waiting();
+    const faults: unknown[] = [
+      rateLimited(null),                                                              // a 429 that names no wait, as `device_rate`
+      new GatewayError("refused", 404, { error: { code: "not_found", reason: "No such item.", args: null, retry_after_s: null }, winner: null, receipt: null }),
+      new GatewayError("refused", 403, { error: { code: "device_revoked", reason: "This device was revoked.", args: null, retry_after_s: 2 }, winner: null, receipt: null }),
+      new GatewayError("transport"),
+      new Error("another item's answer"),
+    ];
+    for (const fault of faults) {
+      const read = onceMoreAfterHerasWait(() => h.read(POLL), w.wait);
+      h.fail(fault);
+      await expect(read).rejects.toBe(fault);
+    }
+    expect([h.asked.length, w.asked]).toEqual([faults.length, []]);
   });
 });

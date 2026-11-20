@@ -41,6 +41,7 @@
 // answer is given against the version the screen shows, by that version's
 // digest, and hera judges it (C5.1; item/copies.ts), so a copy that hera has
 // since replaced costs a refused answer and never a wrong one.
+import { GatewayError } from "../net/client";
 import type { Endpoint } from "../net/endpoints";
 import type { Item } from "../wire/item";
 
@@ -153,4 +154,37 @@ export function writeTarget(endpoint: Pick<Endpoint<unknown>, "method" | "path">
   // "", "v1", "items" or "chats", the id, and what is asked of it.
   if (parts.length < 5 || parts[1] !== "v1" || (parts[2] !== "items" && parts[2] !== "chats")) return null;
   return parts[3] ?? null;
+}
+
+// The longest wait of hera's that a read waits out, in seconds: a few. hera
+// asks a device that is past its 30 reads of an item a minute to wait until
+// the next is earned, 2 s at the most, and an address past its rate 1 s
+// (gateway/agent_inbox/limits.py); a longer wait is no pause of a screen
+// that is opening, and is John's to see.
+export const RETRY_WAIT_MOST_S = 5;
+
+// hera's own wait for the refusal `error`, in seconds, where it is one that
+// is waited out: a 429 that names a wait of RETRY_WAIT_MOST_S at the most.
+// Null for every other failure, a 429 that names none among them.
+function herasWait(error: unknown): number | null {
+  if (!(error instanceof GatewayError) || error.kind !== "refused" || error.status !== 429) return null;
+  const waitS = error.refusal?.error.retry_after_s ?? null;
+  return waitS !== null && waitS >= 0 && waitS <= RETRY_WAIT_MOST_S ? waitS : null;
+}
+
+// What `read` brings, a read of a screen's: where hera refuses it for its
+// rate and names a wait of a few seconds, the read is asked again once that
+// wait is over (`wait`), once, and what the second brings is the read's
+// own, a second refusal too (the coordinator's ruling R2 of 2026-11-20). No
+// other failure is asked again, and no write goes through here: a write is
+// John's to send again.
+export async function onceMoreAfterHerasWait<T>(read: () => Promise<T>, wait: (ms: number) => Promise<void>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    const waitS = herasWait(error);
+    if (waitS === null) throw error;
+    await wait(waitS * 1_000);
+    return read();
+  }
 }

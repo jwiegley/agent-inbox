@@ -466,8 +466,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     if (item === null) return;
     const opened = await session.flow.openChat(item);
     if (opened.type === "refused") return session.line.set(opened.line);
-    const tag = await session.tagOf(opened.chatId);
-    if (tag === null) return session.line.set(L.offlineThatItemOpens);
+    const found = await session.tagOf(opened.chatId);
+    if (found.tag === null) return session.line.set(found.line);
+    const tag = found.tag;
     if (stillWhere(began, standing.current)) push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
   };
 

@@ -618,20 +618,20 @@ describe("one session for a pairing: the plan's own cases", () => {
 
   it("theTagOfAnItemIsTheSessionsTheCachesOrHeras", async () => {
     const b = await following();
-    expect(await b.session.tagOf(POLL)).toBe(POLL_TAG);
+    expect(await b.session.tagOf(POLL)).toEqual({ tag: POLL_TAG, line: null });
     // An item the cache holds, which the session has not been told of.
     const cached = sample(POLL, { id: "qna:0a0b0c0d0e0f", tag: "0a0b0c0d0e0f0a0b" });
     await b.cache.applyPage({ items: [cached], next: 1001, counts: COUNTS, health: null, roster: [], syncedAt: T0 }, await b.cache.stand());
     expect(b.session.stored(cached.id)).toBeNull();
-    expect(await b.session.tagOf(cached.id)).toBe("0a0b0c0d0e0f0a0b");
+    expect(await b.session.tagOf(cached.id)).toEqual({ tag: "0a0b0c0d0e0f0a0b", line: null });
     expect(b.f.requests).toEqual([]);
     b.f.on("GET", wholeOf("qna:e1e2e3e4e5e7"), { status: 200, json: { item: item("answered", { id: "qna:e1e2e3e4e5e7", tag: "67c00ae649a44b05" }) } });
-    expect(await b.session.tagOf("qna:e1e2e3e4e5e7")).toBe("67c00ae649a44b05");
+    expect(await b.session.tagOf("qna:e1e2e3e4e5e7")).toEqual({ tag: "67c00ae649a44b05", line: null });
     b.f.on("GET", wholeOf("qna:e1e2e3e4e5e8"), { fail: true });
-    expect(await b.session.tagOf("qna:e1e2e3e4e5e8")).toBeNull();
+    expect(await b.session.tagOf("qna:e1e2e3e4e5e8")).toEqual({ tag: null, line: "Offline: that item opens when hera answers." });
     // hera answers for another item than the one asked for: its tag is not this item's, and no path is written with it.
     b.f.on("GET", wholeOf("qna:e1e2e3e4e5e9"), { status: 200, json: { item: item("answered", { id: "qna:e1e2e3e4e5e7", tag: "67c00ae649a44b05" }) } });
-    expect(await b.session.tagOf("qna:e1e2e3e4e5e9"), "another id's item").toBeNull();
+    expect(await b.session.tagOf("qna:e1e2e3e4e5e9"), "another id's item").toEqual({ tag: null, line: "Offline: that item opens when hera answers." });
     expect(sentTo(b.f, "GET", wholeOf("qna:e1e2e3e4e5e9"))).toHaveLength(1);
   });
 
@@ -2629,7 +2629,7 @@ describe("one session for a pairing: one read of an item serves every asker (the
     // A chat hera has just opened, of which the session holds no snapshot yet: its tag is read from hera, and then its screen asks for it whole.
     const chat = item("c17-poll", { id: "chat:de0e0003-1794100000", tag: "0a0b0c0d0e0f0a0b" });
     b.f.on("GET", wholeOf(chat.id), { status: 200, json: { item: chat } });
-    expect(await b.session.tagOf(chat.id)).toBe(chat.tag);
+    expect(await b.session.tagOf(chat.id)).toEqual({ tag: chat.tag, line: null });
     expect((await b.session.whole(chat.id)).item?.id).toBe(chat.id);
     expect(reads(b, chat.id), "the chat's item was read once at its opening").toBe(1);
   });
@@ -2725,5 +2725,114 @@ describe("one session for a pairing: one read of an item serves every asker (the
     expect(reads(b, POSITRON), "a read on its way is shared").toBe(1);
     await b.session.whole(POSITRON);
     expect(reads(b, POSITRON), "its text is kept by the text cache alone, under its own rules").toBe(2);
+  });
+});
+
+describe("one session for a pairing: a read refused for its rate is asked once more (the ruling R2 of 2026-11-20)", () => {
+  // hera's refusal of a read past the device's 30 a minute, with the wait it asks.
+  const limited = (waitS: number): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.",
+    args: { n: waitS }, retry_after_s: waitS } } });
+  const reads = (b: Bench, id: string = POLL): number => sentTo(b.f, "GET", wholeOf(id)).length;
+  // The page's clock moved on by `ms`, and the tick of that moment.
+  const later = async (b: Bench, ms: number): Promise<void> => {
+    await b.clock.advance(ms);
+    b.session.tick(b.clock.now());
+    await settle();
+  };
+
+  it("aSecondRefusalEndsTheReadWithHerasLineAndNoThirdIsAsked", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), limited(2));
+    let read: { item: Item | null; live: boolean } | null = null;
+    void b.session.whole(POLL).then((came) => {
+      read = came;
+    });
+    await settle();
+    expect([read, reads(b), b.session.line.get()], "the asker waits hera's two seconds, and nothing is said yet").toEqual([null, 1, null]);
+    await later(b, 2_000);
+    // The second try was refused too: the read ends, hera was heard, and the screen is told in hera's own words.
+    expect(read).toEqual({ item: null, live: true });
+    expect([reads(b), b.session.line.get()]).toEqual([2, "Too many requests: wait 2 s."]);
+    await later(b, 10_000);
+    expect(reads(b), "no third read follows by itself").toBe(2);
+    // Nothing was kept: the next asker, as the item opened again, asks hera, who has earned it a read by then.
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll") } });
+    expect((await b.session.whole(POLL)).item?.id).toBe(POLL);
+    expect(reads(b)).toBe(3);
+  });
+
+  it("aWaitPastAFewSecondsIsNotWaitedOutAndHerasLineShowsAtOnce", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), limited(30));
+    expect(await b.session.whole(POLL)).toEqual({ item: null, live: true });
+    expect([reads(b), b.session.line.get()]).toEqual([1, "Too many requests: wait 30 s."]);
+    await later(b, 30_000);
+    expect(reads(b)).toBe(1);
+  });
+
+  it("twoAskersOfOneOpeningShareTheReadAndItsOneSecondTry", async () => {
+    const b = await following();
+    const answers: Scripted[] = [limited(1), { status: 200, json: { item: item("c17-poll") } }];
+    b.f.on("GET", wholeOf(POLL), () => answers.shift() ?? { fail: true });
+    const first = b.session.whole(POLL), second = b.session.whole(POLL);
+    await settle();
+    await later(b, 1_000);
+    expect([(await first).item?.id, (await second).item?.id]).toEqual([POLL, POLL]);
+    expect([reads(b), b.session.line.get()], "one refused read and one after hera's wait, for both").toEqual([2, null]);
+  });
+
+  it("theTagOfAPathIsAskedForOnceMoreAndElseSaysWhyItCouldNotBeHad", async () => {
+    const b = await following();
+    // A chat hera has just opened, of which the session holds no snapshot: its screen opens on the path its tag writes.
+    const chat = item("c17-poll", { id: "chat:de0e0003-1794100000", tag: "0a0b0c0d0e0f0a0b" });
+    const answers: Scripted[] = [limited(1), { status: 200, json: { item: chat } }];
+    b.f.on("GET", wholeOf(chat.id), () => answers.shift() ?? { fail: true });
+    let found: { tag: string | null; line: string | null } | null = null;
+    void b.session.tagOf(chat.id).then((came) => {
+      found = came;
+    });
+    await settle();
+    expect(found).toBeNull();
+    await later(b, 1_000);
+    expect(found, "the screen opens a second later, and not never").toEqual({ tag: chat.tag, line: null });
+    expect(reads(b, chat.id)).toBe(2);
+    // hera refuses the second try too: the caller is given hera's line for the screen, and not the line of a device that is offline.
+    const other = "chat:de0e0004-1794100000";
+    b.f.on("GET", wholeOf(other), limited(2));
+    const refused = b.session.tagOf(other);
+    await settle();
+    await later(b, 2_000);
+    expect(await refused).toEqual({ tag: null, line: "Too many requests: wait 2 s." });
+    expect(reads(b, other)).toBe(2);
+    // hera not answering at all is the line it always was.
+    const unheard = "chat:de0e0005-1794100000";
+    b.f.on("GET", wholeOf(unheard), { fail: true });
+    expect(await b.session.tagOf(unheard)).toEqual({ tag: null, line: "Offline: that item opens when hera answers." });
+    expect(reads(b, unheard)).toBe(1);
+  });
+
+  it("aLinksTagIsAskedForOnceMoreAfterHerasWait", async () => {
+    const b = await bench();
+    await live(b);
+    const answers: Scripted[] = [limited(1), { status: 200, json: { item: item("c17-steward", { context: null }) } }];
+    b.f.on("GET", ITEMS, () => answers.shift() ?? { fail: true });
+    let opened: unknown = null;
+    void b.session.resolveTag(STEWARD_TAG).then((came) => {
+      opened = came;
+    });
+    await settle();
+    expect(opened).toBeNull();
+    await later(b, 1_000);
+    expect(opened).toEqual({ type: "item", id: STEWARD, tag: STEWARD_TAG });
+    expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(2);
+  });
+
+  it("aWriteThatHeraRefusesForItsRateIsNotSentAgainByThisRule", async () => {
+    const b = await following();
+    b.f.on("POST", answerOf(POLL), { status: 429, json: { error: { code: "device_rate", reason: "Too many answers in a minute: wait a moment.", args: {}, retry_after_s: 2 } } });
+    const result = await b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await later(b, 5_000);
+    expect(result.type).toBe("refused");
+    expect(sentTo(b.f, "POST", answerOf(POLL)), "the answer went once; it is John's to give again").toHaveLength(1);
   });
 });
