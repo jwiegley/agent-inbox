@@ -244,13 +244,22 @@ function putBefore(text: string, kept: string): string {
 }
 
 // A composer's text once `text`, sent from it, has left it while it holds
-// `draft`: what was typed while the message was on its way stays, the sent
-// text and the line break after it go. A draft that no longer begins with
-// the sent text, as one John edited meanwhile, stays as it is.
+// `draft`: the sent text goes, and what came back or was typed while the
+// message was on its way stays. The sent text is taken out where it stands
+// as whole lines, with one line feed beside it, the first of these that
+// holds: it is the whole draft; it stands at the head, before a line feed,
+// as when John typed on under it; at the end, after a line feed, as when a
+// text came back before it; or between two line feeds, as when both
+// happened. Else, where the draft still begins with it on the same line, as
+// when he typed on without a line feed, that head goes. Any other draft, as
+// one John edited meanwhile, stays as it is.
 function afterSending(text: string, draft: string): string {
-  if (!draft.startsWith(text)) return draft;
-  const rest = draft.slice(text.length);
-  return rest.startsWith("\n") ? rest.slice(1) : rest;
+  if (draft === text) return "";
+  if (draft.startsWith(text + "\n")) return draft.slice(text.length + 1);
+  if (draft.endsWith("\n" + text)) return draft.slice(0, draft.length - text.length - 1);
+  const within = draft.indexOf("\n" + text + "\n");
+  if (within !== -1) return draft.slice(0, within) + draft.slice(within + 1 + text.length);
+  return draft.startsWith(text) ? draft.slice(text.length) : draft;
 }
 
 // Whether `text` stands at the head of the composer's `draft` as whole lines: it is the draft, or the draft begins with it and a line feed.

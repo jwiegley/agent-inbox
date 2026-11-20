@@ -1303,6 +1303,56 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect([view(model).draft, view(model).line]).toEqual(["and more", null]);
   });
 
+  // m15: a text put back while a message is on its way stands before the sent words, which then no longer begin the composer:
+  // at hera's 202, and when the outbox takes the message, the sent text leaves as the whole lines it is, wherever it stands,
+  // and what came back and what was typed since stay.
+  it("aTextPutBackWhileAMessageIsOnItsWayStaysAndTheSentWordsLeave", async () => {
+    const model = await open(item("chat-discussion"));
+    // The sent text at the end, after a line feed.
+    const first = gate("POST", TALK_POST, accepted(H, TALK));
+    model.typed("Second thought.");
+    const sending = model.send(tap(model));
+    await posted(1);
+    model.takeBack("Keep it greppable.", NOT_SENT, A);
+    expect(view(model).draft).toBe("Keep it greppable.\nSecond thought.");
+    first.open();
+    await sending;
+    expect([view(model).draft, view(model).line, view(model).bottom, sentBody(-1).text]).toEqual(["Keep it greppable.", NOT_SENT, { type: "send" },
+      "Second thought."]);
+    await settle();
+    expect(await drafts.get(TALK)).toBe("Keep it greppable.");
+    // Between two line feeds: a text came back before it, and John typed a line after it.
+    model.typed("");
+    const second = gate("POST", TALK_POST, accepted(G, TALK));
+    model.typed("Third thought.");
+    const again = model.send(tap(model));
+    await posted(2);
+    model.takeBack("And small.", NOT_SENT, B);
+    model.typed("And small.\nThird thought.\nAnd one more.");
+    second.open();
+    await again;
+    expect([view(model).draft, view(model).line, sentBody(-1).text]).toEqual(["And small.\nAnd one more.", NOT_SENT, "Third thought."]);
+    // Kept by the outbox, the same: the returned text stays, and goes again under the id it came back with.
+    const lost = gate("POST", TALK_POST, { fail: true });
+    model.typed("Fourth thought.");
+    const keeping = model.send(tap(model));
+    await posted(3);
+    model.takeBack("Came back.", NOT_SENT, JOHNS);
+    lost.open();
+    await keeping;
+    expect([view(model).draft, (await outbox.all()).map((entry) => entry.text)]).toEqual(["Came back.", ["Fourth thought."]]);
+    // Words that stand as no whole line of the composer are left where they are, as before.
+    model.typed("");
+    const fourth = gate("POST", TALK_POST, accepted(H2, TALK));
+    model.typed("Done?");
+    const last = model.send(tap(model));
+    await posted(4);
+    model.typed("Is it Done? Or not.\nDone? Maybe");
+    fourth.open();
+    await last;
+    expect(view(model).draft).toBe("Is it Done? Or not.\nDone? Maybe");
+  });
+
   it("aMessageThisWindowsOwnFlowHandedBackIsNotPutBackTwice", async () => {
     const { model, mine, other } = await twoWindows("Keep it greppable.");
     model.typed("next thought");
