@@ -37,244 +37,40 @@
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
-import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
-import { InboxSession } from "../../../src/core/app/session";
 import { DrawnList } from "../../../src/core/chat/drawn";
 import type { ShownAtTap } from "../../../src/core/chat/drawn";
 import { entryId } from "../../../src/core/chat/entries";
 import type { ChatModel, ChatView } from "../../../src/core/chat/model";
 import { answerBar } from "../../../src/core/item/answerBar";
-import { ItemCopies } from "../../../src/core/item/copies";
-import type { Shown } from "../../../src/core/item/copies";
 import { hm } from "../../../src/core/lines";
-import { GatewayClient } from "../../../src/core/net/client";
-import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { mergeDisplay } from "../../../src/core/positron/merge";
 import { SETTLE_MS } from "../../../src/core/settle";
-import { Cache } from "../../../src/core/store/cache";
-import type { CacheSnapshot } from "../../../src/core/store/cache";
-import { STORES, openDb, requested } from "../../../src/core/store/db";
+import { STORES, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { seenKey } from "../../../src/core/store/marks";
 import { OUTBOX_WINDOW_MS, Outbox } from "../../../src/core/store/outbox";
-import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
-import type { TimingRecord } from "../../../src/core/store/timing";
+import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
 import { navigationTitle, presentRow } from "../../../src/core/stream/row";
 import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
-import { decodeChatMessage, decodeEvent } from "../../../src/core/wire/events";
-import type { ChatMessage, Hold } from "../../../src/core/wire/events";
-import { decodeHealth } from "../../../src/core/wire/health";
+import { decodeChatMessage } from "../../../src/core/wire/events";
+import type { ChatMessage } from "../../../src/core/wire/events";
 import { newUuid } from "../../../src/core/wire/ids";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
-import type { Answer, Item, ItemOption, Receipt } from "../../../src/core/wire/item";
+import { withheldForm } from "../../../src/core/wire/item";
+import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
-import { decodeCounts } from "../../../src/core/wire/sync";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { messagesOf, rawMessagesOf, tapOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
-import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
-import { TestChannel, TestLocks } from "../../support/locks";
-import { fixture } from "../../support/node";
-import { itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
-import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
-
-const ORIGIN = "http://127.0.0.1:7444";
-const DEVICE = "7c1e2b9a40d3";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
-
-// What the sample stream-basic holds: its events, and the counts and the health its sync serves.
-const BASIC = JSON.parse(fixture("stream-basic")) as { events: { seq: number; item: string }[]; counts: unknown; health: unknown };
-
-// The items of stream-basic as a sync serves them, in the order of its
-// events: each event's sample with the event's seq as its own and no context
-// (Fixtures.streamBasicItems).
-const STREAM: Item[] = BASIC.events.map((entry) => {
-  const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-  if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-  return event.payload.item;
-});
-const COUNTS = decodeCounts(parseJson(JSON.stringify(BASIC.counts)));
-const HEALTH = decodeHealth(parseJson(JSON.stringify(BASIC.health)));
-
-// The item `id` of stream-basic, with the keys of `overrides` in place of its own.
-function sample(id: string, overrides: Partial<Item> = {}): Item {
-  const found = STREAM.find((one) => one.id === id);
-  if (found === undefined) throw new Error("the sample has no item " + id);
-  return { ...structuredClone(found), ...overrides };
-}
-
-// The Swift tests' items of stream-basic, by their ids: the routine poll (0),
-// the Positron poll (1), the risky permission dialog (3), the steward's
-// question that is ready (4), clio's menu (6) and the stall's notice (7).
-const POLL = "qna:2b3b5c56de32", POSITRON = "qna:7d0e4b1c9a2f", PERMISSION = "qna:9f3c0d1e2a4b", STQ = "stq:ingest-steward:ingest-2";
-const MENU = "qna:c1c2c3c4c5c6", NOTICE = "page:0123456789abcdef0123456789abcdef", STEWARD = "stq:nix-steward:nix-4";
-const POLL_TAG = "2805c8d5d9dfcc11", STEWARD_TAG = "9c2d4e6f8a0b1c3d";
-
-// The Positron poll once its text is fetched: stream-basic's, with the text
-// set of the sample `positron-text`, the context `context`, and a Reply
-// enabled.
-function fetchedPositron(context: string | null = null): Item {
-  const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
-  const withheld = sample(POSITRON);
-  return { ...withheld, withheld: false, ask: text.ask, options: text.options, context, asker: { ...withheld.asker, title: text.title },
-    escapes: { ...withheld.escapes, reply: { enabled: true, via: "router-text", reason: null } } };
-}
-
-// The version of `of` a screen has shown: the first version a screen's copies keep of it.
-const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
-
-// A change that carries `part` and nothing else, as the engine makes one (net/sync.ts).
-function change(part: Partial<SyncChange> = {}): SyncChange {
-  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
-    resynced: false, revoked: false, ...part };
-}
-
-// The change of a sync page that reaches hera's head with `items`, served at T0, with the keys of `over` in place of those.
-function page(items: Item[], over: Partial<SyncChange> = {}): SyncChange {
-  return change({ items: [...new Set(items.map((one) => one.id))], snapshots: items, counts: COUNTS, health: HEALTH, roster: [],
-    serverTime: formatWireTime(T0), ...over });
-}
-
-// The change of a frame of the stream that brings `items`.
-function frame(...items: Item[]): SyncChange {
-  return change({ items: items.map((one) => one.id), snapshots: items });
-}
-
-const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
-const CONNECTION: Connection = { lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null };
-
-// The paths of the calls the cases script.
-const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
-const readOf = (id: string): string => "/v1/items/" + id + "/read";
-const wholeOf = (id: string): string => "/v1/items/" + id;
-const holdOf = (id: string): string => "/v1/holds/" + id;
-const ITEMS = "/v1/items", PRESENCE = "/v1/presence", BATCH = "/v1/items/read";
-const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", H2 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d";
-
-// The lines the cases name.
-const POLL_READ = "Marked read \u00B7 ares-pipeline \u00B7 Undo", RECORDED = "\u2713 Recorded";
-
-// hera's 202 for a write of `op` on `target`: the hold `holdId`, due 3 s after T0, with no receipt, and the keys of `over` in place of those.
-function accepted(holdId: string, op: string, target: string, over: Record<string, unknown> = {}): Scripted {
-  return { status: 202, json: { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op, target, answer_id: null, message_id: null, replayed: false,
-    receipt: null, ...over } };
-}
-
-// The 200 of `DELETE /v1/holds/{id}`.
-function cancelled(holdId: string, op: string, target: string): Scripted {
-  return { status: 200, json: { hold_id: holdId, state: "cancelled", op, target } };
-}
-
-// C1.2's Answer of this device under `receipt`, with the keys of `over` in place of its own.
-function answerOfDevice(answerId: string | null, receipt: Receipt, over: Partial<Answer> = {}): Answer {
-  return { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "swipe", choice: "1", condition: null, text: null,
-    given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt, decision: null, ...over };
-}
-
-// The hold `id` of `op` on `target`, placed by this device, in `state`, due 3 s after T0, with the keys of `over` in place of those.
-function hold(id: string, op: string, target: string, state: string, over: Partial<Hold> = {}): Hold {
-  return { hold_id: id, device_id: DEVICE, op, target, targets: null, state, due_at: "2026-11-07T22:20:08.000Z", reason: null, ...over };
-}
-
-// A browser's one page, with a session of its own over a scripted hera.
-interface Bench {
-  db: IDBDatabase;
-  f: ScriptedFetch;
-  clock: TestClock;
-  locks: TestLocks;
-  channel: TestChannel;
-  cache: Cache;
-  settings: SettingsStore;
-  session: InboxSession;
-  // The ids the session's check of the served digests found, in order.
-  mismatches: string[];
-  // What the session handed to `onFault`, in order.
-  faults: unknown[];
-}
-
-// A session over `db`, a fresh database unless one is given, on a scripted
-// hera that takes every presence report, the clock at T0 in UTC, and the
-// device 7c1e2b9a40d3; started on `snapshot`, an empty cache unless given.
-// `prepare` runs on the database before the session is made. C5.1's check of
-// the served digests is on while `checkDigests` says so, and off without it.
-// The session's timers are the clock's.
-async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void>;
-  checkDigests?: () => boolean } = {}): Promise<Bench> {
-  const db = on.db ?? await openDb(new IDBFactory());
-  const f = new ScriptedFetch(), clock = on.clock ?? new TestClock(T0), locks = new TestLocks(), channel = new TestChannel();
-  f.on("POST", PRESENCE, { status: 204 });
-  if (on.prepare !== undefined) await on.prepare(db);
-  const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
-  const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout });
-  const cache = new Cache(db), settings = new SettingsStore(db);
-  const mismatches: string[] = [], faults: unknown[] = [];
-  const session = new InboxSession({ db, client, cache, settings, locks: locks.port(), channel: channel.port(), deviceId: DEVICE, timeZone: "UTC",
-    now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, checkDigests: on.checkDigests,
-    onDigestMismatch: (itemId) => { mismatches.push(itemId); }, onFault: (error) => { faults.push(error); } });
-  await session.start(on.snapshot ?? NO_CACHE);
-  return { db, f, clock, locks, channel, cache, settings, session, mismatches, faults };
-}
-
-// The page is visible and hera is heard.
-async function live(b: Bench): Promise<void> {
-  b.session.setVisible(true);
-  b.session.connectionChanged("live", CONNECTION);
-  await settle();
-}
-
-// A bench whose page is visible, hera heard, and stream-basic synced.
-async function following(on: Parameters<typeof bench>[0] = {}): Promise<Bench> {
-  const b = await bench(on);
-  await live(b);
-  await b.session.changed(page(STREAM));
-  await settle();
-  return b;
-}
-
-// Holds every request of `method` to `path` until `open` is called, then
-// answers each with `answer`: a test acts while a call is out, with no sleep.
-function gate(f: ScriptedFetch, method: string, path: string, answer: Scripted): { open: () => void } {
-  let open: () => void = () => {};
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  f.on(method, path, () => opened.then(() => answer));
-  return { open: () => open() };
-}
-
-// Waits until `ready` holds, a turn of Node's loop at a time. The bound,
-// 10 s of the machine's own time, only ends a test that would hang.
-async function until(ready: () => boolean): Promise<void> {
-  const deadline = performance.now() + 10_000;
-  while (!ready()) {
-    if (performance.now() > deadline) throw new Error("waited 10 s");
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
-
-// The requests `f` was sent of `method` to `path`, and the body of each as its JSON spells it.
-const sentTo = (f: ScriptedFetch, method: string, path: string): SentRequest[] => f.requests.filter((request) => request.method === method && request.path === path);
-const bodyOf = (request: SentRequest): Record<string, unknown> => JSON.parse(new TextDecoder().decode(request.body)) as Record<string, unknown>;
-const bodiesTo = (f: ScriptedFetch, path: string): Record<string, unknown>[] => sentTo(f, "POST", path).map(bodyOf);
-const deletes = (f: ScriptedFetch): string[] => f.requests.filter((request) => request.method === "DELETE").map((request) => request.path);
-
-// The session's marks and rows, as arrays.
-const sending = (b: Bench): string[] => [...b.session.local.get().sending];
-const queued = (b: Bench): string[] => [...b.session.local.get().queued];
-const displayed = (b: Bench): string[] => b.session.stream.displayedIds;
-const generation = (b: Bench): number => b.session.stream.view.get().generation;
-
-// Every record of the store `name`, and the time log's records.
-const recordsOf = (db: IDBDatabase, name: string): Promise<unknown[]> => requested(db.transaction(name).objectStore(name).getAll());
-const logged = (b: Bench): Promise<TimingRecord[]> => b.session.timing.records(0);
+import { T0 } from "../../support/keys";
+import { refusal } from "../../support/pages";
+import type { Answer as Scripted } from "../../support/scriptedFetch";
+import { BATCH, CONNECTION, COUNTS, DEVICE, H, H2, HEALTH, ITEMS, MENU, NOTICE, NO_CACHE, PERMISSION, POLL, POLL_READ, POLL_TAG, POSITRON, PRESENCE,
+  RECORDED, STEWARD, STEWARD_TAG, STQ, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, bodyOf, cancelled, change, deletes, displayed,
+  fetchedPositron, following, frame, gate, generation, hold, holdOf, item, live, logged, page, queued, readOf, recordsOf, sample, sending, sentTo,
+  show, until, wholeOf } from "../../support/session";
+import type { Bench } from "../../support/session";
 
 // Keeps an answer `key` to `to` in the outbox of `db`, given at `givenAtMs` by the path `path`, as an earlier visit left it.
 function waiting(to: Item, givenAtMs: number, path: "swipe" | "screen" = "swipe"): (db: IDBDatabase) => Promise<void> {
