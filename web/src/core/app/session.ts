@@ -518,10 +518,20 @@ export class InboxSession {
   // `closeChat` counts off. A chat opened again before its model went keeps
   // it. Once the session has closed the model given is closed too, and is
   // not kept: it takes nothing and shows nothing more.
+  //
+  // A model that was kept is told, before it is handed over, that another
+  // screen draws its bottom where that screen's controls stood
+  // (`drawnAnew`), so that the very first drawing that has it reads the
+  // wait: one kept for a pending hold, one whose hold has settled and that
+  // no change has let go yet, and one another screen still holds, for which
+  // both screens then wait once: when one thing comes there, everything that
+  // remains is held. A listener of the model's view that throws keeps no
+  // screen from its model.
   openChat(chat: Item): ChatModel {
     const open = this.#chats.get(chat.id);
     if (open !== undefined) {
       open.screens += 1;
+      this.#guarded(() => open.model.drawnAnew());
       return open.model;
     }
     const model = new ChatModel(chat, {

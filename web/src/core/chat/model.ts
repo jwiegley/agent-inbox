@@ -89,18 +89,24 @@
 // lists was sent, and is never put back.
 //
 // The stillness. The model owns the one clock of the chat's bottom
-// (still.ts): it says that the bottom moved at its first drawing, when the
-// chat becomes listed or stops being so, when the chips' words come, go or
-// change, when what stands under the composer becomes another control, but
-// for John's own typing, when a send was taken, by hera or by the outbox,
-// whatever stands there after it, so that the second tap of a hurried
-// double tap sends nothing, and when hera asks for a confirmation, which
-// comes over the bottom by hera's answer and no press of his; `view.waits`
-// says that the controls that start a write wait, the confirmation's Send
-// among them, and the model sets the view again once they no longer do. A
-// chip's word also takes no tap while the list shows a message of John's in
-// its hold (`sendQuickReply`): hera keeps its chips until the session's
-// next message, and would take the word a second time.
+// (still.ts), and says that the bottom moved:
+//
+// - at its first drawing, and at the first drawing of each screen that takes
+//   the model after that (`drawnAnew`);
+// - when the chat becomes listed or stops being so;
+// - when the chips' words come, go or change;
+// - when what stands under the composer becomes another control, but for
+//   John's own typing;
+// - when a send was taken, by hera or by the outbox, whatever stands there
+//   after it, so that the second tap of a hurried double tap sends nothing;
+// - when hera asks for a confirmation, which comes over the bottom by
+//   hera's answer and no press of his.
+//
+// `view.waits` says that the controls that start a write wait, the
+// confirmation's Send among them, and the model sets the view again once
+// they no longer do. A chip's word also takes no tap while the list shows a
+// message of John's in its hold (`sendQuickReply`): hera keeps its chips
+// until the session's next message, and would take the word a second time.
 //
 // The view is one value, set whole, once for each change.
 import { bindsNothing, stripTitle } from "../item/answerFlow";
@@ -436,6 +442,16 @@ export class ChatModel {
     let pending = this.#posting ? 1 : 0;
     for (const due of this.#holds.values()) if (due > now) pending += 1;
     return pending;
+  }
+
+  // Another screen draws this model's bottom from now on, where that
+  // screen's controls stood a moment ago: the bottom moved, and its controls
+  // that start a write wait their time from here, in that screen's first
+  // drawing too. Whoever hands a kept model to a screen says so before it
+  // does (the session's `openChat`); a new model's own first drawing is the
+  // constructor's.
+  drawnAnew(): void {
+    if (!this.#closed) this.still.moved();
   }
 
   // Reading

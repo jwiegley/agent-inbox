@@ -52,6 +52,7 @@ import { hm } from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
 import type { Connection, SyncChange } from "../../../src/core/net/sync";
 import { mergeDisplay } from "../../../src/core/positron/merge";
+import { SETTLE_MS } from "../../../src/core/settle";
 import { Cache } from "../../../src/core/store/cache";
 import type { CacheSnapshot } from "../../../src/core/store/cache";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
@@ -289,6 +290,8 @@ const JOHNS_HELD = "8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b";
 // The path of a chat's messages, read and sent, and of a Send again; the page hera answers a read with.
 const chatOf = (id: string): string => "/v1/chats/" + id + "/messages";
 const resendOf = (id: string, messageId: string): string => chatOf(id) + "/" + messageId + "/resend";
+// The path of a chat's Done for now.
+const doneOf = (id: string): string => "/v1/chats/" + id + "/done";
 const chatPage = (messages: unknown[]): Scripted => ({ status: 200, json: { messages, more: false } });
 // The discussion chat's messages that the Swift's fixture log carries, in the
 // order a chat lists them (InboxAppContractTests.swift's `fixtureMessages`),
@@ -1577,6 +1580,79 @@ describe("the chats of a pairing: this client's own", () => {
     late.typed("x");
     expect([late === model, view(late).draft, b.session.chatModel(TALK)]).toEqual([false, "", null]);
     expect(await b.session.startChat("7e8f9a0b-1794020000")).toEqual({ chatId: null, line: "This device was revoked." });
+  });
+
+  // The fix wave's W6: a model the session kept is drawn by another screen,
+  // where that screen's controls stood, so the bottom's wait begins anew as
+  // the model is handed over (the pre-flight's D4 and Q16: the first drawing
+  // included). The wait is stated on Done for now: a chip is also held by
+  // the hold of John's message (W3).
+  it("aModelTakenAgainWhileItsHoldIsPendingWaitsAnew", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    b.f.on("POST", chatOf(TALK), accepted(H, "message", TALK));
+    b.f.on("POST", doneOf(TALK), accepted(H2, "done", TALK));
+    const chat = sample(TALK);
+    const model = await opened(b, chat);
+    model.typed("Migrate it.");
+    await model.send(tapOn(model));
+    b.session.closeChat(TALK);
+    await b.clock.advance(SETTLE_MS + 700);
+    expect([model.pendingHolds, view(model).waits], "the hold is pending, and the send's own wait is long over").toEqual([1, false]);
+    expect(b.session.openChat(chat)).toBe(model);
+    expect(view(model).waits, "the first drawing on the new screen reads the wait").toBe(true);
+    await model.leave();
+    await b.clock.advance(SETTLE_MS - 1);
+    await model.leave();
+    expect(sentTo(b.f, "POST", doneOf(TALK)), "nothing is written inside the wait").toHaveLength(0);
+    await b.clock.advance(1);
+    expect(view(model).waits).toBe(false);
+    await model.leave();
+    expect(sentTo(b.f, "POST", doneOf(TALK))).toHaveLength(1);
+  });
+
+  // A model whose hold has settled stays kept until the next change lets it go (`closeChat`): it too is handed on waiting.
+  it("aModelTakenAgainAfterItsHoldSettledButBeforeAnyChangeWaitsAnew", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    b.f.on("POST", chatOf(TALK), accepted(H, "message", TALK));
+    b.f.on("POST", doneOf(TALK), accepted(H2, "done", TALK));
+    const chat = sample(TALK);
+    const model = await opened(b, chat);
+    model.typed("Migrate it.");
+    await model.send(tapOn(model));
+    b.session.closeChat(TALK);
+    await b.clock.advance(4_000);
+    expect([model.pendingHolds, b.session.chatModel(TALK) === model, view(model).waits], "no hold is pending, and no change has let the model go")
+      .toEqual([0, true, false]);
+    expect(b.session.openChat(chat)).toBe(model);
+    expect(view(model).waits).toBe(true);
+    await model.leave();
+    expect(sentTo(b.f, "POST", doneOf(TALK))).toHaveLength(0);
+    await b.clock.advance(SETTLE_MS);
+    await model.leave();
+    expect(sentTo(b.f, "POST", doneOf(TALK))).toHaveLength(1);
+  });
+
+  // Two screens at once on the one model: the second's first drawing is a move for both (W2's Q8b).
+  it("aSecondScreenOnAModelBeginsTheWaitForBoth", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    b.f.on("POST", doneOf(TALK), accepted(H2, "done", TALK));
+    const chat = sample(TALK);
+    const model = await opened(b, chat);
+    await b.clock.advance(SETTLE_MS);
+    expect(view(model).waits).toBe(false);
+    const waits: boolean[] = [];
+    model.view.subscribe((shown) => waits.push(shown.waits));
+    expect(b.session.openChat(chat)).toBe(model);
+    expect([view(model).waits, waits.at(-1)], "the screen that held the model is told too").toEqual([true, true]);
+    await model.leave();
+    expect(sentTo(b.f, "POST", doneOf(TALK))).toHaveLength(0);
+    await b.clock.advance(SETTLE_MS);
+    expect(waits.at(-1)).toBe(false);
+    await model.leave();
+    expect(sentTo(b.f, "POST", doneOf(TALK))).toHaveLength(1);
   });
 });
 
