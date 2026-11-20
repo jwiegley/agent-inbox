@@ -2,8 +2,9 @@
 """What the gateway reads of the recomposed director's line, R1 to R8 on AR1 (the conductor's 8290d01 and 10abc17; the
 whole-branch review's slice D): the router's refusal `box_open`, and an agent inbox turn that the line holds, read from
 rows and a store written as the line writes them. The words below are the line's own, copied from
-`director/discord_qna.py` and `director/direct_threads.py` at 10abc17, and the last test, on hera, holds them to the
-commit that AGENT_INBOX_DIALOG_COMMIT names."""
+`director/discord_qna.py` and `director/direct_threads.py` at 10abc17, and the last tests, on hera, hold them to the
+commit that AGENT_INBOX_DIALOG_COMMIT names. What the gateway reads of the corrected line, b0b7e3b, is held to a
+commit that carries it by one of them, which skips at an earlier one (`_lacking`)."""
 import ast
 import json
 import logging
@@ -392,7 +393,7 @@ def test_the_engine_stores_a_turn_held_after_a_send_by_its_hold_and_none_of_its_
 
 def test_the_contracts_print_the_three_forms_names_and_the_third_ones_words(tmp_path):
     # C8.3: a held result ends with one of three constants, and the third's words are the corrected line's, printed
-    # whole: the text that this file holds of the director's source is the one that the contracts hold.
+    # whole, so that the hera test below holds one text to the director's source and this one holds it to the contracts.
     section = contract_section("8.3")
     assert "one of three constants" in section and "one of two constants" not in section
     assert all(f"`{name}`" in section for name in ("INBOX_AFTER_HOLD", "INBOX_AFTER_HOLD_SHOWN",
@@ -617,6 +618,111 @@ def test_a_compiled_pattern_of_the_source_is_read_as_its_text_and_nothing_of_it_
         f"C = re.compile(open({str(marker)!r}, 'w').name)", "D = compile('x')", "E = 'x'", "def f(): return 3"))
     assert [_compiled(source, name) for name in "ABCDEF"] == ["^(?:one:[0-9]+|two)$", None, None, None, None, None]
     assert not marker.exists()
+
+
+# What the gateway reads of the director's corrected line (the conductor's b0b7e3b; C8.2, C8.3, C8.4), beyond the words
+# above: the third form of a held result; the digest of the message shown for a hold, which `shape.chats.shown_digest`
+# repeats; the count of a hold after a send, a hold with no kind among them, which `shape.chats.row_messages`
+# repeats; which form a held result ends with; and the two refusals before any claim, which
+# `executors.router.OUTCOMES` maps. A line carries them from the commit that has the third form's name.
+CORRECTED_MARK = "INBOX_AFTER_SENT_HOLD_SHOWN"
+CORRECTED_WORDS = {"direct_threads.py": {CORRECTED_MARK: INBOX_AFTER_SENT_HOLD_SHOWN}}
+# Each a function of the file and a text that its source holds, white space folded.
+CORRECTED_FUNCTIONS = {
+    "direct_threads.py": (
+        ("shown_digest", "return hashlib.sha256((event + '\\n' + body).encode()).hexdigest()[:16]"),
+        ("held_before",
+         "state IN ('held','notice') \" + (\"AND (hold IS NULL OR hold<>'not-sent') \" if sent else '')"),
+        ("held_notice",
+         "INBOX_AFTER_HOLD if not handed else INBOX_AFTER_SENT_HOLD_SHOWN if sent else INBOX_AFTER_HOLD_SHOWN"),
+    ),
+    "discord_qna.py": (
+        ("answer_app", 'return refused("pane_in_mode", row, f"Q:{row[\'id\']}: " + PANE_IN_MODE)'),
+        ("answer_app", 'return refused("box_card", row, f"Q:{row[\'id\']}: " + BOX_CARD_APP)'),
+    ),
+}
+
+
+def _function(source, name):
+    """The text of the module-level function `name` of `source`, each run of white space one space; None where the
+    source has none. Nothing of the source is run, as for `_constants`."""
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return " ".join(ast.get_source_segment(source, node).split())
+    return None
+
+
+def _lacking(sources):
+    """What `sources`, the corrected line's files by their names, lack of what the gateway reads of that line
+    (CORRECTED_WORDS, CORRECTED_FUNCTIONS), each as `<file>: <name>` with, for a function, the text looked for; an
+    empty list where nothing is missing. A constant counts by its value, word for word."""
+    found = []
+    for name, words in CORRECTED_WORDS.items():
+        constants = _constants(sources[name])
+        found += [f"{name}: {word}" for word, text in words.items() if constants.get(word) != text]
+    for name, functions in CORRECTED_FUNCTIONS.items():
+        for function, text in functions:
+            body = _function(sources[name], function)
+            if body is None or " ".join(text.split()) not in body:
+                found.append(f"{name}: {function}: {text}")
+    return found
+
+
+def corrected_sources():
+    """A stand-in for the corrected line's two files, made here of nothing but what `_lacking` looks for."""
+    threads = "\n".join((
+        "import hashlib", f"{CORRECTED_MARK} = ({INBOX_AFTER_SENT_HOLD_SHOWN[:40]!r}",
+        f"    {INBOX_AFTER_SENT_HOLD_SHOWN[40:]!r})",
+        "def held_before(db, discussion, reply, sent=False):",
+        "    return db.execute(\"SELECT event FROM turns WHERE state IN ('held','notice') \"",
+        "                      + (\"AND (hold IS NULL OR hold<>'not-sent') \" if sent else '') + 'LIMIT 1')",
+        "def shown_digest(event, body):",
+        "    return hashlib.sha256((event + '\\n' + body).encode()).hexdigest()[:16]",
+        "def held_notice(event, exc):",
+        "    after = (INBOX_AFTER_HOLD if not handed",
+        "             else INBOX_AFTER_SENT_HOLD_SHOWN if sent else INBOX_AFTER_HOLD_SHOWN)", "    return after"))
+    qna = "\n".join((
+        "def answer_app(row, live):", "    if pane_in_mode(live):",
+        "        return refused(\"pane_in_mode\", row, f\"Q:{row['id']}: \" + PANE_IN_MODE)",
+        "    if row.get('box'):",
+        "        return refused(\"box_card\", row, f\"Q:{row['id']}: \" + BOX_CARD_APP)"))
+    return {"direct_threads.py": threads, "discord_qna.py": qna}
+
+
+def test_a_source_that_carries_the_corrected_line_lacks_nothing_and_each_thing_gone_is_named():
+    # The hera test below cannot be run here, so its reading is held to a stand-in: whole, it lacks nothing; and
+    # with one thing changed, a word of the form, the digest's length, the count of a hold with no kind, the form
+    # chosen, or a refusal's reason, it names that thing and nothing else.
+    whole = corrected_sources()
+    assert _lacking(whole) == []
+    changes = {
+        "direct_threads.py: INBOX_AFTER_SENT_HOLD_SHOWN": ("direct_threads.py", "though that post repeats it", "x"),
+        "direct_threads.py: shown_digest": ("direct_threads.py", "hexdigest()[:16]", "hexdigest()[:24]"),
+        "direct_threads.py: held_before": ("direct_threads.py", "hold IS NULL OR hold<>'not-sent'", "hold<>'not-sent'"),
+        "direct_threads.py: held_notice": ("direct_threads.py", "INBOX_AFTER_SENT_HOLD_SHOWN if sent", "X if sent"),
+        'discord_qna.py: answer_app: return refused("pane_in_mode"': ("discord_qna.py", '"pane_in_mode", row',
+                                                                      '"in_mode", row'),
+        'discord_qna.py: answer_app: return refused("box_card"': ("discord_qna.py", '"box_card", row',
+                                                                  '"box_open", row'),
+    }
+    for named, (name, old, new) in changes.items():
+        assert old in whole[name]
+        (lacked,) = _lacking({**whole, name: whole[name].replace(old, new)})
+        assert lacked.startswith(named), (named, lacked)
+    assert len(_lacking({"direct_threads.py": "A = 1", "discord_qna.py": "B = 2"})) == 6    # a line from before it
+
+
+@pytest.mark.hera
+def test_the_corrected_lines_words_are_the_dialog_commits_own():
+    commit = os.environ.get(DIALOG_COMMIT_ENV)
+    if not commit or not (CONDUCTOR / ".git").exists():
+        pytest.skip(f"needs hera's conductor and {DIALOG_COMMIT_ENV}")
+    sources = {name: subprocess.run(["git", "-C", str(CONDUCTOR), "show", f"{commit}:director/{name}"], check=True,
+                                    capture_output=True, text=True, timeout=30).stdout
+               for name in CORRECTED_FUNCTIONS}
+    if CORRECTED_MARK not in sources["direct_threads.py"]:
+        pytest.skip(f"the commit is from before the corrected line: it has no {CORRECTED_MARK}")
+    assert _lacking(sources) == []
 
 
 @pytest.mark.hera
