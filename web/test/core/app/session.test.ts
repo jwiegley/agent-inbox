@@ -1654,6 +1654,80 @@ describe("the chats of a pairing: this client's own", () => {
     await model.leave();
     expect(sentTo(b.f, "POST", doneOf(TALK))).toHaveLength(1);
   });
+
+  // The fix wave's W13 (C1.6; the pre-flight's D2): a Positron chat's model
+  // lets go of everything as it is closed. The session keeps a model only
+  // while a screen or a pending hold needs it, and a hold is pending by the
+  // page's clock alone; the flow goes on tracking the hold until hera's
+  // event says how it ended, and its Undo holds the model. So a model the
+  // session closed after the hold's time, while hera is not heard, is still
+  // reached by the flow, and no purge reaches it: what hera served of the
+  // chat, and John's words for it, must be gone from it already.
+  it("aClosedPositronChatsModelTheFlowStillReachesKeepsNothingThroughAPurge", async () => {
+    const b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { positron: true, seq: 1013 });
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+    b.f.on("POST", chatOf(ARCHIVE), accepted(H, "message", ARCHIVE));
+    await b.session.changed(page([withheldForm(archive)]));
+    const model = await opened(b, b.session.stored(ARCHIVE)!);
+    model.typed("Skip them.");
+    await model.send(tapOn(model));
+    model.typed("a half thought");
+    expect([model.pendingHolds, view(model).listed, view(model).title, view(model).draft]).toEqual([1, true, "archive-migrate", "a half thought"]);
+    expect(view(model).entries.length).toBeGreaterThan(0);
+    // The connection goes, so that no event of the hold's end is heard; its time passes, and John goes back to the stream.
+    b.session.connectionChanged("backoff", CONNECTION);
+    await b.clock.advance(60_000);
+    expect(model.pendingHolds).toBe(0);
+    b.session.closeChat(ARCHIVE);
+    expect(b.session.chatModel(ARCHIVE), "the session keeps the model no longer").toBeNull();
+    expect([...b.session.flow.itemsToWatch], "the flow still tracks the hold, whose Undo holds the model").toEqual([ARCHIVE]);
+    // The phone is pocketed: the purge loops over the models the session keeps, and this one is not among them.
+    b.session.setVisible(false);
+    expect(view(model)).toMatchObject({ entries: [], listed: false, more: false, firstUnreadId: null, title: "Positron item", draft: "", quickReplies: [],
+      liveLine: null, prompt: null, line: null, waits: false, sendWaits: false });
+    expect([model.chat.withheld, model.chat.positron, model.chat.asker.title]).toEqual([true, true, null]);
+    expect(b.faults).toEqual([]);
+  });
+
+  // close() now tells the listeners of a Positron chat's view, so the
+  // session runs it guarded (W13): a listener that throws there must not
+  // unwind the session's close part-way, nor the letting go of a chat whose
+  // last screen closed, and is told as the page's fault.
+  it("aListenerThatThrowsAtAClosedModelsViewDoesNotUnwindTheSessionsClose", async () => {
+    const b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { positron: true, seq: 1013 });
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    await b.session.changed(page([...STREAM, withheldForm(archive)]));
+    const thrown = new Error("a listener of the page's own");
+    // A chat whose last screen closes: its model is let go, and closed.
+    const first = await opened(b, b.session.stored(ARCHIVE)!);
+    first.view.subscribe(() => {
+      throw thrown;
+    });
+    expect(() => b.session.closeChat(ARCHIVE)).not.toThrow();
+    expect([b.session.chatModel(ARCHIVE), view(first).listed, b.faults]).toEqual([null, false, [thrown]]);
+    // The session's own close: the Positron chat's model throws, and the other chat is closed and everything after it is done all the same.
+    const second = await opened(b, b.session.stored(ARCHIVE)!), other = await opened(b, sample(TALK));
+    second.view.subscribe(() => {
+      throw thrown;
+    });
+    other.typed("kept");
+    await settle();
+    await b.session.close();
+    expect(b.faults).toEqual([thrown, thrown]);
+    expect([view(second).listed, view(second).title, b.session.chatModel(TALK), b.session.flow.closed]).toEqual([false, "Positron item", null, true]);
+    // The other chat's model is closed, and the store of drafts takes no further write.
+    other.typed("after the close");
+    expect(view(other).draft).toBe("kept");
+    await expect(new DraftStore(b.db).get(TALK)).resolves.toBe("kept");
+    await expect(b.session.startChat("7e8f9a0b-1794020000")).resolves.toEqual({ chatId: null, line: "This device was revoked." });
+  });
 });
 
 describe("InboxAppTests.swift", () => {

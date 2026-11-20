@@ -1225,9 +1225,21 @@ export class ChatModel {
 
   // The chat's screen closed: the model takes nothing from now on, writes
   // nothing, and keeps no timer; what a read on its way brings is dropped,
-  // and the flow hands its texts to no composer of this model's. The view
-  // stays as it was. The hold of a message it sent is the flow's still, and
-  // its Undo puts the text back where the flow can (`undone`).
+  // and the flow hands its texts to no composer of this model's. The hold
+  // of a message it sent is the flow's still, and its Undo puts the text
+  // back where the flow can (`undone`).
+  //
+  // A personal chat's view stays as it was. A Positron chat's model, by its
+  // own copy or by the session's snapshot, lets go of everything (C1.6):
+  // the flow keeps the model, through that Undo, for as long as it tracks
+  // the hold, which may be long after whoever kept the model let it go, and
+  // no purge reaches a model nobody keeps. What hera served goes, its
+  // messages and the chat's text set, and John's own words with it, which
+  // go when the chat's screen closes: the composer's text, set here and
+  // written to no store, every text kept under a message id, a message
+  // that waited for a confirmation, and the lines. The view is then set
+  // once, to that drawing, with no wait; that is the last thing done, so a
+  // listener of the view that throws leaves the model closed and empty.
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -1237,6 +1249,27 @@ export class ChatModel {
     this.#unwatchOutbox();
     if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
     this.#settling = null;
+    if (!this.#isPositrons()) return;
+    this.#dropMessages();
+    // The session's snapshot, where the model was not handed the chat's turn: the Positron chat it is, as the session keeps it.
+    const chat = this.#chat.positron ? this.#chat : this.#deps.stored(this.#chat.id) ?? this.#chat;
+    this.#chat = chat.withheld ? chat : withheldForm(chat);
+    this.#holdsText = false;
+    this.#draft = "";
+    this.#draftOwed = false;
+    this.#kept.clear();
+    this.#queued.clear();
+    this.#shownWaiting.clear();
+    this.#awaited.clear();
+    this.#prompt = null;
+    this.#pending = null;
+    this.#sendLine = null;
+    this.#connectionLine = null;
+    this.#line = null;
+    this.#queuedId = null;
+    this.#queuedSeen = false;
+    const view: ChatView = { ...this.#drawn(), waits: false, sendWaits: false };
+    if (!sameView(view, this.view.get())) this.view.set(view);
   }
 
   // The chat's snapshot

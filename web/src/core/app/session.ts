@@ -792,7 +792,9 @@ export class InboxSession {
   // text goes, the voice stops, and the four stores take no further write.
   // All of it is done before this returns, with no wait, and nothing moves
   // the session afterwards. The stores are emptied by the path that ended
-  // the pairing.
+  // the pairing. A Positron chat's model tells its view's listeners as it
+  // closes (chat/model.ts), and one that throws there keeps nothing of
+  // this from being done: each model is closed guarded.
   close(): Promise<void> {
     if (this.#closed) return Promise.resolve();
     this.#closed = true;
@@ -800,7 +802,7 @@ export class InboxSession {
     this.#changedListeners.clear();
     const chats = [...this.#chats.values()];
     this.#chats.clear();
-    for (const open of chats) open.model.close();
+    for (const open of chats) this.#guarded(() => open.model.close());
     this.#marks.end();
     this.#drafts.end();
     this.#outbox.end();
@@ -863,18 +865,22 @@ export class InboxSession {
     this.#releaseChats();
   }
 
-  // Lets go of each model that no screen holds and that has no hold of a message it sent pending: it is closed, and kept no longer.
+  // Lets go of each model that no screen holds and that has no hold of a
+  // message it sent pending: it is kept no longer, and closed, by which a
+  // Positron chat's model lets go of all it holds and tells its view's
+  // listeners (chat/model.ts): one that throws there keeps no other model
+  // from going.
   #releaseChats(): void {
     for (const [id, open] of [...this.#chats]) {
       if (open.screens > 0 || open.model.pendingHolds > 0) continue;
       this.#chats.delete(id);
-      open.model.close();
+      this.#guarded(() => open.model.close());
     }
   }
 
   // Runs `step`, and hands what it throws to `onFault`: a listener of a
   // chat's view, or of `shows`, that throws keeps no other chat, and nothing
-  // else of the session, from a change or a purge.
+  // else of the session, from a change, a purge or a close.
   #guarded(step: () => void): void {
     try {
       step();
