@@ -6,10 +6,12 @@
 // string, so that an escape in it is the document's own. One case of the
 // Swift file is on the three reads as they are asked for, not as they are
 // answered: it stands here with its file's others, on the calls the endpoints
-// build.
+// build. One line of another is on where a Conductor's row leads, which the
+// Fleet's sections say.
 import { describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
 import { sessionDetail, sessionsRead, stewardDetail } from "../../../src/core/net/endpoints";
+import { targetOf } from "../../../src/core/side/sections";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";
 import { decodeFleetFrame } from "../../../src/core/wire/events";
@@ -280,15 +282,16 @@ describe("FleetWireContractTests.swift", () => {
 
   // A Conductor whose only session is archived arrives with `session_id` null
   // and `running` false, and with a `chat_id` of null, which is made from the
-  // session's id. The Swift test's lines on its row (`not running`, no word)
-  // and on where its row leads are the tasks' that build the rows and the
-  // sections.
+  // session's id. A steward's row still opens the steward's detail, and the
+  // director's opens nothing. The Swift test's lines on its row (`not
+  // running`, no word) are the task's that builds the rows.
   it("aConductorWhoseSessionIsArchivedReadsNotRunning", () => {
     for (const [role, name, topic] of [["director", "director", null], ["steward", "nix-steward", "nix-config"]] as const) {
       const c = conductorOf({ name, role, session_id: null, title: name, host: "hera", topic, text_version: null, text_ok: null,
         answers_enabled: false, running: false, chat_id: null, steward: null });
       expect(c, role).toEqual({ name, role, session_id: null, title: name, host: "hera", topic, text_version: null, text_ok: null,
         answers_enabled: false, running: false, chat_id: null, steward: null });
+      expect(targetOf(c!), role).toEqual(role === "steward" ? { type: "steward", name: "nix-steward" } : null);
     }
   });
 
