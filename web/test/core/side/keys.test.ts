@@ -1,0 +1,344 @@
+// Which screen holds the keys, what the Fleet's keys come to, the selection
+// of the Fleet's list, and the inspector's rest (S11; section 8). Over C3.7's
+// example fleet, whose rows the keys move over are, by host: ares-pipeline
+// and nix-steward's session under Needs you, the director's session, the
+// steward nix-steward, the topics fleet and nix-config, then the Positron
+// session on hera, the one on andoria-08 and the one on clio.
+//
+// The inspector's two modules have no test file of their own: its rest is
+// InspectorRestTests.swift's one case, and what it is offered on and draws is
+// the plan's own, both here.
+import { describe, expect, it } from "vitest";
+import type { KeyAction } from "../../../src/core/app/keyMap";
+import type { Layout } from "../../../src/core/app/layout";
+import { INSPECTOR_REST_MS, InspectorRest, inspectorOffered, inspectorShowsPane } from "../../../src/core/side/inspector";
+import { FleetSelection, chatArrives, detailTopOf, fleetKeyEffect, keyHolder } from "../../../src/core/side/keys";
+import type { DetailTop, ListScreen } from "../../../src/core/side/keys";
+import { keyRows, makeSections } from "../../../src/core/side/sections";
+import type { FleetRowTarget } from "../../../src/core/side/sections";
+import type { FleetShown } from "../../../src/core/side/shown";
+import { TestClock } from "../../support/clock";
+import { IDS, fleetFull } from "../../support/fleetSamples";
+
+// The three lists the content column shows, and the seven things on top of the detail, as the Swift's cases walk them.
+const LISTS: readonly ListScreen[] = ["stream", "fleet", "history"];
+const SESSION: DetailTop = { type: "session", id: IDS.andoria }, STEWARD: DetailTop = { type: "steward", name: "nix-steward" };
+const TOPS: readonly DetailTop[] = [{ type: "none" }, { type: "item" }, { type: "chat" }, SESSION, STEWARD, { type: "topic" }, { type: "other" }];
+const LAYOUTS: readonly Layout[] = ["one", "two", "three"];
+
+// The rows of the example fleet that the keys move over, by host, no group open.
+function fullRows(): FleetRowTarget[] {
+  return keyRows(makeSections(fleetFull()), "host", new Set());
+}
+
+describe("FleetTableTests.swift", () => {
+  // The plan's lines, then the Swift's walk over every pair of a list and a
+  // top, beside a detail and in the one column. The Swift's `shape`, and its
+  // `Keys.stack`, have no counterpart: how a screen goes back is the
+  // browser's history, whatever the layout.
+  it("oneScreenOfTheColumnsHoldsTheKeysByWhatIsOnTopOfTheDetail", () => {
+    const session: DetailTop = { type: "session", id: IDS.andoria }, steward: DetailTop = { type: "steward", name: "nix-steward" };
+    for (const list of ["stream", "fleet"] as const) {
+      expect(keyHolder(list, session, "three")).toEqual({ listHolds: true, target: { type: "session", id: IDS.andoria } });
+      expect(keyHolder(list, steward, "two")).toEqual({ listHolds: true, target: { type: "steward", name: "nix-steward" } });
+      for (const top of [{ type: "none" }, { type: "topic" }, { type: "other" }] as DetailTop[]) expect(keyHolder(list, top, "three")).toEqual({ listHolds: true, target: null });
+      for (const top of [{ type: "item" }, { type: "chat" }] as DetailTop[]) expect(keyHolder(list, top, "three")).toEqual({ listHolds: false, target: null });
+      expect(keyHolder(list, { type: "none" }, "one")).toEqual({ listHolds: true, target: null });
+      for (const top of [session, steward, { type: "topic" }, { type: "item" }, { type: "other" }] as DetailTop[]) expect(keyHolder(list, top, "one")).toEqual({ listHolds: false, target: null });
+    }
+    expect(keyHolder("history", session, "three")).toEqual({ listHolds: false, target: null });
+    expect([detailTopOf("fleet", null, null), detailTopOf("fleet", { type: "pane", sessionId: IDS.ares }, null), detailTopOf("item", null, "chat"), detailTopOf("item", null, "poll"),
+            detailTopOf("item", { type: "session", id: IDS.ares }, "poll")])
+      .toEqual([{ type: "none" }, { type: "other" }, { type: "chat" }, { type: "item" }, { type: "session", id: IDS.ares }]);
+
+    for (const list of LISTS) {
+      for (const top of TOPS) {
+        const said = list + " " + top.type;
+        // One column is a stack: the list in front holds the keys, and any screen over it its own.
+        expect(keyHolder(list, top, "one"), said).toEqual({ listHolds: top.type === "none", target: null });
+        for (const layout of ["two", "three"] as const) {
+          const wide = keyHolder(list, top, layout);
+          if (list === "history" || top.type === "item" || top.type === "chat") expect(wide, said).toEqual({ listHolds: false, target: null });
+          else if (top.type === "session") expect(wide, said).toEqual({ listHolds: true, target: { type: "session", id: IDS.andoria } });
+          else if (top.type === "steward") expect(wide, said).toEqual({ listHolds: true, target: { type: "steward", name: "nix-steward" } });
+          else expect(wide, said).toEqual({ listHolds: true, target: null });
+        }
+      }
+    }
+    // The stream beside a session's detail, and a chat pushed over it: one holder.
+    expect([keyHolder("stream", session, "three").listHolds, keyHolder("stream", { type: "chat" }, "three").listHolds]).toEqual([true, false]);
+  });
+
+  it("aChatAskedFromTheListArrivesOnlyBesideWhatWasShownWhenItWasAsked", () => {
+    expect(chatArrives("session-a", "session-a")).toBe(true);
+    expect(chatArrives(null, null)).toBe(true);
+    expect(chatArrives("session-a", "session-b")).toBe(false);
+    expect([chatArrives("session-a", null), chatArrives(null, "session-b")]).toEqual([false, false]);
+  });
+});
+
+describe("DetailColumnTests.swift", () => {
+  // The plan's lines, on the Fleet's one selected row, then the Swift's, whose
+  // selection is a set of the stream's rows: each of its five lines as it
+  // reads for one row. A row that left the list stays selected only while the
+  // detail still shows it.
+  it("theSelectionKeepsTheRowTheDetailStillShows", () => {
+    const selection = new FleetSelection(), rows = keyRows(makeSections(fleetFull()), "host", new Set());
+    selection.select({ type: "session", id: IDS.andoria });
+    selection.follow(rows, null);
+    expect(selection.selected.get()).toEqual({ type: "session", id: IDS.andoria });
+    selection.follow([], { type: "session", id: IDS.andoria });                               // a search hid its row, and its detail is still shown
+    expect(selection.selected.get()).toEqual({ type: "session", id: IDS.andoria });
+    selection.follow([], { type: "fleet" });
+    expect(selection.selected.get()).toBeNull();
+
+    const a: FleetRowTarget = { type: "session", id: IDS.ares }, b: FleetRowTarget = { type: "session", id: IDS.clio }, n1: FleetRowTarget = { type: "steward", name: "nix-steward" };
+    const after = (selected: FleetRowTarget | null, among: readonly FleetRowTarget[], shown: FleetShown | null): FleetRowTarget | null => {
+      const one = new FleetSelection();
+      one.select(selected);
+      one.follow(among, shown);
+      return one.selected.get();
+    };
+    expect(after(a, [n1, b], a)).toEqual(a);                // its row left, and the detail still shows it
+    expect(after(a, [n1, b], null)).toBeNull();             // on a phone, and with no detail shown, only the rows drawn stay
+    expect(after(a, [a, n1], a)).toEqual(a);
+    expect(after(n1, [b], a)).toBeNull();                   // the detail shows another row's
+    expect(after(null, [a], a)).toBeNull();                 // nothing selected stays nothing, whatever is shown
+  });
+});
+
+describe("InspectorRestTests.swift", () => {
+  // The plan's lines, then the Swift's: how long each wait was asked for, a
+  // selection that moves on from the one rested on, and no selection.
+  it("aSelectionPassingOverASessionAsksForNothing", async () => {
+    const rest = new InspectorRest(), clock = new TestClock();
+    const first = new AbortController(); void rest.rest(IDS.ares, clock.sleep, first.signal);
+    await clock.advance(999);
+    expect([rest.rested.get(), rest.detailed(IDS.ares)]).toEqual([null, null]);
+    first.abort(); const second = new AbortController(); void rest.rest(IDS.andoria, clock.sleep, second.signal);   // the selection moved on
+    await clock.advance(1_000);
+    expect([rest.rested.get(), rest.detailed(IDS.andoria), rest.detailed(IDS.ares)]).toEqual([IDS.andoria, IDS.andoria, null]);
+    await rest.rest(IDS.andoria, clock.sleep, second.signal);                                 // already rested on: nothing to wait for
+    expect(clock.pending).toBe(0);
+    void rest.rest(null, clock.sleep, second.signal);
+    expect(rest.rested.get()).toBeNull();
+
+    const a = IDS.ares, b = IDS.andoria, c = IDS.clio, again = new InspectorRest(), asked: number[] = [];
+    const sleep = (ms: number, signal: AbortSignal): Promise<void> => {
+      asked.push(ms);
+      return clock.sleep(ms, signal);
+    };
+    expect([INSPECTOR_REST_MS, again.rested.get(), again.detailed(a)]).toEqual([1_000, null, null]);
+    // The selection comes to a, and moves on to b within the second: a's wait is aborted.
+    const onA = new AbortController(), restedOnA = again.rest(a, sleep, onA.signal);
+    await clock.advance(500);
+    expect(again.detailed(a)).toBeNull();
+    onA.abort(); await restedOnA;
+    expect([again.rested.get(), again.detailed(a), clock.pending]).toEqual([null, null, 0]);
+    // It rests on b for the second.
+    const onB = new AbortController(), restedOnB = again.rest(b, sleep, onB.signal);
+    await clock.advance(999);
+    expect(again.detailed(b)).toBeNull();
+    await clock.advance(1); await restedOnB;
+    expect([again.rested.get(), again.detailed(b), again.detailed(a)]).toEqual([b, b, null]);
+    expect(asked).toEqual([1_000, 1_000]);
+    // Another item of the same session waits for nothing more.
+    await again.rest(b, sleep, onB.signal);
+    expect([again.rested.get(), asked.length]).toEqual([b, 2]);
+    // The selection moves on to c: b is let go at once, before c's second is over.
+    const onC = new AbortController(), restedOnC = again.rest(c, sleep, onC.signal);
+    expect([again.rested.get(), again.detailed(b), again.detailed(c)]).toEqual([null, null, null]);
+    onC.abort(); await restedOnC;
+    // An item no session asks, and no selection, rest on nothing and wait for nothing.
+    await again.rest(null, sleep, onC.signal);
+    expect([again.rested.get(), again.detailed(null), asked.length, clock.pending]).toEqual([null, null, 3, 0]);
+  });
+});
+
+describe("the plan's own cases", () => {
+  it("theFleetsKeysActOnTheListAndOnWhatTheDetailShows", () => {
+    const rows = keyRows(makeSections(fleetFull()), "host", new Set());
+    const effect = (type: KeyAction["type"], top: DetailTop, selected: FleetRowTarget | null, pushed = false, layout: Layout = "three") =>
+      fleetKeyEffect({ type } as KeyAction, { holder: keyHolder("fleet", top, layout), top, rows, selected, pushed });
+    expect(effect("next", { type: "none" }, null)).toEqual({ type: "select", target: rows[0] });
+    expect(effect("next", { type: "none" }, rows[0]!)).toEqual({ type: "select", target: rows[1] });
+    expect(effect("previous", { type: "none" }, rows[0]!)).toBeNull();
+    expect(effect("open", { type: "none" }, null)).toEqual({ type: "select", target: rows[0] });
+    expect(effect("open", { type: "none" }, rows[3]!)).toEqual({ type: "open", target: { type: "steward", name: "nix-steward" } });
+    expect(effect("pane", { type: "none" }, { type: "session", id: IDS.andoria })).toEqual({ type: "pane", of: { type: "session", id: IDS.andoria } });
+    expect(effect("chat", { type: "steward", name: "nix-steward" }, { type: "session", id: IDS.andoria })).toEqual({ type: "chat", of: { type: "steward", name: "nix-steward" } });
+    expect(effect("chat", { type: "none" }, { type: "topic", channel: "fleet" })).toBeNull();
+    expect(effect("pane", { type: "session", id: IDS.ares }, null, true, "one")).toEqual({ type: "pane", of: { type: "session", id: IDS.ares } });   // on a phone the detail in front holds its own
+    expect(effect("next", { type: "session", id: IDS.ares }, null, true, "one")).toBeNull();
+    expect([effect("escape", { type: "session", id: IDS.ares }, null, true), effect("escape", { type: "none" }, null, false)]).toEqual([{ type: "back" }, null]);
+    expect([effect("undo", { type: "none" }, null), effect("inspector", { type: "none" }, null), effect("choose", { type: "none" }, rows[0]!)]).toEqual([{ type: "undo" }, { type: "inspector" }, null]);
+  });
+
+  // J, K, Return and O are the list's, and only while it holds the keys:
+  // under an item or a chat, beside the history, and under any screen in the
+  // one column they come to nothing here.
+  it("theListsKeysMoveNothingWhileTheListDoesNotHoldThem", () => {
+    const rows = fullRows();
+    for (const list of LISTS) {
+      for (const top of TOPS) {
+        for (const layout of LAYOUTS) {
+          const holder = keyHolder(list, top, layout);
+          for (const type of ["next", "previous", "open"] as const) {
+            const got = fleetKeyEffect({ type }, { holder, top, rows, selected: rows[1]!, pushed: false });
+            if (holder.listHolds) expect(got, [list, top.type, layout, type].join(" ")).not.toBeNull();
+            else expect(got, [list, top.type, layout, type].join(" ")).toBeNull();
+          }
+        }
+      }
+    }
+    const held = keyHolder("fleet", { type: "none" }, "three");
+    const at = (type: "next" | "previous" | "open", selected: FleetRowTarget | null, among: readonly FleetRowTarget[] = rows) =>
+      fleetKeyEffect({ type }, { holder: held, top: { type: "none" }, rows: among, selected, pushed: false });
+    expect(at("previous", rows[1]!)).toEqual({ type: "select", target: rows[0] });
+    expect(at("next", rows.at(-1)!)).toBeNull();                                               // past the last row
+    // A selected row the list no longer draws: each key goes to the first row, and Return opens nothing unseen.
+    const gone: FleetRowTarget = { type: "session", id: "ffffffff-1794000000" };
+    for (const type of ["next", "previous", "open"] as const) expect(at(type, gone), type).toEqual({ type: "select", target: rows[0] });
+    // With no row drawn there is nothing to select and nothing to open.
+    for (const type of ["next", "previous", "open"] as const) expect([at(type, null, []), at(type, rows[0]!, [])], type).toEqual([null, null]);
+    // Return opens a topic's row as it opens any other.
+    expect(at("open", { type: "topic", channel: "fleet" })).toEqual({ type: "open", target: { type: "topic", channel: "fleet" } });
+  });
+
+  // C and P go to what John reads: the session or the steward on top, whoever
+  // holds the keys; and with neither there, to the selected session's row,
+  // only while the list holds them.
+  it("cAndPGoToTheDetailOnTopElseToTheSelectedSessionsRowWhileTheListHoldsTheKeys", () => {
+    const rows = fullRows(), andoria: FleetRowTarget = { type: "session", id: IDS.andoria };
+    const of = (type: "chat" | "pane", list: ListScreen, top: DetailTop, layout: Layout, selected: FleetRowTarget | null) =>
+      fleetKeyEffect({ type }, { holder: keyHolder(list, top, layout), top, rows, selected, pushed: top.type !== "none" });
+    for (const type of ["chat", "pane"] as const) {
+      // The detail on top, whatever row is selected, in every layout and beside every list.
+      for (const list of LISTS) {
+        for (const layout of LAYOUTS) {
+          for (const selected of [null, andoria, { type: "topic", channel: "fleet" }] as (FleetRowTarget | null)[]) {
+            expect(of(type, list, SESSION, layout, selected), list + " " + layout).toEqual({ type, of: { type: "session", id: IDS.andoria } });
+            expect(of(type, list, STEWARD, layout, selected), list + " " + layout).toEqual({ type, of: { type: "steward", name: "nix-steward" } });
+          }
+        }
+      }
+      // With neither on top, the selected session's row beside a detail, and in the one column with nothing over the list.
+      for (const top of [{ type: "none" }, { type: "topic" }, { type: "other" }] as DetailTop[]) {
+        expect(of(type, "fleet", top, "three", andoria), top.type).toEqual({ type, of: { type: "session", id: IDS.andoria } });
+        expect(of(type, "fleet", top, "two", { type: "session", id: IDS.director }), top.type).toEqual({ type, of: { type: "session", id: IDS.director } });
+        expect(of(type, "fleet", top, "three", { type: "steward", name: "nix-steward" }), top.type).toBeNull();
+        expect(of(type, "fleet", top, "three", { type: "session", id: "ffffffff-1794000000" }), top.type).toBeNull();
+        expect(of(type, "fleet", top, "three", null), top.type).toBeNull();
+      }
+      expect(of(type, "fleet", { type: "none" }, "one", andoria)).toEqual({ type, of: { type: "session", id: IDS.andoria } });
+      // Where the list does not hold the keys the selected row is not what John reads: a topic or a pane in front on a phone, an item or a chat, the history.
+      for (const top of [{ type: "topic" }, { type: "other" }, { type: "item" }] as DetailTop[]) expect(of(type, "fleet", top, "one", andoria), top.type).toBeNull();
+      for (const top of [{ type: "item" }, { type: "chat" }] as DetailTop[]) expect(of(type, "fleet", top, "three", andoria), top.type).toBeNull();
+      expect(of(type, "history", { type: "none" }, "three", andoria)).toBeNull();
+    }
+  });
+
+  // FleetTableTests.swift's escapeIsBackFromADetailWhileSomethingLiesUnderItInAStack,
+  // changed by the browser's one history: Escape is Back wherever the entry
+  // on top was pushed, whoever holds the keys and at any width, and nothing
+  // where it was not. The native narrow window's exception (runbook row D43)
+  // has no web form.
+  it("escapeIsBackWhereverTheEntryOnTopWasPushed", () => {
+    const rows = fullRows();
+    for (const list of LISTS) {
+      for (const top of TOPS) {
+        for (const layout of LAYOUTS) {
+          const p = { holder: keyHolder(list, top, layout), top, rows, selected: rows[0]! };
+          expect(fleetKeyEffect({ type: "escape" }, { ...p, pushed: true }), [list, top.type, layout].join(" ")).toEqual({ type: "back" });
+          expect(fleetKeyEffect({ type: "escape" }, { ...p, pushed: false }), [list, top.type, layout].join(" ")).toBeNull();
+        }
+      }
+    }
+  });
+
+  // Undo and the inspector's key are themselves wherever they are pressed;
+  // no key of an item's answers or of its screen comes to anything here.
+  it("undoAndTheInspectorsKeyAreThemselvesAndNoAnsweringKeyComesToAnything", () => {
+    const rows = fullRows();
+    const others: KeyAction[] = [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "reply" }, { type: "markReadOrDone" },
+      { type: "pageDown" }, { type: "pageUp" }, { type: "send" }, { type: "sendAndNext" }];
+    for (const list of LISTS) {
+      for (const top of TOPS) {
+        for (const layout of LAYOUTS) {
+          const p = { holder: keyHolder(list, top, layout), top, rows, selected: rows[0]!, pushed: true };
+          expect([fleetKeyEffect({ type: "undo" }, p), fleetKeyEffect({ type: "inspector" }, p)]).toEqual([{ type: "undo" }, { type: "inspector" }]);
+          for (const action of others) expect(fleetKeyEffect(action, p), action.type).toBeNull();
+        }
+      }
+    }
+  });
+
+  it("aSideScreenOnTopDecidesWhatIsOnTopAndElseTheRoute", () => {
+    // A side screen decides on every route, over an item and over a chat alike.
+    for (const route of ["stream", "item", "fleet", "history"] as const) {
+      for (const kind of [null, "poll", "chat"]) {
+        expect(detailTopOf(route, { type: "session", id: IDS.ares }, kind)).toEqual({ type: "session", id: IDS.ares });
+        expect(detailTopOf(route, { type: "steward", name: "nix-steward" }, kind)).toEqual({ type: "steward", name: "nix-steward" });
+        expect(detailTopOf(route, { type: "topic", channel: "fleet" }, kind)).toEqual({ type: "topic" });
+        expect(detailTopOf(route, { type: "pane", sessionId: IDS.ares }, kind)).toEqual({ type: "other" });
+      }
+    }
+    // With none, an item's route shows an item, a chat's item a chat; an item the page has not read yet is an item.
+    expect([detailTopOf("item", null, "chat"), detailTopOf("item", null, "notice"), detailTopOf("item", null, null)]).toEqual([{ type: "chat" }, { type: "item" }, { type: "item" }]);
+    // Every other route has nothing on top of the detail, whatever kind is handed in beside it.
+    for (const route of ["stream", "history", "fleet", "health", "settings", "pair"] as const) {
+      expect([detailTopOf(route, null, null), detailTopOf(route, null, "chat")], route).toEqual([{ type: "none" }, { type: "none" }]);
+    }
+  });
+
+  it("theSelectionTellsItsListenersOnlyWhenTheRowSelectedChanges", () => {
+    const selection = new FleetSelection(), rows = fullRows(), told: (FleetRowTarget | null)[] = [];
+    expect(selection.selected.get()).toBeNull();
+    selection.selected.subscribe((target) => void told.push(target));
+    selection.select({ type: "session", id: IDS.andoria });
+    selection.select({ type: "session", id: IDS.andoria });                                     // the same row, in another object
+    selection.follow(rows, null);
+    selection.follow([], { type: "session", id: IDS.andoria });
+    expect(told).toEqual([{ type: "session", id: IDS.andoria }]);
+    selection.select({ type: "topic", channel: "fleet" });
+    selection.follow([], { type: "topic", channel: "fleet" });                                  // a topic's screen still shows its row's
+    selection.follow([], { type: "topic", channel: "nix-config" });
+    selection.select(null);
+    expect(told).toEqual([{ type: "session", id: IDS.andoria }, { type: "topic", channel: "fleet" }, null]);
+    // A session's row is not the steward's of the same letters, nor a session's detail a row's of another kind.
+    selection.select({ type: "steward", name: "nix-steward" });
+    selection.follow([], { type: "topic", channel: "nix-steward" });
+    expect(selection.selected.get()).toBeNull();
+  });
+
+  it("theInspectorIsAWideWindowsAndDrawsNoSecondPane", () => {
+    expect([inspectorOffered("three", "stream"), inspectorOffered("three", "item"), inspectorOffered("three", "fleet"), inspectorOffered("two", "item"), inspectorOffered("one", "stream")])
+      .toEqual([true, true, false, false, false]);
+    expect(inspectorShowsPane(IDS.ares, null)).toBe(true);
+    expect(inspectorShowsPane(IDS.ares, { type: "pane", sessionId: IDS.ares })).toBe(false);  // hera reads the session once every 2 s, not twice
+    expect(inspectorShowsPane(IDS.ares, { type: "pane", sessionId: IDS.andoria })).toBe(true);
+    expect(inspectorShowsPane(null, null)).toBe(false);
+  });
+
+  it("theInspectorIsOfferedOnNoOtherRouteAndItsPaneIsDrawnBesideEveryOtherScreen", () => {
+    for (const route of ["history", "fleet", "health", "settings", "pair"] as const) {
+      for (const layout of LAYOUTS) expect(inspectorOffered(layout, route), route + " " + layout).toBe(false);
+    }
+    for (const route of ["stream", "item"] as const) expect([inspectorOffered("one", route), inspectorOffered("two", route), inspectorOffered("three", route)], route).toEqual([false, false, true]);
+    // Only the pane of the very session inspected is a second read of it: its detail, a steward's and a topic are none.
+    expect([inspectorShowsPane(IDS.ares, { type: "session", id: IDS.ares }), inspectorShowsPane(IDS.ares, { type: "steward", name: "nix-steward" }),
+            inspectorShowsPane(IDS.ares, { type: "topic", channel: "fleet" })]).toEqual([true, true, true]);
+    expect(inspectorShowsPane(null, { type: "pane", sessionId: IDS.ares })).toBe(false);
+  });
+
+  // A wait that fails by anything but its abort rests on nothing either, and rejects nothing.
+  it("aWaitThatFailsRestsOnNothing", async () => {
+    const rest = new InspectorRest(), signal = new AbortController().signal;
+    await rest.rest(IDS.ares, () => Promise.reject(new Error("no timer")), signal);
+    expect([rest.rested.get(), rest.detailed(IDS.ares)]).toEqual([null, null]);
+    // A wait that ends after its signal aborted, as a sleep that does not listen to it would, rests on nothing.
+    const late = new AbortController();
+    await rest.rest(IDS.ares, () => { late.abort(); return Promise.resolve(); }, late.signal);
+    expect(rest.rested.get()).toBeNull();
+  });
+});
