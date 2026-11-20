@@ -804,7 +804,7 @@ test("aChatOpensAtItsFirstUnreadMessage", async ({ fresh }, info) => {
   }
 });
 
-test("focusingTheComposerAndSendingBringTheEndIntoSight", async ({ fresh }, info) => {
+test("focusingTheComposerBringsTheEndIntoSight", async ({ fresh }, info) => {
   const stage = await heldInALongChat(fresh, { says: null });
   const { page } = stage;
   try {
@@ -858,10 +858,11 @@ test("thePlaceIsKeptWhenEarlierMessagesComeAbove", async ({ fresh }, info) => {
   }
 });
 
-// The body is the plan's: a folded message opened where John reads. No
-// delivery line changes under it here; that a list away from its end is not
-// moved by what joins below is the cases' above.
-test("aShowMoreAboveAndADeliveryLineBelowLeaveTheReadingInPlace", async ({ fresh }, info) => {
+// A folded message opened where John reads, as the plan's body has it; the
+// name says what the body can fail for. No delivery line changes under it
+// here: that a list away from its end is not moved by what joins below is
+// the cases' above.
+test("aShowMoreWhereJohnReadsLeavesTheReadingInPlace", async ({ fresh }, info) => {
   const phone = isPhone(info);
   // The fourth of the test's own messages has twenty lines, which the list folds: it is not the agent's newest.
   const tall = 3;
