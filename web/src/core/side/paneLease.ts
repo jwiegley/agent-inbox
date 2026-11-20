@@ -1,0 +1,306 @@
+// One pane view for the device (the design, 7.8; C3.2): a view at 2 s spends
+// the device's whole budget of pane reads, so two would meet hera's 429 for
+// good. The view that polls holds the exclusive lock `pane`, which every tab
+// and window of the browser shares; any other view polls nothing and draws
+// the other-window line, until Show it here asks for the pane over the
+// channel. Natively one app had one pane view: this is new with the design.
+//
+// A tab has one lease (the session's), and a view of that tab is a viewer of
+// it. The lease's rule:
+// 1. `enter(v)`: `v` wants to poll. Where this tab holds the lock for
+//    another viewer `w`, `w`'s signal is aborted, `w` is told
+//    `refused("here")`, and `v` is granted under the same hold, with the
+//    hand-over's wait. Else the tab asks for the lock without waiting:
+//    refused, `v` is told `refused("elsewhere")`; granted, `v` is told
+//    `granted(signal, 0)`, and the lock is held until the tab lets it go
+//    (rules 2, 4 and 5). Two viewers that ask before the answer came share
+//    the one request. A viewer that left while the answer was on its way is
+//    told nothing, and a lock granted for nobody is let go at once.
+// 2. `leave(v)`: `v` wants no more, and is told nothing. Where `v` holds,
+//    its signal is aborted; the viewer of this tab that was displaced last
+//    and still wants is then granted under the same hold, with the
+//    hand-over's wait, and where there is none the lock is let go.
+// 3. `takeOver(v)`: Show it here. Where this tab holds, as `enter`. Else the
+//    tab posts `{"t":"pane","op":"take"}` on the channel and asks for the
+//    lock, waiting for it; until it comes `v` stays refused, and so is any
+//    viewer that enters meanwhile, with no asking of its own. A tab keeps at
+//    most one waiting request: a second take-over while one waits posts
+//    again and changes only who is wanted.
+// 4. A tab that hears `{"t":"pane","op":"take"}` while it holds the lock
+//    aborts its holder's signal, tells every viewer it has
+//    `refused("elsewhere")`, and lets the lock go. A tab that does not hold
+//    ignores it, and so does every tab for a message of any other shape.
+// 5. `stop()`: the pairing ended. As `leave` for every viewer, whoever holds
+//    or waits; the subscription to the channel ends, and a viewer that asks
+//    afterwards is told nothing.
+//
+// So, while a tab holds the lock, the viewer that asked last reads and every
+// other viewer of the tab has been told `here`; while it does not, every
+// viewer whose answer has come has been told `elsewhere`.
+//
+// The hand-over's wait keeps the device's captures a second apart (C3.2:
+// never two within a second), whoever read last: a viewer granted where
+// another view may just have read waits that long before its first read.
+//
+// What a viewer throws when it is told is handed to `onFault` and stops
+// nothing: the next viewer is told, and the lock is let go, all the same. A
+// request the browser refuses is handed there too, and leaves the pane not
+// this tab's to read: its viewers are told `elsewhere`, since a tab that
+// cannot ask for the lock cannot know that no other view reads.
+//
+// Where the browser has no Web Locks every request is granted at once
+// (src/ports.ts), so each tab polls by itself there, as it would without
+// this coordination.
+import { LOCK_PANE } from "../ports";
+import type { ChannelPort, LockPort } from "../ports";
+import type { JsonValue } from "../wire/json";
+
+// How long a viewer that takes the pane from another view waits before its first read.
+export const PANE_HANDOVER_MS = 1_000;
+
+// A view that wants to poll a pane, as its tab's lease tells it of its turn.
+// - granted: the pane is this view's to read until `signal` aborts, the
+//   first read `firstWaitMs` from now.
+// - refused: another view reads: one of this tab (`here`), under which this
+//   view shows nothing, or one of another window (`elsewhere`), which this
+//   view says, and offers Show it here. Its signal, where it had one, has
+//   aborted by then.
+export interface PaneViewer { granted(signal: AbortSignal, firstWaitMs: number): void; refused(by: "here" | "elsewhere"): void }
+
+// What a lease is handed.
+// - locks, channel: the browser's locks and the channel `inbox`, shared by
+//   its tabs and windows.
+// - onFault: handed what a viewer throws when it is told, and what a
+//   browser that refuses a request rejects with.
+export interface PaneLeaseDeps { locks: LockPort; channel: ChannelPort; onFault?: (error: unknown) => void }
+
+// A viewer that wants, and what it was told last; null until its first answer has come.
+interface Wanter { readonly viewer: PaneViewer; told: "granted" | "here" | "elsewhere" | null }
+
+// Whether `message`, as another tab posted it, asks for the pane: `{"t":"pane","op":"take"}`.
+function isTake(message: JsonValue): boolean {
+  if (typeof message !== "object" || message === null || Array.isArray(message)) return false;
+  return message["t"] === "pane" && message["op"] === "take";
+}
+
+export class PaneLease {
+  readonly #deps: PaneLeaseDeps;
+  readonly #unsubscribe: () => void;
+  // The viewers of this tab that want to poll, in the order they asked last: the last one is whom the tab polls for.
+  #wanting: Wanter[] = [];
+  // The viewer granted, and the end of its turn; null while nobody of this tab reads.
+  #holder: { readonly wanter: Wanter; readonly turn: AbortController } | null = null;
+  // Lets the lock go: it resolves the promise the lock's callback returned. Null while the tab does not hold the lock.
+  #release: (() => void) | null = null;
+  // The request on its way, at most one: whether it waits for the lock (a take-over's) or not (an entering's), and its answer's coming.
+  #request: { readonly waits: boolean; readonly answered: Promise<void> } | null = null;
+  #stopped = false;
+
+  constructor(deps: PaneLeaseDeps) {
+    this.#deps = deps;
+    this.#unsubscribe = deps.channel.subscribe((message) => {
+      if (isTake(message)) this.#taken();
+    });
+  }
+
+  // `viewer` wants to poll (rule 1). Resolves once it has been told, or has
+  // left; it never rejects.
+  enter(viewer: PaneViewer): Promise<void> {
+    if (this.#stopped) return Promise.resolve();
+    this.#wants(viewer);
+    if (this.#release !== null || this.#request?.waits === true) {
+      // Held here, or awaited from elsewhere: there is nothing to ask.
+      this.#arrange(PANE_HANDOVER_MS);
+      return Promise.resolve();
+    }
+    return this.#request?.answered ?? this.#ask(false);
+  }
+
+  // `viewer` wants no more: it was closed, hidden or purged (rule 2).
+  leave(viewer: PaneViewer): void {
+    const at = this.#wanting.findIndex((wanter) => wanter.viewer === viewer);
+    if (at < 0) return;
+    const [left] = this.#wanting.splice(at, 1);
+    const was = this.#holder;
+    try {
+      if (was !== null && was.wanter === left) {
+        this.#holder = null;
+        was.turn.abort();
+      }
+    } finally {
+      if (this.#release !== null) this.#arrange(PANE_HANDOVER_MS);
+    }
+  }
+
+  // Show it here, for `viewer` (rule 3). Resolves once the tab's request has
+  // been answered and `viewer` told, or at once where the tab holds; it
+  // never rejects. It may never resolve: a lock nobody lets go never comes.
+  async takeOver(viewer: PaneViewer): Promise<void> {
+    if (this.#stopped) return;
+    this.#wants(viewer);
+    // An entering's answer first: where the lock came with it there is nothing to take.
+    while (this.#request !== null && !this.#request.waits) await this.#request.answered;
+    if (this.#stopped || !this.#wanting.some((wanter) => wanter.viewer === viewer)) return;
+    if (this.#release !== null) {
+      this.#arrange(PANE_HANDOVER_MS);
+      return;
+    }
+    this.#deps.channel.post({ t: "pane", op: "take" });
+    const answered = this.#request?.answered ?? this.#ask(true);
+    // A viewer that was told nothing yet learns where the pane is.
+    this.#arrange(PANE_HANDOVER_MS);
+    await answered;
+  }
+
+  // The pairing ended (rule 5).
+  stop(): void {
+    if (this.#stopped) return;
+    this.#stopped = true;
+    this.#wanting = [];
+    try {
+      this.#unsubscribe();
+    } finally {
+      this.#letGo();
+    }
+  }
+
+  // `viewer` is the one that asked last: the last of those that want, with what it was told kept.
+  #wants(viewer: PaneViewer): void {
+    const at = this.#wanting.findIndex((wanter) => wanter.viewer === viewer);
+    const wanter = at < 0 ? { viewer, told: null } : this.#wanting.splice(at, 1)[0];
+    if (wanter !== undefined) this.#wanting.push(wanter);
+  }
+
+  // Asks for the lock, waiting for it or not, and resolves once the answer
+  // has come and the viewers have been told. The lock's callback returns a
+  // promise that the lease resolves when it lets go, so the lock is held
+  // exactly as long as `#release` stands.
+  #ask(waits: boolean): Promise<void> {
+    let told: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      told = resolve;
+    });
+    const mine = { waits, answered };
+    this.#request = mine;
+    this.#deps.locks
+      .request(LOCK_PANE, waits ? { mode: "exclusive" } : { mode: "exclusive", ifAvailable: true }, (granted) => {
+        if (this.#request === mine) this.#request = null;
+        try {
+          return this.#answered(granted, waits ? PANE_HANDOVER_MS : 0);
+        } finally {
+          told();
+        }
+      })
+      // A browser that refuses the request holds nothing for the tab: the pane is not this tab's to read.
+      .catch((error: unknown) => {
+        if (this.#request === mine) this.#request = null;
+        this.#fault(error);
+        if (this.#release === null && this.#request === null) this.#arrange(0);
+        told();
+      });
+    return answered;
+  }
+
+  // The lock's answer, and what the lock's callback returns: a promise that
+  // resolves when the tab lets the lock go, at once where the lock did not
+  // come. A lock that comes when nobody wants it any more is let go in the
+  // arranging, before the promise is returned.
+  #answered(granted: boolean, firstWaitMs: number): Promise<void> {
+    if (!granted) {
+      this.#arrange(0);
+      return Promise.resolve();
+    }
+    return new Promise<void>((release) => {
+      this.#release = release;
+      this.#arrange(firstWaitMs);
+    });
+  }
+
+  // Another tab asked for the pane (rule 4).
+  #taken(): void {
+    const release = this.#release, was = this.#holder;
+    if (release === null) return;
+    this.#release = null;
+    this.#holder = null;
+    try {
+      was?.turn.abort();
+      this.#arrange(0);
+    } finally {
+      release();
+    }
+  }
+
+  // Ends the holder's turn, where there is one, and lets the lock go, where the tab holds it.
+  #letGo(): void {
+    const release = this.#release, was = this.#holder;
+    this.#release = null;
+    this.#holder = null;
+    try {
+      was?.turn.abort();
+    } finally {
+      release?.();
+    }
+  }
+
+  // Tells the viewers what the tab's hold means for each, one at a time and
+  // each only what it has not been told: without the lock, that the pane is
+  // elsewhere; with it, the holder's turn ended where another viewer asked
+  // last, every viewer but the last told `here`, and the last one granted,
+  // its first read `firstWaitMs` from now. With the lock and nobody who
+  // wants, the lock is let go. What a viewer was told is noted before it is
+  // told, so that whatever it does when told, entering or leaving among it,
+  // finds the lease in order and is not undone here.
+  #arrange(firstWaitMs: number): void {
+    for (;;) {
+      if (this.#release === null) {
+        const untold = this.#wanting.find((wanter) => wanter.told !== "elsewhere");
+        if (untold === undefined) return;
+        untold.told = "elsewhere";
+        this.#tell(() => untold.viewer.refused("elsewhere"));
+        continue;
+      }
+      const last = this.#wanting.at(-1);
+      if (last === undefined) {
+        this.#letGo();
+        return;
+      }
+      const was = this.#holder;
+      if (was !== null && was.wanter !== last) {
+        this.#holder = null;
+        was.turn.abort();
+        continue;
+      }
+      const displaced = this.#wanting.find((wanter) => wanter !== last && wanter.told !== "here");
+      if (displaced !== undefined) {
+        displaced.told = "here";
+        this.#tell(() => displaced.viewer.refused("here"));
+        continue;
+      }
+      if (was !== null) return;
+      const turn = new AbortController();
+      this.#holder = { wanter: last, turn };
+      last.told = "granted";
+      this.#tell(() => last.viewer.granted(turn.signal, firstWaitMs));
+    }
+  }
+
+  // Tells a viewer, and hands what it throws to `onFault`.
+  #tell(telling: () => void): void {
+    try {
+      telling();
+    } catch (error) {
+      this.#fault(error);
+    }
+  }
+
+  // Hands `error` to `onFault`. What `onFault` itself throws goes nowhere:
+  // it is the last place a fault is told, and nothing thrown there may keep
+  // a viewer from its answer or the lock from its release.
+  #fault(error: unknown): void {
+    try {
+      this.#deps.onFault?.(error);
+    } catch {
+      // Nowhere is left to tell it.
+    }
+  }
+}
