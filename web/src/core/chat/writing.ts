@@ -44,6 +44,10 @@
 //   press decides. A pointer that was lifted, or cancelled, is down no
 //   longer, and a blur nothing caused, as when the window loses the focus
 //   and at Escape's, ends writing.
+// - One pointer is noted, the last that came down. A lift may be told by no
+//   one, as one outside the page: the pointer noted is forgotten at the next
+//   press, which is noted in its place, and when the composer takes the
+//   focus, through which no held press on a control passes.
 // - A chat that takes no text has no composer, and is not written in: asked
 //   in each drawing, that ends writing.
 //
@@ -83,13 +87,14 @@ export class Writing {
     return this.#writing;
   }
 
-  // The focus went to `part`: into the composer, John writes; elsewhere, he
-  // writes no longer, unless a pointer is down on the bottom or on a write
-  // control of the list; to the bottom or a write control of the list,
-  // nothing changes.
+  // The focus went to `part`: into the composer, John writes, and no
+  // pointer is noted as down any longer; elsewhere, he writes no longer,
+  // unless a pointer is down on the bottom or on a write control of the
+  // list; to the bottom or a write control of the list, nothing changes.
   focused(part: ChatPart): void {
     if (part === "composer") {
       this.#composerFocused = true;
+      this.#down = null;
       this.#set(true);
     } else if (part === "elsewhere" && !keeps(this.#down)) {
       this.#set(false);
@@ -103,8 +108,9 @@ export class Writing {
     if ((to === "elsewhere" || to === null) && !keeps(this.#down)) this.#set(false);
   }
 
-  // A pointer came down on `part`: it is noted until the pointer is lifted,
-  // and a press elsewhere ends writing where the composer has not the focus.
+  // A pointer came down on `part`: it is noted, in place of any noted
+  // before it, until the pointer is lifted, and a press elsewhere ends
+  // writing where the composer has not the focus.
   pressed(part: ChatPart): void {
     this.#down = part;
     if (part === "elsewhere" && !this.#composerFocused) this.#set(false);

@@ -229,6 +229,41 @@ describe("whether John writes in a chat", () => {
     expect(own.writing.drawn(true)).toBe(false);
   });
 
+  // The residual round's E3: a pointer lifted outside the page is heard by no one, and one lifted outside the chat's root
+  // only by the window (the screen's own listeners). A press whose lift was never told must not stay noted as down, the
+  // more so as a held press keeps writing through a blur and a focus (E1): the panels would stay collapsed, with no
+  // field focused, through the blur nothing caused.
+  it("aPressWhoseLiftWasNeverToldIsForgottenAtTheComposersFocusAndAtTheNextPress", () => {
+    for (const part of KEPT) {
+      // The composer takes the focus again, as by its key: no held press on a control passes through the composer's focus.
+      const focused = begun();
+      focused.writing.pressed(part);
+      focused.writing.blurred(part);
+      focused.writing.focused(part);
+      focused.writing.focused("composer");
+      focused.writing.blurred(null);
+      expect([part, "focus", focused.writing.drawn(true), focused.told()]).toEqual([part, "focus", false, 1]);
+      // The same for the blur to the list and the focus on it, which a held press would have kept writing through.
+      const listed = begun();
+      listed.writing.pressed(part);
+      listed.writing.focused("composer");
+      listed.writing.blurred("elsewhere");
+      expect([part, "list", listed.writing.drawn(true), listed.told()]).toEqual([part, "list", false, 1]);
+      // A new press is the one pointer noted: the press before it is down no longer, whatever it was on.
+      const pressed = begun();
+      pressed.writing.pressed(part);
+      pressed.writing.pressed("elsewhere");
+      expect([part, "press", pressed.writing.drawn(true), pressed.told()]).toEqual([part, "press", true, 0]);
+      pressed.writing.blurred(null);
+      expect([part, "press", pressed.writing.drawn(true), pressed.told()]).toEqual([part, "press", false, 1]);
+      const inField = begun();
+      inField.writing.pressed(part);
+      inField.writing.pressed("composer");
+      inField.writing.blurred(null);
+      expect([part, "field", inField.writing.drawn(true), inField.told()]).toEqual([part, "field", false, 1]);
+    }
+  });
+
   // m4: a chat that needs the pane has no composer, and a chat before its model has none yet. The rule is asked in each
   // drawing, and it ends writing: the composer that comes back is not written in until it takes the focus.
   it("aChatThatTakesNoTextIsNotWrittenIn", () => {

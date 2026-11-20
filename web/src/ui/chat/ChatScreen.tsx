@@ -62,8 +62,8 @@
 //   session's chat, asked in each drawing with whether the chat takes text.
 //   The screen tells it where the focus went and where a pointer came down,
 //   each by the part of the chat it landed on (part.ts), when a pointer was
-//   lifted, and what took the focus the composer lost; it says of itself
-//   only what the record answers;
+//   lifted, in the screen or anywhere else of the window, and what took the
+//   focus the composer lost; it says of itself only what the record answers;
 // - what stands over the chat (chat/over.ts): the confirmation hera asks
 //   for, which the model opens and this screen draws while core's record
 //   says so, and which is cancelled when the root is covered, and when hera
@@ -326,6 +326,18 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const takesText = view !== null && view.bottom.type !== "needsPane";
   void signalOf(writing.changes).value;
   const johnWrites = writing.drawn(takesText);
+  // A pointer lifted, or cancelled, outside the chat's root: the window
+  // hears it for as long as this screen stands, and the record is told, as
+  // the root tells it of a lift inside.
+  useEffect(() => {
+    const lifted = (): void => writing.released();
+    window.addEventListener("pointerup", lifted);
+    window.addEventListener("pointercancel", lifted);
+    return () => {
+      window.removeEventListener("pointerup", lifted);
+      window.removeEventListener("pointercancel", lifted);
+    };
+  }, [writing]);
 
   // The questions pinned over the composer, as their list shows them in this drawing: the list is this screen's, for the model drawn.
   const pinned = usePinnedQuestions({ app: props.app, session, model, writing: johnWrites, now, timeZone, size: props.size });

@@ -748,7 +748,14 @@ describe("the chat's pinned bottom", () => {
     expect(screen).toContain("writing={johnWrites}");
     expect(screen).not.toMatch(/useSignal\(false\)|writing\.value/);
     expect(screen.match(/new Writing\(/g)).toHaveLength(1);
-    expect(screen.match(/writing\.(focused|pressed|released|blurred|drawn)\(/g)).toHaveLength(5);
+    // A pointer lifted outside the chat's root is heard on the window for as long as the screen stands, and the record is told
+    // of it as of a lift inside (the residual round's E3): the listeners are put on and taken off together, for the record in force.
+    expect(screen).toMatch(new RegExp("useEffect\\(\\(\\) => \\{\\n\\s+const lifted = \\(\\): void => writing\\.released\\(\\);\\n"
+      + '\\s+window\\.addEventListener\\("pointerup", lifted\\);\\n\\s+window\\.addEventListener\\("pointercancel", lifted\\);\\n'
+      + '\\s+return \\(\\) => \\{\\n\\s+window\\.removeEventListener\\("pointerup", lifted\\);\\n\\s+window\\.removeEventListener\\("pointercancel", lifted\\);\\n'
+      + "\\s+\\};\\n\\s+\\}, \\[writing\\]\\);"));
+    expect(screen.match(/window\.(add|remove)EventListener\(/g)).toHaveLength(4);
+    expect(screen.match(/writing\.(focused|pressed|released|blurred|drawn)\(/g)).toHaveLength(6);
     // One record of the bottom's writes and one of what stands over the chat, for a session's chat, each let go with the screen.
     for (const made of ["new BottomWrites()", "new ChatOver<HTMLElement>(session.purges, {"]) expect(screen, made).toContain(made);
     for (const gone of ["useEffect(() => () => writes.gone(), [writes]);", "useEffect(() => () => over.gone(), [over]);"]) expect(screen, gone).toContain(gone);
