@@ -1153,3 +1153,112 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
     });
   });
 });
+
+describe("the questions a caller lists by a source of its own", () => {
+  // The dashboard plan's pre-flight (E13). A session's and a steward's detail
+  // draw their open items as these same questions, listed by the caller
+  // (`refreshFrom`) where a chat lists those its asker pins: the source is
+  // handed the items last listed and gives those to list now, each as the
+  // session holds it. Everything after the source is the one path: the whole
+  // copies, the version on screen, the wait, and what answers.
+  const NOTICE = "page:0123456789abcdef0123456789abcdef";
+  const notice = (): Item => item("notice-stall", { context: null });
+
+  // The session's own snapshots of `ids`, in that order, less those it holds none of: what a caller's source lists.
+  const held = (ids: readonly string[]): Item[] => ids.flatMap((id) => {
+    const stored = session.stored(id);
+    return stored === null ? [] : [stored];
+  });
+
+  it("nothingIsDrawnBeforeASourceIsSet", async () => {
+    questions.takeNewVersion(POLL);
+    questions.forgetPositronText();
+    await session.changed(change({ items: [POLL], unread: [POLL] }));
+    await settle();
+    expect([questions.view.get(), readsOf(POLL), clock.pending]).toEqual([[], 0, 0]);
+  });
+
+  it("aCallersSourceListsItsItemsInItsOrderEachOnTheOnePath", async () => {
+    await synced([chatItem(), poll(), permission(), notice()]);
+    f.on("GET", wholeOf(NOTICE), whole("notice-stall", "THE NOTICE'S CONTEXT"));
+    // The caller's own order, and a notice among them, which no chat pins.
+    const handed: string[][] = [];
+    const source = (ids: readonly string[]) => (drawn: readonly Item[]): Item[] => {
+      handed.push(drawn.map((one) => one.id));
+      return held(ids);
+    };
+    questions.refreshFrom(source([NOTICE, PERMISSION, POLL, "qna:000000000001"]));
+    expect(questions.view.get().map((q) => [q.id, q.screen.bar.type, q.collapsed, q.waits])).toEqual(
+      [[NOTICE, "notice", null, true], [PERMISSION, "options", null, true], [POLL, "options", null, true]]);
+    await settle();
+    expect([readsOf(NOTICE), readsOf(PERMISSION), readsOf(POLL)]).toEqual([1, 1, 1]);
+    expect(questions.view.get().map((q) => q.screen.content.context)).toEqual(["THE NOTICE'S CONTEXT", "THE DIALOG'S CONTEXT", "THE POLL'S CONTEXT"]);
+    // The source is asked at every drawing, and handed what was listed last: nothing at first, then its own list.
+    expect([handed[0], handed.slice(1).every((ids) => ids.join() === [NOTICE, PERMISSION, POLL].join()), handed.length > 1]).toEqual([[], true, true]);
+    handed.length = 0;
+    questions.refreshFrom(source([POLL]));
+    expect(handed).toEqual([[NOTICE, PERMISSION, POLL]]);
+    expect(bars()).toEqual([[POLL, "options"]]);
+    // The one path after the source: a tap inside the wait sends nothing, and one after it answers the version on screen.
+    f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+    expect([only().waits, await questions.tapOption(POLL, "1")]).toEqual([true, null]);
+    await clock.advance(SETTLE_MS);
+    expect((await questions.tapOption(POLL, "1"))!.type).toBe("held");
+    expect(sentBody(-1)).toMatchObject({ choice: "1", path: "screen", display_digest: POLL_DIGEST });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("aCallersSourceNeverCollapsesAPanelAndTheChatsRuleStandsAfterIt", async () => {
+    const chat = chatItem();
+    // John writes in the chat: its panel is collapsed.
+    questions.refresh(chat, true);
+    await settle();
+    expect([only().collapsed, readsOf(POLL)]).toEqual([{ command: null, wholeQuestion: false }, 1]);
+    // A caller's source knows no writing: the panel is whole.
+    questions.refreshFrom(() => held([POLL]));
+    expect([only().id, only().collapsed]).toEqual([POLL, null]);
+    // hera's word that the poll changed draws by the source that stands, with no one's refresh.
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
+    await session.changed(change({ items: [POLL], unread: [POLL] }));
+    await settle();
+    expect([only().collapsed, only().screen.content.context, readsOf(POLL)]).toEqual([null, "THE POLL'S LATER CONTEXT", 2]);
+    // The chat's own rule, as before: those its asker pins, collapsed while he writes.
+    questions.refresh(chat, true);
+    expect([only().id, only().collapsed]).toEqual([POLL, { command: null, wholeQuestion: false }]);
+  });
+
+  describe("Mark read", () => {
+    const READ = wholeOf(NOTICE) + "/read";
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+
+    beforeEach(async () => {
+      await synced([chatItem(), poll(), notice(), item("c17-positron", { context: null })]);
+      f.on("GET", wholeOf(NOTICE), whole("notice-stall", "THE NOTICE'S CONTEXT"));
+      f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options }));
+      f.on("POST", READ, { status: 202, json: { ...ACCEPTED, hold_id: H, op: "read", target: NOTICE } });
+    });
+
+    // A notice's Next on a detail: the item is marked read on the version on screen, a held write of the flow's, with its line and Undo on the strip.
+    it("aNoticeIsMarkedReadOnTheVersionOnScreen", async () => {
+      questions.refreshFrom(() => held([NOTICE, POLL]));
+      await settle();
+      await clock.advance(SETTLE_MS);
+      expect(await questions.markRead(NOTICE)).toEqual({ type: "held", holdId: H });
+      expect([posts().map((r) => r.path), new TextDecoder().decode(posts()[0]!.body)]).toEqual([[READ], "{\"hold_ms\":3000,\"read\":true,\"reason\":\"read\"}"]);
+      expect(session.flow.strip.get()).toMatchObject({ text: "Marked read \u00B7 director \u00B7 Undo", undoable: true });
+    });
+
+    // It refuses exactly where a tap on an option does: inside the wait, for an item the view does not list, while the version is withheld, and once the list is closed.
+    it("nothingIsMarkedReadWhereATapWouldAnswerNothing", async () => {
+      questions.refreshFrom(() => held([NOTICE, POSITRON]));
+      await settle();
+      expect([only2()[0].waits, await questions.markRead(NOTICE)]).toEqual([true, null]);
+      await clock.advance(SETTLE_MS);
+      // The poll is not listed; the Positron poll is withheld, the page being hidden.
+      expect([only2()[1].shown, await questions.markRead(POLL), await questions.markRead(POSITRON), await questions.markRead("qna:000000000001")]).toEqual([null, null, null, null]);
+      questions.close();
+      expect(await questions.markRead(NOTICE)).toBeNull();
+      expect(posts()).toEqual([]);
+    });
+  });
+});
