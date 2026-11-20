@@ -16,9 +16,10 @@
 // a tap is a value nothing else can make is the compiler's to judge:
 // test/types/tap.typetest.ts, compiled by test/policy/types.test.ts.
 import { describe, expect, it } from "vitest";
-import { DrawnList, newestAgentMessageId } from "../../../src/core/chat/drawn";
+import { DrawnList, newestAgentFace, newestAgentMessageId } from "../../../src/core/chat/drawn";
 import { chatEntries } from "../../../src/core/chat/entries";
 import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
+import { isAgentMessageId } from "../../../src/core/wire/ids";
 import { handover, tapOf } from "../../support/chat";
 
 // The chat of ChatModelContractTests.swift, and its zone.
@@ -162,5 +163,18 @@ describe("the record of what was drawn, what the cases above leave open", () => 
     expect(tapOf(handover.slice(0, 3))).toEqual({ shown_message_id: "m-2002" });
     expect(tapOf([])).toEqual({ shown_message_id: null });
     expect(Object.isFrozen(tapOf(handover))).toBe(true);
+  });
+
+  // The fix wave's W8: the chat's model judges a move of its bottom by what a
+  // tap would name. It reads that here, as a text to compare, so that the
+  // name itself is read in this file alone (the scan `shown-name`), and the
+  // text is no id a request could carry.
+  it("the face of what a tap would name says the same message, and is no id", () => {
+    const face = (ms: ChatMessage[]) => newestAgentFace(chatEntries(ms, "UTC"));
+    expect([face(handover), face(handover.slice(0, 3)), face([handover[2]!]), face([])]).toEqual(["agent:m-2004", "agent:m-2002", "none", "none"]);
+    for (const listed of [handover, handover.slice(0, 3), handover.slice(0, 1)]) expect(face(listed)).toBe("agent:" + String(tapOf(listed).shown_message_id));
+    // What no tap names has no face either: an agent message out of the field's form is not passed over for an older one.
+    expect(face([message("m-5", 5, { at: time(1) }), message("m-06", 6, { at: time(2) })])).toBe("none");
+    expect([face(handover), face([])].map((text) => isAgentMessageId(text))).toEqual([false, false]);
   });
 });

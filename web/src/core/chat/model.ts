@@ -134,7 +134,7 @@ import { isHerasOwn } from "../wire/refusal";
 import type { Refusal } from "../wire/refusal";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
-import { newestAgentMessageId } from "./drawn";
+import { newestAgentFace } from "./drawn";
 import type { ShownAtTap } from "./drawn";
 import { chatEntries, firstUnread, ordered, showsAHold } from "./entries";
 import type { ChatEntry } from "./entries";
@@ -1593,12 +1593,13 @@ export class ChatModel {
 
   // What a move of the bottom is judged by: of `view`, whether the chat is
   // listed, which control stands under the composer, the chips' words, and
-  // the newest agent message it lists, by the very function a tap names one
-  // by (drawn.ts), null while the chat is not listed: a chip and a quick
-  // reply answer that message's question, so one that joins is a move,
-  // while a newer `rev` of the same one and a message of John's are none;
+  // the newest agent message it lists, as drawn.ts says it of what a tap
+  // would name (`newestAgentFace`), none while the chat is not listed: a
+  // chip and a quick reply answer that message's question, so one that
+  // joins is a move, while a newer `rev` of the same one and a message of
+  // John's are none;
   // and how many sends were taken, each of which is a move by itself.
   #faceOf(view: Omit<ChatView, "waits">): string {
-    return JSON.stringify([view.listed, view.bottom.type, view.quickReplies, newestAgentMessageId(view.entries), this.#ownMoves]);
+    return JSON.stringify([view.listed, view.bottom.type, view.quickReplies, newestAgentFace(view.entries), this.#ownMoves]);
   }
 }

@@ -55,6 +55,18 @@ export function newestAgentMessageId(entries: readonly ChatEntry[]): string | nu
   return null;
 }
 
+// What a tap on a chat that lists `entries` would name, as a text to compare
+// and nothing else: the chat's model judges a move of its bottom by it
+// (model.ts), read here by the very function a tap names a message by, so
+// that the two never part. It is no message's `shown_message_id`: it has no
+// id's form, so that hera would refuse a request that carried it as
+// `malformed`; a send is handed the tap's value, which only the record below
+// makes.
+export function newestAgentFace(entries: readonly ChatEntry[]): string {
+  const id = newestAgentMessageId(entries);
+  return id === null ? "none" : "agent:" + id;
+}
+
 // The record of what the chat's list last committed to the DOM (7.7 point 2).
 export class DrawnList {
   // The entries last committed, in a list of the record's own.
