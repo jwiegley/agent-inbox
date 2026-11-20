@@ -16,8 +16,10 @@
 // he no longer does.
 //
 // Send takes a press only while the bottom offers it, and is drawn waiting
-// while a send of the bottom's is under way. Its press is handed in whole:
-// the listener that takes what the list had drawn, first (tap.ts).
+// while a send of the bottom's is under way, and while core says that Send
+// itself waits: the model has just joined a text to one the composer held
+// (chat/model.ts). Its press is handed in whole: the listener that takes
+// what the list had drawn, first (tap.ts).
 //
 // It is a function of its props and keeps nothing.
 import type { Ref, VNode } from "preact";
@@ -32,6 +34,8 @@ export interface ComposerProps {
   sendable: boolean;
   // A write of the bottom's own is under way.
   sending: boolean;
+  // Send waits, as the model's view says: a text was just joined to one the composer held.
+  sendWaits: boolean;
   // The field's element, for the screen that puts the focus in it and takes it out.
   fieldRef?: Ref<HTMLTextAreaElement>;
   // John's edit of the field: hands the model the field's text, and gives back what the model kept of it.
@@ -57,7 +61,7 @@ export function Composer(props: ComposerProps): VNode {
     <div class="chat-compose">
       <textarea class="field" data-testid="composer" rows={composerRows(props.draft)} value={props.draft} aria-label={name} ref={props.fieldRef}
         onInput={typed} onFocus={props.onFocus} onBlur={props.onBlur} />
-      <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable} busy={props.sending} onClick={props.onSend}>{L.send}</Button>
+      <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable} busy={props.sending || props.sendWaits} onClick={props.onSend}>{L.send}</Button>
     </div>
   );
 }

@@ -34,7 +34,7 @@ const LIST = ["Go ahead", "Not now", "Show me the whole diff before you commit"]
 function view(over: Partial<ChatView> = {}): ChatView {
   return { id: "chat:e6f7a8b9-1794060000", title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false,
     entries: chatEntries(handover, "UTC"), firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null,
-    leaveTitle: "Done for now", waits: false, ...over };
+    leaveTitle: "Done for now", waits: false, sendWaits: false, ...over };
 }
 
 // John's message of the handover chat in the state `state`.

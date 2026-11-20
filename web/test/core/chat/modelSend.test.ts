@@ -44,6 +44,10 @@
 //   does not list it comes back to the composer (the fix wave's W4): where a
 //   test takes such a message out of the outbox by hand, as after another
 //   window's send, hera's page lists it.
+// - Send waits a settle time of its own after the model joined a text to one
+//   the composer held, a text that came back before what John had typed (the
+//   fix wave's W7): where a test sends straight after such a join, it moves
+//   the clock on first.
 // - The connection's line is the session's to compose (D13), and is stubbed.
 // - John's own edit of the composer is `typed`, where the Swift sets `draft`.
 // - A text that stays with John after a send that may have reached hera, and
@@ -1268,6 +1272,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect(await held(model)).toEqual(["Keep it greppable.\nn", NOT_SENT, "Keep it greppable.\nn"]);
     f.on("POST", TALK_POST, accepted(H, TALK));
     model.typed("Keep it greppable.");
+    await settled();                                                  // the text was joined to what he typed: Send waits its time (W7)
     await model.send(tap(model));
     expect([posts().length, sentBody(-1).message_id]).toEqual([1, M]);
   });
@@ -1331,7 +1336,9 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
       "Second thought."]);
     await settle();
     expect(await drafts.get(TALK)).toBe("Keep it greppable.");
-    // Between two line feeds: a text came back before it, and John typed a line after it.
+    // Between two line feeds: a text came back before it, and John typed a line after it. Each text here came back into
+    // a composer that held text, after which Send waits its time (W7): the clock is moved on before the next send.
+    await settled();
     model.typed("");
     const second = gate("POST", TALK_POST, accepted(G, TALK));
     model.typed("Third thought.");
@@ -1343,6 +1350,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await again;
     expect([view(model).draft, view(model).line, sentBody(-1).text]).toEqual(["And small.\nAnd one more.", NOT_SENT, "Third thought."]);
     // Kept by the outbox, the same: the returned text stays, and goes again under the id it came back with.
+    await settled();
     const lost = gate("POST", TALK_POST, { fail: true });
     model.typed("Fourth thought.");
     const keeping = model.send(tap(model));
@@ -1352,6 +1360,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await keeping;
     expect([view(model).draft, (await outbox.all()).map((entry) => entry.text)]).toEqual(["Came back.", ["Fourth thought."]]);
     // Words that stand as no whole line of the composer are left where they are, as before.
+    await settled();
     model.typed("");
     const fourth = gate("POST", TALK_POST, accepted(H2, TALK));
     model.typed("Done?");
@@ -1375,9 +1384,10 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     lost.open();
     await chip;
     expect(view(model)).toMatchObject({ draft: "Yes\ntyped since", line: NOT_SENT, bottom: { type: "send" } });
-    // The word alone, sent by hand, goes under the id it kept.
+    // The word alone, sent by hand, goes under the id it kept, once Send has waited its time after the join (W7).
     model.typed("Yes");
     f.on("POST", POST, accepted(H, CHAT));
+    await settled();
     await model.send(tap(model));
     expect([sentBodies().map((body) => body.message_id), view(model).draft]).toEqual([[M, M], ""]);
     await settle();
@@ -1454,6 +1464,114 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     expect(model.still.until).toBe(until);
     await model.sendQuickReply("Yes", tap(model));
     expect([posts().length, sentBody(-1).shown_message_id]).toEqual([1, "m-2004"]);
+  });
+
+  // The plan's chat, listed and settled, with `typed` in its composer as John's own typing.
+  async function writing(typed: string): Promise<ChatModel> {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    model.typed(typed);
+    expect(view(model)).toMatchObject({ draft: typed, bottom: { type: "send" }, waits: false, sendWaits: false });
+    return model;
+  }
+
+  // W7: a text that comes back into a composer that holds text changes nothing of what stands under the composer, but the
+  // composer grows by its lines and every pinned panel rises with it: the bottom moved. And Send would send the joined
+  // text, words John has not seen come back, under a new id: Send waits a settle time of its own.
+  it("aTextPutBackIntoAComposerThatHoldsTextMovesTheBottomAndHoldsSend", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    f.on("POST", "/v1/chats/" + CHAT + "/done", accepted(G, CHAT, { op: "done" }));
+    const model = await writing("yes, go on");
+    model.takeBack("one\ntwo\nthree", NOT_SENT, A);
+    expect(view(model)).toMatchObject({ draft: "one\ntwo\nthree\nyes, go on", bottom: { type: "send" }, line: NOT_SENT, waits: true, sendWaits: true });
+    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    await model.send(tap(model));
+    expect(await model.sendThenNext(tap(model))).toBe(false);
+    await model.leave();
+    expect(posts(), "neither Send nor a control of the bottom takes a press inside the wait").toHaveLength(0);
+    await clock.advance(SETTLE_MS - 1);
+    await model.send(tap(model));
+    expect([posts().length, view(model).sendWaits]).toEqual([0, true]);
+    // The time is over by itself: the view says so, and Send sends, once.
+    await clock.advance(1);
+    expect(view(model)).toMatchObject({ waits: false, sendWaits: false });
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text]).toEqual([1, "one\ntwo\nthree\nyes, go on"]);
+  });
+
+  // W7: at the composer's six rows a text that comes back adds none, and is a move of the bottom all the same.
+  it("aTextPutBackIntoAComposerAtItsSixRowsMovesTheBottomToo", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    const model = await writing("1\n2\n3\n4\n5\n6\n7");
+    model.takeBack("came back", NOT_SENT, A);
+    expect(view(model)).toMatchObject({ draft: "came back\n1\n2\n3\n4\n5\n6\n7", waits: true, sendWaits: true });
+    await model.send(tap(model));
+    expect(posts()).toHaveLength(0);
+    await settled();
+    expect(view(model)).toMatchObject({ waits: false, sendWaits: false });
+  });
+
+  // W7: an Undo's text goes back before what John typed since, and is such a join.
+  it("anUndosTextBackIntoAComposerThatHoldsTextDoesTheSame", async () => {
+    nextIds = [M, A];
+    f.on("POST", POST, inTurn({ status: 202, json: ACCEPTED }, accepted(G, CHAT)));
+    f.on("DELETE", holdOf(H), cancelled(H, CHAT));
+    const model = await writing("Skip them\nand migrate.");
+    await model.send(tap(model));
+    await settled();
+    model.typed("And then");
+    expect(view(model)).toMatchObject({ draft: "And then", waits: false, sendWaits: false });
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    expect(view(model)).toMatchObject({ draft: "Skip them\nand migrate.\nAnd then", waits: true, sendWaits: true });
+    await model.send(tap(model));
+    expect(posts(), "the message and nothing after it").toHaveLength(1);
+    await settled();
+    expect(view(model)).toMatchObject({ waits: false, sendWaits: false });
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text]).toEqual([2, "Skip them\nand migrate.\nAnd then"]);
+  });
+
+  // W7: a chip's word that stays with John goes before what he typed meanwhile, and is such a join.
+  it("aChipsWordKeptBeforeWhatJohnTypedMeanwhileHoldsSend", async () => {
+    const model = await open(item("chat-handover", { positron: true }), rawMessagesOf(CHAT));
+    await settled();
+    const lost = gate("POST", POST, { fail: true });
+    const sending = model.sendQuickReply("Yes", tap(model));
+    await posted(1);
+    model.typed("and then");
+    lost.open();
+    await sending;
+    expect(view(model)).toMatchObject({ draft: "Yes\nand then", line: NOT_SENT, sendWaits: true });
+    await model.send(tap(model));
+    expect(posts()).toHaveLength(1);
+  });
+
+  // W7: Send was disabled over an empty composer, and a text that comes back into one goes under its kept id: nothing of
+  // Send is held, though the bottom moved (the pre-flight's D4: Send is John's own text's).
+  it("aTextBackIntoAnEmptyComposerHoldsNoSend", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    model.takeBack("one\ntwo\nthree", NOT_SENT, A);
+    expect(view(model)).toMatchObject({ draft: "one\ntwo\nthree", bottom: { type: "send" }, waits: true, sendWaits: false });
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([1, A, "one\ntwo\nthree"]);
+  });
+
+  // W7: John's own typing holds nothing, a new line of his among it: his hands are on the keys.
+  it("johnsOwnNewLineMovesNothing", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    const model = await writing("yes, go on");
+    const until = model.still.until;
+    model.typed("yes, go on\nand then");
+    model.typed("yes, go on\nand then\nstop");
+    expect(view(model)).toMatchObject({ draft: "yes, go on\nand then\nstop", waits: false, sendWaits: false });
+    expect(model.still.until).toBe(until);
+    // Nor does the next setting of the view take his rows for a move of the model's.
+    model.heardHera();
+    expect([view(model).waits, model.still.until]).toEqual([false, until]);
+    await model.send(tap(model));
+    expect(posts()).toHaveLength(1);
   });
 });
 

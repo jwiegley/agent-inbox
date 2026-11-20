@@ -98,10 +98,15 @@
 // - when the newest agent message it lists is another: a chip and a quick
 //   reply answer that message's question, and their tap names it (the
 //   design, 7.7), so they wait before they name one that has just joined;
-// - when what stands under the composer becomes another control, but for
-//   John's own typing;
+// - when what stands under the composer becomes another control, and when
+//   the composer's rows change, by which every panel pinned over it stands
+//   higher or lower: each but for John's own typing, under which nothing is
+//   held;
 // - when a send was taken, by hera or by the outbox, whatever stands there
 //   after it, so that the second tap of a hurried double tap sends nothing;
+// - when the model joins a text to one the composer held, one that came
+//   back before it or the stored draft after it, though the composer stands
+//   at its six rows and no row is added;
 // - when hera asks for a confirmation, which comes over the bottom by
 //   hera's answer and no press of his.
 //
@@ -110,6 +115,14 @@
 // they no longer do. A chip's word also takes no tap while the list shows a
 // message of John's in its hold (`sendQuickReply`): hera keeps its chips
 // until the session's next message, and would take the word a second time.
+//
+// Send is John's own text's, and none of these moves holds it. It waits a
+// settle time of its own, on a clock of its own, only after the model
+// itself joined a text to one the composer held (`joined`): the composer's
+// one message would then be words he typed and words he has not seen come
+// back, under a new id. `view.sendWaits` says so, `send` and `sendThenNext`
+// send nothing meanwhile, and a text into an empty composer, where Send was
+// disabled and the text goes under its kept id, holds nothing of it.
 //
 // The view is one value, set whole, once for each change.
 import { bindsNothing, stripTitle } from "../item/answerFlow";
@@ -138,6 +151,7 @@ import { newestAgentFace } from "./drawn";
 import type { ShownAtTap } from "./drawn";
 import { chatEntries, firstUnread, ordered, showsAHold } from "./entries";
 import type { ChatEntry } from "./entries";
+import { composerRows } from "./bottom";
 import { BottomStill } from "./still";
 
 // What a chat's model is given.
@@ -217,7 +231,12 @@ export interface ChatView {
   leaveTitle: string;
   // Whether the bottom's controls that start a write wait, the bottom having just moved.
   waits: boolean;
+  // Whether Send waits: the model has just joined a text to one the composer held.
+  sendWaits: boolean;
 }
+
+// A chat as drawn, but for the two waits, which the clocks say.
+type Drawn = Omit<ChatView, "waits" | "sendWaits">;
 
 // The most a message's text holds, in code points, as hera counts them (CC-24).
 export const LONGEST_TEXT = 4000;
@@ -318,7 +337,7 @@ function sameView(a: ChatView, b: ChatView): boolean {
   return a.id === b.id && a.title === b.title && a.navigationTitle === b.navigationTitle && a.positron === b.positron && a.listed === b.listed
     && a.more === b.more && a.entries === b.entries && a.firstUnreadId === b.firstUnreadId && a.draft === b.draft && sameBottom(a.bottom, b.bottom)
     && sameWords(a.quickReplies, b.quickReplies) && a.liveLine === b.liveLine && a.prompt === b.prompt && a.line === b.line
-    && a.leaveTitle === b.leaveTitle && a.waits === b.waits;
+    && a.leaveTitle === b.leaveTitle && a.waits === b.waits && a.sendWaits === b.sendWaits;
 }
 
 export class ChatModel {
@@ -377,8 +396,15 @@ export class ChatModel {
   #justSent = false;
   // A message is on its way, to hera or into the outbox: another Send waits, so that one tap sends one message.
   #posting = false;
-  // How many sends were taken, by hera or by the outbox: each is a move of the bottom, whatever stands there after it.
+  // How many moves of the bottom the model made that nothing else of its
+  // face need show: each send that was taken, by hera or by the outbox,
+  // whatever stands there after it, and each text the model joined to one
+  // the composer held, though the composer stands at its six rows.
   #ownMoves = 0;
+  // The clock of Send's own wait: the bottom's rule (still.ts), kept for
+  // Send, and moved only when the model itself joins a text to one the
+  // composer held (`joined`).
+  readonly #sendStill: BottomStill;
   // The confirmation hera asks for, and the message that waits for it under its id, with its tap.
   #prompt: ChatPrompt | null = null;
   #pending: Outgoing | null = null;
@@ -420,11 +446,12 @@ export class ChatModel {
     this.#deps = deps;
     this.#heeded = deps.marksOf(chat.id);
     this.still = new BottomStill(deps.now);
+    this.#sendStill = new BottomStill(deps.now);
     // The first drawing puts the bottom's controls where another screen's stood.
     this.still.moved();
     const first = this.#drawn();
     this.#face = this.#faceOf(first);
-    this.view = new Cell<ChatView>({ ...first, waits: this.still.waits() });
+    this.view = new Cell<ChatView>({ ...first, waits: this.still.waits(), sendWaits: this.#sendStill.waits() });
     this.#unwatch = this.still.watch(() => this.#set());
     this.#leaveComposer = deps.flow.chatOpened(chat.id, (text, line, id) => this.takeBack(text, line, id));
     this.#unwatchOutbox = deps.flow.waitingMessages.subscribe(() => this.#outboxRead());
@@ -676,7 +703,14 @@ export class ChatModel {
   //
   // The device's refusals send nothing, and the composer keeps its text.
   // What became of a message that went is `submit`'s to say.
+  //
+  // Send is John's own text's, and no move of the bottom holds it. But for
+  // a settle time after the model itself joined a text to one the composer
+  // held (`joined`), nothing is sent at all: a press, or a chord, that was
+  // on its way when the text came back would send words he has not seen
+  // there, joined to his own, as one message under a new id.
   async send(tap: ShownAtTap | null): Promise<void> {
+    if (this.#sendStill.waits()) return;
     await this.#post(this.#draft, true, tap);
   }
 
@@ -686,8 +720,10 @@ export class ChatModel {
   // or by the outbox, and the bottom then offers Next. A send that went
   // nowhere, one hera asks about or refuses, one hera took by a 2xx the
   // device could not read, a composer that holds text typed meanwhile, and
-  // a model whose screen has gone all leave John in the chat.
+  // a model whose screen has gone all leave John in the chat, and so does
+  // a press inside Send's own wait, which sends nothing.
   async sendThenNext(tap: ShownAtTap | null): Promise<boolean> {
+    if (this.#sendStill.waits()) return false;
     const taken = await this.#post(this.#draft, true, tap);
     return taken && !this.#closed && this.#drawn().bottom.type === "next";
   }
@@ -978,7 +1014,7 @@ export class ChatModel {
     }
     this.#echoes.delete(message.id);
     const fetch = this.#takeSnapshot();
-    this.#setDraft(putBefore(message.text, this.#draft));
+    this.#comesBack(message.text);
     this.#relist();
     if (fetch) void this.#fetch();
     this.#set();
@@ -1067,7 +1103,7 @@ export class ChatModel {
     this.#kept.set(message.id, message.text);
     // A word that did not come from the composer comes back as any text does, before what the composer holds; the composer's
     // own text is in it still, and is put back only into a composer John emptied meanwhile.
-    if (!message.fromComposer) this.#setDraft(putBefore(message.text, this.#draft));
+    if (!message.fromComposer) this.#comesBack(message.text);
     else if (this.#draft === "") this.#setDraft(message.text);
     this.#setSendLine(L.notSentSend);
     return false;
@@ -1498,10 +1534,37 @@ export class ChatModel {
     let owed = this.#draftOwed;
     this.#draftOwed = false;
     if (kept !== null && !this.#chat.positron && this.#draft !== kept) {
-      if (this.#draft !== "") owed = true;
+      if (this.#draft !== "") {
+        owed = true;
+        this.#joined();
+      }
       this.#draft = this.#draft === "" ? kept : this.#draft + "\n" + kept;
     }
     if (owed) this.#keepDraft();
+  }
+
+  // `text` comes back to the composer: it goes before what the composer
+  // holds, on a line of its own. Every text the model puts back goes through
+  // here, one handed back or taken back out of the outbox (`putBack`), an
+  // Undo's (`undone`) and a chip's word that stays with John (`keep`); and
+  // one that joins text the composer held is said so (`joined`).
+  #comesBack(text: string): void {
+    const held = this.#draft !== "";
+    if (this.#setDraft(putBefore(text, this.#draft)) && held) this.#joined();
+  }
+
+  // The model joined a text to one the composer held, by no key of John's:
+  // one that came back before it (`comesBack`), or the stored draft after
+  // what the composer took before the store was read (`endFirstRead`). The
+  // composer's Send would now send the two as one message, so Send waits a
+  // settle time of its own from here; and it is a move of the bottom, at the
+  // composer's six rows too, where no row is added: the next setting of the
+  // view begins the bottom's wait, and the view is set again once both have
+  // had their time. A text into an empty composer is no such join: Send was
+  // disabled there, and the text goes under the id it was kept with.
+  #joined(): void {
+    this.#sendStill.moved();
+    this.#ownMoves += 1;
   }
 
   // Puts `text` before what the composer holds, on a line of its own, with
@@ -1522,7 +1585,7 @@ export class ChatModel {
     if (held !== undefined && held.delivery?.state !== "cancelled") return;
     if (id !== null && this.#kept.get(id) === text) return;
     if (id !== null) this.#queued.delete(id);
-    this.#setDraft(putBefore(text, this.#draft));
+    this.#comesBack(text);
     if (id !== null && held === undefined) this.#kept.set(id, text);
     this.#setSendLine(line);
   }
@@ -1552,7 +1615,7 @@ export class ChatModel {
   // The view
 
   // What the screen draws now, but for the wait.
-  #drawn(): Omit<ChatView, "waits"> {
+  #drawn(): Drawn {
     const chat = this.#chat, reason = paneLine(chat), empty = this.#draft === "";
     const bottom: ChatBottom = reason !== null ? { type: "needsPane", reason }
       : !empty ? { type: "send" }
@@ -1581,25 +1644,35 @@ export class ChatModel {
       this.still.moved();
       return;
     }
-    const view: ChatView = { ...drawn, waits: this.still.waits() };
+    const view: ChatView = { ...drawn, waits: this.still.waits(), sendWaits: this.#sendStill.waits() };
     if (!sameView(view, this.view.get())) this.view.set(view);
-    // The view is set again once the wait has had its time: by one timer, which is set again while the wait still runs.
-    if (this.#settling !== null || !view.waits) return;
+    // The view is set again once a wait has had its time, the bottom's or Send's, whichever ends first: by one timer, which is
+    // set again while either still runs.
+    if (this.#settling !== null || (!view.waits && !view.sendWaits)) return;
+    const ends = Math.min(view.waits ? this.still.until : Infinity, view.sendWaits ? this.#sendStill.until : Infinity);
     this.#settling = { id: this.#deps.setTimeout(() => {
       this.#settling = null;
       this.#set();
-    }, Math.max(0, this.still.until - this.#deps.now())) };
+    }, Math.max(0, ends - this.#deps.now())) };
   }
 
-  // What a move of the bottom is judged by: of `view`, whether the chat is
-  // listed, which control stands under the composer, the chips' words, and
-  // the newest agent message it lists, as drawn.ts says it of what a tap
-  // would name (`newestAgentFace`), none while the chat is not listed: a
-  // chip and a quick reply answer that message's question, so one that
-  // joins is a move, while a newer `rev` of the same one and a message of
-  // John's are none;
-  // and how many sends were taken, each of which is a move by itself.
-  #faceOf(view: Omit<ChatView, "waits">): string {
-    return JSON.stringify([view.listed, view.bottom.type, view.quickReplies, newestAgentFace(view.entries), this.#ownMoves]);
+  // What a move of the bottom is judged by, of `view`:
+  //
+  // - whether the chat is listed, which control stands under the composer,
+  //   and the chips' words;
+  // - the newest agent message it lists, as drawn.ts says it of what a tap
+  //   would name (`newestAgentFace`), none while the chat is not listed: a
+  //   chip and a quick reply answer that message's question, so one that
+  //   joins is a move, while a newer `rev` of the same one and a message of
+  //   John's are none;
+  // - the composer's rows (bottom.ts), by which every panel pinned over it
+  //   stands a line higher or lower;
+  // - how many moves the model made that none of these need show
+  //   (`#ownMoves`), each a move by itself.
+  //
+  // John's own typing changes the control and the rows, and is no move
+  // (`set`).
+  #faceOf(view: Drawn): string {
+    return JSON.stringify([view.listed, view.bottom.type, view.quickReplies, newestAgentFace(view.entries), composerRows(view.draft), this.#ownMoves]);
   }
 }

@@ -440,7 +440,7 @@ describe("the chat's pinned bottom", () => {
   function viewOf(over: Partial<ChatView> = {}): ChatView {
     return { id: CHAT, title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false, entries: chatEntries(handover, "UTC"),
       firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false,
-      ...over };
+      sendWaits: false, ...over };
   }
 
   // The bottom drawn for `view`, nothing of John's own to reply with and no write under way unless `over` says otherwise, and what its controls were asked to do.
@@ -499,11 +499,14 @@ describe("the chat's pinned bottom", () => {
     expect(held(byTestId(bottom(viewOf({ draft: "x", bottom: { type: "send" } }), { sending: true }).nodes, "send"))).toEqual([true, "true"]);
     // Send is John's own text's, and is not held by the bottom's wait.
     expect(held(byTestId(bottom(viewOf({ draft: "x", bottom: { type: "send" }, waits: true })).nodes, "send"))).toEqual([undefined, undefined]);
+    // It is drawn waiting where core's view says that Send itself waits: the model has just joined a text to one the composer held (the fix wave's W7).
+    expect(held(byTestId(bottom(viewOf({ draft: "x\ny", bottom: { type: "send" }, waits: true, sendWaits: true })).nodes, "send"))).toEqual([true, "true"]);
+    expect(held(byTestId(bottom(viewOf({ draft: "x\ny", bottom: { type: "send" }, sendWaits: true })).nodes, "send"))).toEqual([true, "true"]);
   });
 
   it("theFieldsInputIsTheModelsToTakeAndWhatTheModelKeptIsWhatTheFieldShows", () => {
     const taken: string[] = [];
-    const composer = byTestId(expand(Composer({ draft: "", sendable: false, sending: false, onTyped: (text) => {
+    const composer = byTestId(expand(Composer({ draft: "", sendable: false, sending: false, sendWaits: false, onTyped: (text) => {
       taken.push(text);
       return text.replace("\uD83D", "");
     }, onFocus: () => undefined, onBlur: () => undefined, onSend: () => undefined })), "composer");
@@ -835,7 +838,8 @@ describe("the questions pinned over a chat's composer", () => {
   // The bottom stands the pinned questions first, over the chips and the composer.
   it("thePinnedQuestionsStandFirstInTheBottomOverTheChips", () => {
     const view: ChatView = { id: "chat:0a1b2c3d-1794000000", title: "ares-pipeline", navigationTitle: "ares-pipeline", positron: false, listed: true, more: false, entries: [],
-      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false };
+      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false,
+      sendWaits: false };
     const hands: PinnedHands = { answer: () => undefined, showNewVersion: () => undefined, next: () => undefined, reply: () => undefined, chat: () => undefined, pane: () => undefined };
     const nothing = (): void => undefined;
     const [bottom] = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, pinned: h(PinnedQuestions, { questions: [pinnedOf(card()), pinnedOf(dialog())], sending: false, hands }),

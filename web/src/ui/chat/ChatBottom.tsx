@@ -27,8 +27,10 @@
 // wait (`view.waits`); the chat's own chips where core says they do
 // (`chipsWait` of core/chat/replies.ts: then too, while a send of the
 // bottom's is under way, and through the hold of John's message); Send only
-// while such a send is. John's own replies take no tap where core's own
-// rule says so (the same file).
+// while such a send is, and while the view says that Send itself waits
+// (`view.sendWaits`: the model has just joined a text to one the composer
+// held). John's own replies take no tap where core's own rule says so (the
+// same file).
 //
 // Every press is handed in: the screen wires each to core. It is a function
 // of its props and keeps nothing.
@@ -103,8 +105,8 @@ export function ChatBottom(props: ChatBottomProps): VNode {
         </section>
       ) : (
         <section class="panel">
-          <Composer draft={view.draft} sendable={bottom.type === "send"} sending={props.sending} fieldRef={props.composerRef} onTyped={props.onTyped}
-            onFocus={props.onFocus} onBlur={props.onBlur} onSend={props.onSend} />
+          <Composer draft={view.draft} sendable={bottom.type === "send"} sending={props.sending} sendWaits={view.sendWaits} fieldRef={props.composerRef}
+            onTyped={props.onTyped} onFocus={props.onFocus} onBlur={props.onBlur} onSend={props.onSend} />
           <Line line={view.line} />
           <div class="chat-acts">
             {bottom.type === "doneForNow" && <Leave view={view} onLeave={props.onLeave} />}

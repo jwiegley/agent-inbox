@@ -1023,6 +1023,34 @@ describe("the fix wave's cases: the stored draft and what the composer took befo
     expect(await drafts.get(TALK)).toBe("x\nold words, and new");
   });
 
+  // The fix wave's W7: the stored draft joined after what the composer took is a text the model put beside John's own, by no
+  // key of his. Send would send the two as one message: it waits a settle time of its own from the join.
+  it("theStoredDraftJoinedToWhatTheComposerTookHoldsSendForASettleTime", async () => {
+    await drafts.set(TALK, "old words", { positron: false });
+    f.on("GET", TALK_MESSAGES, page([]));
+    f.on("POST", TALK_MESSAGES, { status: 202, json: { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: "2026-11-07T22:20:08.000Z",
+      op: "message", target: TALK, answer_id: null, message_id: null, replayed: false } });
+    const sent = (): number => f.requests.filter((request) => request.method === "POST").length;
+    const model = new ChatModel(item("chat-discussion"), deps);
+    const loading = model.load();
+    model.typed("x");
+    expect(view(model)).toMatchObject({ draft: "x", sendWaits: false });
+    await loading;
+    expect(view(model)).toMatchObject({ draft: "x\nold words", listed: true, sendWaits: true });
+    await model.send(tapOf([]));
+    expect(await model.sendThenNext(tapOf([]))).toBe(false);
+    expect(sent()).toBe(0);
+    await clock.advance(SETTLE_MS);
+    expect(view(model).sendWaits).toBe(false);
+    await model.send(tapOf([]));
+    expect(sent()).toBe(1);
+    model.close();
+    // A load that reads first puts the stored draft into an empty composer, which is no join: Send is not held.
+    await drafts.set(TALK, "old words", { positron: false });
+    const later = await open(item("chat-discussion"));
+    expect(view(later)).toMatchObject({ draft: "old words", sendWaits: false });
+  });
+
   // What he typed in that moment is his own, and is stored with the draft though the chat's screen closed before the read ended.
   it("aKeyTypedBeforeTheStoredDraftIsReadIsStoredThoughTheScreenClosedMeanwhile", async () => {
     await drafts.set(TALK, "old words", { positron: false });

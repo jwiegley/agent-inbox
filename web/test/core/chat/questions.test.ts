@@ -137,9 +137,9 @@ function shownScreenOf(question: PinnedQuestion, size: "standard" | "large"): Pi
 // What a case reads of each question listed: its id and the type of its bar.
 const bars = (): [string, string][] => questions.view.get().map((q) => [q.id, q.screen.bar.type]);
 
-// A list of questions over the session, on a clock of the bottom of its own.
-function listOf(): OpenQuestions {
-  still = new BottomStill(clock.now);
+// A list of questions over the session, on a clock of the bottom of its own, unless it is given one to share: a chat's model's.
+function listOf(shared: BottomStill = new BottomStill(clock.now)): OpenQuestions {
+  still = shared;
   return new OpenQuestions(session, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, still,
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
 }
@@ -305,6 +305,35 @@ describe("the questions pinned over a chat's composer: the stillness of the bott
     await clock.advance(SETTLE_MS);
     expect(only().waits).toBe(false);
     expect((await questions.tapOption(POLL, "1"))!.type).toBe("held");
+  });
+
+  // The fix wave's W7, on the clock the chat's model shares with its pinned
+  // questions, as the screen wires them. A text that comes back into a
+  // composer that holds text adds a row for each of its lines, and every
+  // pinned panel rises with them: a tap that was on its way to one option
+  // would land on another, so no option answers until the bottom has had
+  // its time.
+  it("aTextPutBackIntoAComposerThatHoldsTextHoldsThePinnedOptions", async () => {
+    f.on("GET", "/v1/chats/" + CHAT + "/messages", { status: 200, json: { messages: [], more: false } });
+    f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+    const chat = chatItem();
+    const model = session.openChat(chat);
+    await model.load();
+    questions = listOf(model.still);
+    // John writes: the question's panel is collapsed, and keeps its options.
+    await drawn(chat, true);
+    model.typed("yes, go on");
+    expect([only().screen.bar.type, only().waits, model.view.get().waits]).toEqual(["options", false, false]);
+    model.takeBack("one\ntwo\nthree", "Not sent \u00B7 Send", "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10");
+    expect([model.view.get().draft, only().waits, model.view.get().waits]).toEqual(["one\ntwo\nthree\nyes, go on", true, true]);
+    expect(await questions.tapOption(POLL, "1")).toBeNull();
+    await clock.advance(SETTLE_MS - 1);
+    expect([only().waits, await questions.tapOption(POLL, "1")]).toEqual([true, null]);
+    expect(posts()).toEqual([]);
+    await clock.advance(1);
+    expect(only().waits).toBe(false);
+    expect((await questions.tapOption(POLL, "1"))!.type).toBe("held");
+    expect(posts()).toHaveLength(1);
   });
 
   // What moves the bottom: a question that comes or goes, another version or
