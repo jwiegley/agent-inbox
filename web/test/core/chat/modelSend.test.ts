@@ -1451,6 +1451,87 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect([view(model).draft, view(model).line]).toEqual(["and more", null]);
   });
 
+  // The residual round's E6: a page asked only to judge a departure joins the chat's list, as a message of the stream does,
+  // and costs John no page he had read back to. The Swift tests' chat, read back: hera's newest page lists m-2 and m-3 and
+  // says older ones remain, and the page before them, m-1 alone, is loaded too. One message waits in the outbox, which
+  // hera takes at the next flush, this window's own, and lists from then on: the flush reads the outbox again, and that
+  // reading shows the departure.
+  const gets = (): number => f.requests.filter((request) => request.method === "GET").length;
+  const LISTED_AFTER = [message("m-2", 2), message("m-3", 3), taken("Keep it greppable.")];
+  async function readBackAndQueued(): Promise<ChatModel> {
+    f.on("GET", TALK_POST, (request) => (request.query.includes("before=") ? page([message("m-1", 1)], false) : page(LISTED_AFTER.slice(0, 2), true)));
+    const model = await open(item("chat-discussion"), null);
+    await model.loadEarlier();
+    offline = true;
+    model.typed("Keep it greppable.");
+    await model.send(tap(model));
+    await ticks(flow);
+    expect([ids(model), view(model).more, (await outbox.all()).map((entry) => entry.id)]).toEqual([["m-1", "m-2", "m-3"], false, [M]]);
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    return model;
+  }
+
+  it("aPageAskedToJudgeADepartureJoinsTheListAndLeavesAnEarlierPageAsItIs", async () => {
+    const model = await readBackAndQueued();
+    f.on("GET", TALK_POST, page(LISTED_AFTER, true));
+    const before = gets();
+    await flow.flush();
+    await ticks(flow);
+    // One page was asked, and it joined: the earlier page's message stands, `more` is as it was, and the message is listed once.
+    expect([posts().length, gets() - before, ids(model), view(model).more]).toEqual([1, 1, ["m-1", "m-2", "m-3", M], false]);
+    // A page asked for any other reason is the chat anew, as before.
+    model.changed({ messages: [], resynced: true, unread: false });
+    await settle();
+    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-2", "m-3", M], true]);
+  });
+
+  // E6: a page asked for another reason while the judging page is on its way is asked anew, and is the chat: the judging
+  // page joins, and the page after it replaces.
+  it("aPageAskedAnewWhileAJudgingPageIsOnItsWayReplacesTheList", async () => {
+    const model = await readBackAndQueued();
+    const pages = gate("GET", TALK_POST, page(LISTED_AFTER, true));
+    const before = gets();
+    await flow.flush();
+    await ticks(flow);
+    expect([gets() - before, ids(model)]).toEqual([1, ["m-1", "m-2", "m-3"]]);
+    model.changed({ messages: [], resynced: true, unread: false });
+    pages.open();
+    await settle();
+    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-2", "m-3", M], true]);
+  });
+
+  // E6: a fetch that failed runs again once hera is heard, as what it was asked for: the judging page that did not come
+  // joins when it comes, and a page asked anew that did not come replaces. hera is heard by a change of the stream that
+  // names another chat, and by one that names this chat and brings nothing.
+  for (const [how, heard] of [["heardHera", (model: ChatModel) => model.heardHera()], ["changed", (model: ChatModel) => model.changed(NOTHING)]] as const) {
+    it("aJudgingPageThatDidNotComeJoinsWhenItIsReadAgain (" + how + ")", async () => {
+      const model = await readBackAndQueued();
+      f.on("GET", TALK_POST, { fail: true });
+      const before = gets();
+      await flow.flush();
+      await ticks(flow);
+      expect([gets() - before, ids(model), view(model).line]).toEqual([1, ["m-1", "m-2", "m-3"], OFFLINE]);
+      f.on("GET", TALK_POST, page(LISTED_AFTER, true));
+      heard(model);
+      await settle();
+      expect([gets() - before, ids(model), view(model).more, view(model).line]).toEqual([2, ["m-1", "m-2", "m-3", M], false, null]);
+    });
+
+    it("aPageAskedAnewThatDidNotComeReplacesWhenItIsReadAgain (" + how + ")", async () => {
+      const model = await readBackAndQueued();
+      f.on("GET", TALK_POST, { fail: true });
+      const before = gets();
+      model.changed({ messages: [], resynced: true, unread: false });
+      await settle();
+      expect([gets() - before, ids(model), view(model).line]).toEqual([1, ["m-1", "m-2", "m-3"], OFFLINE]);
+      f.on("GET", TALK_POST, page(LISTED_AFTER.slice(0, 2), true));
+      heard(model);
+      await settle();
+      expect([gets() - before, ids(model), view(model).more, view(model).line]).toEqual([2, ["m-2", "m-3"], true, QUEUED]);
+    });
+  }
+
   // m15: a text put back while a message is on its way stands before the sent words, which then no longer begin the composer:
   // at hera's 202, and when the outbox takes the message, the sent text leaves as the whole lines it is, wherever it stands,
   // and what came back and what was typed since stay.

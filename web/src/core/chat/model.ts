@@ -9,7 +9,9 @@
 // after a resync, and whenever the stream brings one it does not show whole.
 // A page that came is the chat, with what the stream brought while the page
 // was on its way; the stream's own messages join a personal chat between
-// pages, each by its id, the higher `rev` kept. Until a page has come the
+// pages, each by its id, the higher `rev` kept, and so does a page asked
+// only to say what became of a message that left the outbox (`landed`),
+// which leaves the earlier pages John read back to. Until a page has come the
 // chat is not listed: it shows no message, and takes no send (the design,
 // 7.7 point 6). Older pages are read one at a time, from the oldest message
 // placed (`loadEarlier`).
@@ -434,6 +436,10 @@ export class ChatModel {
   #fetching: Promise<void> | null = null;
   #fetchAgain = false;
   #fetchFailed = false;
+  // Whether a page that is the chat anew is owed: one was asked for, and no
+  // fetch begun since has brought its page. A page that comes while none is
+  // owed was asked only to judge a departure, and joins the list (`landed`).
+  #anewOwed = false;
   // What the stream brought of a personal chat while a fetch is on its way; null while none is.
   #meanwhile: Map<string, ChatMessage> | null = null;
   // The read of an older page on its way.
@@ -595,11 +601,12 @@ export class ChatModel {
   // what the text in memory lacks, a message it does not hold that is newer
   // than the oldest it does, or a newer `rev` of one it holds, is a cause to
   // fetch, while the chat may hold its text. After a resync events were
-  // missed, and the chat is fetched (the design, 7.3).
+  // missed, and the chat is fetched (the design, 7.3). A fetch that failed
+  // runs again, as what it was asked for, where nothing else asks for one.
   changed(change: { messages: readonly ChatMessage[]; resynced: boolean; unread: boolean }): void {
     if (this.#closed) return;
-    let fetch = this.#heard();
-    if (this.#takeSnapshot()) fetch = true;
+    const again = this.#heard();
+    let fetch = this.#takeSnapshot();
     let joined = false;
     for (const message of change.messages) {
       if (message.chat_id !== this.#chat.id) continue;
@@ -615,15 +622,16 @@ export class ChatModel {
     if (joined) this.#relist();
     if (change.resynced) fetch = true;
     if (fetch) void this.#fetch();
+    else if (again) void this.#fetch(false);
     this.#set();
   }
 
   // hera was heard: a change came from a sync or the stream, whether or not
   // it named this chat. The connection's line goes, and a fetch that failed
-  // runs again.
+  // runs again, as what it was asked for.
   heardHera(): void {
     if (this.#closed) return;
-    if (this.#heard()) void this.#fetch();
+    if (this.#heard()) void this.#fetch(false);
     this.#set();
   }
 
@@ -1194,7 +1202,9 @@ export class ChatModel {
   //   and only hera can tell: it is awaited (`judgeAwaited`).
   //
   // In each case the chat is fetched, and a fetch on its way runs again,
-  // since its page was asked before this. The stored draft shows the words
+  // since its page was asked before this. That page is asked only to judge
+  // the departure, and joins the chat's list: it costs John no earlier page
+  // he had read back to (`landed`). The stored draft shows the words
   // of a message the other window sent and John undid there too, whose id
   // hera has bound: a pair kept by the first two is noted as kept at a
   // departure, and hera's list of its message lets it go (`relist`). Where
@@ -1214,7 +1224,7 @@ export class ChatModel {
     } else {
       this.#awaited.set(id, this.#fetchesBegun);
     }
-    void this.#fetch();
+    void this.#fetch(false);
     this.#set();
   }
 
@@ -1376,8 +1386,15 @@ export class ChatModel {
   // Fetches the chat, one fetch at a time: one asked for while another is on
   // its way runs once that one ends, so that it reads what hera has by then.
   // Gives the fetch on its way; one that may not be made is over at once.
-  #fetch(): Promise<void> {
+  //
+  // `anew` says that the page asked for is the chat anew, which replaces
+  // its list, as every fetch is but two: the one a departure asks for only
+  // to judge it (`departed`), and a fetch that failed, run again, which is
+  // what it was. A page is owed anew from such a call until a fetch begun
+  // after it has brought one.
+  #fetch(anew: boolean = true): Promise<void> {
     if (!this.#mayFetch()) return Promise.resolve();
+    if (anew) this.#anewOwed = true;
     if (this.#fetching !== null) {
       this.#fetchAgain = true;
       return this.#fetching;
@@ -1400,13 +1417,16 @@ export class ChatModel {
   // One fetch: for a Positron chat, the chat itself when the copy held is
   // withheld or behind the session's snapshot, taken when it is this
   // Positron chat with its text, and stands against both; then the newest
-  // page of the messages. What comes back once the epoch has moved is
+  // page of the messages, which is the chat anew where such a page is owed
+  // as the fetch begins. What comes back once the epoch has moved is
   // dropped.
   async #fetchOnce(): Promise<void> {
     const id = this.#chat.id, epoch = this.#epoch;
     const meanwhile = new Map<string, ChatMessage>();
     this.#fetchesBegun += 1;
     const asked = this.#fetchesBegun;
+    const anew = this.#anewOwed;
+    this.#anewOwed = false;
     this.#fetchFailed = false;
     this.#meanwhile = meanwhile;
     try {
@@ -1417,8 +1437,10 @@ export class ChatModel {
       }
       const reply = await this.#deps.flow.call(() => chatMessages(id, null));
       if (this.#epoch !== epoch) return;
-      if (reply.type === "accepted") this.#landed(reply.value, meanwhile, asked);
+      if (reply.type === "accepted") this.#landed(reply.value, meanwhile, asked, anew);
       else {
+        // The page that did not come is owed still, as what it was asked for.
+        if (anew) this.#anewOwed = true;
         this.#fetchFailed = reply.type !== "dropped";
         this.#setConnectionLine(this.#lineOf(reply));
       }
@@ -1444,22 +1466,32 @@ export class ChatModel {
     return mergeDisplay(this.#chat, read) === read && (stored === null || mergeDisplay(stored, read) === read);
   }
 
-  // A page came: its readable messages are the chat's, with what the stream
-  // brought while it was on its way, the higher `rev` of each standing;
-  // `more` is the page's; the chat is listed; and the connection's line
-  // goes. A load's page says where reading resumes, and so does the page
+  // A page came. One asked as the chat anew (`anew`), and any page of a
+  // chat that is not listed, is the chat: its readable messages are the
+  // chat's, with what the stream brought while it was on its way, the
+  // higher `rev` of each standing, and `more` is the page's. A page asked
+  // only to judge a departure joins the list of a listed chat, as a message
+  // of the stream does: each of its readable messages is kept by its id,
+  // the higher `rev` standing, the messages of earlier pages stay, and
+  // `more` is as it was. Either way the chat is listed, and the connection's
+  // line goes. A load's page says where reading resumes, and so does the page
   // that lists a chat not listed, whichever read brings it: the page of a
   // read made again after the load's own got no answer, or after the chat
   // turned Positron, is where the chat opens, and the mark the last load
   // read still says what John has seen. `asked` is the fetch's number, by
   // which the messages that left the outbox unseen are judged (`judgeAwaited`).
-  #landed(page: MessagesPage, meanwhile: ReadonlyMap<string, ChatMessage>, asked: number): void {
+  #landed(page: MessagesPage, meanwhile: ReadonlyMap<string, ChatMessage>, asked: number, anew: boolean): void {
     const opens = this.#opening || !this.#listed;
-    const messages = new Map<string, ChatMessage>();
-    for (const message of page.messages) if (message !== null) keepNewer(messages, message);
-    for (const message of meanwhile.values()) keepNewer(messages, message);
-    this.#messages = messages;
-    this.#more = page.more;
+    if (anew || !this.#listed) {
+      const messages = new Map<string, ChatMessage>();
+      for (const message of page.messages) if (message !== null) keepNewer(messages, message);
+      for (const message of meanwhile.values()) keepNewer(messages, message);
+      this.#messages = messages;
+      this.#more = page.more;
+    } else {
+      // What the stream brought meanwhile is the chat's already.
+      for (const message of page.messages) if (message !== null) keepNewer(this.#messages, message);
+    }
     this.#listed = true;
     this.#setConnectionLine(null);
     this.#relist();
