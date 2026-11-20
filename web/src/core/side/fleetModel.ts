@@ -1,13 +1,21 @@
 // The fleet as the dashboard holds it (S10; C2.4, C3.7, C1.6): the snapshot
-// of `GET /v1/fleet`, and when it is read again. FleetModel of
-// Side/FleetModel.swift, carried: what is held, what is shown, when the
-// snapshot is read, and `forget()`.
+// of `GET /v1/fleet`, and when it is read again; and the said and doing lines
+// of the rows on screen, which `GET /v1/sessions?ids=` serves, and when they
+// are asked for. FleetModel of Side/FleetModel.swift, carried: what is held,
+// what is shown, when the snapshot is read, the on-screen read, and
+// `forget()`.
 //
 // The snapshot is read only while a fleet view is shown: when one opens, on a
 // return to the front, on reconnection, on a `fleet` frame whose revision is
 // not the held snapshot's, and every 30 s counted from the last read's
 // start, so that the ages and the grey stay true on a quiet fleet. While
 // none is shown nothing of a frame is kept or acted on.
+//
+// The rows' lines are asked for only while the Fleet itself is shown and a
+// snapshot is held: when the set of rows on screen changes, or a read of the
+// snapshot changes one of them, at most once every 2 s, again 30 s after the
+// last ask, and 10 s after one that was not served failed (FleetVisible of
+// visible.ts, which holds the pace).
 //
 // The fleet serves every title whole, a Positron session's included, the
 // on-screen read every session's said line and doing text, and the details a
@@ -25,10 +33,22 @@
 //   form this build cannot read: the connection's line, `offlineLine()`.
 // - unsent, or dropped because the pairing ended: nothing is kept, no line
 //   is shown, and no read follows it.
+//
+// An ask for the rows' lines shows no line, whatever it comes to (C3.7):
+// - accepted: each session it serves has its lines replaced.
+// - refused by hera with a 429 that names a wait: no ask goes before the wait
+//   is over.
+// - lost, a 5xx, or a 429 that names no wait: the rows are asked for again
+//   10 s after it failed.
+// - any other refusal, and an answer in a form this build cannot read: the
+//   rows are asked for again at their 30 s.
+// - unsent, or dropped because the pairing ended: nothing changes, and no
+//   wait begins.
 import type { AnswerFlow } from "../item/answerFlow";
-import { fleet } from "../net/endpoints";
+import { fleet, sessionsRead } from "../net/endpoints";
 import { Cell } from "../observe";
 import type { FleetFrame } from "../wire/events";
+import { sameContent } from "../wire/fleet";
 import type { Conductor, FleetHost, FleetSession, FleetSnapshot, FleetTopic, SessionDetail, SessionRead, StewardDetail, StewardDigest } from "../wire/fleet";
 import { isHerasOwn } from "../wire/refusal";
 import { parseWireTime } from "../wire/time";
@@ -37,9 +57,16 @@ import { sessionRow } from "./rows";
 import type { FleetRow } from "./rows";
 import { shownKey } from "./shown";
 import type { FleetShown } from "./shown";
+import { FleetVisible } from "./visible";
 
 // How long after the last read's start a tick reads the snapshot again (C2.4).
 const SNAPSHOT_EVERY_MS = 30_000;
+// The status of the refusal that may name a wait, its `retry_after_s`.
+const TOO_MANY_REQUESTS = 429;
+// The least status of a refusal that says hera could not serve the call.
+const SERVER_ERROR = 500;
+// The Fleet itself, the one screen whose rows are asked for.
+const THE_FLEET: FleetShown = { type: "fleet" };
 
 // What the model is handed.
 // - call: the answer flow's `call`, through which every read goes.
@@ -112,6 +139,14 @@ export class FleetModel {
   #again = false;
   // The device's clock when the last read began; null before the first one and after a purge.
   #lastReadBeganMs: number | null = null;
+  // The session rows each Fleet view has on screen, in screen order, the
+  // views in the order they first told theirs. A view that shows none is not
+  // listed.
+  #rowsByView: { view: string; ids: readonly string[] }[] = [];
+  // When the rows on screen are asked for, and which of them.
+  readonly #visible = new FleetVisible();
+  // An ask for the rows on screen is on its way: none begins until it has ended.
+  #asking = false;
 
   constructor(deps: FleetDeps) {
     this.#deps = deps;
@@ -207,6 +242,25 @@ export class FleetModel {
     else this.#shown.delete(key);
   }
 
+  // The Fleet view named `view` has the rows of the sessions `ids` on
+  // screen, in screen order; `[]` when it has none, which drops that view's
+  // rows alone. Two Fleet views can show at once, the list and another
+  // window's, so each view's rows are kept under its own name. The next
+  // `readDue` asks for what is due of them.
+  rowsShown(ids: readonly string[], view: string): void {
+    const place = this.#rowsByView.findIndex((told) => told.view === view);
+    if (ids.length === 0) {
+      if (place >= 0) this.#rowsByView.splice(place, 1);
+    } else if (place >= 0) this.#rowsByView[place] = { view, ids: [...ids] };
+    else this.#rowsByView.push({ view, ids: [...ids] });
+  }
+
+  // The sessions whose rows are on screen: the views' rows in the order the
+  // views first told theirs, each id once.
+  #rowsOnScreen(): string[] {
+    return [...new Set(this.#rowsByView.flatMap((told) => told.ids))];
+  }
+
   // When the snapshot is read.
 
   // Reads the snapshot, shown or not, and returns once it has been read.
@@ -249,10 +303,13 @@ export class FleetModel {
 
   // What is due at `nowMs` is read: while a fleet view is shown, the
   // snapshot once 30 s have passed since the last read began, whatever the
-  // frames, so that a quiet fleet neither freezes nor greys (C3.7). It
-  // returns once that read has ended.
+  // frames, so that a quiet fleet neither freezes nor greys (C3.7); and
+  // then the rows on screen are asked for their lines when that is due
+  // (`#askForRows`). It returns once those reads have ended.
   async readDue(nowMs: number): Promise<void> {
-    if (this.showing && this.#snapshotIsDue(nowMs)) await this.refresh();
+    if (!this.showing) return;
+    if (this.#snapshotIsDue(nowMs)) await this.refresh();
+    await this.#askForRows(nowMs);
   }
 
   // Whether a tick at `nowMs` reads the snapshot: no read has begun since
@@ -268,14 +325,16 @@ export class FleetModel {
   // Drops everything held, at once and with nothing awaited: the snapshot,
   // its time, the rows' lines and their times, the details, the digests, the
   // line and the details' lines, and the time of the last read, so that the
-  // next tick reads again. The session calls it at every purge of Positron
-  // text (C1.6, S13.13). The views that are shown stay counted, and a read
-  // that is on its way keeps nothing when it arrives.
+  // next tick reads again; and resets the pace of the rows' asks. The session
+  // calls it at every purge of Positron text (C1.6, S13.13). The views that
+  // are shown stay counted and their rows stay told, and a read that is on
+  // its way, of the snapshot or of the rows, keeps nothing when it arrives.
   //
   // The model's own fields go first and the state is set after them, guarded:
   // a listener that throws stops nothing of it.
   forget(): void {
     this.#lastReadBeganMs = null;
+    this.#visible.reset();
     const held = this.state.get();
     this.#set(nothingHeld(held.epoch + 1, held.ticks));
   }
@@ -317,8 +376,10 @@ export class FleetModel {
   // One `GET /v1/fleet`, read as the head of this file has it. Its reply is
   // kept only in the epoch the read began in: after a purge it changes
   // nothing. A read that fails leaves the snapshot and its time as they
-  // were. It answers whether another read may follow it: none does after a
-  // call that was never sent, or once the pairing has ended.
+  // were. A snapshot that changes a row on screen makes the rows' next ask
+  // due at its 2 s pace (`#changesARowOnScreen`), before it is kept. It
+  // answers whether another read may follow it: none does after a call that
+  // was never sent, or once the pairing has ended.
   async #read(): Promise<boolean> {
     const began = this.state.get().epoch;
     this.#lastReadBeganMs = this.#deps.now();
@@ -326,9 +387,82 @@ export class FleetModel {
     if (reply.type === "unsent" || reply.type === "dropped") return false;
     const held = this.state.get();
     if (held.epoch !== began) return true;
-    if (reply.type === "accepted") this.#set({ ...held, snapshot: reply.value, readAtMs: this.#deps.now(), line: null });
-    else if (reply.type === "refused" && isHerasOwn(reply.refusal)) this.#set({ ...held, line: reply.refusal.error.reason });
+    if (reply.type === "accepted") {
+      if (this.#changesARowOnScreen(reply.value)) this.#visible.rowsChanged();
+      this.#set({ ...held, snapshot: reply.value, readAtMs: this.#deps.now(), line: null });
+    } else if (reply.type === "refused" && isHerasOwn(reply.refusal)) this.#set({ ...held, line: reply.refusal.error.reason });
     else this.#set({ ...held, line: this.#deps.offlineLine() });
     return true;
+  }
+
+  // The on-screen read.
+
+  // Whether `read`, a snapshot just read, lists a session whose row is on
+  // screen with another content than the held snapshot does, its ages apart
+  // (`sameContent`): the lines last served for that row are then of the row
+  // as it was, and are asked for again without waiting out the 30 s. A row
+  // that comes or goes changes the set the views tell, which is asked for by
+  // itself.
+  #changesARowOnScreen(read: FleetSnapshot): boolean {
+    const held = this.state.get().snapshot;
+    if (held === null) return false;
+    const onScreen = new Set(this.#rowsOnScreen());
+    if (onScreen.size === 0) return false;
+    const before = new Map<string, FleetSession>();
+    for (const session of held.sessions) if (onScreen.has(session.id) && !before.has(session.id)) before.set(session.id, session);
+    return read.sessions.some((session) => {
+      const was = before.get(session.id);
+      return was !== undefined && !sameContent(was, session);
+    });
+  }
+
+  // Asks for the lines of the rows on screen (`GET /v1/sessions?ids=`, C3.7)
+  // when the pace says an ask is due at `nowMs`: only while the Fleet itself
+  // is shown, a snapshot is held and `mayRead()` holds, and never while
+  // another ask is on its way. A tick that asks for none starts no pace.
+  //
+  // It never rejects, whatever a dep throws: the fault is handed on, and the
+  // next tick finds no ask on its way.
+  async #askForRows(nowMs: number): Promise<void> {
+    if (this.#asking || !this.isShown(THE_FLEET) || this.state.get().snapshot === null || !this.#deps.mayRead()) return;
+    const ids = this.#visible.due(this.#rowsOnScreen(), nowMs);
+    if (ids === null) return;
+    this.#asking = true;
+    try {
+      await this.#ask(ids);
+    } catch (error) {
+      this.#deps.onFault?.(error);
+    } finally {
+      this.#asking = false;
+    }
+  }
+
+  // One `GET /v1/sessions?ids=`, read as the head of this file has it. Its
+  // reply is kept only in the epoch the ask began in: after a purge it
+  // changes nothing held, and begins no wait. Each session it serves has its
+  // entry of `reads` replaced, with the reply's `at` in `readsAt`; a session
+  // it does not serve keeps what it had. An ask that fails leaves the lines
+  // as they were, and no ask touches `line`.
+  async #ask(ids: readonly string[]): Promise<void> {
+    const began = this.state.get().epoch;
+    const reply = await this.#deps.call(() => sessionsRead(ids));
+    const held = this.state.get();
+    if (held.epoch !== began) return;
+    if (reply.type === "accepted") {
+      // It served none of them: nothing held changes, and no state is set.
+      if (reply.value.sessions.length === 0) return;
+      const reads = new Map(held.reads), readsAt = new Map(held.readsAt);
+      for (const read of reply.value.sessions) {
+        reads.set(read.id, read);
+        readsAt.set(read.id, reply.value.at);
+      }
+      this.#set({ ...held, reads, readsAt });
+    } else if (reply.type === "lost") {
+      this.#visible.notServed(this.#deps.now());
+    } else if (reply.type === "refused") {
+      const waitS = reply.refusal.error.retry_after_s;
+      if (reply.status === TOO_MANY_REQUESTS && waitS !== null && isHerasOwn(reply.refusal)) this.#visible.rateLimited(waitS * 1000, this.#deps.now());
+      else if (reply.status === TOO_MANY_REQUESTS || reply.status >= SERVER_ERROR) this.#visible.notServed(this.#deps.now());
+    }
   }
 }
