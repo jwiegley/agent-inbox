@@ -399,11 +399,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     void controls.run(() => model.resend(messageId, tap));
     toEnd();
   };
-  // Undo under a message: the session's Undo on a chat, after which the screen goes back where it says so.
+  // Undo under a message: the session's Undo on a chat, begun through the list's controls; the screen goes back where the Undo says so, while it still shows this chat.
   const beneath = props.state.from === "item";
-  const undo = (): void => void controls.run(async () => {
-    if (await session.undoInChat(id, beneath)) page.current.onBack();
-  });
+  const undo = (): void => void controls.run(() => thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack()));
   // The strip's Undo and Z: the same Undo, which the list's wait does not hold; the screen goes back where it says so, while it still shows this chat.
   const undoLatest = (): void => void thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack());
 

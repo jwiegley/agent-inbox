@@ -403,7 +403,11 @@ describe("the chat's list", () => {
     expect(list).toContain("sendAgain={(messageId) => atTap(drawn, (tap) => props.onSendAgain(messageId, tap))}");
     // The write is begun before the list goes to its end: that move begins the controls' wait anew, which would refuse the very write whose tap brought it.
     expect(screen).toContain("void controls.run(() => model.resend(messageId, tap));\n    toEnd();");
-    expect(screen).toContain("if (await session.undoInChat(id, beneath)) page.current.onBack();");
+    // Undo under a message is begun through the list's controls, and goes back only while this screen still shows the chat, as the strip's Undo
+    // does: asked once the Undo has its answer, by core's one function (the fix wave's m7).
+    expect(screen).toContain("const undo = (): void => void controls.run(() => thenIfStillShown(session.undoInChat(id, beneath), shows, () => page.current.onBack()));");
+    expect(screen).not.toMatch(/if \(await session\.undoInChat\(/);
+    expect(screen.match(/thenIfStillShown\(session\.undoInChat\(id, beneath\), shows, \(\) => page\.current\.onBack\(\)\)/g)).toHaveLength(2);
     expect(screen).not.toMatch(/flow\.undo\(|\.heldChat\(/);
     // One model for a chat, taken when the screen comes and given back once when it goes, read when it is taken; one record, one list and one set of controls for a session's chat.
     expect(screen.match(/session\.openChat\(/g)).toHaveLength(1);
@@ -416,8 +420,12 @@ describe("the chat's list", () => {
     // Before the chat has its model the title is the fixed one, and after it the model's, which is never a Positron chat's own.
     expect(screen).toContain("const title = view?.navigationTitle ?? titleBeforeLoading(chat.positron);");
     for (const made of ["new DrawnList()", "new ChatList(now)", "new ListControls({"]) expect(screen, made).toContain(made);
-    // What the list's controls offer and whether they wait is asked in the drawing, of core's record.
+    // What the list's controls offer and whether they wait is asked in the drawing, of core's record, and the list is handed both as the record
+    // gave them: its controls are drawn waiting by core's answer and nothing else (the fix wave's m23).
     expect(screen).toContain("const offered = controls.drawn(entries, strip, id);");
+    expect(screen).toContain("rows={offered.rows} waits={offered.waits}");
+    expect(screen.match(/\bwaits=\{/g)).toEqual(["waits={", "waits={"]);
+    expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits}");
     expect(screen).not.toMatch(/offersUndoOfHold|delivery\.resend/);
     expect(list).not.toMatch(/offersUndoOfHold|delivery\.resend/);
   });
