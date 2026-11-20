@@ -275,6 +275,18 @@ const OFFLINE_LINE = L.offline(null);
 // refusal is hera's own, with its code. Any other refusal keeps it.
 const ITEM_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409, 413, 422]);
 
+// Whether `refusal`, of `status`, is hera's own word on the entry, the
+// answer or the message itself, after which hera holds nothing under its id:
+// hera's own refusal, with its code, of a status of ITEM_REFUSALS. Any other
+// refusal says nothing of the id: a proxy's, and hera's own that it raises
+// before it looks the id up (its switches' 503, the signature's 401, the
+// rate's 429), under which an earlier send may be bound all the same. The
+// outbox's entry leaves only on the first kind, and a chat's model keeps a
+// text with its id through every refusal of the second.
+export function bindsNothing(refusal: Refusal, status: number): boolean {
+  return isHerasOwn(refusal) && ITEM_REFUSALS.has(status);
+}
+
 // The receipt states that put a sent text back into its sheet (C3.3): a
 // refusal, a drop, and a cancel, which is an Undo.
 const TEXT_BACK: ReadonlySet<string> = new Set(["refused", "dropped", "cancelled"]);
@@ -3083,7 +3095,7 @@ export class AnswerFlow {
         // refusal with no code of hera's, a proxy's, says nothing of either:
         // the entry is kept, the flush ends, and the answer still waits,
         // which the strip says in place of the device's `Not sent` line.
-        const heras = isHerasOwn(reply.refusal), forGood = heras && ITEM_REFUSALS.has(reply.status);
+        const heras = isHerasOwn(reply.refusal), forGood = bindsNothing(reply.refusal, reply.status);
         const line = reply.refusal.error.reason;
         const scope = forGood || !heras ? null : this.#scopeNamed(reply.status, reply.refusal, entry);
         const waitS = reply.refusal.error.retry_after_s;
@@ -3227,7 +3239,7 @@ export class AnswerFlow {
         }
         case "refused": {
           // Only hera's own word on the message removes its entry (`send`).
-          const heras = isHerasOwn(reply.refusal), forGood = heras && ITEM_REFUSALS.has(reply.status);
+          const heras = isHerasOwn(reply.refusal), forGood = bindsNothing(reply.refusal, reply.status);
           const reason = reply.refusal.error.reason;
           const scope = forGood || !heras ? null : this.#scopeNamed(reply.status, reply.refusal, entry);
           const waitS = reply.refusal.error.retry_after_s;

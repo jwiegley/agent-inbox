@@ -82,7 +82,7 @@
 // them, and the model sets the view again once they no longer do.
 //
 // The view is one value, set whole, once for each change.
-import { stripTitle } from "../item/answerFlow";
+import { bindsNothing, stripTitle } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import { withoutLoneSurrogates } from "../item/sheets";
 import * as L from "../lines";
@@ -745,11 +745,16 @@ export class ChatModel {
   //
   // What the call came to, as the flow read it:
   // - hera's 202: the message is in its hold (`accepted`).
-  // - hera's own refusal, which binds nothing: `confirm_command` asks whether
-  //   the text goes as a command, and `confirm_control` that names its
-  //   control and its effect asks for that control, the message waiting for
-  //   the answer under its id, with its tap; any other shows its
+  // - hera's own refusal of the message itself, a status of the flow's
+  //   ITEM_REFUSALS, which binds nothing under its id: `confirm_command`
+  //   asks whether the text goes as a command, and `confirm_control` that
+  //   names its control and its effect asks for that control, the message
+  //   waiting for the answer under its id, with its tap; any other shows its
   //   `error.reason`. The composer keeps its text.
+  // - hera's own refusal raised before it looks the id up, its switches'
+  //   503, the signature's 401 and the rate's 429: its line shows, and it
+  //   says nothing of the id, under which an earlier send may be bound: the
+  //   text is kept with its id, so that the same text goes again as a replay.
   // - A refusal that is not hera's own, a proxy's that did not pass the
   //   request on: its line shows, nothing is asked and nothing queued, and
   //   nothing is concluded: the text is kept with its id.
@@ -791,7 +796,7 @@ export class ChatModel {
           this.#accepted(message, reply.value);
           return true;
         case "refused":
-          this.#refused(message, reply.refusal);
+          this.#refused(message, reply.refusal, reply.status);
           break;
         case "lost":
           // The POST was made, and hera may hold the message.
@@ -886,11 +891,15 @@ export class ChatModel {
     this.#set();
   }
 
-  // hera refused `message`: `submit` says what each refusal comes to.
-  #refused(message: Outgoing, refusal: Refusal): void {
+  // `message` was refused with `status`: `submit` says what each refusal
+  // comes to. The text stays kept with its id through every refusal that is
+  // not hera's word on the message itself (`bindsNothing`), a fresh id's
+  // too: an id hera has not bound, sent again with the same text, is a new
+  // message to it.
+  #refused(message: Outgoing, refusal: Refusal, status: number): void {
+    if (!bindsNothing(refusal, status)) this.#kept.set(message.id, message.text);
     const error = refusal.error;
     if (!isHerasOwn(refusal)) {
-      this.#kept.set(message.id, message.text);
       this.#setSendLine(error.reason);
       return;
     }

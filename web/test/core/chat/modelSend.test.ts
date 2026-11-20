@@ -965,6 +965,48 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settle();
     expect([await outbox.all(), await drafts.get(TALK)]).toEqual([[], "Keep it greppable."]);
   });
+
+  // W2: hera raises these before it looks the message's id up (gateway api/chats.py, `_check_switches` before `_replay`; the
+  // signature's clock and the rate limit before the handler), so each says nothing of a kept id, which may be bound from the
+  // send that was lost: the pair stays kept, and the next Send of the text is a replay under it.
+  const BEFORE_THE_LOOKUP = [[503, "breaker_tripped", "Answers paused: too many in a short time. Clear it from a paired device's roster."],
+    [503, "router_drift", "Answers paused on router until you approve the refresh."],
+    [401, "signature_stale", "Request refused: this device's clock is off by more than a minute."],
+    [429, "rate_limited", "Too many requests: wait 3 s."]] as const;
+
+  // A Positron chat's Send that got no answer, then its retry that hera refuses with `status` and `code`.
+  async function lostThenRefused(status: number, code: string, reason: string): Promise<ChatModel> {
+    const model = await open(item("chat-handover", { positron: true }), rawMessagesOf(CHAT).slice(0, 2));
+    f.on("POST", POST, { fail: true });
+    model.typed("Skip them and migrate.");
+    await model.send(tap(model));
+    expect([view(model).draft, view(model).line]).toEqual(["Skip them and migrate.", NOT_SENT]);
+    f.on("POST", POST, refuses(status, code, reason));
+    await model.send(tap(model));
+    expect([view(model).draft, view(model).line, view(model).prompt]).toEqual(["Skip them and migrate.", reason, null]);
+    return model;
+  }
+
+  for (const [status, code, reason] of BEFORE_THE_LOOKUP) {
+    it("aKeptIdRefusedBeforeHeraLookedForItIsKeptStill (" + status + " " + code + ")", async () => {
+      const model = await lostThenRefused(status, code, reason);
+      f.on("POST", POST, { status: 202, json: ACCEPTED });
+      await model.send(tap(model));
+      expect(sentBodies().map((body) => body.message_id)).toEqual([M, M, M]);
+      expect([view(model).draft, view(model).line]).toEqual(["", null]);
+    });
+
+    // And the pair still does D3 (2)'s work: once hera lists the message of that id, the words are in the chat.
+    it("afterARefusedRetryHerasListOfTheMessageEmptiesTheComposer (" + status + " " + code + ")", async () => {
+      const model = await lostThenRefused(status, code, reason);
+      const johns = { ...handover[1]!, message_id: M, seq: 9000, rev: 1, from: "john", via: "app", text: "Skip them and migrate.", format: "plain",
+        delivery: delivery("sent") };
+      f.on("GET", POST, page([...rawMessagesOf(CHAT).slice(0, 2), johns]));
+      incoming(model, withheld(johns));
+      await settle();
+      expect([view(model).draft, view(model).line, ids(model).at(-1)]).toEqual(["", null, M]);
+    });
+  }
 });
 
 describe("ChatModelTests.swift", () => {
