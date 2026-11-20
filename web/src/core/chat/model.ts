@@ -672,13 +672,23 @@ export class ChatModel {
   // memory, as no store keeps them: the composer's text, every text kept
   // under a message id, and the line about the last send. Any other chat is
   // left as it is.
+  //
+  // The chat is first the kind its newest snapshot says, so that a model
+  // that has not been handed its chat's turn is purged as the Positron chat
+  // it is; a purge asks hera nothing for it. One that is a personal chat by
+  // that snapshot is left as a change would leave it.
   forgetPositronText(): void {
-    if (this.#closed || !this.#chat.positron) return;
-    this.#holdsText = false;
-    this.#fetchAgain = false;
-    this.#fetchFailed = false;
-    this.#dropMessages();
-    if (!this.#chat.withheld) this.#chat = withheldForm(this.#chat);
+    if (this.#closed) return;
+    const fetch = this.#takeSnapshot();
+    if (this.#chat.positron) {
+      this.#holdsText = false;
+      this.#fetchAgain = false;
+      this.#fetchFailed = false;
+      this.#dropMessages();
+      if (!this.#chat.withheld) this.#chat = withheldForm(this.#chat);
+    } else if (fetch) {
+      void this.#fetch();
+    }
     this.#set();
   }
 
@@ -1237,9 +1247,12 @@ export class ChatModel {
   // messages and the chat's text set, and John's own words with it, which
   // go when the chat's screen closes: the composer's text, set here and
   // written to no store, every text kept under a message id, a message
-  // that waited for a confirmation, and the lines. The view is then set
-  // once, to that drawing, with no wait; that is the last thing done, so a
-  // listener of the view that throws leaves the model closed and empty.
+  // that waited for a confirmation, and the lines. A write the first read
+  // of the stored draft owes stays owed: for a Positron chat it only takes
+  // out of the store what the chat left there before it turned
+  // (`keepDraft`). The view is then set once, to that drawing, with no
+  // wait; that is the last thing done, so a listener of the view that
+  // throws leaves the model closed and empty.
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -1256,7 +1269,6 @@ export class ChatModel {
     this.#chat = chat.withheld ? chat : withheldForm(chat);
     this.#holdsText = false;
     this.#draft = "";
-    this.#draftOwed = false;
     this.#kept.clear();
     this.#queued.clear();
     this.#shownWaiting.clear();
@@ -1288,8 +1300,9 @@ export class ChatModel {
   //   where it was not listed.
   // - A personal chat whose snapshot says it is Positron's now drops its
   //   messages, and what a read on its way would bring; its composer's text
-  //   stays, in memory, and no store keeps it (the cache's own write took
-  //   its draft). The messages it had put into the outbox are the
+  //   stays, in memory, and no store keeps it: the model takes the draft
+  //   out of the store itself (`keepDraft`), whatever the cache's own write
+  //   or the session's did. The messages it had put into the outbox are the
   //   composer's again, oldest first, each with its id and `Not sent \u00B7
   //   Send`: nothing goes to a Positron chat from the outbox (C3.4), and the
   //   window whose own write did not take them out is handed none of them.
@@ -1313,6 +1326,8 @@ export class ChatModel {
     }
     if (!stored.positron) return false;
     this.#dropMessages();
+    // The chat is Positron's from here: the store's draft of it goes.
+    this.#keepDraft();
     // Each before what the composer holds, so the newest goes first and they read oldest first.
     for (const [id, text] of [...this.#queued].reverse()) this.#putBack(text, L.notSentSend, id);
     this.#holdsText = this.#deps.mayShowPositronText();
@@ -1539,16 +1554,20 @@ export class ChatModel {
 
   // Keeps the composer's text as the chat's draft: a personal chat's in the
   // store, the empty text deleting it; a Positron chat's nowhere, the store
-  // being told so. A store that takes no write, as once the pairing has
-  // ended, keeps nothing. While the first read of the stored draft is under
-  // way nothing is written, and the write is owed (`endFirstRead`): the
-  // store still holds what John had typed before, which no load has read.
+  // being told so, which deletes what it held under the chat's id. A chat
+  // is Positron's here by the model's own copy or by the session's snapshot
+  // (`isPositrons`), as for the queue (`keep`): a model that has not been
+  // handed its chat's turn stores none of what John types meanwhile (C1.6).
+  // A store that takes no write, as once the pairing has ended, keeps
+  // nothing. While the first read of the stored draft is under way nothing
+  // is written, and the write is owed (`endFirstRead`): the store still
+  // holds what John had typed before, which no load has read.
   #keepDraft(): void {
     if (this.#firstRead === "reading") {
       this.#draftOwed = true;
       return;
     }
-    void this.#deps.drafts.set(this.#chat.id, this.#draft, { positron: this.#chat.positron }).catch(() => undefined);
+    void this.#deps.drafts.set(this.#chat.id, this.#draft, { positron: this.#isPositrons() }).catch(() => undefined);
   }
 
   // The first read of the stored draft has ended, with `kept`, what the

@@ -4,8 +4,10 @@
 // messages merged, and a Positron chat's text held only while it may be
 // shown. Groups of tests, each named for where its tests come from.
 //
-// The first is the plan's own cases. Each of the others is a Swift file's
-// tests translated, each under its Swift name: an item the Swift takes from a
+// The first is the plan's own cases; the next two are the cases of the fix
+// wave that followed the whole-branch review, on the stored draft and on a
+// Positron chat's composer. Each of the others is a Swift file's tests
+// translated, each under its Swift name: an item the Swift takes from a
 // manifest by id is the sample of that id (`chat-discussion` is
 // ingest-worker-3's chat, `prose-page` the page that is a chat by its kind,
 // `notice-stall` the notice); a moment is a number of milliseconds; a Swift
@@ -1143,6 +1145,169 @@ describe("the fix wave's cases: the stored draft and what the composer took befo
     await loading;
     await settle();
     expect([view(model).draft, view(model).line, ids(model), await drafts.get(TALK)]).toEqual(["old words", null, ["m-999", A], "old words"]);
+  });
+});
+
+// The same fix wave's W14 (the minors m19, m2 and m20; C1.6): no text of a
+// Positron chat reaches a store, and none is read from one for its composer.
+// The composer's draft write was the one store write of a chat's words that
+// trusted the model's own copy of the chat, where the queue asks the session
+// too (the pre-flight's D20); the model left a turned chat's stored draft to
+// the session's own line; a purge passed over a model that had not been
+// handed the turn; and nothing could fail for the rule that a Positron chat
+// reads no store.
+describe("the fix wave's cases: a Positron chat's composer and the store of drafts", () => {
+  // Makes every read of the store of drafts at once, and holds its answer until `open` is called; `asked` says how many were made.
+  function heldReads(): { open: () => void; asked: () => number } {
+    const read = drafts.get.bind(drafts);
+    let release: () => void = () => {};
+    const waited = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spied = vi.spyOn(drafts, "get").mockImplementation((id) => {
+      const answer = read(id);
+      return waited.then(() => answer);
+    });
+    return { open: () => release(), asked: () => spied.mock.calls.length };
+  }
+
+  // m20. A draft the store holds under a Positron chat's id, as one planted
+  // or left by a build that went wrong, is never asked for and never shown:
+  // not by the chat's first load, and not by a later one.
+  it("aPositronChatReadsNoStoreForItsComposer", async () => {
+    await drafts.set(CHAT, "left over", { positron: false });
+    wholes.set(CHAT, item("chat-handover", { positron: true }));
+    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
+    const read = vi.spyOn(drafts, "get");
+    expect(mayShow).toBe(true);
+    const model = await open(item("chat-handover", { positron: true, withheld: true }));
+    await settle();
+    expect(view(model)).toMatchObject({ positron: true, listed: true, title: "archive-migrate", draft: "", bottom: { type: "doneForNow" } });
+    expect(read.mock.calls, "the first load asked the store nothing").toEqual([]);
+    // A later load, as the screen's when the page may show text again.
+    await model.load();
+    await settle();
+    expect([view(model).draft, read.mock.calls]).toEqual(["", []]);
+    read.mockRestore();
+    // The store holds what was planted, and nothing else.
+    expect(await recordsOf("drafts")).toHaveLength(1);
+    expect(await drafts.get(CHAT)).toBe("left over");
+  });
+
+  // The checks made again once the store has answered: a chat that turned
+  // Positron while its stored draft was being read, by its first load or by
+  // a later one, takes nothing of what the store held, and the store's
+  // draft goes at the turn.
+  it("aChatThatTurnsPositronWhileItsStoredDraftIsReadTakesNothingOfIt", async () => {
+    const turned = withheldForm(item("chat-handover", { positron: true, rev: 2 }));
+    mayShow = false;
+    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
+    // The first load.
+    await drafts.set(CHAT, "left over", { positron: false });
+    let held = heldReads();
+    const first = new ChatModel(item("chat-handover"), deps);
+    let loading = first.load();
+    await settle();
+    expect(held.asked()).toBe(1);
+    snapshots.set(CHAT, turned);
+    first.changed(NOTHING);
+    held.open();
+    await loading;
+    await settle();
+    expect([view(first).positron, view(first).draft, await recordsOf("drafts")]).toEqual([true, "", []]);
+    first.close();
+    vi.restoreAllMocks();
+    // A later load, of a model that read an empty store at its first.
+    snapshots.delete(CHAT);
+    const later = await open(item("chat-handover"));
+    await drafts.set(CHAT, "left over", { positron: false });
+    held = heldReads();
+    loading = later.load();
+    await settle();
+    expect(held.asked()).toBe(1);
+    snapshots.set(CHAT, turned);
+    later.changed(NOTHING);
+    held.open();
+    await loading;
+    await settle();
+    expect([view(later).positron, view(later).draft, await recordsOf("drafts")]).toEqual([true, "", []]);
+  });
+
+  // m19, and the triage's line of Task 9. The session's snapshot says the
+  // chat is Positron's, and the model has not been handed the change: what
+  // John types is written to no store, and neither is the write the first
+  // read owed.
+  it("aKeyTypedBeforeTheModelHeardOfTheTurnStoresNothing", async () => {
+    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
+    const model = await open(item("chat-handover"));
+    model.typed("a thought");
+    await settle();
+    expect(await drafts.get(CHAT)).toBe("a thought");
+    snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true, rev: 2 })));
+    model.typed("a thought about lane seven");
+    await settle();
+    expect([view(model).positron, view(model).draft], "the model still holds the chat as personal").toEqual([false, "a thought about lane seven"]);
+    expect(await recordsOf("drafts")).toEqual([]);
+    expect(await stored()).not.toMatch(/lane seven/);
+    model.close();
+    // The write owed from the first read (W5) goes through the same guard.
+    snapshots.delete(CHAT);
+    await drafts.set(TALK, "old words", { positron: false });
+    f.on("GET", TALK_MESSAGES, page([]));
+    const held = heldReads();
+    const other = new ChatModel(item("chat-discussion"), deps);
+    const loading = other.load();
+    other.typed("lane eight");
+    await settle();
+    expect(held.asked()).toBe(1);
+    snapshots.set(TALK, withheldForm(item("chat-discussion", { positron: true, rev: 9 })));
+    held.open();
+    await loading;
+    await settle();
+    expect(view(other).draft).toContain("lane eight");
+    expect(await recordsOf("drafts")).toEqual([]);
+  });
+
+  // m2, on the model alone, with no session whose own line deletes the
+  // draft: the model that hears of its chat's turn takes the stored draft
+  // out itself, and the words stay in its composer, in memory.
+  it("aDraftStoredBeforeTheTurnLeavesTheStoreAtTheTurn", async () => {
+    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
+    const model = await open(item("chat-handover"));
+    model.typed("half a thought");
+    await settle();
+    expect(await drafts.get(CHAT)).toBe("half a thought");
+    snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true, rev: 2 })));
+    mayShow = false;
+    model.changed(NOTHING);
+    await settle();
+    expect(view(model)).toMatchObject({ positron: true, listed: false, draft: "half a thought" });
+    expect(await recordsOf("drafts")).toEqual([]);
+    model.forgetPositronText();
+    await settle();
+    expect([view(model).draft, await recordsOf("drafts")]).toEqual(["half a thought", []]);
+    expect(await stored()).not.toMatch(/half a thought/);
+  });
+
+  // m19's purge. A model that has not been handed the turn is purged as
+  // the Positron chat its newest snapshot says it is: what hera served goes,
+  // the stored draft with it, and John's words stay in memory. A chat that
+  // is personal by its newest snapshot is left as it is.
+  it("aPurgeBeforeTheModelHeardOfTheTurnPurgesItAsThePositronChatItIs", async () => {
+    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
+    const model = await open(item("chat-handover"));
+    model.typed("half a thought");
+    await settle();
+    expect([view(model).listed, ids(model).length, await drafts.get(CHAT)]).toEqual([true, 4, "half a thought"]);
+    snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true, rev: 2 })));
+    model.forgetPositronText();
+    await settle();
+    expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [], title: "Positron item", quickReplies: [], liveLine: null,
+      draft: "half a thought" });
+    expect(model.chat.withheld).toBe(true);
+    expect(await recordsOf("drafts")).toEqual([]);
+    // Nothing is asked of hera by a purge.
+    expect(f.requests).toHaveLength(1);
   });
 });
 

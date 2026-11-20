@@ -388,6 +388,12 @@ export class InboxSession {
   // snapshots it watches and the holds the change brought; the outbox is
   // flushed while hera is heard and the page is visible; and the chats are
   // told (`tellChats`).
+  //
+  // The chats are told in a `finally` of every step that follows the taking
+  // of the snapshots: from there on the session may hold a chat as
+  // Positron's, and a listener that throws in one of those steps, of
+  // `synced` or of the stream's, must not leave the chat's model holding it
+  // as a personal chat (C1.6). The change fails for its caller all the same.
   async changed(change: SyncChange): Promise<void> {
     if (this.#closed) return;
     if (change.counts !== null) this.#counts = change.counts;
@@ -395,17 +401,20 @@ export class InboxSession {
     if (change.resynced) this.#replace(change.snapshots);
     else for (const snapshot of change.snapshots) this.#take(snapshot);
     for (const id of change.unread) this.#supersede(id);
-    if (change.serverTime !== null) {
-      this.#mayShow = true;
-      this.synced.set(true);
-    } else if (change.resynced) {
-      this.synced.set(false);
+    try {
+      if (change.serverTime !== null) {
+        this.#mayShow = true;
+        this.synced.set(true);
+      } else if (change.resynced) {
+        this.synced.set(false);
+      }
+      this.#refresh();
+      this.flow.itemsChanged(this.#watched(), change.serverTime);
+      this.flow.holdsChanged(change.holds, change.serverTime);
+      if (this.#state === "live" && this.#visible) this.#flush();
+    } finally {
+      this.#tellChats(change);
     }
-    this.#refresh();
-    this.flow.itemsChanged(this.#watched(), change.serverTime);
-    this.flow.holdsChanged(change.holds, change.serverTime);
-    if (this.#state === "live" && this.#visible) this.#flush();
-    this.#tellChats(change);
     // Last, so that a listener's throw keeps nothing above from the change:
     // the screen that shows an item whose latest word could not be read looks
     // again, though nothing of the stream may have changed for it.

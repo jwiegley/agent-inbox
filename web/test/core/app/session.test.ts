@@ -1728,6 +1728,38 @@ describe("the chats of a pairing: this client's own", () => {
     await expect(new DraftStore(b.db).get(TALK)).resolves.toBe("kept");
     await expect(b.session.startChat("7e8f9a0b-1794020000")).resolves.toEqual({ chatId: null, line: "This device was revoked." });
   });
+
+  // The fix wave's W14 (the minor m19; W2's R7 in its manner): the chats
+  // are told of a change in a `finally` of the steps that follow the taking
+  // of its snapshots, so that a listener that throws in one of those steps
+  // leaves no model holding as personal a chat the session already holds as
+  // Positron's. The change still fails for whoever handed it in.
+  it("theChatsAreToldOfAChangeThoughAStepBeforeThemThrew", async () => {
+    const b = await bench();
+    await live(b);
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const model = await opened(b, sample(TALK));
+    model.typed("a thought");
+    await settle();
+    expect([view(model).positron, view(model).listed, await new DraftStore(b.db).get(TALK)]).toEqual([false, true, "a thought"]);
+    // A listener of the session's own cell, told before the chats are: the first page that reaches hera's head moves `synced`.
+    const thrown = new Error("a listener of the page's own");
+    expect(b.session.synced.get()).toBe(false);
+    b.session.synced.subscribe(() => {
+      throw thrown;
+    });
+    // Every change to an item raises its `rev` (C1.1): the model takes the snapshot that is newer than its copy.
+    const turned = sample(TALK, { positron: true, rev: sample(TALK).rev + 1 });
+    b.f.on("GET", wholeOf(TALK), { status: 200, json: { item: turned } });
+    await expect(b.session.changed(page([...STREAM.filter((one) => one.id !== TALK), withheldForm(turned)]))).rejects.toBe(thrown);
+    expect(b.session.stored(TALK)?.positron).toBe(true);
+    // The model was handed the change all the same: it holds the chat as the Positron chat it is, its composer's text in memory.
+    expect([view(model).positron, view(model).navigationTitle, view(model).draft]).toEqual([true, "Positron item", "a thought"]);
+    model.typed("a thought about lane seven");
+    await settle();
+    expect(await recordsOf(b.db, "drafts")).toEqual([]);
+    expect([...(await everyStore(b)).values()].join("")).not.toMatch(/lane seven/);
+  });
 });
 
 describe("InboxAppTests.swift", () => {
