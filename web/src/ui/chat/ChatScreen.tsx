@@ -30,10 +30,12 @@
 // - the list's write controls (chat/listControls.ts): which of Undo and Send
 //   again stands under a message, and whether they wait, asked in each
 //   drawing; every write the list starts is begun through that record, inside
-//   the act, once the tap has been taken. A move of the list by its adapter
-//   leaves every control elsewhere, and the record is told of it, so that
-//   the controls wait anew; Send again's write is therefore begun before the
-//   list goes to its end;
+//   the act, once the tap has been taken. A step of the list's scroll that
+//   leaves its rows elsewhere on screen, or changes its box, leaves every
+//   control elsewhere, and the record is told of it, so that the controls
+//   wait anew; Send again's write is therefore begun before the list goes to
+//   its end. The record also follows the clock of the chat's bottom, whose
+//   moves change the list's box;
 // - that John has seen the chat, noted once it is first drawn listed. That
 //   he opened it is the item's screen's to note, as for any item;
 // - the bottom's own writes (chat/bottom.ts): Send, a chip, a quick reply of
@@ -271,6 +273,8 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     },
   }), [session, id, now]);
   useEffect(() => () => controls.gone(), [controls]);
+  // The list's controls follow the clock of the bottom of the model drawn: a move of the bottom is a move of theirs.
+  useEffect(() => (model === null ? undefined : controls.follow(model.still)), [controls, model]);
   // The bottom's own writes, and what stands over the chat: a session's own chat's too. The confirmation is the model's, read of the model drawn.
   const writes = useMemo(() => new BottomWrites(), [session, id]);
   useEffect(() => () => writes.gone(), [writes]);

@@ -9,7 +9,9 @@
 // stillness), and no Swift test names them.
 import { describe, expect, it } from "vitest";
 import { chatEntries } from "../../../src/core/chat/entries";
-import { ListControls, rowControls } from "../../../src/core/chat/listControls";
+import { ListControls, SAME_PLACE_PX, boxChanged, placesMoved, rowControls } from "../../../src/core/chat/listControls";
+import type { Places } from "../../../src/core/chat/listControls";
+import { BottomStill } from "../../../src/core/chat/still";
 import type { Strip } from "../../../src/core/item/strip";
 import { SETTLE_MS } from "../../../src/core/settle";
 import type { ChatMessage } from "../../../src/core/wire/events";
@@ -180,6 +182,76 @@ describe("the stillness of the list's write controls", () => {
     await clock.advance(SETTLE_MS);
     const gone = list.drawn(entriesOf(handover.slice(0, 2)), null, CHAT);
     expect([gone.waits, gone.rows.size, clock.pending]).toEqual([false, 0, 0]);
+  });
+
+  // The fix wave's W10, its second guard: the list's controls follow the
+  // clock of the chat's bottom. When the bottom moves, its height may be
+  // another, and with it the list's box and where every row stands: Send
+  // again and Undo wait as everything in the bottom does.
+  it("theListsControlsWaitWhenTheBottomMoves", async () => {
+    const clock = new TestClock(), list = controls(clock), still = new BottomStill(clock.now);
+    const unfollow = list.follow(still);
+    list.drawn(entriesOf(handover), null, CHAT);
+    await clock.advance(SETTLE_MS);
+    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(false);
+    const told = list.changes.get();
+    let wrote = 0;
+    const write = (): Promise<void> => { wrote += 1; return Promise.resolve(); };
+    still.moved();
+    expect([list.changes.get(), list.drawn(entriesOf(handover), null, CHAT).waits]).toEqual([told + 1, true]);
+    await list.run(write);
+    await clock.advance(SETTLE_MS - 1);
+    await list.run(write);
+    expect([wrote, list.drawn(entriesOf(handover), null, CHAT).waits]).toEqual([0, true]);
+    await clock.advance(1);
+    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(false);
+    await list.run(write);
+    expect(wrote).toBe(1);
+    // Once it follows no longer, as when the screen takes another model, the bottom's moves are not its own.
+    unfollow();
+    still.moved();
+    expect(list.drawn(entriesOf(handover), null, CHAT).waits).toBe(false);
+  });
+});
+
+// The fix wave's W10, its first guard: whether a step of the list's scroll
+// left its rows elsewhere on screen, or changed its box, is decided here, of
+// two measures of where the rows stand. The list's adapter takes the
+// measures and tells the controls (ui/chat/listScroll.ts).
+describe("where the list's rows stand", () => {
+  const places = (height: number, rows: [string, number][]): Places => ({ height, rows: new Map(rows) });
+  const before = places(600, [["m-1", -120], ["m-2", 80], ["m-3", 380]]);
+
+  it("theRowsMovedWhenTheBoxChangedOrARowDrawnInBothStandsElsewhere", () => {
+    // 1. Nothing was measured before: there is nothing to have moved from.
+    expect(placesMoved(null, before)).toBe(false);
+    // 2. The same rows in the same places under the same height.
+    expect(placesMoved(before, places(600, [["m-1", -120], ["m-2", 80], ["m-3", 380]]))).toBe(false);
+    // 3. What shows of the list is another height, though no row moved: rows are uncovered, or covered, where the bottom's edge stood.
+    expect([placesMoved(before, places(900, [["m-1", -120], ["m-2", 80], ["m-3", 380]])), placesMoved(before, places(300, [["m-1", -120], ["m-2", 80], ["m-3", 380]]))])
+      .toEqual([true, true]);
+    // 4. A row drawn in both stands elsewhere, one of them or all.
+    expect(placesMoved(before, places(600, [["m-1", -120], ["m-2", 80], ["m-3", 420]]))).toBe(true);
+    expect(placesMoved(before, places(600, [["m-1", 180], ["m-2", 380], ["m-3", 680]]))).toBe(true);
+    // 5. Rows that came or went moved none of those that stayed.
+    expect(placesMoved(before, places(600, [["m-0", -320], ["m-1", -120], ["m-2", 80], ["m-3", 380], ["m-4", 480]]))).toBe(false);
+    expect(placesMoved(before, places(600, [["m-2", 80]]))).toBe(false);
+    expect(placesMoved(places(600, []), before)).toBe(false);
+  });
+
+  it("aHairIsTheSamePlaceAndHalfAPixelIsAnother", () => {
+    expect(SAME_PLACE_PX).toBe(0.5);
+    expect(placesMoved(before, places(600, [["m-2", 80.3]]))).toBe(false);
+    expect(placesMoved(before, places(600, [["m-2", 80.5]]))).toBe(true);
+    expect(placesMoved(before, places(600, [["m-2", 79.5]]))).toBe(true);
+    expect([placesMoved(before, places(600.3, [])), placesMoved(before, places(600.5, []))]).toEqual([false, true]);
+  });
+
+  // A scroll of John's puts the rows where he wants them, and cannot change what shows of the list: only the box is asked of then.
+  it("theBoxChangedWhenWhatShowsOfTheListIsAnotherHeight", () => {
+    expect(boxChanged(null, before)).toBe(false);
+    expect(boxChanged(before, places(600, [["m-1", 500]]))).toBe(false);
+    expect([boxChanged(before, places(900, [["m-1", -120]])), boxChanged(before, places(599, []))]).toEqual([true, true]);
   });
 });
 

@@ -8,10 +8,14 @@
 // the screen. The element, its rows and the observer are stand-ins, since
 // Vitest runs without a DOM; the rule is the real one, over the test's clock.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chatEntries } from "../../src/core/chat/entries";
+import { ListControls } from "../../src/core/chat/listControls";
 import { ChatList, EARLIER_AT_PX, USER_SCROLL_QUIET_MS } from "../../src/core/chat/scroll";
 import type { Measure, ScrollInput } from "../../src/core/chat/scroll";
 import { FirstListed, attachListScroll, rowBoxes } from "../../src/ui/chat/listScroll";
 import type { ListScroll } from "../../src/ui/chat/listScroll";
+import { SETTLE_MS } from "../../src/core/settle";
+import { handover } from "../support/chat";
 import { TestClock } from "../support/clock";
 
 // An element of the list: an entry's when it has an id, and else another part of the list, as its end is.
@@ -128,7 +132,9 @@ function messages(count: number, first: number = 1): (readonly [string | null, n
   return [...rows, [null, 20]];
 }
 
-interface Stage { clock: TestClock; el: ListStandIn; list: ListTold; scroll: ListScroll; observer: ObserverStandIn; nearTop: number[]; standing: boolean[]; moved: number[] }
+interface Stage { clock: TestClock; el: ListStandIn; list: ListTold; scroll: ListScroll; observer: ObserverStandIn; nearTop: number[]; standing: boolean[]; moved: number[];
+  // What else a case has told of each move, beside `moved`: nothing unless a case sets it.
+  tell: () => void }
 
 // A list of twenty messages of which 600 pixels show, so 2,020 drawn and its
 // end at 1,420, with its adapter attached and nothing yet said of where it opens.
@@ -141,9 +147,13 @@ function stage(count: number = 20): Stage {
     rows: () => rowBoxes(el.children),
     onNearTop: () => nearTop.push(el.scrollTop),
     onStanding: (atEnd) => standing.push(atEnd),
-    onMoved: () => moved.push(el.scrollTop),
+    onMoved: () => {
+      moved.push(el.scrollTop);
+      made.tell();
+    },
   });
-  return { clock, el, list, scroll, observer: ObserverStandIn.made.at(-1)!, nearTop, standing, moved };
+  const made: Stage = { clock, el, list, scroll, observer: ObserverStandIn.made.at(-1)!, nearTop, standing, moved, tell: () => undefined };
+  return made;
 }
 
 // A scroll of John's by wheel to `top`, and the scroll event it causes.
@@ -272,7 +282,9 @@ describe("the measure and the moves", () => {
     expect([s.el.writes, s.el.scrollTop]).toEqual([[1420], 1420]);
     // The rule is told the offset as read back from the list, with the list as it then stands: its entries, not its other parts, counted.
     expect(s.list.moves).toEqual([{ offset: 1420, measure: { listed: 20, contentHeight: 2020, visibleHeight: 600, offset: 1420 } }]);
-    expect([s.list.standsAtEnd, s.standing, s.moved]).toEqual([true, [true], [1420]]);
+    // No row stood anywhere before the opening, so no row was left elsewhere by it: the screen is told of no move. The
+    // controls under the rows begin their own wait at their first drawing (core/chat/listControls.ts).
+    expect([s.list.standsAtEnd, s.standing, s.moved]).toEqual([true, [true], []]);
     // The move's own scroll event moves nothing more and asks for nothing.
     s.el.fire("scroll");
     expect([s.el.writes, s.nearTop, s.standing]).toEqual([[1420], [], [true, true]]);
@@ -281,7 +293,7 @@ describe("the measure and the moves", () => {
   it("aChatOpenedAtAnUnreadMessageGoesToThatRowsTop", () => {
     const s = stage();
     s.scroll.opened("m-8");
-    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing, s.moved]).toEqual([[700], 700, false, [false], [700]]);
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing, s.moved]).toEqual([[700], 700, false, [false], []]);
     // A row near the list's end: the browser bounds the offset, and the rule is told what the list then reads.
     const near = stage();
     near.scroll.opened("m-19");
@@ -310,7 +322,7 @@ describe("the measure and the moves", () => {
     expect([s.el.writes, s.list.moves, s.moved]).toEqual([[], [], []]);
     s.el.lay(messages(20));
     s.scroll.committed();
-    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.moved]).toEqual([[1420], 1420, true, [1420]]);
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.moved]).toEqual([[1420], 1420, true, []]);
   });
 
   it("aMessageThatJoinsAListAtItsEndIsFollowedAtOnce", () => {
@@ -319,10 +331,11 @@ describe("the measure and the moves", () => {
     s.el.fire("scroll");
     s.el.lay(messages(21));
     s.scroll.committed();
-    expect([s.el.writes, s.el.scrollTop, s.moved]).toEqual([[1420, 1520], 1520, [1420, 1520]]);
-    // A commit that changed nothing assigns nothing.
+    // Every row drawn before stands 100 pixels higher: the screen is told of that move.
+    expect([s.el.writes, s.el.scrollTop, s.moved]).toEqual([[1420, 1520], 1520, [1520]]);
+    // A commit that changed nothing assigns nothing, and tells of nothing.
     s.scroll.committed();
-    expect(s.el.writes).toEqual([1420, 1520]);
+    expect([s.el.writes, s.moved]).toEqual([[1420, 1520], [1520]]);
   });
 
   // Review Focus 4: while John scrolls nothing follows, and the move that
@@ -352,7 +365,7 @@ describe("the measure and the moves", () => {
     s.el.fire("scroll");
     expect([s.list.standsAtEnd, s.list.johnScrolls]).toEqual([false, true]);
     s.scroll.acted();
-    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1), s.moved]).toEqual([[1420, 1420], 1420, true, true, [1420, 1420]]);
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1), s.moved]).toEqual([[1420, 1420], 1420, true, true, [1420]]);
   });
 
   // A tap on Send again is a touch on the list, which holds the control. The
@@ -408,7 +421,9 @@ describe("the measure and the moves", () => {
     await s.clock.advance(5_000);
     s.el.lay(messages(21));
     s.scroll.committed();
-    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1), s.moved]).toEqual([[1420], 900, false, false, [1420]]);
+    // The commit that read his offset before its event came could not know the scroll for his: the rows stood elsewhere,
+    // and the screen was told of it once, which only makes the list's controls wait. Nothing was assigned.
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1), s.moved]).toEqual([[1420], 900, false, false, [900]]);
   });
 
   it("aScrollOfJohnsNearTheTopAsksForEarlierMessagesAndSaysWhereTheListStands", () => {
@@ -444,7 +459,7 @@ describe("the place kept", () => {
     expect([s.el.writes, s.el.scrollTop]).toEqual([[1420, 850], 850]);
     expect(rowBoxes(s.el.children).find((row) => row.id === "m-4")!.top - s.el.scrollTop).toBe(before);
     // It is no move of the list under his finger: the screen is told of none, and the list does not stand at its end.
-    expect([s.moved, s.list.standsAtEnd, s.standing.at(-1)]).toEqual([[1420], false, false]);
+    expect([s.moved, s.list.standsAtEnd, s.standing.at(-1)]).toEqual([[], false, false]);
     expect(s.list.moves.at(-1)).toEqual({ offset: 850, measure: { listed: 25, contentHeight: 2520, visibleHeight: 600, offset: 850 } });
     // The next commit changes nothing above him, and assigns nothing.
     s.scroll.committed();
@@ -482,8 +497,9 @@ describe("the place kept", () => {
     s.el.lay([...messages(5, -4).slice(0, 5), ...messages(20)]);
     s.scroll.committed();
     expect([s.el.writes, s.el.scrollTop]).toEqual([[1420, 1920], 1920]);
-    // It is the rule's own move to the end, one assignment, and the screen is told of it as of any move.
-    expect([s.list.moves.length, s.moved]).toEqual([2, [1420, 1920]]);
+    // It is the rule's own move to the end, one assignment. Every row drawn before stands where it stood, under the same
+    // height: the screen is told of no move.
+    expect([s.list.moves.length, s.moved]).toEqual([2, []]);
   });
 
   // A row's box is whole pixels, and an offset may hold a fraction of one.
@@ -562,5 +578,180 @@ describe("what the adapter watches", () => {
     s.scroll.committed();
     s.scroll.acted();
     expect(s.standing).toEqual([false, false, false, true, false, false, true]);
+  });
+});
+
+// The fix wave's W10: the screen is told of every step that left the list's
+// rows elsewhere on screen or changed its box, whoever moved them: the
+// adapter's own assignment, or the browser's bound of the offset when the
+// list's box grows or its content shrinks, which assigns nothing. The
+// controls under the list's messages then wait (core/chat/listControls.ts),
+// since each stands where a control of the bottom, or another of the list's,
+// stood a moment before. What moved is core's to say, of two measures of
+// where the rows stand (`placesMoved`); the adapter takes the measures.
+describe("what the adapter tells of the rows' places", () => {
+  // A list opened at its end and still: its opening's own scroll event has come.
+  function atEnd(): Stage {
+    const s = stage();
+    s.scroll.opened(null);
+    s.el.fire("scroll");
+    s.moved.length = 0;
+    return s;
+  }
+
+  // A list John reads further back, at `top`.
+  function readingAt(top: number): Stage {
+    const s = atEnd();
+    wheelTo(s, top);
+    expect(s.moved).toEqual([]);
+    return s;
+  }
+
+  // The last row's top under the top of what shows.
+  const lastRow = (s: Stage): number => rowBoxes(s.el.children).at(-1)!.top - s.el.scrollTop;
+
+  // The list's write controls, wired to the adapter as the screen wires them, with one control offered and its first wait over.
+  async function wired(s: Stage): Promise<{ run: () => Promise<number> }> {
+    const controls = new ListControls({ now: s.clock.now, setTimeout: s.clock.setTimeout, clearTimeout: s.clock.clearTimeout });
+    s.tell = () => controls.moved();
+    controls.drawn(chatEntries(handover, "UTC"), null, "chat:e6f7a8b9-1794060000");
+    await s.clock.advance(SETTLE_MS);
+    let wrote = 0;
+    return { run: async () => {
+      await controls.run(() => { wrote += 1; return Promise.resolve(); });
+      return wrote;
+    } };
+  }
+
+  // After a step that told the controls: nothing is begun for the settle time, and then a write is.
+  async function waitsThenWrites(s: Stage, controls: { run: () => Promise<number> }): Promise<void> {
+    expect(await controls.run()).toBe(0);
+    await s.clock.advance(SETTLE_MS - 1);
+    expect(await controls.run()).toBe(0);
+    await s.clock.advance(1);
+    expect(await controls.run()).toBe(1);
+  }
+
+  // The bottom shrinks, as when a pinned panel goes: the list's box grows, the browser bounds the offset, and every row of a
+  // list at its end stands lower by what the bottom lost. Nothing was assigned.
+  it("moreShowingAtTheEndTellsTheControls", async () => {
+    const s = atEnd();
+    s.el.clientHeight = 300;
+    s.observer.observation();
+    await s.clock.advance(SETTLE_MS);
+    s.moved.length = 0;
+    const controls = await wired(s);
+    const [writes, was] = [s.el.writes.length, lastRow(s)];
+    s.el.clientHeight = 600;
+    s.el.johnTo(s.el.scrollTop);                                       // the browser's own bound of the offset
+    s.observer.observation();
+    expect([s.el.writes.length - writes, lastRow(s) - was, s.list.standsAtEnd]).toEqual([0, 300, true]);
+    expect(s.moved).toHaveLength(1);
+    // The bound's own scroll event tells nothing more.
+    s.el.fire("scroll");
+    expect(s.moved).toHaveLength(1);
+    await waitsThenWrites(s, controls);
+  });
+
+  // The content shrinks at the end, as when a message's delivery line goes: the browser bounds the offset, and the rows above stand lower.
+  it("contentThatShrankAtTheEndTellsTheControls", async () => {
+    const s = atEnd();
+    const controls = await wired(s);
+    const shorter = messages(20);
+    shorter[19] = ["m-20", 60];
+    const was = rowBoxes(s.el.children).find((row) => row.id === "m-19")!.top - s.el.scrollTop;
+    s.el.lay(shorter);
+    s.scroll.committed();
+    expect(rowBoxes(s.el.children).find((row) => row.id === "m-19")!.top - s.el.scrollTop - was).toBe(40);
+    expect([s.el.writes, s.moved.length]).toEqual([[1420], 1]);
+    s.el.fire("scroll");
+    expect(s.moved).toHaveLength(1);
+    await waitsThenWrites(s, controls);
+  });
+
+  // Away from its end the list keeps its offset and its rows their places, but more of it shows: rows are uncovered where the
+  // bottom's controls stood.
+  it("moreShowingAwayFromTheEndTellsTheControls", async () => {
+    const s = readingAt(400);
+    s.el.clientHeight = 300;
+    s.observer.observation();
+    await s.clock.advance(SETTLE_MS);
+    s.moved.length = 0;
+    const controls = await wired(s);
+    const was = lastRow(s);
+    s.el.clientHeight = 600;
+    s.observer.observation();
+    expect([s.el.scrollTop, lastRow(s) - was, s.el.writes]).toEqual([400, 0, [1420]]);
+    expect(s.moved).toHaveLength(1);
+    await waitsThenWrites(s, controls);
+  });
+
+  // The place kept is no move: an earlier page joins above what John reads, the one assignment leaves every row he sees where
+  // it was, and the same height shows.
+  it("thePlaceKeptWithTheSameHeightTellsNothing", async () => {
+    const s = readingAt(350);
+    const controls = await wired(s);
+    s.el.lay([...messages(5, -4).slice(0, 5), ...messages(20)]);
+    s.scroll.committed();
+    expect([s.el.scrollTop, s.moved]).toEqual([850, []]);
+    s.el.fire("scroll");
+    s.scroll.committed();
+    s.observer.observation();
+    expect(s.moved).toEqual([]);
+    expect(await controls.run()).toBe(1);
+  });
+
+  // A message above what he reads that grows is kept from moving what he sees, by the same assignment; the rows above it,
+  // out of sight, do stand elsewhere, and the controls are told once: the safe side.
+  it("aMessageThatGrewAboveWhatJohnReadsTellsOnceForTheRowsAboveIt", () => {
+    const s = readingAt(650);
+    const grown = messages(20);
+    grown[1] = ["m-2", 163];
+    const was = rowBoxes(s.el.children).find((row) => row.id === "m-8")!.top - s.el.scrollTop;
+    s.el.lay(grown);
+    s.scroll.committed();
+    expect([s.el.scrollTop, rowBoxes(s.el.children).find((row) => row.id === "m-8")!.top - s.el.scrollTop - was]).toEqual([713, 0]);
+    expect(s.moved).toHaveLength(1);
+  });
+
+  // John's own scroll puts the rows where he wants them: it tells nothing, by wheel, by touch or by key, and neither does the
+  // commit after it.
+  it("aScrollOfJohnsTellsNothing", async () => {
+    const s = atEnd();
+    const controls = await wired(s);
+    wheelTo(s, 900);
+    s.el.fire("touchstart", { touches: { length: 1 } });
+    s.el.johnTo(350);
+    s.el.fire("scroll");
+    s.el.fire("keydown", { key: "PageDown" });
+    s.el.johnTo(800);
+    s.el.fire("scroll");
+    s.scroll.committed();
+    expect(s.moved).toEqual([]);
+    expect(await controls.run()).toBe(1);
+  });
+
+  // But his scroll cannot change what shows of the list: a box that changed is told, though the scroll that reads it first is his.
+  it("aBoxThatChangedIsToldThoughAScrollOfJohnsReadItFirst", () => {
+    const s = readingAt(400);
+    s.el.clientHeight = 300;
+    wheelTo(s, 500);
+    expect(s.moved).toHaveLength(1);
+    s.observer.observation();
+    expect(s.moved).toHaveLength(1);
+  });
+
+  // The screen's own moves are told as ever, where a row drawn before stands elsewhere after them.
+  it("theAdaptersOwnMovesAreToldWhereTheyLeftARowElsewhere", () => {
+    const s = readingAt(400);
+    s.scroll.acted();
+    expect([s.el.scrollTop, s.moved.length]).toEqual([1420, 1]);
+    // A list already at its end goes nowhere, and nothing is told.
+    s.scroll.acted();
+    expect(s.moved).toHaveLength(1);
+    // A message joins at the end and is followed: the rows stand higher.
+    s.el.lay(messages(21));
+    s.scroll.committed();
+    expect([s.el.scrollTop, s.moved.length]).toEqual([1520, 2]);
   });
 });

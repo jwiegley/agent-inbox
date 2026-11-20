@@ -425,6 +425,9 @@ describe("the chat's list", () => {
     expect(screen).toMatch(/onStanding=\{\(atEnd\) => \{\n\s+standing\.value = atEnd;\n\s+\}\}/);
     expect(screen).toContain("onMoved={() => controls.moved()}");
     expect(screen).toContain("list={list} scroll={scroll}");
+    // The list's write controls also follow the clock of the bottom of the model drawn, and follow it no longer once the screen has another (the fix wave's W10).
+    expect(screen).toContain("useEffect(() => (model === null ? undefined : controls.follow(model.still)), [controls, model]);");
+    expect(screen.match(/controls\.follow\(/g)).toHaveLength(1);
   });
 });
 

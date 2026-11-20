@@ -39,8 +39,21 @@
 // be brought to its end again.
 //
 // The screen is told where the list stands after every step
-// (`onStanding`), and of each move that left the list's rows elsewhere than
-// they stood (`onMoved`), which the place kept never is.
+// (`onStanding`), and of each step that left the list's rows elsewhere on
+// screen or changed its box (`onMoved`), once for the step. Every step ends
+// with a measure of where the rows stand, the height that shows and each
+// row's top under the top of what shows, and core says of that measure and
+// the one before whether the rows moved (`placesMoved` of
+// core/chat/listControls.ts). So the screen hears of this file's own
+// assignment and also of what assigned nothing: the browser's own bound of
+// the offset when more of the list shows or its content shrank, and rows
+// uncovered under the bottom's old edge while the list keeps its offset.
+// The place kept, which leaves every row John sees where it stood, is told
+// only where a row above him stands elsewhere for it. A scroll of John's is
+// never told: he put the rows where they are; only a box that changed under
+// it is (`boxChanged`).
+import { SAME_PLACE_PX, boxChanged, placesMoved } from "../../core/chat/listControls";
+import type { Places } from "../../core/chat/listControls";
 import { EARLIER_AT_PX, anchorOf, keepPlace } from "../../core/chat/scroll";
 import type { Anchor, ChatList, Measure, Move, RowBox } from "../../core/chat/scroll";
 
@@ -64,7 +77,7 @@ export interface ListScrollHands {
   onNearTop: () => void;
   // Whether the list stands at its end, after each step.
   onStanding: (atEnd: boolean) => void;
-  // A move left the list's rows elsewhere than they stood.
+  // A step left the list's rows elsewhere on screen than they stood, or changed the list's box.
   onMoved: () => void;
 }
 
@@ -109,12 +122,6 @@ export class FirstListed {
 // The keys that scroll a list which has the focus, by `KeyboardEvent.key`.
 const SCROLL_KEYS: ReadonlySet<string> = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
 
-// A place kept that is nearer than this to where the list stands is the
-// same place. A row's box is whole pixels and an offset may hold a fraction
-// of one, so the arithmetic of the place can differ from the offset by a
-// hair; a change above what John reads is a pixel or more.
-const SAME_PLACE_PX = 0.5;
-
 const PASSIVE = { passive: true } as const;
 
 // Attaches the scroll of the list `el` to `list`, the record of where it
@@ -124,6 +131,8 @@ const PASSIVE = { passive: true } as const;
 export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollHands): ListScroll {
   // The row John reads, and where it stands under the top of what shows: taken again after every step.
   let anchor: Anchor | null = null;
+  // Where the rows stood at the end of the last step; null before the first.
+  let kept: Places | null = null;
 
   const measure = (rows: readonly RowBox[]): Measure => ({ listed: rows.length, contentHeight: el.scrollHeight, visibleHeight: el.clientHeight, offset: el.scrollTop });
 
@@ -133,22 +142,32 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
     list.applied(el.scrollTop, measure(rows));
   };
 
-  // Makes `move`, where there is one and its row is drawn, and says so where it left the rows elsewhere.
+  // Makes `move`, where there is one and its row is drawn.
   const make = (move: Move | null, rows: readonly RowBox[]): void => {
     if (move === null) return;
-    const before = el.scrollTop;
     if (move.type === "end") put(el.scrollHeight - el.clientHeight, rows);
     else {
       const row = rows.find((one) => one.id === move.id);
-      if (row === undefined) return;
-      put(row.top, rows);
+      if (row !== undefined) put(row.top, rows);
     }
-    if (el.scrollTop !== before) p.onMoved();
   };
 
-  // The end of every step: the place is taken again, and the screen told where the list stands.
-  const settled = (rows: readonly RowBox[]): void => {
+  // Where the rows stand now: the height of the list that shows, and each row's top under the top of what shows.
+  const places = (rows: readonly RowBox[]): Places => {
+    const offset = el.scrollTop;
+    return { height: el.clientHeight, rows: new Map(rows.map((row) => [row.id, row.top - offset])) };
+  };
+
+  // The end of every step: the place is taken again; the screen is told,
+  // once, where core says that the step left the rows elsewhere, or, of a
+  // scroll of John's (`johns`), that the list's box changed under it; and
+  // the screen is told where the list stands.
+  const settled = (rows: readonly RowBox[], johns: boolean): void => {
     anchor = anchorOf(rows, el.scrollTop);
+    const now = places(rows);
+    const moved = johns ? boxChanged(kept, now) : placesMoved(kept, now);
+    kept = now;
+    if (moved) p.onMoved();
     p.onStanding(list.standsAtEnd);
   };
 
@@ -172,7 +191,7 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
       if (kept !== null && Math.abs(kept - el.scrollTop) >= SAME_PLACE_PX) put(kept, rows);
     }
     make(list.laidOut(measure(rows)), rows);
-    settled(rows);
+    settled(rows, false);
   };
   // A size that changed with no drawing of the list, the list's own as the on-screen keyboard comes or a part's as the type grows, is a commit too.
   const observer = new ResizeObserver(() => committed());
@@ -181,8 +200,9 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
   const onScroll = (): void => {
     const rows = p.rows();
     const measured = measure(rows);
-    if (list.scrolled(measured) === "johns" && measured.offset < EARLIER_AT_PX) p.onNearTop();
-    settled(rows);
+    const johns = list.scrolled(measured) === "johns";
+    if (johns && measured.offset < EARLIER_AT_PX) p.onNearTop();
+    settled(rows, johns);
   };
   const onWheel = (): void => list.input("wheel");
   const onTouchStart = (): void => list.input("touchstart");
@@ -209,12 +229,12 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
     opened: (firstUnread) => {
       const rows = p.rows();
       make(list.open(firstUnread, measure(rows)), rows);
-      settled(rows);
+      settled(rows, false);
     },
     acted: () => {
       const rows = p.rows();
       make(list.act(), rows);
-      settled(rows);
+      settled(rows, false);
     },
     committed,
     dispose: () => {

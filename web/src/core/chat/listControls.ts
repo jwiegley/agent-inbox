@@ -14,15 +14,28 @@
 // among them, so that a tap meant for what stood under the finger never acts
 // on what took its place; and none takes one while a write of the list's is
 // under way, so that one tap starts one write. And the controls stand where
-// the list's scroll leaves them: when the screen itself moves the list, to
-// its end as a message joins or at an act of John's, every control stands
-// elsewhere, and the wait begins anew (`moved`). A scroll of John's is no
-// such move: he put the controls where they are.
+// the list's scroll leaves them: whenever a step of the list's scroll left
+// its rows elsewhere on screen, or changed its box, every control stands
+// elsewhere, or where a control of the bottom stood, and the wait begins
+// anew (`moved`). That is so when the screen itself moves the list, to its
+// end as a message joins or at an act of John's, and when the browser
+// bounds the list's offset by itself, as its box grows because the bottom
+// shrank or its content shrinks, with no assignment made. Which step is
+// such a move is decided here, of two measures of where the rows stand
+// (`placesMoved`), which the list's adapter takes (ui/chat/listScroll.ts).
+// A scroll of John's is no such move: he put the controls where they are;
+// only a box that changed under it is one (`boxChanged`).
+//
+// And the bottom. The list's box is what the bottom leaves it, so the
+// controls also follow the clock of the chat's bottom (`follow`): whenever
+// the bottom says that it moved, they wait with it. That is a backstop and
+// not the rule: the clock hears only the moves core announces, and not a
+// panel that wraps anew or the on-screen keyboard, which the measures see.
 //
 // The screen keeps one record while it shows a chat, asks it in each drawing
 // what stands under each message and whether the controls wait (`drawn`),
 // draws that, begins every write of the list's through it (`run`), and tells
-// it when it moved the list (`moved`). The record says when to draw again
+// it when the list's rows moved (`moved`). The record says when to draw again
 // (`changes`): when a wait begins by a move or has had its time, and when a
 // write begins and ends.
 import { offersUndoOfHold } from "../item/strip";
@@ -31,6 +44,40 @@ import { Cell } from "../observe";
 import type { ChatMessage } from "../wire/events";
 import type { ChatEntry } from "./entries";
 import { BottomStill } from "./still";
+
+// A place nearer than this to another is the same place, in pixels. A row's
+// box is whole pixels and an offset may hold a fraction of one, so the
+// arithmetic of a place can differ from what the list reads by a hair; a
+// real change of a place is a pixel or more.
+export const SAME_PLACE_PX = 0.5;
+
+// Where the list's rows stand, as its scroll measures them at the end of a
+// step: the height of the list that shows, and for each row it draws, by the
+// id of its entry, its top under the top of what shows, which is its top in
+// what the list draws less the list's offset.
+export interface Places { height: number; rows: ReadonlyMap<string, number> }
+
+// Whether the list's box changed from `before` to `after`: another height of
+// it shows. Then rows are uncovered, or covered, where the bottom's edge
+// stood, though no row moved. False where nothing was measured before.
+export function boxChanged(before: Places | null, after: Places): boolean {
+  return before !== null && Math.abs(after.height - before.height) >= SAME_PLACE_PX;
+}
+
+// Whether the step from `before` to `after` left the list's rows elsewhere
+// on screen: its box changed, or a row drawn in both stands SAME_PLACE_PX or
+// more from where it stood. Rows that came or went moved none of those that
+// stayed. False where nothing was measured before: there is nothing to have
+// moved from, and a control's first drawing begins its own wait.
+export function placesMoved(before: Places | null, after: Places): boolean {
+  if (before === null) return false;
+  if (boxChanged(before, after)) return true;
+  for (const [id, was] of before.rows) {
+    const is = after.rows.get(id);
+    if (is !== undefined && Math.abs(is - was) >= SAME_PLACE_PX) return true;
+  }
+  return false;
+}
 
 // The controls under one message.
 export interface RowControls { undo: boolean; sendAgain: boolean }
@@ -111,14 +158,23 @@ export class ListControls {
     return { rows, waits: settling || this.#busy };
   }
 
-  // The screen moved the list, and what it draws stands elsewhere than a
-  // moment ago. While the list offers a control, the wait begins anew from
-  // now, so that a tap takes nothing at once, and the list is told to draw
-  // again, waiting; a list that offers none has nothing to hold.
+  // What the list draws stands elsewhere than a moment ago, or its box is
+  // another: the screen moved the list, the browser bounded it, or the
+  // bottom under it moved. While the list offers a control, the wait begins
+  // anew from now, so that a tap takes nothing at once, and the list is told
+  // to draw again, waiting; a list that offers none has nothing to hold.
   moved(): void {
     if (this.#gone || this.#face === "[]") return;
     this.#still.moved();
     this.#tell();
+  }
+
+  // Follows `still`, the clock of the chat's bottom: from now on each move
+  // of the bottom is a move of the list's controls too (`moved`). The
+  // function returned ends that, as when the screen goes or takes another
+  // chat's model.
+  follow(still: BottomStill): () => void {
+    return still.watch(() => this.moved());
   }
 
   // Begins `write`, a write that a control of the list starts, unless the
