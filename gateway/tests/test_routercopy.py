@@ -6,7 +6,7 @@ import pytest
 from agent_inbox.config import load_config
 from agent_inbox.audit import approvals
 from agent_inbox.routercopy import COPY_FILES, vendor, verify, schema_drift, router_status, approve
-from agent_inbox.vocab import GatewayError
+from agent_inbox.vocab import RECEIPTS, GatewayError, error_body
 
 T0 = 1794090000.0
 
@@ -433,6 +433,162 @@ def test_guard_holds_a_stores_path_until_the_store_is_clear(tmp_path, store):
                                                               "discussion": {"commit": a, "drift": []}}
     ((argv, stdin),) = calls  # the copy's schema, taken once for the copy, from the copy itself (C8.7)
     assert (argv[-1], argv[argv.index("--code") + 1], stdin) == ("schema", str(current(db, cfg).dir / "director"), None)
+
+# The landing of the director's corrected line, and its rollback, on stores made here (C8.1, C8.4, C10.1). Three
+# schemas, each a commit's own: what its `connect()` and `migrate()` make of both stores, as the launcher's `schema`
+# printed it when it was run, once, on the files of each commit of the conductor's repository, and written out here
+# so that no test reads that repository. MAIN is the conductor's main, 0e68b82. The line as it was reviewed, abe264a,
+# adds the router's `claims`, the discussion store's `turn_answers` and `turn_shown`, and R2's four columns on
+# `turns`; the corrected line, 8e50c74, adds one column more, `turns.held_at`, the moment a turn came into its hold.
+
+MAIN = {
+    "router": {
+        "messages": [["message", "TEXT"], ["question", "TEXT"], ["channel", "TEXT"]],
+        "presentation": [["question", "TEXT"], ["status", "TEXT"]],
+        "questions": [["id", "TEXT"], ["location", "TEXT"], ["identity", "TEXT"], ["snapshot", "TEXT"],
+                      ["fingerprint", "TEXT"], ["status", "TEXT"], ["created", "REAL"], ["reply", "TEXT"],
+                      ["result", "TEXT"]],
+        "submissions": [["question", "TEXT"], ["choice", "INTEGER"], ["enter_sent", "INTEGER"]]},
+    "discussion": {
+        "attention_messages": [["key", "TEXT"], ["body", "TEXT"]],
+        "discussions": [["id", "TEXT"], ["location", "TEXT"], ["identity", "TEXT"], ["context", "TEXT"],
+                        ["state", "TEXT"], ["thread", "TEXT"], ["created", "REAL"], ["error", "TEXT"]],
+        "holds_to_show": [["event", "TEXT"], ["discussion", "TEXT"], ["created", "REAL"], ["tried", "REAL"]],
+        "posts": [["key", "TEXT"], ["channel", "TEXT"], ["body", "TEXT"], ["state", "TEXT"], ["message", "TEXT"],
+                  ["attempted", "REAL"], ["error", "TEXT"]],
+        "reply_locations": [["event", "TEXT"], ["channel", "TEXT"]],
+        "request_owners": [["discussion", "TEXT"], ["request", "TEXT"]],
+        "shown_messages": [["discussion", "TEXT"], ["digest", "TEXT"], ["request", "TEXT"], ["context", "TEXT"],
+                           ["created", "REAL"]],
+        "surface_messages": [["discussion", "TEXT"], ["digest", "TEXT"], ["request", "TEXT"], ["context", "TEXT"],
+                             ["created", "REAL"]],
+        "surfaces": [["discussion", "TEXT"], ["kind", "TEXT"], ["human", "TEXT"]],
+        "turn_bindings": [["event", "TEXT"], ["request", "TEXT"], ["context", "TEXT"]],
+        "turn_requests": [["event", "TEXT"], ["request", "TEXT"]],
+        "turns": [["event", "TEXT"], ["discussion", "TEXT"], ["body", "TEXT"], ["prompt", "TEXT"], ["state", "TEXT"],
+                  ["baseline", "TEXT"], ["send", "TEXT"], ["created", "REAL"], ["result", "TEXT"]]}}
+
+
+def by_name(tables):
+    """`tables` in the order of their names, as the launcher's `schema` lists a store's (`launcher.table_columns`)."""
+    return dict(sorted(tables.items()))
+
+
+REVIEWED = {
+    "router": by_name({**MAIN["router"], "claims": [["question", "TEXT"], ["at", "REAL"]]}),
+    "discussion": by_name({
+        **MAIN["discussion"], "turn_answers": [["event", "TEXT"], ["at", "REAL"]],
+        "turn_shown": [["event", "TEXT"], ["shown", "TEXT"]],
+        "turns": [*MAIN["discussion"]["turns"], ["wait", "TEXT"], ["wait_at", "REAL"], ["sent_at", "REAL"],
+                  ["hold", "TEXT"]]})}
+CORRECTED = {"router": REVIEWED["router"],
+             "discussion": {**REVIEWED["discussion"], "turns": [*REVIEWED["discussion"]["turns"], ["held_at", "REAL"]]}}
+# What each line's copy lacks in a store that main alone has opened, as `schema_drift` names it, in the copy's order.
+REVIEWED_LACKS = (["claims"], ["turn_answers", "turn_shown", *R2_COLUMNS])
+HELD_AT = "turns.held_at"
+HELD = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c01"  # a turn in its hold, in every store made below
+
+
+def opened_by(cfg, schema):
+    """Both live stores as a director whose `connect()` makes `schema` leaves them once it has opened them: each
+    table that the store lacks made, and each column that a table of it lacks added, nothing dropped or changed,
+    as `CREATE TABLE IF NOT EXISTS` and a migration's `ALTER TABLE ... ADD COLUMN` do. A discussion store that it
+    makes holds one held turn; one that gains `turns.held_at` has its held turns given their moment, as the
+    corrected line's connect gives one to each turn in its hold that has none (`give_moments`)."""
+    for path, name in routercopy.STORES.items():
+        data_dir(cfg).mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(data_dir(cfg) / name)) as live, live:
+            had = {table for table, in live.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table, columns in schema[path].items():
+                if table not in had:
+                    live.execute(f"CREATE TABLE {table} ({', '.join(f'{column} {kind}' for column, kind in columns)})")
+                    continue
+                has = {column for _, column, *_ in live.execute(f"PRAGMA table_info({table})")}
+                for column, kind in columns:
+                    if column not in has:
+                        live.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            if path == "discussion" and "turns" not in had:
+                live.execute("INSERT INTO turns (event, discussion, body, state, created, result) VALUES (?,?,?,?,?,?)",
+                             (HELD, "9a8b7c6d5e4f3a2b1c0d9e8f", "Rebuild it now.", "held", T0 - 50, "Delivery held: x"))
+            if path == "discussion" and ["held_at", "REAL"] in schema[path]["turns"]:
+                live.execute("UPDATE turns SET held_at = ? WHERE state IN ('held', 'notice') AND held_at IS NULL",
+                             (T0,))
+
+
+def live_schema(cfg):
+    return {path: table_columns(data_dir(cfg) / name) for path, name in routercopy.STORES.items()}
+
+
+def held_moment(cfg):
+    with closing(sqlite3.connect(data_dir(cfg) / routercopy.STORES["discussion"])) as live:
+        return live.execute("SELECT held_at FROM turns WHERE event = ?", (HELD,)).fetchone()[0]
+
+
+def test_the_three_schemas_differ_by_what_each_line_adds_and_by_nothing_else():
+    assert (schema_drift(REVIEWED["router"], MAIN["router"]),
+            schema_drift(REVIEWED["discussion"], MAIN["discussion"])) == REVIEWED_LACKS
+    assert schema_drift(CORRECTED["router"], REVIEWED["router"]) == []
+    assert schema_drift(CORRECTED["discussion"], REVIEWED["discussion"]) == [HELD_AT]
+    assert CORRECTED["discussion"]["turns"][-5:] == [["wait", "TEXT"], ["wait_at", "REAL"], ["sent_at", "REAL"],
+                                                     ["hold", "TEXT"], ["held_at", "REAL"]]
+
+
+@pytest.mark.parametrize("before,drift,held", [
+    # the store as main alone has opened it: both stores lack what the line adds, and both paths are held
+    (MAIN, [*REVIEWED_LACKS[0], *REVIEWED_LACKS[1], HELD_AT], ["router", "discussion"]),
+    # the store as the reviewed line had opened it: the one column is all that is missing, and one path is held
+    (REVIEWED, [HELD_AT], ["discussion"]),
+], ids=["a-store-that-main-opened", "a-store-that-the-reviewed-line-opened"])
+def test_a_copy_of_the_corrected_line_approved_before_the_directors_reload_is_drift_until_that_reload(
+        tmp_path, store, before, drift, held):
+    # The landing's order (C8.4). The copy of the corrected line is approved while the live stores are still as the
+    # director that runs has made them: the copy expects `turns.held_at`, the store has no such column, and the
+    # path is paused, so that every answer through it is refused by C11.1's `router_drift` line. No second approval
+    # clears it. It clears by itself at the first check of the stores after the reloaded director has opened them,
+    # its connect adding the column and giving each held turn its moment.
+    db, cfg, a, b = setup(tmp_path, store)
+    opened_by(cfg, before)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    copy, switches = guard(db, cfg, CORRECTED)
+    assert run(copy.check_stores(T0)) == drift and paused(switches) == held
+    assert copy.status()["drift"] is True and router_status(db, cfg)["drift"] == {"files": False, "stores": True}
+    for path in held:
+        with pytest.raises(GatewayError) as refused:
+            switches.check_writes(T0, path)
+        assert error_body(refused.value, cfg.tz) == (503, {"error": {
+            "code": "router_drift", "reason": f"Answers paused on {path} until you approve the refresh.",
+            "args": {"path": path}, "retry_after_s": None}})
+    assert RECEIPTS[("refused", "router_drift")] == "Answers paused on router until you approve the refresh"
+    assert run(copy.check_stores(T0 + 1)) == drift and paused(switches) == held   # and it stays so, check after check
+    opened_by(cfg, CORRECTED)                                               # the reload: the line's own connect
+    for path in routercopy.STORES:                                          # the stores are now the line's own
+        assert schema_drift(CORRECTED[path], live_schema(cfg)[path]) == []
+        assert schema_drift(json.loads(json.dumps(live_schema(cfg)[path])), CORRECTED[path]) == []
+    assert held_moment(cfg) == T0
+    assert run(copy.check_stores(T0 + 5)) == [] and switches.paused() == []
+    for path in held:
+        switches.check_writes(T0 + 5, path)                                 # refused no more
+    assert copy.status()["drift"] is False
+
+
+@pytest.mark.parametrize("earlier", [REVIEWED, MAIN], ids=["the-reviewed-line", "main"])
+def test_a_rollback_to_an_earlier_copy_meets_no_drift_in_a_store_that_the_corrected_line_has_opened(tmp_path, store,
+                                                                                                   earlier):
+    # The reverse, for the rollback (C8.4; `schema_drift`): the store keeps `turns.held_at`, with the moments in it,
+    # and whatever else the corrected line made, and a copy of an earlier commit knows none of it. Tables and
+    # columns that only the live store has are no drift, so the earlier copy approved again pauses nothing by its
+    # stores, and the earlier director that then opens the store leaves the column and its moments where they are.
+    db, cfg, a, b = setup(tmp_path, store)
+    opened_by(cfg, CORRECTED)
+    assert schema_drift(earlier["discussion"], live_schema(cfg)["discussion"]) == []
+    assert schema_drift(earlier["router"], live_schema(cfg)["router"]) == []
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    copy, switches = guard(db, cfg, earlier)
+    assert run(copy.check_stores(T0)) == [] and switches.paused() == [] and copy.status()["drift"] is False
+    opened_by(cfg, earlier)                                                 # the earlier director's connect
+    assert HELD_AT.split(".")[1] in [name for name, _ in live_schema(cfg)["discussion"]["turns"]]
+    assert held_moment(cfg) == T0 and run(copy.check_stores(T0 + 1)) == []
+
 
 def test_guard_reads_no_drift_into_a_store_it_cannot_read(tmp_path, store, monkeypatch):
     db, cfg, a, b = setup(tmp_path, store)
