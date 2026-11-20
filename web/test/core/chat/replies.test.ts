@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { chatEntries } from "../../../src/core/chat/entries";
 import type { ChatView } from "../../../src/core/chat/model";
-import { ownReplies } from "../../../src/core/chat/replies";
+import { chipsWait, ownReplies } from "../../../src/core/chat/replies";
 import type { ChatMessage } from "../../../src/core/wire/events";
 import { handover } from "../../support/chat";
 
@@ -58,5 +58,24 @@ describe("John's own quick replies", () => {
     expect(disabled({ listed: false, entries: [] })).toBe(true);
     // The words stand all the same: a strip that takes no tap is drawn so, and not taken away.
     expect(ownReplies(view({ waits: true }), false, LIST, false).words).toEqual(LIST);
+  });
+});
+
+// The fix wave's W3, rule (2): the chat's own chips, hera's words, are held
+// by the function John's own strip is held by, through the hold of a message
+// of his: hera keeps its chips until the session's next message, and takes a
+// second message as readily as the first.
+describe("the chat's own chips", () => {
+  it("theChatsOwnChipsWaitWithTheBottomWhileASendIsOnItsWayAndThroughItsHold", () => {
+    const chips = { quickReplies: ["Yes", "No"] };
+    expect(chipsWait(view(chips), false)).toBe(false);
+    expect(chipsWait(view({ ...chips, bottom: { type: "next" } }), false)).toBe(false);
+    // The bottom waits (D4), and a write of the bottom's is under way.
+    expect(chipsWait(view({ ...chips, waits: true }), false)).toBe(true);
+    expect(chipsWait(view(chips), true)).toBe(true);
+    // The list shows a message of John's in its hold, and in no other state.
+    expect(chipsWait(view({ ...chips, entries: chatEntries([...handover.slice(0, 2), johns("in_hold")], "UTC") }), false)).toBe(true);
+    for (const settled of ["sending", "sent", "held_unsent", "refused", "cancelled"])
+      expect(chipsWait(view({ ...chips, entries: chatEntries([...handover.slice(0, 2), johns(settled)], "UTC") }), false), settled).toBe(false);
   });
 });

@@ -18,15 +18,18 @@
 // takes no text, one that needs the pane and one that is not listed (the
 // design, 7.3 and 7.7 point 6). The words stand meanwhile: a strip that
 // takes no tap is drawn so, and not taken away, so that nothing moves.
+//
+// The chat's own chips, hera's words, wait by the same rule where it bears
+// on them (`chipsWait`): while the bottom's controls wait, while a send is
+// on its way, and through its hold, by the one function that says the list
+// shows one (`showsAHold` of entries.ts), which the model's own chip send
+// asks too. hera keeps its chips offered until the session's next message
+// and refuses no second message, so nothing else would hold a second tap.
+import { showsAHold } from "./entries";
 import type { ChatView } from "./model";
 
 // The strip as a screen draws it: its words, in the list's order, and whether its chips take no tap.
 export interface OwnReplies { words: string[]; disabled: boolean }
-
-// Whether the chat's list shows a message of John's in its hold.
-function showsAHold(view: ChatView): boolean {
-  return view.entries.some((entry) => entry.type === "message" && entry.message.from === "john" && entry.message.delivery?.state === "in_hold");
-}
 
 // The strip of John's own quick replies, `list`, in a drawing of `view`.
 // `pinnedOffersOptions` says whether a panel pinned over the composer
@@ -34,6 +37,13 @@ function showsAHold(view: ChatView): boolean {
 // under way.
 export function ownReplies(view: ChatView, pinnedOffersOptions: boolean, list: readonly string[], sending: boolean): OwnReplies {
   const drawn = view.quickReplies.length === 0 && !pinnedOffersOptions;
-  const disabled = view.draft !== "" || sending || showsAHold(view) || view.waits || view.bottom.type === "needsPane" || !view.listed;
+  const disabled = view.draft !== "" || sending || showsAHold(view.entries) || view.waits || view.bottom.type === "needsPane" || !view.listed;
   return { words: drawn ? [...list] : [], disabled: drawn && list.length > 0 && disabled };
+}
+
+// Whether the chat's own chips, in a drawing of `view`, take no tap and are
+// drawn waiting: the bottom's controls wait, a write of the bottom's own is
+// under way (`sending`), or the list shows a message of John's in its hold.
+export function chipsWait(view: ChatView, sending: boolean): boolean {
+  return view.waits || sending || showsAHold(view.entries);
 }

@@ -21,7 +21,7 @@
 //
 // Every character outside ASCII is written as its escape.
 import { describe, expect, it } from "vitest";
-import { FOLDED_LINES, UNFOLDED_LINES, chatEntries, deliveryTone, entryId, firstUnread, foldedPreview, ordered, splitAsk } from "../../../src/core/chat/entries";
+import { FOLDED_LINES, UNFOLDED_LINES, chatEntries, deliveryTone, entryId, firstUnread, foldedPreview, ordered, showsAHold, splitAsk } from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import { KNOWN } from "../../../src/core/wire/enums";
 import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
@@ -359,6 +359,21 @@ describe("a chat's entries, what the cases above leave open", () => {
     expect([splitAsk("", ""), splitAsk("One.\n", ""), splitAsk("One.\n", null)]).toEqual([null, null, null]);
     // A question of several lines is one question.
     expect(splitAsk("One.\nTwo,\nor three?", "Two,\nor three?")).toEqual({ before: "One.", ask: "Two,\nor three?" });
+  });
+
+  // The fix wave's W3, rule (2): the one function by which John's own strip, the chat's own chips and the model's chip send
+  // know that a message of his is in its hold.
+  it("a list shows a hold while it lists a message of John's in its hold, and no other", () => {
+    const [first, second, johns] = handover;
+    const inState = (state: string): ChatMessage => ({ ...johns!, delivery: { ...johns!.delivery!, state } });
+    expect(johns!.from).toBe("john");
+    expect(showsAHold(chatEntries([first!, second!, inState("in_hold")], "UTC"))).toBe(true);
+    for (const state of ["saved", "waiting", "sending", "sent", "replied", "held_unsent", "refused", "session_stopped", "cancelled", "a state of a later build"])
+      expect(showsAHold(chatEntries([first!, second!, inState(state)], "UTC")), state).toBe(false);
+    expect([showsAHold([]), showsAHold(chatEntries([first!, second!], "UTC"))]).toEqual([false, false]);
+    // Only a message of John's: an agent's that carried such a delivery is none, nor is a muted line or a divider.
+    const others = [{ ...inState("in_hold"), from: "agent" }, { ...inState("in_hold"), from: "other", via: "pane" }, { ...inState("in_hold"), divider: "restarted" }];
+    for (const other of others) expect(showsAHold(chatEntries([first!, other], "UTC")), other.from).toBe(false);
   });
 
   it("the sample's own questions are set apart from their messages", () => {

@@ -1007,6 +1007,97 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
       expect([view(model).draft, view(model).line, ids(model).at(-1)]).toEqual(["", null, M]);
     });
   }
+
+  // W3: one tap, one word. Two more holds of hera's; and hera's copy of John's message `id` of the Swift tests' chat, sent on, out of its hold.
+  const H2 = "8b3e2c5a-4d6f-4a71-8c1d-2e3f4a5b6c7e", H3 = "9c4f3d6b-5e7a-4b82-9d2e-3f4a5b6c7d8f";
+  const sentOn = (id: string, seq: number, text: string): ChatMessage =>
+    message(id, seq, { at: "2026-11-07T22:20:05.000Z", from: "john", via: "app", text, delivery: delivery("sent", "Sent") });
+  const asks = (): ChatMessage => message("m-2004", 4, { text: "Shall I go on?" });
+
+  // The Swift tests' chat after an earlier send of the visit that hera has listed as sent on: the bottom offers Next, the
+  // chat's own chips stand, nothing waits and no hold shows.
+  async function offeringNext(): Promise<ChatModel> {
+    const chat = item("chat-discussion");
+    const model = await open(chat, [asks()]);
+    await settled();
+    model.typed("Go ahead.");
+    await model.send(tap(model));
+    incoming(model, sentOn(M, 5, "Go ahead."));
+    await settled();
+    expect(view(model)).toMatchObject({ bottom: { type: "next" }, waits: false, quickReplies: chat.chat!.quick_replies });
+    expect(chat.chat!.quick_replies).toContain("Yes");
+    return model;
+  }
+
+  // W3 (1): a send that was taken is a move of the bottom, whatever stands there after it: the second tap of a hurried double
+  // tap sends nothing. hera lists each message as sent at once here, so that no hold shows and the move alone is what holds.
+  it("aSendThatWasTakenMovesTheBottomThoughItAlreadyOffersNext", async () => {
+    nextIds = [M, A];
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK), accepted(G, TALK), accepted(H2, TALK)));
+    const model = await offeringNext();
+    await model.sendQuickReply("Yes", tap(model));
+    expect([posts().length, sentBody(-1).message_id, view(model).bottom, view(model).waits]).toEqual([2, A, { type: "next" }, true]);
+    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    incoming(model, sentOn(A, 6, "Yes"));
+    await clock.advance(120);
+    expect(view(model).waits).toBe(true);
+    await model.sendQuickReply("Yes", tap(model));
+    expect(posts()).toHaveLength(2);
+    // The wait is over by itself, and the chip takes a tap again.
+    await clock.advance(SETTLE_MS - 120);
+    expect(view(model).waits).toBe(false);
+    await model.sendQuickReply("Yes", tap(model));
+    expect(posts()).toHaveLength(3);
+  });
+
+  // W3 (1): the outbox's keeping is such a move too, where no hold ever shows: two taps offline keep one message.
+  it("aChipTappedTwiceOfflineIsKeptOnce", async () => {
+    nextIds = [M, A];
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    const model = await offeringNext();
+    offline = true;
+    await model.sendQuickReply("Yes", tap(model));
+    expect([view(model).line, view(model).bottom, view(model).waits]).toEqual([QUEUED, { type: "next" }, true]);
+    await clock.advance(120);
+    await model.sendQuickReply("Yes", tap(model));
+    expect((await outbox.all()).map((entry) => [entry.id, entry.text])).toEqual([[A, "Yes"]]);
+    expect(posts()).toHaveLength(1);
+  });
+
+  // W3 (1): a chat out of the stream offers Next from its first drawing, so its first chip changed nothing of the bottom either.
+  it("aChatOutOfTheStreamTakesItsFirstChipOnce", async () => {
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK), accepted(G, TALK)));
+    const model = await open(item("chat-discussion", { stream: null }), [asks()]);
+    await settled();
+    expect([view(model).bottom, view(model).waits, view(model).quickReplies.includes("Yes")]).toEqual([{ type: "next" }, false, true]);
+    await model.sendQuickReply("Yes", tap(model));
+    expect([posts().length, view(model).waits]).toEqual([1, true]);
+    incoming(model, sentOn(M, 5, "Yes"));
+    await clock.advance(120);
+    await model.sendQuickReply("Yes", tap(model));
+    expect(posts()).toHaveLength(1);
+  });
+
+  // W3 (2): hera keeps its chips until the session's next message, and refuses no second message: a chip takes nothing while
+  // the list shows a message of John's in its hold, as his own strip takes nothing then.
+  it("aChipTakesNothingWhileJohnsMessageIsInItsHold", async () => {
+    nextIds = [M, A];
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK), accepted(G, TALK)));
+    const model = await open(item("chat-discussion"), [asks()]);
+    await settled();
+    await model.sendQuickReply("Yes", tap(model));
+    expect([posts().length, listedMessage(model, M)?.delivery?.state]).toEqual([1, "in_hold"]);
+    // The bottom's wait is over, and the message is in its hold still.
+    await settled();
+    expect([view(model).waits, view(model).quickReplies.includes("Yes"), listedMessage(model, M)?.delivery?.state]).toEqual([false, true, "in_hold"]);
+    await model.sendQuickReply("Yes", tap(model));
+    expect(posts()).toHaveLength(1);
+    // hera lists it sent on: the hold is over, and the chip sends.
+    incoming(model, sentOn(M, 5, "Yes"));
+    expect(view(model).waits).toBe(false);
+    await model.sendQuickReply("Yes", tap(model));
+    expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "Yes"]);
+  });
 });
 
 describe("ChatModelTests.swift", () => {
@@ -1735,9 +1826,13 @@ describe("ChatModelContractTests.swift", () => {
     const model = await open(item("chat-discussion"), [message("m-995", 995, { at: time(1) }), message("m-999", 999, { at: time(2) })]);
     model.typed("Yes, migrate it.");
     await model.send(tap(model));
+    // hera lists his message as sent on, out of its hold: a chip takes nothing while a message of his is in its hold (the fix
+    // wave's W3), where the Swift's chip goes at once.
+    incoming(model, message(M, 1000, { at: "2026-11-07T22:20:05.000Z", from: "john", via: "app", text: "Yes, migrate it.", delivery: delivery("sent", "Sent") }));
     await settled();
     await model.sendQuickReply("Yes", tap(model));
-    // His echo, listed last after the first send, is his own.
+    // His own message, listed last after the first send, is his own.
+    expect(ids(model)).toEqual(["m-995", "m-999", M, sentBody(-1).message_id]);
     expect(sentBodies().map((body) => body.shown_message_id)).toEqual(["m-999", "m-999"]);
     model.close();
 

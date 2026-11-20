@@ -76,10 +76,15 @@
 // (still.ts): it says that the bottom moved at its first drawing, when the
 // chat becomes listed or stops being so, when the chips' words come, go or
 // change, when what stands under the composer becomes another control, but
-// for John's own typing, and when hera asks for a confirmation, which comes
-// over the bottom by hera's answer and no press of his; `view.waits` says
-// that the controls that start a write wait, the confirmation's Send among
-// them, and the model sets the view again once they no longer do.
+// for John's own typing, when a send was taken, by hera or by the outbox,
+// whatever stands there after it, so that the second tap of a hurried
+// double tap sends nothing, and when hera asks for a confirmation, which
+// comes over the bottom by hera's answer and no press of his; `view.waits`
+// says that the controls that start a write wait, the confirmation's Send
+// among them, and the model sets the view again once they no longer do. A
+// chip's word also takes no tap while the list shows a message of John's in
+// its hold (`sendQuickReply`): hera keeps its chips until the session's
+// next message, and would take the word a second time.
 //
 // The view is one value, set whole, once for each change.
 import { bindsNothing, stripTitle } from "../item/answerFlow";
@@ -105,7 +110,7 @@ import type { Refusal } from "../wire/refusal";
 import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
 import type { ShownAtTap } from "./drawn";
-import { chatEntries, firstUnread, ordered } from "./entries";
+import { chatEntries, firstUnread, ordered, showsAHold } from "./entries";
 import type { ChatEntry } from "./entries";
 import { BottomStill } from "./still";
 
@@ -317,6 +322,8 @@ export class ChatModel {
   #justSent = false;
   // A message is on its way, to hera or into the outbox: another Send waits, so that one tap sends one message.
   #posting = false;
+  // How many sends were taken, by hera or by the outbox: each is a move of the bottom, whatever stands there after it.
+  #ownMoves = 0;
   // The confirmation hera asks for, and the message that waits for it under its id, with its tap.
   #prompt: ChatPrompt | null = null;
   #pending: Outgoing | null = null;
@@ -361,7 +368,7 @@ export class ChatModel {
     // The first drawing puts the bottom's controls where another screen's stood.
     this.still.moved();
     const first = this.#drawn();
-    this.#face = faceOf(first);
+    this.#face = this.#faceOf(first);
     this.view = new Cell<ChatView>({ ...first, waits: this.still.waits() });
     this.#unwatch = this.still.watch(() => this.#set());
     this.#leaveComposer = deps.flow.chatOpened(chat.id, (text, line, id) => this.takeBack(text, line, id));
@@ -607,11 +614,14 @@ export class ChatModel {
   }
 
   // Sends `text`, a chip's word, as John's own message, by `send`'s rules,
-  // unless the bottom's controls wait (still.ts). A word kept as `Not sent
+  // unless the bottom's controls wait (still.ts), or the chat's list shows a
+  // message of John's in its hold: from a tap until that send's outcome is
+  // known, its hold included, a chip sends nothing more, hera's as his own
+  // (the look, 4.2 read as its section 8). A word kept as `Not sent
   // \u00B7 Send` goes into the composer where that is empty, and one whose
   // hold John undoes goes before what the composer holds.
   async sendQuickReply(text: string, tap: ShownAtTap | null): Promise<void> {
-    if (this.still.waits()) return;
+    if (this.still.waits() || showsAHold(this.#listed ? this.#entries : NO_ENTRIES)) return;
     await this.#post(text, false, tap);
   }
 
@@ -866,10 +876,14 @@ export class ChatModel {
 
   // `message` left the composer, for hera or for the outbox: the composer
   // loses the sent text, keeping what was typed meanwhile, and the bottom
-  // offers Next until the composer changes.
+  // offers Next until the composer changes. A send that was taken is a move
+  // of the bottom (`faceOf`), though it already offered Next and nothing of
+  // it changes: the next setting of the view begins the wait, once, with
+  // the view whole.
   #left(message: Outgoing): void {
     if (message.fromComposer) this.#setDraft(afterSending(message.text, this.#draft));
     this.#justSent = true;
+    this.#ownMoves += 1;
   }
 
   // hera dropped the hold of `message` on John's Undo: it leaves the list,
@@ -1348,7 +1362,7 @@ export class ChatModel {
   // whatever else shares the bottom moved it. Nothing calls this once the
   // model is closed.
   #set(typing: boolean = false): void {
-    const drawn = this.#drawn(), face = faceOf(drawn);
+    const drawn = this.#drawn(), face = this.#faceOf(drawn);
     const moved = face !== this.#face && !typing;
     this.#face = face;
     if (moved) {
@@ -1364,9 +1378,11 @@ export class ChatModel {
       this.#set();
     }, Math.max(0, this.still.until - this.#deps.now())) };
   }
-}
 
-// What of a view a move of the bottom is judged by: whether the chat is listed, which control stands under the composer, and the chips' words.
-function faceOf(view: Omit<ChatView, "waits">): string {
-  return JSON.stringify([view.listed, view.bottom.type, view.quickReplies]);
+  // What a move of the bottom is judged by: of `view`, whether the chat is
+  // listed, which control stands under the composer, and the chips' words;
+  // and how many sends were taken, each of which is a move by itself.
+  #faceOf(view: Omit<ChatView, "waits">): string {
+    return JSON.stringify([view.listed, view.bottom.type, view.quickReplies, this.#ownMoves]);
+  }
 }

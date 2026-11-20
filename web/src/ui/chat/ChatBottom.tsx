@@ -24,15 +24,18 @@
 //
 // The controls that start a write wait where core says so, and are drawn
 // waiting: the leaving, Not a question and Next while the bottom's controls
-// wait (`view.waits`); the chips then too, and while a send of the bottom's
-// is under way; Send only while such a send is. John's own replies take no
-// tap where core's own rule says so (core/chat/replies.ts).
+// wait (`view.waits`); the chat's own chips where core says they do
+// (`chipsWait` of core/chat/replies.ts: then too, while a send of the
+// bottom's is under way, and through the hold of John's message); Send only
+// while such a send is. John's own replies take no tap where core's own
+// rule says so (the same file).
 //
 // Every press is handed in: the screen wires each to core. It is a function
 // of its props and keeps nothing.
 import type { ComponentChildren, Ref, VNode } from "preact";
 import { leaveWord, offersNotAQuestion } from "../../core/chat/bottom";
 import type { ChatView } from "../../core/chat/model";
+import { chipsWait } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
 import * as L from "../../core/lines";
 import { Button } from "../look/Button";
@@ -83,7 +86,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
   return (
     <div class="chat-bottom" data-testid="chat-bottom">
       {props.pinned}
-      <Chips words={view.quickReplies} busy={view.waits || props.sending} tap={props.tapWord} />
+      <Chips words={view.quickReplies} busy={chipsWait(view, props.sending)} tap={props.tapWord} />
       <Replies words={props.replies.words} disabled={props.replies.disabled} tap={props.tapWord} />
       {bottom.type === "needsPane" ? (
         <section class="panel">

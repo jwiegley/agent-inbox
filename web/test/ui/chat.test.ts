@@ -552,6 +552,20 @@ describe("the chat's pinned bottom", () => {
     expect(expand(Chips({ words: [], busy: false, tap: () => () => undefined }))).toEqual([]);
   });
 
+  // The fix wave's W3: after hera's 202 John's message stands in the list in its hold, and the chat's own chips are drawn
+  // waiting through it, by core's one word (`chipsWait`), which the bottom asks and nothing else.
+  it("theChatsOwnChipsAreDrawnWaitingWhileTheListShowsJohnsMessageInItsHold", () => {
+    const johns = handover[2]!;
+    const inHold = chatEntries([...handover.slice(0, 2), { ...johns, delivery: { ...johns.delivery!, state: "in_hold" } }], "UTC");
+    const sentOn = chatEntries([...handover.slice(0, 2), { ...johns, delivery: { ...johns.delivery!, state: "sent" } }], "UTC");
+    expect(withId(bottom(viewOf({ quickReplies: ["Yes", "No"], bottom: { type: "next" }, entries: inHold })).nodes, "chip").map(held)).toEqual([[true, "true"], [true, "true"]]);
+    expect(withId(bottom(viewOf({ quickReplies: ["Yes", "No"], bottom: { type: "next" }, entries: sentOn })).nodes, "chip").map(held)).toEqual([[undefined, undefined],
+      [undefined, undefined]]);
+    const source = readText("src/ui/chat/ChatBottom.tsx");
+    expect(source).toContain("<Chips words={view.quickReplies} busy={chipsWait(view, props.sending)} tap={props.tapWord} />");
+    expect(source).not.toMatch(/showsAHold|entries/);
+  });
+
   it("johnsOwnRepliesAreAGroupOfChipsThatIsAlwaysThereAndHoldsNothingWithNoReply", () => {
     const empty = expand(Replies({ words: [], disabled: false, tap: () => () => undefined }));
     expect(empty).toEqual([{ tag: "div", props: { "class": "replies", "role": "group", "aria-label": "Quick replies", "data-testid": "replies" }, children: [] }]);

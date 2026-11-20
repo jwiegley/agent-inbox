@@ -105,6 +105,16 @@ export function chatEntries(messages: readonly ChatMessage[], timeZone: string):
   });
 }
 
+// Whether `entries`, a chat's list, show a message of John's in its hold
+// (`delivery.state` `in_hold`): his last send's outcome is not known yet.
+// While they do, no chip sends another word: not one of John's own quick
+// replies (replies.ts), and not one of the chat's own, hera's, which hera
+// keeps offered until the session's next message (the look, 4.2 and section
+// 8; `ChatModel.sendQuickReply`).
+export function showsAHold(entries: readonly ChatEntry[]): boolean {
+  return entries.some((entry) => entry.type === "message" && entry.message.from === "john" && entry.message.delivery?.state === "in_hold");
+}
+
 // Where reading resumes (S7.2): the `message_id` of the first agent message,
 // in `ordered`'s order, whose `seq` is above `seenSeq`, the seq of the last
 // message seen; with null, for a chat never seen, the first agent message.
