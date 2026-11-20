@@ -87,6 +87,55 @@ describe("whether John writes in a chat", () => {
     expect([none.writing.drawn(true), none.told()]).toEqual([true, 0]);
   });
 
+  // The residual round's E1: WebKit gives a button no focus at a press, and the list can take it (it is focusable): at a
+  // press on Send again or on a message's Undo the composer's blur names the list, and a focusin on the list follows, both
+  // while the pointer is down on the control. Were writing to end there, the panels would open out and the press land on
+  // a control that waits, and for an Undo the hold's seconds run on.
+  it("aBlurToTheListAndAFocusOnItUnderAHeldPressKeepWriting", () => {
+    for (const part of KEPT) {
+      const { writing, told } = begun();
+      writing.pressed(part);
+      writing.blurred("elsewhere");
+      expect([part, "blur", writing.drawn(true)]).toEqual([part, "blur", true]);
+      writing.focused("elsewhere");
+      expect([part, "focus", writing.drawn(true)]).toEqual([part, "focus", true]);
+      // The release ends nothing by itself.
+      writing.released();
+      expect([part, writing.drawn(true), told()]).toEqual([part, true, 0]);
+      // What comes next decides, as the rules say: the focus is in the list, and a focus elsewhere with no pointer down ends writing.
+      writing.focused("elsewhere");
+      expect([part, writing.drawn(true), told()]).toEqual([part, false, 1]);
+    }
+  });
+
+  it("theSameBlurAndFocusWithNoPointerDownOnAControlEndWriting", () => {
+    // No pointer down at all: the focus went into the list by Tab.
+    const tabbed = begun();
+    tabbed.writing.blurred("elsewhere");
+    expect([tabbed.writing.drawn(true), tabbed.told()]).toEqual([false, 1]);
+    // A pointer that was down on a control and was lifted keeps nothing afterwards, of the blur and of the focus.
+    for (const part of KEPT) {
+      const lifted = begun();
+      lifted.writing.pressed(part);
+      lifted.writing.released();
+      lifted.writing.blurred("elsewhere");
+      expect([part, "blur", lifted.writing.drawn(true), lifted.told()]).toEqual([part, "blur", false, 1]);
+      const focused = begun();
+      focused.writing.pressed(part);
+      focused.writing.blurred(part);
+      focused.writing.released();
+      focused.writing.focused("elsewhere");
+      expect([part, "focus", focused.writing.drawn(true), focused.told()]).toEqual([part, "focus", false, 1]);
+    }
+    // A pointer down in the composer or elsewhere is on no control: the blur to the list ends writing under it.
+    for (const part of ["composer", "elsewhere"] as const) {
+      const other = begun();
+      other.writing.pressed(part);
+      other.writing.blurred("elsewhere");
+      expect([part, other.writing.drawn(true)]).toEqual([part, false]);
+    }
+  });
+
   it("aPressElsewhereEndsWriting", () => {
     // On the list's text or its padding, on the bar, anywhere that is neither the bottom nor a write control of the list.
     const { writing, told } = begun();

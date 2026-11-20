@@ -29,11 +29,16 @@
 //   and for an Undo the hold's seconds are running.
 // - When the composer loses the focus, what took it decides: the bottom, a
 //   write control of the list or the composer itself changes nothing, and
-//   anything else ends writing. Where nothing took it, as WebKit gives a
-//   button no focus at a click, as when the window loses the focus, and at
-//   Escape's blur, writing goes on only while a pointer is down on the
-//   bottom or on a write control of the list: the press caused the blur.
-//   A pointer that was lifted, or cancelled, is down no longer.
+//   anything else, or nothing, ends writing, but for a press that is held.
+// - While a pointer is down on the bottom or on a write control of the
+//   list, neither a blur to elsewhere or to nothing nor a focus elsewhere
+//   ends writing: the press caused it. WebKit gives a button no focus at a
+//   press: the composer's blur then names nothing, or the list, which can
+//   take the focus, and a focus on the list follows, all under the press.
+//   At the release nothing ends writing by itself: the next blur, focus or
+//   press decides. A pointer that was lifted, or cancelled, is down no
+//   longer, and a blur nothing caused, as when the window loses the focus
+//   and at Escape's, ends writing.
 // - A chat that takes no text has no composer, and is not written in: asked
 //   in each drawing, that ends writing.
 //
@@ -71,16 +76,19 @@ export class Writing {
     return this.#writing;
   }
 
-  // The focus went to `part`: into the composer, John writes; elsewhere, he writes no longer; to the bottom or a write control of the list, nothing changes.
+  // The focus went to `part`: into the composer, John writes; elsewhere, he
+  // writes no longer, unless a pointer is down on the bottom or on a write
+  // control of the list; to the bottom or a write control of the list,
+  // nothing changes.
   focused(part: ChatPart): void {
     if (part === "composer") this.#set(true);
-    else if (part === "elsewhere") this.#set(false);
+    else if (part === "elsewhere" && !keeps(this.#down)) this.#set(false);
   }
 
   // The composer lost the focus, which `to` took, null where nothing did:
   // the rules above say which of these ends writing.
   blurred(to: ChatPart | null): void {
-    if (to === "elsewhere" || (to === null && !keeps(this.#down))) this.#set(false);
+    if ((to === "elsewhere" || to === null) && !keeps(this.#down)) this.#set(false);
   }
 
   // A pointer came down on `part`: it is noted until the pointer is lifted, and a press elsewhere ends writing.
