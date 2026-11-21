@@ -9,6 +9,14 @@
 // 9, 13, 14 and 17 are fleet.spec.ts's, and rows 8, 10 to 12 and 15
 // fleet-detail.spec.ts's.
 //
+// Row 7's age is one the test sets. Every session of the fixture fleet was
+// last active at the one moment the fleet was written, and nothing moves
+// that: on a fleet an hour old every age reads in hours, which a minute does
+// not move, and a whole run reaches this file with such a fleet in two
+// projects at least. So the row reads dev-idle's age alone, of a time the
+// test puts into each snapshot on its way to the page, half a minute before
+// the test began: it reads the same on a fleet of any age.
+//
 // The frame's freshness line stays above the Fleet, so what reads `Live` or
 // `Offline` is read on `freshness`, and the Fleet's own line under it,
 // `fleet-header`, at its start alone (web/README.md, "The dashboard's
@@ -30,11 +38,15 @@ import { openFleet, restoreFleet, sessionRow, setFleet } from "./support/fleetPa
 import { pauseGateway, resumeGateway } from "./support/gateway";
 import { alter, member, takeCutLines } from "./support/page";
 
+// A session's id, as hera names one (C0.5).
+const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 // The fleet's two hosts, and the two sessions of the remote one.
 const HERA = "hera", REMOTE = "dev-remote";
 const REMOTE_SESSIONS: readonly string[] = ["dev-remote-workflow", "dev-remote-shell"];
-// A session of hera's that nothing here changes: row 7 reads it once the gateway answers again.
+// A session of hera's that nothing here sets: row 7 reads its age, of a time the test serves, and its row once the gateway answers again.
 const IDLE = "dev-idle";
+// How long before row 7 began dev-idle was last active, by the snapshots the test serves: under a minute, so that 70 s more are a later minute.
+const ACTIVE_BEFORE_MS = 30_000;
 // The status hera gives a session of a host it cannot reach, and the word of that status (C3.8): the test's own, which no file of the client is read for.
 const UNREACHABLE = "unreachable", UNREACHABLE_WORD = "Unreachable";
 // A row's last line, as C11.10 spells it: what the session said, with its time where the read gave one, or what it does.
@@ -68,7 +80,7 @@ const OLD_WITHIN_MS = OLD_AFTER_MS + 35_000;
 // How long a page has to go live once the gateway goes on: the wait it was in, at most 30 s, and the sync.
 const LIVE_AGAIN_MS = 60_000;
 // Row 7's whole time.
-const ROW7_MS = UNTOUCHED_MS + OLD_WITHIN_MS + 2 * LIVE_AGAIN_MS + 2 * LIVE_WAIT_MS + 60_000;
+const ROW7_MS = UNTOUCHED_MS + OLD_WITHIN_MS + 2 * LIVE_AGAIN_MS + SNAPSHOT_WAIT_MS + 2 * LIVE_WAIT_MS + 60_000;
 
 // The Fleet's list, and the frame's freshness line above it.
 function list(page: Page): Locator {
@@ -109,8 +121,9 @@ function agesDrawn(rows: Element[]): [string, string][] {
   });
 }
 
-// An age the list counts in minutes, as a number of them: `now` is none and `11m` eleven. Null for an age in hours or days, which a minute does not move.
-function minutesOf(age: string): number | null {
+// An age the list counts in minutes, as a number of them: `now` is none and `11m` eleven. Null for an age in hours or days, which a minute does not move, and for no age.
+function minutesOf(age: string | null): number | null {
+  if (age === null) return null;
   if (age === "now") return 0;
   const minutes = /^(\d+)m$/.exec(age);
   return minutes === null ? null : Number(minutes[1]);
@@ -206,21 +219,36 @@ test("row6MailPausedShowsInTheHeader", async ({ page }, info) => {
 
 test("row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds", async ({ page, guard }) => {
   test.setTimeout(ROW7_MS);
+  // Every snapshot the page is served says that dev-idle was last active at one moment, half a minute before now:
+  // the time is made once, here, in the wire's own form, so that each read of the snapshot serves the same one.
+  const activeAt = new Date(Date.now() - ACTIVE_BEFORE_MS).toISOString(), idle = { id: "" };
+  const end = await alter(page, "**/v1/fleet", (snapshot) => {
+    const sessions = member(snapshot, "sessions");
+    if (typeof snapshot !== "object" || snapshot === null || !Array.isArray(sessions)) return snapshot;
+    const served: unknown[] = sessions;
+    if (idle.id === "") idle.id = String(member(served.find((one) => member(one, "title") === IDLE), "id") ?? "");
+    return { ...snapshot, sessions: served.map((one) => (typeof one === "object" && one !== null && member(one, "id") === idle.id ? { ...one, last_activity_at: activeAt } : one)) };
+  });
   await openFleet(page);
   const rows = list(page).getByTestId("session-row"), header = page.getByTestId("fleet-header");
   await expect(rows.first()).toBeVisible();
-  const before = new Map(await rows.evaluateAll(agesDrawn));
+  expect(idle.id, "the session whose last activity the test serves").toMatch(SESSION_ID);
+  // That session's age, as its row draws it: of the row by its session, and of no other.
+  const age = async (): Promise<string | null> => new Map(await rows.evaluateAll(agesDrawn)).get(idle.id) ?? null;
+  await expect.poll(async () => minutesOf(await age()), "dev-idle's age is counted in minutes").not.toBeNull();
+  const before = await age(), was = minutesOf(before);
 
-  // Left untouched while hera answers: nothing of a host in reach greys, the snapshot is not old, and an age has moved on a minute.
+  // Left untouched while hera answers: nothing of a host in reach greys, the snapshot is not old, and that age has moved on a minute.
   await page.waitForTimeout(UNTOUCHED_MS);
   await expect(greyOfAReachableHost(page)).toHaveCount(0);
   expect(await list(page).getAttribute("data-old"), "the snapshot is not old while hera answers").toBeNull();
   await expect(header).toHaveText(HEADER_FRESH);
-  const later = (await rows.evaluateAll(agesDrawn)).filter(([id, age]) => {
-    const was = minutesOf(before.get(id) ?? ""), is = minutesOf(age);
-    return was !== null && is !== null && is > was;
-  });
-  expect(later.length, "the sessions whose age reads a later minute than it did, of " + JSON.stringify([...before])).toBeGreaterThanOrEqual(1);
+  const after = await age(), is = minutesOf(after);
+  expect(was, "dev-idle's age before the wait, a count of minutes: " + String(before)).not.toBeNull();
+  expect(is, "dev-idle's age after the wait, a count of minutes: " + String(after)).not.toBeNull();
+  expect(is ?? 0, "dev-idle's age reads a later minute than it did: " + String(before) + ", then " + String(after)).toBeGreaterThan(was ?? 0);
+  // The route ends before the gateway stops: its handler asks hera itself, and would add its own failures to a section that counts the cut calls.
+  await end();
 
   const pausedAt = Date.now();
   pauseGateway();
@@ -244,7 +272,10 @@ test("row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds", asyn
   await expect(freshness(page)).toHaveText(/^Live/, { timeout: LIVE_AGAIN_MS });
   await expect(list(page)).not.toHaveAttribute("data-old", "true", { timeout: LIVE_AGAIN_MS });
   await expect(header).toHaveText(HEADER_FRESH);
-  await expect(sessionRow(page, IDLE)).not.toHaveAttribute("data-grey", "true");
+  // The row is given the time of the page's next read of the snapshot. The gateway that goes on lists hera's
+  // sessions again within a second or so, and the page's first read after the stop may be answered before that
+  // listing: its rows are then as of the stop, grey by their age, until the page reads again, at the latest 30 s on.
+  await expect(sessionRow(page, IDLE)).not.toHaveAttribute("data-grey", "true", { timeout: SNAPSHOT_WAIT_MS });
   // A stopped gateway cuts no call at the network: the page gives up each call that hera did not answer, at its own
   // time, and an engine writes nothing of a request that its page ended. So the console holds no line of a cut call.
   expect(takeCutLines(guard), "the engine's lines for the calls that hera did not answer").toBe(0);
