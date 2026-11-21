@@ -6,9 +6,10 @@
 // and title; a conductor's session that is neither the director's nor a
 // steward's; a topic; what section 8 asks of the dashboard's controls and of
 // what is grey; the Fleet left alone, which asks only for its snapshot and
-// its rows on screen; and, last, that nothing of the fleet is in any store.
-// Each test is named for its row. Rows 8, 10 to 12 and 15 are
-// fleet-detail.spec.ts's.
+// its rows on screen; in one column, the way back from a detail and from a
+// pane, which returns to the row John opened and not to the list's top; and,
+// last, that nothing of the fleet is in any store. Each test is named for
+// its row. Rows 8, 10 to 12 and 15 are fleet-detail.spec.ts's.
 //
 // The run has one fleet, which the four projects use one after another, and
 // this file runs on the worker's own profile, so that its last test reads
@@ -16,12 +17,13 @@
 // that sets the fleet puts it back in a `finally` and then waits until the
 // page reads it as it began. Nothing here types into a pane: the chats of
 // dev-positron and conductor-dev-ops that rows 9 and 13 open are opened and
-// left, with nothing written into them.
+// left, with nothing written into them; conductor-dev-ops has none until row
+// 13 makes it, an item of hera's store that outlives a reset of the fleet.
 import type { Locator, Page, Request } from "@playwright/test";
 import { ROWS_AGAIN_MS, ROWS_MOST, ROWS_PACE_MS } from "../src/core/side/visible";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { conductorRow, lastFleet, openFleet, openSession, restoreFleet, sessionRow, setFleet, topicRow } from "./support/fleetPage";
+import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, topicRow } from "./support/fleetPage";
 import { idle, ratioOf } from "./support/look";
 import { ACT_WAIT_MS, dump, member, setVisibility, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 
@@ -517,6 +519,50 @@ test("row14ATopic", async ({ page }) => {
   await expect(topic.getByTestId("topic-steward")).toHaveCount(0);
 });
 
+test("backInOneColumnReturnsToTheRowJohnOpened", async ({ page }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column, where a detail takes the list's place");
+  const seen = paneRequests(page);
+  await openFleet(page);
+  const detail = page.getByTestId("session-detail"), pane = page.getByTestId("pane");
+  // The list's scroller, as the page itself finds it; and how far down it stands.
+  const scrollTop = (): Promise<number> => page.getByTestId("fleet").evaluate((list) => list.closest(".scroll")?.scrollTop ?? -1);
+
+  // A low row: the last session's row the list draws, brought on screen, which moves the list from its top.
+  const rows = page.getByTestId("session-row");
+  await expect(rows.first()).toBeVisible();
+  const id = (await rows.last().getAttribute("data-session")) ?? "";
+  expect(id).toMatch(SESSION_ID);
+  const row = page.locator('[data-testid="session-row"][data-session="' + id + '"]').last();
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeInViewport();
+  expect(await scrollTop(), "how far the list stands from its top with its last row on screen").toBeGreaterThan(0);
+
+  // Opened, and left by the detail's own way back: the list is drawn anew, and stands at that row, selected.
+  await row.getByTestId("row-open").click();
+  await expect(detail).toHaveAttribute("data-session", id);
+  await backToTheList(page);
+  await expect(detail).toHaveCount(0);
+  await expect(row).toHaveAttribute("data-selected", "true");
+  await expect(row).toBeInViewport();
+  expect(await scrollTop(), "how far the list stands from its top after Back from the detail").toBeGreaterThan(0);
+
+  // The same through the session's pane: the detail, its Pane, the pane's way back, and the detail's.
+  await row.getByTestId("row-open").click();
+  await expect(detail).toHaveAttribute("data-session", id);
+  await page.getByTestId("detail-pane").click();
+  await expect(pane).toHaveAttribute("data-session", id);
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(detail).toHaveAttribute("data-session", id);
+  await backToTheList(page);
+  await expect(detail).toHaveCount(0);
+  await expect(row).toHaveAttribute("data-selected", "true");
+  await expect(row).toBeInViewport();
+  expect(await scrollTop(), "how far the list stands from its top after Back from the pane and the detail").toBeGreaterThan(0);
+  // One opening of a pane, by the test's one page: hera served every read of it that was answered.
+  expect(seen.statuses.filter((status) => status !== 200), "the reads of a pane that hera did not serve").toEqual([]);
+});
+
 test("theDashboardMeetsSectionEightsRulesForControlsAndGrey", async ({ page }) => {
   test.setTimeout(SECTION8_MS);
   await openFleet(page);
@@ -575,8 +621,9 @@ test("theDashboardMeetsSectionEightsRulesForControlsAndGrey", async ({ page }) =
     }
     expect(new Set(backgrounds).size, "the two schemes draw the row on two backgrounds: " + backgrounds.join(", ")).toBe(2);
   } finally {
-    await page.emulateMedia({ colorScheme: null });
+    // The fleet first, which waits for nothing: a test that its timeout ended still puts the remote within reach.
     restoreFleet();
+    await page.emulateMedia({ colorScheme: null });
   }
   // The remote is within reach again, for the tests after this one.
   await expect(grey).toHaveCount(0, { timeout: REMOTE_WAIT_MS });

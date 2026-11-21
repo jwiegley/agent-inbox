@@ -3,12 +3,15 @@
 // from the stream to a session's chat; a session's detail, with its word and
 // reason as hera served them, its open item answered in place and undone, its
 // last response, its pane, and what it does; the steward's detail, with its
-// DIGEST.md read, its Digest held and undone, and its question answered in
-// place and undone; the paused steward; and an item's header, which opens its
-// session's detail or its steward's. Each test is named for its row. Rows 1
-// to 4, 9, 13, 14 and 17 are fleet.spec.ts's, and the decision John gave the
-// steward is read at the end of zz-steward.spec.ts, behind the one test that
-// gives it.
+// DIGEST.md read, its Digest, pressed by a double click, sent once, held and
+// undone, and its question answered in place and undone; the paused steward;
+// and an item's header, which opens its session's detail or its steward's,
+// from which the title of that item's panel is the way back to it. Each test
+// is named for its row. And, in one column, a double click on a low row of
+// the Fleet's list, whose second click falls where the detail's foot stands:
+// it opens the detail and no chat. Rows 1 to 4, 9, 13, 14 and 17 are
+// fleet.spec.ts's, and the decision John gave the steward is read at the end
+// of zz-steward.spec.ts, behind the one test that gives it.
 //
 // The run has one fleet, which the four projects use one after another. Rows
 // 10 and 11 each pair a device of their own, under a hold of 5 s: hera paces
@@ -17,18 +20,21 @@
 // project, straight after files that answered on the worker's device. Three
 // typed operations a project are made here, each undone inside its hold, so
 // that nothing reaches a pane: row 10's answer to dev-menu's menu, and row
-// 11's Digest and its letter. The steward's question, dev-1, which the fleet
-// asks once, is open whenever this file runs: the one test that lets an
-// answer to it go is the last of zz-steward.spec.ts, in the last project.
-// What stays standing is dev-menu's open menu and the chat of dev-prose,
-// which row 8 opens and writes nothing into.
+// 11's Digest and its letter. Each is held to exactly one POST of the page's
+// (sentOnce): a write sent twice is this file's named failure. The steward's
+// question, dev-1, which the fleet asks once, is open whenever this file
+// runs: the one test that lets an answer to it go is the last of
+// zz-steward.spec.ts, in the last project. What stays standing is dev-menu's
+// open menu, the chat of dev-prose, which row 8 opens and writes nothing
+// into, and dev-permission's dialog, which row 15 opens and leaves open.
 import type { Locator, Page } from "@playwright/test";
+import { ROWS_PACE_MS } from "../src/core/side/visible";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
 import { conductorRow, lastFleet, openFleet, openSession, sessionRow } from "./support/fleetPage";
-import { ACT_WAIT_MS, HOLD_S, member, openItem, openStream, question, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, HOLD_S, member, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
@@ -48,6 +54,14 @@ const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
 const AFTER_UNDO_MS = 8_000;
 // A test that pairs a device of its own, waits for the fleet's questions, and waits out a hold it undid.
 const OWN_DEVICE_MS = 240_000;
+// Within how long of a detail's opening its foot's Chat takes a press: the detail's wait (SETTLE_MS) and a drawing, a second in all.
+const FOOT_WITHIN_MS = 1_000;
+// How much of a row's control must stand where the foot's Chat will, each way, in CSS pixels, for a click there to be on both.
+const SHARED_LEAST_PX = 12;
+// How far the list is moved between two looks for a row that stands where the foot's Chat will, in CSS pixels, and how often.
+const NUDGE_PX = 24, NUDGES_MOST = 80;
+// How long past the pace of the rows' read a list that was moved is given for its rows' lines to come, and how often a row is sought.
+const LINES_ROOM_MS = 1_500, TRIES_MOST = 3;
 
 // What the entry in front holds.
 function state(page: Page): Promise<unknown> {
@@ -66,6 +80,47 @@ async function holdOf(seen: Watched, pathEnds: string, count: number): Promise<s
 async function cancelled(seen: Watched, hold: string): Promise<void> {
   await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "hera cancelled the hold " + hold, timeout: WRITE_WAIT_MS })
     .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled" }) }]);
+}
+
+// The page made exactly one POST to a path that ends with `pathEnds`: the write a test tapped once was sent once.
+// It is read once hera has answered that write's Undo, and again at the test's end, past the hold's time.
+function sentOnce(seen: Watched, pathEnds: string): void {
+  expect(seen.bodies("POST", pathEnds), "the POSTs the page made to " + pathEnds).toHaveLength(1);
+}
+
+// In the page: a point at which a session's row of the Fleet's list takes a
+// click now and the box `chat` stands, with that row's session; null where
+// no row's control shares enough of the box. With `move` the list's scroller
+// is moved a little at each look that finds none, from its top down, so that
+// a row comes to stand there; without it the list is looked at as it stands.
+// `least` is how much of the control must lie in the box each way, `nudge`
+// the move and `most` how many looks are made.
+function aRowUnder(p: { chat: { x: number; y: number; width: number; height: number }; least: number; nudge: number; most: number; move: boolean }): { x: number; y: number; session: string } | null {
+  const list = document.querySelector('[data-testid="fleet"]'), scroller = list === null ? null : list.closest(".scroll");
+  if (list === null || scroller === null) return null;
+  const look = (): { x: number; y: number; session: string } | null => {
+    for (const row of list.querySelectorAll('tr[data-testid="session-row"]')) {
+      const control = row.querySelector('[data-testid="row-open"]'), session = row.getAttribute("data-session");
+      if (control === null || session === null) continue;
+      const at = control.getBoundingClientRect();
+      const left = Math.max(at.left, p.chat.x), right = Math.min(at.right, p.chat.x + p.chat.width);
+      const top = Math.max(at.top, p.chat.y), bottom = Math.min(at.bottom, p.chat.y + p.chat.height);
+      if (right - left < p.least || bottom - top < p.least) continue;
+      const x = (left + right) / 2, y = (top + bottom) / 2;
+      if (document.elementFromPoint(x, y)?.closest('[data-testid="row-open"]') === control) return { x, y, session };
+    }
+    return null;
+  };
+  if (!p.move) return look();
+  scroller.scrollTop = 0;
+  for (let looks = 0; looks < p.most; looks += 1) {
+    const found = look();
+    if (found !== null) return found;
+    const before = scroller.scrollTop;
+    scroller.scrollTop = before + p.nudge;
+    if (scroller.scrollTop === before) return null;
+  }
+  return null;
 }
 
 // The panel of the item `id` among a detail's open items: by the item, never by how many panels the detail holds.
@@ -136,10 +191,13 @@ test("row10ASessionsDetail", async ({ fresh }) => {
   const hold = await holdOf(seen, "/answer", 1);
   await undo.click();
   await cancelled(seen, hold);
+  // The one tap was one answer, and stays one past the hold's time.
+  sentOnce(seen, "/answer");
   for (const key of ["1", "2"]) await expect(optionOf(panel, key)).toBeEnabled({ timeout: WRITE_WAIT_MS });
   await page.waitForTimeout(AFTER_UNDO_MS);
   await paneHolds(MENU, MENU_OPEN);
   expect(typedIn(MENU), "nothing was typed into dev-menu's pane").toEqual(typed);
+  sentOnce(seen, "/answer");
 
   // Its pane, read by this one view: the text as the session's pane has it, the time hera captured it, and no field anywhere.
   const pane = page.getByTestId("pane");
@@ -193,14 +251,18 @@ test("row11TheStewardsDetail", async ({ fresh }) => {
   await detail.getByTestId("steward-read-digest").click();
   await expect(detail.getByTestId("steward-digest-text")).not.toBeEmpty({ timeout: WRITE_WAIT_MS });
 
-  // Digest is held, and Undo inside the hold cancels it.
-  const typed = typedIn(STEWARD_PANE);
-  await detail.getByTestId("steward-digest").click();
+  // Digest, pressed by a double click, is sent once and held: its button takes nothing while the strip offers the
+  // Undo, and that one Undo, inside the hold, cancels the one hold there is.
+  const typed = typedIn(STEWARD_PANE), press = detail.getByTestId("steward-digest");
+  await press.dblclick();
   await expect(line).toHaveText("Digest \u00B7 dev-steward");
   await expect(undo).toBeVisible();
   const digest = await holdOf(seen, "/digest", 1);
+  await expect(press, "Digest while its hold waits").toBeDisabled();
+  await expect(undo).toBeVisible();
   await undo.click();
   await cancelled(seen, digest);
+  sentOnce(seen, "/digest");
 
   // Its open question's panel shows the letters; one tapped is held, and Undo inside the hold brings the letters back.
   const panel = panelOf(detail, STEWARD_QUESTION);
@@ -211,11 +273,15 @@ test("row11TheStewardsDetail", async ({ fresh }) => {
   const answer = await holdOf(seen, "/answer", 1);
   await undo.click();
   await cancelled(seen, answer);
+  sentOnce(seen, "/answer");
   for (const key of ["A", "B"]) await expect(optionOf(panel, key)).toBeEnabled({ timeout: WRITE_WAIT_MS });
 
-  // Nothing of the undone Digest or of the undone letter reaches the steward's pane.
+  // Nothing of the undone Digest or of the undone letter reaches the steward's pane, and each was sent once: the
+  // double click's second click, and no later press, made no POST of its own.
   await page.waitForTimeout(AFTER_UNDO_MS);
   expect(typedIn(STEWARD_PANE), "nothing was typed into the steward's pane").toEqual(typed);
+  sentOnce(seen, "/digest");
+  sentOnce(seen, "/answer");
 });
 
 test("row12ThePausedSteward", async ({ page }) => {
@@ -249,6 +315,21 @@ test("row15AnItemsHeaderOpensItsSessionOrItsSteward", async ({ page }, info) => 
   await expect(detail).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", id);
 
+  // From that detail again, which lists the item it stands over: the title of that item's panel is the way back
+  // to it. The detail goes, the item's screen shows its item, and the path and the entry are the item's own, as
+  // they were before the detail was pushed: nothing was pushed over it.
+  const path = new URL(page.url()).pathname, under = await state(page);
+  expect(path).toMatch(ITEM_URL);
+  await page.getByTestId("item-asker").click();
+  await expect(detail).toHaveAttribute("data-session", session);
+  const title = panelOf(detail, id).getByTestId("detail-panel-open");
+  await expect(title).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await title.click();
+  await expect(detail).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", id);
+  expect(new URL(page.url()).pathname).toBe(path);
+  expect(await state(page)).toEqual(under);
+
   // The steward's question, while it is open: its header opens its steward's detail.
   // Under 700 CSS pixels the item's screen is the one pane, and the list is behind it.
   if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
@@ -260,4 +341,48 @@ test("row15AnItemsHeaderOpensItsSessionOrItsSteward", async ({ page }, info) => 
   await page.getByTestId("detail-back").click();
   await expect(steward).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+});
+
+test("aDoubleClickOnALowRowOpensItsDetailAndNoChat", async ({ page, profile }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column, where a detail's foot stands where the list's low rows stood");
+  const seen = watch(profile.context);
+  await openFleet(page);
+  const detail = page.getByTestId("session-detail"), chat = page.getByTestId("detail-chat");
+
+  // Where the foot's Chat stands on a session's detail, read off one that is opened and left.
+  await openSession(page, PROSE);
+  await expect(chat).toBeEnabled({ timeout: LIVE_WAIT_MS });
+  const foot = await chat.boundingBox();
+  if (foot === null) throw new Error("the detail's foot draws no Chat");
+  await page.getByTestId("detail-back").click();
+  await expect(detail).toHaveCount(0);
+  await expect(page.getByTestId("session-row").first()).toBeVisible();
+
+  // A session's row brought to stand there, and a double click at a point that is on the row's control now and
+  // on Chat once the detail is drawn: its first click opens the row. The rows that the move brought on screen
+  // are asked for their last lines, and a row that grows as its line comes moves the rows under it: so the list
+  // is given the time of that read, and the point is found again on the list as it then stands, with no move.
+  const sought = { chat: foot, least: SHARED_LEAST_PX, nudge: NUDGE_PX, most: NUDGES_MOST };
+  let low: { x: number; y: number; session: string } | null = null;
+  for (let tries = 0; tries < TRIES_MOST && low === null; tries += 1) {
+    await page.evaluate(aRowUnder, { ...sought, move: true });
+    await page.waitForTimeout(ROWS_PACE_MS + LINES_ROOM_MS);
+    low = await page.evaluate(aRowUnder, { ...sought, move: false });
+  }
+  if (low === null) throw new Error("no session's row of the Fleet's list can stand where the detail's foot draws Chat");
+  expect(low.session).toMatch(SESSION_ID);
+  const chats = seen.bodies("POST", "/v1/chats").length;
+  await page.mouse.dblclick(low.x, low.y);
+  await expect(detail).toHaveAttribute("data-session", low.session);
+  // The point is on the foot's Chat, which is what the second click met.
+  const met = await chat.boundingBox();
+  expect(met !== null && low.x > met.x && low.x < met.x + met.width && low.y > met.y && low.y < met.y + met.height, "the double click's point lies on the foot's Chat").toBe(true);
+
+  // Chat takes a press within a second, and the second click opened no chat: hera was asked for none, and the page stands on the detail, at the Fleet's path.
+  await expect(chat).toBeEnabled({ timeout: FOOT_WITHIN_MS });
+  await page.waitForTimeout(SETTLE_MS + FOOT_WITHIN_MS);
+  expect(seen.bodies("POST", "/v1/chats").length - chats, "the chats hera was asked for").toBe(0);
+  await expect(page.getByTestId("chat")).toHaveCount(0);
+  await expect(detail).toHaveAttribute("data-session", low.session);
+  expect(new URL(page.url()).pathname).toBe("/fleet");
 });
