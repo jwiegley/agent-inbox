@@ -4,12 +4,14 @@
 // fetched (the look's scanCss, whose two rules of W2-28 these are); the
 // sheets carry reduced motion, vertical panning on a row, the least height of
 // a control and the two widths; and the undo strip is a live region that is
-// in the page from the start. Each scan is tried on planted text first, then
-// run on the project.
+// in the page from the start. And what the fleet's details ask of their
+// components: each draws what core decided, and reads no wire field of a
+// session's. Each scan is tried on planted text first, then run on the
+// project.
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { listFiles, readText } from "../support/node";
-import { scanChatScroll, scanClicks, scanCss } from "./scan";
+import { scanChatScroll, scanClicks, scanCss, scanDetailWire } from "./scan";
 
 // The layout effects of the function `name` of a component's file, in the
 // order they are declared: each as its text, and how many arguments it is
@@ -131,5 +133,35 @@ describe("what section 8 asks of every control", () => {
     const components = listFiles("src/ui").filter((f) => f.endsWith(".ts") || f.endsWith(".tsx")).map((f) => "src/ui/" + f);
     expect(components.flatMap((f) => readText(f).match(/\.opened\(firstUnread\)/g) ?? [])).toHaveLength(1);
     expect(components.flatMap((f) => readText(f).match(/attachListScroll\(/g) ?? [])).toHaveLength(2);    // the adapter's own declaration, and the list's one call
+  });
+
+  // The fleet plan's Task 21 (Q24; D6): a session's detail, a steward's and a
+  // topic draw what core decided. No file under src/ui/side reads a session's
+  // reason, compares a status, or names a last response, a session's open
+  // items or a steward's open questions as hera serves them: a component is
+  // handed a row or a view of core/side, never a wire field it would have to
+  // interpret. The scan reads the parsed source; it is tried on planted text
+  // first, then run over the fleet's components. And a detail's open items
+  // forget their Positron text at each purge, by the one line that says so.
+  it("theDetailsDrawOnlyWhatCoreDecided", () => {
+    const file = "src/ui/side/SessionDetail.tsx";
+    for (const planted of ['const word = session.status === "idle";', 'if ("idle" !== row.status) {}', "const same = (a.status) == b;", "const reason = session.reason.text;",
+      'const reason = detail.session.reason ["text"];', "const text = detail.last_response;", 'const ids = session["open_items"];',
+      "const { open_questions } = steward;", "const asked = conductor.steward!.open_questions.length;"])
+      expect(scanDetailWire(file, planted), planted).toEqual([{ file, line: 1, rule: "detail-wire" }]);
+    // The finding is on the line that names the field, with its file.
+    expect(scanDetailWire(file, "const a = 1;\nconst b = session\n  .reason\n  .text;\n")).toEqual([{ file, line: 4, rule: "detail-wire" }]);
+    // What a component may write: a row's own parts handed on, a status as an attribute's value, a comment, and a longer name.
+    for (const clean of ["<span>{row.reason}</span>;", "<tr data-status={row.status} />;", "// session.status === \"idle\" and reason.text are core's\nconst a = 1;",
+      "const open_items_shown = panels.length;", "const text = sheet.text;", "const status = row.status;", "if (row.word === null) {}", "const t = L.status;"])
+      expect(scanDetailWire(file, clean), clean).toEqual([]);
+    // Core reads the wire: the rule is the components' alone.
+    expect(scanDetailWire("src/core/side/detailScreens.ts", "return fleet.session(what.id)?.open_items ?? [];")).toEqual([]);
+    expect(scanDetailWire("src/ui/item/Context.tsx", 'const word = session.status === "idle";')).toEqual([]);
+    const components = listFiles("src/ui/side").filter((f) => f.endsWith(".ts") || f.endsWith(".tsx")).map((f) => "src/ui/side/" + f);
+    for (const made of ["SessionDetail.tsx", "StewardDetail.tsx", "TopicScreen.tsx", "OpenItems.tsx", "DetailParts.tsx"]) expect(components, made).toContain("src/ui/side/" + made);
+    expect(components.flatMap((f) => scanDetailWire(f, readText(f)))).toEqual([]);
+    // At each purge of Positron text the panels' whole copies go (C1.6), as a chat's pinned questions' do.
+    expect(readText("src/ui/side/OpenItems.tsx")).toContain("session.purges.subscribe(() => panels.questions.forgetPositronText()),");
   });
 });

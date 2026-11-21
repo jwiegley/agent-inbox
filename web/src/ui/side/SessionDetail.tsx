@@ -1,0 +1,185 @@
+// A session's detail (S10.6; C3.7, C11.10; the design, section 8), which a
+// row of the Fleet opens and the header of an item the session asks:
+// SessionDetailView.swift, carried. Under the heading, the session's word
+// and reason as hera gives them, its host, its role's mark and how long
+// since it last did anything; why the detail's read failed, while it did;
+// what it is doing; its open items, each a panel answered in place
+// (OpenItems.tsx); and its whole last response, as Markdown where hera says
+// it is. Pinned at the foot are Pane, the session's pane, and Chat, which
+// leads to the chat's own screen and its composer: this screen has no field
+// of its own.
+//
+// What is drawn is core's (core/side/detailScreens.ts, rows.ts): this file
+// reads the model's values and decides nothing. It keeps what only a screen
+// has, and tells the fleet's model what the screen sees:
+//
+// - that a view of this session's detail stands, for as long as it does: the
+//   model reads a detail only while one is shown, and again every 30 s;
+// - what stands over the open items, so that their controls wait a moment
+//   after it changed;
+// - where the page stands, so that a chat hera opens after a wait is pushed
+//   only where John still is;
+// - the keys (section 8; S11): C is Chat, P is Pane, Escape closes an open
+//   sheet and else goes back, and Z undoes. Beside a list the list holds J,
+//   K, Return and O.
+//
+// The heading in the bar shows the session's title whole, a Positron
+// session's too: it is the screen's content. The page's title is the root's,
+// and names no Positron session (positronTitled). The screen is emptied with
+// the model at every purge of Positron text (C1.6, S13.13); its panels stay
+// meanwhile, by their ids alone.
+import type { ComponentChildren, RefObject, VNode } from "preact";
+import { useEffect, useMemo, useRef } from "preact/hooks";
+import * as L from "../../core/lines";
+import { aboveOpenItems, detailDoing, detailHeading, detailRow, keyTargetOf, lastResponseView, shownLine } from "../../core/side/detailScreens";
+import type { DetailDoing, LastResponseView } from "../../core/side/detailScreens";
+import { keyChat, keyPane } from "../../core/side/fleetScreen";
+import type { DetailPanel } from "../../core/side/panels";
+import type { FleetRow } from "../../core/side/rows";
+import { openFleetChat, stateFor } from "../../core/side/screens";
+import type { FleetShown } from "../../core/side/shown";
+import { signalOf } from "../cells";
+import { Time } from "../look/Time";
+import { DetailFoot, DetailLine, DetailSection, LastResponse, SideFrame, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
+import type { SideProps } from "./DetailParts";
+import { OpenItems, useOpenItems } from "./OpenItems";
+import type { PanelHands } from "./OpenItems";
+import { flag, WordTag } from "./SessionRow";
+
+// The head of a session's detail: its row's parts as the Fleet's list draws
+// them, less the title, which is the screen's heading, and the last line,
+// which stands under Doing. The word in the look's tag, none for a status
+// this build does not know, and hera's reason as it stands; the host, the
+// role's mark and the age, as the look's time; and `as of` while the row is
+// grey.
+export function SessionHead({ row, timeZone }: { row: FleetRow; timeZone: string }): VNode {
+  return (
+    <div class="side-head" data-testid="detail-head" data-status={row.status} data-grey={flag(row.grey)}>
+      <p class={row.grey ? "side-status row-host" : "side-status"}>
+        {row.word !== null && <WordTag word={row.word} dot={row.dot} testid="detail-word" />}
+        <span data-testid="detail-reason">{row.reason}</span>
+      </p>
+      <p class="side-marks row-mark">
+        <span data-testid="detail-host">{row.host}</span>
+        {row.roleMark !== null && <span data-testid="detail-mark">{row.roleMark}</span>}
+        {row.age !== null && row.lastActivityAt !== null && <Time at={row.lastActivityAt} text={row.age} timeZone={timeZone} testid="detail-age" />}
+      </p>
+      {row.asOf !== null && <p class="row-mark" data-testid="detail-as-of">{row.asOf}</p>}
+    </div>
+  );
+}
+
+export interface SessionDetailDrawnProps {
+  // The session's id.
+  id: string;
+  // The screen's heading, as core gives it.
+  title: string;
+  // The session's row; null while the fleet has none to draw.
+  row: FleetRow | null;
+  // Why the detail's last read failed; null while it did not.
+  line: string | null;
+  // What stands under Doing; null for a session that does nothing its detail names.
+  doing: DetailDoing | null;
+  // The last response; null while there is nothing to say of it.
+  response: LastResponseView | null;
+  // The open items, as panels, and whether a write of the detail's is under way.
+  panels: readonly DetailPanel[];
+  busy: boolean;
+  hands: PanelHands;
+  // What Pane and Chat do; null until the fleet has listed the session.
+  pane: (() => void) | null;
+  chat: (() => void) | null;
+  timeZone: string;
+  // The page's own origin, which no link of the last response may go to.
+  origin: string;
+  onBack: () => void;
+  heading?: RefObject<HTMLHeadingElement>;
+  pinned?: ComponentChildren;
+  // The sheet that stands over the detail; nothing for none.
+  sheet?: ComponentChildren;
+}
+
+// The screen as it stands, of what core gave: a function of its props, which calls no hook.
+export function SessionDetailDrawn(props: SessionDetailDrawnProps): VNode {
+  const { row, doing, response } = props;
+  return (
+    <SideFrame testid="session-detail" sessionId={props.id} positron={row !== null && row.positron} title={props.title} heading={props.heading} onBack={props.onBack}
+      pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} />} sheet={props.sheet}>
+      {row !== null && <SessionHead row={row} timeZone={props.timeZone} />}
+      <DetailLine line={props.line} testid="detail-line" />
+      {doing !== null && (
+        <DetailSection title={L.doingHeading}>
+          {doing.asOf !== null && <p class="row-mark" data-testid="detail-doing-as-of">{doing.asOf}</p>}
+          <p class={doing.grey ? "row-host" : undefined} data-testid="detail-doing" data-grey={flag(doing.grey)}>{doing.text}</p>
+        </DetailSection>
+      )}
+      <OpenItems title={L.openItems} panels={props.panels} busy={props.busy} hands={props.hands} />
+      {response !== null && <LastResponse view={response} origin={props.origin} />}
+    </SideFrame>
+  );
+}
+
+export interface SessionDetailProps extends SideProps {
+  // The session whose detail this is.
+  id: string;
+}
+
+export function SessionDetail(props: SessionDetailProps): VNode {
+  const { app, session, id, state, now, timeZone } = props;
+  const fleet = session.fleet;
+  const what = useMemo<FleetShown>(() => ({ type: "session", id }), [id]);
+
+  // A view of this session's detail stands while the screen does (C2.4, C3.7).
+  useEffect(() => {
+    void fleet.show(what);
+    return () => fleet.hide(what);
+  }, [fleet, what]);
+
+  // Each change of what the model holds draws the screen again, the clock's
+  // move among them, so that the ages and the grey go on by the device's
+  // clock; and so does each purge.
+  void signalOf(fleet.state).value;
+  void signalOf(session.purges).value;
+  const nowMs = now();
+  const row = detailRow(fleet, id, nowMs, timeZone);
+  const line = shownLine(fleet, what);
+  const doing = detailDoing(fleet, id, nowMs, timeZone);
+  const response = lastResponseView(fleet, id, nowMs, timeZone);
+  // What Chat and Pane open, and C and P with them; null until the fleet has listed the session.
+  const target = keyTargetOf(fleet, what);
+
+  const shownNow = useShownNow(state);
+  const open = useOpenItems({ app, session, what, above: aboveOpenItems({ line, row, doing, statusLine: null, purpose: null }), state, hidden: props.hidden, now, timeZone,
+    size: props.size, shownNow, push: props.push, over: props.over });
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  useHeadingFocus(heading);
+
+  // Pane: the session's pane, pushed over the detail. Chat: hera is asked for the session's chat, and its screen is pushed.
+  const paneOf = target === null ? null : target.pane;
+  const pane = paneOf === null ? null : (): void => props.over({ ...stateFor({ type: "pane", sessionId: paneOf.sessionId }, state) });
+  const chat = target === null ? null : (): void => void openFleetChat(session, target, shownNow, props.push);
+
+  useSideKeys(props.keys, open.over, {
+    chat: () => {
+      const of = keyChat(fleet, what);
+      if (of !== null) void openFleetChat(session, of, shownNow, props.push);
+      return of !== null;
+    },
+    pane: () => {
+      const of = keyPane(fleet, what);
+      if (of !== null) props.over({ ...stateFor({ type: "pane", sessionId: of.sessionId }, state) });
+      return of !== null;
+    },
+    back: props.onBack,
+    undo: () => void session.flow.undo(),
+    shut: open.shut,
+    send: open.sendSheet,
+  });
+
+  return (
+    <SessionDetailDrawn id={id} title={detailHeading(what, row)} row={row} line={line} doing={doing} response={response} panels={open.shown} busy={open.busy}
+      hands={open.hands} pane={pane} chat={chat} timeZone={timeZone} origin={location.origin} onBack={props.onBack} heading={heading} pinned={props.pinned}
+      sheet={open.sheet} />
+  );
+}

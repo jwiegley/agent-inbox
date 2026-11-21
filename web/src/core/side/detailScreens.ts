@@ -3,8 +3,10 @@
 // what stands under Doing and whether it is grey, the last response and what
 // it is as of, the title that names no Positron session, the line of a read
 // that failed, the open items a detail lists, where the header of an item
-// leads, what C and P open, and the key of what stands over a detail's open
-// items. Each is decided here, once, and the screens only draw it.
+// leads, what C and P open, the key of what stands over a detail's open
+// items, the heading a detail's screen shows, a steward's detail and a
+// topic's screen whole, and whether the page's title may name what is on
+// screen. Each is decided here, once, and the screens only draw it.
 // Side/FleetDetailScreens.swift, carried, less its DetailPanels; with
 // FleetKeyTarget and keyTarget(of:) of Side/FleetSections.swift, which need
 // the model. The Swift's members of FleetModel are plain functions here that
@@ -28,9 +30,10 @@ import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
 import { heldIsGrey } from "./clock";
 import { showsNoLastResponse } from "./detailPace";
-import type { FleetModel } from "./fleetModel";
-import { sessionRow } from "./rows";
-import type { ConductorRow, FleetRow } from "./rows";
+import type { DigestState, FleetModel } from "./fleetModel";
+import { conductorRow, sessionRow, topicRow } from "./rows";
+import type { ConductorRow, FleetRow, TopicRow } from "./rows";
+import type { SideScreen } from "./screens";
 import { shownKey } from "./shown";
 import type { FleetShown } from "./shown";
 
@@ -220,6 +223,38 @@ export function paneTitleIsPositron(sessionId: string, fleet: FleetModel | null)
   return titleIsPositron({ type: "session", id: sessionId }, fleet);
 }
 
+// Whether the page's title names no item (P9; C1.6): `itemIsPositron`, the
+// item's own rule, that a Positron item is on screen; or the side screen on
+// top, `side`, is one whose title may name nothing of its session, a
+// session's detail or a steward's (`titleIsPositron`) or a session's pane
+// (`paneTitleIsPositron`), each from its first drawing and before any read.
+// A topic's screen names no session, and with no side screen the item's rule
+// stands alone.
+export function positronTitled(itemIsPositron: boolean, side: SideScreen | null, fleet: FleetModel | null): boolean {
+  if (itemIsPositron) return true;
+  if (side === null) return false;
+  switch (side.type) {
+    case "pane": return paneTitleIsPositron(side.sessionId, fleet);
+    case "session": return titleIsPositron({ type: "session", id: side.id }, fleet);
+    case "steward": return titleIsPositron({ type: "steward", name: side.name }, fleet);
+    case "topic": return false;
+  }
+}
+
+// The heading the screen of `what` shows in its content, which is no title
+// handed to the system: a session's title as its row has it, `row`, a
+// Positron session's whole (C1.6), and `Positron item` alone while the fleet
+// has no row of the session to draw; a steward's own name; a topic's channel
+// after its `+`; and the Fleet's own.
+export function detailHeading(what: FleetShown, row: Pick<FleetRow, "title"> | null): string {
+  switch (what.type) {
+    case "session": return row === null ? L.positronItem : row.title;
+    case "steward": return what.name;
+    case "topic": return L.plus(what.channel);
+    case "fleet": return L.fleet;
+  }
+}
+
 // The line the detail `what` shows over its sections: why its own last read
 // failed (`detailLines`), hera's reason or the connection's line as it
 // stands; and, while no snapshot is held, as after a purge, why the
@@ -228,6 +263,107 @@ export function paneTitleIsPositron(sessionId: string, fleet: FleetModel | null)
 export function shownLine(fleet: FleetModel, what: FleetShown): string | null {
   const { detailLines, snapshot, line } = fleet.state.get();
   return detailLines.get(shownKey(what)) ?? (snapshot === null ? line : null);
+}
+
+// A steward's purpose as its detail draws it (S10.6): TOPIC.md's text as it
+// stands, and whether it is grey, which is by the read of the stewards'
+// files alone and never by the listing of its session's host: that greys the
+// word and the reason under Status, where the row's `as of` is.
+export interface StewardPurpose { text: string; grey: boolean }
+
+// One of a steward's decisions as its detail draws it: its line, and under
+// it the option's text as the steward wrote it.
+export interface StewardDecisionShown { line: string; option: string }
+
+// What stands under a steward's Digest once John has asked for DIGEST.md
+// (S10.6; `FleetModel.readDigest`).
+// - reading: the ask is on its way, or waits to be made again.
+// - text: DIGEST.md's text as hera served it, Markdown; null without one.
+// - cut: the line under a text hera cut; null otherwise.
+// - none: the line for a steward that has no DIGEST.md; null otherwise.
+// - failed: why the ask failed, hera's reason or the connection's line, as
+//   it stands; null otherwise.
+export interface DigestShown { reading: boolean; text: string | null; cut: string | null; none: string | null; failed: string | null }
+
+// What a steward's detail draws of the fleet's model (S10.5, S10.6).
+// - listed: the fleet has listed the steward, by its snapshot or its detail:
+//   its Digest section stands, and its Chat acts.
+// - row: its Conductor's row as the Fleet draws it, under Status; null while
+//   no snapshot is held to count its ages from.
+// - purpose: null for a steward whose TOPIC.md gives none.
+// - members: TOPIC.md's members, one line each, each cell as written.
+// - decisions: its newest decisions in hera's order, the newest first.
+// - digest: what stands under Digest.
+export interface StewardShown {
+  listed: boolean;
+  row: ConductorRow | null;
+  purpose: StewardPurpose | null;
+  members: string[];
+  decisions: StewardDecisionShown[];
+  digest: DigestShown;
+}
+
+// What the entry `digest` of the model's digests draws; nothing for a steward John has asked no DIGEST.md of.
+function digestShown(digest: DigestState | undefined): DigestShown {
+  const nothing: DigestShown = { reading: false, text: null, cut: null, none: null, failed: null };
+  if (digest === undefined) return nothing;
+  switch (digest.type) {
+    case "loading": return { ...nothing, reading: true };
+    case "text": return { ...nothing, text: digest.digest.text, cut: digest.digest.truncated ? L.digestCut : null };
+    case "absent": return { ...nothing, none: L.noDigest };
+    case "failed": return { ...nothing, failed: digest.line };
+  }
+}
+
+// The detail of the steward `name` as its screen draws it, at `nowMs` by the
+// device's clock.
+//
+// The row is `conductorRow` of the steward's Conductor (`shownConductor`),
+// with the session it names as the snapshot lists it and that session's
+// host, and with no pass of the scanner's, which is the director's alone.
+// The members and the decisions are those its detail's read served, each
+// decision's time in its own UTC form; a decision whose stamp names no
+// moment, which no decoded one is, has no line to draw. Everything is the
+// model's as it stands: after a purge there is nothing of it.
+export function stewardShown(fleet: FleetModel, name: string, nowMs: number, timeZone: string): StewardShown {
+  const { snapshot, stewardDetails, digests } = fleet.state.get();
+  const conductor = shownConductor(fleet, name), clock = fleet.clock(nowMs), detail = stewardDetails.get(name);
+  const session = conductor === null || conductor.session_id === null ? null : fleet.session(conductor.session_id);
+  const row = conductor === null || clock === null || snapshot === null ? null
+    : conductorRow({ conductor, session, host: session === null ? null : fleet.host(session.host), sources: snapshot.sources, scannerLastPassAt: null, clock, timeZone });
+  const purpose = conductor?.steward?.purpose ?? null;
+  return {
+    listed: conductor !== null, row,
+    purpose: purpose === null ? null : { text: purpose, grey: row !== null && row.sourceGrey },
+    members: (detail?.members ?? []).map((member) => L.member(member.name, member.host, member.harness)),
+    decisions: (detail?.decisions ?? []).flatMap((decision) => {
+      const moment = parseWireTime(decision.at);
+      return moment === null ? [] : [{ line: L.decision(decision.decision, L.hmZ(moment), decision.q_id, decision.letter, decision.by, decision.who), option: decision.option }];
+    }),
+    digest: digestShown(digests.get(name)),
+  };
+}
+
+// What a topic's screen draws of the fleet's model (S10.5).
+// - purpose: the topic's purpose as agent-mail lists it, as it stands.
+// - row: its row as the Fleet draws it, whose line stands under the purpose,
+//   and whose grey and `as of` are the purpose's too: both are as of the
+//   channels' read.
+// - subscribers: the names agent-mail lists.
+// - steward: the steward whose topic it is, by its name, and the words of
+//   the control that opens its detail; null for a topic that none keeps.
+export interface TopicShown { purpose: string; row: TopicRow; subscribers: string[]; steward: { name: string; title: string } | null }
+
+// The topic `channel` as its screen draws it, at `nowMs` by the device's
+// clock; null while the snapshot lists no such topic, and while none is
+// held, as after a purge.
+export function topicShown(fleet: FleetModel, channel: string, nowMs: number, timeZone: string): TopicShown | null {
+  const snapshot = fleet.state.get().snapshot, topic = fleet.topic(channel), clock = fleet.clock(nowMs);
+  if (snapshot === null || topic === null || clock === null) return null;
+  return {
+    purpose: topic.purpose, row: topicRow({ topic, sources: snapshot.sources, clock, timeZone }), subscribers: [...topic.subscribers],
+    steward: topic.steward === null ? null : { name: topic.steward, title: L.stewardNamed(topic.steward) },
+  };
 }
 
 // The ids of the open items the detail `what` lists (C3.7): a session's
@@ -314,12 +450,17 @@ export function keyTargetOf(fleet: FleetModel, what: FleetShown): FleetKeyTarget
 // - doing: what stands under Doing (`detailDoing`), a session's.
 // - statusLine: a steward's STATUS line, its row's `line`.
 // - purpose: a steward's purpose, TOPIC.md's, as it stands.
+// - lists: what stands between the panels and the write controls under
+//   them, as a steward's members and its decisions stand over its Digest:
+//   each list's lines, in its own place. Left out by a detail that has no
+//   such control.
 export interface AboveOpenItems {
   line: string | null;
   row: Pick<FleetRow, "word" | "reason" | "asOf"> | Pick<ConductorRow, "word" | "reason" | "asOf"> | null;
   doing: DetailDoing | null;
   statusLine: string | null;
   purpose: string | null;
+  lists?: readonly (readonly string[])[] | null;
 }
 
 // Two sums of 32 bits over the UTF-16 units of `text`, each by its own
@@ -348,14 +489,30 @@ function sumOf(text: string): string {
 // nothing on what took its place.
 //
 // It reads the detail's line, the row's word, reason and `as of`, the doing
-// line and its `as of`, a steward's STATUS line and its purpose. It reads no
-// age and no grey: a drawing that only counts the ages on moves nothing, and
-// a colour takes no room.
+// line and its `as of`, a steward's STATUS line and its purpose, and the
+// lines of the lists given. It reads no age and no grey: a drawing that only
+// counts the ages on moves nothing, and a colour takes no room.
 //
 // The key is a sum of the texts and holds none of them, so that a model that
 // keeps it from one drawing to the next keeps no word of a session over a
 // purge (C1.6).
 export function aboveOpenItems(p: AboveOpenItems): string {
   const { line, row, doing, statusLine, purpose } = p;
-  return sumOf(JSON.stringify([line, row === null ? null : [row.word, row.reason, row.asOf], doing === null ? null : [doing.text, doing.asOf], statusLine, purpose]));
+  return sumOf(JSON.stringify([line, row === null ? null : [row.word, row.reason, row.asOf], doing === null ? null : [doing.text, doing.asOf], statusLine, purpose,
+    p.lists ?? null]));
+}
+
+// The key of what stands over the write controls of a steward's detail
+// (`aboveOpenItems`), of `line`, its detail's line (`shownLine`), and
+// `shown`, the detail as its screen draws it (`stewardShown`): over its open
+// questions the line, its row's word, reason and `as of`, its STATUS line and
+// its purpose; and between those panels and its Digest, its members and its
+// decisions, each decision's line and its option's text. So a decision that
+// hera's next read adds holds the Digest's controls for a moment, as a move
+// over the panels holds theirs. What stands under the controls, the
+// DIGEST.md John asked for, is not in it.
+export function aboveStewardsControls(line: string | null, shown: Pick<StewardShown, "row" | "purpose" | "members" | "decisions">): string {
+  const { row, purpose } = shown;
+  return aboveOpenItems({ line, row, doing: null, statusLine: row === null ? null : row.line, purpose: purpose === null ? null : purpose.text,
+    lists: [shown.members, shown.decisions.flatMap((decision) => [decision.line, decision.option])] });
 }

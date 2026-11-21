@@ -694,6 +694,51 @@ export function scanPaneParser(file: string, text: string): Finding[] {
   return [...asked, ...named].sort((a, b) => a.line - b.line);
 }
 
+// The fleet plan's Task 21 (Q24; D6): a component of the fleet's draws what
+// core decided and reads no wire field it would have to interpret. A session's
+// word and its reason reach a screen through a row of core/side/rows.ts, its
+// last response through `lastResponseView`, and a detail's open items through
+// `openItemsOf` of core/side/detailScreens.ts. So in a .ts or .tsx file under
+// src/ui/side/ each of these is a finding (rule `detail-wire`):
+//
+// - a member `text` read of something named `reason`, `reason.text` or
+//   `reason["text"]`, however it is spaced and whatever `reason` is itself a
+//   member of, on the line that names the text;
+// - a comparison, by `===`, `!==`, `==` or `!=`, one side of which is named
+//   `status`, a plain name or a member, through any wrapper;
+// - the names `last_response`, `open_items` and `open_questions`, each as a
+//   whole identifier of the code or as a key written as a plain string.
+//
+// A comment that holds one of these is none, nor is a longer name that holds
+// one, nor a row's own `reason` or `status` handed on as it stands.
+// Not seen: a wire field read by a destructuring under another name or
+// through an alias of the session; a status compared by a `switch`, by
+// `includes` or by a function it is handed to; a key built from parts; and
+// any of these in a file outside src/ui/side/.
+const DETAIL_UI = "src/ui/side/";
+const WIRE_NAMES = new Set(["last_response", "open_items", "open_questions"]);
+const EQUALITIES = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken]);
+
+// Where a node reads a wire field of the fleet's that a component may not, the place that names it; null for any other node.
+function detailWire(node: ts.Node): ts.Node | null {
+  if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) return WIRE_NAMES.has(node.text) ? node : null;
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    if (memberName(node) !== "text" || lastName(node.expression) !== "reason") return null;
+    return ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+  }
+  if (ts.isBinaryExpression(node) && EQUALITIES.has(node.operatorToken.kind)) {
+    if (lastName(node.left) === "status") return node.left;
+    if (lastName(node.right) === "status") return node.right;
+  }
+  return null;
+}
+
+export function scanDetailWire(file: string, text: string): Finding[] {
+  if (!file.startsWith(DETAIL_UI) || !(file.endsWith(".ts") || file.endsWith(".tsx"))) return [];
+  return nodesFound(file, text, "detail-wire", detailWire);
+}
+
 // P9: nothing a session or John wrote reaches the title, a URL or
 // history.state. The title is assigned in one module, where it is pageTitle's
 // value; an entry of the history is written in the routes' module alone, whose

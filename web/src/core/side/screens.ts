@@ -18,7 +18,10 @@
 //
 // And the chat that a row of the Fleet's list or a detail opens (S7.8, S11;
 // C3.4): one function for the key and the button alike (openFleetChat), with
-// the name of what stands on top that its arrival is judged by (topKey).
+// the name of what stands on top that its arrival is judged by (topKey); the
+// item a panel of a detail opens by its title (openPanelItem); and the
+// control that opened a pushed screen, as it is found again when the screen
+// has gone (openerMark, openerAmong).
 import type { HistoryState, Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
 import * as L from "../lines";
@@ -133,4 +136,53 @@ export async function openFleetChat(session: Pick<InboxSession, "fleet" | "tagOf
   if (!chatArrives(asked, shownNow()) || !session.shows.get()) return;
   session.heldChatPushed.set(null);
   push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
+}
+
+// Opens the item `itemId` from the panel of a detail that draws it: the
+// item's own screen, pushed at its tag's path with its id and nothing else,
+// as a row of the stream opens it. The path is had of the session, which may
+// have to ask hera for it: where none can be had the session's passing line
+// says so, and the screen is pushed only while what stood on top when it was
+// asked for (`shownNow`: topKey's name, or null once the asking screen has
+// gone) stands on top still (chatArrives), so that an item asked for on one
+// detail never comes over another screen.
+export async function openPanelItem(session: Pick<InboxSession, "tagOf" | "line">, itemId: string, shownNow: () => string | null,
+  push: (to: Route, state: JsonValue) => void): Promise<void> {
+  const asked = shownNow();
+  const tag = await session.tagOf(itemId);
+  if (tag === null) return session.line.set(L.offlineThatItemOpens);
+  if (!chatArrives(asked, shownNow())) return;
+  push({ name: "item", tag }, { v: 1, item_id: itemId });
+}
+
+// An element of the page as the two functions below read it: an attribute
+// of its own, and the nearest element about it, itself among them, that a
+// selector names. An element of the browser is one; core names none.
+export interface Marked { getAttribute(name: string): string | null; closest(selector: string): Marked | null }
+
+// What a control says of itself, by which it is found again once the screen
+// it stands in was drawn anew: its test id, and the row it stands in, by the
+// row's own name (shownKey), null for a control in no row. Both are the
+// client's own words and identifiers of C0.5; nothing a session wrote.
+export interface OpenerMark { testid: string; row: string | null }
+
+// The row a control stands in, by the row's name; null for one in no row.
+function rowAbout(control: Marked): string | null {
+  return control.closest("[data-row]")?.getAttribute("data-row") ?? null;
+}
+
+// The mark of `active`, the control that has the focus as a pushed screen
+// opens, which is the control that opened it; null for no element, and for
+// one that says no test id, which could not be told from another.
+export function openerMark(active: Marked | null): OpenerMark | null {
+  const testid = active === null ? null : active.getAttribute("data-testid");
+  return active === null || testid === null ? null : { testid, row: rowAbout(active) };
+}
+
+// The control of `mark` among `drawn`, the controls the page draws now: the
+// first that says the same test id in the same row; null where none does, as
+// when the row has gone from its list.
+export function openerAmong<E extends Marked>(drawn: Iterable<E>, mark: OpenerMark): E | null {
+  for (const control of drawn) if (control.getAttribute("data-testid") === mark.testid && rowAbout(control) === mark.row) return control;
+  return null;
 }

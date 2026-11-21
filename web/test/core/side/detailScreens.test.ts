@@ -32,11 +32,12 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { describe, expect, it } from "vitest";
-import { aboveOpenItems, detailAskedBy, detailDoing, detailRow, detailTitle, keyTargetOf, lastResponseView, openItemsOf, paneSessionOf, paneTitleIsPositron,
-  shownConductor, shownLine, shownSession, titleIsPositron } from "../../../src/core/side/detailScreens";
+import { aboveOpenItems, aboveStewardsControls, detailAskedBy, detailDoing, detailHeading, detailRow, detailTitle, keyTargetOf, lastResponseView, openItemsOf,
+  paneSessionOf, paneTitleIsPositron, positronTitled, shownConductor, shownLine, shownSession, stewardShown, titleIsPositron, topicShown }
+  from "../../../src/core/side/detailScreens";
 import type { DetailDoing } from "../../../src/core/side/detailScreens";
 import type { FleetModel } from "../../../src/core/side/fleetModel";
-import { conductorRow, sessionRow } from "../../../src/core/side/rows";
+import { conductorRow, sessionRow, topicRow } from "../../../src/core/side/rows";
 import type { ConductorRow, FleetRow } from "../../../src/core/side/rows";
 import type { FleetShown } from "../../../src/core/side/shown";
 import { decodeFleetSnapshot } from "../../../src/core/wire/fleet";
@@ -630,5 +631,168 @@ describe("the plan's own cases", () => {
     expect(aboveOpenItems(steward)).not.toBe(aboveOpenItems({ ...steward, row: { ...status, reason: "at its prompt" } }));
     const greyer: ConductorRow = { ...status, grey: true, sourceGrey: true, accessibilityLabel: "another" };
     expect(aboveOpenItems(steward)).toBe(aboveOpenItems({ ...steward, row: greyer }));
+  });
+
+  // The heading a detail's screen shows in its content: a session's title as
+  // its row has it, a Positron session's whole, and `Positron item` alone
+  // while the fleet has no row of it; a steward's own name; a topic's
+  // channel after its `+`.
+  it("aDetailsHeadingIsItsRowsTitleAndPositronItemWhileThereIsNoRow", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    expect(detailHeading(session(IDS.positron), detailRow(model, IDS.positron, T0, LA))).toBe("Positron item");
+    await model.show({ type: "fleet" });
+    expect(detailHeading(session(IDS.positron), detailRow(model, IDS.positron, T0, LA))).toBe("positron-eval-harness");
+    expect(detailHeading(session(IDS.ares), detailRow(model, IDS.ares, T0, LA))).toBe("ares-pipeline");
+    expect(detailHeading(session(NOBODY), detailRow(model, NOBODY, T0, LA))).toBe("Positron item");
+    expect([detailHeading(NIX, null), detailHeading({ type: "topic", channel: "nix-config" }, null), detailHeading({ type: "fleet" }, null)])
+      .toEqual(["nix-steward", "+nix-config", "Fleet"]);
+  });
+
+  // A steward's detail, whole: its Conductor's row as the Fleet draws it,
+  // with no pass of the scanner's; its purpose, grey by the stewards' files'
+  // read alone; TOPIC.md's members, each cell as written; and its decisions
+  // in hera's order, each line over its option's text.
+  it("aStewardsDetailDrawsItsRowItsPurposeItsMembersAndItsDecisions", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    const nothing = { listed: false, row: null, purpose: null, members: [], decisions: [], digest: { reading: false, text: null, cut: null, none: null, failed: null } };
+    expect(stewardShown(model, "nix-steward", T0, LA)).toEqual(nothing);                            // nothing is held
+    await model.show(NIX);
+    const snapshot = model.state.get().snapshot, conductor = shownConductor(model, "nix-steward"), held = model.clock(T0);
+    if (snapshot === null || conductor === null || held === null) throw new Error("the sample steward is not held");
+    const shown = stewardShown(model, "nix-steward", T0, LA);
+    expect(shown.listed).toBe(true);
+    expect(shown.row).toEqual(conductorRow({ conductor, session: model.session(IDS.steward), host: model.host("hera"), sources: snapshot.sources, scannerLastPassAt: null,
+      clock: held, timeZone: LA }));
+    expect([shown.row?.word, shown.row?.reason, shown.row?.line]).toEqual(["Needs you", "1 waiting on you", "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 19m ago"]);
+    expect(shown.purpose).toEqual({ text: "Keep nix-config's pins and host rollouts agreed across the fleet (John, in this pane, 20261102T180000Z)", grey: false });
+    expect(shown.members).toEqual(["nix-1 \u00B7 hera \u00B7 claude", "ares-1 \u00B7 andoria-08 \u00B7 claude"]);
+    expect(shown.decisions).toEqual([{ line: "D-7 21:40Z \u00B7 nix-4 A \u00B7 by John", option: "pin" },
+      { line: "D-6 19:05Z \u00B7 by steward default", option: "hold the rollout until Monday" }]);
+    expect(shown.digest).toEqual(nothing.digest);
+    // An old snapshot greys the row and the purpose with it; the members and the decisions are the detail's read's, as they stand.
+    const old = stewardShown(model, "nix-steward", T0 + 90_001, LA);
+    expect([old.row?.grey, old.row?.sourceGrey, old.purpose?.grey, old.members, old.decisions]).toEqual([true, true, true, shown.members, shown.decisions]);
+    // After a purge nothing of it is held, DIGEST.md's text among it.
+    await model.readDigest("nix-steward");
+    expect(stewardShown(model, "nix-steward", T0, LA).digest.text).toContain("nix-4 is open");
+    model.forget();
+    expect(stewardShown(model, "nix-steward", T0, LA)).toEqual(nothing);
+    // A steward with no session, no purpose kept and no detail's rows: its row reads `not running`, and there is no member and no decision.
+    const words = await fleetFixture(); scriptFleet(words.f, "fleet-every-word");
+    await words.model.show({ type: "steward", name: "quiet-steward" });
+    const quiet = stewardShown(words.model, "quiet-steward", T0, LA);
+    expect([quiet.listed, quiet.row?.line, quiet.row?.word, quiet.members, quiet.decisions]).toEqual([true, "not running", null, [], []]);
+  });
+
+  // What stands under a steward's Digest once John has asked for DIGEST.md:
+  // that the read is on its way; its text, with the line of a cut under a
+  // text hera cut; `No DIGEST.md`; or why the ask failed, hera's reason as
+  // it stands.
+  it("aStewardsDigestIsOnItsWayItsTextItsCutItsAbsenceOrWhyItFailed", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f, "fleet-every-word");
+    const QUIET = "/v1/stewards/quiet-steward";
+    const digest = (): unknown => stewardShown(model, "quiet-steward", T0, LA).digest;
+    await model.show({ type: "steward", name: "quiet-steward" });
+    expect(digest()).toEqual({ reading: false, text: null, cut: null, none: null, failed: null });
+    await model.readDigest("quiet-steward");                                                         // the sample steward has none
+    expect(digest()).toEqual({ reading: false, text: null, cut: null, none: "No DIGEST.md", failed: null });
+    f.on("GET", QUIET, () => ({ status: 503, json: refusal("unavailable", "hera is restarting.") }));
+    await model.readDigest("quiet-steward");
+    expect(digest()).toEqual({ reading: false, text: null, cut: null, none: null, failed: "hera is restarting." });
+    const cut = stewardBody("quiet-steward") as Raw;
+    cut.digest = { text: "# Digest\n\nNothing is open on +quiet.", at: "2026-11-07T22:05:00.000Z", truncated: true };
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    f.on("GET", QUIET, async () => {
+      await held;
+      return { status: 200, json: cut };
+    });
+    const asked = model.readDigest("quiet-steward");
+    expect(digest()).toEqual({ reading: true, text: null, cut: null, none: null, failed: null });
+    release();
+    await asked;
+    expect(digest()).toEqual({ reading: false, text: "# Digest\n\nNothing is open on +quiet.", cut: "DIGEST.md cut at 32 KB", none: null, failed: null });
+  });
+
+  // What stands over a steward's write controls, as one key: over its open
+  // questions the line, its row's word, reason and `as of`, its STATUS line
+  // and its purpose; and between them and its Digest, its members and its
+  // decisions, so that a decision hera adds moves no Digest under a finger
+  // unheld. No age and no grey is in it.
+  it("whatStandsOverAStewardsControlsIsKeyedByItsMembersAndItsDecisionsToo", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    await model.show(NIX);
+    const shown = stewardShown(model, "nix-steward", T0, LA), row = shown.row;
+    if (row === null || shown.purpose === null) throw new Error("the sample steward is not held");
+    const key = aboveStewardsControls(null, shown);
+    expect(key).toMatch(/^[0-9a-f]{16}$/);
+    // It is the open items' key of the same texts, with the members' and the decisions' lines after them.
+    const texts = { line: null, row, doing: null, statusLine: row.line, purpose: shown.purpose.text };
+    expect(key).toBe(aboveOpenItems({ ...texts, lists: [shown.members, shown.decisions.flatMap((decision) => [decision.line, decision.option])] }));
+    expect(key).not.toBe(aboveOpenItems(texts));
+    // What moves nothing: the clock while the STATUS line reads the same, a colour, and the digest John asked for, which stands under the controls.
+    expect(aboveStewardsControls(null, stewardShown(model, "nix-steward", T0 + 5_000, LA))).toBe(key);
+    const same = [{ ...shown, row: { ...row, grey: true, sourceGrey: true } }, { ...shown, purpose: { ...shown.purpose, grey: true } },
+      { ...shown, digest: { ...shown.digest, reading: true } }];
+    for (const one of same) expect(aboveStewardsControls(null, one)).toBe(key);
+    // What can move them, each by itself.
+    const [first] = shown.decisions;
+    if (first === undefined) throw new Error("the sample steward has decided nothing");
+    const changed = [aboveStewardsControls("No such steward.", shown), aboveStewardsControls(null, { ...shown, row: { ...row, reason: "at its prompt" } }),
+      aboveStewardsControls(null, { ...shown, row: { ...row, line: "no STATUS" } }), aboveStewardsControls(null, { ...shown, row: null }),
+      aboveStewardsControls(null, { ...shown, purpose: null }), aboveStewardsControls(null, { ...shown, members: shown.members.slice(1) }),
+      aboveStewardsControls(null, { ...shown, decisions: shown.decisions.slice(1) }),
+      aboveStewardsControls(null, { ...shown, decisions: [{ ...first, option: "float" }, ...shown.decisions.slice(1)] })];
+    expect(new Set([key, ...changed]).size).toBe(changed.length + 1);
+    // A member's line is no decision's: each list is keyed in its own place.
+    expect(aboveStewardsControls(null, { ...shown, members: ["x"], decisions: [] })).not.toBe(aboveStewardsControls(null, { ...shown, members: [], decisions: [{ line: "x", option: "" }] }));
+  });
+
+  // A topic's screen: its purpose as agent-mail lists it, its row as the
+  // Fleet draws it, the names agent-mail lists, and the steward whose topic
+  // it is under the button's own words. None while the snapshot lists no
+  // such topic, and while none is held.
+  it("aTopicsScreenDrawsItsPurposeItsRowItsSubscribersAndItsSteward", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    expect(topicShown(model, "nix-config", T0, LA)).toBeNull();
+    await model.show({ type: "topic", channel: "nix-config" });
+    const snapshot = model.state.get().snapshot, topic = model.topic("nix-config"), held = model.clock(T0);
+    if (snapshot === null || topic === null || held === null) throw new Error("the sample topic is not held");
+    expect(topicShown(model, "nix-config", T0, LA)).toEqual({ purpose: "nix-config changes, pins and host rollouts",
+      row: topicRow({ topic, sources: snapshot.sources, clock: held, timeZone: LA }), subscribers: ["ares-1", "nix-1", "nix-steward"],
+      steward: { name: "nix-steward", title: "Steward nix-steward" } });
+    expect(topicShown(model, "nix-config", T0, LA)?.row.line).toBe("12 posts in 7 days \u00B7 last 18:48Z \u00B7 3 members");
+    const fleet = topicShown(model, "fleet", T0, LA);
+    expect([fleet?.steward, fleet?.subscribers, fleet?.row.grey, fleet?.row.asOf]).toEqual([null, [], false, null]);
+    const old = topicShown(model, "fleet", T0 + 90_001, LA);
+    expect([old?.row.grey, old?.row.asOf]).toEqual([true, "as of 14:19"]);
+    expect(topicShown(model, "no-such-topic", T0, LA)).toBeNull();
+    model.forget();
+    expect(topicShown(model, "nix-config", T0, LA)).toBeNull();
+  });
+
+  // The page's title names no item while a Positron item is on screen, as
+  // the item's own rule says, or while the side screen on top is one whose
+  // title may name none: a session's detail, a steward's and a pane until
+  // the fleet has said that the session is no Positron one. A topic's screen
+  // names no session, and neither does a page with no side screen.
+  it("thePagesTitleNamesNoItemUnderAPositronItemOrASideScreenTheFleetHasNotCleared", async () => {
+    const { f, model } = await fleetFixture(); scriptFleet(f);
+    const ares = { type: "session", id: IDS.ares } as const, positron = { type: "session", id: IDS.positron } as const;
+    const pane = { type: "pane", sessionId: IDS.ares } as const, steward = { type: "steward", name: "nix-steward" } as const;
+    const topic = { type: "topic", channel: "nix-config" } as const;
+    // Before any read, and with no pairing: every screen of a session's or a steward's, from its first drawing.
+    for (const fleet of [null, model]) {
+      expect([ares, pane, steward].map((side) => positronTitled(false, side, fleet)), String(fleet === null)).toEqual([true, true, true]);
+      expect([positronTitled(false, topic, fleet), positronTitled(false, null, fleet), positronTitled(true, null, fleet), positronTitled(true, topic, fleet)],
+        String(fleet === null)).toEqual([false, false, true, true]);
+    }
+    await model.show({ type: "fleet" });
+    expect([ares, pane, steward, positron, { type: "pane", sessionId: IDS.positron } as const].map((side) => positronTitled(false, side, model)))
+      .toEqual([false, false, false, true, true]);
+    // The item's own rule holds whatever lies over it.
+    expect([ares, pane, steward, topic].map((side) => positronTitled(true, side, model))).toEqual([true, true, true, true]);
+    model.forget();
+    expect([ares, pane, steward].map((side) => positronTitled(false, side, model))).toEqual([true, true, true]);
   });
 });

@@ -568,6 +568,8 @@ export interface SideHands {
   undo: () => void;
   // Closes the sheet that is open over the screen, and says whether one was.
   shut: () => boolean;
+  // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open; a screen that has no sheet gives none.
+  send?: () => boolean;
 }
 
 // The action `action` of the key map on a side screen (S11; section 8), a
@@ -578,6 +580,9 @@ export interface SideHands {
 //   key not taken, where the screen has none.
 // - undo: the strip's Undo.
 // - escape: the open sheet is closed; with none open, back.
+// - send: the open sheet's Send, as its button's press, wherever in the
+//   sheet the focus is; the key is taken where a sheet with a Send is open,
+//   and is the browser's otherwise, as on a screen that has no sheet.
 //
 // No other action is a side screen's: J, K, Return and O are the list's
 // beside it, and it has no answer to give.
@@ -593,6 +598,8 @@ export function sideKey(action: KeyAction, hands: SideHands): boolean {
     case "escape":
       if (!hands.shut()) hands.back();
       return true;
+    case "send":
+      return hands.send?.() === true;
     default:
       return false;
   }

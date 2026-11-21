@@ -715,6 +715,47 @@ describe("base.css", () => {
     expectDecls(chat, ".chat-line", { "flex": "none", "height": "1.45em", "line-height": "1.45", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
   });
 
+  // A side screen of the fleet's, a session's detail, a steward's or a topic
+  // (the fleet plan's ruling E15; the chat's D5): its panels and a steward's
+  // Digest start writes, so nothing that stands above its scroller may
+  // change the scroller's box while it comes, steps or goes. The screen is a
+  // grid whose rows are named by what stands in them, as the chat's is, and
+  // the strip's row is the same room of one height always, at both widths:
+  // the strip the frame hands in is laid over it. Its foot is the look's
+  // panel, which adds the bottom inset itself. A panel in a card stands in
+  // the page's flow, and gives up the inset it adds as a screen's last part.
+  it("aSideScreenKeepsTheStripsRoomAndItsPanelsStandInThePagesFlow", () => {
+    const side = readText("src/styles/side.css");
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    expectDecls(side, ".side", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
+      "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr) auto" });
+    // The measure is the chat's own, and the list's pane's.
+    expect(decl(chat, ".chat", "grid-template-rows")).toContain("calc(" + room + ")");
+    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + room + ")");
+    for (const [part, row] of [[".bar", "1"], [".freshness", "2"], [".notice", "3"], [".failed", "4"], [".strip", "5"], [".side-scroll", "6"], [".panel", "7"]] as const)
+      expectDecls(side, ".side > " + part, { "grid-row": row });
+    // The strip stands at the top of its room, and no rule of the screen's gives it a height, a margin or a place by which it would take room again.
+    expectDecls(side, ".side > .strip", { "align-self": "start", "z-index": "var(--z-bar)" });
+    const own = rules(side);
+    for (const rule of own.filter((one) => /\.strip(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // The rows are the same at every width: no rule of the Fleet's sheet stands under a condition.
+    expect(own.filter((one) => one.media !== null)).toEqual([]);
+    // The scroller gives itself no padding at its foot: where it is the screen's last part the bottom inset is the base's to add.
+    const scroller = own.filter((one) => one.selector === ".side > .side-scroll").flatMap((one) => Object.keys(one.decls));
+    expect(scroller.filter((property) => /^padding(?:$|-bottom|-block$|-block-end)/.test(property))).toEqual([]);
+    expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
+    // The foot is the look's panel, which adds the inset; a panel in a card adds none, and reaches the card's edges.
+    expect(decl(base, ".panel", "padding")).toBe("var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))");
+    expectDecls(side, ".side .card > .panel", { "margin": "var(--s-4) calc(-1 * var(--s-6)) calc(-1 * var(--s-5))", "padding-block-end": "var(--s-5)" });
+    expectDecls(base, ".card", { "padding": "var(--s-5) var(--s-6)" });
+    expectDecls(side, ".side .card", { "overflow": "hidden" });
+    // What the screen's own classes hold is layout alone: none of them names a colour, a size of type, a frame or a corner.
+    for (const rule of own.filter((one) => /\.side(?![\w])/.test(one.selector) || /\.side-/.test(one.selector)))
+      for (const property of Object.keys(rule.decls))
+        expect(/^(?:color|background|border|font|box-shadow|outline)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+  });
+
   // The chat's list as its scroll measures it, and the chat at the three
   // widths (section 8; the chat plan's Task 16). The list is the box its
   // entries are measured in: a row's place is its element's offset in the

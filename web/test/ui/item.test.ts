@@ -649,7 +649,11 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
     expect(readText("src/ui/App.tsx")).toContain('if (wayBack(entry.value) === "stream") toStream();\n    else history.back();');
     expect(readText("src/ui/App.tsx")).toContain("onBack={back} onGone={toStream}");
     expect(text).toContain('props.over({ v: 1, item_id: shownId, session_id: asking, view: "pane" })');
-    expect(text).toContain('props.over({ v: 1, session_id: asking, view: "session" })');
+    // The asker's title leads where core says the item's header leads (detailAskedBy, held by detailScreens.test.ts), to its steward's detail or its session's, by the state
+    // core makes for that screen (stateFor, held by screens.test.ts): for a session's item, its id and the word `session`, as before.
+    expect(text).toContain("const asked = detailAskedBy(item, session.fleet);\n    return asked === null ? null : screenOf(asked);");
+    expect(text).toContain("const opens = leads(screen.item);\n    if (opens !== null) props.over({ ...stateFor(opens) });");
+    expect(text).not.toContain('view: "session"');
     expect(text).toContain("answer: (key) => void current?.tapOption(key),");
     // Chat about this is the model's, which shows a refusal's line: the screen holds no Chat of its own.
     expect(text).toContain("const held = await current.chatAboutThis();");
@@ -657,7 +661,7 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
     // Every chat the screen asks hera for is pushed by its one hand, whose push is core's to allow and to word (chatPush, held by canAct.test.ts): the state it gives,
     // of the item this screen shows then, with the session told of the held Chat whose Undo comes back here, and of the Chat opened on the item.
     expect(text.match(/\.push\(\{ name: "item"/g)).toHaveLength(1);
-    expect(text).toContain("const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: page.current.state.view !== undefined, shows: session.shows.get() });\n"
+    expect(text).toContain("const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });\n"
       + "    if (push === null) return;\n    session.heldChatPushed.set(push.pushed);\n    page.current.push({ name: \"item\", tag: chatTag }, push.state);");
     expect(text).toContain("const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);");
     expect(text).toContain("void session.chatOpenedOn(itemId);");
@@ -861,7 +865,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     // What the screen takes of its keys is plain code (itemScreenKey, held by keys.test.ts: under a screen pushed over the item, on a chat and with no model only Escape, which goes
     // back; while a write of the screen's own is under way no key that answers or marks read): the screen hands it what its drawing knows, and its hands.
-    expect(text).toContain("const stands = (): ItemScreenState => ({ model: current !== null, covered: covering !== undefined, chat: view?.screen?.item.kind === \"chat\", busy: busy.value });");
+    // Whether a screen covers the item is one judgement, of the entry's state as core reads it (sideScreenOf, held by screens.test.ts): a pane, a session's detail, a steward's
+    // or a topic, the last two of which the state names by no word.
+    expect(text).toContain("const covering = sideScreenOf(props.state);\n  const covered = covering !== null;");
+    expect(text).not.toMatch(/state\.view/);
+    expect(text).toContain("const stands = (): ItemScreenState => ({ model: current !== null, covered, chat: view?.screen?.item.kind === \"chat\", busy: busy.value });");
     expect(text).toContain("const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {");
     expect(text).not.toMatch(/itemKey\(|busy\.value \? undefined/);
     expect(text).toContain("keys.current = taker;");
@@ -877,7 +885,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("onPointerDown={touched}");
     // A screen pushed over the item covers it: the model is told, and takes no key and no write of its own screen's meanwhile (screenModel.test.ts, under a screen pushed
     // over the item). The screen hands it none either, by itemScreenKey above, and says of no answer that it is armed while it takes no key of its row.
-    expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covering !== undefined\);\n\s+\}, \[current, covering\]\);/);
+    expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covered\);\n\s+\}, \[current, covered\]\);/);
     expect(text).toContain("armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };");
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current?.disarm() === true,");
@@ -886,7 +894,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // own, judges none, and hears no purge for them.
     expect(text).toContain("const over = useMemo(() => new ItemOver<HTMLElement>(session.purges), [session]);");
     expect(text).toContain("useEffect(() => () => over.gone(), [over]);");
-    expect(text).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(view, covering !== undefined || props.hidden);");
+    expect(text).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(view, covered || props.hidden);");
     expect(text).toContain("const open = stood.sheet;\n    if (open === null || current === null || screen === null) return null;");
     expect(text).toContain("const menuShown = stood.menu;");
     expect(text).not.toMatch(/sheetStands|useSignal<OpenSheet|menuOpen\.value|sheet\.value|purges\.subscribe\(\(\)/);

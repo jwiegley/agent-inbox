@@ -10,7 +10,12 @@
    The list stands in the list's pane, which is never wider than a phone
    (--w-list), so it is one layout at every width: a row of a table is laid
    out as a row of a list, its word, its host and its age on one line and
-   the row's control, with the title and its lines, under them. */
+   the row's control, with the title and its lines, under them.
+
+   After the list's rules stand those of a screen pushed over another, a
+   session's detail, a steward's and a topic (S10.5, S10.6): where its bar,
+   what is pinned, its scroller and its foot stand, and how its sections and
+   a panel in a card are laid out. It is one layout at every width too. */
 
 /* The Fleet's own line and the room of the one line under it: one line each
    always, whatever its words, cut at its end, so that neither's coming,
@@ -163,4 +168,142 @@
 .fleet-table tr[data-grey="true"] .row-line,
 .fleet-last[data-grey="true"] > .row-line {
   color: inherit;
+}
+
+/* A side screen: the detail's whole, a session's detail, a steward's or a
+   topic. Its open items' panels and a steward's Digest hold controls that
+   start a write, so nothing that stands above its scroller may change the
+   scroller's box while it comes, steps or goes. The screen is a grid whose
+   rows are named by what stands in them, as the chat's is (chat.css). The
+   bar is one height. The undo strip's row is a room of one height always,
+   the strip at its tallest: the strip is laid over that room, and none of
+   its steps moves a panel. The freshness line, the notice and a failed
+   pairing's line, which the frame pins here in the one pane, keep their rows
+   above it. The scroller takes the rest, over the foot. */
+.side {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr) auto;
+}
+
+.side > .bar {
+  grid-row: 1;
+}
+
+.side > .freshness {
+  grid-row: 2;
+}
+
+.side > .notice {
+  grid-row: 3;
+}
+
+.side > .failed {
+  grid-row: 4;
+}
+
+/* The strip at the top of its room. A strip whose line wraps is taller than
+   the room, and then lies over the scroller's head and takes nothing from
+   it. */
+.side > .strip {
+  grid-row: 5;
+  align-self: start;
+  z-index: var(--z-bar);
+}
+
+/* The scroller: the pane's one (.scroll of base.css). Its parts stand one
+   under another, no wider than a column of reading, clear of the pane's
+   edges; a long word breaks where it must. It gives itself no padding at its
+   foot: where it is the screen's last part the bottom inset is the base's to
+   add (.scroll--last), and its last part keeps the space under it. */
+.side > .side-scroll {
+  grid-row: 6;
+  padding-inline: var(--s-6);
+  overflow-wrap: anywhere;
+}
+
+.side-scroll > * {
+  max-width: var(--w-read);
+}
+
+.side-scroll > * + * {
+  margin-block-start: var(--s-6);
+}
+
+.side-scroll > :last-child {
+  margin-block-end: var(--s-6);
+}
+
+/* The foot: the look's panel, pinned under the scroller, which adds the
+   bottom inset itself. Its buttons stand side by side, each as wide as its
+   share, and one over the other where their words do not fit. */
+.side > .panel {
+  grid-row: 7;
+}
+
+.side-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+.side-foot > .btn {
+  flex: 1;
+}
+
+/* A section: its heading, then its parts, one under another. */
+.side-section > * + * {
+  margin-block-start: var(--s-3);
+}
+
+.side-section > .card + .card {
+  margin-block-start: var(--s-5);
+}
+
+/* The head of a detail, and a steward's status: its lines one under another. */
+.side-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--s-2);
+}
+
+/* A word and the reason after it, which wraps under it where it must. */
+.side-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-3);
+  min-width: 0;
+}
+
+/* The host, the role's mark and the age, on one line while they fit. */
+.side-marks {
+  flex-wrap: wrap;
+  column-gap: var(--s-5);
+}
+
+/* A list of a detail: a member, a decision, a subscriber, one under another. */
+.side-list > li + li {
+  margin-block-start: var(--s-3);
+}
+
+/* A row of buttons in a section, which wraps. */
+.side-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+/* A panel in a card stands in the page's flow, under the item's title: it
+   reaches the card's edges, which cut it to the card's corners, and gives up
+   the bottom inset the look's panel adds as a screen's last part. */
+.side .card {
+  overflow: hidden;
+}
+
+.side .card > .panel {
+  margin: var(--s-4) calc(-1 * var(--s-6)) calc(-1 * var(--s-5));
+  padding-block-end: var(--s-5);
 }

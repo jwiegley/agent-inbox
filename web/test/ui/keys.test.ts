@@ -923,6 +923,23 @@ describe("what a side screen takes of its keys (S11)", () => {
     const plain = noted();
     expect([sideKey({ type: "escape" }, plain.hands), plain.done]).toEqual([true, ["shut", "back"]]);
   });
+
+  // A sheet's send key, Cmd-Return or Ctrl-Return (section 8), is the open
+  // sheet's Send on a side screen that has a sheet, a detail's Reply over an
+  // open item: taken where a sheet with a Send stands, and the browser's
+  // where none does, and on a screen that has no sheet at all.
+  it("aSheetsSendKeyIsTheScreensWhereASheetWithASendStands", () => {
+    const sent: string[] = [];
+    const withSheet = (stands: boolean): SideHands => ({ ...noted().hands, send: () => {
+      sent.push("send");
+      return stands;
+    } });
+    expect([sideKey({ type: "send" }, withSheet(true)), sideKey({ type: "send" }, withSheet(false)), sent]).toEqual([true, false, ["send", "send"]]);
+    const none = noted();
+    expect([sideKey({ type: "send" }, none.hands), none.done]).toEqual([false, []]);
+    // Send and next is a chat's chord alone: no side screen takes it, and its sheet is asked nothing.
+    expect([sideKey({ type: "sendAndNext" }, withSheet(true)), sent]).toEqual([false, ["send", "send"]]);
+  });
 });
 
 // The strip's Undo (S6.6; the screens' review, N18): it goes to the item's

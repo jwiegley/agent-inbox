@@ -5,11 +5,14 @@
 // on the project here, with the rest. So are the chat's two: who names the
 // message a send carries and who takes it at the tap, and who moves the
 // chat's list. And so are the fleet's three: no store, no status word and no
-// reason's code of the client's own, and no parser before pane text.
+// reason's code of the client's own, and no parser before pane text. The
+// fleet's fourth, no wire field of a session's read in a component, is tried
+// on planted text in ui.test.ts, beside its own run over the fleet's
+// components, and is run on the project here with the rest.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanChatScroll, scanCore, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanPaneParser, scanServedWords, scanShownCast,
-  scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTitleAndHistory, scanWorker } from "./scan";
+import { scanAscii, scanChatScroll, scanCore, scanDetailWire, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanPaneParser, scanServedWords,
+  scanShownCast, scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTitleAndHistory, scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -479,7 +482,7 @@ describe("the project's own sources", () => {
       findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
         ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text),
         ...scanShownCast(file, text), ...scanJsxHref(file, text), ...scanTap(file, text), ...scanChatScroll(file, text),
-        ...scanSideStore(file, text), ...scanServedWords(file, text), ...scanPaneParser(file, text));
+        ...scanSideStore(file, text), ...scanServedWords(file, text), ...scanPaneParser(file, text), ...scanDetailWire(file, text));
     }
     expect(findings).toEqual([]);
   });

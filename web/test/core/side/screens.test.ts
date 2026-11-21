@@ -14,8 +14,8 @@ import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
 import { Cell } from "../../../src/core/observe";
 import { keyTargetOf } from "../../../src/core/side/detailScreens";
 import type { FleetKeyTarget } from "../../../src/core/side/detailScreens";
-import { openFleetChat, screenOf, shownOf, sideScreenOf, stateFor, topKey } from "../../../src/core/side/screens";
-import type { SideScreen } from "../../../src/core/side/screens";
+import { openFleetChat, openPanelItem, openerAmong, openerMark, screenOf, shownOf, sideScreenOf, stateFor, topKey } from "../../../src/core/side/screens";
+import type { Marked, SideScreen } from "../../../src/core/side/screens";
 import type { FleetShown } from "../../../src/core/side/shown";
 import type { JsonValue } from "../../../src/core/wire/json";
 import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
@@ -197,5 +197,81 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
     back.session.shows.set(false);
     await openFleetChat(back.session, back.target, () => "list", back.push);
     expect(back.pushed).toHaveLength(1);
+  });
+});
+
+// The item a panel of a detail opens by its title (the pre-flight's ruling
+// E14): the item's own screen, where every escape is. Its path is had of the
+// session, which may ask hera, so it is pushed only while the detail it was
+// asked on still stands on top; and where no path can be had the page's
+// notice says so.
+describe("the item a detail's panel opens: the plan's own cases", () => {
+  const ITEM = "qna:2b3b5c56de32", TAG = "0123456789abcdef", DETAIL = "session:" + IDS.ares;
+
+  function fixture(tag: (id: string) => Promise<string | null> = () => Promise.resolve(TAG)) {
+    const pushed: [Route, JsonValue][] = [], asked: string[] = [];
+    const session = { line: new Cell<string | null>(null), tagOf: (id: string): Promise<string | null> => {
+      asked.push(id);
+      return tag(id);
+    } };
+    return { session, pushed, asked, push: (to: Route, state: JsonValue): void => void pushed.push([to, state]) };
+  }
+
+  it("aPanelsItemIsPushedAtItsTagWithItsIdAndNothingElse", async () => {
+    const s = fixture();
+    await openPanelItem(s.session, ITEM, () => DETAIL, s.push);
+    expect(s.pushed).toStrictEqual([[{ name: "item", tag: TAG }, { v: 1, item_id: ITEM }]]);
+    expect([s.asked, s.session.line.get()]).toEqual([[ITEM], null]);
+  });
+
+  it("anItemWhosePathCannotBeHadSaysThatItOpensWhenHeraAnswers", async () => {
+    const s = fixture(() => Promise.resolve(null));
+    await openPanelItem(s.session, ITEM, () => DETAIL, s.push);
+    expect([s.session.line.get(), s.pushed]).toEqual(["Offline: that item opens when hera answers.", []]);
+  });
+
+  it("anItemAskedOnOneScreenNeverComesOverAnother", async () => {
+    for (const now of ["list", "steward:nix-steward", null]) {
+      let top: string | null = DETAIL;
+      const s = fixture(() => {
+        top = now;
+        return Promise.resolve(TAG);
+      });
+      await openPanelItem(s.session, ITEM, () => top, s.push);
+      expect([s.pushed, s.session.line.get()], String(now)).toEqual([[], null]);
+    }
+  });
+});
+
+// The control that opened a pushed screen, found again once that screen has
+// gone (section 8): Back returns the focus to the row or the control that
+// opened it. The screen under a pushed one is often drawn anew, so the
+// control is found by what it says of itself, its test id and the row it
+// stands in, and never kept as an element alone.
+describe("the control that opened a pushed screen: the plan's own cases", () => {
+  // An element as these read it: its attributes, and the nearest element about it that has the attribute a selector names.
+  function el(attributes: Record<string, string>, row: Marked | null = null): Marked {
+    return { getAttribute: (name) => attributes[name] ?? null, closest: (selector) => (selector === "[data-row]" ? row : null) };
+  }
+  const rowOf = (key: string): Marked => el({ "data-row": key });
+
+  it("aControlIsMarkedByItsTestIdAndTheRowItStandsIn", () => {
+    expect(openerMark(el({ "data-testid": "row-open" }, rowOf("session:" + IDS.ares)))).toEqual({ testid: "row-open", row: "session:" + IDS.ares });
+    expect(openerMark(el({ "data-testid": "item-asker" }))).toEqual({ testid: "item-asker", row: null });
+    // What says nothing of itself cannot be found again, and neither can no element.
+    expect([openerMark(el({ class: "btn" }, rowOf("topic:fleet"))), openerMark(null)]).toEqual([null, null]);
+  });
+
+  it("theControlIsFoundAgainAmongThoseDrawnByItsMarkAndNoOther", () => {
+    const ares = el({ "data-testid": "row-open" }, rowOf("session:" + IDS.ares)), andoria = el({ "data-testid": "row-open" }, rowOf("session:" + IDS.andoria));
+    const asker = el({ "data-testid": "item-asker" }), other = el({ "data-testid": "detail-chat" }, rowOf("session:" + IDS.ares));
+    const drawn = [other, andoria, ares, asker];
+    expect(openerAmong(drawn, { testid: "row-open", row: "session:" + IDS.ares })).toBe(ares);
+    expect(openerAmong(drawn, { testid: "row-open", row: "session:" + IDS.andoria })).toBe(andoria);
+    expect(openerAmong(drawn, { testid: "item-asker", row: null })).toBe(asker);
+    // The first of two that say the same; and none where the row has gone, the control stands in no row, or nothing is drawn.
+    expect(openerAmong([ares, el({ "data-testid": "row-open" }, rowOf("session:" + IDS.ares))], { testid: "row-open", row: "session:" + IDS.ares })).toBe(ares);
+    expect([openerAmong(drawn, { testid: "row-open", row: "topic:fleet" }), openerAmong(drawn, { testid: "row-open", row: null }), openerAmong([], { testid: "item-asker", row: null })])
+      .toEqual([null, null, null]);
   });
 });

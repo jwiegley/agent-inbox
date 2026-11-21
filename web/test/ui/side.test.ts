@@ -2,7 +2,10 @@
 // 4.3 and 4.8): the list with its header, its line, its search and its
 // sections; a session's row, a conductor's and a topic's, each part as core
 // made it; the table with its three sorting heads; a host's stopped group;
-// the sidebar's four entries; and where the frame places them. Vitest runs
+// the sidebar's four entries; and where the frame places them. And the
+// screens pushed over another (S10.5, S10.6): a session's detail, a
+// steward's and a topic, each part as core made it, their open items as
+// panels in cards, and their write controls drawn waiting. Vitest runs
 // without a DOM: each component here is a function of its props that calls
 // no hook, drawn through test/support/vnode.ts, over the screen core makes
 // of the samples' fleets. What needs a browser is the end-to-end tests'.
@@ -18,21 +21,38 @@ import type { ThemeController } from "../../src/core/app/theme";
 import type { Connection } from "../../src/core/net/sync";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
+import { SETTLE_MS } from "../../src/core/settle";
+import { detailDoing, detailHeading, detailRow, lastResponseView, shownLine, stewardShown, topicShown } from "../../src/core/side/detailScreens";
+import type { StewardShown } from "../../src/core/side/detailScreens";
+import type { FleetModel } from "../../src/core/side/fleetModel";
 import { fleetScreen } from "../../src/core/side/fleetScreen";
 import type { FleetScreenModel } from "../../src/core/side/fleetScreen";
+import { DetailPanels } from "../../src/core/side/panels";
+import type { DetailPanel } from "../../src/core/side/panels";
 import type { FleetRow } from "../../src/core/side/rows";
 import type { FleetRowTarget, FleetSort } from "../../src/core/side/sections";
+import type { Item } from "../../src/core/wire/item";
 import type { JsonValue } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
 import { ConductorRow } from "../../src/ui/side/ConductorRow";
+import { DetailFoot, SideFrame } from "../../src/ui/side/DetailParts";
 import { FleetNav } from "../../src/ui/side/FleetNav";
 import { FleetList } from "../../src/ui/side/FleetScreen";
+import { OpenItems } from "../../src/ui/side/OpenItems";
+import type { PanelHands } from "../../src/ui/side/OpenItems";
+import { SessionDetailDrawn } from "../../src/ui/side/SessionDetail";
+import type { SessionDetailDrawnProps } from "../../src/ui/side/SessionDetail";
 import { SessionRow } from "../../src/ui/side/SessionRow";
-import { TestClock } from "../support/clock";
+import { StewardDetailDrawn } from "../../src/ui/side/StewardDetail";
+import type { StewardDetailDrawnProps } from "../../src/ui/side/StewardDetail";
+import { TopicScreenDrawn } from "../../src/ui/side/TopicScreen";
+import { settle, TestClock } from "../support/clock";
 import { fleetFixture, scriptFleet } from "../support/fleetFixture";
 import { fleetBody, IDS, readsBody } from "../support/fleetSamples";
 import { T0 } from "../support/keys";
-import { readText } from "../support/node";
+import { fixture, readText } from "../support/node";
+import { bench, item, live, page, wholeOf } from "../support/session";
+import type { Bench } from "../support/session";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";
 
@@ -353,14 +373,37 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     const one = frame("one", { name: "fleet" });
     expect(one.map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["list", ["fleet"]]]);
     expect(withId(one, "fleet-nav")).toEqual([]);
-    // On every other route nothing of the Fleet is drawn.
+    // On every other route nothing of the Fleet's list is drawn; and no side screen but on the stream's, where one may stand on top of the stream (below).
     for (const layout of ["one", "two", "three"] as const) {
-      for (const route of [{ name: "stream" }, { name: "history" }, { name: "health" }, { name: "item", tag: "0123456789abcdef" }] as const) {
-        const other = frame(layout, route, { side });
-        expect([withId(other, "fleet"), withId(other, "fleet-nav"), withId(other, "side-screen")], route.name + " " + layout).toEqual([[], [], []]);
-      }
+      for (const route of [{ name: "stream" }, { name: "history" }, { name: "health" }, { name: "item", tag: "0123456789abcdef" }] as const)
+        expect([withId(frame(layout, route), "fleet"), withId(frame(layout, route), "fleet-nav")], route.name + " " + layout).toEqual([[], []]);
+      for (const route of [{ name: "history" }, { name: "health" }, { name: "item", tag: "0123456789abcdef" }] as const)
+        expect(withId(frame(layout, route, { side }), "side-screen"), route.name + " " + layout).toEqual([]);
     }
     expect(handed).toEqual([]);
+  });
+
+  // A side screen that stands on top of the stream, as a detail opened beside
+  // it does, is given the detail as on the Fleet's route; the stream stays
+  // in the list beside it, and in one column the side screen has the one
+  // pane. An item's route keeps the item's own screen, which draws a side
+  // screen over itself.
+  it("aSideScreenOnTheStreamsRouteIsGivenTheDetailAndAnItemsRouteKeepsTheItemsScreen", () => {
+    const stream = h("div", { "data-testid": "stream" });
+    for (const layout of ["two", "three"] as const) {
+      const wide = frame(layout, { name: "stream" }, { side, stream });
+      expect((byTestId(wide, "detail").children as El[]).map((el) => el.props["data-testid"]), layout).toEqual(["side-screen"]);
+      expect((byTestId(wide, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), layout).toEqual(["strip"]);
+      expect(scrolled(byTestId(wide, "list")), layout).toEqual(["stream"]);
+    }
+    const one = frame("one", { name: "stream" }, { side, stream });
+    expect(one.map((pane) => [pane.props["data-testid"], (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([["detail", ["side-screen"]]]);
+    expect(withId(one, "stream")).toEqual([]);
+    const item = (pinned: unknown): unknown => h("div", { "data-testid": "item-screen" }, pinned as never);
+    for (const layout of ["one", "two", "three"] as const) {
+      const onItem = frame(layout, { name: "item", tag: "0123456789abcdef" }, { side, item });
+      expect([withId(onItem, "item-screen").length, withId(onItem, "side-screen").length], layout).toEqual([1, 0]);
+    }
   });
 
   it("aSideScreenIsGivenTheDetailWholeAndInOneColumnTheOnePane", () => {
@@ -383,6 +426,371 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
       expect((byTestId(frame("two", { name: "fleet" }, { side: none }), "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), String(none)).toEqual(["bar", "strip", "scroll scroll--last"]);
       expect(scrolled(byTestId(frame("one", { name: "fleet" }, { side: none }), "list")), String(none)).toEqual(["fleet"]);
     }
+  });
+});
+
+// The detail of the session `id` as its screen draws it, of what core makes
+// of `model` at `nowMs`, with `more` in place of its own.
+function sessionDetail(model: FleetModel, id: string, nowMs: number = T0, more: Partial<SessionDetailDrawnProps> = {}): El[] {
+  const what = { type: "session", id } as const, row = detailRow(model, id, nowMs, LA);
+  return expand(SessionDetailDrawn({ id, title: detailHeading(what, row), row, line: shownLine(model, what), doing: detailDoing(model, id, nowMs, LA),
+    response: lastResponseView(model, id, nowMs, LA), panels: [], busy: false, hands: noHands(), pane: () => undefined, chat: () => undefined, timeZone: LA,
+    origin: "http://127.0.0.1:7444", onBack: () => undefined, ...more })) as El[];
+}
+
+// The hands of a detail's panels, each noting what it was asked.
+function noHands(done: string[] = []): PanelHands {
+  return {
+    answer: (id, key) => void done.push("answer:" + id + ":" + key), showNewVersion: (id) => void done.push("new:" + id), markRead: (id) => void done.push("read:" + id),
+    reply: (panel) => void done.push("reply:" + panel.id), pane: (sessionId) => void done.push("pane:" + sessionId), open: (id) => void done.push("open:" + id),
+  };
+}
+
+// A model that has read the fleet `name` and the detail of each session of `ids`.
+async function detailsOf(name: "fleet-full" | "fleet-every-word", ids: readonly string[]): Promise<FleetModel> {
+  const { f, model } = await fleetFixture();
+  scriptFleet(f, name);
+  for (const id of ids) await model.show({ type: "session", id });
+  return model;
+}
+
+// The classes of an element's children, a test id standing in where a child has no class.
+const partsOf = (el: El): unknown[] => (el.children as El[]).map((child) => child.props.class ?? child.props["data-testid"]);
+
+describe("a session's detail (S10.6)", () => {
+  // The sessions of `fleet-every-word` these read: one hera cut the last response of, one whose last response is plain text, one hera read that has
+  // said nothing, one hera has not read, and one of a status no build lists.
+  const WORDS = { unread: "e0000001-1794100000", cut: "e0000002-1794100000", plain: "e0000003-1794100000", silent: "e0000008-1794100000", napping: "e0000009-1794100000" };
+
+  it("theDetailIsItsBarWhatIsPinnedItsScrollerAndItsFoot", async () => {
+    const model = await detailsOf("fleet-full", [IDS.andoria]);
+    const done: string[] = [];
+    const drawn = sessionDetail(model, IDS.andoria, T0, { pinned: h("div", { class: "strip" }), onBack: () => void done.push("back"), pane: () => void done.push("pane"),
+      chat: () => void done.push("chat") });
+    expect(drawn).toHaveLength(1);
+    const [detail] = drawn as [El];
+    expect([detail.tag, detail.props.class, detail.props["data-testid"], detail.props["data-session"], detail.props["data-positron"], detail.props["data-steward"]])
+      .toEqual(["div", "side", "session-detail", IDS.andoria, undefined, undefined]);
+    // The bar, what the frame pins, the one scroller, then the foot on the look's panel: the scroller is not the screen's last part.
+    expect(partsOf(detail)).toEqual(["bar", "strip", "scroll side-scroll", "panel"]);
+    const [bar] = detail.children as [El];
+    const back = byTestId([bar], "detail-back");
+    expect([bar.tag, back.tag, back.props["aria-label"], back.props.class]).toEqual(["header", "button", "Back", "btn btn--icon btn--quiet"]);
+    // The heading is the session's title, one a script can give the focus.
+    const title = byTestId([bar], "detail-title");
+    expect([title.tag, title.props.tabindex, title.props.class, textOf(title)]).toEqual(["h1", -1, "bar-title", "ledger-semantics"]);
+    press(back);
+    // The foot: Pane and Chat, each a button that does its hand's work.
+    const pane = byTestId(drawn, "detail-pane"), chat = byTestId(drawn, "detail-chat");
+    expect([pane.tag, textOf(pane), pane.props.disabled, chat.tag, textOf(chat), chat.props.disabled, chat.props.class]).toEqual(["button", "Pane", undefined, "button", "Chat",
+      undefined, "btn btn--primary"]);
+    press(pane);
+    press(chat);
+    expect(done).toEqual(["back", "pane", "chat"]);
+    // The screen has no field of its own: Chat leads to the chat's screen and its composer.
+    expect(all(drawn, (el) => el.tag === "input" || el.tag === "textarea")).toEqual([]);
+  });
+
+  it("theHeadDrawsTheRowsPartsAsCoreMadeThemAndDoingStandsUnderItsHeading", async () => {
+    const model = await detailsOf("fleet-full", [IDS.andoria, IDS.steward]);
+    const drawn = sessionDetail(model, IDS.andoria);
+    const head = byTestId(drawn, "detail-head"), row = detailRow(model, IDS.andoria, T0, LA)!;
+    expect([head.props["data-status"], head.props["data-grey"]]).toEqual(["working", undefined]);
+    expect(["detail-word", "detail-reason", "detail-host", "detail-mark", "detail-age", "detail-as-of"].map((id) => part(head, id)))
+      .toEqual([row.word, row.reason, "andoria-08", null, row.age, null]);
+    expect([part(head, "detail-word"), part(head, "detail-age")]).toEqual(["Working", "1m"]);
+    // The word is the look's tag with the dot core gives its status, and the age the look's time with the wire time it counts from.
+    const word = byTestId([head], "detail-word"), age = byTestId([head], "detail-age");
+    expect([word.props.class, word.props["data-dot"], age.tag, age.props.datetime]).toEqual(["tag", "working", "time", row.lastActivityAt]);
+    // Doing: hera's line as the detail's read served it, under its heading; it is no line of the head.
+    const doing = byTestId(drawn, "detail-doing");
+    expect([textOf(doing), doing.props["data-grey"], doing.props.class, withId(drawn, "detail-doing-as-of")]).toEqual(["workflow ledger-check 3/5 \u00B7 6m12s", undefined, undefined, []]);
+    expect(all(drawn, (el) => el.tag === "h2").map(textOf)).toEqual(["Doing", "Last response 13:39"]);
+    expect(withId(drawn, "detail-line")).toEqual([]);
+    // A role's mark stands in the head of a session that has one.
+    expect(part(byTestId(sessionDetail(model, IDS.steward), "detail-head"), "detail-mark")).toBe("steward");
+  });
+
+  it("aGreyDetailSaysWhenInItsHeadUnderDoingAndOverItsLastResponse", async () => {
+    const model = await detailsOf("fleet-full", [IDS.andoria]);
+    const old = sessionDetail(model, IDS.andoria, T0 + 90_001);
+    const head = byTestId(old, "detail-head");
+    expect([head.props["data-grey"], part(head, "detail-as-of")]).toEqual(["true", "as of 14:19"]);
+    expect(all([head], (el) => String(el.props.class).split(" ").includes("row-host"))).toHaveLength(1);
+    const doing = byTestId(old, "detail-doing");
+    expect([doing.props["data-grey"], doing.props.class]).toEqual(["true", "row-host"]);
+    // Grey is never a colour alone: the last response says what it is as of, over its text.
+    const response = byTestId(old, "last-response");
+    expect([response.props["data-grey"], response.props.class, withId(old, "last-response-as-of").map(textOf)]).toEqual(["true", "item-context row-host", ["as of 14:20"]]);
+    // A doing line that is grey by its own reply says when over it.
+    const drawn = sessionDetail(model, IDS.andoria, T0, { doing: { text: "agent: read the menu", grey: true, asOf: "as of 14:18" } });
+    expect([part(drawn[0]!, "detail-doing-as-of"), part(drawn[0]!, "detail-doing")]).toEqual(["as of 14:18", "agent: read the menu"]);
+  });
+
+  it("aSessionTheFleetHasNotListedDrawsNoHeadItsLineAndControlsThatWait", async () => {
+    const model = await detailsOf("fleet-full", [IDS.ares]);
+    model.forget();
+    // After a purge nothing of the session is held: the heading names none, and Pane and Chat do nothing until the fleet lists it again.
+    const drawn = sessionDetail(model, IDS.ares, T0, { line: "Session not listed.", pane: null, chat: null });
+    expect([textOf(byTestId(drawn, "detail-title")), withId(drawn, "detail-head"), withId(drawn, "detail-doing"), withId(drawn, "last-response")])
+      .toEqual(["Positron item", [], [], []]);
+    const line = byTestId(drawn, "detail-line");
+    expect([line.tag, line.props.role, textOf(line)]).toEqual(["p", "status", "Session not listed."]);
+    expect([byTestId(drawn, "detail-pane").props.disabled, byTestId(drawn, "detail-chat").props.disabled]).toEqual([true, true]);
+    expect(all(drawn, (el) => el.tag === "h2")).toEqual([]);
+  });
+
+  it("aStatusThisBuildDoesNotKnowDrawsNoTagAndAPositronSessionsTitleShowsInTheContent", async () => {
+    const words = await detailsOf("fleet-every-word", [WORDS.napping]);
+    const napping = sessionDetail(words, WORDS.napping);
+    expect([withId(napping, "detail-word"), textOf(byTestId(napping, "detail-reason")), byTestId(napping, "detail-head").props["data-status"]])
+      .toEqual([[], "napping until 15:00", "napping"]);
+    expect(all(napping, (el) => String(el.props.class).split(" ").includes("tag"))).toEqual([]);
+    const full = await detailsOf("fleet-full", [IDS.positron]);
+    const positron = sessionDetail(full, IDS.positron);
+    expect([positron[0]!.props["data-positron"], textOf(byTestId(positron, "detail-title"))]).toEqual(["true", "positron-eval-harness"]);
+  });
+
+  it("aLastResponseIsMarkdownOrPlainCutOrNoneAndNothingWhileHeraHasNotReadIt", async () => {
+    const model = await detailsOf("fleet-every-word", Object.values(WORDS));
+    const full = await detailsOf("fleet-full", [IDS.ares]);
+    // Markdown where hera says so: the text is drawn through the page's own Markdown, a table among it, in the holder that styles it.
+    const ares = sessionDetail(full, IDS.ares);
+    const markdown = byTestId(ares, "last-response");
+    expect([markdown.props["data-format"], markdown.props["data-grey"], markdown.props.class, textOf(byTestId(ares, "last-response-heading"))])
+      .toEqual(["markdown", undefined, "item-context", "Last response 14:08"]);
+    expect([all([markdown], (el) => el.tag === "table").length, all([markdown], (el) => el.tag === "pre"), withId(ares, "last-response-cut"), withId(ares, "last-response-as-of")])
+      .toEqual([1, [], [], []]);
+    // Any other format is its text as it stands, in a `pre`: no star of it is read as Markdown.
+    const plain = byTestId(sessionDetail(model, WORDS.plain), "last-response");
+    expect([plain.props["data-format"], (plain.children as El[]).map((el) => [el.tag, el.props.class, textOf(el)])])
+      .toEqual(["plain", [["pre", "mono", "Usage limit reached at **13:58**; it resets at 16:00."]]]);
+    // A response hera cut says so under its text.
+    expect(withId(sessionDetail(model, WORDS.cut), "last-response-cut").map(textOf)).toEqual(["Last response cut at 64 KB"]);
+    // A session hera read that has said nothing reads one line, under no heading; one hera has not read says nothing of it.
+    const silent = sessionDetail(model, WORDS.silent);
+    expect([withId(silent, "last-response-none").map(textOf), withId(silent, "last-response"), withId(silent, "last-response-heading")]).toEqual([["No last response"], [], []]);
+    const unread = sessionDetail(model, WORDS.unread);
+    expect([withId(unread, "last-response-none"), withId(unread, "last-response"), part(unread[0]!, "detail-doing")]).toEqual([[], [], "agent: read the menu"]);
+  });
+});
+
+describe("a detail's open items (S10.5, S10.6)", () => {
+  // ares-pipeline's poll and the stall's notice, as a sync serves them.
+  const POLL = "qna:2b3b5c56de32", NOTICE = "page:0123456789abcdef0123456789abcdef";
+
+  // A detail's panels of `names`, the samples of those items, over a session whose page is visible and hera heard, each item read whole.
+  async function panelsOf(names: readonly string[]): Promise<{ b: Bench; panels: DetailPanels }> {
+    const b = await bench();
+    await live(b);
+    const items: Item[] = names.map((name) => item(name, { context: null }));
+    for (const [at, one] of items.entries())
+      b.f.on("GET", wholeOf(one.id), { status: 200, json: { item: { ...(JSON.parse(fixture(names[at]!)) as Record<string, unknown>), context: "THE CONTEXT" } } });
+    await b.session.changed(page(items));
+    await settle();
+    const panels = new DetailPanels({ session: b.session, now: b.clock.now, timeZone: "UTC", size: () => "standard", live: () => true, setTimeout: b.clock.setTimeout,
+      clearTimeout: b.clock.clearTimeout });
+    panels.setListed(items.map((one) => one.id));
+    await settle();
+    return { b, panels };
+  }
+  const drawnOf = (panels: readonly DetailPanel[], done: string[] = [], busy: boolean = false): El[] =>
+    expand(OpenItems({ title: "Open items", panels, busy, hands: noHands(done) })) as El[];
+
+  it("eachOpenItemIsACardWithItsTitlesLinkOverItsPanel", async () => {
+    const { panels } = await panelsOf(["c17-poll", "notice-stall"]);
+    const done: string[] = [];
+    const drawn = drawnOf(panels.view.get(), done);
+    const [section] = drawn as [El];
+    expect([section.tag, section.props["data-testid"], textOf((section.children as El[])[0]!), (section.children as El[])[0]!.tag]).toEqual(["section", "detail-open-items",
+      "Open items", "h2"]);
+    const cards = withId(drawn, "detail-panel");
+    expect(cards.map((card) => [card.props.class, card.props["data-item"], card.props["data-bar"], card.props["data-positron"]])).toEqual([["card", POLL, "options", undefined],
+      ["card", NOTICE, "notice", undefined]]);
+    // Each card: the item's title, a link to the item's own screen at its tag's path, over W2's panel.
+    for (const card of cards) expect((card.children as El[]).map((el) => el.props["data-testid"])).toEqual(["detail-panel-open", "panel"]);
+    const [poll, notice] = cards as [El, El];
+    const open = byTestId([poll], "detail-panel-open");
+    expect([open.tag, open.props.href, textOf(open)]).toEqual(["a", "/item/2805c8d5d9dfcc11", "ares-pipeline"]);
+    expect(panels.view.get()[0]!.screen.item.tag).toBe("2805c8d5d9dfcc11");
+    (open.props.onClick as (event: unknown) => void)({ button: 0 });
+    // The panel is the item's own, with its question, and the bar core makes for a detail: no Chat, no More, no Context button, nothing armed.
+    expect(textOf(byTestId([poll], "panel-question"))).toBe("Write the migration for file (2) only, or both?");
+    expect([withId(poll, "escape-chat"), withId(poll, "escape-more"), withId(poll, "more-options"), withId(poll, "context-button"), withId(poll, "bar-confirm")])
+      .toEqual([[], [], [], [], []]);
+    // A bar with no Next draws none; a notice's Next marks it read.
+    expect([withId(poll, "bar-next"), withId(notice, "bar-next").length]).toEqual([[], 1]);
+    press(byTestId([notice], "bar-next"));
+    expect(done).toEqual(["open:" + POLL, "read:" + NOTICE]);
+    panels.close();
+  });
+
+  it("aWaitingPanelsControlsAreDrawnBusyAndTakeNothingUntilTheWaitIsOver", async () => {
+    const { b, panels } = await panelsOf(["c17-poll"]);
+    const done: string[] = [];
+    // The panel's first drawing is a move: its controls wait, drawn so, and a control drawn so cannot be pressed.
+    const waiting = panels.view.get();
+    expect([waiting[0]!.waits, panels.still.waits()]).toEqual([true, true]);
+    const held = withId(drawnOf(waiting, done), "option");
+    expect(held.length).toBeGreaterThan(1);
+    expect(held.map((option) => [option.props.disabled, option.props["aria-busy"]])).toEqual(held.map(() => [true, "true"]));
+    await b.clock.advance(SETTLE_MS);
+    const free = withId(drawnOf(panels.view.get(), done), "option");
+    expect([panels.view.get()[0]!.waits, free.map((option) => [option.props.disabled, option.props["aria-busy"]])]).toEqual([false, free.map(() => [undefined, undefined])]);
+    press(free[0]!);
+    press(byTestId(drawnOf(panels.view.get(), done), "escape-reply"));
+    expect(done).toEqual(["answer:" + POLL + ":" + String(free[0]!.props["data-key"]), "reply:" + POLL]);
+    // A write of the detail's own that is under way holds them too.
+    expect(withId(drawnOf(panels.view.get(), done, true), "option").map((option) => option.props["aria-busy"])).toEqual(free.map(() => "true"));
+    panels.close();
+  });
+
+  it("aDetailThatListsNoneDrawsNoSection", () => {
+    expect(drawnOf([])).toEqual([]);
+  });
+});
+
+describe("a steward's detail (S10.5, S10.6)", () => {
+  const NIX = { type: "steward", name: "nix-steward" } as const;
+
+  // A model that has read `fleet-full` and nix-steward's detail.
+  async function nix(): Promise<FleetModel> {
+    const { f, model } = await fleetFixture();
+    scriptFleet(f);
+    await model.show(NIX);
+    return model;
+  }
+  // The steward's detail as its screen draws it, of `shown`, with `more` in place of its own.
+  function steward(shown: StewardShown, more: Partial<StewardDetailDrawnProps> = {}): El[] {
+    return expand(StewardDetailDrawn({ name: "nix-steward", title: detailHeading(NIX, null), shown, line: null, panels: [], waits: false, busy: false, hands: noHands(),
+      onDigest: () => undefined, onReadDigest: () => undefined, chat: () => undefined, origin: "http://127.0.0.1:7444", onBack: () => undefined, ...more })) as El[];
+  }
+
+  it("theDetailDrawsItsStatusItsPurposeItsMembersAndItsDecisionsAsCoreMadeThem", async () => {
+    const model = await nix();
+    const shown = stewardShown(model, "nix-steward", T0, LA);
+    const drawn = steward(shown);
+    const [detail] = drawn as [El];
+    expect([detail.props.class, detail.props["data-testid"], detail.props["data-steward"], detail.props["data-session"], textOf(byTestId(drawn, "detail-title"))])
+      .toEqual(["side", "steward-detail", "nix-steward", undefined, "nix-steward"]);
+    expect(all(drawn, (el) => el.tag === "h2").map(textOf)).toEqual(["Status", "Purpose", "Members", "Decisions", "Digest"]);
+    const status = byTestId(drawn, "steward-status");
+    expect([status.props["data-grey"], ...["steward-topic", "steward-word", "steward-reason", "steward-line", "steward-as-of"].map((id) => part(status, id))])
+      .toEqual([undefined, "+nix-config", "Needs you", "1 waiting on you", "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 19m ago", null]);
+    expect(byTestId([status], "steward-word").props["data-dot"]).toBe("waiting");
+    const purpose = byTestId(drawn, "steward-purpose");
+    expect([textOf(purpose), purpose.props["data-grey"]]).toEqual([shown.purpose!.text, undefined]);
+    expect(withId(drawn, "steward-member").map((member) => [member.tag, textOf(member)])).toEqual([["li", "nix-1 \u00B7 hera \u00B7 claude"],
+      ["li", "ares-1 \u00B7 andoria-08 \u00B7 claude"]]);
+    // Each decision's line stands over its option's text, as the steward wrote it.
+    expect(withId(drawn, "steward-decision").map((decision) => (decision.children as El[]).map(textOf))).toEqual([["D-7 21:40Z \u00B7 nix-4 A \u00B7 by John", "pin"],
+      ["D-6 19:05Z \u00B7 by steward default", "hold the rollout until Monday"]]);
+    // The foot has Chat and no Pane: a steward has no pane.
+    expect([withId(drawn, "detail-pane"), withId(drawn, "detail-chat").length, withId(drawn, "steward-chat")]).toEqual([[], 1, []]);
+    // An old snapshot greys the status and the purpose, and the status says when.
+    const old = steward(stewardShown(model, "nix-steward", T0 + 90_001, LA));
+    expect([byTestId(old, "steward-status").props["data-grey"], part(old[0]!, "steward-as-of"), byTestId(old, "steward-purpose").props["data-grey"]])
+      .toEqual(["true", "as of 14:20", "true"]);
+  });
+
+  it("digestAndReadDigestAreDrawnBusyWhileTheDetailsControlsWaitAndTheSecondStopsWhileItReads", async () => {
+    const shown = stewardShown(await nix(), "nix-steward", T0, LA);
+    const done: string[] = [];
+    const hands = { onDigest: (): void => void done.push("digest"), onReadDigest: (): void => void done.push("read") };
+    const free = steward(shown, hands);
+    const controls = (drawn: El[]): unknown[] => ["steward-digest", "steward-read-digest"].map((id) => {
+      const button = byTestId(drawn, id);
+      return [button.tag, textOf(button), button.props.disabled, button.props["aria-busy"]];
+    });
+    expect(controls(free)).toEqual([["button", "Digest", undefined, undefined], ["button", "Read DIGEST.md", undefined, undefined]]);
+    press(byTestId(free, "steward-digest"));
+    press(byTestId(free, "steward-read-digest"));
+    expect(done).toEqual(["digest", "read"]);
+    // While what the controls stand under moved a moment ago both wait, drawn so.
+    expect(controls(steward(shown, { ...hands, waits: true }))).toEqual([["button", "Digest", true, "true"], ["button", "Read DIGEST.md", true, "true"]]);
+    // A write of the detail's under way holds Digest, which starts one; a read on its way stops Read DIGEST.md alone.
+    expect(controls(steward(shown, { ...hands, busy: true }))).toEqual([["button", "Digest", true, "true"], ["button", "Read DIGEST.md", undefined, undefined]]);
+    expect(controls(steward({ ...shown, digest: { ...shown.digest, reading: true } }, hands))).toEqual([["button", "Digest", undefined, undefined],
+      ["button", "Read DIGEST.md", true, undefined]]);
+    // A steward the fleet has not listed has no Digest section, and its Chat does nothing.
+    const none = steward({ listed: false, row: null, purpose: null, members: [], decisions: [], digest: shown.digest }, { chat: null, line: "No such steward." });
+    expect([withId(none, "steward-digest"), withId(none, "steward-read-digest"), all(none, (el) => el.tag === "h2"), byTestId(none, "detail-chat").props.disabled,
+      textOf(byTestId(none, "detail-line"))]).toEqual([[], [], [], true, "No such steward."]);
+  });
+
+  it("whatTheReadOfDigestMdGaveStandsUnderTheTwoButtons", async () => {
+    const model = await nix();
+    const digestOf = (drawn: El[]): unknown[] => ["steward-digest-text", "steward-digest-cut", "steward-digest-none", "steward-digest-failed"].map((id) => part(drawn[0]!, id));
+    expect(digestOf(steward(stewardShown(model, "nix-steward", T0, LA)))).toEqual([null, null, null, null]);
+    await model.readDigest("nix-steward");
+    const read = steward(stewardShown(model, "nix-steward", T0, LA));
+    // DIGEST.md is Markdown: its heading is a heading and its list a list, in the holder that styles them.
+    const text = byTestId(read, "steward-digest-text");
+    expect([text.props.class, all([text], (el) => el.tag === "h3").map(textOf), all([text], (el) => el.tag === "li").length]).toEqual(["item-context", ["Digest"], 2]);
+    expect(digestOf(read).slice(1)).toEqual([null, null, null]);
+    const shown = stewardShown(model, "nix-steward", T0, LA);
+    const empty = { reading: false, text: null, cut: null, none: null, failed: null };
+    expect(digestOf(steward({ ...shown, digest: { ...empty, text: "Nothing is open.", cut: "DIGEST.md cut at 32 KB" } }))).toEqual(["Nothing is open.", "DIGEST.md cut at 32 KB", null, null]);
+    expect(digestOf(steward({ ...shown, digest: { ...empty, none: "No DIGEST.md" } }))).toEqual([null, null, "No DIGEST.md", null]);
+    const failed = steward({ ...shown, digest: { ...empty, failed: "hera is restarting." } });
+    expect([digestOf(failed), byTestId(failed, "steward-digest-failed").props.role]).toEqual([[null, null, null, "hera is restarting."], "status"]);
+  });
+});
+
+describe("a topic's screen (S10.5)", () => {
+  // A model that has read `fleet-full` for the topic's view.
+  async function topics(): Promise<FleetModel> {
+    const { f, model } = await fleetFixture();
+    scriptFleet(f);
+    await model.show({ type: "topic", channel: "nix-config" });
+    return model;
+  }
+  const topic = (model: FleetModel, channel: string, nowMs: number, asked: string[] = [], line: string | null = null): El[] =>
+    expand(TopicScreenDrawn({ channel, title: detailHeading({ type: "topic", channel }, null), shown: topicShown(model, channel, nowMs, LA), line,
+      onSteward: (name) => void asked.push("steward:" + name), onBack: () => void asked.push("back") })) as El[];
+
+  it("theTopicDrawsItsPurposeItsLineItsSubscribersAndTheStewardWhoseTopicItIs", async () => {
+    const model = await topics();
+    const asked: string[] = [];
+    const drawn = topic(model, "nix-config", T0, asked);
+    const [screen] = drawn as [El];
+    expect([screen.props.class, screen.props["data-testid"], screen.props["data-topic"], textOf(byTestId(drawn, "detail-title"))]).toEqual(["side", "topic-screen", "nix-config",
+      "+nix-config"]);
+    // It has no foot: its scroller is the screen's last part, and takes the bottom inset.
+    expect(partsOf(screen)).toEqual(["bar", "scroll scroll--last side-scroll"]);
+    expect(all(drawn, (el) => el.tag === "h2").map(textOf)).toEqual(["Purpose", "Subscribers listed"]);
+    expect(["topic-purpose", "topic-line", "topic-as-of"].map((id) => part(screen, id))).toEqual(["nix-config changes, pins and host rollouts",
+      "12 posts in 7 days \u00B7 last 18:48Z \u00B7 3 members", null]);
+    expect(withId(drawn, "topic-subscriber").map(textOf)).toEqual(["ares-1", "nix-1", "nix-steward"]);
+    const steward = byTestId(drawn, "topic-steward");
+    expect([steward.tag, textOf(steward), withId(drawn, "topic-no-steward")]).toEqual(["button", "Steward nix-steward", []]);
+    press(steward);
+    press(byTestId(drawn, "detail-back"));
+    expect(asked).toEqual(["steward:nix-steward", "back"]);
+  });
+
+  it("aTopicNoStewardKeepsSaysSoAndAGreyOneSaysWhen", async () => {
+    const model = await topics();
+    const fleet = topic(model, "fleet", T0);
+    expect([withId(fleet, "topic-no-steward").map(textOf), withId(fleet, "topic-steward"), withId(fleet, "topic-subscriber")]).toEqual([["No steward"], [], []]);
+    const old = topic(model, "fleet", T0 + 90_001);
+    expect([byTestId(old, "topic-purpose").props["data-grey"], byTestId(old, "topic-line").props["data-grey"], part(old[0]!, "topic-as-of")]).toEqual(["true", "true", "as of 14:19"]);
+    // After a purge nothing of the topic is held: the heading stays, with the line of the snapshot's failed read while there is one.
+    model.forget();
+    const gone = topic(model, "nix-config", T0, [], "Offline \u00B7 last synced 14:20");
+    expect([textOf(byTestId(gone, "detail-title")), textOf(byTestId(gone, "detail-line")), all(gone, (el) => el.tag === "h2"), withId(gone, "topic-purpose")])
+      .toEqual(["+nix-config", "Offline \u00B7 last synced 14:20", [], []]);
+  });
+});
+
+describe("the parts of a side screen (3.2)", () => {
+  it("aScreenWithNoFootHasItsScrollerLastAndTheFootStandsOnTheLooksPanel", () => {
+    const [bare] = expand(SideFrame({ testid: "topic-screen", topic: "fleet", title: "+fleet", onBack: () => undefined })) as [El];
+    expect(partsOf(bare)).toEqual(["bar", "scroll scroll--last side-scroll"]);
+    const [foot] = expand(DetailFoot({ chat: null })) as [El];
+    expect([foot.tag, foot.props.class, partsOf(foot), withId(foot, "detail-pane"), byTestId([foot], "detail-chat").props.disabled]).toEqual(["footer", "panel", ["side-foot"], [], true]);
+    const [both] = expand(DetailFoot({ pane: null, chat: () => undefined })) as [El];
+    expect([byTestId([both], "detail-pane").props.disabled, byTestId([both], "detail-chat").props.disabled]).toEqual([true, undefined]);
   });
 });
 
@@ -432,5 +840,108 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });");
     expect(shell).toContain("keys={fleetKeys}");
     expect(shell).toContain("fleet={fleet} fleetNav={fleetNav} />}");
+  });
+});
+
+// The same for a session's detail, a steward's and a topic: what each rule
+// comes to is held above and in core's own tests (detailScreens.test.ts,
+// panels.test.ts, screens.test.ts, keys.test.ts); here only that the screens
+// are wired to core's functions, in the order the rulings ask.
+describe("the details are wired to core and hold no rule (Q24)", () => {
+  const read = (name: string): string => readText("src/ui/side/" + name + ".tsx");
+  const session = read("SessionDetail"), steward = read("StewardDetail"), topic = read("TopicScreen"), items = read("OpenItems"), parts = read("DetailParts");
+  const shell = readText("src/ui/App.tsx"), itemScreen = readText("src/ui/item/ItemScreen.tsx");
+
+  it("eachScreenShowsItsPartOfTheFleetWhileItStandsAndDrawsAgainAtEachPurge", () => {
+    for (const [name, text] of [["session", session], ["steward", steward], ["topic", topic]] as const) {
+      expect(text, name).toContain("void fleet.show(what);\n    return () => fleet.hide(what);\n  }, [fleet, what]);");
+      expect(text, name).toContain("void signalOf(fleet.state).value;\n  void signalOf(session.purges).value;");
+      expect(text, name).toContain("useHeadingFocus(heading);");
+      expect(text.match(/fleet\.show\(/g), name).toHaveLength(1);
+    }
+    // The heading takes the focus as the screen opens, without scrolling.
+    expect(parts).toContain("heading.current?.focus({ preventScroll: true });");
+  });
+
+  it("theOpenItemsAreToldWhatStandsOverThemBeforeTheyAreReadAndForgetAtAPurge", () => {
+    // One list, one record of what stands over the detail and one of its writes, each the session's own detail's, each ended with the screen.
+    expect(items.match(/new DetailPanels\(/g)).toHaveLength(1);
+    expect(items).toContain("useEffect(() => () => panels.close(), [panels]);");
+    expect(items).toContain("const over = useMemo(() => new ChatOver<HTMLElement>(session.purges, { prompt: () => null, cancel: () => undefined }), [session, key]);");
+    expect(items).toContain("useEffect(() => () => over.gone(), [over]);");
+    expect(items).toContain("const writes = useMemo(() => new BottomWrites(), [session, key]);");
+    // The fleet's model says which items are listed; the session's signals bring them into step; a purge drops their Positron text.
+    expect(items).toContain("const listed = (): void => panels.setListed(openItemsOf(session.fleet, latest.current.what));");
+    for (const signal of ["session.fleet.state.subscribe(listed)", "session.stream.view.subscribe(refresh)", "session.local.subscribe(refresh)", "app.syncState.subscribe(refresh)",
+      "session.purges.subscribe(() => panels.questions.forgetPositronText()),", "window.setInterval(refresh, AGE_TICK_MS)"]) expect(items, signal).toContain(signal);
+    // In the drawing: what stands over the panels is told first, the view and the wait are read after it, and the record is asked what stands over the panels drawn.
+    expect(items).toContain("panels.above(source.above);\n  const shown = signalOf(panels.view).value;\n  const waits = panels.still.waits();");
+    expect(items).toContain("const stood = over.drawn(shown, hidden);");
+    expect(items).toContain("if (hidden) over.covered();");
+    expect(session).toContain("above: aboveOpenItems({ line, row, doing, statusLine: null, purpose: null })");
+    expect(steward).toContain("above: aboveStewardsControls(line, shown)");
+    // What a press comes to is the list's own: an answer and a notice's Next through the detail's one record of its writes, a Reply only where core says it is a text sheet.
+    expect(items).toContain("answer: (id, option) => run(() => questions.tapOption(id, option)),");
+    expect(items).toContain("markRead: (id) => run(() => questions.markRead(id)),");
+    expect(items).toContain('if (questions.opens(panel.id, "reply") !== "replySheet") return;\n'
+      + '      over.open(panel, { kind: "reply", text: new TextSheet(session.flow, "reply", () => questions.version(panel.id)) }, pressed(event));');
+    expect(items).toContain("pane: (sessionId) => latest.current.over({ ...stateFor({ type: \"pane\", sessionId }, latest.current.state) }),");
+    expect(items).toContain("void openPanelItem(session, id, latest.current.shownNow, latest.current.push);");
+    // A panel is drawn as a chat's pinned panel is: nothing armed, no Context button, never collapsed, waiting while the list says so.
+    expect(items).toContain("<Panel screen={panel.screen} armedKey={null} contextOffered={false} contextFront={false} busy={panel.waits || busy} collapsed={null}");
+    expect(items).toContain("next: panel.next === null ? null : () => hands.markRead(panel.id),");
+    expect(items).toContain("notAQuestion: null,");
+  });
+
+  it("theFootsAndTheDigestsGoThroughCoreAndTheKeysThroughTheOneTaker", () => {
+    // Chat is one function of core's for the button and the key alike; Pane is a push of core's state for it.
+    expect(session).toContain("const chat = target === null ? null : (): void => void openFleetChat(session, target, shownNow, props.push);");
+    expect(steward).toContain("const chat = target === null ? null : (): void => void openFleetChat(session, target, shownNow, props.push);");
+    expect(session).toContain('const pane = paneOf === null ? null : (): void => props.over({ ...stateFor({ type: "pane", sessionId: paneOf.sessionId }, state) });');
+    expect(topic).toContain('onSteward={(name) => props.over({ ...stateFor({ type: "steward", name }) })}');
+    // Digest is the panels' held write, which sends nothing inside the wait; Read DIGEST.md is the model's read.
+    expect(steward).toContain("const digest = (): void => open.run(() => open.panels.digest(name));");
+    expect(steward).toContain("const readDigest = (): void => void fleet.readDigest(name);");
+    // The page's key listener finds a side screen by one taker, made of core's record of what stands over it; what a key does is sideKey's (keys.test.ts).
+    expect(parts).toContain("const taker = takerOf(over, { armed: () => false, act: (action) => sideKey(action, taking.current) });");
+    expect(parts).toContain("keys.current = taker;");
+    expect(parts).toContain("if (keys.current === taker) keys.current = null;");
+    for (const [name, text] of [["session", session], ["steward", steward]] as const) {
+      expect(text, name).toContain("useSideKeys(props.keys, open.over, {");
+      expect(text, name).toContain("shut: open.shut,\n    send: open.sendSheet,");
+      expect(text, name).toContain("const of = keyChat(fleet, what);");
+    }
+    expect(session).toContain("const of = keyPane(fleet, what);");
+    expect(topic).toContain("useSideKeys(props.keys, NOTHING_OVER, {");
+  });
+
+  it("noFileOfTheDetailsWritesTheHistoryStartsAWriteOfItsOwnOrComparesAStatus", () => {
+    for (const text of [session, steward, topic, items, parts]) {
+      expect(text).not.toMatch(/pushState|replaceState|history\./);
+      expect(text).not.toMatch(/status\s*===|reason\.code|style=|\.style\./);
+      expect(text).not.toMatch(/flow\.write|flow\.answer|steward-chat|header-asker/);
+      expect(text).not.toContain("keydown");
+      expect(text).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+    }
+    // The one write a detail's key can come to by itself is the strip's own Undo.
+    expect([session, steward, topic].map((text) => text.match(/flow\.undo\(\)/g)?.length)).toEqual([1, 1, 1]);
+  });
+
+  it("theRootDrawsTheSideScreenTheEntryNamesAndTitlesThePageByCoresJudgement", () => {
+    // The title's second argument is core's judgement, whole: the item's own rule or the side screen's (positronTitled, held by detailScreens.test.ts).
+    expect(shell).toContain("const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);");
+    expect(shell).toContain("const title = pageTitle(titleCount(counts), positronOnScreen);");
+    expect(shell).toContain("return positronTitled(false, onTop, pairing === null ? null : pairing.fleet);");
+    // Each side screen is made anew for the screen the entry names, is handed where the listener looks for the screen on top, and pushes over itself where the page stands.
+    for (const made of ["<SessionDetail key={topKey(top)} id={top.id} ", "<StewardDetail key={topKey(top)} name={top.name} ", "<TopicScreen key={topKey(top)} channel={top.channel} "])
+      expect(shell, made).toContain(made);
+    expect(shell.match(/push=\{push\} over=\{overHere\} onBack=\{back\} pinned=\{pinned\} keys=\{sideKeys\} \/>;/g)).toHaveLength(3);
+    expect(shell).toContain('if (route.value.name === "fleet") push({ name: "fleet" }, state);\n    else pushOver(state);');
+    expect(shell).toContain("item={item} side={side} fleet={fleet} fleetNav={fleetNav} />}");
+    expect(shell).toContain("over={pushOver} side={side} onBack={back} onGone={toStream}");
+    // An item's screen draws the side screen the page hands it in its own place, and the pane's heading until that screen is built; its way back reads Back.
+    expect(itemScreen).toContain('if (covering.type !== "pane" && typeof props.side === "function") return <>{props.side(props.pinned)}</>;');
+    expect(itemScreen).toContain('return <Later view="pane" heading={L.pane} back={L.back} onBack={back} pinned={props.pinned} />;');
+    expect(itemScreen).not.toContain("L.close");
   });
 });

@@ -39,8 +39,10 @@
 // list, which the app draws; from 1,100 the sidebar holds the Fleet's four
 // entries; and a side screen that stands on top of the Fleet, a session's
 // detail, a steward's, a topic or the pane, is given the detail whole as an
-// item's screen is, and in one column the one pane in the list's place. The
-// other screens are the later plans'.
+// item's screen is, and in one column the one pane in the list's place. So
+// is one that stands on top of the stream. On an item's route the item's
+// screen has the detail, and draws a side screen over itself. The other
+// screens are the later plans'.
 import type { ComponentChildren, VNode } from "preact";
 import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
@@ -91,10 +93,11 @@ export interface FrameProps {
   // The Fleet's list, which the app draws and the frame places in the list's
   // scroller on the Fleet's route; nothing while no pairing's session stands.
   fleet?: ComponentChildren;
-  // The side screen on top of the Fleet, on the Fleet's route: the app draws
-  // it, around what the frame pins under a bar, and the frame gives it the
-  // detail's pane whole, as it gives an item's screen; under 700 it takes
-  // the one pane, in the list's place. Nothing while none is on top.
+  // The side screen on top of the Fleet or of the stream, on the Fleet's
+  // route and the stream's: the app draws it, around what the frame pins
+  // under a bar, and the frame gives it the detail's pane whole, as it gives
+  // an item's screen; under 700 it takes the one pane, in the list's place.
+  // Nothing while none is on top.
   side?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
   // The Fleet's own entries, which the app draws and the frame places in the
   // sidebar's scroller, from 1,100 on the Fleet's route.
@@ -155,10 +158,11 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
     </>
   );
   // The detail as a screen of its own fills it: the pane, and in it the
-  // screen whole. An item's screen on the item's route; on the Fleet's, the
-  // side screen on top of the Fleet.
+  // screen whole. An item's screen on the item's route; on the Fleet's and
+  // the stream's, the side screen on top of the list.
   const onFleet = route.name === "fleet";
-  const whole = route.name === "item" && typeof item === "function" ? item : onFleet && typeof side === "function" ? side : null;
+  const whole = route.name === "item" && typeof item === "function" ? item
+    : (onFleet || route.name === "stream") && typeof side === "function" ? side : null;
   const wholePane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
     <section class="col col--detail" data-testid="detail">
       {screen(under)}

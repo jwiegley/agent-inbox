@@ -19,8 +19,10 @@
 // the root, which the root then says and the item's screen lays out for. On
 // the Fleet's route it draws the Fleet's list and, from 1,100, the sidebar's
 // entries under Fleet, for the frame to place, and keeps for the pairing
-// what that list keeps between two drawings.
-import { useSignal } from "@preact/signals";
+// what that list keeps between two drawings. And it draws the side screen
+// the entry in front names, a session's detail, a steward's or a topic, for
+// the frame to give the detail to, or for the item's screen to stand under.
+import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
@@ -34,8 +36,9 @@ import type { ThemeController } from "../core/app/theme";
 import { typeSizeFor } from "../core/item/answerBar";
 import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
+import { positronTitled } from "../core/side/detailScreens";
 import { fleetListInFront, FleetKept } from "../core/side/fleetScreen";
-import { sideScreenOf } from "../core/side/screens";
+import { sideScreenOf, topKey } from "../core/side/screens";
 import { LinkArrival, ReturnPlace } from "../core/stream/screen";
 import type { JsonValue } from "../core/wire/json";
 import { Frame } from "./Frame";
@@ -50,6 +53,9 @@ import type { KeyFronted, KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { FleetNav } from "./side/FleetNav";
 import { FleetScreen } from "./side/FleetScreen";
+import { SessionDetail } from "./side/SessionDetail";
+import { StewardDetail } from "./side/StewardDetail";
+import { TopicScreen } from "./side/TopicScreen";
 import { StreamScreen } from "./stream/StreamScreen";
 import { watchViewport } from "./viewport";
 
@@ -279,10 +285,22 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The title carries the count the Inbox entry's badge carries, so that the
   // two agree; and while the item on screen is a Positron item, as its
   // screen says, and before that as far as the stream's rows say, it names
-  // no count and no item (P9).
+  // no count and no item (P9). Nor does it under a side screen whose title
+  // may name nothing of its session: a session's detail, a steward's and a
+  // pane, each from its first drawing and until the fleet has said that the
+  // session is no Positron one. The judgement is core's, whole
+  // (positronTitled); it follows the fleet's model, and the root is drawn
+  // again when the judgement changes, not at each move of the fleet's clock.
   const counts = signalOf(app.counts).value;
-  const positronOnScreen = shownTag !== null && session !== null
+  const itemIsPositron = shownTag !== null && session !== null
     && (inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));
+  const sideTitled = useComputed(() => {
+    const pairing = signalOf(app.session).value, onTop = sideScreenOf(entry.value);
+    if (pairing !== null && onTop !== null) void signalOf(pairing.fleet.state).value;
+    return positronTitled(false, onTop, pairing === null ? null : pairing.fleet);
+  });
+  void sideTitled.value;
+  const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);
   const title = pageTitle(titleCount(counts), positronOnScreen);
   useEffect(() => {
     document.title = title;
@@ -338,10 +356,36 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const stream = framed && session !== null && (
     <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} hidden={covered.value} layout={layout.value} keys={streamKeys} />
   );
+  // The side screen the entry in front names (section 8), a session's
+  // detail, a steward's or a topic, around what is pinned under its bar. On
+  // the Fleet's route and the stream's the frame gives it the detail; on an
+  // item's route the item's screen draws it in its own place, and stays as
+  // it is beneath it. A screen it opens is pushed over it at the path the
+  // page stands at: on the Fleet's route as a row's screen is, so that the
+  // very screen in front gets no second entry, and over an item as the
+  // item's own screens are. The pane is not drawn here.
+  const top = sideScreenOf(entry.value);
+  const overHere = (state: JsonValue): void => {
+    if (route.value.name === "fleet") push({ name: "fleet" }, state);
+    else pushOver(state);
+  };
+  const side = framed && session !== null && top !== null && top.type !== "pane" && ((pinned: ComponentChildren) => {
+    switch (top.type) {
+      case "session":
+        return <SessionDetail key={topKey(top)} id={top.id} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
+          push={push} over={overHere} onBack={back} pinned={pinned} keys={sideKeys} />;
+      case "steward":
+        return <StewardDetail key={topKey(top)} name={top.name} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
+          push={push} over={overHere} onBack={back} pinned={pinned} keys={sideKeys} />;
+      case "topic":
+        return <TopicScreen key={topKey(top)} channel={top.channel} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
+          push={push} over={overHere} onBack={back} pinned={pinned} keys={sideKeys} />;
+    }
+  });
   // The screen of the item the route names, which the frame gives the detail
   // to, around what it pins there.
   const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
-    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} onBack={back} onGone={toStream}
+    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
       onShows={(shown) => {
         inFront.value = shown;
       }} pinned={pinned} keys={itemKeys} size={type.value} />
@@ -355,7 +399,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} fleet={fleet} fleetNav={fleetNav} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} side={side} fleet={fleet} fleetNav={fleetNav} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}
