@@ -1095,7 +1095,7 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     const model = screenIn(tab());
     model.setShown(true); await settle();
     const view = model.view.get();
-    expect(view).toEqual({ turn: "reading", drawn: { text: PANE_TEXT, cut: false }, asOf: "as of 14:20:05", line: null, elsewhere: null, canCopy: true });
+    expect(view).toEqual({ turn: "reading", drawn: { text: PANE_TEXT, cut: false }, asOf: "as of 14:20:05", line: null, elsewhere: null });
     const done: string[] = [];
     const drawn = paneScreenOf(view, { pinned: h("div", { class: "strip" }), onBack: () => void done.push("back"), copy: () => void done.push("copy") });
     expect(drawn).toHaveLength(1);

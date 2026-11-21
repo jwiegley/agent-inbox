@@ -123,7 +123,10 @@
 // (side/paneLease.ts), which lets one view of the device read. At a purge
 // every open pane drops its text and leaves the lease, whether or not its
 // screen follows `purges`; when the pairing ends each is closed and the
-// lease stopped.
+// lease stopped. An open pane is a view of the fleet too, from its first
+// screen to its last: the fleet's snapshot says its session's host, where
+// no item does, and whether its session is a Positron one, which the page's
+// title is judged by, so the snapshot is read for it as for any fleet view.
 //
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
@@ -158,6 +161,7 @@ import { FleetModel } from "../side/fleetModel";
 import { PaneModel } from "../side/pane";
 import { PaneLease } from "../side/paneLease";
 import { PaneScreenModel } from "../side/paneScreen";
+import type { FleetShown } from "../side/shown";
 import type { Cache, CacheSnapshot } from "../store/cache";
 import { DraftStore } from "../store/drafts";
 import { MarksStore } from "../store/marks";
@@ -222,6 +226,10 @@ const LINE_MS = 2_000;
 
 // A read of one item that brought nothing while hera was not heard.
 const NOTHING_READ = { item: null, live: false } as const;
+
+// What an open pane shows of the fleet, as the fleet's model counts its
+// views: the snapshot alone, as the Fleet itself, which names no session.
+const PANES_FLEET_VIEW: FleetShown = { type: "fleet" };
 
 // The connection before the engine has said anything of it: never heard, never synced, nothing wrong.
 const NO_CONNECTION: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
@@ -687,8 +695,21 @@ export class InboxSession {
   // where the session holds the item and `sessionId` is the session that
   // asks it (`paneSessionOf`), else the host of the fleet's row
   // (`shownSession`); it is read at each asking, by the item the first
-  // screen named. Where neither says it when the pane is first opened, the
-  // fleet's snapshot is read, once and with nothing awaited.
+  // screen named.
+  //
+  // A pane that is open is a view of the fleet's snapshot, whichever of the
+  // two says its host: the model is told so as the pane's models are made
+  // (`show` of the Fleet itself, which names no session, so that no detail
+  // is read and no rows are asked for), with nothing awaited, and told that
+  // the view has gone when the pane's last screen closes. The model counts
+  // its views, so this stands beside the Fleet's own and takes nothing from
+  // it. So the snapshot is read when the pane opens, and again as for any
+  // fleet view (side/fleetModel.ts): every 30 s, at a `fleet` frame, when
+  // the page returns to where it may show text and when hera is heard
+  // again, never while the page may show no text; a read that was lost or
+  // refused is asked again at the next of these, and after a purge the next
+  // tick reads. The host is then known again, and the page's title is
+  // judged by the fleet's own word of the session (`positronTitled`).
   openPane(sessionId: string, itemId: string | null): PaneScreenModel {
     const open = this.#panes.get(sessionId);
     if (open !== undefined) {
@@ -708,14 +729,15 @@ export class InboxSession {
       return screen;
     }
     this.#panes.set(sessionId, { screen, screens: 1 });
-    if (host() === null) void this.fleet.refresh().catch(this.#fault);
+    void this.fleet.show(PANES_FLEET_VIEW).catch(this.#fault);
     return screen;
   }
 
   // A screen that took the model of the pane of the session `sessionId`
   // closed. Once the last such screen has, the model is closed: its text
-  // goes, its reads end, and it leaves the lease. A listener of its view that
-  // throws there keeps nothing of that from being done.
+  // goes, its reads end, and it leaves the lease; and the pane is a view of
+  // the fleet no longer. A listener of its view that throws there keeps
+  // nothing of that from being done.
   closePane(sessionId: string): void {
     const open = this.#panes.get(sessionId);
     if (open === undefined) return;
@@ -723,6 +745,7 @@ export class InboxSession {
     if (open.screens > 0) return;
     this.#panes.delete(sessionId);
     this.#guarded(() => open.screen.close());
+    this.fleet.hide(PANES_FLEET_VIEW);
   }
 
   // Asks hera for the chat of the session `sessionId` (`POST /v1/chats`,
@@ -964,9 +987,9 @@ export class InboxSession {
   // The pairing ended, at a revocation or before a replacing pairing's
   // commit: every chat's model is closed, the flow is closed, the page may
   // show Positron text no longer (`shows`), the Positron text goes, the fleet
-  // first, every open pane is closed and the pane's lease stopped, so that
-  // the lock `pane` is let go, the voice stops, and the four stores take no
-  // further write.
+  // first, every open pane is closed, and is a view of the fleet no longer,
+  // and the pane's lease stopped, so that the lock `pane` is let go, the
+  // voice stops, and the four stores take no further write.
   // All of it is done before this returns, with no wait, and nothing moves
   // the session afterwards. The stores are emptied by the path that ended
   // the pairing. A Positron chat's model tells its view's listeners as it
@@ -989,7 +1012,10 @@ export class InboxSession {
     this.purge();
     const panes = [...this.#panes.values()];
     this.#panes.clear();
-    for (const open of panes) this.#guarded(() => open.screen.close());
+    for (const open of panes) {
+      this.#guarded(() => open.screen.close());
+      this.fleet.hide(PANES_FLEET_VIEW);
+    }
     this.#guarded(() => this.paneLease.stop());
     this.#voice.stop();
     const waits = this.#waits;

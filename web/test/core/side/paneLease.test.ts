@@ -49,7 +49,7 @@ const AS_OF = "as of 14:20:05";
 // The other-window line (7.8).
 const ELSEWHERE = "The pane is open in another window.";
 // What a view that shows nothing draws: before it is shown, once it is hidden, and under another view of its own tab.
-const AWAY: PaneScreenView = { turn: "away", drawn: null, asOf: null, line: null, elsewhere: null, canCopy: true };
+const AWAY: PaneScreenView = { turn: "away", drawn: null, asOf: null, line: null, elsewhere: null };
 // Nobody holds the lock `pane`, and one view does.
 const FREE = { exclusive: 0, shared: 0 }, HELD = { exclusive: 1, shared: 0 };
 
@@ -153,8 +153,8 @@ describe("one pane view for the device, between tabs (7.8)", () => {
     const a = screenIn(tab()), b = screenIn(tab());
     a.setShown(true); await settle(); b.setShown(true); await settle();
     expect([a.view.get().turn, b.view.get().turn, b.view.get().elsewhere, b.view.get().drawn]).toEqual(["reading", "elsewhere", ELSEWHERE, null]);
-    expect(a.view.get()).toMatchObject({ drawn: { text: TEXT, cut: false }, asOf: AS_OF, elsewhere: null, canCopy: true });
-    expect(a.view.get()).toEqual({ turn: "reading", drawn: { text: TEXT, cut: false }, asOf: AS_OF, line: null, elsewhere: null, canCopy: true });
+    expect(a.view.get()).toMatchObject({ drawn: { text: TEXT, cut: false }, asOf: AS_OF, elsewhere: null });
+    expect(a.view.get()).toEqual({ turn: "reading", drawn: { text: TEXT, cut: false }, asOf: AS_OF, line: null, elsewhere: null });
     expect(b.view.get()).toEqual({ ...AWAY, turn: "elsewhere", elsewhere: ELSEWHERE });
     await clock.advance(10_000);
     expect(times.map((t) => t - T0)).toEqual([0, 2_000, 4_000, 6_000, 8_000, 10_000]);       // one view's reads, and no other's
@@ -241,7 +241,7 @@ describe("one pane view for the device, between tabs (7.8)", () => {
     expect([inspector.view.get().turn, detail.view.get().turn, locks.held("pane").exclusive]).toEqual(["away", "reading", 1]);
     expect(inspector.view.get()).toEqual(AWAY);
     await clock.advance(3_500);
-    expect(detail.view.get()).toEqual({ turn: "reading", drawn: { text: TEXT, cut: false }, asOf: AS_OF, line: null, elsewhere: null, canCopy: true });
+    expect(detail.view.get()).toEqual({ turn: "reading", drawn: { text: TEXT, cut: false }, asOf: AS_OF, line: null, elsewhere: null });
     detail.setShown(false);
     expect([detail.view.get(), inspector.view.get().turn, locks.held("pane")]).toEqual([AWAY, "reading", HELD]);
     await clock.advance(PANE_HANDOVER_MS + 2_000);
@@ -669,21 +669,28 @@ describe("the lease's rule (7.8)", () => {
 
 describe("what a pane's screen draws (S6.9, 7.8)", () => {
   // The command Copy puts on the clipboard needs the session's host: until
-  // it is known there is none, and the view offers no Copy.
+  // it is known there is none. The host is read at each asking, so a host
+  // learned later gives the command at the next one, whatever the view
+  // holds: the view says nothing of Copy, and the screen asks `attach()` at
+  // each drawing (P2 of the fix wave).
   it("theAttachCommandWaitsForTheHost", async () => {
     const { tab, screenIn } = await tabs();
     const unknown = screenIn(tab(), IDS.ares, () => null);
-    expect([unknown.attach(), unknown.view.get().canCopy]).toEqual([null, false]);
+    expect(unknown.attach()).toBeNull();
     const known = screenIn(tab(), IDS.ares, () => "andoria-08");
-    expect([known.attach(), known.view.get().canCopy]).toEqual(["ssh -t andoria-08 agent-deck session attach " + IDS.ares, true]);
+    expect(known.attach()).toBe("ssh -t andoria-08 agent-deck session attach " + IDS.ares);
     expect(screenIn(tab()).attach()).toBe("agent-deck session attach " + IDS.ares);
-    // A host learned later is read at the asking, and by the view at its next change.
+    // A host learned later is read at the asking, with no change of the view between, and one that is lost again gives none.
     let host: string | null = null;
-    const learning = screenIn(tab(), IDS.ares, () => host);
+    const learning = screenIn(tab(), IDS.ares, () => host), views: PaneScreenView[] = [];
+    learning.view.subscribe((view) => views.push(view));
+    expect(learning.attach()).toBeNull();
     host = "clio";
-    expect([learning.attach(), learning.view.get().canCopy]).toEqual(["ssh -t clio agent-deck session attach " + IDS.ares, false]);
-    learning.setShown(true); await settle();
-    expect(learning.view.get().canCopy).toBe(true);
+    expect([learning.attach(), views]).toEqual(["ssh -t clio agent-deck session attach " + IDS.ares, []]);
+    host = null;
+    expect(learning.attach()).toBeNull();
+    // The view holds nothing of it.
+    expect(Object.keys(learning.view.get()).sort()).toEqual(["asOf", "drawn", "elsewhere", "line", "turn"]);
     learning.close();
   });
 
@@ -696,16 +703,16 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     expect(a.view.get()).toEqual(AWAY);
     f.on("GET", "/v1/sessions/" + IDS.ares + "/pane", { status: 502, text: "<html><body>502 Bad Gateway</body></html>" });
     a.setShown(true); await settle();
-    expect(a.view.get()).toEqual({ turn: "reading", drawn: null, asOf: null, line: OFFLINE_LINE, elsewhere: null, canCopy: true });
+    expect(a.view.get()).toEqual({ turn: "reading", drawn: null, asOf: null, line: OFFLINE_LINE, elsewhere: null });
     f.on("GET", "/v1/sessions/" + IDS.ares + "/pane", { status: 200, json: paneBody(IDS.ares, "a\u001b[31mb\n", "2026-11-07T08:01:02.999Z") });
     await clock.advance(2_000);
-    expect(a.view.get()).toEqual({ turn: "reading", drawn: { text: "a\uFFFD[31mb\n", cut: false }, asOf: "as of 00:01:02", line: null, elsewhere: null, canCopy: true });
+    expect(a.view.get()).toEqual({ turn: "reading", drawn: { text: "a\uFFFD[31mb\n", cut: false }, asOf: "as of 00:01:02", line: null, elsewhere: null });
     a.close();
 
     const pane = new PaneModel({ call: () => Promise.resolve({ type: "unsent" }), sessionId: IDS.ares, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE });
     const planted = new PaneScreenModel({ pane, lease: tab(), sessionId: IDS.ares, host: () => "hera", timeZone: "America/Los_Angeles" });
     pane.state.set({ text: "kept", capturedAt: "yesterday", line: null });
-    expect(planted.view.get()).toEqual({ turn: "away", drawn: { text: "kept", cut: false }, asOf: null, line: null, elsewhere: null, canCopy: true });
+    expect(planted.view.get()).toEqual({ turn: "away", drawn: { text: "kept", cut: false }, asOf: null, line: null, elsewhere: null });
     planted.close();
   });
 

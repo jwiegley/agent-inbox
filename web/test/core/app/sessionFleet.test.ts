@@ -35,6 +35,7 @@ import { decodeFrame } from "../../../src/core/net/sse";
 import { LOCK_PANE } from "../../../src/core/ports";
 import { IDLE_PURGE_MS } from "../../../src/core/positron/purge";
 import { clockOld } from "../../../src/core/side/clock";
+import { positronTitled } from "../../../src/core/side/detailScreens";
 import type { FleetModel } from "../../../src/core/side/fleetModel";
 import { PANE_EVERY_MS } from "../../../src/core/side/pane";
 import { PANE_HANDOVER_MS } from "../../../src/core/side/paneLease";
@@ -552,22 +553,183 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
     expect([again.view.get().turn, paneReads(b, IDS.ares)]).toEqual(["reading", 4]);
   });
 
+  // The pane's host is the item's own where the item's asker is the session,
+  // else the fleet's row. Whichever says it, an open pane is a view of the
+  // fleet (P2 of the fix wave): the snapshot is read as the pane opens, once
+  // for whoever asks while that read is out, and each pane is one view.
   it("aPanesHostIsItsItemsElseTheFleets", async () => {
-    // The item's own, where the item's asker is the session: nothing is asked of the fleet.
     const b = await following(), { session } = b, gets = fleetReads(b);
     scriptFleet(b.f);
+    // The item's own: the command is there at once, before the fleet has answered.
     const ofItem = session.openPane(IDS.ares, POLL);
+    expect([ofItem.attach(), session.fleet.state.get().snapshot]).toEqual(["agent-deck session attach " + IDS.ares, null]);
     await settle();
-    expect([ofItem.attach(), gets()]).toEqual(["agent-deck session attach " + IDS.ares, 0]);
-    // An item that another session asks, and no item: the fleet's row, which is read once where it is not held.
+    expect([ofItem.attach(), gets()]).toEqual(["agent-deck session attach " + IDS.ares, 1]);
+    // An item that another session asks, and no item: the fleet's row, which the pane's own opening asks for where it is not held.
+    session.closePane(IDS.ares);
+    session.purge();
     const ofFleet = session.openPane(IDS.andoria, POLL);
     expect(ofFleet.attach()).toBeNull();
     await settle();
-    expect([ofFleet.attach(), gets()]).toEqual(["ssh -t andoria-08 agent-deck session attach " + IDS.andoria, 1]);
+    expect([ofFleet.attach(), gets()]).toEqual(["ssh -t andoria-08 agent-deck session attach " + IDS.andoria, 2]);
     const known = session.openPane(IDS.clio, null);
+    expect(known.attach()).toBe("ssh -t clio agent-deck session attach " + IDS.clio);
+    await settle();
+    expect([known.attach(), gets()]).toEqual(["ssh -t clio agent-deck session attach " + IDS.clio, 3]);   // each pane's opening reads, as each fleet view's does
+  });
+
+  // P2 of the fix wave: an open pane is a view of the fleet's snapshot,
+  // whatever its host. It is counted as the Fleet's own view is, once for a
+  // pane however many screens hold its model, beside any other view and
+  // taking nothing from it; the snapshot is then read at the fleet's own
+  // pace; and the view goes with the pane's last screen, and with the
+  // pairing.
+  it("anOpenPaneIsAViewOfTheFleet", async () => {
+    const b = await following(), { session, clock } = b, fleet = session.fleet, gets = fleetReads(b);
+    scriptFleet(b.f);
+    expect([fleet.showing, gets()]).toEqual([false, 0]);
+    // Its host is known of the item: the fleet is read all the same, once.
+    const pane = session.openPane(IDS.ares, POLL);
+    expect([pane.attach(), fleet.showing, fleet.isShown(THE_FLEET)]).toEqual(["agent-deck session attach " + IDS.ares, true, true]);
+    await settle();
+    expect([gets(), fleet.state.get().snapshot?.fleet_rev]).toEqual([1, 12]);
+    // A second screen of the same pane is no second view, and reads nothing.
+    expect(session.openPane(IDS.ares, POLL)).toBe(pane);
+    await settle();
+    expect(gets()).toBe(1);
+    // While it is open the snapshot is read at the fleet's pace: 30 s after the last read began, at a frame, and when hera is heard again.
+    await clock.advance(29_000);
+    session.tick(clock.now());
+    await settle();
+    expect(gets()).toBe(1);
+    await clock.advance(1_000);
+    session.tick(clock.now());
+    await settle();
+    expect(gets()).toBe(2);
+    await session.changed(change({ fleet: { fleet_rev: 13, at: AT } }));
+    await settle();
+    expect(gets()).toBe(3);
+    session.connectionChanged("backoff", CONNECTION);
+    session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect(gets()).toBe(4);
+    // No detail is read for it and no rows are asked for: the view names no session.
+    expect(b.f.requests.filter((request) => request.method === "GET" && request.path.startsWith("/v1/sessions")).map((request) => request.path)).toEqual([]);
+    // One screen closes: the pane is still open, and still a view.
+    session.closePane(IDS.ares);
+    expect(fleet.showing).toBe(true);
+    // The last one closes: the view goes, and a tick reads nothing, nor does a frame or a reconnection.
+    session.closePane(IDS.ares);
+    expect([fleet.showing, fleet.isShown(THE_FLEET)]).toEqual([false, false]);
+    await clock.advance(31_000);
+    session.tick(clock.now());
+    await session.changed(change({ fleet: { fleet_rev: 14, at: AT } }));
+    session.connectionChanged("backoff", CONNECTION);
+    session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect(gets()).toBe(4);
+    session.closePane(IDS.ares);                                                 // a close too many takes no other view's place
+    expect(fleet.showing).toBe(false);
+
+    // Beside the Fleet's own view and another pane's, each is counted for itself.
+    void fleet.show(THE_FLEET);
+    session.openPane(IDS.ares, null);
     session.openPane(IDS.andoria, null);
     await settle();
-    expect([known.attach(), gets()]).toEqual(["ssh -t clio agent-deck session attach " + IDS.clio, 1]);
+    session.closePane(IDS.ares);
+    session.closePane(IDS.andoria);
+    expect(fleet.showing).toBe(true);                                             // the Fleet's own view stands
+    fleet.hide(THE_FLEET);
+    expect(fleet.showing).toBe(false);
+
+    // The pairing's end takes the view of each pane it closes, and a pane opened afterwards is none.
+    session.openPane(IDS.ares, null);
+    session.openPane(IDS.andoria, null);
+    void fleet.show(THE_FLEET);
+    void session.close();
+    expect(fleet.showing).toBe(true);                                             // the Fleet's own, which its screen takes back itself
+    fleet.hide(THE_FLEET);
+    expect(fleet.showing).toBe(false);
+    session.openPane(IDS.clio, null);
+    expect(fleet.showing).toBe(false);
+  });
+
+  // The ledger's own case (P2): on a phone the pane stands alone, with no
+  // fleet screen drawn. The page is hidden, which purges the fleet, and
+  // shown again: the snapshot is read again for the pane's sake, so Copy has
+  // its command again.
+  it("aPanesHostIsLearnedAgainAfterAPurge", async () => {
+    const b = await following(), { session } = b, fleet = session.fleet, gets = fleetReads(b);
+    scriptFleet(b.f);
+    const pane = session.openPane(IDS.andoria, null);
+    await settle();
+    const command = "ssh -t andoria-08 agent-deck session attach " + IDS.andoria;
+    expect([pane.attach(), gets()]).toEqual([command, 1]);
+    session.setVisible(false);
+    await settle();
+    expect([pane.attach(), fleet.isEmpty, gets()]).toEqual([null, true, 1]);     // purged, and nothing is read while hidden
+    session.setVisible(true);
+    await settle();
+    expect([pane.attach(), gets()]).toEqual([command, 2]);
+    // And after an idle purge, at John's next input.
+    session.tick(T0 + IDLE_PURGE_MS);
+    expect([pane.attach(), fleet.isEmpty]).toEqual([null, true]);
+    session.inputNoted();
+    await settle();
+    expect([pane.attach(), gets()]).toEqual([command, 3]);
+  });
+
+  // m1 of the review: a first read that did not land is asked again, by the
+  // fleet's own pace, since the pane is a view: at the tick 30 s on, and when
+  // hera is heard again. Nothing asks sooner.
+  it("aFirstFleetReadThatDidNotLandIsAskedAgain", async () => {
+    const b = await following(), { session, clock } = b, gets = fleetReads(b);
+    b.f.on("GET", FLEET, { fail: true });
+    const pane = session.openPane(IDS.andoria, null);
+    await settle();
+    expect([pane.attach(), gets()]).toEqual([null, 1]);                           // lost
+    for (let second = 1; second <= 29; second += 1) {
+      await clock.advance(1_000);
+      session.tick(clock.now());
+    }
+    await settle();
+    expect(gets()).toBe(1);
+    b.f.on("GET", FLEET, { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 2 s.", args: { n: 2 }, retry_after_s: 2 } } });
+    await clock.advance(1_000);
+    session.tick(clock.now());
+    await settle();
+    expect([pane.attach(), gets()]).toEqual([null, 2]);                           // asked again at the tick 30 s on, and refused
+    scriptFleet(b.f);
+    session.connectionChanged("backoff", CONNECTION);
+    session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect([pane.attach(), gets()]).toEqual(["ssh -t andoria-08 agent-deck session attach " + IDS.andoria, 3]);   // and at the reconnection
+  });
+
+  // m22 of the review: a pane opened from a personal item is titled
+  // `Positron item` from its first frame (E30), and by the fleet once the
+  // snapshot has landed, which the pane's own opening asks for though the
+  // host is known of the item.
+  it("aPaneOverAPersonalItemIsTitledByTheFleetOnceItIsRead", async () => {
+    const b = await following(), { session } = b;
+    scriptFleet(b.f);
+    const slow = gate(b.f, "GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    const pane = session.openPane(IDS.ares, POLL);
+    await settle();
+    expect([pane.attach(), positronTitled(false, { type: "pane", sessionId: IDS.ares }, session.fleet)]).toEqual(["agent-deck session attach " + IDS.ares, true]);
+    slow.open();
+    await until(() => session.fleet.state.get().snapshot !== null);
+    expect(positronTitled(false, { type: "pane", sessionId: IDS.ares }, session.fleet)).toBe(false);
+    // A Positron session's pane stays so, the snapshot read or not.
+    session.openPane(IDS.positron, null);
+    await settle();
+    expect(positronTitled(false, { type: "pane", sessionId: IDS.positron }, session.fleet)).toBe(true);
+    // After a purge the title is `Positron item` again until the read the return to the front makes.
+    session.setVisible(false);
+    expect(positronTitled(false, { type: "pane", sessionId: IDS.ares }, session.fleet)).toBe(true);
+    session.setVisible(true);
+    await settle();
+    expect(positronTitled(false, { type: "pane", sessionId: IDS.ares }, session.fleet)).toBe(false);
   });
 
   it("aPurgeTakesAnOpenPanesTextAndAClosedSessionGivesAClosedPane", async () => {

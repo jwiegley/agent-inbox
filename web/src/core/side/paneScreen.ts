@@ -34,10 +34,11 @@ export type PaneTurn = "away" | "reading" | "elsewhere";
 //   read.
 // - line: the model's line: why the pane could not be read.
 // - elsewhere: the other-window line while the turn is `elsewhere`, else null.
-// - canCopy: whether `attach()` gave a command when the view was last set:
-//   a host learned since shows at the view's next change, and `attach()`
-//   itself reads the host at each asking.
-export interface PaneScreenView { turn: PaneTurn; drawn: PaneDrawn | null; asOf: string | null; line: string | null; elsewhere: string | null; canCopy: boolean }
+//
+// Whether Copy has a command is no part of it: the host may be learned, or
+// lost at a purge, with no change of the view, so the screen asks `attach()`
+// at each drawing.
+export interface PaneScreenView { turn: PaneTurn; drawn: PaneDrawn | null; asOf: string | null; line: string | null; elsewhere: string | null }
 
 // What the model is handed.
 // - pane: the session's pane, which this model alone runs.
@@ -173,7 +174,6 @@ export class PaneScreenModel implements PaneViewer {
       asOf: captured === null ? null : L.asOf(L.hms(captured, this.#deps.timeZone)),
       line,
       elsewhere: this.#turn === "elsewhere" ? L.paneOpenElsewhere : null,
-      canCopy: this.attach() !== null,
     };
   }
 
@@ -183,7 +183,7 @@ export class PaneScreenModel implements PaneViewer {
   #draw(): void {
     const held = this.view.get(), next = this.#viewNow();
     if (held.turn === next.turn && held.drawn?.text === next.drawn?.text && held.drawn?.cut === next.drawn?.cut && held.asOf === next.asOf
-      && held.line === next.line && held.elsewhere === next.elsewhere && held.canCopy === next.canCopy) return;
+      && held.line === next.line && held.elsewhere === next.elsewhere) return;
     try {
       this.view.set(next);
     } catch (error) {

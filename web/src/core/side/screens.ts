@@ -64,9 +64,11 @@ export function stateFor(screen: SideScreen, under?: HistoryState): HistoryState
   }
 }
 
-// What `screen` shows of the fleet, as the fleet's model is told it: a
-// session's detail, a steward's or a topic. Null for a pane, which reads its
-// session's pane and nothing of the fleet, and for no screen.
+// What `screen` shows of the fleet, as the fleet's model is told it by the
+// screen itself: a session's detail, a steward's or a topic. Null for no
+// screen, and for a pane, whose screen tells the model nothing: an open pane
+// is a view of the fleet's snapshot all the same, counted by the session
+// that makes its model (`openPane` of app/session.ts).
 export function shownOf(screen: SideScreen | null): FleetShown | null {
   if (screen === null) return null;
   switch (screen.type) {
