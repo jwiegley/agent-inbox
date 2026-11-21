@@ -36,7 +36,7 @@ import { fleetScreen } from "../../src/core/side/fleetScreen";
 import { inspected } from "../../src/core/side/inspector";
 import type { FleetScreenModel } from "../../src/core/side/fleetScreen";
 import { PANE_DRAW_LINES, PaneModel } from "../../src/core/side/pane";
-import { PaneLease } from "../../src/core/side/paneLease";
+import { PANE_HANDOVER_MS, PaneLease } from "../../src/core/side/paneLease";
 import { PaneScreenModel } from "../../src/core/side/paneScreen";
 import type { PaneScreenView } from "../../src/core/side/paneScreen";
 import { DetailPanels } from "../../src/core/side/panels";
@@ -1063,7 +1063,14 @@ async function paneTabs() {
   const locks = new TestLocks(), channel = new TestChannel();
   const serve = (sessionId: string, answer: () => Answer): void => f.on("GET", "/v1/sessions/" + sessionId + "/pane", answer);
   for (const id of [IDS.ares, IDS.andoria]) serve(id, () => ({ status: 200, json: paneBody(id) }));
-  const tab = (): PaneLease => new PaneLease({ locks: locks.port(), channel: channel.port(), now: clock.now });
+  // A tab whose page was loaded a hand-over before the case begins, so that its first view reads at once: a lease counts its own making as a letting go
+  // (paneLease.ts), and the wait of a page just loaded is paneLease.test.ts's.
+  const tab = (): PaneLease => {
+    let made = false;
+    const lease = new PaneLease({ locks: locks.port(), channel: channel.port(), now: () => (made ? clock.now() : clock.now() - PANE_HANDOVER_MS) });
+    made = true;
+    return lease;
+  };
   const screenIn = (lease: PaneLease, sessionId: string = IDS.ares, host: () => string | null = () => "hera"): PaneScreenModel =>
     new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => flow.call(endpoint), sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE }), lease, sessionId, host,
       timeZone: LA });

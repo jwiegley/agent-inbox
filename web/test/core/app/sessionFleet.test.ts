@@ -37,6 +37,7 @@ import { IDLE_PURGE_MS } from "../../../src/core/positron/purge";
 import { clockOld } from "../../../src/core/side/clock";
 import type { FleetModel } from "../../../src/core/side/fleetModel";
 import { PANE_EVERY_MS } from "../../../src/core/side/pane";
+import { PANE_HANDOVER_MS } from "../../../src/core/side/paneLease";
 import type { FleetShown } from "../../../src/core/side/shown";
 import { Cache } from "../../../src/core/store/cache";
 import { STORES, commitPairing, requested } from "../../../src/core/store/db";
@@ -499,7 +500,8 @@ describe("the plan's own cases", () => {
     servesPane(b, IDS.ares, "$ make check");
     const pane = session.openPane(IDS.ares, null);
     pane.setShown(true);
-    await settle();
+    // The session's lease was made this moment, as a page just loaded makes it: the first read waits out hera's gap (P1).
+    await b.clock.advance(PANE_HANDOVER_MS);
     expect(pane.view.get().drawn?.text).toBe("$ make check");
     const purges = session.purges.get(), thrown = new Error("a listener's own");
     fleet.state.subscribe(() => { throw thrown; });
@@ -521,6 +523,11 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
     expect(session.openPane(IDS.andoria, null)).not.toBe(pane);                   // another session's pane is its own
     pane.setShown(true);
     await settle();
+    // The session's lease was made this moment, as a page just loaded makes it: the lock is held, and the first read waits out hera's gap (P1).
+    expect([pane.view.get().turn, pane.view.get().drawn, paneReads(b, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["reading", null, 0, ONE_HOLDER]);
+    await clock.advance(PANE_HANDOVER_MS - 1);
+    expect(paneReads(b, IDS.ares)).toBe(0);
+    await clock.advance(1);
     expect([pane.view.get().turn, pane.view.get().drawn?.text, paneReads(b, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["reading", "$ make check", 1, ONE_HOLDER]);
     // The waits between its reads are the session's own sleep.
     await clock.advance(PANE_EVERY_MS);
@@ -568,7 +575,8 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
     servesPane(b, IDS.positron, "POSITRON TEXT");
     const pane = session.openPane(IDS.positron, null);
     pane.setShown(true);
-    await settle();
+    // The first read of a page just loaded waits out hera's gap (P1).
+    await clock.advance(PANE_HANDOVER_MS);
     expect([pane.view.get().drawn?.text, locks.held(LOCK_PANE)]).toEqual(["POSITRON TEXT", ONE_HOLDER]);
     // The page is hidden: the text goes with the purge, whether or not a screen follows `purges`.
     session.setVisible(false);

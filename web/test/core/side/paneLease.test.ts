@@ -1,7 +1,8 @@
 // One pane view for the device (the design, 7.8; C3.2): the lock `pane`, the
 // other-window line, and Show it here. A view polls only while its tab holds
 // the lock for it, a second view polls nothing until it takes the pane over,
-// and whoever takes it over reads no sooner than a second after.
+// and whoever takes it over reads no sooner than the hand-over's wait after:
+// hera's second for a device's captures, and a quarter second over.
 //
 // No Swift file is translated here: natively one app had one pane view, and
 // the coordination between tabs is new with the design. So every case is the
@@ -14,6 +15,12 @@
 // clock the test moves: `times` is that clock at each read of a pane, and
 // `readOf` the session each read was of. The call is the answer flow's
 // (`call`), as the session wires it.
+//
+// A lease counts its own making as a letting go (the fix wave's P1), so a
+// page just loaded waits out hera's gap before its first read. A tab of a
+// case is therefore one whose page was loaded a hand-over before the case
+// begins, which finds a free lock its own to read under at once, unless the
+// case makes it `justLoaded`: the cases of a lease just made do.
 //
 // Every character outside ASCII is written as its escape: a drawn control
 // character is "\uFFFD".
@@ -46,8 +53,12 @@ const AWAY: PaneScreenView = { turn: "away", drawn: null, asOf: null, line: null
 // Nobody holds the lock `pane`, and one view does.
 const FREE = { exclusive: 0, shared: 0 }, HELD = { exclusive: 1, shared: 0 };
 
-// What a tab of the test is made over, where it is not the test's own locks and channel.
-interface Over { locks?: LockPort; channel?: ChannelPort }
+// What a tab of the test is made over, where it is not the test's own locks
+// and channel; and `justLoaded` for a tab whose lease is made at the test's
+// clock as it stands, a page loaded this moment.
+interface Over { locks?: LockPort; channel?: ChannelPort; justLoaded?: boolean }
+// What a viewer is told when it is granted the pane with the whole hand-over's wait.
+const WHOLE = "granted " + String(PANE_HANDOVER_MS);
 
 // The tabs of one browser for a test.
 // - tab: a tab's lease, over a port of the test's locks and of its channel
@@ -75,7 +86,14 @@ async function tabs(): Promise<Tabs> {
   const onFault = (error: unknown): void => {
     faults.push(error);
   };
-  const tab = (over: Over = {}): PaneLease => new PaneLease({ locks: over.locks ?? locks.port(), channel: over.channel ?? channel.port(), now: clock.now, onFault });
+  const tab = (over: Over = {}): PaneLease => {
+    // The lease reads the clock at its making: a hand-over before the test's, for a tab loaded long before.
+    let made = false;
+    const now = (): number => (made || over.justLoaded === true ? clock.now() : clock.now() - PANE_HANDOVER_MS);
+    const lease = new PaneLease({ locks: over.locks ?? locks.port(), channel: over.channel ?? channel.port(), now, onFault });
+    made = true;
+    return lease;
+  };
   const screenIn = (lease: PaneLease, sessionId: string = IDS.ares, host: () => string | null = () => "hera"): PaneScreenModel =>
     new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => flow.call(endpoint), sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE, onFault }),
       lease, sessionId, host, timeZone: "America/Los_Angeles", onFault });
@@ -146,8 +164,9 @@ describe("one pane view for the device, between tabs (7.8)", () => {
   }, 60_000);
 
   // Show it here asks over the channel: the holder stops, lets the lock go
-  // and draws the line; the view that asked reads a second after it took
-  // over, then every 2 s. And the first can take it back the same way.
+  // and draws the line; the view that asked reads the hand-over's wait
+  // after it took over, then every 2 s. And the first can take it back the
+  // same way.
   it("showItHereMovesThePollingAndTheFirstDrawsTheLine", async () => {
     const { clock, locks, tab, screenIn, times } = await tabs();
     const a = screenIn(tab()), b = screenIn(tab());
@@ -157,30 +176,31 @@ describe("one pane view for the device, between tabs (7.8)", () => {
     expect([a.view.get().turn, a.view.get().elsewhere, a.view.get().drawn, b.view.get().turn]).toEqual(["elsewhere", ELSEWHERE, null, "reading"]);
     expect(b.view.get().elsewhere).toBeNull();
     await clock.advance(5_500);
-    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 4_000, 5_500, 7_500, 9_500]);         // b's first read a second after it took over
+    const took = 4_500 + PANE_HANDOVER_MS;                                                    // b's first read the hand-over's wait after it took over
+    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 4_000, took, took + 2_000, took + 4_000]);
     expect(b.view.get().drawn).toEqual({ text: TEXT, cut: false });
     expect(locks.held("pane")).toEqual({ exclusive: 1, shared: 0 });
     void a.showHere(); await settle();                                                        // and back again
     expect([a.view.get().turn, b.view.get().turn]).toEqual(["reading", "elsewhere"]);
     expect([b.view.get().elsewhere, b.view.get().drawn, locks.held("pane")]).toEqual([ELSEWHERE, null, HELD]);
-    await clock.advance(1_000);
-    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 4_000, 5_500, 7_500, 9_500, 11_000]);
+    await clock.advance(PANE_HANDOVER_MS);
+    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 4_000, took, took + 2_000, took + 4_000, 10_000 + PANE_HANDOVER_MS]);
     // Seven signed reads and two take-overs, beside whatever else the machine runs.
   }, 60_000);
 
   // The pane is taken over 1 ms after a read of the first view's, at 2,000
-  // and at 4,000: the view that took it reads a second after it took, so no
-  // two reads of the device are less than a second apart, whichever view
-  // made them (C3.2).
+  // and at 4,000: the view that took it reads the hand-over's wait after it
+  // took, so no two reads of the device are less than hera's second apart,
+  // whichever view made them (C3.2).
   it("aTakeOverNeverReadsWithinASecondOfTheViewItTookFrom", async () => {
-    expect(PANE_HANDOVER_MS).toBe(1_000);
-    for (const [after, read] of [[2_000, [0, 2_000, 3_001, 5_001]], [4_000, [0, 2_000, 4_000, 5_001, 7_001]]] as const) {
+    const H = PANE_HANDOVER_MS;
+    for (const [after, read] of [[2_000, [0, 2_000, 2_001 + H, 4_001 + H]], [4_000, [0, 2_000, 4_000, 4_001 + H, 6_001 + H]]] as const) {
       const { clock, locks, tab, screenIn, times } = await tabs();
       const a = screenIn(tab()), b = screenIn(tab());
       a.setShown(true); await settle(); b.setShown(true); await settle();
       await clock.advance(after + 1);
       void b.showHere(); await settle();
-      await clock.advance(3_000);
+      await clock.advance(H + 2_000);
       const at = times.map((t) => t - T0);
       expect(at, String(after)).toEqual(read);
       expect(at.slice(1).map((t, i) => t - (at[i] ?? 0)).filter((gap) => gap < 1_000), String(after)).toEqual([]);
@@ -209,10 +229,10 @@ describe("one pane view for the device, between tabs (7.8)", () => {
 
   // Two views of one tab (the inspector's pane, then a pane's screen over
   // it; with one model for a session, they are of two sessions): the newer
-  // one reads, a second after the older one's last, under the same hold, and
-  // the older one draws nothing, the other-window line least of all. When
-  // the newer one goes, the older one reads again, a second later, still
-  // under the one hold the tab asked for.
+  // one reads, the hand-over's wait after the older one's last, under the
+  // same hold, and the older one draws nothing, the other-window line least
+  // of all. When the newer one goes, the older one reads again, the same
+  // wait later, still under the one hold the tab asked for.
   it("twoViewsOfOneTabHandThePaneOverWithoutTheLine", async () => {
     const { clock, locks, tab, screenIn, times, readOf } = await tabs();
     const asked = counted(locks.port()), lease = tab({ locks: asked.port });
@@ -224,8 +244,9 @@ describe("one pane view for the device, between tabs (7.8)", () => {
     expect(detail.view.get()).toEqual({ turn: "reading", drawn: { text: TEXT, cut: false }, asOf: AS_OF, line: null, elsewhere: null, canCopy: true });
     detail.setShown(false);
     expect([detail.view.get(), inspector.view.get().turn, locks.held("pane")]).toEqual([AWAY, "reading", HELD]);
-    await clock.advance(3_000);
-    expect(times.map((t, i) => [readOf[i], t - T0])).toEqual([[IDS.ares, 0], [IDS.andoria, 1_000], [IDS.andoria, 3_000], [IDS.ares, 4_500], [IDS.ares, 6_500]]);
+    await clock.advance(PANE_HANDOVER_MS + 2_000);
+    expect(times.map((t, i) => [readOf[i], t - T0])).toEqual([[IDS.ares, 0], [IDS.andoria, PANE_HANDOVER_MS], [IDS.andoria, PANE_HANDOVER_MS + 2_000],
+      [IDS.ares, 3_500 + PANE_HANDOVER_MS], [IDS.ares, 5_500 + PANE_HANDOVER_MS]]);
     expect([inspector.view.get().elsewhere, inspector.view.get().drawn, asked.asked()]).toEqual([null, { text: TEXT, cut: false }, 1]);
     inspector.setShown(false); await settle();
     expect([locks.held("pane"), clock.pending]).toEqual([FREE, 0]);
@@ -270,8 +291,8 @@ describe("one pane view for the device, between tabs (7.8)", () => {
     expect(times.map((t) => t - T0)).toEqual([0, 2_000]);                                     // a still reads
     void b.showHere(); await settle();                                                        // a real take, which c hears too
     expect([a.view.get().turn, b.view.get().turn, c.view.get()]).toEqual(["elsewhere", "reading", { ...AWAY, turn: "elsewhere", elsewhere: ELSEWHERE }]);
-    await clock.advance(1_000);
-    expect([times.map((t) => t - T0), locks.held("pane")]).toEqual([[0, 2_000, 3_000], HELD]);
+    await clock.advance(PANE_HANDOVER_MS);
+    expect([times.map((t) => t - T0), locks.held("pane")]).toEqual([[0, 2_000, 2_000 + PANE_HANDOVER_MS], HELD]);
     other.post(TAKE); await settle();                                                         // and a take from a tab that shows no pane
     expect([a.view.get().turn, b.view.get().turn, c.view.get().turn, locks.held("pane")]).toEqual(["elsewhere", "elsewhere", "elsewhere", FREE]);
   });
@@ -287,8 +308,8 @@ describe("one pane view for the device, between tabs (7.8)", () => {
     closing.close(); await settle();
     expect([b.view.get().turn, locks.held("pane")]).toEqual(["reading", HELD]);
     a.close();                                                                                // a closed page runs nothing more
-    await clock.advance(3_000);
-    expect(times.map((t) => t - T0)).toEqual([0, 1_000, 3_000]);
+    await clock.advance(PANE_HANDOVER_MS + 2_000);
+    expect(times.map((t) => t - T0)).toEqual([0, PANE_HANDOVER_MS, PANE_HANDOVER_MS + 2_000]);
   });
 });
 
@@ -307,11 +328,11 @@ describe("the lease's rule (7.8)", () => {
     expect([first.calls, first.signal()?.aborted]).toEqual([["granted 0"], false]);
     const firstSignal = first.signal();
     await lease.enter(second.viewer);
-    expect([first.calls, firstSignal?.aborted, second.calls]).toEqual([["granted 0", "refused here"], true, ["granted 1000"]]);
+    expect([first.calls, firstSignal?.aborted, second.calls]).toEqual([["granted 0", "refused here"], true, [WHOLE]]);
     await lease.takeOver(third.viewer);                                                       // Show it here in the tab that holds is as enter
-    expect([second.calls, second.signal()?.aborted, third.calls]).toEqual([["granted 1000", "refused here"], true, ["granted 1000"]]);
+    expect([second.calls, second.signal()?.aborted, third.calls]).toEqual([[WHOLE, "refused here"], true, [WHOLE]]);
     lease.leave(third.viewer);
-    expect([third.calls, third.signal()?.aborted, second.calls, first.calls]).toEqual([["granted 1000"], true, ["granted 1000", "refused here", "granted 1000"],
+    expect([third.calls, third.signal()?.aborted, second.calls, first.calls]).toEqual([[WHOLE], true, [WHOLE, "refused here", WHOLE],
       ["granted 0", "refused here"]]);
     lease.leave(first.viewer);                                                                // one that waited its turn goes: nothing changes
     expect([second.calls.length, second.signal()?.aborted, locks.held("pane")]).toEqual([3, false, HELD]);
@@ -344,43 +365,43 @@ describe("the lease's rule (7.8)", () => {
   // lock only once the promise its callback returned has settled. A viewer
   // that enters in that moment, with no turn of the loop between the leaving
   // and the entering, is no other window's: the tab asks once its own hold
-  // is free, and the viewer reads, the hand-over's second after it was
+  // is free, and the viewer reads, the hand-over's wait after it was
   // granted, since the view that let go may have read a moment before. Two
   // that enter then share the one request and its wait, one that goes again
   // before the lock is free is told nothing, and so is one whose pairing
   // ends then; the lock that comes for nobody is let go. A viewer that
-  // enters once the hold is free asks a free lock, and waits the second all
-  // the same, the tab having let go that very moment (the case after this
-  // one holds the second's two ends).
+  // enters once the hold is free asks a free lock, and waits the whole of
+  // it all the same, the tab having let go that very moment (the case after
+  // this one holds the gap's two ends).
   it("aViewerThatEntersAsItsOwnTabLetsGoIsGrantedOnceTheLockIsFree", async () => {
     const { locks, tab } = await tabs();
     const asked = counted(locks.port()), lease = tab({ locks: asked.port }), first = viewer(), second = viewer(), third = viewer();
     await lease.enter(first.viewer);
     lease.leave(first.viewer);
     await lease.enter(second.viewer);                                                         // the tab's own hold is still on its way out
-    expect([first.calls, first.signal()?.aborted, second.calls, asked.asked(), locks.held("pane")]).toEqual([["granted 0"], true, ["granted 1000"], 2, HELD]);
+    expect([first.calls, first.signal()?.aborted, second.calls, asked.asked(), locks.held("pane")]).toEqual([["granted 0"], true, [WHOLE], 2, HELD]);
     lease.leave(second.viewer);
     void lease.enter(second.viewer); void lease.enter(third.viewer); await settle();
-    expect([second.calls, third.calls, asked.asked(), locks.held("pane")]).toEqual([["granted 1000", "refused here"], ["granted 1000"], 3, HELD]);
+    expect([second.calls, third.calls, asked.asked(), locks.held("pane")]).toEqual([[WHOLE, "refused here"], [WHOLE], 3, HELD]);
     lease.leave(second.viewer); lease.leave(third.viewer);
     void lease.enter(second.viewer); lease.leave(second.viewer); await settle();              // gone again before the lock was free
     expect([second.calls.length, third.signal()?.aborted, asked.asked(), locks.held("pane")]).toEqual([2, true, 4, FREE]);
     await lease.enter(third.viewer);                                                          // the lock is free by now: asked, and granted with the wait still
     lease.leave(third.viewer);
     void lease.enter(second.viewer); lease.stop(); await settle();                            // the pairing ends before the lock was free
-    expect([second.calls.length, third.calls, locks.held("pane")]).toEqual([2, ["granted 1000", "granted 1000"], FREE]);
+    expect([second.calls.length, third.calls, locks.held("pane")]).toEqual([2, [WHOLE, WHOLE], FREE]);
   });
 
   // The tab remembers when it last let the lock go (C3.2: never two captures
   // of the device within a second, whoever read last). A viewer that enters
-  // within a second of that moment finds the lock free and is granted it
-  // with the hand-over's wait all the same: the view that let go may have
-  // read a moment before it went. At the second's end, and after it, a
-  // viewer granted a free lock reads at once. A tab whose pane another
-  // window took has let the lock go too. What the tab cannot know is left
-  // as it was: a tab that did not hold reads at once under a lock it finds
-  // free, however lately another window let it go.
-  it("aViewerThatEntersWithinASecondOfItsTabsLettingGoWaitsTheHandOversSecond", async () => {
+  // within the hand-over's wait of that moment finds the lock free and is
+  // granted it with what is left of that wait: the view that let go may have
+  // read a moment before it went, and no longer ago. At the wait's end, and
+  // after it, a viewer granted a free lock reads at once. A tab whose pane
+  // another window took has let the lock go too. What the tab cannot know is
+  // left as it was: a tab that did not hold reads at once under a lock it
+  // finds free, however lately another window let it go.
+  it("aViewerThatEntersWithinTheGapOfItsTabsLettingGoWaitsOutItsRest", async () => {
     const { clock, locks, tab } = await tabs();
     const lease = tab(), other = tab(), first = viewer(), second = viewer(), third = viewer(), fourth = viewer(), there = viewer();
     await lease.enter(first.viewer);
@@ -388,30 +409,97 @@ describe("the lease's rule (7.8)", () => {
     lease.leave(first.viewer); await settle();                                                // let go at 2,100, and free by now
     expect([first.calls, locks.held("pane")]).toEqual([["granted 0"], FREE]);
     await clock.advance(PANE_HANDOVER_MS - 1);
-    await lease.enter(second.viewer);                                                         // 999 ms after: inside the second
-    expect([second.calls, locks.held("pane")]).toEqual([["granted 1000"], HELD]);
-    lease.leave(second.viewer); await settle();                                               // let go again, at 3,099
+    await lease.enter(second.viewer);                                                         // 1 ms short of the gap: that 1 ms is waited
+    expect([second.calls, locks.held("pane")]).toEqual([["granted 1"], HELD]);
+    lease.leave(second.viewer); await settle();                                               // let go again
     await clock.advance(PANE_HANDOVER_MS);
-    await lease.enter(third.viewer);                                                          // the second has passed
+    await lease.enter(third.viewer);                                                          // the gap has passed
     expect(third.calls).toEqual(["granted 0"]);
-    void other.takeOver(there.viewer); await settle();                                        // another window takes the pane: this tab lets go, at 4,099
-    expect([third.calls, third.signal()?.aborted, there.calls]).toEqual([["granted 0", "refused elsewhere"], true, ["refused elsewhere", "granted 1000"]]);
+    void other.takeOver(there.viewer); await settle();                                        // another window takes the pane: this tab lets go
+    expect([third.calls, third.signal()?.aborted, there.calls]).toEqual([["granted 0", "refused elsewhere"], true, ["refused elsewhere", WHOLE]]);
     await clock.advance(PANE_HANDOVER_MS - 1);
-    other.leave(there.viewer); await settle();                                                // and leaves it 999 ms later
+    other.leave(there.viewer); await settle();                                                // and leaves it 1 ms short of the gap later
     expect(locks.held("pane")).toEqual(FREE);
-    await other.enter(there.viewer);                                                          // itself again, at the moment it let go
-    expect(there.calls.at(-1)).toBe("granted 1000");
+    await other.enter(there.viewer);                                                          // itself again, at the moment it let go: the whole of it
+    expect(there.calls.at(-1)).toBe(WHOLE);
     other.leave(there.viewer); await settle();
     lease.leave(third.viewer);
-    await lease.enter(fourth.viewer);                                                         // the first tab, 999 ms after ITS letting go: it cannot know of the other's
-    expect([fourth.calls, locks.held("pane")]).toEqual([["granted 1000"], HELD]);
+    await lease.enter(fourth.viewer);                                                         // the first tab, 1 ms short of the gap after ITS letting go: it cannot know of the other's
+    expect([fourth.calls, locks.held("pane")]).toEqual([["granted 1"], HELD]);
     lease.leave(fourth.viewer); await settle();
     await clock.advance(PANE_HANDOVER_MS);
     other.leave(there.viewer);
-    await other.enter(there.viewer); other.leave(there.viewer); await settle();               // the other window reads at 6,098, and goes
+    await other.enter(there.viewer); other.leave(there.viewer); await settle();               // the other window reads at once, and goes
     expect(there.calls.at(-1)).toBe("granted 0");
-    await lease.enter(fourth.viewer);                                                         // the first tab let go a second ago: it reads at once, on the other's heels
+    await lease.enter(fourth.viewer);                                                         // the first tab let go a gap ago: it reads at once, on the other's heels
     expect([fourth.calls.at(-1), locks.held("pane")]).toEqual(["granted 0", HELD]);
+  });
+
+  // P1 of the fix wave: a lease counts its own making as a letting go. The
+  // document before this one, the page before a reload among them, can have
+  // read no later than the moment this lease was made, so a viewer of a page
+  // just loaded waits what is left of the gap since then, and reads at once
+  // only when the whole of it has passed.
+  it("aLeaseJustMadeWaitsOutTheGapBeforeItsFirstRead", async () => {
+    for (const [after, wait] of [[0, PANE_HANDOVER_MS], [400, PANE_HANDOVER_MS - 400], [PANE_HANDOVER_MS - 1, 1], [PANE_HANDOVER_MS, 0], [PANE_HANDOVER_MS + 5_000, 0]] as const) {
+      const { clock, locks, tab } = await tabs();
+      const lease = tab({ justLoaded: true }), only = viewer();
+      await clock.advance(after);
+      await lease.enter(only.viewer);
+      expect([only.calls, locks.held("pane")], String(after)).toEqual([["granted " + String(wait)], HELD]);
+    }
+  });
+
+  // A pane left and the next opened a second later, as the inspector's rest
+  // has it (INSPECTOR_REST_MS): the lock is free, and the viewer waits only
+  // what is left of the gap since the tab let go, a quarter second, not a
+  // whole hand-over more.
+  it("aPaneOpenedAfterAnotherWasLeftWaitsOnlyTheRest", async () => {
+    const { clock, locks, tab } = await tabs();
+    const lease = tab(), first = viewer(), second = viewer(), third = viewer();
+    await lease.enter(first.viewer);
+    await clock.advance(2_100);
+    lease.leave(first.viewer); await settle();                                                // left at T
+    expect(locks.held("pane")).toEqual(FREE);
+    await clock.advance(1_000);
+    await lease.enter(second.viewer);                                                         // the next enters at T + 1,000
+    expect(second.calls).toEqual(["granted " + String(PANE_HANDOVER_MS - 1_000)]);
+    expect(PANE_HANDOVER_MS - 1_000).toBe(250);
+    lease.leave(second.viewer); await settle();
+    await lease.enter(third.viewer);                                                          // and one that enters the moment the tab let go, the whole of it
+    expect(third.calls).toEqual([WHOLE]);
+  });
+
+  // A clock that was set back since the tab let go says nothing of how long
+  // ago that was: the viewer waits the whole hand-over, and never longer.
+  it("aClockSetBackWaitsTheWholeHandOver", async () => {
+    const { clock, locks } = await tabs();
+    let back = 0;
+    const lease = new PaneLease({ locks: locks.port(), channel: new TestChannel().port(), now: () => clock.now() - back });
+    await clock.advance(10 * PANE_HANDOVER_MS);
+    const first = viewer(), second = viewer();
+    await lease.enter(first.viewer);
+    expect(first.calls).toEqual(["granted 0"]);
+    lease.leave(first.viewer); await settle();                                                // let go at 12,500
+    back = 60_000;                                                                            // the clock now reads a minute before that
+    await lease.enter(second.viewer);
+    expect([second.calls, locks.held("pane")]).toEqual([[WHOLE], HELD]);
+    // And a clock that reads no number waits the whole of it too: nothing is read at once on its word.
+    lease.leave(second.viewer); await settle();
+    back = Number.NaN;
+    const third = viewer();
+    await lease.enter(third.viewer);
+    expect(third.calls).toEqual([WHOLE]);
+  });
+
+  // The hand-over is hera's second for a device's captures (the gateway's
+  // limits.py: PANE_GAP_PER_MINUTE = 60, a bucket of one, so one capture a
+  // second) and a margin over it: two requests sent exactly a second apart
+  // can reach hera less than a second apart.
+  it("theHandOverIsLongerThanHerasSecond", () => {
+    const HERAS_GAP_MS = 60_000 / 60;
+    expect(PANE_HANDOVER_MS).toBeGreaterThan(HERAS_GAP_MS);
+    expect(PANE_HANDOVER_MS).toBe(1_250);
   });
 
   // E23 keeps `elsewhere` for a view of another window, and it stays true
@@ -426,7 +514,7 @@ describe("the lease's rule (7.8)", () => {
     expect([there.calls, locks.held("pane")]).toEqual([["refused elsewhere"], HELD]);
     lease.leave(first.viewer);
     await lease.enter(second.viewer); await settle();
-    expect([second.calls, there.calls, locks.held("pane")]).toEqual([["refused elsewhere"], ["refused elsewhere", "granted 1000"], HELD]);
+    expect([second.calls, there.calls, locks.held("pane")]).toEqual([["refused elsewhere"], ["refused elsewhere", WHOLE], HELD]);
   });
 
   // Show it here in that moment waits for the lock as a take-over does, and
@@ -437,7 +525,7 @@ describe("the lease's rule (7.8)", () => {
     await lease.enter(first.viewer);
     lease.leave(first.viewer);
     await lease.takeOver(second.viewer);
-    expect([second.calls.at(-1), second.signal()?.aborted, asked.asked(), locks.held("pane")]).toEqual(["granted 1000", false, 2, HELD]);
+    expect([second.calls.at(-1), second.signal()?.aborted, asked.asked(), locks.held("pane")]).toEqual([WHOLE, false, 2, HELD]);
   });
 
   // Rule 3: a take-over posts the take and waits for the lock, and until it
@@ -455,9 +543,9 @@ describe("the lease's rule (7.8)", () => {
     void lease.takeOver(second.viewer); void lease.takeOver(second.viewer); await settle();
     expect([first.calls, second.calls, heard, asked.asked(), locks.held("pane")]).toEqual([["refused elsewhere"], ["refused elsewhere"], [TAKE, TAKE, TAKE], 1, HELD]);
     holding.leave(holder.viewer); await settle();
-    expect([first.calls, second.calls, locks.held("pane")]).toEqual([["refused elsewhere", "refused here"], ["refused elsewhere", "granted 1000"], HELD]);
+    expect([first.calls, second.calls, locks.held("pane")]).toEqual([["refused elsewhere", "refused here"], ["refused elsewhere", WHOLE], HELD]);
     lease.leave(second.viewer);
-    expect([first.calls.at(-1), asked.asked(), locks.held("pane")]).toEqual(["granted 1000", 1, HELD]);
+    expect([first.calls.at(-1), asked.asked(), locks.held("pane")]).toEqual([WHOLE, 1, HELD]);
     lease.leave(first.viewer); await settle();
     expect(locks.held("pane")).toEqual(FREE);
   });
@@ -474,7 +562,7 @@ describe("the lease's rule (7.8)", () => {
     expect([only.calls, heard, free.asked(), locks.held("pane")]).toEqual([["granted 0"], [], 1, HELD]);
     const asked = counted(locks.port()), lease = tab({ locks: asked.port }), late = viewer();
     void lease.enter(late.viewer); void lease.takeOver(late.viewer); await settle();
-    expect([late.calls, heard, asked.asked()]).toEqual([["refused elsewhere", "granted 1000"], [TAKE], 2]);
+    expect([late.calls, heard, asked.asked()]).toEqual([["refused elsewhere", WHOLE], [TAKE], 2]);
     expect([only.calls, only.signal()?.aborted, locks.held("pane")]).toEqual([["granted 0", "refused elsewhere"], true, HELD]);
   });
 
@@ -491,7 +579,7 @@ describe("the lease's rule (7.8)", () => {
     await lease.enter(newer.viewer);
     expect([taking.calls, newer.calls, asked.asked()]).toEqual([["refused elsewhere"], ["refused elsewhere"], 1]);
     holding.leave(holder.viewer); await settle();
-    expect([taking.calls, newer.calls, locks.held("pane")]).toEqual([["refused elsewhere", "refused here"], ["refused elsewhere", "granted 1000"], HELD]);
+    expect([taking.calls, newer.calls, locks.held("pane")]).toEqual([["refused elsewhere", "refused here"], ["refused elsewhere", WHOLE], HELD]);
   });
 
   // Rule 4, for every viewer of the tab that hears the take: the holder's
@@ -503,7 +591,7 @@ describe("the lease's rule (7.8)", () => {
     await lease.enter(under.viewer); await lease.enter(top.viewer);
     void tab().takeOver(there.viewer); await settle();
     expect([under.calls, top.calls, top.signal()?.aborted, there.calls, locks.held("pane")]).toEqual([["granted 0", "refused here", "refused elsewhere"],
-      ["granted 1000", "refused elsewhere"], true, ["refused elsewhere", "granted 1000"], HELD]);
+      [WHOLE, "refused elsewhere"], true, ["refused elsewhere", WHOLE], HELD]);
   });
 
   // E4: what a viewer throws is handed to `onFault` and stops nothing. The
@@ -514,16 +602,16 @@ describe("the lease's rule (7.8)", () => {
     const lease = tab(), failing = viewer("refused"), next = viewer(), there = viewer(), last = viewer("granted");
     await lease.enter(failing.viewer);
     await lease.enter(next.viewer);                                                           // `refused("here")` throws
-    expect([failing.calls, next.calls, faults, locks.held(LOCK_PANE)]).toEqual([["granted 0", "refused here"], ["granted 1000"], [failing.thrown], HELD]);
+    expect([failing.calls, next.calls, faults, locks.held(LOCK_PANE)]).toEqual([["granted 0", "refused here"], [WHOLE], [failing.thrown], HELD]);
     const other = tab();
     void other.takeOver(there.viewer); await settle();                                        // `refused("elsewhere")` throws
-    expect([failing.calls.at(-1), next.calls, there.calls, faults, locks.held(LOCK_PANE)]).toEqual(["refused elsewhere", ["granted 1000", "refused elsewhere"],
-      ["refused elsewhere", "granted 1000"], [failing.thrown, failing.thrown], HELD]);
+    expect([failing.calls.at(-1), next.calls, there.calls, faults, locks.held(LOCK_PANE)]).toEqual(["refused elsewhere", [WHOLE, "refused elsewhere"],
+      ["refused elsewhere", WHOLE], [failing.thrown, failing.thrown], HELD]);
     other.leave(there.viewer); await settle();
     expect(locks.held(LOCK_PANE)).toEqual(FREE);
     await other.enter(last.viewer);                                                           // `granted` throws: the tab holds for it all the same
     // With the hand-over's wait: the tab let the lock go that very moment.
-    expect([last.calls, faults.at(-1), faults.length, locks.held(LOCK_PANE)]).toEqual([["granted 1000"], last.thrown, 3, HELD]);
+    expect([last.calls, faults.at(-1), faults.length, locks.held(LOCK_PANE)]).toEqual([[WHOLE], last.thrown, 3, HELD]);
     other.leave(last.viewer); await settle();
     expect([last.signal()?.aborted, locks.held(LOCK_PANE)]).toEqual([true, FREE]);
   });
@@ -535,7 +623,8 @@ describe("the lease's rule (7.8)", () => {
     const lease = new PaneLease({ locks: locks.port(), channel: channel.port(), now: clock.now, onFault: () => { throw new Error("a sink that throws"); } });
     const failing = viewer("refused"), next = viewer("granted");
     await lease.enter(failing.viewer); await lease.enter(next.viewer);
-    expect([failing.calls, next.calls, locks.held(LOCK_PANE)]).toEqual([["granted 0", "refused here"], ["granted 1000"], HELD]);
+    // The lease was made this moment, so its first viewer waits the whole hand-over too.
+    expect([failing.calls, next.calls, locks.held(LOCK_PANE)]).toEqual([[WHOLE, "refused here"], [WHOLE], HELD]);
     channel.port().post(TAKE); await settle();
     expect([failing.calls.at(-1), next.calls.at(-1), next.signal()?.aborted, locks.held(LOCK_PANE)]).toEqual(["refused elsewhere", "refused elsewhere", true, FREE]);
   });
@@ -622,8 +711,8 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
 
   // E22: a purge is as a hiding. The text is dropped, the run ends, the
   // lease is left, and the view reads again only once it is shown again:
-  // here a second after the purge, so at once, the tab's letting go being
-  // that old (a view shown again within the second is the case after this).
+  // here a hand-over's wait after the purge, so at once, the tab's letting
+  // go being that old (a view shown again within it is the case after this).
   it("aPurgeDropsTheTextEndsTheRunAndLeavesTheLease", async () => {
     const { clock, locks, tab, screenIn, times } = await tabs();
     const a = screenIn(tab());
@@ -646,9 +735,9 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
   // touch, a screen that is told twice) asks while its own tab's hold is
   // still on its way out: it reads again, and never draws the other-window
   // line in the only window there is. Its first read comes the hand-over's
-  // second after it was shown again, so never within a second of the read
-  // it made itself a moment before (C3.2): here 100 ms before, and at the
-  // very moment of the purge.
+  // wait after it was shown again, so never within a second of the read it
+  // made itself a moment before (C3.2): here 100 ms before, and at the very
+  // moment of the purge.
   it("aViewHiddenAndShownInOneTurnReadsAgainWithoutTheLine", async () => {
     const { clock, locks, tab, screenIn, times } = await tabs();
     const a = screenIn(tab());
@@ -657,16 +746,16 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     a.setShown(false); a.setShown(true); await settle();
     expect([a.view.get().turn, a.view.get().elsewhere, locks.held("pane")]).toEqual(["reading", null, HELD]);
     await clock.advance(PANE_HANDOVER_MS - 1);
-    expect([a.view.get().drawn, times.map((t) => t - T0)]).toEqual([null, [0, 2_000]]);       // nothing inside the second
+    expect([a.view.get().drawn, times.map((t) => t - T0)]).toEqual([null, [0, 2_000]]);       // nothing inside the wait
     await clock.advance(1);
     expect([a.view.get().turn, a.view.get().drawn, a.view.get().elsewhere]).toEqual(["reading", { text: TEXT, cut: false }, null]);
-    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 3_100]);
+    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 2_100 + PANE_HANDOVER_MS]);
     a.purged(); a.setShown(true); await settle();                                             // and after a purge
     expect([a.view.get().turn, a.view.get().elsewhere, locks.held("pane")]).toEqual(["reading", null, HELD]);
     await clock.advance(PANE_HANDOVER_MS - 1);
-    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 3_100]);
+    expect(times.map((t) => t - T0)).toEqual([0, 2_000, 2_100 + PANE_HANDOVER_MS]);
     await clock.advance(1);
-    expect([a.view.get().drawn, times.map((t) => t - T0)]).toEqual([{ text: TEXT, cut: false }, [0, 2_000, 3_100, 4_100]]);
+    expect([a.view.get().drawn, times.map((t) => t - T0)]).toEqual([{ text: TEXT, cut: false }, [0, 2_000, 2_100 + PANE_HANDOVER_MS, 2_100 + 2 * PANE_HANDOVER_MS]]);
     a.close(); await settle();
     expect([locks.held("pane"), clock.pending]).toEqual([FREE, 0]);
   });
@@ -674,8 +763,8 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
   // One session's screen closed and another's shown in one turn, in one tab
   // (the inspector following the selection, a pane's screen replaced by the
   // next): the second reads, and draws no other-window line. Its first read
-  // comes the hand-over's second after it was shown, so never within a
-  // second of the first screen's last, 100 ms before (C3.2).
+  // comes the hand-over's wait after it was shown, so never within a second
+  // of the first screen's last, 100 ms before (C3.2).
   it("aScreenClosedAndAnotherShownInOneTurnHandsThePaneOnWithoutTheLine", async () => {
     const { clock, locks, tab, screenIn, times, readOf } = await tabs();
     const lease = tab(), a = screenIn(lease), b = screenIn(lease, IDS.andoria, () => "andoria-08");
@@ -684,10 +773,10 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     a.close(); b.setShown(true); await settle();
     expect([a.view.get(), b.view.get().turn, b.view.get().elsewhere, locks.held("pane")]).toEqual([AWAY, "reading", null, HELD]);
     await clock.advance(PANE_HANDOVER_MS - 1);
-    expect([b.view.get().drawn, times.map((t) => t - T0)]).toEqual([null, [0, 2_000]]);       // nothing inside the second
+    expect([b.view.get().drawn, times.map((t) => t - T0)]).toEqual([null, [0, 2_000]]);       // nothing inside the wait
     await clock.advance(1);
     expect([b.view.get().turn, b.view.get().drawn, b.view.get().elsewhere]).toEqual(["reading", { text: TEXT, cut: false }, null]);
-    expect(times.map((t, i) => [readOf[i], t - T0])).toEqual([[IDS.ares, 0], [IDS.ares, 2_000], [IDS.andoria, 3_100]]);
+    expect(times.map((t, i) => [readOf[i], t - T0])).toEqual([[IDS.ares, 0], [IDS.ares, 2_000], [IDS.andoria, 2_100 + PANE_HANDOVER_MS]]);
     b.close(); await settle();
     expect([locks.held("pane"), clock.pending]).toEqual([FREE, 0]);
   });
@@ -696,10 +785,10 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
   // (Back from a pane and the next row's pane; the detail taking the pane
   // the inspector showed, in an effect after the drawing in which the
   // inspector's view went): the lock is free by then, and the second view
-  // reads the hand-over's second after it was shown all the same, so never
-  // within a second of the first view's last read, 100 ms before it went
-  // (C3.2). Shown a second or more after the first went, a view reads at
-  // once.
+  // reads once what is left of the hand-over's wait since the first went has
+  // passed, so never within a second of the first view's last read, 100 ms
+  // before it went (C3.2), and no later than that. Shown the whole wait or
+  // more after the first went, a view reads at once.
   it("aScreenClosedAndAnotherShownAMomentLaterNeverReadsWithinTheSecond", async () => {
     const { clock, locks, tab, screenIn, times, readOf } = await tabs();
     const lease = tab(), a = screenIn(lease), b = screenIn(lease, IDS.andoria, () => "andoria-08"), c = screenIn(lease);
@@ -710,17 +799,38 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     await clock.advance(300);
     b.setShown(true); await settle();                                                         // 300 ms after the first went
     expect([b.view.get().turn, b.view.get().elsewhere, b.view.get().drawn, locks.held("pane")]).toEqual(["reading", null, null, HELD]);
-    await clock.advance(PANE_HANDOVER_MS - 1);
-    expect(times.map((t) => t - T0)).toEqual([0, 2_000]);                                     // nothing inside the second
+    await clock.advance(PANE_HANDOVER_MS - 300 - 1);
+    expect(times.map((t) => t - T0)).toEqual([0, 2_000]);                                     // nothing inside the wait
     await clock.advance(1);
-    expect([b.view.get().drawn, times.map((t, i) => [readOf[i], t - T0])]).toEqual([{ text: TEXT, cut: false }, [[IDS.ares, 0], [IDS.ares, 2_000], [IDS.andoria, 3_400]]]);
+    expect([b.view.get().drawn, times.map((t, i) => [readOf[i], t - T0])]).toEqual([{ text: TEXT, cut: false },
+      [[IDS.ares, 0], [IDS.ares, 2_000], [IDS.andoria, 2_100 + PANE_HANDOVER_MS]]]);
     b.close(); await settle();
     await clock.advance(PANE_HANDOVER_MS);
-    c.setShown(true); await settle();                                                         // a second after the second went: at once
-    expect([c.view.get().drawn, times.at(-1)]).toEqual([{ text: TEXT, cut: false }, T0 + 4_400]);
+    c.setShown(true); await settle();                                                         // the whole wait after the second went: at once
+    expect([c.view.get().drawn, times.at(-1)]).toEqual([{ text: TEXT, cut: false }, T0 + 2_100 + 2 * PANE_HANDOVER_MS]);
     const at = times.map((t) => t - T0);
     expect(at.slice(1).map((t, i) => t - (at[i] ?? 0)).filter((gap) => gap < PANE_HANDOVER_MS)).toEqual([]);
     c.close(); await settle();
+    expect([locks.held("pane"), clock.pending]).toEqual([FREE, 0]);
+  });
+
+  // P1 of the fix wave, as a screen meets it: the view of a page just loaded,
+  // a reload on an open pane among them, holds the lock at once and reads no
+  // sooner than the hand-over's wait after its lease was made, since the
+  // document before it may have read until that moment.
+  it("aPageJustLoadedReadsItsFirstPaneAHandOverAfterItsLeaseWasMade", async () => {
+    const { clock, locks, tab, screenIn, times } = await tabs();
+    const a = screenIn(tab({ justLoaded: true }));
+    await clock.advance(200);
+    a.setShown(true); await settle();                                                         // the pane's screen is drawn 200 ms after the page loaded
+    expect([a.view.get().turn, a.view.get().drawn, a.view.get().elsewhere, locks.held("pane")]).toEqual(["reading", null, null, HELD]);
+    await clock.advance(PANE_HANDOVER_MS - 200 - 1);
+    expect(times).toEqual([]);                                                                // nothing inside the wait
+    await clock.advance(1);
+    expect([a.view.get().drawn, times.map((t) => t - T0)]).toEqual([{ text: TEXT, cut: false }, [PANE_HANDOVER_MS]]);
+    await clock.advance(2_000);
+    expect(times.map((t) => t - T0)).toEqual([PANE_HANDOVER_MS, PANE_HANDOVER_MS + 2_000]);
+    a.close(); await settle();
     expect([locks.held("pane"), clock.pending]).toEqual([FREE, 0]);
   });
 
