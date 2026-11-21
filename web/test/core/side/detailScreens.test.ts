@@ -32,7 +32,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { describe, expect, it } from "vitest";
-import { aboveOpenItems, aboveStewardsControls, detailAskedBy, detailDoing, detailHeading, detailRow, detailTitle, keyTargetOf, lastResponseView, openItemsOf,
+import { aboveOpenItems, aboveStewardsControls, detailAskedBy, detailDoing, detailHeading, detailRow, keyTargetOf, lastResponseView, openItemsOf,
   paneSessionOf, paneTitleIsPositron, positronTitled, shownConductor, shownLine, shownSession, stewardShown, titleIsPositron, topicShown }
   from "../../../src/core/side/detailScreens";
 import type { DetailDoing } from "../../../src/core/side/detailScreens";
@@ -208,6 +208,24 @@ function copyRow(model: FleetModel, id: string, clock: TestClock): FleetRow {
   return sessionRow({ session: copy, host: model.host(copy.host), read: null, readAt: null, clock: held, timeZone: LA });
 }
 
+// A model that shows nix-steward's detail over the sample fleet, with `edit`
+// made to the steward's STATUS as hera serves it.
+async function nixWith(edit: (status: Raw) => void = () => undefined): Promise<FleetModel> {
+  const { f, model } = await fleetFixture();
+  scriptFleet(f);
+  f.on("GET", FLEET, () => ({ status: 200, json: fleetBody("fleet-full", (raw) => {
+    const nix = rowsOf(raw, "conductors").find((one) => one.name === "nix-steward");
+    if (nix === undefined) throw new Error("the sample fleet lists no nix-steward");
+    edit((nix.steward as Raw).status as Raw);
+  }) }));
+  await model.show(NIX);
+  return model;
+}
+
+// The key of what stands over the write controls of nix-steward's detail as its screen tells it at `nowMs`, and the STATUS line drawn then.
+const keyAt = (model: FleetModel, nowMs: number): string => aboveStewardsControls(shownLine(model, NIX), stewardShown(model, "nix-steward", nowMs, LA));
+const lineAt = (model: FleetModel, nowMs: number): string | undefined => stewardShown(model, "nix-steward", nowMs, LA).row?.line;
+
 describe("FleetDetailScreenTests.swift", () => {
   // A frame brings a snapshot 28 s on between two reads of the detail, on a
   // hera whose snapshot's `at` and listings follow the clock: the detail's
@@ -338,50 +356,48 @@ describe("FleetDetailScreenTests.swift", () => {
     expect(shownConductor(model, "no-such")).toBeNull();
   });
 
-  // The plan's lines, then the Swift's. One rule for both details:
-  // `Positron item` while the fleet has not said which the session is, as
-  // with no model, before the first snapshot and after a purge, and for a
-  // Positron session; else the name, a session's title, or its id when it
-  // has none, and a steward's own name.
+  // The plan's lines, then the Swift's, each read as `titleIsPositron`
+  // reads it: the Swift's `detailTitle` gave a title that named the session,
+  // and no title of this page ever holds a session's title (the fix wave's
+  // m27), so what is carried is its one judgement. One rule for both
+  // details: the page's title names nothing of the session while the fleet
+  // has not said which the session is, as with no model, before the first
+  // snapshot and after a purge, and for a Positron session; else it may, for
+  // a session with a title or with none, and for a steward by its own name.
   it("aDetailsTitleIsPositronItemUntilTheFleetSaysOtherwise", async () => {
     const { f, model } = await fleetFixture(); scriptFleet(f);
-    expect(detailTitle({ type: "session", id: IDS.ares }, null)).toBe("Positron item");
-    expect(detailTitle({ type: "session", id: IDS.ares }, model)).toBe("Positron item");            // nothing read yet
-    expect(detailTitle({ type: "steward", name: "nix-steward" }, model)).toBe("Positron item");
+    expect(titleIsPositron({ type: "session", id: IDS.ares }, null)).toBe(true);
+    expect(titleIsPositron({ type: "session", id: IDS.ares }, model)).toBe(true);                   // nothing read yet
+    expect(titleIsPositron({ type: "steward", name: "nix-steward" }, model)).toBe(true);
     await model.show({ type: "fleet" });
-    expect(detailTitle({ type: "session", id: IDS.ares }, model)).toBe("ares-pipeline");
-    expect(detailTitle({ type: "session", id: IDS.positron }, model)).toBe("Positron item");        // its title stands in the content, never in the title
-    expect(detailTitle({ type: "steward", name: "nix-steward" }, model)).toBe("nix-steward");
-    expect([detailTitle({ type: "fleet" }, model), detailTitle({ type: "topic", channel: "nix-config" }, model)]).toEqual(["Fleet", "+nix-config"]);
-    expect([titleIsPositron({ type: "session", id: IDS.positron }, model), titleIsPositron({ type: "session", id: IDS.ares }, model)]).toEqual([true, false]);
+    expect(titleIsPositron({ type: "session", id: IDS.ares }, model)).toBe(false);
+    expect(titleIsPositron({ type: "session", id: IDS.positron }, model)).toBe(true);               // its title stands in the content, never in the title
+    expect(titleIsPositron({ type: "steward", name: "nix-steward" }, model)).toBe(false);
+    expect([titleIsPositron({ type: "fleet" }, model), titleIsPositron({ type: "topic", channel: "nix-config" }, model)]).toEqual([false, false]);
     model.forget();
-    expect(detailTitle({ type: "session", id: IDS.ares }, model)).toBe("Positron item");            // after every purge, until the fleet is read again
+    expect(titleIsPositron({ type: "session", id: IDS.ares }, model)).toBe(true);                   // after every purge, until the fleet is read again
 
     const s = await fleetFixture(), h = hera(s.f, s.clock);
     const ares = session(IDS.ares), positron = session(IDS.positron);
-    for (const what of [ares, positron, NIX]) {
-      expect(detailTitle(what, null), JSON.stringify(what)).toBe("Positron item");
-      expect(detailTitle(what, s.model), JSON.stringify(what)).toBe("Positron item");               // no snapshot is held
-      expect([titleIsPositron(what, null), titleIsPositron(what, s.model)], JSON.stringify(what)).toEqual([true, true]);
-    }
+    for (const what of [ares, positron, NIX])
+      expect([titleIsPositron(what, null), titleIsPositron(what, s.model)], JSON.stringify(what)).toEqual([true, true]);   // no model, and no snapshot held
     await s.model.refresh();
-    expect([detailTitle(ares, s.model), detailTitle(positron, s.model), detailTitle(NIX, s.model)]).toEqual(["ares-pipeline", "Positron item", "nix-steward"]);
-    expect(detailTitle(session(NOBODY), s.model)).toBe("Positron item");                            // not listed: not known
-    expect(detailTitle({ type: "steward", name: "quiet-steward" }, s.model)).toBe("quiet-steward"); // a steward with no session listed
-    expect([titleIsPositron(NIX, s.model), titleIsPositron(session(NOBODY), s.model)]).toEqual([false, true]);
-    // A session with no title reads its id; and the steward's session turned Positron.
+    expect([titleIsPositron(ares, s.model), titleIsPositron(positron, s.model), titleIsPositron(NIX, s.model)]).toEqual([false, true, false]);
+    expect(titleIsPositron(session(NOBODY), s.model)).toBe(true);                                   // not listed: not known
+    expect(titleIsPositron({ type: "steward", name: "quiet-steward" }, s.model)).toBe(false);       // a steward with no session listed
+    // A session with no title is no Positron one for that; and the steward's session turned Positron.
     h.setFleet(fleetBody("fleet-full", (raw) => {
       rowOf(raw, IDS.ares).title = null;
       rowOf(raw, IDS.steward).positron = true;
     }));
     await s.model.refresh();
-    expect(s.model.session(IDS.steward)?.positron).toBe(true);
-    expect([detailTitle(ares, s.model), detailTitle(NIX, s.model), titleIsPositron(NIX, s.model)]).toEqual([IDS.ares, "Positron item", true]);
+    expect([s.model.session(IDS.steward)?.positron, s.model.session(IDS.ares)?.title]).toEqual([true, null]);
+    expect([titleIsPositron(ares, s.model), titleIsPositron(NIX, s.model)]).toEqual([false, true]);
     s.model.forget();
-    for (const what of [ares, NIX]) expect(detailTitle(what, s.model), JSON.stringify(what)).toBe("Positron item");   // after a purge
-    expect(detailTitle({ type: "topic", channel: "nix-config" }, s.model)).toBe("+nix-config");
-    expect([detailTitle({ type: "fleet" }, null), titleIsPositron({ type: "fleet" }, null), titleIsPositron({ type: "topic", channel: "nix-config" }, null)])
-      .toEqual(["Fleet", false, false]);
+    for (const what of [ares, NIX]) expect(titleIsPositron(what, s.model), JSON.stringify(what)).toBe(true);   // after a purge
+    // The Fleet's own and a topic's name no session, with a model or with none, held or purged.
+    expect([titleIsPositron({ type: "topic", channel: "nix-config" }, s.model), titleIsPositron({ type: "fleet" }, null), titleIsPositron({ type: "topic", channel: "nix-config" }, null)])
+      .toEqual([false, false, false]);
   });
 
   // A detail shows why its own last read failed; and, while no snapshot is
@@ -557,7 +573,7 @@ describe("the plan's own cases", () => {
     h.drops(IDS.andoria);
     await model.refresh();
     expect([model.session(IDS.andoria), model.state.get().sessionDetails.has(IDS.andoria)]).toEqual([null, true]);
-    expect(detailTitle(session(IDS.andoria), model)).toBe("ledger-semantics");
+    expect([titleIsPositron(session(IDS.andoria), model), detailRow(model, IDS.andoria, clock.now(), LA)?.title]).toEqual([false, "ledger-semantics"]);
     expect(keyTargetOf(model, session(IDS.andoria))).toEqual({ chatSession: IDS.andoria, positron: false, pane: { sessionId: IDS.andoria, host: "andoria-08" } });
     expect(openItemsOf(model, session(IDS.andoria))).toEqual([]);
   });
@@ -625,7 +641,7 @@ describe("the plan's own cases", () => {
     if (snapshot === null || conductor === null || held === null) throw new Error("the sample steward is not held");
     const status = conductorRow({ conductor, session: s.model.session(IDS.steward), host: s.model.host("hera"), sources: snapshot.sources, scannerLastPassAt: null,
       clock: held, timeZone: LA });
-    const steward = { line: shownLine(s.model, NIX), row: status, doing: null, statusLine: status.line, purpose: conductor.steward?.purpose ?? null };
+    const steward = { line: shownLine(s.model, NIX), row: status, doing: null, statusLine: status.still, purpose: conductor.steward?.purpose ?? null };
     expect([status.word, status.reason, steward.purpose?.slice(0, 22)]).toEqual(["Needs you", "1 waiting on you", "Keep nix-config's pins"]);
     expect(aboveOpenItems(steward)).not.toBe(aboveOpenItems({ ...steward, purpose: null }));
     expect(aboveOpenItems(steward)).not.toBe(aboveOpenItems({ ...steward, row: { ...status, reason: "at its prompt" } }));
@@ -716,9 +732,9 @@ describe("the plan's own cases", () => {
 
   // What stands over a steward's write controls, as one key: over its open
   // questions the line, its row's word, reason and `as of`, its STATUS line
-  // and its purpose; and between them and its Digest, its members and its
-  // decisions, so that a decision hera adds moves no Digest under a finger
-  // unheld. No age and no grey is in it.
+  // in its still form and its purpose; and between them and its Digest, its
+  // members and its decisions, so that a decision hera adds moves no Digest
+  // under a finger unheld. No age and no grey is in it.
   it("whatStandsOverAStewardsControlsIsKeyedByItsMembersAndItsDecisionsToo", async () => {
     const { f, model } = await fleetFixture(); scriptFleet(f);
     await model.show(NIX);
@@ -727,25 +743,63 @@ describe("the plan's own cases", () => {
     const key = aboveStewardsControls(null, shown);
     expect(key).toMatch(/^[0-9a-f]{16}$/);
     // It is the open items' key of the same texts, with the members' and the decisions' lines after them.
-    const texts = { line: null, row, doing: null, statusLine: row.line, purpose: shown.purpose.text };
+    const texts = { line: null, row, doing: null, statusLine: row.still, purpose: shown.purpose.text };
     expect(key).toBe(aboveOpenItems({ ...texts, lists: [shown.members, shown.decisions.flatMap((decision) => [decision.line, decision.option])] }));
     expect(key).not.toBe(aboveOpenItems(texts));
-    // What moves nothing: the clock while the STATUS line reads the same, a colour, and the digest John asked for, which stands under the controls.
-    expect(aboveStewardsControls(null, stewardShown(model, "nix-steward", T0 + 5_000, LA))).toBe(key);
-    const same = [{ ...shown, row: { ...row, grey: true, sourceGrey: true } }, { ...shown, purpose: { ...shown.purpose, grey: true } },
-      { ...shown, digest: { ...shown.digest, reading: true } }];
+    // What moves nothing: the drawn STATUS line, whose age the clock counts on (`theStewardsKeyStandsStillWhileItsLastPostAges`), a colour, and the
+    // digest John asked for, which stands under the controls.
+    const same = [{ ...shown, row: { ...row, line: "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 20m ago" } }, { ...shown, row: { ...row, grey: true, sourceGrey: true } },
+      { ...shown, purpose: { ...shown.purpose, grey: true } }, { ...shown, digest: { ...shown.digest, reading: true } }];
     for (const one of same) expect(aboveStewardsControls(null, one)).toBe(key);
     // What can move them, each by itself.
     const [first] = shown.decisions;
     if (first === undefined) throw new Error("the sample steward has decided nothing");
     const changed = [aboveStewardsControls("No such steward.", shown), aboveStewardsControls(null, { ...shown, row: { ...row, reason: "at its prompt" } }),
-      aboveStewardsControls(null, { ...shown, row: { ...row, line: "no STATUS" } }), aboveStewardsControls(null, { ...shown, row: null }),
+      aboveStewardsControls(null, { ...shown, row: { ...row, still: "no STATUS" } }), aboveStewardsControls(null, { ...shown, row: null }),
       aboveStewardsControls(null, { ...shown, purpose: null }), aboveStewardsControls(null, { ...shown, members: shown.members.slice(1) }),
       aboveStewardsControls(null, { ...shown, decisions: shown.decisions.slice(1) }),
       aboveStewardsControls(null, { ...shown, decisions: [{ ...first, option: "float" }, ...shown.decisions.slice(1)] })];
     expect(new Set([key, ...changed]).size).toBe(changed.length + 1);
     // A member's line is no decision's: each list is keyed in its own place.
     expect(aboveStewardsControls(null, { ...shown, members: ["x"], decisions: [] })).not.toBe(aboveStewardsControls(null, { ...shown, members: [], decisions: [{ line: "x", option: "" }] }));
+  });
+
+  // The fix wave of W4 (X3, the review's S1). The key holds no clock's
+  // text: the STATUS line ends in the age of the steward's last post, which
+  // the detail counts on at every tick, in whole seconds below a minute, and
+  // a key that moved with it held every write control of the detail for the
+  // settle time of each second of the minute after a steward posts. So the
+  // key reads the row's still form, and stands while the age alone moves.
+  it("theStewardsKeyStandsStillWhileItsLastPostAges", async () => {
+    // (a) The sample, whose last post is 19m53s old at T0: across its own step to 20m at T0 + 7 s, and a minute on.
+    const sample = await nixWith();
+    expect([lineAt(sample, T0), lineAt(sample, T0 + 7_000), lineAt(sample, T0 + 60_000)].map((line) => line?.split(" \u00B7 ").at(-1)))
+      .toEqual(["last post 19m ago", "last post 20m ago", "last post 20m ago"]);
+    expect([keyAt(sample, T0 + 7_000), keyAt(sample, T0 + 60_000)]).toEqual([keyAt(sample, T0), keyAt(sample, T0)]);
+    // (b) A post three seconds before the snapshot's `at`: the line reads another age at every second, and the key is one.
+    const fresh = await nixWith((status) => { status.last_post_at = formatWireTime(T0 - 3_000); });
+    const seconds = [0, 1, 2, 3, 4, 5].map((s) => T0 + s * 1000);
+    expect(seconds.map((at) => lineAt(fresh, at)?.split(" \u00B7 ").at(-1))).toEqual([3, 4, 5, 6, 7, 8].map((age) => "last post " + String(age) + " s ago"));
+    expect(new Set(seconds.map((at) => keyAt(fresh, at))).size).toBe(1);
+    // (c) From 59 s to 1 m, where the line changes its unit and its width.
+    const minute = await nixWith((status) => { status.last_post_at = formatWireTime(T0 - 59_000); });
+    expect([lineAt(minute, T0), lineAt(minute, T0 + 1_000)].map((line) => line?.split(" \u00B7 ").at(-1))).toEqual(["last post 59 s ago", "last post 1m ago"]);
+    expect(keyAt(minute, T0 + 1_000)).toBe(keyAt(minute, T0));
+  });
+
+  // And it reads what takes room on the STATUS line, so that the case above
+  // cannot pass on a key that reads nothing of it: another tick, another
+  // count of open or of active questions, a last post where there was none,
+  // and `doorbell missing` each give another key.
+  it("theStewardsKeyMovesWithWhatTakesRoom", async () => {
+    const edits: ((status: Raw) => void)[] = [() => undefined, (status) => { status.tick = 16; }, (status) => { status.open = 7; }, (status) => { status.active = 3; },
+      (status) => { status.last_post_at = null; }, (status) => { status.doorbell = "missing"; }];
+    const keys: string[] = [];
+    for (const one of edits) keys.push(keyAt(await nixWith(one), T0));
+    expect(new Set(keys).size).toBe(edits.length);
+    // A last post where there was none, at any age of it; and a doorbell this build does not know draws nothing and moves nothing.
+    expect(keyAt(await nixWith((status) => { status.last_post_at = formatWireTime(T0 - 1_000); }), T0)).toBe(keys[0]);
+    expect(keyAt(await nixWith((status) => { status.doorbell = "silenced"; }), T0)).toBe(keys[0]);
   });
 
   // A topic's screen: its purpose as agent-mail lists it, its row as the

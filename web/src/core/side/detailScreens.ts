@@ -174,8 +174,9 @@ export function lastResponseView(fleet: FleetModel, id: string, nowMs: number, t
     grey, asOf: grey ? asOfLine(detail.as_of ?? detail.at, timeZone) : null };
 }
 
-// The name the screen `what` is titled by; null where its title may name
-// none and is `Positron item` (`detailTitle`).
+// The name the fleet gives the screen `what`; null where the fleet has not
+// said that its session is no Positron one (`titleIsPositron`). It is read
+// for that judgement alone, and is put in no title.
 function nameOf(what: FleetShown, fleet: FleetModel | null): string | null {
   switch (what.type) {
     case "fleet":
@@ -195,23 +196,19 @@ function nameOf(what: FleetShown, fleet: FleetModel | null): string | null {
   }
 }
 
-// The title of the fleet's screen `what` in `fleet`, the pairing's model,
-// null without a pairing.
+// Whether the page's title is `Positron item` over the fleet's screen `what`
+// in `fleet`, the pairing's model, null without a pairing.
 //
-// A browser hands a page's title to the system (C1.6), so a detail's is
-// `Positron item` for a Positron session, and until the fleet has said which
-// the session is: with no model, while no snapshot is held, as before the
-// first read and after every purge, and for a session neither the snapshot
-// nor a detail holds. Else it is the name: a session's title, or its id when
-// it has none, as its row's is; and a steward's own name, unless the session
-// its Conductor names is a Positron one. The Fleet's own and a topic's name
-// no session.
-export function detailTitle(what: FleetShown, fleet: FleetModel | null): string {
-  return nameOf(what, fleet) ?? L.positronItem;
-}
-
-// Whether the title of the screen `what` is `Positron item` (`detailTitle`):
-// the page's title then names nothing of the session either.
+// A page's title never holds a session's title: a title is no identifier,
+// and a browser hands the page's to the system (C1.6). The page's title is
+// `pageTitle`'s, which names no session; this says only which of its two
+// forms stands. It is `Positron item` for a Positron session, and until the
+// fleet has said which the session is: with no model, while no snapshot is
+// held, as before the first read and after every purge, and for a session
+// neither the snapshot nor a detail holds. A steward's is so while the
+// session its Conductor names is a Positron one. The Fleet's own and a
+// topic's name no session, and are never so. The session's own title stands
+// in the screen's content alone (`detailHeading`).
 export function titleIsPositron(what: FleetShown, fleet: FleetModel | null): boolean {
   return nameOf(what, fleet) === null;
 }
@@ -448,7 +445,8 @@ export function keyTargetOf(fleet: FleetModel, what: FleetShown): FleetKeyTarget
 //   (`conductorRow` of rows.ts), of which the word, the reason and the
 //   `as of` are read; null while there is none.
 // - doing: what stands under Doing (`detailDoing`), a session's.
-// - statusLine: a steward's STATUS line, its row's `line`.
+// - statusLine: a steward's STATUS line in the row's still form (`still` of
+//   `ConductorRow`), never its drawn line, which ends in an age.
 // - purpose: a steward's purpose, TOPIC.md's, as it stands.
 // - lists: what stands between the panels and the write controls under
 //   them, as a steward's members and its decisions stand over its Digest:
@@ -489,9 +487,11 @@ function sumOf(text: string): string {
 // nothing on what took its place.
 //
 // It reads the detail's line, the row's word, reason and `as of`, the doing
-// line and its `as of`, a steward's STATUS line and its purpose, and the
-// lines of the lists given. It reads no age and no grey: a drawing that only
-// counts the ages on moves nothing, and a colour takes no room.
+// line and its `as of`, a steward's STATUS line in its still form and its
+// purpose, and the lines of the lists given. It reads no age and no grey: a
+// drawing that only counts the ages on moves nothing, and a colour takes no
+// room. An `as of` is a time of day, which stands until the read it names is
+// another.
 //
 // The key is a sum of the texts and holds none of them, so that a model that
 // keeps it from one drawing to the next keeps no word of a session over a
@@ -511,8 +511,14 @@ export function aboveOpenItems(p: AboveOpenItems): string {
 // hera's next read adds holds the Digest's controls for a moment, as a move
 // over the panels holds theirs. What stands under the controls, the
 // DIGEST.md John asked for, is not in it.
+//
+// The STATUS line is read in its still form (`ConductorRow.still`), which
+// holds no clock's text: the drawn line ends in the age of the steward's
+// last post, in whole seconds below a minute, and the detail is drawn at
+// every tick, so a key of the drawn line would hold every write control for
+// the settle time of each second of the minute after a steward posts.
 export function aboveStewardsControls(line: string | null, shown: Pick<StewardShown, "row" | "purpose" | "members" | "decisions">): string {
   const { row, purpose } = shown;
-  return aboveOpenItems({ line, row, doing: null, statusLine: row === null ? null : row.line, purpose: purpose === null ? null : purpose.text,
+  return aboveOpenItems({ line, row, doing: null, statusLine: row === null ? null : row.still, purpose: purpose === null ? null : purpose.text,
     lists: [shown.members, shown.decisions.flatMap((decision) => [decision.line, decision.option])] });
 }

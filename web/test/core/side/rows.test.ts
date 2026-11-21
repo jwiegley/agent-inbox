@@ -193,6 +193,41 @@ describe("FleetPresentationTests.swift", () => {
     expect([gone.line, gone.word, gone.accessibilityLabel]).toEqual(["not running", null, "nix-steward, +nix-config. not running"]);
   });
 
+  // The fix wave of W4 (X3): a conductor's row has a still form beside its
+  // line, the line as it takes room with no age in it, by which a steward's
+  // detail keys what stands over its write controls. The drawn line counts
+  // its age on; the still form does not move with the clock.
+  it("aConductorsStillFormHoldsNoAge", () => {
+    const nix = fleet.conductors[1]!, status = nix.steward!.status!;
+    const withStatus = (given: StewardStatus | null): Conductor => ({ ...nix, steward: { ...nix.steward!, status: given } });
+    const steward = (conductor: Conductor, at: FleetClock): ConductorRow =>
+      conductorRow({ conductor, session: fleet.sessions[3]!, host: fleet.hosts[0]!, sources: fleet.sources, scannerLastPassAt: null, clock: at, timeZone: LA });
+    // Two clocks a minute apart.
+    const first = steward(nix, now), later = steward(nix, clock(60));
+    expect([first.line, later.line]).toEqual([STEWARD_LINE, "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 20m ago"]);
+    expect([first.still, later.still]).toEqual(["[15,6,2,true,false]", "[15,6,2,true,false]"]);
+    // A post seconds old, whose age the line counts on at every second.
+    const fresh = withStatus({ ...status, last_post_at: on("22:19:55") });
+    const seconds = [0, 1, 2, 50, 51].map((ranS) => steward(fresh, clock(ranS)));
+    expect(seconds.map((row) => row.line.split(" \u00B7 ").at(-1))).toEqual(["last post 10 s ago", "last post 11 s ago", "last post 12 s ago", "last post 1m ago", "last post 1m ago"]);
+    expect(new Set(seconds.map((row) => row.still))).toEqual(new Set(["[15,6,2,true,false]"]));
+    // What takes room is in it, each in its own place: the tick, the two counts, whether there is a last post, and the doorbell's words.
+    const stills = [withStatus({ ...status, tick: 16 }), withStatus({ ...status, open: 7 }), withStatus({ ...status, active: 3 }), withStatus({ ...status, last_post_at: null }),
+      withStatus({ ...status, last_post_at: "yesterday" }), withStatus({ ...status, doorbell: "missing" }), withStatus({ ...status, doorbell: "silenced" })]
+      .map((conductor) => steward(conductor, now).still);
+    expect(stills).toEqual(["[16,6,2,true,false]", "[15,7,2,true,false]", "[15,6,3,true,false]", "[15,6,2,false,false]", "[15,6,2,false,false]", "[15,6,2,true,true]",
+      "[15,6,2,true,false]"]);
+    // A steward with no STATUS, and a conductor with no session, read their line, which holds no age.
+    expect([steward(withStatus(null), now).still, steward({ ...nix, session_id: null }, clock(60)).still]).toEqual(["no STATUS", "not running"]);
+    // The director: whether it runs, and whether the scanner has a last pass; never the pass's age.
+    const director = (scan: string | null, at: FleetClock, running: boolean = true): ConductorRow =>
+      conductorRow({ conductor: { ...fleet.conductors[0]!, running }, session: fleet.sessions[2]!, host: fleet.hosts[0]!, sources: fleet.sources, scannerLastPassAt: scan,
+        clock: at, timeZone: LA });
+    expect([director(SCAN, now).line, director(SCAN, clock(1)).line]).toEqual(["running \u00B7 last scan 40 s ago", "running \u00B7 last scan 41 s ago"]);
+    expect([director(SCAN, now).still, director(SCAN, clock(1)).still, director(null, now).still, director("yesterday", now).still, director(SCAN, now, false).still])
+      .toEqual(["[true,true]", "[true,true]", "[true,false]", "[true,false]", "[false,true]"]);
+  });
+
   // The plan's lines, then the Swift's.
   it("aTopicsRowAndAHostsLine", () => {
     const s = fleetFull();
@@ -520,8 +555,8 @@ describe("the plan's own cases", () => {
   it("aConductorThatNamesNoSessionShowsNoneHandedToIt", () => {
     const gone = conductorRow({ conductor: { ...fleet.conductors[1]!, session_id: null }, session: { ...fleet.sessions[3]!, as_of: on("20:00:00") },
       host: fleet.hosts[0]!, sources: fleet.sources, scannerLastPassAt: null, clock: now, timeZone: LA });
-    expect(gone).toEqual({ id: "nix-steward", name: "nix-steward", topic: "+nix-config", word: null, dot: null, reason: null, line: "not running", asOf: null, grey: false,
-      sourceGrey: false, sessionId: null, isSteward: true, accessibilityLabel: "nix-steward, +nix-config. not running" });
+    expect(gone).toEqual({ id: "nix-steward", name: "nix-steward", topic: "+nix-config", word: null, dot: null, reason: null, line: "not running", still: "not running",
+      asOf: null, grey: false, sourceGrey: false, sessionId: null, isSteward: true, accessibilityLabel: "nix-steward, +nix-config. not running" });
     // A steward-role Conductor served without its own fields has no STATUS to read.
     const bare = conductorRow({ conductor: { ...fleet.conductors[1]!, steward: null }, session: null, host: null, sources: fleet.sources, scannerLastPassAt: SCAN,
       clock: now, timeZone: LA });

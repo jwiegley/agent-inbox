@@ -209,6 +209,15 @@ export interface ConductorRow {
   reason: string | null;
   // A steward's STATUS line, the director's running line, or `not running`.
   line: string;
+  // The line as it takes room, with no age in it: what a detail keys the
+  // stillness of its write controls by (`aboveStewardsControls` of
+  // detailScreens.ts), since the drawn line ends in an age that the clock
+  // counts on at every tick. For a steward with a STATUS, its tick, its
+  // open and its active questions, whether it has a last post, and whether
+  // the line says `doorbell missing`; for the director, whether it runs and
+  // whether the scanner has a last pass; else the line itself, `no STATUS`
+  // or `not running`, which holds no age. It is drawn nowhere.
+  still: string;
   // `as of {time}` while the row is grey, from the read that greys it, the
   // earlier when both do; null when that source has never been read.
   asOf: string | null;
@@ -239,6 +248,15 @@ function stewardLineOf(status: StewardStatus | null, clock: FleetClock): string 
   return status.doorbell === DOORBELL_MISSING ? [line, L.doorbellMissing].join(JOINT) : line;
 }
 
+// A steward's line in its still form (`ConductorRow.still`): each part of
+// `stewardLineOf` that takes room, in its own place, and no age. A last post
+// is there or not, as the line reads `last post ... ago` or `last post
+// none`: a stamp that names no moment is none.
+function stewardStillOf(status: StewardStatus | null): string {
+  if (status === null) return L.noStatus;
+  return JSON.stringify([status.tick, status.open, status.active, momentOf(status.last_post_at) !== null, status.doorbell === DOORBELL_MISSING]);
+}
+
 // The row of `conductor`, whose session is `session` (null when the snapshot
 // holds none for it), listed by `host` (null when the snapshot lists no host
 // of the session's).
@@ -265,15 +283,24 @@ export function conductorRow(p: { conductor: Conductor; session: FleetSession | 
   const word = session === null ? null : L.fleetWord(session.status);
   const reason = session === null ? null : session.reason.text;
 
-  let line: string;
-  if (conductor.session_id === null) line = L.notRunning;
-  else if (isSteward) line = stewardLineOf(conductor.steward?.status ?? null, clock);
-  else line = L.directorLine(conductor.running, agoOf(p.scannerLastPassAt, clock));
+  // The line, and beside it its still form, which holds no age.
+  let line: string, still: string;
+  if (conductor.session_id === null) {
+    line = L.notRunning;
+    still = line;
+  } else if (isSteward) {
+    const status = conductor.steward?.status ?? null;
+    line = stewardLineOf(status, clock);
+    still = stewardStillOf(status);
+  } else {
+    line = L.directorLine(conductor.running, agoOf(p.scannerLastPassAt, clock));
+    still = JSON.stringify([conductor.running, momentOf(p.scannerLastPassAt) !== null]);
+  }
 
   const own = sourceReading(isSteward ? sources.stewards : sources.conductors, clock, timeZone);
   const reading = session === null ? own : readingWith(own, sessionReading(session, p.host, clock, timeZone));
   return {
-    id: conductor.name, name: conductor.name, topic, word, dot: session === null ? null : statusDot(session.status), reason, line,
+    id: conductor.name, name: conductor.name, topic, word, dot: session === null ? null : statusDot(session.status), reason, line, still,
     asOf: reading.asOf, grey: reading.grey, sourceGrey: own.grey, sessionId: conductor.session_id, isSteward,
     accessibilityLabel: L.conductorRowSpoken(conductor.name, topic, word, reason, line, reading.asOf),
   };
