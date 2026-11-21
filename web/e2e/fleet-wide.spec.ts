@@ -84,8 +84,11 @@ const PANE_READS_LEAST = 3, PANE_READS_MOST = 5;
 const NOT_OFFERED: readonly { width: number; height: number; layout: string }[] = [
   { width: 900, height: 900, layout: "two" }, { width: 1_435, height: 900, layout: "three" },
 ];
-// A window short enough that the Fleet's list is taller than its box, in CSS pixels.
+// A window short enough that the Fleet's list is taller than its box, and a pane's text than the inspector's box, in CSS pixels.
 const SHORT_WINDOW_PX = 480;
+// By how many CSS pixels, at the least, a pane's text is taller than its box where the box is said to scroll: a
+// height is a fraction on a scaled screen, and its rounding is no overflow.
+const TALLER_BY_PX = 2;
 // A minute, between the times of last activity the sort's test serves.
 const MINUTE_MS = 60_000;
 // The name, on a page's `window`, of what the recorder of the inspected session keeps.
@@ -492,7 +495,7 @@ test("theInspectorFollowsTheSelectedItem", async ({ page }, info) => {
   expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
 });
 
-test("theArrowsStayInTheInspectorsPaneWhileItsBoxHasTheFocus", async ({ page }, info) => {
+test("theArrowsStayInTheInspectorsPaneWhileItsBoxHasTheFocus", async ({ page, browserName }, info) => {
   test.skip(isPhone(info), DESKTOP_ONLY);
   test.setTimeout(INSPECTOR_MS);
   openForm(MENU);
@@ -530,17 +533,44 @@ test("theArrowsStayInTheInspectorsPaneWhileItsBoxHasTheFocus", async ({ page }, 
   await expect(item).toHaveCount(0);
   await expect(box).toBeFocused();
 
-  // On the item: its keys take a press once its wait is over, and Down in the focused box still leaves that item in front.
+  // On the item, in a window short enough that the pane's text is taller than the inspector's box: its keys take a
+  // press once its wait is over, and Up and then Down in the focused box are the box's, each leaving that item in
+  // front. The item may be the stream's last, from which Down has no item to go to, or its first, from which Up has
+  // none: the stream holds more rows than one, so one of the two presses would have left the item.
+  expect(rows, "the stream's rows: an arrow has another item to go to").toBeGreaterThan(1);
   await openItem(page, MENU);
   await expect(box.getByTestId("pane-text")).toContainText(MENU_OPEN, { timeout: ACT_WAIT_MS });
-  await waitedOut(page, SETTLE_MS);
-  await box.focus();
-  await expect(box).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await waitedOut(page, INSPECTOR_REST_MS);
-  await expect(item).toHaveAttribute("data-item", id);
-  await expect(inspector).toHaveAttribute("data-session", session);
-  await expect(box).toBeFocused();
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the project gives its pages no window");
+  await page.setViewportSize({ width: size.width, height: SHORT_WINDOW_PX });
+  try {
+    await waitedOut(page, SETTLE_MS);
+    await expect(item).toHaveAttribute("data-item", id);
+    // Where the box stands, in CSS pixels from its top. It may stand at its top or at its foot, from which one of
+    // the two arrows has nowhere to scroll it: the other then does.
+    const place = (): Promise<number> => box.evaluate((drawn) => drawn.scrollTop);
+    const stands = await box.evaluate((drawn) => ({ scrollHeight: drawn.scrollHeight, clientHeight: drawn.clientHeight }));
+    expect(stands.scrollHeight, "the pane's text is taller than the inspector's box").toBeGreaterThan(stands.clientHeight + TALLER_BY_PX);
+    await box.focus();
+    await expect(box).toBeFocused();
+    const before = await place();
+    await page.keyboard.press("ArrowUp");
+    await waitedOut(page, INSPECTOR_REST_MS);
+    await expect(item, "the item in front after Up").toHaveAttribute("data-item", id);
+    const afterUp = await place();
+    await page.keyboard.press("ArrowDown");
+    await waitedOut(page, INSPECTOR_REST_MS);
+    await expect(item, "the item in front after Down").toHaveAttribute("data-item", id);
+    const afterDown = await place();
+    // What the browser does with a key the page left it is the engine's: Chromium scrolls the focused box by a line, and
+    // Playwright's WebKit does not scroll it by an arrow (e2e/pane.spec.ts says what was seen), so that the box's scroll
+    // by one of the two presses is held in Chromium.
+    if (browserName !== "webkit") expect([afterUp !== before, afterDown !== afterUp], "whether Up scrolled the inspector's box, and whether Down did").toContain(true);
+    await expect(inspector).toHaveAttribute("data-session", session);
+    await expect(box).toBeFocused();
+  } finally {
+    await page.setViewportSize(size);
+  }
   // The inspector's switch is the page's own, and goes with the test's page; hera served every read of the pane.
   expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
 });
