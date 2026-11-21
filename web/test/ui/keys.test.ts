@@ -13,9 +13,9 @@ import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
 import type { FleetKeyEffect } from "../../src/core/side/keys";
 import type { SideScreen } from "../../src/core/side/screens";
-import { chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, sideKey, takerOf, takesItsKeys, undoTaker }
-  from "../../src/ui/keys";
-import type { ChatHands, ChatScreenState, ChatTaker, FleetHands, ItemHands, ItemScreenState, KeyFront, KeyTaker, SideHands, SideTakers } from "../../src/ui/keys";
+import { chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, inspectorKey, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, sideKey, takerOf, takesItsKeys,
+  undoTaker } from "../../src/ui/keys";
+import type { ChatHands, ChatScreenState, ChatTaker, FleetHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyTaker, SideHands, SideTakers } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
@@ -825,6 +825,56 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
     // With an answer armed, Return on another control is the item's screen's confirmation.
     const armed = noting("item", done, { armed: true });
     expect([keyDown(BUTTON, pressOf(event("Enter")), frontOf("item", list, armed)), done]).toEqual([true, ["item:confirm"]]);
+  });
+
+  // The inspector's key (section 8; S11; the fleet plan's ruling E31) is the
+  // page's and no screen's: the listener takes it itself, before the screen
+  // in front is handed anything. Where the inspector is offered its switch
+  // is turned and the key kept from the browser; elsewhere nothing is turned
+  // and the key is the browser's. The screen in front is then still handed
+  // the key, as John's input (itemKey's `input`), and whatever it says of it
+  // changes nothing. It is a key of the map's like any other, so a focused
+  // field, an open sheet, a repeat, a modifier and a chat make none of it;
+  // and no other key is changed by the switch being handed in.
+  it("theInspectorsKeyTurnsTheSwitchWhereItIsOfferedAndIsTheBrowsersElsewhere", () => {
+    const done: string[] = [];
+    let turned = 0;
+    const turn = (): void => void (turned += 1);
+    const offered: InspectorSwitch = { offered: () => true, toggle: turn }, elsewhere: InspectorSwitch = { offered: () => false, toggle: turn };
+    expect([inspectorKey(offered), turned]).toEqual([true, 1]);
+    expect([inspectorKey(elsewhere), turned]).toEqual([false, 1]);
+    const list = noting("list", done), detail = noting("item", done), top = noting("side", done);
+    // On the stream, on an item, and beside or under a side screen, in either letter case, as under Caps Lock.
+    const fronts = [frontOf("stream", list, null), frontOf("item", list, detail), frontOf("stream", list, null, takers(done, { top, screen: SIDE, layout: "three" })),
+      frontOf("item", list, detail, takers(done, { top, screen: SIDE, layout: "three" }))];
+    for (const front of fronts) {
+      turned = 0;
+      expect([keyDown(BODY, pressOf(event("i")), front, offered), keyDown(BUTTON, pressOf(event("I")), front, offered), turned]).toEqual([true, true, 2]);
+      expect([keyDown(BODY, pressOf(event("i")), front, elsewhere), turned]).toEqual([false, 2]);
+    }
+    // Each screen in front heard the key each time, the side screen where one is on top; these say they took it, and elsewhere the key was the browser's all the same.
+    expect(done.splice(0)).toEqual([...Array<string>(3).fill("list:inspector"), ...Array<string>(3).fill("item:inspector"), ...Array<string>(6).fill("side:inspector")]);
+    // The switch is turned before the screen is handed the key.
+    const order: string[] = [];
+    const telling = takerOf({ covers: () => false }, { armed: () => false, act: () => { order.push("screen"); return false; } });
+    expect([keyDown(BODY, pressOf(event("i")), frontOf("stream", telling, null), { offered: () => true, toggle: () => void order.push("switch") }), order]).toEqual([true, ["switch", "screen"]]);
+    // With no switch handed in, the key goes to the screen in front as any action does, and no screen takes it (itemKey, fleetKey).
+    const refusing = noting("item", done, { takes: false });
+    expect([keyDown(BODY, pressOf(event("i")), frontOf("item", null, refusing)), done.splice(0)]).toEqual([false, ["item:inspector"]]);
+    // The key map's guards stand before it: a field, a repeat, a modifier, Shift among them, a text being composed and an open sheet turn nothing.
+    turned = 0;
+    const stream = frontOf("stream", list, null), sheet = frontOf("stream", noting("list", done, { open: true }), null);
+    expect([keyDown({ tagName: "INPUT" }, pressOf(event("i")), stream, offered), keyDown(BODY, pressOf(event("i", { repeat: true })), stream, offered),
+      keyDown(BODY, pressOf(event("i", { metaKey: true })), stream, offered), keyDown(BODY, pressOf(event("i", { altKey: true })), stream, offered),
+      keyDown(BODY, pressOf(event("I", { shiftKey: true })), stream, offered), keyDown(BODY, pressOf(event("i", { isComposing: true })), stream, offered),
+      keyDown(BODY, pressOf(event("i")), sheet, offered)]).toEqual([false, false, false, false, false, false, false]);
+    // On a chat the key is no action (the key map's chat column), and with no screen in front no key is.
+    const chat: ChatTaker = { covers: () => false, listFocused: () => false, act: (action) => { done.push("chat:" + action.type); return true; } };
+    expect([keyDown(BODY, pressOf(event("i")), frontOf("item", list, detailTaker(detail, () => chat)), offered), keyDown(BODY, pressOf(event("i")), null, offered)]).toEqual([false, false]);
+    expect([turned, done]).toEqual([0, []]);
+    // Every other key is as it was with the switch handed in: handed to the screen in front, and kept where that screen took it.
+    expect([keyDown(BODY, pressOf(event("j")), stream, offered), keyDown(BODY, pressOf(event("Escape")), frontOf("item", list, detail), offered), turned, done.splice(0)])
+      .toEqual([true, true, 0, ["list:next", "item:escape"]]);
   });
 
   // Under a sheet or a menu that stands over a screen, only Escape reaches

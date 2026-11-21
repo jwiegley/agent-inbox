@@ -148,8 +148,9 @@ export interface ItemScreenProps {
   onBack: () => void;
   // The route's tag names no item this page can show: the stream is shown in its place.
   onGone: () => void;
-  // Tells the page what the screen shows: the tag of the item in front, null once the pass has ended, and whether it is a Positron item; null once the screen has gone.
-  onShows: (shown: { tag: string | null; positron: boolean } | null) => void;
+  // Tells the page what the screen shows: the id and the tag of the item in front, each null once the pass has ended, and whether it is a Positron item; null once the
+  // screen has gone.
+  onShows: (shown: { id: string | null; tag: string | null; positron: boolean } | null) => void;
   // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
   pinned?: ComponentChildren;
   // Where the page's key listener finds the screen that takes an item's
@@ -157,6 +158,8 @@ export interface ItemScreenProps {
   keys: { current: KeyTaker | null };
   // The size of type the page is read at, which the screen lays out for (S6.2).
   size: TypeSize;
+  // The button that shows and hides the inspector, which the page draws where it offers the inspector, for the bar of the item or of the chat in its place; nothing elsewhere.
+  inspector?: ComponentChildren;
 }
 
 // The controls R, C and P press, each by its test id: the bar's Reply, its Chat, and the Pane button of the screen's bar.
@@ -272,7 +275,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
 
   // The page is told what is in front, and that it is none once the screen has gone.
   useEffect(() => {
-    page.current.onShows(current === null ? null : { tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
+    page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
   }, [current, shownId, positron, session]);
   useEffect(() => () => page.current.onShows(null), []);
 
@@ -496,7 +499,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // model shows it, in the pass this screen walks.
   if (screen !== null && screen.item.kind === "chat") {
     return <ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}
-      push={props.push} over={props.over}
+      push={props.push} over={props.over} inspector={props.inspector}
       onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
   }
 
@@ -656,7 +659,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
-        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} />
+        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
       <div class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} />}

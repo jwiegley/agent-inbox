@@ -11,7 +11,8 @@
 import { describe, expect, it } from "vitest";
 import type { KeyAction } from "../../../src/core/app/keyMap";
 import type { Layout } from "../../../src/core/app/layout";
-import { INSPECTOR_REST_MS, InspectorRest, inspectorOffered, inspectorShowsPane } from "../../../src/core/side/inspector";
+import { headerLines } from "../../../src/core/item/headerLine";
+import { INSPECTOR_REST_MS, InspectorRest, inspected, inspectorDrawn, inspectorOffered, inspectorShowsPane } from "../../../src/core/side/inspector";
 import { FleetSelection, chatArrives, detailTopOf, fleetKeyEffect, keyHolder } from "../../../src/core/side/keys";
 import type { DetailTop, ListScreen } from "../../../src/core/side/keys";
 import { keyRows, makeSections } from "../../../src/core/side/sections";
@@ -19,6 +20,10 @@ import type { FleetRowTarget } from "../../../src/core/side/sections";
 import type { FleetShown } from "../../../src/core/side/shown";
 import { TestClock } from "../../support/clock";
 import { IDS, fleetFull } from "../../support/fleetSamples";
+import { T0 } from "../../support/keys";
+import { item } from "../../support/session";
+
+const LA = "America/Los_Angeles";
 
 // The three lists the content column shows, and the seven things on top of the detail, as the Swift's cases walk them.
 const LISTS: readonly ListScreen[] = ["stream", "fleet", "history"];
@@ -329,6 +334,38 @@ describe("the plan's own cases", () => {
     expect([inspectorShowsPane(IDS.ares, { type: "session", id: IDS.ares }), inspectorShowsPane(IDS.ares, { type: "steward", name: "nix-steward" }),
             inspectorShowsPane(IDS.ares, { type: "topic", channel: "fleet" })]).toEqual([true, true, true]);
     expect(inspectorShowsPane(null, { type: "pane", sessionId: IDS.ares })).toBe(false);
+  });
+
+  // The inspector is drawn while its switch is on and it is offered where
+  // the page stands (section 8): a switch left on is no fourth pane in a
+  // narrower window or on another route, and comes back with the wide stream.
+  it("theInspectorIsDrawnWhileItsSwitchIsOnWhereItIsOffered", () => {
+    for (const layout of LAYOUTS) {
+      for (const route of ["stream", "item", "fleet", "history", "health", "settings", "pair"] as const) {
+        expect(inspectorDrawn(false, layout, route), route + " " + layout).toBe(false);
+        expect(inspectorDrawn(true, layout, route), route + " " + layout).toBe(inspectorOffered(layout, route));
+      }
+    }
+    expect([inspectorDrawn(true, "three", "stream"), inspectorDrawn(true, "three", "item"), inspectorDrawn(true, "two", "item"), inspectorDrawn(true, "three", "fleet")])
+      .toEqual([true, true, false, false]);
+  });
+
+  // What the inspector reads off the item at once, before any rest (S11): the
+  // session that asks it, whose detail and pane it then shows, by the item's
+  // own rule for its pane; and its status line, as its own screen's header
+  // words it at that moment.
+  it("theInspectedItemsSessionAndItsStatusLineAreReadOffTheItemAtOnce", () => {
+    const poll = item("c17-poll"), steward = item("c17-steward"), notice = item("fleet-notice-stall");
+    expect(inspected(poll, T0, LA)).toEqual({ sessionId: IDS.ares, statusLine: "Waiting at a menu for 11 min \u00B7 Claude \u00B7 my-sessions" });
+    expect(inspected(poll, T0 + 60_000, LA).statusLine).toBe("Waiting at a menu for 12 min \u00B7 Claude \u00B7 my-sessions");
+    expect(inspected(steward, T0, LA)).toEqual({ sessionId: IDS.steward, statusLine: "Q nix-4 \u00B7 blocks 2 items" });
+    for (const one of [poll, steward, notice]) expect(inspected(one, T0, LA).statusLine, one.id).toBe(headerLines(one, T0, LA).status);
+    // An item no session asks, as a notice of the gateway's own, has its status line and no session.
+    expect(inspected({ ...notice, asker: { ...notice.asker, session_id: null } }, T0, LA)).toEqual({ sessionId: null, statusLine: "since 14:10" });
+    // A source with no status line has none, and no empty one; and with nothing selected there is nothing of either.
+    expect(inspected({ ...poll, source: "pane" }, T0, LA)).toEqual({ sessionId: IDS.ares, statusLine: null });
+    expect(headerLines({ ...poll, source: "pane" }, T0, LA).status).toBe("");
+    expect(inspected(null, T0, LA)).toEqual({ sessionId: null, statusLine: null });
   });
 
   // A wait that fails by anything but its abort rests on nothing either, and rejects nothing.

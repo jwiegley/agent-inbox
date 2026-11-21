@@ -43,6 +43,13 @@
 // is one that stands on top of the stream. On an item's route the item's
 // screen has the detail, and draws a side screen over itself. The other
 // screens are the later plans'.
+//
+// From 1,100 the inspector (S11) is a fourth pane, after the detail, while
+// the app draws it: the frame places it and draws nothing of it. And the
+// button that shows and hides it stands in the bar of what the detail holds:
+// an item's screen and a chat's draw it in their own bars, and the frame in
+// the bar of its own detail pane, which on the stream's route is otherwise
+// empty.
 import type { ComponentChildren, VNode } from "preact";
 import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
@@ -102,6 +109,14 @@ export interface FrameProps {
   // The Fleet's own entries, which the app draws and the frame places in the
   // sidebar's scroller, from 1,100 on the Fleet's route.
   fleetNav?: ComponentChildren;
+  // The inspector, the fourth pane, which the app draws while its switch is
+  // on where it is offered, and the frame places after the detail from
+  // 1,100; nothing otherwise.
+  inspector?: ComponentChildren;
+  // The button that shows and hides the inspector, which the app draws where
+  // the inspector is offered, for the bar of the frame's own detail pane;
+  // nothing elsewhere.
+  inspectorToggle?: ComponentChildren;
 }
 
 // The routes whose screen stands in the detail (section 8's table); every other route's stands in the list.
@@ -123,7 +138,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, side, fleetNav }: FrameProps): VNode {
+export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -186,6 +201,8 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
   }
   // Beside the detail the list keeps the stream while an item is open in it, and the Fleet's list on the Fleet's route.
   const listed = route.name === "stream" || route.name === "item" ? stream : onFleet ? fleet : null;
+  // The bar of the frame's own detail pane holds the inspector's button, at its end, where the app handed one.
+  const toggles = inspectorToggle !== undefined && inspectorToggle !== null && inspectorToggle !== false;
   return (
     <>
       {layout === "three" && <Pane which="side" testid="sidebar">{onFleet ? fleetNav : null}</Pane>}
@@ -193,10 +210,11 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
         {listed}
       </Pane>
       {whole !== null ? wholePane(whole, strip ?? null) : (
-        <Pane which="detail" testid="detail" pinned={strip}>
+        <Pane which="detail" testid="detail" head={toggles ? <div class="bar-actions">{inspectorToggle}</div> : undefined} pinned={strip}>
           {detail}
         </Pane>
       )}
+      {layout === "three" && inspector}
     </>
   );
 }

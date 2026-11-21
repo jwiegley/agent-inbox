@@ -15,7 +15,8 @@
 // going to the hand of what the list already does (fleetKey), and a side
 // screen pushed over another, a session's detail, a steward's, a topic or
 // the pane, holds its own in one column and shares them with the list beside
-// it from 700 (frontOf's fourth argument, sideKey).
+// it from 700 (frontOf's fourth argument, sideKey). The inspector's key is
+// no screen's: the listener takes it itself (inspectorKey).
 import { keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyPress } from "../core/app/keyMap";
 import type { Layout } from "../core/app/layout";
@@ -232,15 +233,40 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
   return detail === null ? null : { screen: detail.chat?.() === true ? "chat" : "item", taker: detail };
 }
 
+// The inspector's switch as the root hands it to the listener (S11; section
+// 8): whether the inspector is offered where the page stands, asked at each
+// press, and what turns the switch.
+export interface InspectorSwitch { offered: () => boolean; toggle: () => void }
+
+// The inspector's key, I, made where the key map makes it. It is the page's
+// and no screen's: where the inspector is offered its switch is turned and
+// the key is kept from the browser; elsewhere nothing is turned, and the key
+// is the browser's.
+export function inspectorKey(inspector: InspectorSwitch): boolean {
+  if (!inspector.offered()) return false;
+  inspector.toggle();
+  return true;
+}
+
 // The listener's whole step for `press`, made while `active` has the focus
 // and `front` is the screen in front: what the press comes to there
 // (keyStep), read with what that screen's taker says at this press, and the
 // action handed to the taker where there is one. It says whether the press is
 // to be kept from the browser: a press that is stopped, and one the screen
-// took.
-export function keyDown(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFronted | null): boolean {
+// took. With the inspector's switch handed in, `inspector`, the inspector's
+// key is taken here, before the screen in front is handed anything
+// (inspectorKey), and whether it is kept is the switch's to say alone. The
+// screen in front is then handed the key all the same: none takes it, and an
+// item's screen notes it as John's input, as it does every key (itemKey).
+// With no switch handed in, the key goes to that screen as any action does.
+export function keyDown(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFronted | null, inspector?: InspectorSwitch): boolean {
   const step = keyStep(active, press, front === null ? null
     : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed(), listFocused: front.taker.listFocused?.() === true });
+  if (step.type === "hand" && step.action.type === "inspector" && inspector !== undefined) {
+    const kept = inspectorKey(inspector);
+    front?.taker.act(step.action);
+    return kept;
+  }
   return step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action));
 }
 

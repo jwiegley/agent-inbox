@@ -15,8 +15,10 @@
    After the list's rules stand those of a screen pushed over another, a
    session's detail, a steward's and a topic (S10.5, S10.6): where its bar,
    what is pinned, its scroller and its foot stand, and how its sections and
-   a panel in a card are laid out. It is one layout at every width too. And
-   last, where the pane's screen places the look's log (S6.9; 4.14). */
+   a panel in a card are laid out. It is one layout at every width too. Then
+   where the pane's screen places the look's log (S6.9; 4.14); and last, the
+   inspector's pane (S11), which is drawn from 1,100 alone and so is one
+   layout too. */
 
 /* The Fleet's own line and the room of the one line under it: one line each
    always, whatever its words, cut at its end, so that neither's coming,
@@ -336,4 +338,42 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
+}
+
+/* The inspector (S11; the design, section 8): the fourth pane, in the column
+   the root's grid gives it while it is drawn (base.css). It is a pane of the
+   page (.col): its bar, its one scroller, and under that the part that holds
+   a session's pane, which shares the pane's height with the scroller. */
+.inspector {
+  grid-area: inspector;
+}
+
+/* The scroller: the status line, the session's head, the line of a failed
+   read and the last response, one under another, clear of the pane's edges;
+   a long word breaks where it must. It gives itself no padding at its foot:
+   where it is the pane's last part the bottom inset is the base's to add
+   (.scroll--last), and its last part keeps the space under it. */
+.inspector > .scroll {
+  padding-inline: var(--s-5);
+  overflow-wrap: anywhere;
+}
+
+.inspector > .scroll > * {
+  margin-block-start: var(--s-5);
+}
+
+.inspector > .scroll > :last-child {
+  margin-block-end: var(--s-5);
+}
+
+/* The part that holds a session's pane: a column the look's wrap fills
+   (.pane-wrap of base.css), whose box scrolls both ways in itself. It is the
+   inspector's last part, with nothing pinned under it, so it adds the bottom
+   inset. */
+.inspector-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: var(--inset-b);
 }

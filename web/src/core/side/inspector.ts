@@ -1,7 +1,8 @@
 // The inspector, the fourth pane of a wide window (S11; section 8): where it
-// is offered, which session it asks hera for, and when it draws that
-// session's pane. Side/InspectorRest.swift, carried; what it is offered on
-// and its pane's rule are the design's.
+// is offered and when it is drawn, what it reads off the item it inspects,
+// which session it asks hera for, and when it draws that session's pane.
+// Side/InspectorRest.swift, carried; what it is offered on, its pane's rule
+// and what it reads off the item are the design's and InspectorView.swift's.
 //
 // The inspector shows the session of the selected item. J and K over the
 // stream move the selection through one session after another, and a detail
@@ -11,7 +12,10 @@
 // second. Nothing here holds more of a session than its id.
 import type { Layout } from "../app/layout";
 import type { Route } from "../app/routes";
+import { headerLines } from "../item/headerLine";
 import { Cell } from "../observe";
+import type { Item } from "../wire/item";
+import { paneSessionOf } from "./detailScreens";
 import type { SideScreen } from "./screens";
 
 // How long the selection rests on a session before the inspector asks for its detail, in milliseconds.
@@ -59,6 +63,34 @@ export class InspectorRest {
 // switch are no part of the page.
 export function inspectorOffered(layout: Layout, route: Route["name"]): boolean {
   return layout === "three" && (route === "stream" || route === "item");
+}
+
+// Whether the inspector is drawn: its switch is on, `on`, and it is offered
+// where the page stands (`inspectorOffered`). The switch is a tab's own and
+// stays as John left it: in a narrower window and on another route it draws
+// nothing, and the inspector comes back with the wide stream.
+export function inspectorDrawn(on: boolean, layout: Layout, route: Route["name"]): boolean {
+  return on && inspectorOffered(layout, route);
+}
+
+// What the inspector reads off the item it inspects, at once and before any
+// rest (S11).
+// - sessionId: the session that asks the item, whose detail and pane the
+//   inspector shows once its selection has rested there; null for an item no
+//   session asks, as a notice of the gateway's own.
+// - statusLine: the item's status line, as the header of its own screen
+//   words it; null for an item that has none.
+export interface Inspected { sessionId: string | null; statusLine: string | null }
+
+// What the inspector reads off `item`, the item the detail shows or else the
+// stream's selected row's, at `nowMs` by the device's clock; nothing of
+// either with no item. The session is the one whose pane the item opens
+// (`paneSessionOf`), and the status line the item's screen's own
+// (`headerLines`), which counts its age from `nowMs`.
+export function inspected(item: Item | null, nowMs: number, timeZone: string): Inspected {
+  if (item === null) return { sessionId: null, statusLine: null };
+  const line = headerLines(item, nowMs, timeZone).status;
+  return { sessionId: paneSessionOf(item)?.sessionId ?? null, statusLine: line === "" ? null : line };
 }
 
 // Whether the inspector draws the pane of the session it inspects,

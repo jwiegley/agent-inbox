@@ -8,7 +8,10 @@
 // panels in cards, and their write controls drawn waiting. And the pane's
 // screen (S6.9; the design, 7.8; the addendum, 4.14): its bar with Copy, the
 // one text in its box, the other-window line with Show it here, and where
-// the box stands against its foot. Vitest runs without a DOM: each
+// the box stands against its foot. And the inspector (S11; section 8): the
+// fourth pane, with the item's status line, its session's head and last
+// response and the pane's body, its button in a bar, and where the frame
+// places both. Vitest runs without a DOM: each
 // component here is a function of its props that calls no hook, drawn
 // through test/support/vnode.ts, over the screen core makes of the samples'
 // fleets. What needs a browser is the end-to-end tests'.
@@ -30,6 +33,7 @@ import { detailDoing, detailHeading, detailRow, lastResponseView, shownLine, ste
 import type { StewardShown } from "../../src/core/side/detailScreens";
 import type { FleetModel } from "../../src/core/side/fleetModel";
 import { fleetScreen } from "../../src/core/side/fleetScreen";
+import { inspected } from "../../src/core/side/inspector";
 import type { FleetScreenModel } from "../../src/core/side/fleetScreen";
 import { PANE_DRAW_LINES, PaneModel } from "../../src/core/side/pane";
 import { PaneLease } from "../../src/core/side/paneLease";
@@ -42,10 +46,13 @@ import type { FleetRowTarget, FleetSort } from "../../src/core/side/sections";
 import type { Item } from "../../src/core/wire/item";
 import type { JsonValue } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
+import { ItemBar } from "../../src/ui/item/ItemBar";
 import { ConductorRow } from "../../src/ui/side/ConductorRow";
 import { DetailFoot, SideFrame } from "../../src/ui/side/DetailParts";
 import { FleetNav } from "../../src/ui/side/FleetNav";
 import { FleetList } from "../../src/ui/side/FleetScreen";
+import { InspectorDrawn, InspectorToggle } from "../../src/ui/side/Inspector";
+import type { InspectorDrawnProps } from "../../src/ui/side/Inspector";
 import { OpenItems } from "../../src/ui/side/OpenItems";
 import type { PanelHands } from "../../src/ui/side/OpenItems";
 import { PaneBodyDrawn, PaneFoot, PaneScreenDrawn } from "../../src/ui/side/PaneScreen";
@@ -439,6 +446,40 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
       expect((byTestId(frame("two", { name: "fleet" }, { side: none }), "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), String(none)).toEqual(["bar", "strip", "scroll scroll--last"]);
       expect(scrolled(byTestId(frame("one", { name: "fleet" }, { side: none }), "list")), String(none)).toEqual(["fleet"]);
     }
+  });
+
+  // The inspector (S11; the fleet plan's ruling E31) is a fourth pane, after
+  // the detail, from 1,100 alone; and its button stands in the bar of what
+  // the detail holds. The frame draws that button in the bar of its own
+  // detail pane, which on the stream's route is otherwise empty; an item's
+  // screen and a side screen have the detail whole, with bars of their own.
+  it("theInspectorIsTheFourthPaneFrom1100AndItsButtonStandsInTheFramesOwnDetailBar", () => {
+    const stream = h("div", { "data-testid": "stream" });
+    const inspector = h("aside", { "data-testid": "inspector" }), inspectorToggle = h("button", { "data-testid": "inspector-toggle" });
+    const panes = (drawn: El[]): unknown[] => drawn.map((pane) => pane.props["data-testid"]);
+    // What the bar of the detail pane holds: each child's class, and the test ids of what that child holds.
+    const detailBar = (drawn: El[]): unknown[] => ((byTestId(drawn, "detail").children as El[])[0]!.children as El[])
+      .map((el) => [el.props.class, (el.children as El[]).map((child) => child.props["data-testid"])]);
+    const wide = frame("three", { name: "stream" }, { stream, inspector, inspectorToggle });
+    expect(panes(wide)).toEqual(["sidebar", "list", "detail", "inspector"]);
+    expect([(byTestId(wide, "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), detailBar(wide)])
+      .toEqual([["bar", "strip", "scroll scroll--last"], [["bar-actions", ["inspector-toggle"]]]]);
+    // The button alone, while the switch is off: the pane is not drawn, and the detail's bar still offers it.
+    const off = frame("three", { name: "stream" }, { stream, inspector: false, inspectorToggle });
+    expect([panes(off), detailBar(off)]).toEqual([["sidebar", "list", "detail"], [["bar-actions", ["inspector-toggle"]]]]);
+    // Under 1,100 the frame places no fourth pane, whatever it is handed; and with no button handed over its detail's bar is empty, as it was.
+    expect([panes(frame("two", { name: "stream" }, { stream, inspector })), withId(frame("two", { name: "stream" }, { stream, inspector }), "inspector")]).toEqual([["list", "detail"], []]);
+    expect([panes(frame("one", { name: "stream" }, { stream, inspector, inspectorToggle })), withId(frame("one", { name: "stream" }, { stream, inspector, inspectorToggle }), "inspector-toggle")])
+      .toEqual([["list"], []]);
+    for (const none of [false, null, undefined] as const) expect(detailBar(frame("three", { name: "stream" }, { stream, inspectorToggle: none })), String(none)).toEqual([]);
+    // An item's screen and a side screen on top of the stream are given the detail whole: the pane stands after them, and the frame draws no button of its own there.
+    const item = (pinned: unknown): unknown => h("div", { "data-testid": "item-screen" }, pinned as never);
+    const onItem = frame("three", { name: "item", tag: "0123456789abcdef" }, { stream, item, inspector, inspectorToggle });
+    expect([panes(onItem), (byTestId(onItem, "detail").children as El[]).map((el) => el.props["data-testid"]), withId(onItem, "inspector-toggle")])
+      .toEqual([["sidebar", "list", "detail", "inspector"], ["item-screen"], []]);
+    const underSide = frame("three", { name: "stream" }, { stream, side, inspector, inspectorToggle });
+    expect([panes(underSide), (byTestId(underSide, "detail").children as El[]).map((el) => el.props["data-testid"]), withId(underSide, "inspector-toggle")])
+      .toEqual([["sidebar", "list", "detail", "inspector"], ["side-screen"], []]);
   });
 });
 
@@ -852,7 +893,7 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,");
     expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });");
     expect(shell).toContain("keys={fleetKeys}");
-    expect(shell).toContain("fleet={fleet} fleetNav={fleetNav} />}");
+    expect(shell).toContain("fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}");
   });
 });
 
@@ -950,7 +991,7 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
       expect(shell, made).toContain(made);
     expect(shell.match(/push=\{push\} over=\{overHere\} onBack=\{back\} pinned=\{pinned\} keys=\{sideKeys\} \/>;/g)).toHaveLength(3);
     expect(shell).toContain('if (route.value.name === "fleet") push({ name: "fleet" }, state);\n    else pushOver(state);');
-    expect(shell).toContain("item={item} side={side} fleet={fleet} fleetNav={fleetNav} />}");
+    expect(shell).toContain("item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}");
     expect(shell).toContain("over={pushOver} side={side} onBack={back} onGone={toStream}");
     // An item's screen draws the side screen the page hands it in its own place, the pane's among them, and nothing of its own there.
     expect(itemScreen).toContain('if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;');
@@ -1271,5 +1312,237 @@ describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
     expect(itemScreen).not.toMatch(/Later|PaneScreen/);
     expect(listFiles("src/ui/item")).not.toContain("Later.tsx");
     expect(listFiles("src/ui/side")).toContain("PaneScreen.tsx");
+  });
+});
+
+// The inspector as it draws what core makes of `model` for the item `of`, at
+// `nowMs`: the session and the status line read off the item at once, and
+// the fleet's part only where the selection has `rested` on that session, as
+// the pane itself asks its rest; with `more` in place of its own.
+function inspectorOf(model: FleetModel, of: Item | null, rested: boolean, nowMs: number = T0, more: Partial<InspectorDrawnProps> = {}): El[] {
+  const read = inspected(of, nowMs, LA), id = rested ? read.sessionId : null;
+  return expand(InspectorDrawn({ sessionId: read.sessionId, statusLine: read.statusLine, row: id === null ? null : detailRow(model, id, nowMs, LA),
+    line: id === null ? null : shownLine(model, { type: "session", id }), response: id === null ? null : lastResponseView(model, id, nowMs, LA),
+    origin: "http://127.0.0.1:7444", pane: null, ...more })) as El[];
+}
+
+// The sample poll, as the session `sessionId` on `host` asks it.
+function askedBy(sessionId: string | null, host: string = "hera"): Item {
+  const poll = item("c17-poll");
+  return { ...poll, asker: { ...poll.asker, session_id: sessionId, host } };
+}
+
+describe("the inspector (S11; the design, section 8)", () => {
+  // The sessions of `fleet-every-word` these read, as a session's detail's cases have them.
+  const WORDS = { unread: "e0000001-1794100000", cut: "e0000002-1794100000", plain: "e0000003-1794100000", silent: "e0000008-1794100000", napping: "e0000009-1794100000" };
+  const STATUS = "Waiting at a menu for 11 min \u00B7 Claude \u00B7 my-sessions";
+  // The inspector's one scroller.
+  const scrollerOf = (drawn: El[]): El => (drawn[0]!.children as El[])[1]!;
+
+  it("theInspectorIsAnAsideUnderItsNameWithItsBarItsScrollerAndThePanesBody", async () => {
+    const model = await detailsOf("fleet-full", [IDS.ares]);
+    const { tab, screenIn } = await paneTabs();
+    const pane = screenIn(tab());
+    pane.setShown(true); await settle();
+    const drawn = inspectorOf(model, item("c17-poll"), true, T0, { pane: PaneBodyDrawn({ view: pane.view.get(), atFoot: true, onLatest: () => undefined, onShowHere: () => undefined }) });
+    expect(drawn).toHaveLength(1);
+    const [aside] = drawn as [El];
+    // A pane of the page, named by the inspector's own word, which says which session it shows.
+    expect([aside.tag, aside.props.class, aside.props["data-testid"], aside.props["aria-label"], aside.props["data-session"]]).toEqual(["aside", "col inspector", "inspector", "Inspector", IDS.ares]);
+    // The bar, the one scroller, then the part that holds the session's pane: the scroller is not the pane's last part.
+    expect(partsOf(aside)).toEqual(["bar", "scroll", "inspector-pane"]);
+    // That part is named, so that the page tells the inspector's pane from a pane's screen beside it, and holds the look's wrap alone.
+    const held = byTestId(drawn, "inspector-pane");
+    expect([held.tag, held.props.class, partsOf(held)]).toEqual(["div", "inspector-pane", ["pane-wrap"]]);
+    // The bar holds the one heading, the word `Inspector`, and no control: the inspector has no title of its own beyond it.
+    const [bar] = aside.children as [El];
+    expect([bar.tag, (bar.children as El[]).map((el) => [el.tag, el.props.class, textOf(el)])]).toEqual(["header", [["h2", "bar-title", "Inspector"]]]);
+    // The scroller: the item's status line, the session's head, then its last response.
+    expect(partsOf(scrollerOf(drawn))).toEqual(["row-mark", "side-head", "side-section"]);
+    const status = byTestId(drawn, "inspector-status");
+    expect([status.tag, status.props.class, textOf(status)]).toEqual(["p", "row-mark", STATUS]);
+    // The pane's body is the pane's screen's own: when it was read, and the one text in its box.
+    expect([textOf(byTestId(drawn, "pane-as-of")), byTestId(drawn, "pane-text").children, byTestId(drawn, "pane-scroll").props.role]).toEqual(["as of 14:20:05", [PANE_TEXT], "log"]);
+    // Nothing is written or typed from the inspector: it has no button and no field.
+    expect(all(drawn, (el) => el.tag === "button" || el.tag === "input" || el.tag === "textarea" || el.tag === "select")).toEqual([]);
+    // With no pane drawn, as while the detail shows that session's pane, the scroller is the pane's last part and takes the bottom inset.
+    const alone = inspectorOf(model, item("c17-poll"), true);
+    expect([partsOf(alone[0]!), withId(alone, "inspector-pane"), withId(alone, "pane-scroll")]).toEqual([["bar", "scroll scroll--last"], [], []]);
+  });
+
+  // The status line is the item's, and is drawn at once. Nothing of the
+  // fleet is drawn of a session the selection has not rested on, though the
+  // model holds its detail: J and K pass over it.
+  it("theStatusLineIsDrawnAtOnceAndTheFleetsPartOnlyWhereTheSelectionHasRested", async () => {
+    const model = await detailsOf("fleet-full", [IDS.ares]);
+    const passing = inspectorOf(model, item("c17-poll"), false);
+    expect([passing[0]!.props["data-session"], partsOf(scrollerOf(passing)), textOf(byTestId(passing, "inspector-status"))]).toEqual([IDS.ares, ["row-mark"], STATUS]);
+    for (const absent of ["inspector-word", "inspector-reason", "inspector-as-of", "inspector-line", "inspector-last", "inspector-last-heading", "inspector-last-none", "inspector-pane",
+      "pane-scroll"])
+      expect(withId(passing, absent), absent).toEqual([]);
+    // The age in it goes on by the device's clock.
+    expect(textOf(byTestId(inspectorOf(model, item("c17-poll"), false, T0 + 60_000), "inspector-status"))).toBe("Waiting at a menu for 12 min \u00B7 Claude \u00B7 my-sessions");
+    // An item no session asks, as a notice of the gateway's own, shows its status line alone, and the pane says of no session that it shows it.
+    const notice = item("fleet-notice-stall");
+    const own = inspectorOf(model, { ...notice, asker: { ...notice.asker, session_id: null } }, true);
+    expect(["data-session" in own[0]!.props, partsOf(scrollerOf(own)), textOf(byTestId(own, "inspector-status"))]).toEqual([false, ["row-mark"], "since 14:10"]);
+    // An item with no status line draws none, and no empty one; and with no item the inspector is empty under its bar.
+    const bare = inspectorOf(model, { ...askedBy(IDS.ares), source: "pane" }, false);
+    expect([bare[0]!.props["data-session"], withId(bare, "inspector-status"), scrollerOf(bare).children]).toEqual([IDS.ares, [], []]);
+    const none = inspectorOf(model, null, true);
+    expect(["data-session" in none[0]!.props, partsOf(none[0]!), scrollerOf(none).children]).toEqual([false, ["bar", "scroll scroll--last"], []]);
+  });
+
+  it("theHeadIsTheRowsWordItsReasonAndAsOfWhileItIsGrey", async () => {
+    const model = await detailsOf("fleet-full", [IDS.andoria]);
+    const of = askedBy(IDS.andoria, "andoria-08"), row = detailRow(model, IDS.andoria, T0, LA)!;
+    const drawn = inspectorOf(model, of, true);
+    const word = byTestId(drawn, "inspector-word"), head = all(drawn, (el) => el.props.class === "side-head")[0]!;
+    // The word is the look's tag with the dot core gives its status, and the reason hera's as it stands.
+    expect([word.tag, word.props.class, word.props["data-dot"], textOf(word), textOf(byTestId(drawn, "inspector-reason"))]).toEqual(["span", "tag", "working", "Working", row.reason]);
+    expect([head.props["data-grey"], (head.children as El[]).map((el) => el.props.class), withId(drawn, "inspector-as-of")]).toEqual([undefined, ["side-status"], []]);
+    // The host, the role's mark and the age are the detail's own head's: the inspector draws a row's word, reason and `as of` alone, and names nothing as a detail does.
+    expect([all(drawn, (el) => el.tag === "time"), all(drawn, (el) => String(el.props["data-testid"]).startsWith("detail-"))]).toEqual([[], []]);
+    // Grey is said twice and never by a colour alone: by the head's attribute, with the look's muted words, and by when the row was read.
+    const old = inspectorOf(model, of, true, T0 + 90_001);
+    const grey = all(old, (el) => el.props.class === "side-head")[0]!, asOf = byTestId(old, "inspector-as-of");
+    expect([grey.props["data-grey"], (grey.children as El[]).map((el) => el.props.class), asOf.tag, textOf(asOf)]).toEqual(["true", ["side-status row-host", "row-mark"], "p", "as of 14:19"]);
+    // A status this build does not know draws no tag, and hera's reason alone.
+    const words = await detailsOf("fleet-every-word", [WORDS.napping]);
+    const napping = inspectorOf(words, askedBy(WORDS.napping), true);
+    expect([withId(napping, "inspector-word"), textOf(byTestId(napping, "inspector-reason")), all(napping, (el) => String(el.props.class).split(" ").includes("tag"))])
+      .toEqual([[], "napping until 15:00", []]);
+  });
+
+  it("theLastResponseIsDrawnAsADetailsIsUnderTheInspectorsOwnNames", async () => {
+    const full = await detailsOf("fleet-full", [IDS.ares]);
+    const ares = inspectorOf(full, item("c17-poll"), true);
+    const last = byTestId(ares, "inspector-last");
+    expect([last.props["data-format"], last.props["data-grey"], last.props.class, textOf(byTestId(ares, "inspector-last-heading")), all([last], (el) => el.tag === "table").length])
+      .toEqual(["markdown", undefined, "item-context", "Last response 14:08", 1]);
+    // A detail of the same session may stand beside the inspector: no part of the inspector's is named as the detail's is.
+    expect(all(ares, (el) => String(el.props["data-testid"]).startsWith("last-response"))).toEqual([]);
+    expect(withId(sessionDetail(full, IDS.ares), "last-response")).toHaveLength(1);
+    // A grey one says what it is as of, over its text.
+    const old = inspectorOf(full, item("c17-poll"), true, T0 + 90_001);
+    expect([byTestId(old, "inspector-last").props["data-grey"], byTestId(old, "inspector-last").props.class, withId(old, "inspector-last-as-of").map(textOf)])
+      .toEqual(["true", "item-context row-host", ["as of 14:20"]]);
+    const words = await detailsOf("fleet-every-word", Object.values(WORDS));
+    // Plain text as it stands, in a `pre`; a response hera cut says so; one hera read that has said nothing reads that one line; one hera has not read says nothing.
+    const plain = byTestId(inspectorOf(words, askedBy(WORDS.plain), true), "inspector-last");
+    expect([plain.props["data-format"], (plain.children as El[]).map((el) => [el.tag, el.props.class, textOf(el)])])
+      .toEqual(["plain", [["pre", "mono", "Usage limit reached at **13:58**; it resets at 16:00."]]]);
+    expect(withId(inspectorOf(words, askedBy(WORDS.cut), true), "inspector-last-cut").map(textOf)).toEqual(["Last response cut at 64 KB"]);
+    const silent = inspectorOf(words, askedBy(WORDS.silent), true);
+    expect([withId(silent, "inspector-last-none").map(textOf), withId(silent, "inspector-last"), withId(silent, "inspector-last-heading")]).toEqual([["No last response"], [], []]);
+    const unread = inspectorOf(words, askedBy(WORDS.unread), true);
+    expect([withId(unread, "inspector-last-none"), withId(unread, "inspector-last")]).toEqual([[], []]);
+  });
+
+  it("aFailedReadsLineStandsUnderTheHeadAsADetailsDoes", async () => {
+    const model = await detailsOf("fleet-full", [IDS.ares]);
+    const drawn = inspectorOf(model, item("c17-poll"), true, T0, { line: "Session not listed." });
+    const line = byTestId(drawn, "inspector-line");
+    expect([line.tag, line.props.class, line.props.role, line.props["data-tone"], textOf(line)]).toEqual(["p", "quote", "status", "attention", "Session not listed."]);
+    expect(partsOf(scrollerOf(drawn))).toEqual(["row-mark", "side-head", "quote", "side-section"]);
+    // After a purge the model holds nothing of the session: the status line stays, the item's own, and nothing of the fleet is drawn.
+    model.forget();
+    const purged = inspectorOf(model, item("c17-poll"), true);
+    expect([partsOf(scrollerOf(purged)), purged[0]!.props["data-session"]]).toEqual([["row-mark"], IDS.ares]);
+  });
+
+  // The button that shows and hides the inspector: an icon button of the
+  // look under the inspector's name, which says which way the switch stands.
+  // It is drawn first among a bar's actions, in an item's bar as in a chat's
+  // (chat.test.ts) and the frame's own (above), and a bar handed none is as
+  // it was.
+  it("theButtonSaysWhichWayTheSwitchStandsAndStandsFirstAmongABarsActions", () => {
+    const done: string[] = [];
+    const toggle = (on: boolean): El => (expand(InspectorToggle({ on, onToggle: () => void done.push("toggle") })) as [El])[0];
+    const off = toggle(false);
+    expect([off.tag, off.props["data-testid"], off.props.class, off.props["aria-label"], off.props["aria-pressed"], (off.children[0] as El).props["data-icon"], textOf(off)])
+      .toEqual(["button", "inspector-toggle", "btn btn--icon btn--quiet", "Inspector", "false", "inspector", ""]);
+    expect(toggle(true).props["aria-pressed"]).toBe("true");
+    press(off);
+    expect(done).toEqual(["toggle"]);
+    const nothing = (): void => undefined;
+    const bar = (more: object): unknown[] => {
+      const drawn = expand(ItemBar({ position: "3 of 44", onBack: nothing, onPane: nothing, onPrevious: nothing, onNext: nothing, menu: [], menuOpen: false, onMenu: nothing, busy: false,
+        onAct: nothing, ...more })) as El[];
+      return (all(drawn, (el) => el.props.class === "bar-actions")[0]!.children as El[]).map((el) => el.props["data-testid"]);
+    };
+    expect(bar({ inspector: InspectorToggle({ on: true, onToggle: nothing }) })).toEqual(["inspector-toggle", "item-pane", "item-prev", "item-next", "item-menu"]);
+    expect([bar({}), bar({ inspector: false })]).toEqual([["item-pane", "item-prev", "item-next", "item-menu"], ["item-pane", "item-prev", "item-next", "item-menu"]]);
+  });
+});
+
+// The inspector is wired to core, and holds no rule (Q24; the rulings E22,
+// E29 (k) and E31): what each rule comes to is held above and in core's own
+// tests (test/core/side/keys.test.ts for its rest, where it is offered and
+// drawn, what it reads off the item and when it draws a pane; keys.test.ts
+// for its key); that it asks only through its rest is read from the parsed
+// source (test/policy/ui.test.ts). Here only that the pane, the root and the
+// screens beside it are wired to those functions.
+describe("the inspector is wired to core and holds no rule (Q24)", () => {
+  const text = readText("src/ui/side/Inspector.tsx"), shell = readText("src/ui/App.tsx");
+  const itemScreen = readText("src/ui/item/ItemScreen.tsx"), streamScreen = readText("src/ui/stream/StreamScreen.tsx"), chatScreen = readText("src/ui/chat/ChatScreen.tsx");
+
+  it("theInspectorRestsBeforeItShowsTheFleetASessionAndDrawsWhatCoreMade", () => {
+    // One rest for a pairing's session; at each change of the inspected session the wait before is aborted and a new one begun, on the session's own sleep.
+    expect(text).toContain("const rest = useMemo(() => new InspectorRest(), [session]);");
+    expect(text).toContain("const moved = new AbortController();\n    void rest.rest(selected, session.sleep, moved.signal);\n    return () => moved.abort();\n  }, [rest, selected, session]);");
+    // A view of the session's detail stands only from the rest on, counted by the model as any view is, and goes with the selection.
+    expect(text).toContain("if (selected !== null && rest.detailed(selected) !== null) {\n      const what: FleetShown = { type: \"session\", id: selected };\n"
+      + "      void fleet.show(what);\n      return () => fleet.hide(what);\n    }\n    return undefined;\n  }, [fleet, rest, selected, rested]);");
+    expect([text.match(/fleet\.show\(/g)?.length, text.match(/fleet\.hide\(/g)?.length]).toEqual([1, 1]);
+    // What is drawn: off the item at once, and of the fleet for the rested session alone, each of core's making.
+    expect(text).toContain("const of = inspected(item, nowMs, timeZone);\n  const selected = of.sessionId;");
+    expect(text).toContain("const detailed = rest.detailed(selected);");
+    expect(text).toContain("const row = detailed === null ? null : detailRow(fleet, detailed, nowMs, timeZone);");
+    expect(text).toContain("const line = detailed === null ? null : shownLine(fleet, { type: \"session\", id: detailed });");
+    expect(text).toContain("const response = detailed === null ? null : lastResponseView(fleet, detailed, nowMs, timeZone);");
+    // It is drawn again at each change of the fleet's model, at each purge and at the rest.
+    expect(text).toContain("void signalOf(fleet.state).value;\n  void signalOf(session.purges).value;");
+    expect(text).toContain("const rested = signalOf(rest.rested).value;");
+  });
+
+  it("thePaneIsThePanesScreensOwnBodyAndNoneWhileTheDetailShowsThatSessionsPane", () => {
+    // From the rest on, and only where core says the inspector draws a pane: the body takes the session's one model itself (PaneScreen.tsx), and none is taken while it is not drawn.
+    expect(text).toContain("const pane = detailed !== null && item !== null && inspectorShowsPane(detailed, top) ? <PaneBody session={session} sessionId={detailed} itemId={item.id} shown={true} /> : null;");
+    expect(text.match(/<PaneBody /g)).toHaveLength(1);
+    expect(text).not.toMatch(/new PaneModel|new PaneScreenModel|new PaneLease|openPane|closePane|GatewayClient|flow\./);
+  });
+
+  it("theInspectorWritesNoHistoryNoStoreAndStartsNoWrite", () => {
+    expect(text).not.toMatch(/pushState|replaceState|history\./);
+    expect(text).not.toMatch(/status\s*===|reason\.code|style=|\.style\./);
+    expect(text).not.toMatch(/localStorage|sessionStorage|indexedDB|keydown/);
+    expect(text).not.toMatch(/loadSession|sessionDetail|document\.title/);
+  });
+
+  it("theRootHoldsTheSwitchAndDrawsTheInspectorAndItsButtonWhereCoreSays", () => {
+    // The switch: a signal of the root's, off at first, turned in one place, by the key and by the button alike.
+    expect(shell).toContain("const inspecting = useSignal(false);");
+    expect(shell.match(/inspecting\.value = /g)).toHaveLength(1);
+    expect(shell).toContain("const turnInspector = (): void => {\n    inspecting.value = !inspecting.value;\n  };");
+    expect(shell).toContain("const inspectorSwitch: InspectorSwitch = { offered: () => inspectorOffered(layout.value, route.value.name), toggle: turnInspector };");
+    // The button is drawn only where the inspector is offered, once, and handed to the item's screen and to the frame.
+    expect(shell).toContain("const inspectorToggle = framed && inspectorOffered(layout.value, shown) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;");
+    expect(shell.match(/<InspectorToggle /g)).toHaveLength(1);
+    expect(shell).toContain("keys={itemKeys} size={type.value} inspector={inspectorToggle} />");
+    // The pane is drawn while core says so, of the item the detail shows or else the stream's selected row's, as the session holds it.
+    expect(shell).toContain("const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown);");
+    expect(shell).toContain("const inspectedId = inspects ? selectedRow(inFront.value === null ? null : inFront.value.id, selected.value) : null;");
+    expect(shell).toContain("const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;");
+    expect(shell.match(/<Inspector /g)).toHaveLength(1);
+    // The item's screen says which item is in front by its id, and the stream's screen which row the keys act on, each null once it has gone.
+    expect(itemScreen).toContain("page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });");
+    expect(shell).toContain("onSelected={(itemId) => {\n        selected.value = itemId;\n      }} />");
+    expect(streamScreen).toContain("telling.current?.(selectedId);\n  }, [selectedId]);\n  useEffect(() => () => telling.current?.(null), []);");
+    // The button reaches the item's bar, and a chat's through its screen and its region.
+    expect(itemScreen).toContain("busy={holds} onAct={act} inspector={props.inspector} />");
+    expect(itemScreen).toContain("push={props.push} over={props.over} inspector={props.inspector}\n");
+    expect(chatScreen).toContain("onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} pinned={props.pinned}");
+    expect(chatScreen).toContain("<ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} />");
   });
 });

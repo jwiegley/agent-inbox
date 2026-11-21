@@ -628,6 +628,13 @@ time {
     background-color: var(--surface);
     border-inline-end: 1px solid var(--line);
   }
+
+  /* While the inspector is drawn (S11), which the root says: a fourth
+     column, at the detail's end, of the inspector's own width. The pane that
+     stands in it says its place itself (side.css). */
+  .app[data-inspector="true"] {
+    grid-template: "nav list detail inspector" auto "side list detail inspector" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector);
+  }
 }
 
 /* A button (4.1): every act. A fill, a boundary and a label, at least 2.75rem

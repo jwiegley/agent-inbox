@@ -139,9 +139,13 @@ export interface StreamScreenProps {
   // Where the page's key listener finds the screen that takes the stream's
   // keys: this screen puts itself there while it stands.
   keys: { current: KeyTaker | null };
+  // Tells the page which row the keys act on, by its item's id, at each
+  // change of it: null while none is selected, and once the screen has gone.
+  // The inspector follows it where the detail shows no item.
+  onSelected?: (itemId: string | null) => void;
 }
 
-export function StreamScreen({ app, session, shownTag, link, place, now, timeZone, push, layout, hidden, keys }: StreamScreenProps): VNode {
+export function StreamScreen({ app, session, shownTag, link, place, now, timeZone, push, layout, hidden, keys, onSelected }: StreamScreenProps): VNode {
   const stream = session.stream;
   // What this screen draws of the model's rows. A session's own: another pairing's stream is another's.
   const drawn = useMemo(() => new DrawnStream(), [session]);
@@ -658,6 +662,13 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const selectedId = signalOf(selection.selected).value;
   // The one row that reads as selected.
   const marked = selectedRow(shownId, selectedId);
+  // The page is told which row the keys act on, and that it is none once the screen has gone.
+  const telling = useRef(onSelected);
+  telling.current = onSelected;
+  useEffect(() => {
+    telling.current?.(selectedId);
+  }, [selectedId]);
+  useEffect(() => () => telling.current?.(null), []);
   const picked = picking.value;
   // What stands over the list in this drawing, as core's record says, asked
   // once the rows' writes are told of the drawing: a row's menu while its

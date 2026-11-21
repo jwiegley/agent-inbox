@@ -136,18 +136,21 @@ export function DetailFoot({ pane, chat }: { pane?: (() => void) | null; chat: (
 // its heading, with its time, the text through Markdown where hera says it
 // is and else as it stands, in the pane's face; `as of` over a text that is
 // grey; and the line of a cut under one hera cut. A session hera read that
-// has said nothing reads that one line, under no heading.
-export function LastResponse({ view, origin }: { view: LastResponseView; origin: string }): VNode {
-  if (view.text === null) return <p class="row-host" data-testid="last-response-none">{view.heading}</p>;
+// has said nothing reads that one line, under no heading. Its parts are
+// named after `testid`: a detail's own are `last-response`, and the
+// inspector, which may stand beside a detail of the same session, gives its
+// own.
+export function LastResponse({ view, origin, testid = "last-response" }: { view: LastResponseView; origin: string; testid?: string }): VNode {
+  if (view.text === null) return <p class="row-host" data-testid={testid + "-none"}>{view.heading}</p>;
   return (
     <section class="side-section">
-      <h2 class="label" data-testid="last-response-heading">{view.heading}</h2>
-      {view.asOf !== null && <p class="row-mark" data-testid="last-response-as-of">{view.asOf}</p>}
-      <div class={view.grey ? "item-context row-host" : "item-context"} data-testid="last-response" data-format={view.markdown ? "markdown" : "plain"}
+      <h2 class="label" data-testid={testid + "-heading"}>{view.heading}</h2>
+      {view.asOf !== null && <p class="row-mark" data-testid={testid + "-as-of"}>{view.asOf}</p>}
+      <div class={view.grey ? "item-context row-host" : "item-context"} data-testid={testid} data-format={view.markdown ? "markdown" : "plain"}
         data-grey={flag(view.grey)}>
         {view.markdown ? <Markdown text={view.text} origin={origin} /> : <pre class="mono">{view.text}</pre>}
       </div>
-      {view.cut && <p class="row-mark" data-testid="last-response-cut">{L.lastResponseCut}</p>}
+      {view.cut && <p class="row-mark" data-testid={testid + "-cut"}>{L.lastResponseCut}</p>}
     </section>
   );
 }

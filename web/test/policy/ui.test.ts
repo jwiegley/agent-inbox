@@ -7,8 +7,9 @@
 // in the page from the start. And what the fleet's details ask of their
 // components: each draws what core decided, and reads no wire field of a
 // session's; and what the pane's screen draws of a pane's text: one text in
-// one `pre`, through no parser. Each scan is tried on planted text first,
-// then run on the project.
+// one `pre`, through no parser; and what the inspector asks of hera: a
+// session's detail only where its selection has rested. Each scan is tried
+// on planted text first, then run on the project.
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { listFiles, readText } from "../support/node";
@@ -52,6 +53,52 @@ function drawingOf(file: string, text: string): { tags: string[]; pres: string[]
   };
   visit(source);
   return { tags, pres, texts };
+}
+
+// What a file asks of the fleet's model and of its sessions' details, read
+// from the parsed source: how many calls it makes of `show` on something
+// named `fleet` (`fleet.show(`, `session.fleet.show(`); how many of them
+// stand outside every branch whose own condition calls `detailed(`, where a
+// branch is what an `if` runs while its condition holds, the first arm of a
+// `?:`, and what stands after an `&&`; how many calls it makes of
+// `detailed`; and each call it makes of `loadSession` or of `sessionDetail`,
+// by its name.
+// Not seen: a `show` reached under another name (`const show = fleet.show`)
+// or by an index (`fleet["show"](`), and a model that is not named `fleet`.
+// A call guarded by a value worked out before the branch, by an early
+// `return`, or in the `else` of a condition that calls `detailed(`, counts
+// as outside: the check fails where it cannot see the guard.
+function asksOf(file: string, text: string): { shows: number; outside: number; detailed: number; reads: string[] } {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const called = (node: ts.CallExpression): string | null =>
+    ts.isIdentifier(node.expression) ? node.expression.text : ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : null;
+  const callsDetailed = (node: ts.Node): boolean => (ts.isCallExpression(node) && called(node) === "detailed") || ts.forEachChild(node, callsDetailed) === true;
+  const within = (inner: ts.Node, outer: ts.Node): boolean => inner.pos >= outer.pos && inner.end <= outer.end;
+  // Whether `node` stands in a branch whose own condition calls `detailed(`.
+  const guarded = (node: ts.Node): boolean => {
+    for (let up = node.parent; up !== undefined; up = up.parent) {
+      if (ts.isIfStatement(up) && within(node, up.thenStatement) && callsDetailed(up.expression)) return true;
+      if (ts.isConditionalExpression(up) && within(node, up.whenTrue) && callsDetailed(up.condition)) return true;
+      if (ts.isBinaryExpression(up) && up.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && within(node, up.right) && callsDetailed(up.left)) return true;
+    }
+    return false;
+  };
+  const asks = { shows: 0, outside: 0, detailed: 0, reads: [] as string[] };
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const name = called(node), on = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : null;
+      const ofTheFleet = on !== null && (ts.isIdentifier(on) ? on.text === "fleet" : ts.isPropertyAccessExpression(on) && on.name.text === "fleet");
+      if (name === "show" && ofTheFleet) {
+        asks.shows += 1;
+        if (!guarded(node)) asks.outside += 1;
+      }
+      if (name === "detailed") asks.detailed += 1;
+      if (name === "loadSession" || name === "sessionDetail") asks.reads.push(name);
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return asks;
 }
 
 describe("what section 8 asks of every control", () => {
@@ -216,5 +263,44 @@ describe("what section 8 asks of every control", () => {
     expect(drawn.pres).toEqual([["{drawn.text}"]]);
     expect(drawn.texts).toBe(1);
     expect(drawn.tags.filter((tag) => tag === "a" || tag === "input" || tag === "textarea")).toEqual([]);
+  });
+
+  // The fleet plan's Task 23 (S11; the ruling E29 (k)): the inspector asks
+  // hera for a session's detail only where its selection has rested. J and K
+  // over the stream move the selection through one session after another,
+  // and a detail asked for at each would spend hera's budget for the details
+  // on sessions John never stopped at. So in the inspector's file every call
+  // that shows the fleet's model a session stands in a branch whose own
+  // condition asks the rest (`detailed(`), and the file reads no session's
+  // detail by any other way. The reading is of the parsed source, and is
+  // tried on planted text first.
+  it("theInspectorAsksOnlyThroughItsRest", () => {
+    const file = "src/ui/side/Inspector.tsx";
+    const planted = (code: string): { shows: number; outside: number; detailed: number; reads: string[] } => asksOf(file, code);
+    // In a branch the rest guards: an `if`, the first arm of a `?:`, and what stands after `&&`; under a longer name of the model too.
+    expect(planted("if (selected !== null && rest.detailed(selected) !== null) {\n  void fleet.show(what);\n}")).toEqual({ shows: 1, outside: 0, detailed: 1, reads: [] });
+    expect(planted("const a = rest.detailed(id) !== null ? session.fleet.show(what) : null;")).toEqual({ shows: 1, outside: 0, detailed: 1, reads: [] });
+    expect(planted("void (rest.detailed(id) !== null && fleet.show(what));")).toEqual({ shows: 1, outside: 0, detailed: 1, reads: [] });
+    expect(planted("if (rest.detailed(id) !== null) later(() => {\n  void fleet.show(what);\n});").outside).toBe(0);
+    // Outside one: with no guard, before it, in its `else`, in the second arm, before the `&&`, and after an early return.
+    expect(planted("void fleet.show(what);")).toEqual({ shows: 1, outside: 1, detailed: 0, reads: [] });
+    expect(planted("void fleet.show(what);\nif (rest.detailed(id) !== null) draw();")).toEqual({ shows: 1, outside: 1, detailed: 1, reads: [] });
+    expect(planted("if (rest.detailed(id) === null) {} else {\n  void fleet.show(what);\n}").outside).toBe(1);
+    expect(planted("const a = rest.detailed(id) === null ? null : fleet.show(what);").outside).toBe(1);
+    expect(planted("void (fleet.show(what) && rest.detailed(id));").outside).toBe(1);
+    expect(planted("if (rest.detailed(id) === null) return;\nvoid fleet.show(what);").outside).toBe(1);
+    // A guard that asks something else guards nothing, and a value worked out before the branch is not seen as one.
+    expect(planted("if (selected !== null) {\n  void fleet.show(what);\n}")).toEqual({ shows: 1, outside: 1, detailed: 0, reads: [] });
+    expect(planted("const id = rest.detailed(selected);\nif (id !== null) {\n  void fleet.show(what);\n}")).toEqual({ shows: 1, outside: 1, detailed: 1, reads: [] });
+    // Two calls are each judged; another model's `show` and a word in a comment or a text are none.
+    expect(planted("if (rest.detailed(id) !== null) {\n  void fleet.show(a);\n}\nvoid fleet.show(b);")).toEqual({ shows: 2, outside: 1, detailed: 1, reads: [] });
+    expect(planted("// fleet.show(what) and detailed(id)\nconst a = \"fleet.show(what)\";\nsheet.show(what);\nmodel.hide(what);")).toEqual({ shows: 0, outside: 0, detailed: 0, reads: [] });
+    // A read of a session's detail by another way is named, however it is reached.
+    expect(planted("void fleet.loadSession(id);\nconst e = sessionDetail(id);\nvoid client.call(E.sessionDetail(id));").reads).toEqual(["loadSession", "sessionDetail", "sessionDetail"]);
+
+    const asks = asksOf(file, readText(file));
+    expect(asks.detailed).toBeGreaterThanOrEqual(1);
+    expect(asks.shows).toBeGreaterThanOrEqual(1);
+    expect([asks.outside, asks.reads]).toEqual([0, []]);
   });
 });

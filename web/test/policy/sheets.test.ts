@@ -254,6 +254,10 @@ describe("base.css", () => {
     expectDecls(base, ".col--list", { "grid-area": "list", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, TWO);
     expectDecls(base, ".col--detail", { "grid-area": "detail" }, TWO);
     expectDecls(base, ".col--side", { "grid-area": "side", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, THREE);
+    // While the inspector is drawn the root says so, and the grid has a fourth column for it, of the inspector's own width (the fleet plan's ruling E31).
+    expectDecls(base, '.app[data-inspector="true"]', {
+      "grid-template": '"nav list detail inspector" auto "side list detail inspector" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)',
+    }, THREE);
     expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
     expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
     expectDecls(base, ".bar", {
@@ -754,6 +758,50 @@ describe("base.css", () => {
     for (const rule of own.filter((one) => /\.side(?![\w])/.test(one.selector) || /\.side-/.test(one.selector)))
       for (const property of Object.keys(rule.decls))
         expect(/^(?:color|background|border|font|box-shadow|outline)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+  });
+
+  // The inspector's pane (S11; the fleet plan's ruling E31). Its column is
+  // one rule of the base's, under the base's own 1,100 condition and on the
+  // root's attribute: that rule changes the grid's columns and nothing else,
+  // names no width but the tokens', and no other rule of the base selects on
+  // the attribute. The pane says its own place in the grid, in the Fleet's
+  // sheet, which holds its layout alone: the scroller keeps off the pane's
+  // edges and leaves the bottom inset to the base, and the part that holds
+  // a session's pane, the inspector's last, is a column the look's wrap
+  // fills, and adds it.
+  it("theInspectorIsAFourthColumnOfTheRootsGridAndItsSheetHoldsLayoutAlone", () => {
+    const THREE = "(min-width: 1100px)";
+    const column = rules(base).filter((rule) => rule.selector.includes("data-inspector"));
+    expect(column.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls)])).toEqual([['.app[data-inspector="true"]', THREE, ["grid-template"]]]);
+    const template = column[0]!.decls["grid-template"]!;
+    // The same two rows and the same three columns as the root has from 1,100, and one column more, at the inspector's token.
+    expect(template).toBe(decl(base, ".app", "grid-template", THREE)!.replace(/ detail"/g, ' detail inspector"') + " var(--w-inspector)");
+    expect(template.match(/\d[\d.]*(?:rem|px|em|vw|%)/g)).toBeNull();
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--w-inspector")).toBe("22rem");
+    expect(rules(base).filter((rule) => /\.inspector/.test(rule.selector))).toEqual([]);
+    const side = readText("src/styles/side.css");
+    expectDecls(side, ".inspector", { "grid-area": "inspector" });
+    expectDecls(side, ".inspector > .scroll", { "padding-inline": "var(--s-5)", "overflow-wrap": "anywhere" });
+    expectDecls(side, ".inspector > .scroll > *", { "margin-block-start": "var(--s-5)" });
+    expectDecls(side, ".inspector > .scroll > :last-child", { "margin-block-end": "var(--s-5)" });
+    expectDecls(side, ".inspector-pane", { "flex": "1", "min-height": "0", "display": "flex", "flex-direction": "column", "padding-bottom": "var(--inset-b)" });
+    // The wrap it holds is the look's own, a column's flexible child, as in a pane's screen.
+    expectDecls(base, ".pane-wrap", { "position": "relative", "flex": "1", "min-height": "0", "display": "flex", "flex-direction": "column" });
+    const own = rules(side).filter((rule) => /\.inspector(?![\w])/.test(rule.selector));
+    expect(own.map((rule) => rule.selector)).toEqual([".inspector", ".inspector > .scroll", ".inspector > .scroll > *", ".inspector > .scroll > :last-child", ".inspector-pane"]);
+    // Layout alone, at every width: no colour, size of type, frame or corner, no width of its own, and no condition.
+    for (const rule of own) {
+      expect(rule.media, rule.selector).toBeNull();
+      for (const property of Object.keys(rule.decls))
+        expect(/^(?:color|background|border|font|box-shadow|outline|width|min-width|max-width|flex-basis)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    }
+    // The scroller gives itself no padding at its foot: the bottom inset is the base's to add where it is the pane's last part.
+    const scroller = own.filter((rule) => rule.selector === ".inspector > .scroll").flatMap((rule) => Object.keys(rule.decls));
+    expect(scroller.filter((property) => /^padding(?:$|-bottom|-block$|-block-end)/.test(property))).toEqual([]);
+    // The pane is the app's own child, drawn after the detail, under the classes the sheets place.
+    const pane = readText("src/ui/side/Inspector.tsx");
+    expect(pane).toContain('<aside class="col inspector" data-testid="inspector" aria-label={name} data-session={props.sessionId ?? undefined}>');
+    expect(pane).toContain('{props.pane !== null && <div class="inspector-pane" data-testid="inspector-pane">{props.pane}</div>}');
   });
 
   // The chat's list as its scroll measures it, and the chat at the three
