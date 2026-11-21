@@ -19,7 +19,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7" and the star "\u2605".
 import { describe, expect, it } from "vitest";
-import { armedKey, keyAction, optionFor } from "../../../src/core/app/keyMap";
+import { SCROLL_REGION, armedKey, keyAction, optionFor } from "../../../src/core/app/keyMap";
 import type { KeyAction, KeyContext, KeyPress } from "../../../src/core/app/keyMap";
 import { optionButtons } from "../../../src/core/item/answerBar";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
@@ -199,6 +199,55 @@ describe("the plan's own cases", () => {
     for (const k of ["ArrowUp", " ", "PageUp", "PageDown", "Home", "End"]) expect(keyAction(press(k), onList), k).toBeNull();
     expect(keyAction(press("ArrowDown"), { ...chat, listFocused: false })).toEqual({ type: "next" });
   });
+
+  // The Fleet's row of the table (section 8: J, K, O, C, P), as the plan of
+  // W4 gives it, and the inspector's key, I, which is an action on the stream
+  // and on an item too and none on a chat, whose row lists no I.
+  it("theFleetsKeysAndTheInspectors", () => {
+    const fleet: KeyContext = { screen: "fleet", fieldFocused: false, sheetOpen: false, armed: false };
+    expect(["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "c", "p", "z", "Escape", "i"].map((k) => keyAction(press(k), fleet)?.type))
+      .toEqual(["next", "next", "previous", "previous", "open", "open", "chat", "pane", "undo", "escape", "inspector"]);
+    for (const k of ["1", "9", "y", "n", "r", "e", " ", "/", "?", "g"]) expect(keyAction(press(k), fleet), k).toBeNull();
+    for (const screen of ["stream", "item"] as const) expect(keyAction(press("I"), { ...fleet, screen })).toEqual({ type: "inspector" });
+    expect(keyAction(press("i"), { ...fleet, screen: "chat" })).toBeNull();
+    expect(keyAction(press("i", { repeat: true }), fleet)).toBeNull();
+    expect(keyAction(press("i", { meta: true }), fleet)).toBeNull();
+    expect(keyAction(press("i"), { ...fleet, fieldFocused: true })).toBeNull();
+    expect(keyAction(press("i"), { ...fleet, sheetOpen: true })).toBeNull();
+    expect(keyAction(press("Escape"), { ...fleet, sheetOpen: true })).toEqual({ type: "escape" });
+  });
+
+  // X4 of W4's fix wave (plan Task 22: the pane's box takes the focus so
+  // that the arrow keys and Space scroll it). While a region of the page
+  // that scrolls by the keys has the focus, on whatever screen is in front,
+  // the down arrow, the up arrow, Space and Shift-Space are no action: they
+  // stay the browser's, which scrolls the region, so that one press never
+  // both scrolls a pane and moves a list, skips an item or pages its
+  // context. J, K, Escape and every other key are as they were.
+  it("aFocusedScrollRegionKeepsItsArrowsAndItsSpace", () => {
+    expect(SCROLL_REGION).toBe("[data-scroll-region]");
+    const SCROLLS: readonly KeyPress[] = [press("ArrowDown"), press("ArrowUp"), press(" "), press(" ", { shift: true })];
+    for (const screen of ["stream", "item", "chat", "fleet"] as const) {
+      const plain: KeyContext = { screen, fieldFocused: false, sheetOpen: false, armed: false }, onRegion: KeyContext = { ...plain, scrollFocused: true };
+      for (const scroll of SCROLLS) expect(keyAction(scroll, onRegion), screen + " " + JSON.stringify(scroll)).toBeNull();
+      // Every other key gives what it gives with no region focused: J and K among them, Escape with Shift or without, and the screen's own letters.
+      for (const k of ["j", "k", "Escape", "Enter", "o", "c", "p", "e", "r", "z", "i", "1", "y", "n", "PageDown", "PageUp", "Home", "End"])
+        expect(keyAction(press(k), onRegion), screen + " " + k).toEqual(keyAction(press(k), plain));
+      expect(keyAction(press("Escape", { shift: true }), onRegion), screen).toEqual({ type: "escape" });
+      // Said false, or not said, nothing changes.
+      for (const scroll of SCROLLS) expect(keyAction(scroll, { ...plain, scrollFocused: false }), screen + " " + JSON.stringify(scroll)).toEqual(keyAction(scroll, plain));
+    }
+    // What the four presses were, so that the case cannot pass on keys that did nothing before: the list's and the item's next and previous, and an item's paging.
+    expect(SCROLLS.map((scroll) => keyAction(scroll, onItem)?.type)).toEqual(["next", "previous", "pageDown", "pageUp"]);
+    expect(SCROLLS.map((scroll) => keyAction(scroll, stream)?.type)).toEqual(["next", "previous", undefined, undefined]);
+    expect(SCROLLS.map((scroll) => keyAction(scroll, { screen: "fleet", fieldFocused: false, sheetOpen: false, armed: false })?.type)).toEqual(["next", "previous", undefined, undefined]);
+    // An armed answer is still confirmed by Return, and a sheet's Escape and send key are the sheet's.
+    expect(keyAction(press("Enter"), { ...onItem, armed: true, scrollFocused: true })).toEqual({ type: "confirm" });
+    expect(keyAction(press("Escape"), { ...onItem, sheetOpen: true, scrollFocused: true })).toEqual({ type: "escape" });
+    expect(keyAction(press("Enter", { meta: true }), { ...onItem, sheetOpen: true, scrollFocused: true })).toEqual({ type: "send" });
+    // The chat's own list keeps W3's rule beside it: its down arrow alone.
+    expect(keyAction(press("ArrowDown"), { screen: "chat", fieldFocused: false, sheetOpen: false, armed: false, listFocused: true })).toBeNull();
+  });
 });
 
 describe("KeyMapTests.swift", () => {
@@ -211,8 +260,10 @@ describe("KeyMapTests.swift", () => {
   // item, is a chat's alone, where the Swift's map gives it wherever it is
   // pressed, so in the field of an item's sheet it does nothing. The rows
   // that are later plans', each a key that does nothing yet: Cmd-K (the
-  // palette), Cmd-1 (the sidebar's entries), Opt-Cmd-I (the inspector), `?`
-  // (the key map's sheet) and `/` (search).
+  // palette), Cmd-1 (the sidebar's entries), `?` (the key map's sheet) and
+  // `/` (search). And Opt-Cmd-I, the Swift's chord for the inspector, which
+  // does nothing here and is no later plan's: the inspector's key is I
+  // alone, which W4 built and the case of the Fleet's keys above holds.
   it("table", () => {
     expect([keyAction(press("j"), stream), keyAction(press("ArrowUp"), onItem)]).toEqual([{ type: "next" }, { type: "previous" }]);
     expect([keyAction(press("Enter"), stream), keyAction(press("Enter"), armedOnItem)]).toEqual([{ type: "open" }, { type: "confirm" }]);

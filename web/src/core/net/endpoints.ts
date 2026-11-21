@@ -11,8 +11,9 @@
 // with a RangeError, whose message holds nothing of it, before anything is
 // built. So is a session's id, which goes in a body and names where hera
 // opens a chat, and the id of the message shown, which a body carries (the
-// chat calls, below). The client proves each target again before it sends it
-// (client.ts).
+// chat calls, below); and so are a session's id and a steward's name in the
+// path or the query of a call of the fleet (the fleet's calls, last). The
+// client proves each target again before it sends it (client.ts).
 //
 // The digest that a body carries is the one the page computed from what it
 // showed (the design, 7.6). Its key on the wire is spelt in this file alone,
@@ -22,7 +23,9 @@
 import type { QueryItem } from "../crypto/query";
 import { decodeMessagesPage } from "../wire/chat";
 import type { MessagesPage } from "../wire/chat";
-import { isAgentMessageId, isItemId, isSessionId, isTag, isUuid } from "../wire/ids";
+import { decodeFleetSnapshot, decodePane, decodeSessionDetail, decodeSessionsRead, decodeStewardDetail } from "../wire/fleet";
+import type { FleetSnapshot, PaneResponse, SessionDetail, SessionsRead, StewardDetail } from "../wire/fleet";
+import { isAgentMessageId, isItemId, isSessionId, isStewardName, isTag, isUuid } from "../wire/ids";
 import { isChatId } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
@@ -433,16 +436,22 @@ function shownOf(shown: string | null): string | null {
   return shown;
 }
 
+// A session's id as it goes into a body, a path or a query: agent-deck's id
+// of C0.5, or the call is refused.
+function sessionIdOf(id: string): string {
+  if (!isSessionId(id)) throw new RangeError("a session id out of form");
+  return id;
+}
+
 // `POST /v1/chats` (C3.4): the chat of an agent-deck session, opened or made
 // now. It types nothing, so it is not held, and the answer is a 200 that
 // names the chat.
 export function startChat(sessionId: string): Endpoint<ChatOpened> {
-  if (!isSessionId(sessionId)) throw new RangeError("a session id out of form");
   return {
     method: "POST",
     path: "/v1/chats",
     query: [],
-    body: { session: sessionId },
+    body: { session: sessionIdOf(sessionId) },
     signWith: "sig",
     journal: null,
     decode: (answer) => decodeChatOpened(answer),
@@ -511,4 +520,116 @@ export function resendMessage(chatId: string, messageId: string, body: ResendBod
 // `POST /v1/chats/{chat_id}/done` (C3.4): Done for now, which types nothing into the session.
 export function chatDone(chatId: string, holdMs: number): Endpoint<HoldAccepted> {
   return heldChatWrite(chatId, "done", { hold_ms: holdMs }, null);
+}
+
+// The fleet's calls (C3.2's snapshot, on-screen read and pane; C3.4's Digest;
+// C3.7's two details). The chat that the Fleet opens with a session is
+// startChat, above.
+
+// The most sessions one read of the rows on screen names (C3.7; CC-53).
+export const SESSIONS_LIMIT = 50;
+
+// A steward's name as it goes into a path: a steward conductor's of C0.5, or
+// the call is refused.
+function stewardNameOf(name: string): string {
+  if (!isStewardName(name)) throw new RangeError("a steward name out of form");
+  return name;
+}
+
+// `GET /v1/fleet` (C3.2, C3.7; CC-22): the dashboard's snapshot. Its answer
+// is read part by part, so that a Host, a Session, a Conductor or a Topic
+// which cannot be read costs no other.
+export function fleet(): Endpoint<FleetSnapshot> {
+  return {
+    method: "GET",
+    path: "/v1/fleet",
+    query: [],
+    body: null,
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeFleetSnapshot(answer),
+    byParts: true,
+  };
+}
+
+// `GET /v1/sessions?ids=` (C3.7; CC-53): the said line and the doing line of
+// the rows on screen, 1 to SESSIONS_LIMIT session ids joined by commas, in
+// the order given. Its answer is read part by part, so that a row which
+// cannot be read costs no other.
+export function sessionsRead(ids: readonly string[]): Endpoint<SessionsRead> {
+  if (ids.length < 1 || ids.length > SESSIONS_LIMIT) throw new RangeError("1 to " + SESSIONS_LIMIT + " sessions are read at once");
+  return {
+    method: "GET",
+    path: "/v1/sessions",
+    query: [["ids", ids.map(sessionIdOf).join(",")]],
+    body: null,
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeSessionsRead(answer),
+    byParts: true,
+  };
+}
+
+// `GET /v1/sessions/{session_id}` (C3.7; CC-54): a session's detail, its row
+// with its said line, its doing line and its whole last response. It is
+// about one session, so its whole document is checked.
+export function sessionDetail(sessionId: string): Endpoint<SessionDetail> {
+  return {
+    method: "GET",
+    path: "/v1/sessions/" + sessionIdOf(sessionId),
+    query: [],
+    body: null,
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeSessionDetail(answer),
+  };
+}
+
+// `GET /v1/stewards/{name}` (C3.7; CC-55): a steward's detail, its Conductor,
+// its members and its newest decisions; with `digest`, the query `digest=1`,
+// which alone has hera read DIGEST.md, and no query otherwise, hera taking
+// no other. Its answer is read part by part, so that a member or a decision
+// which cannot be read costs no other.
+export function stewardDetail(name: string, digest: boolean): Endpoint<StewardDetail> {
+  return {
+    method: "GET",
+    path: "/v1/stewards/" + stewardNameOf(name),
+    query: digest ? [["digest", "1"]] : [],
+    body: null,
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeStewardDetail(answer),
+    byParts: true,
+  };
+}
+
+// `GET /v1/sessions/{session_id}/pane` (C3.2): the session's pane as hera
+// captured it, masked and read-only. Its text is one value, so its whole
+// document is checked.
+export function pane(sessionId: string): Endpoint<PaneResponse> {
+  return {
+    method: "GET",
+    path: "/v1/sessions/" + sessionIdOf(sessionId) + "/pane",
+    query: [],
+    body: null,
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodePane(answer),
+  };
+}
+
+// `POST /v1/stewards/{name}/digest` (C3.4): Digest, which has hera type
+// `digest` into the steward's session once the hold ends. A held write, whose
+// 202 says where the hold ends; it names no answer and no message, so it
+// signs under no id of its own.
+export function typeDigest(name: string, holdMs: number): Endpoint<HoldAccepted> {
+  return {
+    method: "POST",
+    path: "/v1/stewards/" + stewardNameOf(name) + "/digest",
+    query: [],
+    body: { hold_ms: holdMs },
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeHoldAccepted(answer),
+  };
 }

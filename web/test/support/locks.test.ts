@@ -74,6 +74,46 @@ describe("the tests' locks", () => {
     expect(locks.held("outbox")).toEqual({ exclusive: 0, shared: 0 });
   });
 
+  // The port's contract that the pane's lease rests on (core/ports.ts): a
+  // request settles only once the lock it was granted is free again. At the
+  // very moment the request's promise settles, in the same turn, nobody
+  // holds the lock, and an asking with ifAvailable made there is granted:
+  // from the page's own tab and from another, for an exclusive hold and for
+  // a shared one, whether the callback's promise resolved or rejected.
+  it("aRequestSettlesOnlyOnceItsLockIsFree", async () => {
+    for (const mode of ["exclusive", "shared"] as const) {
+      for (const fails of [false, true]) {
+        const locks = new TestLocks(), own = locks.port(), other = locks.port(), held = gate(), name = mode + " " + String(fails);
+        const atSettling: unknown[] = [];
+        // What is so at the request's settling, read in the reaction itself: who holds, and what an asking made there is told.
+        const settled = (): void => {
+          atSettling.push(locks.held("pane"));
+          void own.request("pane", { mode: "exclusive", ifAvailable: true }, async (granted) => { atSettling.push("own " + String(granted)); });
+        };
+        const request = own.request("pane", { mode }, async () => {
+          await held.promise;
+          if (fails) throw new Error("the page's own");
+        });
+        void request.then(settled, settled);
+        await settle();
+        expect([locks.held("pane")[mode], atSettling], name).toEqual([1, []]);
+        // While it is held, an asking that does not wait is refused, the tab's own among them.
+        expect(await own.request("pane", { mode: "exclusive", ifAvailable: true }, async (granted) => granted), name).toBe(false);
+        expect(atSettling, name).toEqual([]);
+        held.open();
+        await settle();
+        expect(atSettling, name).toEqual([{ exclusive: 0, shared: 0 }, "own true"]);
+        expect(await other.request("pane", { mode: "exclusive", ifAvailable: true }, async (granted) => granted), name).toBe(true);
+      }
+    }
+    // A request that was granted nothing settles with what its callback gave.
+    const locks = new TestLocks(), holder = gate();
+    void locks.port().request("pane", { mode: "exclusive" }, () => holder.promise);
+    await settle();
+    expect(await locks.port().request("pane", { mode: "exclusive", ifAvailable: true }, async (granted) => "told " + String(granted))).toBe("told false");
+    holder.open();
+  });
+
   it("aClosedTabLetsGoOfItsLocks", async () => {
     const locks = new TestLocks();
     const tab = closableTab(locks);

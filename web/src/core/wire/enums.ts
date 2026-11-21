@@ -63,6 +63,12 @@ export const KNOWN = {
   deviceState: known("pending", "active", "revoked"),
   // Whether the proxies forward the client's address, health's proxy (C10.1).
   proxyState: known("ok", "no_forwarded_address"),
+  // A session's status, in the order of the words' precedence (C3.8).
+  fleetStatus: known("unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped"),
+  // What a session is to a conductor's name, a session's role (C3.7).
+  fleetRole: known("director", "steward", "conductor"),
+  // Who made a steward's decision, a decision's by (C3.7).
+  decisionBy: known("john", "default", "worker", "other"),
 } as const;
 
 // False for a value this build's contracts do not list.

@@ -9,8 +9,11 @@
 // the screen reads `Positron item` until the text is read again; a page that
 // is hidden is covered and drops the text, the title in the strip's line of
 // a row just marked read with it; and a page that cannot reach hera offers a
-// Positron item no answer, by a button, a swipe or the outbox. A chat and a
-// session's detail join this spec with the plans that build them.
+// Positron item no answer, by a button, a swipe or the outbox. And, with the
+// dashboard, a Positron session's detail and its pane, whose text the fleet's
+// model and the pane's hold in memory and nowhere else (C1.6, S13.13): the
+// last test of this file. A Positron chat has a spec of its own
+// (chat-positron.spec.ts).
 //
 // What the page keeps is read from the page itself (`dump`): every record of
 // its database, the cache storage, the title, the URL and the state of the
@@ -23,13 +26,16 @@
 // The run has one fleet, which the four projects use one after another, and
 // a session's declared question stands until it is answered: each test
 // declares its own and ends with it answered, once dev-positron's pane holds
-// the answer (web/README.md, "The waits a spec respects").
+// the answer (web/README.md, "The waits a spec respects"). The last test
+// declares nothing and types nothing: it reads the session's detail and its
+// pane, and leaves the pane by its own way back.
 import type { Locator, Page } from "@playwright/test";
 import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { declare, paneText, scan } from "./support/fleet";
+import { openFleet, openSession, paneRequests } from "./support/fleetPage";
 import {
   answersOf, dump, goOffline, goOnline, HOLD_S, itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS,
   rowButton, rowOf, setVisibility, takeCutLines, waitedOut, watch, WRITE_WAIT_MS,
@@ -64,6 +70,17 @@ const MARKED_READ = "Marked read \u00B7 dev-positron";
 const MARKED_READ_WITHHELD = "Marked read \u00B7 " + POSITRON_ITEM;
 // How far past one button's width a finger goes to leave an edge's buttons showing.
 const PAST_A_BUTTON_PX = 28;
+// How much of a last response's first block the dashboard's test looks for in what the page keeps.
+const SAID_HEAD = 40;
+// The shortest text that is searched for inside a longer one: a shorter one, as a reply of one word, is searched
+// for as a whole string, since so short a text may stand inside another's words.
+const LONG_TEXT = 10;
+// What the pane's program draws before a line: the bullet before a response, the mark before a typed line, and the composer's prompt.
+const PANE_PREFIX = /^[\s>\u23FA\u276F]+/;
+// Within how long a page shown again reads its pane: the hand-over's second, and hera's answer.
+const TURN_WAIT_MS = 5_000;
+// The name, on a page's `window`, of what the recorder of the pane's turns keeps.
+const TURNS = "e2ePositronTurns";
 
 // The question declared for dev-positron and paged: its item's id.
 function ask(): string {
@@ -181,6 +198,36 @@ async function swipe(row: Locator, fromX: number, by: number): Promise<() => Pro
   await control.dispatchEvent("pointermove", { ...finger, clientX: fromX + 30 * Math.sign(by) });
   await control.dispatchEvent("pointermove", { ...finger, clientX: fromX + by });
   return () => row.dispatchEvent("pointerup", { ...finger, clientX: fromX + by });
+}
+
+// Whether what the page keeps holds `text`: `kept` is the dump as it
+// stands, and `strings` every string of it. A text of LONG_TEXT characters or
+// more is searched for as JSON writes it, so that a quotation mark or a
+// backslash in it hides nothing, and a shorter one as a whole string.
+function keeps(kept: string, strings: readonly string[], text: string): boolean {
+  return text.length >= LONG_TEXT ? kept.includes(JSON.stringify(text).slice(1, -1)) : strings.some((one) => one.trim() === text);
+}
+
+// In the page: the first block of the text under `response`, a last
+// response as Markdown draws it, without the white space about it; the whole
+// text where it is drawn in no block. A stored response would hold its
+// blocks apart, so one block is what a search can find.
+function firstBlock(response: Element): string {
+  return ((response.firstElementChild ?? response).textContent ?? "").trim();
+}
+
+// In the page: from now on, whose turn the pane's screen says it is
+// (`data-turn`), noted wherever it changed. A view that was hidden and shown
+// again is `away` for a moment that a poll of the test's may miss.
+function noteTurns(name: string): void {
+  const turns: string[] = [];
+  Reflect.set(window, name, turns);
+  const note = (): void => {
+    const now = document.querySelector('[data-testid="pane"]')?.getAttribute("data-turn") ?? null;
+    if (now !== null && turns[turns.length - 1] !== now) turns.push(now);
+  };
+  new MutationObserver(note).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-turn"] });
+  note();
 }
 
 test.beforeEach(() => {
@@ -394,4 +441,92 @@ test("afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText", async ({ page, p
   await expect(title).toHaveText("dev-positron", { timeout: TEXT_WAIT_MS });
   await open(page, row);
   await answeredOnScreen(page, seen, id);
+});
+
+test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
+  test.setTimeout(POSITRON_TEST_MS);
+  const seen = paneRequests(page);
+  await openFleet(page);
+  const id = await openSession(page, "dev-positron");
+  const detail = page.getByTestId("session-detail"), response = page.getByTestId("last-response"), cover = page.getByTestId("cover");
+  const pane = page.getByTestId("pane"), text = page.getByTestId("pane-text");
+
+  // The detail is titled `Positron item`, and shows the session's last response: the head of its first block is kept.
+  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(response).not.toBeEmpty({ timeout: LIVE_WAIT_MS });
+  const said = (await response.evaluate(firstBlock)).slice(0, SAID_HEAD);
+  expect(said, "the head of the last response").toMatch(/\S/);
+
+  // Its pane shows the session's text: every line of it that says something is kept, as the page drew it, without
+  // what the pane's program draws before a line.
+  await detail.getByTestId("detail-pane").click();
+  await expect(pane).toHaveAttribute("data-session", id);
+  await expect(pane).toHaveAttribute("data-turn", "reading");
+  await expect(text).toHaveText(/[\p{L}\p{Nd}]/u);
+  const lines = linesOf((await text.textContent()) ?? "").map((line) => line.replace(PANE_PREFIX, "")).filter((line) => line.length >= LONG_TEXT);
+  expect(lines.length, "the lines of the pane that say something").toBeGreaterThanOrEqual(1);
+  await expect(page).toHaveTitle(POSITRON_ITEM);
+  // The entry's state is the session's id and the client's own word, and every string in it has a form of C0.5's or is that word.
+  const state: unknown = await page.evaluate((): unknown => history.state);
+  expect(state).toEqual({ v: 1, session_id: id, view: "pane" });
+  for (const held of stringsOf(state)) expect(isSessionId(held) || held === "pane", "a string of the history's state: " + held).toBe(true);
+
+  // A reload on the pane: the screen is titled `Positron item` before any text shows.
+  const paneReads = await holdBack(page, (url) => url.pathname === "/v1/sessions/" + id + "/pane");
+  await paced(page);
+  await page.reload();
+  await expect(pane).toHaveAttribute("data-session", id, { timeout: LIVE_WAIT_MS });
+  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect.poll(paneReads.asked, { message: "the pane is asked for again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
+  await expect(text).toHaveCount(0);
+  await expect(page).toHaveTitle(POSITRON_ITEM);
+  // The read, held back here for the title's sake alone, is let through as it stands: the page just loaded asked
+  // for its pane no sooner than a hand-over after its lease was made (src/core/side/paneLease.ts), so hera serves it.
+  paneReads.letGo();
+  await expect(text).toContainText(lines[0] ?? "", { timeout: TEXT_WAIT_MS });
+
+  // Nothing the page keeps holds the session's title, a word of its last response or a line of its pane, under the Fleet's own address.
+  const kept = await dump(page);
+  const parsed: unknown = JSON.parse(kept), strings = stringsOf(parsed);
+  expect(kept.includes("dev-positron"), "what the page keeps holds the session's title").toBe(false);
+  expect(keeps(kept, strings, said), "what the page keeps holds the last response's head: " + said).toBe(false);
+  for (const line of lines) expect(keeps(kept, strings, line), "what the page keeps holds the pane's line: " + line).toBe(false);
+  expect(member(parsed, "title")).toBe(POSITRON_ITEM);
+  expect(new URL(String(member(parsed, "href"))).pathname).toBe("/fleet");
+  expect(member(parsed, "state")).toEqual({ v: 1, session_id: id, view: "pane" });
+
+  // Hidden, the page is covered and the pane's text is gone; shown again, the view passes through `away` to `reading`, the text fetched anew.
+  await page.evaluate(noteTurns, TURNS);
+  const before = seen.times.length;
+  await setVisibility(page, "hidden");
+  await expect(cover).toBeVisible();
+  await expect(text).toHaveCount(0);
+  await setVisibility(page, "visible");
+  await expect(cover).toBeHidden();
+  await expect(pane).toHaveAttribute("data-turn", "reading", { timeout: TURN_WAIT_MS });
+  await expect(text).toContainText(lines[0] ?? "", { timeout: TEXT_WAIT_MS });
+  expect(await page.evaluate((name): unknown => Reflect.get(window, name), TURNS), "whose turn the pane's screen said it was").toEqual(["reading", "away", "reading"]);
+  expect(seen.times.length, "the reads of the pane, with the one made at the return").toBeGreaterThan(before);
+
+  // Back to the detail, hidden again and shown: the last response is absent until the detail is read again.
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(detail).toHaveAttribute("data-session", id);
+  await expect(response).not.toBeEmpty({ timeout: LIVE_WAIT_MS });
+  const detailReads = await holdBack(page, (url) => url.pathname === "/v1/sessions/" + id);
+  await setVisibility(page, "hidden");
+  await expect(cover).toBeVisible();
+  await expect(response).toHaveCount(0);
+  const hidden = detailReads.asked();
+  await setVisibility(page, "visible");
+  await expect(cover).toBeHidden();
+  await expect.poll(detailReads.asked, { message: "the detail is asked for again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(hidden);
+  await expect(response).toHaveCount(0);
+  await expect(page).toHaveTitle(POSITRON_ITEM);
+  detailReads.letGo();
+  await expect(response).not.toBeEmpty({ timeout: TEXT_WAIT_MS });
+  expect((await response.evaluate(firstBlock)).slice(0, SAID_HEAD)).toBe(said);
+  // The pane was read afresh three times, at its opening, after the reload and at the page's return, each no
+  // sooner than a hand-over after the tab last let the pane go or was loaded: hera served every read of it.
+  expect(seen.statuses.filter((status) => status !== 200), "the reads of the pane that hera did not serve").toEqual([]);
 });

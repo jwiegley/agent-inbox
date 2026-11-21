@@ -3,6 +3,7 @@
 // from the sheet itself, base.css or chat.css, by test/support/css.ts. A task
 // that adds a class adds its rows here; the rest of a rule is the sheet's own.
 import { describe, expect, it } from "vitest";
+import { INSPECTOR_ROOM } from "../../src/core/side/inspector";
 import { decl, expectDecls, rules } from "../support/css";
 import { readText } from "../support/node";
 
@@ -254,6 +255,10 @@ describe("base.css", () => {
     expectDecls(base, ".col--list", { "grid-area": "list", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, TWO);
     expectDecls(base, ".col--detail", { "grid-area": "detail" }, TWO);
     expectDecls(base, ".col--side", { "grid-area": "side", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, THREE);
+    // While the inspector is drawn the root says so, and the grid has a fourth column for it, of the inspector's own width (the fleet plan's ruling E31).
+    expectDecls(base, '.app[data-inspector="true"]', {
+      "grid-template": '"nav list detail inspector" auto "side list detail inspector" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)',
+    }, THREE);
     expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
     expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
     expectDecls(base, ".bar", {
@@ -676,9 +681,10 @@ describe("base.css", () => {
     // Whatever scrolls in the chat's sheet keeps its scroll to itself, as in the base.
     for (const rule of rules(chat).filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
-    // The chat's sheet, the stream's and the item's stand on the tokens and the base: each is imported after them, and before the app.
+    // The chat's sheet, the stream's, the item's and the Fleet's stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
-    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css"]);
+    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css",
+      "./styles/side.css"]);
   });
 
   // The chat's screen (the pre-flight's D5): its list holds controls that
@@ -712,6 +718,113 @@ describe("base.css", () => {
     expect(own.filter((one) => one.media !== null && (one.selector === ".chat" || /^\.chat > \.(?:bar|freshness|notice|failed|strip)(?![\w-])/.test(one.selector)))).toEqual([]);
     // The line under the composer: one line's room, whatever it holds.
     expectDecls(chat, ".chat-line", { "flex": "none", "height": "1.45em", "line-height": "1.45", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis" });
+  });
+
+  // A side screen of the fleet's, a session's detail, a steward's or a topic
+  // (the fleet plan's ruling E15; the chat's D5): its panels and a steward's
+  // Digest start writes, so nothing that stands above its scroller may
+  // change the scroller's box while it comes, steps or goes. The screen is a
+  // grid whose rows are named by what stands in them, as the chat's is, and
+  // the strip's row is the same room of one height always, at both widths:
+  // the strip the frame hands in is laid over it. Its foot is the look's
+  // panel, which adds the bottom inset itself. A panel in a card stands in
+  // the page's flow, and gives up the inset it adds as a screen's last part.
+  it("aSideScreenKeepsTheStripsRoomAndItsPanelsStandInThePagesFlow", () => {
+    const side = readText("src/styles/side.css");
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    expectDecls(side, ".side", { "flex": "1", "min-height": "0", "display": "grid", "grid-template-columns": "minmax(0, 1fr)",
+      "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr) auto" });
+    // The measure is the chat's own, and the list's pane's.
+    expect(decl(chat, ".chat", "grid-template-rows")).toContain("calc(" + room + ")");
+    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + room + ")");
+    for (const [part, row] of [[".bar", "1"], [".freshness", "2"], [".notice", "3"], [".failed", "4"], [".strip", "5"], [".side-scroll", "6"], [".panel", "7"]] as const)
+      expectDecls(side, ".side > " + part, { "grid-row": row });
+    // The strip stands at the top of its room, and no rule of the screen's gives it a height, a margin or a place by which it would take room again.
+    expectDecls(side, ".side > .strip", { "align-self": "start", "z-index": "var(--z-bar)" });
+    const own = rules(side);
+    for (const rule of own.filter((one) => /\.strip(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:position|height|min-height|margin|flex|inset|top|bottom)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // The rows are the same at every width: no rule of the Fleet's sheet stands under a condition.
+    expect(own.filter((one) => one.media !== null)).toEqual([]);
+    // The scroller gives itself no padding at its foot: where it is the screen's last part the bottom inset is the base's to add.
+    const scroller = own.filter((one) => one.selector === ".side > .side-scroll").flatMap((one) => Object.keys(one.decls));
+    expect(scroller.filter((property) => /^padding(?:$|-bottom|-block$|-block-end)/.test(property))).toEqual([]);
+    expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
+    // The foot is the look's panel, which adds the inset; a panel in a card adds none, and reaches the card's edges.
+    expect(decl(base, ".panel", "padding")).toBe("var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))");
+    expectDecls(side, ".side .card > .panel", { "margin": "var(--s-4) calc(-1 * var(--s-6)) calc(-1 * var(--s-5))", "padding-block-end": "var(--s-5)" });
+    expectDecls(base, ".card", { "padding": "var(--s-5) var(--s-6)" });
+    expectDecls(side, ".side .card", { "overflow": "hidden" });
+    // What the screen's own classes hold is layout alone: none of them names a colour, a size of type, a frame or a corner.
+    for (const rule of own.filter((one) => /\.side(?![\w])/.test(one.selector) || /\.side-/.test(one.selector)))
+      for (const property of Object.keys(rule.decls))
+        expect(/^(?:color|background|border|font|box-shadow|outline)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+  });
+
+  // The inspector's pane (S11; the fleet plan's ruling E31). Its column is
+  // one rule of the base's, under the base's own 1,100 condition and on the
+  // root's attribute: that rule changes the grid's columns and nothing else,
+  // names no width but the tokens', and no other rule of the base selects on
+  // the attribute. The pane says its own place in the grid, in the Fleet's
+  // sheet, which holds its layout alone: the scroller keeps off the pane's
+  // edges and leaves the bottom inset to the base, and the part that holds
+  // a session's pane, the inspector's last, is a column the look's wrap
+  // fills, and adds it.
+  it("theInspectorIsAFourthColumnOfTheRootsGridAndItsSheetHoldsLayoutAlone", () => {
+    const THREE = "(min-width: 1100px)";
+    const column = rules(base).filter((rule) => rule.selector.includes("data-inspector"));
+    expect(column.map((rule) => [rule.selector, rule.media, Object.keys(rule.decls)])).toEqual([['.app[data-inspector="true"]', THREE, ["grid-template"]]]);
+    const template = column[0]!.decls["grid-template"]!;
+    // The same two rows and the same three columns as the root has from 1,100, and one column more, at the inspector's token.
+    expect(template).toBe(decl(base, ".app", "grid-template", THREE)!.replace(/ detail"/g, ' detail inspector"') + " var(--w-inspector)");
+    expect(template.match(/\d[\d.]*(?:rem|px|em|vw|%)/g)).toBeNull();
+    expect(decl(readText("src/styles/tokens.css"), ":root", "--w-inspector")).toBe("22rem");
+    expect(rules(base).filter((rule) => /\.inspector/.test(rule.selector))).toEqual([]);
+    const side = readText("src/styles/side.css");
+    expectDecls(side, ".inspector", { "grid-area": "inspector" });
+    expectDecls(side, ".inspector > .scroll", { "padding-inline": "var(--s-5)", "overflow-wrap": "anywhere" });
+    expectDecls(side, ".inspector > .scroll > *", { "margin-block-start": "var(--s-5)" });
+    expectDecls(side, ".inspector > .scroll > :last-child", { "margin-block-end": "var(--s-5)" });
+    expectDecls(side, ".inspector-pane", { "flex": "1", "min-height": "0", "display": "flex", "flex-direction": "column", "padding-bottom": "var(--inset-b)" });
+    // The wrap it holds is the look's own, a column's flexible child, as in a pane's screen.
+    expectDecls(base, ".pane-wrap", { "position": "relative", "flex": "1", "min-height": "0", "display": "flex", "flex-direction": "column" });
+    const own = rules(side).filter((rule) => /\.inspector(?![\w])/.test(rule.selector));
+    expect(own.map((rule) => rule.selector)).toEqual([".inspector", ".inspector > .scroll", ".inspector > .scroll > *", ".inspector > .scroll > :last-child", ".inspector-pane"]);
+    // Layout alone, at every width: no colour, size of type, frame or corner, no width of its own, and no condition.
+    for (const rule of own) {
+      expect(rule.media, rule.selector).toBeNull();
+      for (const property of Object.keys(rule.decls))
+        expect(/^(?:color|background|border|font|box-shadow|outline|width|min-width|max-width|flex-basis)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    }
+    // The scroller gives itself no padding at its foot: the bottom inset is the base's to add where it is the pane's last part.
+    const scroller = own.filter((rule) => rule.selector === ".inspector > .scroll").flatMap((rule) => Object.keys(rule.decls));
+    expect(scroller.filter((property) => /^padding(?:$|-bottom|-block$|-block-end)/.test(property))).toEqual([]);
+    // The pane is the app's own child, drawn after the detail, under the classes the sheets place.
+    const pane = readText("src/ui/side/Inspector.tsx");
+    expect(pane).toContain('<aside class="col inspector" data-testid="inspector" aria-label={name} data-session={props.sessionId ?? undefined}>');
+    expect(pane).toContain('{props.pane !== null && <div class="inspector-pane" data-testid="inspector-pane">{props.pane}</div>}');
+  });
+
+  // P3 of W4's fix wave: whether the inspector is offered is counted in core
+  // (inspectorFits of core/side/inspector.ts), from the width of the window
+  // and the widths of the columns beside the detail. Those widths are the
+  // sheet's: the numbers core counts with are tokens.css's own declarations,
+  // and the columns of the root's grid with the inspector are those tokens
+  // and no other width, so that a token changed here and not there, or a
+  // column given a width of its own, goes red. The floor is the plan's, and
+  // no token: no width of the task's own enters the grid (the ruling E31).
+  it("theInspectorsOfferCountsTheSheetsOwnWidths", () => {
+    const tokens = readText("src/styles/tokens.css"), R = INSPECTOR_ROOM;
+    expect(decl(tokens, ":root", "--w-side")).toBe(String(R.sideRem) + "rem");
+    expect(decl(tokens, ":root", "--w-list")).toBe("clamp(" + String(R.listLeastRem) + "rem, " + String(R.listVw) + "vw, " + String(R.listMostRem) + "rem)");
+    expect(decl(tokens, ":root", "--w-inspector")).toBe(String(R.inspectorRem) + "rem");
+    expect([R.detailFloorRem, R.remPx]).toEqual([28, 16]);
+    // The four columns the count is of, in the grid's own words: the sidebar, the list, the detail with what is left, the inspector.
+    const template = decl(base, '.app[data-inspector="true"]', "grid-template", "(min-width: 1100px)")!;
+    expect(template.slice(template.indexOf("/") + 1).trim()).toBe("var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)");
+    // The root's font size is the browser's own, which the layout's widths count as 16 CSS pixels: no sheet sets one on the root.
+    const onRoot = [...rules(tokens), ...rules(base)].filter((rule) => isTheRoot(rule.selector) && Object.keys(rule.decls).some((property) => property === "font-size" || property === "font"));
+    expect(onRoot.map((rule) => rule.selector)).toEqual([]);
   });
 
   // The chat's list as its scroll measures it, and the chat at the three

@@ -1,5 +1,6 @@
 // The item screen's bar (S6.1, S6.9, S6.10; the look-and-feel addendum, 3.2
-// and 4.7): Back, the item's place in the stream, and at its end Pane, the
+// and 4.7): Back, the item's place in the stream, and at its end the
+// inspector's button, where the page offers the inspector, then Pane, the
 // two chevrons and More, each an icon button of the look with its name.
 // Back's name is the design's own word for it, the list it goes back to
 // (S6.1's `< Inbox`); what it does is its screen's, the browser's own Back.
@@ -13,7 +14,7 @@
 // opens is said here too (menuFocus): Copy id, which starts no write.
 //
 // It is a function of its props and keeps nothing.
-import type { VNode } from "preact";
+import type { ComponentChildren, VNode } from "preact";
 import { paneSession } from "../../core/item/canAct";
 import * as L from "../../core/lines";
 import { isChatId } from "../../core/wire/item";
@@ -83,6 +84,8 @@ export interface ItemBarProps {
   // A write the screen started is under way: the menu's entries that start one wait.
   busy: boolean;
   onAct: (act: MenuAct) => void;
+  // The button that shows and hides the inspector, which the page draws where it offers the inspector; nothing elsewhere.
+  inspector?: ComponentChildren;
 }
 
 export function ItemBar(props: ItemBarProps): VNode {
@@ -92,6 +95,7 @@ export function ItemBar(props: ItemBarProps): VNode {
       <Button variants={["icon", "quiet"]} icon="back" name={L.inbox} testid="item-back" onClick={props.onBack} />
       <p class="bar-title num" data-testid="item-position">{props.position}</p>
       <div class="bar-actions">
+        {props.inspector}
         {props.onPane !== null && <Button variants={["icon", "quiet"]} icon="pane" name={L.pane} testid="item-pane" onClick={props.onPane} />}
         <Button variants={["icon", "quiet"]} icon="up" name={L.previousItem} testid="item-prev" onClick={props.onPrevious} />
         <Button variants={["icon", "quiet"]} icon="down" name={L.nextItem} testid="item-next" disabled={props.onNext === null} onClick={props.onNext ?? undefined} />

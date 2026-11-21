@@ -270,6 +270,28 @@ describe("the copies, beyond the Swift's tests", () => {
     expect(copies.needsWhole(YESNO, sample(YESNO))).toBe(false);
   });
 
+  // Whether an item's copy is to be loaded again is asked by itself (the fix
+  // wave of W4, X5): a list that draws its items of their snapshots reads one
+  // whole only where this says so. No copy at all is not a stale one.
+  it("aCopyIsStaleFromHerasRefusalOrAFetchUnheardUntilOneComesWhileHeraIsHeard", () => {
+    const copies = new ItemCopies();
+    expect(copies.isStale(POLL)).toBe(false);                                       // none held, none stale
+    copies.markStale(POLL);                                                         // hera's 409, with no copy held: the snapshot shown is not what hera holds
+    expect([copies.isStale(POLL), copies.isStale(YESNO)]).toEqual([true, false]);
+    copies.took(null, POLL, true);                                                  // a fetch that ended while hera was heard ends it, copy or none
+    expect(copies.isStale(POLL)).toBe(false);
+    copies.took(wholePoll(), POLL, false);                                          // one that ended while hera was not heard
+    expect(copies.isStale(POLL)).toBe(true);
+    copies.outdated(POLL);
+    expect(copies.isStale(POLL)).toBe(false);
+    copies.markStale(POLL);
+    copies.keepOnly([YESNO]);                                                       // no longer drawn
+    expect(copies.isStale(POLL)).toBe(false);
+    copies.markStale(POLL);
+    copies.leftFront();
+    expect(copies.isStale(POLL)).toBe(false);
+  });
+
   it("the merge gives the snapshot when there is no copy, and the copy at the snapshot's rev or above", () => {
     const stored = sample(POLL, { rev: 2 });
     expect(mergeDisplay(stored, null)).toBe(stored);

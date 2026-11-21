@@ -577,6 +577,168 @@ export function scanChatScroll(file: string, text: string): Finding[] {
   return [...moves, ...animated].sort((a, b) => a.line - b.line);
 }
 
+// The fleet's own files, core's and the components': what the fleet plan's
+// three scans hold to its rules.
+const SIDE: readonly string[] = ["src/core/side/", "src/ui/side/"];
+
+// Whether a file is a .ts or .tsx file of the fleet's.
+function ofTheFleet(file: string): boolean {
+  return SIDE.some((directory) => file.startsWith(directory)) && (file.endsWith(".ts") || file.endsWith(".tsx"));
+}
+
+// One finding of `rule` for each node of a parsed file for which `found` gives a place, the node itself or a part of it, on the line that place begins.
+function nodesFound(file: string, text: string, rule: string, found: (node: ts.Node) => ts.Node | null): Finding[] {
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const visit = (node: ts.Node): void => {
+    const place = found(node);
+    if (place !== null) findings.push({ file, line: lineAt(text, place.getStart(source)), rule });
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
+// One finding of `rule` for each module a parsed file asks for (eachModuleAsked) whose specifier, a plain string, `held` names, on the specifier's line.
+function modulesFound(file: string, text: string, rule: string, held: (specifier: string) => boolean): Finding[] {
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  eachModuleAsked(source, (specifier) => {
+    if (specifier !== undefined && ts.isStringLiteralLike(specifier) && held(specifier.text))
+      findings.push({ file, line: lineAt(text, specifier.getStart(source)), rule });
+  });
+  return findings;
+}
+
+// The fleet plan's Review Focus 5 (C1.6, S13.13): the fleet is memory only.
+// In a .ts or .tsx file under src/core/side/ or src/ui/side/ a module asked
+// for, by any of the ways there are, whose specifier holds `/store/`, and the
+// names `indexedDB`, `IDBDatabase` and `caches`, each as a whole identifier
+// of the code, are findings (rule `side-store`): a comment, a string and a
+// longer name that holds one of them are none.
+// Not seen: a store reached through a module outside the fleet's files that
+// hands it on, a specifier that is no plain string, one of the three names as
+// a quoted key (`self["caches"]`), and the database's other types
+// (`IDBFactory`, `IDBObjectStore` and the rest).
+const STORE_PATH = "/store/";
+const STORE_NAMES = new Set(["indexedDB", "IDBDatabase", "caches"]);
+
+export function scanSideStore(file: string, text: string): Finding[] {
+  if (!ofTheFleet(file)) return [];
+  const asked = modulesFound(file, text, "side-store", (specifier) => specifier.includes(STORE_PATH));
+  const named = nodesFound(file, text, "side-store", (node) => (ts.isIdentifier(node) && STORE_NAMES.has(node.text) ? node : null));
+  return [...asked, ...named].sort((a, b) => a.line - b.line);
+}
+
+// The fleet plan's Review Focus 1 (D6; C3.8, C11.9): the server's words are
+// shown, never made. A session's word is the map of its served status in
+// core/lines.ts, which this scan does not read, and its reason is the served
+// text. So in a .ts or .tsx file under src/core/side/ or src/ui/side/:
+//
+// - a string that is exactly one of the nine status words, in single or
+//   double quotes or as a template with no substitution, is a finding (rule
+//   `status-word`);
+// - a member `code` read of something named `reason`, `reason.code` or
+//   `reason["code"]`, however it is spaced and whatever `reason` is itself a
+//   member of, is a finding (rule `reason-code`), on the line that names the
+//   code.
+//
+// A comment that holds a word, and a name such as `Error`, are none.
+// Not seen: a word within a longer string, built from parts, or written as an
+// element's text; the code read by a destructuring (`const { code } =
+// reason`), through another name for the reason, or by a key that is no
+// plain string; and either in a file outside the fleet's two directories.
+const STATUS_WORDS = new Set(["Unreachable", "Needs you", "Error", "Limited", "Paused", "Stale", "Working", "Idle", "Stopped"]);
+
+// The name an expression ends in, a plain name or a member's (memberName), through any wrapper; null for any other expression.
+function lastName(node: ts.Expression): string | null {
+  if (isWrapper(node)) return lastName(node.expression);
+  return ts.isIdentifier(node) ? node.text : memberName(node);
+}
+
+// Where a node reads the member `code` of something named `reason`, the place that names the code; null for any other node.
+function reasonsCode(node: ts.Node): ts.Node | null {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return null;
+  if (memberName(node) !== "code" || lastName(node.expression) !== "reason") return null;
+  return ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+}
+
+export function scanServedWords(file: string, text: string): Finding[] {
+  if (!ofTheFleet(file)) return [];
+  const words = nodesFound(file, text, "status-word", (node) => (ts.isStringLiteralLike(node) && STATUS_WORDS.has(node.text) ? node : null));
+  return [...words, ...nodesFound(file, text, "reason-code", reasonsCode)].sort((a, b) => a.line - b.line);
+}
+
+// The fleet plan's Review Focus 4 (P1, S6.9): pane text is text, and reaches
+// the page through no parser. In the pane's three files a module asked for,
+// by any of the ways there are, whose specifier holds `markdown`, in any
+// case, is a finding; and in the pane's screen so are the names `Markdown`,
+// `parseInline`, `parseBlocks` and `setLinkTarget`, each as a whole
+// identifier of the code, and an attribute named `href`, on an element or on
+// a component, whatever its value (rule `pane-parser`).
+// Not seen: a parser reached through a module of another name that hands it
+// on, a specifier that is no plain string, one of the four names under
+// another name, and an href given by a spread or by `h("a", { href })`.
+const PANE_FILES: readonly string[] = ["src/core/side/pane.ts", "src/core/side/paneScreen.ts", "src/ui/side/PaneScreen.tsx"];
+const PANE_SCREEN = "src/ui/side/PaneScreen.tsx";
+const PARSER_PATH = "markdown";
+const PARSER_NAMES = new Set(["Markdown", "parseInline", "parseBlocks", "setLinkTarget"]);
+
+export function scanPaneParser(file: string, text: string): Finding[] {
+  if (!PANE_FILES.includes(file)) return [];
+  const asked = modulesFound(file, text, "pane-parser", (specifier) => specifier.toLowerCase().includes(PARSER_PATH));
+  const named = file !== PANE_SCREEN ? [] : nodesFound(file, text, "pane-parser", (node) => {
+    if (ts.isIdentifier(node)) return PARSER_NAMES.has(node.text) ? node : null;
+    return ts.isJsxAttribute(node) && (ts.isIdentifier(node.name) ? node.name.text : node.name.name.text) === "href" ? node : null;
+  });
+  return [...asked, ...named].sort((a, b) => a.line - b.line);
+}
+
+// The fleet plan's Task 21 (Q24; D6): a component of the fleet's draws what
+// core decided and reads no wire field it would have to interpret. A session's
+// word and its reason reach a screen through a row of core/side/rows.ts, its
+// last response through `lastResponseView`, and a detail's open items through
+// `openItemsOf` of core/side/detailScreens.ts. So in a .ts or .tsx file under
+// src/ui/side/ each of these is a finding (rule `detail-wire`):
+//
+// - a member `text` read of something named `reason`, `reason.text` or
+//   `reason["text"]`, however it is spaced and whatever `reason` is itself a
+//   member of, on the line that names the text;
+// - a comparison, by `===`, `!==`, `==` or `!=`, one side of which is named
+//   `status`, a plain name or a member, through any wrapper;
+// - the names `last_response`, `open_items` and `open_questions`, each as a
+//   whole identifier of the code or as a key written as a plain string.
+//
+// A comment that holds one of these is none, nor is a longer name that holds
+// one, nor a row's own `reason` or `status` handed on as it stands.
+// Not seen: a wire field read by a destructuring under another name or
+// through an alias of the session; a status compared by a `switch`, by
+// `includes` or by a function it is handed to; a key built from parts; and
+// any of these in a file outside src/ui/side/.
+const DETAIL_UI = "src/ui/side/";
+const WIRE_NAMES = new Set(["last_response", "open_items", "open_questions"]);
+const EQUALITIES = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken]);
+
+// Where a node reads a wire field of the fleet's that a component may not, the place that names it; null for any other node.
+function detailWire(node: ts.Node): ts.Node | null {
+  if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) return WIRE_NAMES.has(node.text) ? node : null;
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    if (memberName(node) !== "text" || lastName(node.expression) !== "reason") return null;
+    return ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+  }
+  if (ts.isBinaryExpression(node) && EQUALITIES.has(node.operatorToken.kind)) {
+    if (lastName(node.left) === "status") return node.left;
+    if (lastName(node.right) === "status") return node.right;
+  }
+  return null;
+}
+
+export function scanDetailWire(file: string, text: string): Finding[] {
+  if (!file.startsWith(DETAIL_UI) || !(file.endsWith(".ts") || file.endsWith(".tsx"))) return [];
+  return nodesFound(file, text, "detail-wire", detailWire);
+}
+
 // P9: nothing a session or John wrote reaches the title, a URL or
 // history.state. The title is assigned in one module, where it is pageTitle's
 // value; an entry of the history is written in the routes' module alone, whose

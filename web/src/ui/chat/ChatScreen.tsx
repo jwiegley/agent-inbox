@@ -161,6 +161,8 @@ export interface ChatScreenProps {
   onNext: () => void;
   // Opens the pane of the chat's session, pushed over the chat; null for a chat with no pane session.
   onPane: (() => void) | null;
+  // The button that shows and hides the inspector, which the page draws where it offers the inspector, for the chat's bar; nothing elsewhere.
+  inspector?: ComponentChildren;
   // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
   pinned?: ComponentChildren;
   // Where the detail's one key taker finds the chat's screen: this screen puts itself there while it stands.
@@ -201,6 +203,8 @@ export interface ChatRegionProps {
   onBack: () => void;
   // Opens the pane of the chat's session; null for a chat with no pane session.
   onPane: (() => void) | null;
+  // The button that shows and hides the inspector, for the bar; nothing where the page offers no inspector.
+  inspector?: ComponentChildren;
   // The focus went to something in the screen, and a pointer came down on something in it: each with the part of the chat it landed on.
   onFocused: (part: ChatPart) => void;
   onPressed: (part: ChatPart) => void;
@@ -221,7 +225,7 @@ export function ChatRegion(props: ChatRegionProps): VNode {
     <div class="chat" data-testid="chat" data-item={props.id} data-listed={flag(props.listed)} data-positron={flag(props.positron)} data-bottom={props.bottom}
       data-writing={flag(props.writing)} onFocusIn={(event) => props.onFocused(partOf(event.target))}
       onPointerDown={(event) => props.onPressed(partOf(event.target))} onPointerUp={() => props.onReleased()} onPointerCancel={() => props.onReleased()}>
-      <ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} />
+      <ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} />
       {props.pinned}
       {props.children}
     </div>
@@ -524,7 +528,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const asked = sheet === null ? null : questions.find((question) => question.id === sheet.itemId)?.screen.content.question ?? null;
   return (
     <ChatRegion id={id} listed={listed} positron={view?.positron ?? chat.positron} bottom={view?.bottom.type} writing={johnWrites} title={title} tag={chat.tag}
-      onBack={props.onBack} onPane={props.onPane} pinned={props.pinned}
+      onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} pinned={props.pinned}
       onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
       <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
         liveLine={view?.liveLine ?? null} unloaded={view !== null && !view.listed ? view.line : null}

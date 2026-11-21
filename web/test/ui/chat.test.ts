@@ -115,6 +115,24 @@ describe("the chat's bar (3.2)", () => {
     expect(ids(bar)).toEqual(["chat-bar", "chat-back", "chat-title", "chat-new-window"]);
   });
 
+  // The inspector's button (the fleet plan's ruling E31), which the page
+  // draws where it offers the inspector: the bar draws what it is handed,
+  // first among its actions, and the screen's region hands it on. A bar
+  // handed none is as it was (above).
+  it("theInspectorsButtonStandsFirstAmongTheBarsActionsWhereThePageHandsOne", () => {
+    const inspector = h("button", { "data-testid": "inspector-toggle" });
+    const [bar] = expand(ChatBar({ title: "archive-migrate", tag: TAG, onBack: () => undefined, onPane: () => undefined, inspector })) as [El];
+    expect(ids([bar])).toEqual(["chat-bar", "chat-back", "chat-title", "inspector-toggle", "chat-pane", "chat-new-window"]);
+    const [actions] = all([bar], (el) => el.props.class === "bar-actions") as [El];
+    expect((actions.children as El[]).map((el) => el.props["data-testid"])).toEqual(["inspector-toggle", "chat-pane", "chat-new-window"]);
+    expect(ids(expand(ChatBar({ title: "Chat", tag: TAG, onBack: () => undefined, onPane: null, inspector })))).toEqual(["chat-bar", "chat-back", "chat-title", "inspector-toggle",
+      "chat-new-window"]);
+    expect(ids(expand(ChatBar({ title: "Chat", tag: TAG, onBack: () => undefined, onPane: null, inspector: false })))).toEqual(["chat-bar", "chat-back", "chat-title", "chat-new-window"]);
+    const [screen] = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "send", writing: false, title: "archive-migrate", tag: TAG,
+      onBack: () => undefined, onPane: null, inspector, ...NO_PARTS })) as [El];
+    expect(ids([screen])).toEqual(["chat", "chat-bar", "chat-back", "chat-title", "inspector-toggle", "chat-new-window"]);
+  });
+
   // The screen says what it shows of the chat, and stands its parts in the one order: the bar, what the frame pins under a bar, the list.
   it("theScreenSaysWhichChatItShowsAndStandsTheBarThePinnedPartsAndTheListInOrder", () => {
     const pinned = [h("div", { class: "freshness" }), h("div", { class: "strip" })];

@@ -15,10 +15,12 @@
 //
 // InboxAppTests.swift, InboxAppContractTests.swift and
 // PairingFlowContractTests.swift are the Swift files these tests translate
-// from; the port ledger says which Swift test each web test holds. A test
+// from, with the two cases of FleetAppContractTests.swift that need the app
+// itself; the port ledger says which Swift test each web test holds. A test
 // under a Swift test's name is that test on this app. What the session of a
-// pairing does is session.test.ts's; here, that the app makes it, feeds it
-// and closes it.
+// pairing does is session.test.ts's, and what it does with its fleet
+// sessionFleet.test.ts's; here, that the app makes it, feeds it and closes
+// it.
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxApp } from "../../../src/core/app/inboxApp";
@@ -38,6 +40,7 @@ import { fromBase64Url } from "../../../src/core/wire/hex";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { TestClock, settle } from "../../support/clock";
+import { IDS, fleetBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks, closableTab } from "../../support/locks";
 import { fixture } from "../../support/node";
@@ -1313,5 +1316,75 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     expect([later === earlier, app.device.get()?.deviceId]).toEqual([false, DEVICE]);
     const poll = new ItemCopies().show(decodeItem(parseJson(fixture("c17-poll"))));
     expect(await earlier.flow.write({ type: "read" }, poll)).toEqual({ type: "refused", line: "This device was revoked." });
+  });
+});
+
+// The fleet of a pairing is its session's (C1.6, S13.13): made with the
+// pairing and gone with it. A revocation is the app's 403 path, and a pairing
+// with another gateway is a pairing that replaces the one in force: both end
+// the session, whose close empties its fleet. The app ticks no session, the
+// page does, so a tick here is the session's own, handed its time.
+describe("FleetAppContractTests.swift", () => {
+  const FLEET = "/v1/fleet";
+  const fleetReads = (): number => f.requests.filter((sent) => sent.path === FLEET).length;
+
+  it("aRevocationLeavesNoFleet", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    f.on("GET", FLEET, { status: 200, json: fleetBody("fleet-full") });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!, fleet = session.fleet;
+    await fleet.show({ type: "fleet" });
+    expect([fleet.isEmpty, fleet.state.get().snapshot?.fleet_rev]).toEqual([false, 12]);
+    // hera revokes the device: the stream ends, and the sync after it is refused.
+    f.on("GET", "/v1/sync", REVOKED);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    expect([app.phase.get(), app.session.get(), fleet.isEmpty]).toEqual(["unpaired", null, true]);
+    // Nothing of the fleet is read afterwards, by a view that is still shown or by a tick.
+    const sent = f.requests.length;
+    await fleet.refresh();
+    session.tick(clock.now() + 30_000);
+    await settle();
+    expect([f.requests.length, fleet.isEmpty]).toEqual([sent, true]);
+  });
+
+  // The fleet's model of the pairing that ended is emptied and let go, a read
+  // of it on its way keeps nothing, and the new pairing's model starts empty.
+  // And the new model is ticked: the old model's read, held on its way across
+  // the pairing, is not the new session's to wait behind.
+  it("aPairingWithAnotherGatewayLeavesNoFleetAndTheNewOneIsTicked", async () => {
+    const app = await liveAsEarlier();
+    // hera's reads of the snapshot, the second of them held on its way.
+    const held = gate<Answer>();
+    let asked = 0;
+    f.on("GET", FLEET, () => {
+      asked += 1;
+      return asked === 2 ? held.promise : { status: 200, json: fleetBody("fleet-full") };
+    });
+    const earlier = app.session.get()!, old = earlier.fleet;
+    await old.show({ type: "fleet" });
+    old.rowsShown([IDS.ares], "list");
+    earlier.tick(clock.now() + 30_000);
+    await settle();
+    expect([old.isEmpty, fleetReads()]).toEqual([false, 2]);                      // the tick's read of the snapshot is held on its way
+
+    await app.offerCode(CODE);
+    await toConfirm(app);
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: page({ events: [itemEvent(2001, "prose-yesno")], next: 2001, head: 2001 }) }));
+    await clock.advance(POLL_MS);
+    const later = app.session.get()!, fresh = later.fleet;
+    expect([app.device.get()?.deviceId, later === earlier, fresh === old]).toEqual([DEVICE, false, false]);
+    expect([old.isEmpty, old.state.get().snapshot, old.state.get().reads.size, fresh.isEmpty, fresh.state.get().ticks]).toEqual([true, null, 0, true, 0]);
+    held.open({ status: 200, json: fleetBody("fleet-full") });                    // the old model's read comes back
+    await settle();
+    await fresh.show({ type: "fleet" });
+    expect([old.isEmpty, fresh.state.get().snapshot?.fleet_rev, fleetReads()]).toEqual([true, 12, 3]);
+    // The new model's own 30 s read, by its session's tick.
+    later.tick(clock.now() + 30_000);
+    await settle();
+    expect([fleetReads(), fresh.state.get().ticks > 0, old.isEmpty, app.session.get() === later]).toEqual([4, true, true, true]);
   });
 });

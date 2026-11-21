@@ -16,8 +16,20 @@
 // the item's screen's where one stands and else that screen's; it tells the
 // session the page is hidden in the moment it covers it, so that the
 // Positron text goes as the cover comes; and it reads the size of type off
-// the root, which the root then says and the item's screen lays out for.
-import { useSignal } from "@preact/signals";
+// the root, which the root then says and the item's screen lays out for. On
+// the Fleet's route it draws the Fleet's list and, from 1,100, the sidebar's
+// entries under Fleet, for the frame to place, and keeps for the pairing
+// what that list keeps between two drawings. And it draws the side screen
+// the entry in front names, a session's detail, a steward's, a topic or a
+// session's pane, for the frame to give the detail to, or for the item's
+// screen to stand under. And it holds the inspector's switch (S11), a tab's
+// own and off at first, which the key I and the button in the detail's bar
+// turn wherever the inspector is offered, which is only in a window that has
+// the room for it beside the detail; while it is on there it draws the
+// inspector, of the item the detail shows or else of the stream's selected
+// row, for the frame to place as a fourth pane, and says so on the root, by
+// which the sheet gives that pane its column.
+import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
@@ -31,7 +43,12 @@ import type { ThemeController } from "../core/app/theme";
 import { typeSizeFor } from "../core/item/answerBar";
 import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
+import { positronTitled } from "../core/side/detailScreens";
+import { fleetListInFront, FleetKept } from "../core/side/fleetScreen";
+import { inspectorDrawn, inspectorFits, inspectorOffered } from "../core/side/inspector";
+import { itemUnder, sideScreenOf, topKey } from "../core/side/screens";
 import { LinkArrival, ReturnPlace } from "../core/stream/screen";
+import { selectedRow } from "../core/stream/selection";
 import type { JsonValue } from "../core/wire/json";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
@@ -41,8 +58,15 @@ import { signalOf } from "./cells";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
 import { frontOf, keyDown, pressOf, undoTaker } from "./keys";
-import type { KeyFronted, KeyTaker } from "./keys";
+import type { InspectorSwitch, KeyFronted, KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
+import { FleetNav } from "./side/FleetNav";
+import { FleetScreen } from "./side/FleetScreen";
+import { Inspector, InspectorToggle } from "./side/Inspector";
+import { PaneScreen } from "./side/PaneScreen";
+import { SessionDetail } from "./side/SessionDetail";
+import { StewardDetail } from "./side/StewardDetail";
+import { TopicScreen } from "./side/TopicScreen";
 import { StreamScreen } from "./stream/StreamScreen";
 import { watchViewport } from "./viewport";
 
@@ -70,6 +94,11 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // identifiers of the screen and, for a screen pushed over an item, its word.
   const entry = useSignal<HistoryState>(cleanHistoryState(history.state));
   const layout = useSignal<Layout>(layoutFor(window.innerWidth));
+  // Whether the window has the room for the inspector beside the detail
+  // (inspectorFits of core): read of the same width, at the same two places.
+  // It changes only as the width crosses that one threshold, so the root is
+  // not drawn again at every pixel of a resize.
+  const fits = useSignal(inspectorFits(window.innerWidth));
   // The size of type the page is read at (S6.2; section 8): `large` from
   // twice the root's font size a browser starts from. It is read off the
   // root at the start and at each resize, which a zoom of the page is too.
@@ -82,6 +111,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     };
     const resized = (): void => {
       layout.value = layoutFor(window.innerWidth);
+      fits.value = inspectorFits(window.innerWidth);
       type.value = typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize));
     };
     window.addEventListener("popstate", moved);
@@ -94,7 +124,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
       window.removeEventListener("popstate", moved);
       window.removeEventListener("resize", resized);
     };
-  }, [route, layout, type]);
+  }, [route, layout, fits, type]);
 
   // The cover (the look's addendum, 4.15; the design, section 8): while the
   // page is hidden the root says so, and the sheet draws the cover over
@@ -131,10 +161,10 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     entry.value = cleanHistoryState(history.state);
   };
 
-  // What the item's screen shows, as it says: the tag of the item in front,
-  // which its pass moves on from the one the route names, and whether that
-  // item is a Positron item. Null while no such screen stands.
-  const inFront = useSignal<{ tag: string | null; positron: boolean } | null>(null);
+  // What the item's screen shows, as it says: the id and the tag of the item
+  // in front, which its pass moves on from the one the route names, and
+  // whether that item is a Positron item. Null while no such screen stands.
+  const inFront = useSignal<{ id: string | null; tag: string | null; positron: boolean } | null>(null);
   // Counts the passes begun anew at the item the route already names: the
   // item's screen makes a new model when it moves.
   const pass = useSignal(0);
@@ -195,16 +225,40 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // a repeat of either on a control is stopped, on every route, so that a
   // key held down presses a control once. The stream's screen takes the
   // keys of the stream's route and an item's screen those of the item's,
-  // each where it puts itself while it stands; on every other route a key
-  // is the browser's, but for that repeat.
+  // each where it puts itself while it stands; the Fleet's list takes those
+  // of the Fleet's route, and a side screen on top, a session's detail, a
+  // steward's, a topic or the pane, puts itself where the listener looks for
+  // the screen on top; on every other route a key is the browser's, but for
+  // that repeat. The inspector's key is no screen's: the listener is handed
+  // the inspector's switch, and turns it where the inspector is offered
+  // (inspectorKey of ui/keys.ts).
   const streamKeys = useRef<KeyTaker | null>(null);
   const itemKeys = useRef<KeyTaker | null>(null);
+  const fleetKeys = useRef<KeyTaker | null>(null);
+  const sideKeys = useRef<KeyTaker | null>(null);
   // The screen in front, which takes the keys, under the key map's name for
   // it; null where none does (frontOf).
-  const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current);
+  const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,
+    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });
+  // The inspector's switch (S11; section 8): off at first, and a tab's own,
+  // which no store, URL or entry of the history keeps. The key I and the
+  // button in the detail's bar turn it, wherever the inspector is offered:
+  // whether it is, is core's to say, of the layout, the route and the
+  // window's room as they stand at the press (inspectorOffered). In a window
+  // without the room the key is the browser's, no button is drawn and no
+  // fourth pane; the switch stays as John left it, and the inspector comes
+  // back with the width.
+  const inspecting = useSignal(false);
+  const turnInspector = (): void => {
+    inspecting.value = !inspecting.value;
+  };
+  const inspectorSwitch: InspectorSwitch = { offered: () => inspectorOffered(layout.value, route.value.name, fits.value), toggle: turnInspector };
+  // The row of the stream the keys act on, as the stream's screen says: the
+  // inspector follows it where the detail shows no item.
+  const selected = useSignal<string | null>(null);
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
-      if (keyDown(document.activeElement, pressOf(event), inFrontNow())) event.preventDefault();
+      if (keyDown(document.activeElement, pressOf(event), inFrontNow(), inspectorSwitch)) event.preventDefault();
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
@@ -256,14 +310,32 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // in front there, as a value the item's screen does not clear as it goes,
   // and the next screen of the stream takes it, once.
   const place = useMemo(() => new ReturnPlace(), []);
+  // What the Fleet's list keeps between two drawings: its order, the words
+  // sought, the open stopped groups and the selected row. A tab's own and a
+  // pairing's, kept here and not in the Fleet's screen, which the frame
+  // draws anew at each return to the Fleet: none of it reaches a URL, an
+  // entry of the history or a store, and a reload begins it anew.
+  const fleetKept = useMemo(() => new FleetKept(), [session]);
 
   // The title carries the count the Inbox entry's badge carries, so that the
   // two agree; and while the item on screen is a Positron item, as its
   // screen says, and before that as far as the stream's rows say, it names
-  // no count and no item (P9).
+  // no count and no item (P9). Nor does it under a side screen whose title
+  // may name nothing of its session: a session's detail, a steward's and a
+  // pane, each from its first drawing and until the fleet has said that the
+  // session is no Positron one. The judgement is core's, whole
+  // (positronTitled); it follows the fleet's model, and the root is drawn
+  // again when the judgement changes, not at each move of the fleet's clock.
   const counts = signalOf(app.counts).value;
-  const positronOnScreen = shownTag !== null && session !== null
+  const itemIsPositron = shownTag !== null && session !== null
     && (inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));
+  const sideTitled = useComputed(() => {
+    const pairing = signalOf(app.session).value, onTop = sideScreenOf(entry.value);
+    if (pairing !== null && onTop !== null) void signalOf(pairing.fleet.state).value;
+    return positronTitled(false, onTop, pairing === null ? null : pairing.fleet);
+  });
+  void sideTitled.value;
+  const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);
   const title = pageTitle(titleCount(counts), positronOnScreen);
   useEffect(() => {
     document.title = title;
@@ -317,20 +389,75 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The stream of the session in force, which the frame places in the list.
   // Its selected row is the item in front, where an item's screen says which.
   const stream = framed && session !== null && (
-    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} hidden={covered.value} layout={layout.value} keys={streamKeys} />
+    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} hidden={covered.value} layout={layout.value} keys={streamKeys}
+      onSelected={(itemId) => {
+        selected.value = itemId;
+      }} />
   );
+  // The side screen the entry in front names (section 8), a session's
+  // detail, a steward's, a topic or a session's pane, around what is pinned
+  // under its bar. On the Fleet's route and the stream's the frame gives it
+  // the detail; on an item's route the item's screen draws it in its own
+  // place, and stays as it is beneath it. A screen it opens is pushed over
+  // it at the path the page stands at: on the Fleet's route as a row's
+  // screen is, so that the very screen in front gets no second entry, and
+  // over an item as the item's own screens are. Each is told which item it
+  // stands over, where it stands over one (itemUnder of core): the title of
+  // that item's panel on a detail is then the way back to it. The pane opens
+  // no screen; it is handed the item whose screen opened it, where the
+  // entry's state names one, of which the session reads the pane's host.
+  const top = sideScreenOf(entry.value);
+  const overHere = (state: JsonValue): void => {
+    if (route.value.name === "fleet") push({ name: "fleet" }, state);
+    else pushOver(state);
+  };
+  const side = framed && session !== null && top !== null && ((pinned: ComponentChildren) => {
+    switch (top.type) {
+      case "pane":
+        return <PaneScreen key={topKey(top)} sessionId={top.sessionId} itemId={entry.value.item_id ?? null} session={session} onBack={back} pinned={pinned} keys={sideKeys} />;
+      case "session":
+        return <SessionDetail key={topKey(top)} id={top.id} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
+          push={push} over={overHere} onBack={back} under={itemUnder(route.value, inFront.value)} pinned={pinned} keys={sideKeys} />;
+      case "steward":
+        return <StewardDetail key={topKey(top)} name={top.name} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
+          push={push} over={overHere} onBack={back} under={itemUnder(route.value, inFront.value)} pinned={pinned} keys={sideKeys} />;
+      case "topic":
+        return <TopicScreen key={topKey(top)} channel={top.channel} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
+          push={push} over={overHere} onBack={back} under={itemUnder(route.value, inFront.value)} pinned={pinned} keys={sideKeys} />;
+    }
+  });
+  // The button that shows and hides the inspector, drawn only where the
+  // inspector is offered: it stands in the bar of what the detail holds, the
+  // item's screen's or the chat's on an item's route, and the frame's own
+  // detail pane's on the stream's.
+  const inspectorToggle = framed && inspectorOffered(layout.value, shown, fits.value) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;
   // The screen of the item the route names, which the frame gives the detail
   // to, around what it pins there.
   const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
-    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} onBack={back} onGone={toStream}
+    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
       onShows={(shown) => {
         inFront.value = shown;
-      }} pinned={pinned} keys={itemKeys} size={type.value} />
+      }} pinned={pinned} keys={itemKeys} size={type.value} inspector={inspectorToggle} />
   ));
+  // The Fleet's list, which the frame places in the list on the Fleet's
+  // route, and from 1,100 its four entries in the sidebar.
+  const fleet = framed && session !== null && shown === "fleet" && (
+    <FleetScreen app={app} session={session} kept={fleetKept} state={entry.value} front={fleetListInFront(layout.value, sideScreenOf(entry.value))} layout={layout.value} now={now} timeZone={timeZone} push={push} onBack={back} keys={fleetKeys} />
+  );
+  const fleetNav = fleet !== false && layout.value === "three" && <FleetNav />;
+  // The inspector, while its switch is on where it is offered (inspectorDrawn
+  // of core). The inspected item is the one the detail shows, else the
+  // stream's selected row's, by the rule that marks one row of the stream as
+  // selected (selectedRow), as the session holds it. The selection is read
+  // only while the inspector is drawn, so that a move of it draws the root
+  // again only then.
+  const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);
+  const inspectedId = inspects ? selectedRow(inFront.value === null ? null : inFront.value.id, selected.value) : null;
+  const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;
   return (
-    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value}>
+    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}
