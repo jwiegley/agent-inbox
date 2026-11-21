@@ -309,8 +309,9 @@ test("anIdlePageAsksOnlyForItsStream", async ({ page }) => {
     await idle(page, IDLE_S);
     left.push(one.name);
   }
-  // The five roots are quiet, each of them.
-  expect(left).toEqual(expect.arrayContaining(["stream", "history", "fleet", "health", "settings"]));
+  // Four of the five roots are quiet, each of them. The Fleet is not: it reads its snapshot and its rows' lines
+  // while it is shown, and the dashboard's own run names those reads to `idle`.
+  expect(left).toEqual(expect.arrayContaining(["stream", "history", "health", "settings"]));
 });
 
 test("noWidthScrollsThePage", async ({ page, fresh }) => {

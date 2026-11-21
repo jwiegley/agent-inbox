@@ -380,8 +380,8 @@ screen and a row stands there once: `option(page, key)` is the option of a
 key on the item's screen; `queuedMark(row)` is a row's mark `queued` and
 `answersOf(row)` the answers that the row itself offers;
 `backToTheStream(page)` goes back by the screen's own way back, from an
-item's screen, from a chat's (`chat-back`) or from a screen a later plan
-fills, and holds that none of the three stands after; and `holdPointer(page, on,
+item's screen or from a chat's (`chat-back`), the two screens a pass stands
+on, and holds that neither stands after; and `holdPointer(page, on,
 touch)` brings a pointer down at the middle of an element and holds it, the
 mouse or, with `touch`, a touch as dispatched pointer events, and gives back
 the function that lifts it away from any control. `rowOf(page, id)` is the
@@ -523,6 +523,122 @@ events, and the list moves by the whole way. Neither is a finger on a
 phone: whether the list keeps still under John's own touch scroll in iOS
 Safari is John's row.
 
+**The dashboard's harness** (`e2e/support/fleetPage.ts`; its proof is
+`e2e/fleetHarness.spec.ts`, in the four projects). What the specs of the
+Fleet, of a session's and a steward's detail, of the pane and of the
+inspector need beyond the files above, which it stands on and changes none
+of. The fleet's dashboard is what `gateway/README.md` lists ("The
+development gateway", step 6): hera's nineteen sessions and its `1
+archived`, `dev-remote`'s two, the conductors `director`, `dev-steward` and
+`dev-quiet-steward`, and the topics `dev-fleet`, `dev-quiet` and `fleet`.
+
+- `setFleet(args)` is `dev-fleet set` with those arguments, a session's
+  title and its changes, `--remote dev-remote reachable=<true or false>` or
+  `--mail paused=<true or false>`: it gives the one line of JSON that the
+  command printed, what it wrote, and throws what a refused set wrote on
+  its standard error. `restoreFleet()` puts back what the dashboard's specs
+  change, by three sets: `dev-idle status=waiting
+  substate=idle-at-empty-prompt detail= background=none`, `--remote
+  dev-remote reachable=true` and `--mail paused=false`. A set that changes
+  nothing is taken as any other, so it may be called whatever a test
+  changed and however far the test came; all three are made though one is
+  refused, and what was refused is thrown after the last. **Every test that
+  sets the fleet puts it back in a `finally`**, since the run has one fleet,
+  which every spec after it reads. `restoreFleet` waits for nothing: hera
+  lists `dev-idle` again within some 15 s and `dev-remote` within a minute,
+  and it reads its mail's pause every five minutes, so the Fleet's own line
+  may still say `mail paused on hera` to the files after a test that paused
+  it. A spec therefore holds that line at its start alone
+  (`/^hera \d+ \u00B7 remotes \d+/`, and `/^as of \d\d:\d\d \u00B7 /`
+  once the snapshot is old), and what reads `Live` or `Offline` on the
+  test id `freshness`, which the frame keeps above the Fleet.
+- `openFleet(page, hold?)` opens the Fleet as John does: the page at the
+  stream, live, by `openStream`, so that its actions have `ACT_WAIT_MS`,
+  the hold set first where one is named; the navigation's `nav-fleet`
+  pressed; and `fleet-header` awaited until it holds `hera `, which it
+  does once the first snapshot is drawn. The worker's page keeps whatever
+  hold the spec before it left in its settings, so a test that undoes
+  there names its own.
+- `sessionRow(page, title)` is the first `session-row` whose
+  `session-title` is exactly that title; `conductorRow(page, name)` the
+  `conductor-row` of that `data-conductor`; and `topicRow(page, channel)`
+  the `topic-row` of that `data-topic`. A session that needs John stands
+  under Needs you and not under its host; a session that a Conductor names
+  (`conductor-dev-director`, the two stewards') is that conductor's row and
+  has a session's row only while it needs John; and a stopped session has
+  a row only while its host's `stopped-group` is open.
+  `openSession(page, title)` presses that row's `row-open`, waits until
+  `session-detail` stands for the row's session, and gives the session's
+  id.
+- `lastFleet(page)` is the newest snapshot that hera served the page
+  (`GET /v1/fleet`, its 200s alone), its sessions as far as a test reads
+  them, each value as hera sent it, so that a test holds what is drawn
+  against what was served; the page draws a snapshot a moment after it
+  arrives, so such a test polls. Its listener is `noteFleet(page)`, which
+  `openFleet` calls, and which a test whose page reads the fleet with no
+  Fleet open, as the inspector's does, calls itself before the page is
+  loaded.
+- `paneRequests(page)` notes every read of a pane that the page makes from
+  then on (`GET /v1/sessions/{id}/pane`): `times`, when each was begun by
+  the test's clock, and `statuses`, what each was answered. The two lists
+  are the ones that are filled, so a test reads them again.
+- `TOO_MANY_LINE` is the browser's line in the console for an answer of
+  429, for `takeLines`, as `FORBIDDEN_LINE` is for a 403. The harness's
+  proof reads it, in both engines, off an answer of its own route's, since
+  a 429 of hera's would spend the address's or the device's allowance for
+  the tests after it; that hera's own 429 writes the same words rests on
+  its answers carrying HTTP's phrase for their status, as its 403 and 401
+  do.
+
+What a spec of the dashboard meets beside the limits above. hera gives a
+device 30 reads a minute each of the rows on screen, of a detail and of a
+pane, a pane's no closer than a second apart
+(`gateway/agent_inbox/limits.py`), and one beyond is answered 429 with
+`TOO_MANY_LINE` in the console, which the guard fails a test for: a test
+that opens many details or panes in a row pairs a device of its own
+(`ownDevice` of `e2e/support/chat.ts`). A pane is read every 2 s by one
+view of the device for as long as its screen stands, so a test leaves a
+pane by its own way back (`pane-back`) before it ends, as
+`thePaneTheChatAndTheSessionOpenTheirLaterScreens` of `e2e/item.spec.ts`
+does since the pane behind the item's Pane button is a real one. No spec
+of the dashboard allows a service worker, starts the fleet again, binds a
+session, holds the loop still or resets the breaker.
+
+The dashboard's specs, and where they run. `e2e/fleet.spec.ts` and
+`e2e/fleet-detail.spec.ts` are the dashboard's run, and
+`e2e/fleet-stale.spec.ts`, `e2e/pane.spec.ts` and `e2e/fleet-wide.spec.ts`
+the staleness, the pane in two tabs and the wide layout; each has its own
+paragraph, with its rows, where its task writes it. By their names the
+five `fleet` files run after `digest.spec.ts` and before
+`gallery.spec.ts`, so after the chat's four files and before the
+handover's, and `pane.spec.ts` between `pair.spec.ts` and
+`positron.spec.ts`; `fleetHarness.spec.ts` sorts last of the five, so in a
+whole run a broken helper shows first in `fleet-detail.spec.ts`. Each of
+them puts the fixture fleet back as above. Two of the run's rows are in
+`chromium-desktop` alone: `row6`'s real run, which pauses hera's mail by
+`--mail paused=true` and waits for hera's own reading of it, up to 330 s,
+a wait that one project makes for the four; and the
+steward's decision row, which reads the decision John gave and so stands
+at the end of `e2e/zz-steward.spec.ts`, behind the one test that answers
+the steward's question, which the fleet asks once and that file answers in
+`chromium-desktop` alone.
+
+What the Fleet's screens changed in the files before them. The Fleet's row
+of `SCREENS` (`e2e/support/look.ts`) says `quiet: false`, since the Fleet
+reads while it is shown, and `anIdlePageAsksOnlyForItsStream` of
+`e2e/look.spec.ts` leaves the four quiet roots alone and passes the Fleet
+over: its idleness is the dashboard's own case, which names its reads to
+`idle`. `look.spec.ts` opens the Fleet in its other tests of every
+screen, the widths, the floors, the stores and the console, and allows a
+service worker, so in `chromium-desktop` it runs after the two resets of
+the fleet that `zzz-handover-rows.spec.ts` makes. It was seen green there
+on 2026-11-20: `... npm run e2e -- e2e/fleetHarness.spec.ts
+e2e/zzz-handover-rows.spec.ts e2e/look.spec.ts --project=chromium-desktop`,
+25 passed and the matrix skipped, in some seven minutes. The harness's
+file is named in that command because an ordinary file must sort before
+`look`: with the rows' file and `look.spec.ts` alone, `look` runs first
+(below, "The W3 runbook rows").
+
 **The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
 `e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"
 and "What fixture mode cannot run") was run by hand in the Simulator; here
@@ -560,7 +676,7 @@ for a phone project and eight for a desktop one.
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first | all four |
 | `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
 | `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
-| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the pane's and the session's screens, which later plans fill, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
+| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the session's pane and the session's detail, which W4 built, each pushed over the item and left by its own way back, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
 | `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` | item | S6.5, the item's wait: at an item's first drawing, and on the item the pass moves on to, the options are drawn disabled and busy, a tap where one stands sends nothing, and one tap answers once the wait is over | phone |
 | `aKeyAtOnceAfterTheScreenChangedAnswersNothing` | item | the same wait for the keys: a digit at once after Show new version, and at once after J, answers nothing, and the same digit answers once the wait is over | desktop |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
@@ -1497,7 +1613,7 @@ it stands, the gallery's or the app's:
 | `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
 | `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
 | `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
-| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. The five roots are its rows: `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label, all quiet |
+| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. The five roots are its rows: `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label, all quiet but `fleet`, which reads its snapshot and its rows' lines while it is shown |
 | `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
 | `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
 | `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |
