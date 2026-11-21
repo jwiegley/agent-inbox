@@ -156,9 +156,11 @@ export function ownSegments(given: HeaderGiven): string[] {
 // it, word for word, as one of its segments. The line of a read that got no
 // answer is the page's offline line, which is the header's first segment
 // while the page does not hear hera, and hera's refusal is that segment
-// while it stands: said once, in the header. Any other line, a chat that
-// could not be opened, a refusal the header does not carry, or the offline
-// line under a header that still reads Live, stands.
+// while it stands: said once, in the header. Any other line, a refusal the
+// header does not carry or the offline line under a header that still reads
+// Live, stands. The model's line is the snapshot read's alone: a chat that
+// could not be opened says so on the page's notice, never here (the ruling
+// E21).
 export function ownLine(line: string | null, segments: readonly string[]): string | null {
   return line === null || segments.includes(line) ? null : line;
 }

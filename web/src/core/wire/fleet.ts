@@ -10,9 +10,20 @@
 // Which key is required is its type's to say: a `T | null` reads a missing
 // key as null (C0.2), anything else must be there.
 //
-// Every identifier that later reaches a request's path or history.state has
-// passed its pattern here (C0.5): a Session's id, a steward's name, a Topic's
-// channel and a pane's session. One that has not makes its row unreadable.
+// The identifiers that later reach a request's path or history.state are
+// held to their patterns (C0.5) in two places. Here: a Session's `id`, a
+// steward Conductor's `name`, a Topic's `channel` and a pane's `session_id`;
+// one that has not its form makes its row, or the pane's answer, unreadable.
+// Downstream, where each is used, since this file reads them as the strings
+// they came as: a Conductor's `session_id`, by `sessionIdOf` of
+// net/endpoints.ts before it goes into a path or a body; a Topic's `steward`,
+// by `stewardNameOf` there; either, before it is an entry's state, by
+// `cleanHistoryState` of app/routes.ts, which drops what is out of form; and
+// the ids of a Session's `open_items` and of a steward's `open_questions`,
+// which only name items the session holds: one that names none finds none in
+// the session's own lookup and draws no panel, and an item's id reaches an
+// entry through `cleanHistoryState` alone. So nothing out of form is sent or
+// kept, though not all of it is refused here.
 import { DecodeError, arr, asObject, bool, boolOrNull, int, intOrNull, objOrNull, part, partOrNull, str, strArr, strOrNull, time, timeOrNull, under }
   from "./decode";
 import type { Read } from "./decode";

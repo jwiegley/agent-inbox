@@ -260,8 +260,10 @@ describe("KeyMapTests.swift", () => {
   // item, is a chat's alone, where the Swift's map gives it wherever it is
   // pressed, so in the field of an item's sheet it does nothing. The rows
   // that are later plans', each a key that does nothing yet: Cmd-K (the
-  // palette), Cmd-1 (the sidebar's entries), Opt-Cmd-I (the inspector), `?`
-  // (the key map's sheet) and `/` (search).
+  // palette), Cmd-1 (the sidebar's entries), `?` (the key map's sheet) and
+  // `/` (search). And Opt-Cmd-I, the Swift's chord for the inspector, which
+  // does nothing here and is no later plan's: the inspector's key is I
+  // alone, which W4 built and the case of the Fleet's keys above holds.
   it("table", () => {
     expect([keyAction(press("j"), stream), keyAction(press("ArrowUp"), onItem)]).toEqual([{ type: "next" }, { type: "previous" }]);
     expect([keyAction(press("Enter"), stream), keyAction(press("Enter"), armedOnItem)]).toEqual([{ type: "open" }, { type: "confirm" }]);
