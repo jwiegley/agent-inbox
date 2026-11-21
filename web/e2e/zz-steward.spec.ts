@@ -10,14 +10,18 @@
 //
 // The fleet asks its one steward question, dev-1, once, and an answer that
 // takes effect closes it for the rest of the run. So this file is named to
-// sort last, and its last test, the one whose answer is applied, runs in the
-// last project alone: every other test of the steward's question undoes what
-// it sent.
+// sort last, and the one test whose answer is applied runs in the last
+// project alone: every other test of the steward's question undoes what it
+// sent. The file's last test stands behind that one, in the same project,
+// and reads what it left: the decision John gave, listed on the steward's
+// detail of the Fleet, with no panel for the question that it closed (the
+// dashboard's row 11, whose other clauses are fleet-detail.spec.ts's).
 import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
 import { paneText } from "./support/fleet";
+import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import { alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, takeSelectReports, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
@@ -41,6 +45,9 @@ const STEWARD_READS = "**/v1/items/stq:*";
 const EARLIER = "dev-steward (earlier)";
 // How long the bar has to say that the item changed, once hera has refused an answer to it.
 const CHANGED_WAIT_MS = 10_000;
+// The steward, by its conductor's name, and its decision of the question John answered, as its detail lists one (C11.10).
+const STEWARD = "dev-steward";
+const JOHNS_DECISION = /^D-\d+ \d\d:\d\dZ \u00B7 dev-1 [A-D] \u00B7 by John$/;
 
 // The path of the write `verb` of the steward's question.
 function write(verb: string): string {
@@ -324,4 +331,19 @@ test("theStewardsQuestionFromMoreToApplied", async ({ page, profile }, info) => 
   expect(read, "the strip read hera's receipt for the send before the one for its outcome").toContain(SENT);
   expect(read.indexOf(SENT)).toBeLessThan(read.indexOf(APPLIED));
   await expect(line).toHaveText(APPLIED);
+});
+
+// The dashboard's row 11, its last clause, behind the test above, which gave the decision: the steward wrote it into
+// its DECISIONS.md as it applied the answer, and closed its question. The steward's detail is read when it opens and
+// every 30 s after, so the decision is awaited for as long as the steward had to answer.
+test("row11TheDecisionJohnGaveIsListed", async ({ page }, info) => {
+  test.skip(info.project.name !== "chromium-desktop", "the last project alone: it reads the decision that the test before it gave");
+  await openFleet(page);
+  await conductorRow(page, STEWARD).getByTestId("row-open").click();
+  const detail = page.getByTestId("steward-detail");
+  await expect(detail).toHaveAttribute("data-steward", STEWARD);
+  await expect(detail.getByTestId("steward-decision-line").filter({ hasText: JOHNS_DECISION }).first(), "the decision John gave, among the steward's decisions")
+    .toBeVisible({ timeout: STEWARD_WAIT_MS });
+  await expect(detail.locator('[data-testid="detail-panel"][data-item="' + STEWARD_QUESTION + '"]'), "the question that the decision closed has no panel")
+    .toHaveCount(0, { timeout: STEWARD_WAIT_MS });
 });
