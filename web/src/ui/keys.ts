@@ -562,6 +562,8 @@ export interface FleetHands {
   pane: (of: FleetShown) => boolean;
   // The way back from the screen on top.
   back: () => void;
+  // Escape in the list's search field: clears its words where `clear`, and else takes the focus out of the field.
+  search: (clear: boolean) => void;
   // The strip's Undo.
   undo: () => void;
 }
@@ -573,6 +575,9 @@ export interface FleetHands {
 // - chat, pane: the chat or the pane of the session John reads, and nothing,
 //   the key not taken, where there is none to open.
 // - back: the screen on top goes back.
+// - search: the search field is cleared, or left. The key is taken either
+//   way: the list does both itself, so that a browser's own clearing of a
+//   search field is not relied on, and the detail beside the list stands.
 // - undo: the strip's Undo.
 //
 // A key that came to nothing is not taken; nor is the inspector's, which is
@@ -592,6 +597,9 @@ export function fleetKey(effect: FleetKeyEffect, hands: FleetHands): boolean {
       return hands.pane(effect.of);
     case "back":
       hands.back();
+      return true;
+    case "search":
+      hands.search(effect.clear);
       return true;
     case "undo":
       hands.undo();

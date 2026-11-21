@@ -11,7 +11,8 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
-import type { FleetKeyEffect } from "../../src/core/side/keys";
+import { fleetKeyEffect, fleetSearch, keyHolder } from "../../src/core/side/keys";
+import type { DetailTop, FleetKeyEffect } from "../../src/core/side/keys";
 import type { SideScreen } from "../../src/core/side/screens";
 import { chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, inspectorKey, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, scrollHasFocus, sideKey, takerOf,
   takesItsKeys, undoTaker } from "../../src/ui/keys";
@@ -1024,7 +1025,7 @@ describe("what the Fleet's list takes of its keys (S11)", () => {
         done.push("pane:" + of.type);
         return can.pane !== false;
       },
-      back: () => void done.push("back"), undo: () => void done.push("undo"),
+      back: () => void done.push("back"), undo: () => void done.push("undo"), search: (clear) => void done.push("search:" + String(clear)),
     } };
   }
 
@@ -1044,6 +1045,57 @@ describe("what the Fleet's list takes of its keys (S11)", () => {
     // The inspector is not offered beside the Fleet, whose detail already shows the session: its key is never taken there, and no hand is asked.
     expect(fleetKey({ type: "inspector" }, hands)).toBe(false);
     expect(done).toEqual(["chat:steward", "pane:steward"]);
+  });
+
+  // X9 of W4's fix wave (m10, m21, m30): Escape in the search field goes to
+  // the field's own hand, with whether it clears the words or leaves the
+  // field, and the key is taken either way, so that the browser's own
+  // clearing of a search field is not relied on and no engine differs.
+  it("escapeInTheSearchFieldGoesToTheSearchsHandAndIsTaken", () => {
+    const { done, hands } = noted();
+    expect([fleetKey({ type: "search", clear: true }, hands), fleetKey({ type: "search", clear: false }, hands), done]).toEqual([true, true, ["search:true", "search:false"]]);
+  });
+
+  // The review's own measure, through the real listener's step: an INPUT has
+  // the focus, the Fleet's list is in front beside a session's detail, and
+  // the list's taker is core's effect over the list's hands. Escape reaches
+  // that taker, since a focused field lets it through the key map, and the
+  // way back is not taken while the field has the focus: the first clears
+  // the words, the second leaves the field, and the third, made with the
+  // focus on the page, goes back.
+  it("escapeTypedInTheSearchBesideADetailNeverGoesBack", () => {
+    const INPUT = { tagName: "INPUT" }, BODY = { tagName: "BODY" }, SESSION: DetailTop = { type: "session", id: ROW.id };
+    const { done, hands } = noted();
+    const field = { focused: true, query: "nix" };
+    const fleet = takerOf({ covers: () => false }, { armed: () => false, act: (action) => fleetKey(fleetKeyEffect(action, {
+      holder: keyHolder("fleet", SESSION, "three"), top: SESSION, rows: [ROW], selected: ROW, pushed: true, seen: () => true, search: fleetSearch(field.focused, field.query),
+    }), { ...hands, search: (clear) => {
+      hands.search(clear);
+      if (clear) field.query = "";
+      else field.focused = false;
+    } }) });
+    const front = (): ReturnType<typeof frontOf> => frontOf("fleet", null, null, { fleet, top: takerOf({ covers: () => false }, { armed: () => false, act: () => {
+      done.push("the detail's own taker");
+      return true;
+    } }), screen: { type: "session", id: ROW.id }, layout: "three" });
+    const escape = (): boolean => keyDown(field.focused ? INPUT : BODY, pressOf(event("Escape")), front());
+    expect([escape(), field, done.splice(0)]).toEqual([true, { focused: true, query: "" }, ["search:true"]]);
+    expect([escape(), field, done.splice(0)]).toEqual([true, { focused: false, query: "" }, ["search:false"]]);
+    expect([escape(), done.splice(0)]).toEqual([true, ["back"]]);
+    // A letter typed in the field is the field's, as it was: no key of the list is made of it.
+    field.focused = true;
+    expect([keyDown(INPUT, pressOf(event("c")), front()), keyDown(INPUT, pressOf(event("j")), front()), done]).toEqual([false, false, []]);
+    // With no detail beside the list the field's two Escapes are the same, and a third is the browser's.
+    const alone = noted(), bare = { focused: true, query: "nix" };
+    const list = takerOf({ covers: () => false }, { armed: () => false, act: (action) => fleetKey(fleetKeyEffect(action, {
+      holder: keyHolder("fleet", { type: "none" }, "three"), top: { type: "none" }, rows: [ROW], selected: null, pushed: false, seen: () => true, search: fleetSearch(bare.focused, bare.query),
+    }), { ...alone.hands, search: (clear) => {
+      alone.hands.search(clear);
+      if (clear) bare.query = "";
+      else bare.focused = false;
+    } }) });
+    const onList = (): boolean => keyDown(bare.focused ? INPUT : BODY, pressOf(event("Escape")), frontOf("fleet", null, null, { fleet: list, top: null, screen: null, layout: "three" }));
+    expect([onList(), onList(), onList(), alone.done]).toEqual([true, true, false, ["search:true", "search:false"]]);
   });
 });
 

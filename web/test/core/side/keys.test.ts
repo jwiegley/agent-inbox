@@ -13,8 +13,8 @@ import type { KeyAction } from "../../../src/core/app/keyMap";
 import type { Layout } from "../../../src/core/app/layout";
 import { headerLines } from "../../../src/core/item/headerLine";
 import { INSPECTOR_REST_MS, InspectorRest, inspected, inspectorDrawn, inspectorOffered, inspectorShowsPane } from "../../../src/core/side/inspector";
-import { FleetSelection, chatArrives, detailTopOf, fleetKeyEffect, keyHolder } from "../../../src/core/side/keys";
-import type { DetailTop, ListScreen } from "../../../src/core/side/keys";
+import { FleetSelection, chatArrives, detailTopOf, fleetKeyEffect, fleetSearch, keyHolder } from "../../../src/core/side/keys";
+import type { DetailTop, FleetSearch, ListScreen } from "../../../src/core/side/keys";
 import { keyRows, makeSections } from "../../../src/core/side/sections";
 import type { FleetRowTarget } from "../../../src/core/side/sections";
 import type { FleetShown } from "../../../src/core/side/shown";
@@ -38,8 +38,8 @@ function fullRows(): FleetRowTarget[] {
 
 // What the screen reads off the page at a press, as the cases that came
 // before the fix wave of W4 had it: every row the list draws stands within
-// the scroller's box.
-const IN_VIEW = { seen: (): boolean => true };
+// the scroller's box, and the search field has not the focus.
+const IN_VIEW = { seen: (): boolean => true, search: null };
 
 describe("FleetTableTests.swift", () => {
   // The plan's lines, then the Swift's walk over every pair of a list and a
@@ -430,7 +430,7 @@ describe("the fix wave of W4: C, P and O act on a row John sees (X7)", () => {
   const topic: FleetRowTarget = { type: "topic", channel: "fleet" };
   // What a key comes to with `selected` selected, each row in view or not as `inView` says; `asked` notes the rows the screen was asked of.
   function at(type: "chat" | "pane" | "open", top: DetailTop, layout: Layout, selected: FleetRowTarget | null, inView: boolean, asked: FleetRowTarget[] = []) {
-    return fleetKeyEffect({ type }, { holder: keyHolder("fleet", top, layout), top, rows: fullRows(), selected, pushed: top.type !== "none", seen: (target) => {
+    return fleetKeyEffect({ type }, { holder: keyHolder("fleet", top, layout), top, rows: fullRows(), selected, pushed: top.type !== "none", search: null, seen: (target) => {
       asked.push(target);
       return inView;
     } });
@@ -476,7 +476,7 @@ describe("the fix wave of W4: C, P and O act on a row John sees (X7)", () => {
     // J and K move the selection whatever is seen: they are how John comes to a row.
     for (const type of ["next", "previous"] as const) {
       const moved = fleetKeyEffect({ type }, { holder: keyHolder("fleet", { type: "none" }, "three"), top: { type: "none" }, rows: fullRows(), selected: fullRows()[1]!, pushed: false,
-        seen: () => false });
+        seen: () => false, search: null });
       expect(moved?.type, type).toBe("select");
     }
   });
@@ -509,5 +509,54 @@ describe("the fix wave of W4: C, P and O act on a row John sees (X7)", () => {
         expect([at(type, top, "one", andoria, false, asked), at(type, top, "one", andoria, true, asked), asked], type + " " + top.type).toEqual([null, null, []]);
       }
     }
+  });
+});
+
+// X9 of W4's fix wave (m10, m21, m30): Escape in the Fleet's search field is
+// the field's. A focused field lets Escape through the key map, and on the
+// Fleet's route the list's taker answered it with Back wherever the entry on
+// top was pushed: the detail John was reading closed while he typed, and the
+// field was neither cleared nor left. The chat's order, decided here: the
+// first Escape clears the words, the second leaves the field, and only with
+// the focus outside the field is Escape Back.
+describe("the fix wave of W4: Escape in the Fleet's search field (X9)", () => {
+  const escape = (search: FleetSearch, top: DetailTop, layout: Layout, pushed: boolean) =>
+    fleetKeyEffect({ type: "escape" }, { holder: keyHolder("fleet", top, layout), top, rows: fullRows(), selected: fullRows()[0]!, pushed, seen: () => true, search });
+  // What may stand beside the Fleet's list, or over it, while its search field can have the focus.
+  const BESIDE: readonly DetailTop[] = [{ type: "none" }, SESSION, STEWARD, { type: "topic" }, { type: "other" }];
+
+  it("escapeInTheSearchFieldClearsItsWordsAndGoesNowhere", () => {
+    for (const top of BESIDE) {
+      for (const layout of LAYOUTS) {
+        for (const pushed of [true, false]) expect(escape("words", top, layout, pushed), [top.type, layout, pushed].join(" ")).toEqual({ type: "search", clear: true });
+      }
+    }
+  });
+
+  it("escapeInAnEmptySearchFieldLeavesTheField", () => {
+    for (const top of BESIDE) {
+      for (const layout of LAYOUTS) {
+        for (const pushed of [true, false]) expect(escape("empty", top, layout, pushed), [top.type, layout, pushed].join(" ")).toEqual({ type: "search", clear: false });
+      }
+    }
+  });
+
+  it("escapeBesideADetailIsBackOnlyOutsideTheField", () => {
+    // With a session's detail beside the list: the three Escapes, in their order.
+    expect([escape("words", SESSION, "three", true), escape("empty", SESSION, "three", true), escape(null, SESSION, "three", true)])
+      .toEqual([{ type: "search", clear: true }, { type: "search", clear: false }, { type: "back" }]);
+    // With no detail the first two are the same, and there is no third.
+    expect([escape("words", { type: "none" }, "three", false), escape("empty", { type: "none" }, "three", false), escape(null, { type: "none" }, "three", false)])
+      .toEqual([{ type: "search", clear: true }, { type: "search", clear: false }, null]);
+    // No other key reads the field: J, C and Z are what they were, whatever it holds.
+    for (const search of ["words", "empty", null] as FleetSearch[]) {
+      const p = { holder: keyHolder("fleet", SESSION, "three"), top: SESSION, rows: fullRows(), selected: fullRows()[0]!, pushed: true, seen: () => true, search };
+      expect([fleetKeyEffect({ type: "next" }, p)?.type, fleetKeyEffect({ type: "chat" }, p)?.type, fleetKeyEffect({ type: "undo" }, p)?.type], String(search)).toEqual(["select", "chat", "undo"]);
+    }
+  });
+
+  // How the field stands is read off the page at the press, and named here: whether it has the focus, and whether the list keeps any words for it, spaces among them.
+  it("theSearchFieldStandsByItsFocusAndItsWords", () => {
+    expect([fleetSearch(true, "nix"), fleetSearch(true, " "), fleetSearch(true, ""), fleetSearch(false, "nix"), fleetSearch(false, "")]).toEqual(["words", "words", "empty", null, null]);
   });
 });

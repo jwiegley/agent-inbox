@@ -17,7 +17,8 @@
 //   whose control takes the focus takes the selection, so that the focus and
 //   the selection are one cursor; and at each press the screen says whether
 //   a row stands within the scroller's box, so that Return, O, C and P act
-//   on no row John cannot see;
+//   on no row John cannot see, and how the search field stands, so that
+//   Escape typed in it clears it, then leaves it, and never goes back;
 // - where the page stands, so that a chat hera opens after a wait is pushed
 //   only where John still is.
 //
@@ -47,7 +48,7 @@ import type { HistoryState, Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
 import { detailBeside, fleetScreen, keyChat, keyPane, sectionKey } from "../../core/side/fleetScreen";
 import type { FleetKept, FleetScreenModel, FleetSection } from "../../core/side/fleetScreen";
-import { detailTopOf, fleetKeyEffect, keyHolder } from "../../core/side/keys";
+import { detailTopOf, fleetKeyEffect, fleetSearch, keyHolder } from "../../core/side/keys";
 import { openFleetChat, screenOf, sideScreenOf, stateFor, topKey } from "../../core/side/screens";
 import { rowNamed, sameTarget } from "../../core/side/sections";
 import type { FleetRowTarget, FleetSort } from "../../core/side/sections";
@@ -353,11 +354,17 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   // the selected row is first where a key would act on it out of John's
   // sight; a row opened, as its control opens it; the chat or the pane of
   // the session John reads, each only where core says there is one to open
-  // (keyChat, keyPane); the way back; the strip's Undo.
+  // (keyChat, keyPane); the way back; the strip's Undo. And Escape in the
+  // search field, which is the field's: core is told whether the list's
+  // search has the focus and whether it holds words, each read at the press,
+  // and the hand clears the words the list keeps, or takes the focus out of
+  // the field.
   const onKey = (action: KeyAction): boolean => {
     const top = detailTopOf("fleet", side, null);
+    const field = list.current?.querySelector<HTMLInputElement>('input[type="search"]') ?? null;
     const effect = fleetKeyEffect(action, {
       holder: keyHolder("fleet", top, layout), top, rows: screen.keyRows, selected: kept.selection.selected.get(), pushed: pushedOver(state), seen,
+      search: fleetSearch(field !== null && document.activeElement === field, kept.query.get()),
     });
     return fleetKey(effect, {
       select: (row) => {
@@ -378,6 +385,10 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
         return pane !== null;
       },
       back: onBack,
+      search: (clear) => {
+        if (clear) kept.query.set("");
+        else field?.blur();
+      },
       undo: () => void session.flow.undo(),
     });
   };

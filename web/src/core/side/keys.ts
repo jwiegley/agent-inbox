@@ -8,7 +8,8 @@
 // column's path. Natively a screen went back by its stack, by its own
 // dismissal or not at all, by the shape of the window; here the browser's
 // history is the one stack, and Escape is Back wherever the entry on top was
-// pushed, at any width.
+// pushed, at any width, but in the Fleet's search field, where it is the
+// field's.
 //
 // This file says what a key comes to and does none of it: the screen that
 // takes the effect sets the selection, pushes the row's screen, asks for the
@@ -140,10 +141,24 @@ export class FleetSelection {
 // - chat: a chat is asked for with the session, or the steward's session, of `of`.
 // - pane: the pane of `of`'s session is opened; a steward has none, which is the screen's to say.
 // - back: the screen on top goes back to the one under it.
+// - search: Escape in the list's search field, which is the field's own: its
+//   words are cleared where `clear`, and else the field is left.
 // - undo: John's latest write is undone within its hold.
 // - inspector: the inspector's key; whether it is taken is inspectorOffered's.
 export type FleetKeyEffect = { type: "select"; target: FleetRowTarget } | { type: "open"; target: FleetRowTarget } | { type: "chat"; of: FleetShown }
-  | { type: "pane"; of: FleetShown } | { type: "back" } | { type: "undo" } | { type: "inspector" } | null;
+  | { type: "pane"; of: FleetShown } | { type: "back" } | { type: "search"; clear: boolean } | { type: "undo" } | { type: "inspector" } | null;
+
+// How the Fleet's search field stands at a press: it has the focus and holds
+// words, it has the focus and is empty, or, null, it has not the focus.
+export type FleetSearch = "words" | "empty" | null;
+
+// How the search field stands, by whether it has the focus, `focused`, and
+// the words the list keeps for it, `query`: any text is words, spaces among
+// them, since the field shows them.
+export function fleetSearch(focused: boolean, query: string): FleetSearch {
+  if (!focused) return null;
+  return query === "" ? "empty" : "words";
+}
 
 // The session or the steward John reads on a detail, which C and P act on
 // whatever row is selected: the holder's target, the detail beside the list
@@ -160,9 +175,10 @@ function detailRead(p: { holder: KeyHolder; top: DetailTop }): FleetShown | null
 // What `action` comes to, with `holder` holding the keys, `top` on top of
 // the detail, the list drawing `rows` with `selected` selected, `pushed`
 // saying whether the entry on top is a side screen's, pushed over another,
-// and `seen` saying whether a row of the list stands within the scroller's
-// box as the page stands at the press, which is the screen's to read; a row
-// that is not drawn is not seen.
+// `seen` saying whether a row of the list stands within the scroller's box
+// as the page stands at the press, which is the screen's to read, a row
+// that is not drawn being not seen, and `search` saying how the list's
+// search field stands (fleetSearch).
 //
 // - J and K (`next`, `previous`) select the row after and before the
 //   selected one, and Return and O (`open`) open the selected row, each only
@@ -180,13 +196,18 @@ function detailRead(p: { holder: KeyHolder; top: DetailTop }): FleetShown | null
 //   away or moved by a sort or a snapshot, the key comes to `select` of that
 //   row, whose hand gives it the focus and brings it into view: that press
 //   opens nothing and asks hera for nothing, and the next one acts.
-// - Escape is Back while `pushed`, whoever holds the keys.
+// - Escape in the search field is the field's, in the chat's order for its
+//   composer: with words in it they are cleared, and from an empty field the
+//   focus is taken; neither goes back, whatever stands beside the list. Only
+//   with the focus outside the field is Escape Back, while `pushed`, whoever
+//   holds the keys. So beside a detail the first Escape empties the search,
+//   the second leaves it and the third goes back.
 // - Z and I are themselves.
 //
 // Every other action comes to nothing: no key of an item's answers, its
 // Reply or its context acts on a screen of the fleet.
 export function fleetKeyEffect(action: KeyAction, p: { holder: KeyHolder; top: DetailTop; rows: readonly FleetRowTarget[]; selected: FleetRowTarget | null;
-  pushed: boolean; seen: (target: FleetRowTarget) => boolean }): FleetKeyEffect {
+  pushed: boolean; seen: (target: FleetRowTarget) => boolean; search: FleetSearch }): FleetKeyEffect {
   switch (action.type) {
     case "next":
     case "previous":
@@ -204,7 +225,9 @@ export function fleetKeyEffect(action: KeyAction, p: { holder: KeyHolder; top: D
       if (of === null || p.selected === null) return null;
       return p.seen(p.selected) ? { type: action.type, of } : { type: "select", target: p.selected };
     }
-    case "escape": return p.pushed ? { type: "back" } : null;
+    case "escape":
+      if (p.search !== null) return { type: "search", clear: p.search === "words" };
+      return p.pushed ? { type: "back" } : null;
     case "undo": return { type: "undo" };
     case "inspector": return { type: "inspector" };
     default: return null;

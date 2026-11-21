@@ -972,6 +972,21 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain("kept.selection.follow(screen.keyRows, detailBeside(layout, side), screen.held);");
   });
 
+  // X9 of W4's fix wave: Escape in the search field. What it comes to is
+  // core's (fleetKeyEffect's `search`, fleetSearch) and which hand takes it
+  // plain code's (fleetKey), each held by its own tests; here only that the
+  // screen reads the list's one search field off the page at the press and
+  // that its hand clears the words the list keeps, or leaves the field.
+  it("escapeInTheSearchFieldIsToldToCoreAndDoneByTheListsOwnHand", () => {
+    expect(screenText).toContain("const field = list.current?.querySelector<HTMLInputElement>('input[type=\"search\"]') ?? null;");
+    expect(screenText).toContain("search: fleetSearch(field !== null && document.activeElement === field, kept.query.get()),");
+    expect(screenText).toContain('search: (clear) => {\n        if (clear) kept.query.set("");\n        else field?.blur();\n      },');
+    // The list draws one field, a search's, in its head.
+    const head = files[1]!;
+    expect([head.match(/<input /g)?.length, head.includes('<input type="search" class="field" data-testid="fleet-search"')]).toEqual([1, true]);
+    expect(files.filter((text) => /<input |<textarea |<select /.test(text))).toEqual([head]);
+  });
+
   it("noFileOfTheFleetsWritesTheHistoryStartsAWriteOrComparesAStatus", () => {
     for (const text of files) {
       expect(text).not.toMatch(/pushState|replaceState|history\./);
