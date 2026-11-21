@@ -3,12 +3,17 @@
 // both engines: the Fleet beside its detail with a keyboard, and the
 // inspector, the fourth pane of a wide window. The sidebar's four entries
 // under Fleet; J, K, Return and O over the list's rows, a held key moving one
-// row; the table's three sorts; P, Escape and C on the session John reads.
-// And the inspector, which I shows and hides: it follows the selected item,
-// asks hera only for the session its selection rested on, and draws no pane
-// that the detail already shows. A phone has neither the inspector nor a
-// sort, which this file's last test holds in the phone projects, where it is
-// the only one that runs.
+// row; the table's three sorts, the one by last activity held to the exact
+// order of times the test itself serves; P, Escape and C on the session John
+// reads. C on the list's selected row, which acts only on a row John sees,
+// and on the row that has the focus; Escape in the search, which is the
+// search's own until the field is left. And the inspector, which I shows and
+// hides, offered from a window 1,436 CSS pixels wide: it follows the
+// selected item, asks hera only for the session its selection rested on,
+// draws no pane that the detail already shows, and keeps the arrows for its
+// pane's box while that box has the focus. A phone has neither the inspector
+// nor a sort, which this file's last test holds in the phone projects, where
+// it is the only one that runs.
 //
 // The native row's Cmd-3 is G then F, a later plan's: `nav-fleet` stands for
 // it here. Its "Fleet in a window of its own" is a second tab, which
@@ -16,16 +21,18 @@
 //
 // The run has one fleet, which the four projects use one after another.
 // Nothing here types into a pane or sets the fleet. What stays standing is
-// the chat of dev-prose, which row 16 and the inspector's test open, or open
-// again, and write nothing into, and dev-menu's open menu.
+// the chat of dev-prose, which row 16, the inspector's test and the test of
+// C open, or open again, and write nothing into; the chat of
+// conductor-dev-ops, which the test of C opens as row 13 of fleet.spec.ts
+// does; and dev-menu's open menu.
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { INSPECTOR_REST_MS } from "../src/core/side/inspector";
 import { PANE_EVERY_MS } from "../src/core/side/pane";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm } from "./support/fleet";
-import { lastFleet, noteFleet, openFleet, openSession, paneRequests } from "./support/fleetPage";
-import { ACT_WAIT_MS, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import { lastFleet, noteFleet, openFleet, openSession, paneRequests, sessionRow } from "./support/fleetPage";
+import { ACT_WAIT_MS, alter, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
 const WORDS: Readonly<Record<string, string>> = {
@@ -40,8 +47,9 @@ const STOPPED = "stopped";
 const NAV: readonly (readonly [string, string])[] = [
   ["fleet-nav-needs", "Needs you"], ["fleet-nav-conductors", "Stewards and conductors"], ["fleet-nav-topics", "Topics"], ["fleet-nav-hosts", "Hosts"],
 ];
-// The fixture sessions these tests read, each by its title: one whose pane and chat row 16 opens, and one that asks a question.
-const PROSE = "dev-prose", MENU = "dev-menu";
+// The fixture sessions these tests read, each by its title: one whose pane and chat row 16 opens, one that asks a
+// question, and a second whose chat the dashboard's run opens already (row 13 of fleet.spec.ts).
+const PROSE = "dev-prose", MENU = "dev-menu", OPS = "conductor-dev-ops";
 // A session's id, as hera names one (C0.5), and the path of the read of one session's detail (C3.7).
 const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 const DETAIL_PATH = /^\/v1\/sessions\/([^/]+)$/;
@@ -66,12 +74,20 @@ const BETWEEN_PRESSES_MS = 250;
 const INSPECTED_WITHIN_MS = 4_000;
 // How long the page is watched for its reads of a pane while the detail shows the pane the inspector showed, and
 // how many one view makes meanwhile: one each 2 s and the time hera takes to answer it. Two views would make twice
-// as many. The detail's view found the lock free a moment after the inspector's let it go, and waits the
-// hand-over's second before its first read, which is one of them.
+// as many. The detail's view found the lock free a moment after the inspector's let it go, and waits what is left
+// of the hand-over before its first read, which is one of them.
 const PANE_WATCH_MS = 4 * PANE_EVERY_MS;
 const PANE_READS_LEAST = 3, PANE_READS_MOST = 5;
-// A window of the two-pane layout, under the 1,100 CSS pixels from which the inspector is offered.
-const NARROWER = { width: 900, height: 900 };
+// Two windows that are not offered the inspector: one of the two-pane layout, under 1,100 CSS pixels; and one of
+// three panes that is a pixel narrower than the 1,436 from which the detail keeps its 28rem beside the inspector
+// (inspectorFits of src/core/side/inspector.ts). The desktop projects' own window, 1,440 wide, is offered it.
+const NOT_OFFERED: readonly { width: number; height: number; layout: string }[] = [
+  { width: 900, height: 900, layout: "two" }, { width: 1_435, height: 900, layout: "three" },
+];
+// A window short enough that the Fleet's list is taller than its box, in CSS pixels.
+const SHORT_WINDOW_PX = 480;
+// A minute, between the times of last activity the sort's test serves.
+const MINUTE_MS = 60_000;
 // The name, on a page's `window`, of what the recorder of the inspected session keeps.
 const INSPECTED = "e2eInspectedSteps";
 
@@ -134,11 +150,55 @@ function rankOf(status: string): number {
   return place < 0 ? BEFORE_THE_UNKNOWN.length : place;
 }
 
-// Whether a session whose last activity was at `first` may stand before one whose was at `second`, newest first: a
-// session with none stands after every one that has it.
-function mayStandBefore(first: string | null, second: string | null): boolean {
-  if (second === null) return true;
-  return first !== null && Date.parse(first) >= Date.parse(second);
+// The sessions `ids` by the last activity `served` names for each, the newest first and those with none last: the
+// order the table's sort by last activity owes. The times a test compares by it are all apart.
+function newestFirst(ids: readonly string[], served: ReadonlyMap<string, string | null>): string[] {
+  const at = (id: string): number => {
+    const time = served.get(id) ?? null;
+    return time === null ? Number.NEGATIVE_INFINITY : Date.parse(time);
+  };
+  return [...ids].sort((a, b) => at(b) - at(a));
+}
+
+// From now on every snapshot `page` is served gives each of its sessions a
+// last activity of the test's own, in the wire's form, a minute apart, and
+// none to exactly one session: each session's is made when it is first seen
+// and is the same at every later read. The order of the times is not the
+// served one: the sessions at the odd places of the first snapshot are the
+// newest, in their order, and those at the even places follow from the last
+// to the first. The one with none is the first that no Conductor names and
+// that neither needs John nor is stopped: it has a row of its own in the
+// run, and stands last by neither of the other two sorts. What is given
+// back: the session with none, and the function that ends the route.
+async function activityApart(page: Page): Promise<{ none: () => string; end: () => Promise<void> }> {
+  const newest = Date.now() - MINUTE_MS, times = new Map<string, string | null>(), without = { id: "" };
+  const end = await alter(page, "**/v1/fleet", (snapshot) => {
+    const sessions = member(snapshot, "sessions"), conductors = member(snapshot, "conductors");
+    if (typeof snapshot !== "object" || snapshot === null || !Array.isArray(sessions)) return snapshot;
+    const served: unknown[] = sessions, named = new Set((Array.isArray(conductors) ? conductors : []).map((one: unknown) => member(one, "session_id")));
+    const ids = served.map((one) => String(member(one, "id")));
+    const places = [...ids.filter((_, at) => at % 2 === 1), ...ids.filter((_, at) => at % 2 === 0).reverse()];
+    if (without.id === "") {
+      const free = served.find((one) => !named.has(member(one, "id")) && member(one, "status") !== "needs_you" && member(one, "status") !== STOPPED);
+      without.id = String(member(free, "id") ?? "");
+    }
+    for (const id of places) if (!times.has(id)) times.set(id, id === without.id ? null : new Date(newest - times.size * MINUTE_MS).toISOString());
+    return { ...snapshot, sessions: served.map((one) => (typeof one === "object" && one !== null ? { ...one, last_activity_at: times.get(String(member(one, "id"))) ?? null } : one)) };
+  });
+  return { none: () => without.id, end };
+}
+
+// The Fleet's list scrolled, by its own scroller, as far from the row `row` as it goes: to its top, or else to its foot.
+function scrolledAwayFrom(row: Element): void {
+  const scroller = row.closest(".scroll");
+  if (scroller === null) throw new Error("the row stands in no scroller");
+  const out = (): boolean => {
+    const box = scroller.getBoundingClientRect(), at = row.getBoundingClientRect();
+    return at.bottom <= box.top || at.top >= box.bottom;
+  };
+  scroller.scrollTop = 0;
+  if (!out()) scroller.scrollTop = scroller.scrollHeight;
+  if (!out()) throw new Error("the list does not scroll far enough to take the row out of its box");
 }
 
 // Every read of one session's detail that `page` makes from now on (GET /v1/sessions/{id}), in order: the session, and when it was begun, by the test's clock.
@@ -184,9 +244,14 @@ test("row16TheWideFleetWithAKeyboard", async ({ page, profile }, info) => {
   test.skip(isPhone(info), DESKTOP_ONLY);
   test.setTimeout(ROW16_MS);
   const seen = watch(profile.context), panes = paneRequests(page);
+  // Every snapshot of this test is hera's own with times of last activity that the test sets apart (activityApart).
+  const activity = await activityApart(page);
   await openFleet(page);
   const list = page.getByTestId("fleet");
   await expect(page.getByTestId("app")).toHaveAttribute("data-layout", "three");
+  // The sessions' rows under their hosts, as the list first draws them: by host.
+  const byHost = await page.locator('[data-testid="fleet-section"][data-section^="host:"] [data-testid="session-row"]')
+    .evaluateAll((all) => all.map((row) => row.getAttribute("data-session") ?? ""));
 
   // The sidebar's four entries under Fleet, and each brings its section's heading into view and gives it the focus.
   const entries = page.getByTestId("sidebar").locator('[data-testid^="fleet-nav-"]');
@@ -238,33 +303,44 @@ test("row16TheWideFleetWithAKeyboard", async ({ page, profile }, info) => {
   expect(await state(page), "the entry of the bare Fleet names no screen").not.toEqual(expect.objectContaining({ session_id: expect.anything() }));
 
   // By status: the sessions under the hosts as one run, in C3.8's precedence.
-  const run = section(page, "run").getByTestId("session-row"), byStatus = page.getByTestId("sort-status");
-  await byStatus.click();
-  await expect(page.locator("th", { has: byStatus })).toHaveAttribute("aria-sort", "ascending");
+  const run = section(page, "run").getByTestId("session-row"), statusHead = page.getByTestId("sort-status");
+  await statusHead.click();
+  await expect(page.locator("th", { has: statusHead })).toHaveAttribute("aria-sort", "ascending");
   await expect(list).toHaveAttribute("data-sort", "status");
   const statuses = await run.evaluateAll((all) => all.map((row) => row.getAttribute("data-status") ?? ""));
   expect(statuses.length, "the rows of the run").toBeGreaterThan(1);
   expect(statuses, "the run's rows, by their statuses").toEqual([...statuses].sort((a, b) => rankOf(a) - rankOf(b)));
   expect(new Set(statuses).size, "the run holds more than one status: " + statuses.join(", ")).toBeGreaterThan(1);
+  const byStatus = await run.evaluateAll((all) => all.map((row) => row.getAttribute("data-session") ?? ""));
 
-  // By last activity: the newest first, and a session with none last, by what hera served.
+  // By last activity: exactly the order of the times the page was served, the newest first and the session with
+  // none last. That order is first held to be neither the one by status, read just now, nor the one by host, so
+  // that a run left as it was, or one that the head did not sort by activity, cannot pass.
+  const served = new Map((await lastFleet(page)).sessions.map((one) => [one.id, one.last_activity_at]));
+  expect(byStatus.filter((id) => !served.has(id)), "the rows of sessions that the snapshot does not list").toEqual([]);
+  const times = byStatus.map((id) => served.get(id) ?? null), none = activity.none();
+  expect(times.filter((time) => time === null).length, "the sessions of the run with no last activity, of " + JSON.stringify(times)).toBe(1);
+  expect(served.get(none) ?? null, "the session the test served no last activity for is in the run: " + none).toBeNull();
+  expect(byStatus).toContain(none);
+  expect(new Set(times).size, "the times of last activity are all apart").toBe(times.length);
+  const expected = newestFirst(byStatus, served);
+  expect(expected[expected.length - 1], "the session with no last activity is the last by it").toBe(none);
+  expect(expected, "the order by last activity is not the order by status").not.toEqual(byStatus);
+  const hosted = expected.filter((id) => byHost.includes(id));
+  expect(hosted.length, "the sessions of the run that the list first drew under their hosts").toBeGreaterThan(1);
+  expect(hosted, "the order by last activity is not the order by host").not.toEqual(byHost.filter((id) => expected.includes(id)));
   await page.getByTestId("sort-activity").click();
   await expect(list).toHaveAttribute("data-sort", "lastActivity");
-  await expect(async () => {
-    const served = new Map((await lastFleet(page)).sessions.map((one) => [one.id, one.last_activity_at]));
-    const ids = await run.evaluateAll((all) => all.map((row) => row.getAttribute("data-session") ?? ""));
-    expect(ids.length, "the rows of the run").toBeGreaterThan(1);
-    expect(ids.filter((id) => !served.has(id)), "the rows of sessions that the snapshot does not list").toEqual([]);
-    const activity = ids.map((id) => served.get(id) ?? null);
-    const outOfOrder = ids.filter((_, at) => at > 0 && !mayStandBefore(activity[at - 1] ?? null, activity[at] ?? null));
-    expect(outOfOrder, "the rows that stand after a session whose last activity is older, of " + JSON.stringify(activity)).toEqual([]);
-  }, "the run follows the last activity that hera served").toPass({ timeout: ACT_WAIT_MS });
+  await expect.poll(() => run.evaluateAll((all) => all.map((row) => row.getAttribute("data-session") ?? "")), {
+    message: "the run's rows, by the last activity the page was served, the newest first and none last", timeout: ACT_WAIT_MS,
+  }).toEqual(expected);
 
-  // By host: the hosts' sections are back.
+  // By host: the hosts' sections are back. Nothing after this reads an age: the snapshots are hera's own again.
   await page.getByTestId("sort-host").click();
   await expect(list).toHaveAttribute("data-sort", "host");
   await expect(section(page, "host:hera")).toBeVisible();
   await expect(section(page, "run")).toHaveCount(0);
+  await activity.end();
 
   // With a session's detail open: P opens its pane and Escape returns; C asks hera for its chat.
   const id = await openSession(page, PROSE);
@@ -332,8 +408,16 @@ test("theInspectorFollowsTheSelectedItem", async ({ page }, info) => {
   // dev-menu's item opened: its status line at once; then its session's word and reason as hera served them, its last response, and its pane.
   await openItem(page, MENU);
   expect(await inspector.getByTestId("inspector-status").textContent(), "the status line, read at once").toMatch(/\S/);
-  const session = (await inspector.getAttribute("data-session")) ?? "";
-  expect(session).toMatch(SESSION_ID);
+  // The inspector follows the item a drawing after the item's screen has said what it shows (ItemScreen's
+  // `onShows`, told in an effect), and until then still names the session of the stream's selected row: so the
+  // session is not read off the inspector at once, but awaited there, and it is dev-menu's own, by its title in
+  // the snapshot hera served.
+  let session = "";
+  await expect(async () => {
+    session = (await lastFleet(page)).sessions.find((one) => one.title === MENU)?.id ?? "";
+    expect(session, "the snapshot lists dev-menu").toMatch(SESSION_ID);
+    expect(await inspector.getAttribute("data-session"), "the session the inspector shows").toBe(session);
+  }, "the inspector comes to show the session of the item the detail shows").toPass({ timeout: INSPECTED_WITHIN_MS });
   await expect(async () => {
     const served = (await lastFleet(page)).sessions.find((one) => one.id === session);
     expect(served, "the snapshot lists the session").toBeDefined();
@@ -382,26 +466,178 @@ test("theInspectorFollowsTheSelectedItem", async ({ page }, info) => {
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(app).not.toHaveAttribute("data-inspector", "true");
 
-  // In a window of two panes there is no button, and I does nothing: wide again, the switch is as it was left.
+  // In a window of two panes, and in one of three a pixel too narrow for the detail's floor beside the inspector,
+  // there is no button, and I does nothing: wide again, at the project's own 1,440, the switch is as it was left.
   const size = page.viewportSize();
   if (size === null) throw new Error("the project gives its pages no window");
-  await page.setViewportSize(NARROWER);
-  try {
-    await expect(app).toHaveAttribute("data-layout", "two");
-    await expect(toggle).toHaveCount(0);
-    await page.keyboard.press("i");
+  for (const narrower of NOT_OFFERED) {
+    await page.setViewportSize({ width: narrower.width, height: narrower.height });
+    try {
+      await expect(app, "the layout at " + String(narrower.width)).toHaveAttribute("data-layout", narrower.layout);
+      await expect(toggle, "the inspector's button at " + String(narrower.width)).toHaveCount(0);
+      await page.keyboard.press("i");
+      await expect(inspector, "the inspector at " + String(narrower.width)).toHaveCount(0);
+    } finally {
+      await page.setViewportSize(size);
+    }
+    await expect(app).toHaveAttribute("data-layout", "three");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await expect(inspector).toHaveCount(0);
+  }
+  // A pane began to be read afresh five times: the inspector's, of the session the keys rested on, of dev-menu's
+  // and of the chat's, each once the selection had rested a second and what was left of hera's gap since the tab
+  // last let a pane go had passed; and dev-menu's as the detail took it from the inspector, and as the inspector
+  // took it back, each the hand-over's wait after the tab let the pane go (PANE_HANDOVER_MS of
+  // src/core/side/paneLease.ts). hera served every read: none met its second for a device's captures.
+  expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
+});
+
+test("theArrowsStayInTheInspectorsPaneWhileItsBoxHasTheFocus", async ({ page }, info) => {
+  test.skip(isPhone(info), DESKTOP_ONLY);
+  test.setTimeout(INSPECTOR_MS);
+  openForm(MENU);
+  const panes = paneRequests(page);
+  await openStream(page);
+  const inspector = page.getByTestId("inspector"), item = page.getByTestId("item"), box = inspector.getByTestId("pane-scroll");
+  const asked = question(page, MENU);
+  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await asked.getAttribute("data-item")) ?? "";
+  await page.keyboard.press("i");
+  await expect(inspector).toBeVisible();
+
+  // On the stream: J brings the selection to dev-menu's question, and the inspector, once it has rested, draws that session's pane.
+  const rows = await page.getByTestId("row").count();
+  for (let press = 0; press < rows; press += 1) {
+    await page.keyboard.press("j");
+    if ((await page.locator('[data-testid="row"][data-selected="true"]').getAttribute("data-item")) === id) break;
+  }
+  await expect(rowOf(page, id)).toHaveAttribute("data-selected", "true");
+  await expect(item).toHaveCount(0);
+  await expect(box.getByTestId("pane-text")).toContainText(MENU_OPEN, { timeout: ACT_WAIT_MS });
+  const session = (await inspector.getAttribute("data-session")) ?? "";
+  expect(session).toMatch(SESSION_ID);
+
+  // With the pane's box focused, Down and Up are the box's: the stream's selection stays where it was, and so does what the inspector shows.
+  await box.focus();
+  await expect(box).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowDown");
+  await waitedOut(page, INSPECTOR_REST_MS);
+  await expect(page.locator('[data-testid="row"][data-selected="true"]')).toHaveCount(1);
+  await expect(rowOf(page, id)).toHaveAttribute("data-selected", "true");
+  await expect(inspector).toHaveAttribute("data-session", session);
+  await expect(item).toHaveCount(0);
+  await expect(box).toBeFocused();
+
+  // On the item: its keys take a press once its wait is over, and Down in the focused box still leaves that item in front.
+  await openItem(page, MENU);
+  await expect(box.getByTestId("pane-text")).toContainText(MENU_OPEN, { timeout: ACT_WAIT_MS });
+  await waitedOut(page, SETTLE_MS);
+  await box.focus();
+  await expect(box).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await waitedOut(page, INSPECTOR_REST_MS);
+  await expect(item).toHaveAttribute("data-item", id);
+  await expect(inspector).toHaveAttribute("data-session", session);
+  await expect(box).toBeFocused();
+  // The inspector's switch is the page's own, and goes with the test's page; hera served every read of the pane.
+  expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
+});
+
+test("cActsOnlyOnASelectedRowJohnSeesAndFromTheRowThatHasTheFocus", async ({ page, profile }, info) => {
+  test.skip(isPhone(info), DESKTOP_ONLY);
+  test.setTimeout(ROW16_MS);
+  const seen = watch(profile.context);
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the project gives its pages no window");
+  // A window short enough that the list is taller than its box.
+  await page.setViewportSize({ width: size.width, height: SHORT_WINDOW_PX });
+  try {
+    await openFleet(page);
+    const chat = page.getByTestId("chat"), prose = sessionRow(page, PROSE);
+    await expect(prose).toBeVisible();
+    const id = (await prose.getAttribute("data-session")) ?? "", row = "session:" + id;
+    expect(id).toMatch(SESSION_ID);
+    const chats = (): unknown[] => seen.bodies("POST", "/v1/chats");
+    const before = chats().length;
+
+    // J brings the selection to dev-prose's row, with no detail open; then the list is scrolled until that row is out of its box.
+    const count = (await keyRows(page)).length;
+    for (let press = 0; press < count; press += 1) {
+      await page.keyboard.press("j");
+      if ((await page.locator('[data-testid="fleet"] tr[data-row][data-selected="true"]').evaluateAll(namedOnce))[0] === row) break;
+    }
+    await selected(page, row);
+    await expect(anyDetail(page)).toHaveCount(0);
+    expect(await prose.evaluate((drawn) => {
+      const scroller = drawn.closest(".scroll");
+      return scroller !== null && scroller.scrollHeight > scroller.clientHeight;
+    }), "the list is taller than its box").toBe(true);
+    await prose.evaluate(scrolledAwayFrom);
+    await expect(prose).not.toBeInViewport();
+
+    // C asks hera for nothing: it brings the row back, selected, its control focused.
+    await page.keyboard.press("c");
+    await expect(prose).toBeInViewport();
+    await expect(prose.getByTestId("row-open")).toBeFocused();
+    await selected(page, row);
+    await page.waitForTimeout(SETTLE_MS);
+    expect(chats().slice(before), "the chats hera was asked for by C on a row out of sight").toEqual([]);
+    await expect(chat).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toBe("/fleet");
+
+    // C again, on the row John now sees: hera is asked once for that session's chat.
+    await page.keyboard.press("c");
+    await expect(chat).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
+    expect(chats().slice(before)).toEqual([{ session: id }]);
+
+    // Back on the Fleet, the focus put on another session's row: that row is the selected one, and C asks for its session's chat.
+    await page.goBack();
+    await expect(chat).toHaveCount(0);
+    const ops = sessionRow(page, OPS);
+    await expect(ops).toBeVisible();
+    const other = (await ops.getAttribute("data-session")) ?? "";
+    expect(other).toMatch(SESSION_ID);
+    expect(other).not.toBe(id);
+    await ops.scrollIntoViewIfNeeded();
+    await ops.getByTestId("row-open").focus();
+    await selected(page, "session:" + other);
+    await expect(ops).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("c");
+    await expect(chat).toHaveAttribute("data-item", "chat:" + other, { timeout: WRITE_WAIT_MS });
+    expect(chats().slice(before)).toEqual([{ session: id }, { session: other }]);
   } finally {
     await page.setViewportSize(size);
   }
-  await expect(app).toHaveAttribute("data-layout", "three");
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await expect(inspector).toHaveCount(0);
-  // A pane began to be read afresh five times: the inspector's, of the session the keys rested on, of dev-menu's
-  // and of the chat's, each a second after the selection came to rest; and dev-menu's as the detail took it from
-  // the inspector, and as the inspector took it back, each the hand-over's second after the tab let the pane go
-  // (src/core/side/paneLease.ts). hera served every read: none met its second for a device's captures.
-  expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
+});
+
+test("escapeInTheSearchClearsItThenLeavesItAndOnlyThenGoesBack", async ({ page }, info) => {
+  test.skip(isPhone(info), DESKTOP_ONLY);
+  await openFleet(page);
+  const search = page.getByTestId("fleet-search"), detail = page.getByTestId("session-detail");
+  // A session's detail beside the list, and words typed in the search.
+  const id = await openSession(page, PROSE);
+  await search.click();
+  await page.keyboard.type("dev");
+  await expect(search).toHaveValue("dev");
+  await expect(search).toBeFocused();
+
+  // Escape empties the field, which keeps the focus, and the detail stands.
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await expect(detail).toHaveAttribute("data-session", id);
+  // Escape again leaves the field, and the detail stands.
+  await page.keyboard.press("Escape");
+  await expect(search).not.toBeFocused();
+  await expect(detail).toHaveAttribute("data-session", id);
+  expect(await state(page)).toEqual({ v: 1, session_id: id, view: "session" });
+  // A third, outside the field, goes back from the detail.
+  await page.keyboard.press("Escape");
+  await expect(detail).toHaveCount(0);
+  await expect(page.getByTestId("fleet")).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/fleet");
 });
 
 test("aPhoneHasNoInspectorAndNoSort", async ({ page }, info) => {
