@@ -127,7 +127,8 @@ export class FleetSelection {
 // What a key comes to on the Fleet's screens; null for a key that does
 // nothing there.
 //
-// - select: the row `target` becomes the selected one.
+// - select: the row `target` becomes the selected one, takes the focus and
+//   is brought into view.
 // - open: the row `target` is opened: its session's detail, its steward's or its topic.
 // - chat: a chat is asked for with the session, or the steward's session, of `of`.
 // - pane: the pane of `of`'s session is opened; a steward has none, which is the screen's to say.
@@ -137,22 +138,24 @@ export class FleetSelection {
 export type FleetKeyEffect = { type: "select"; target: FleetRowTarget } | { type: "open"; target: FleetRowTarget } | { type: "chat"; of: FleetShown }
   | { type: "pane"; of: FleetShown } | { type: "back" } | { type: "undo" } | { type: "inspector" } | null;
 
-// What C and P act on: the holder's target, the detail beside the list that
-// holds the keys; else the session or the steward on top, which holds its
-// own keys, as in the one column and beside the history; else, while the
-// list holds the keys, the selected session's row while the list draws it
-// (chatAndPane). Null with none of them.
-function chatAndPaneOf(p: { holder: KeyHolder; top: DetailTop; rows: readonly FleetRowTarget[]; selected: FleetRowTarget | null }): FleetShown | null {
+// The session or the steward John reads on a detail, which C and P act on
+// whatever row is selected: the holder's target, the detail beside the list
+// that holds the keys; else the session or the steward on top, which holds
+// its own keys, as in the one column and beside the history. Null with
+// neither.
+function detailRead(p: { holder: KeyHolder; top: DetailTop }): FleetShown | null {
   if (p.holder.target !== null) return p.holder.target;
   if (p.top.type === "session") return { type: "session", id: p.top.id };
   if (p.top.type === "steward") return { type: "steward", name: p.top.name };
-  return p.holder.listHolds ? chatAndPane(p.rows, p.selected, null) : null;
+  return null;
 }
 
 // What `action` comes to, with `holder` holding the keys, `top` on top of
-// the detail, the list drawing `rows` with `selected` selected, and
-// `pushed` saying whether the entry on top is a side screen's, pushed over
-// another.
+// the detail, the list drawing `rows` with `selected` selected, `pushed`
+// saying whether the entry on top is a side screen's, pushed over another,
+// and `seen` saying whether a row of the list stands within the scroller's
+// box as the page stands at the press, which is the screen's to read; a row
+// that is not drawn is not seen.
 //
 // - J and K (`next`, `previous`) select the row after and before the
 //   selected one, and Return and O (`open`) open the selected row, each only
@@ -161,14 +164,22 @@ function chatAndPaneOf(p: { holder: KeyHolder; top: DetailTop; rows: readonly Fl
 //   John has not seen selected. Past either end, and with no row drawn,
 //   nothing.
 // - C and P (`chat`, `pane`) act on the session or the steward John reads
-//   (chatAndPaneOf); nothing with none.
+//   on a detail (detailRead), whatever the selected row's place; and with
+//   neither there, while the list holds the keys, on the selected session's
+//   row while the list draws it (chatAndPane): with nothing on top, and
+//   beside a pane or a topic. Nothing with none.
+// - Wherever Return, O, C or P would act on the list's selected row, it acts
+//   only where John sees that row (`seen`). On a row out of view, scrolled
+//   away or moved by a sort or a snapshot, the key comes to `select` of that
+//   row, whose hand gives it the focus and brings it into view: that press
+//   opens nothing and asks hera for nothing, and the next one acts.
 // - Escape is Back while `pushed`, whoever holds the keys.
 // - Z and I are themselves.
 //
 // Every other action comes to nothing: no key of an item's answers, its
 // Reply or its context acts on a screen of the fleet.
 export function fleetKeyEffect(action: KeyAction, p: { holder: KeyHolder; top: DetailTop; rows: readonly FleetRowTarget[]; selected: FleetRowTarget | null;
-  pushed: boolean }): FleetKeyEffect {
+  pushed: boolean; seen: (target: FleetRowTarget) => boolean }): FleetKeyEffect {
   switch (action.type) {
     case "next":
     case "previous":
@@ -176,12 +187,15 @@ export function fleetKeyEffect(action: KeyAction, p: { holder: KeyHolder; top: D
       if (!p.holder.listHolds) return null;
       const target = keyRowTarget(p.rows, action.type, p.selected);
       if (target === null) return null;
-      return action.type === "open" && sameTarget(target, p.selected) ? { type: "open", target } : { type: "select", target };
+      return action.type === "open" && sameTarget(target, p.selected) && p.seen(target) ? { type: "open", target } : { type: "select", target };
     }
     case "chat":
     case "pane": {
-      const of = chatAndPaneOf(p);
-      return of === null ? null : { type: action.type, of };
+      const read = detailRead(p);
+      if (read !== null) return { type: action.type, of: read };
+      const of = p.holder.listHolds ? chatAndPane(p.rows, p.selected, null) : null;
+      if (of === null || p.selected === null) return null;
+      return p.seen(p.selected) ? { type: action.type, of } : { type: "select", target: p.selected };
     }
     case "escape": return p.pushed ? { type: "back" } : null;
     case "undo": return { type: "undo" };

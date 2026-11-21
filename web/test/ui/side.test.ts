@@ -44,6 +44,7 @@ import { DetailPanels } from "../../src/core/side/panels";
 import type { DetailPanel } from "../../src/core/side/panels";
 import type { FleetRow } from "../../src/core/side/rows";
 import type { FleetRowTarget, FleetSort } from "../../src/core/side/sections";
+import { shownKey } from "../../src/core/side/shown";
 import type { Item } from "../../src/core/wire/item";
 import type { JsonValue } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
@@ -119,6 +120,7 @@ function list(screen: FleetScreenModel, asked: Asked = { done: [] }, selected: F
     onSort: (sort: FleetSort) => void asked.done.push("sort:" + sort),
     onToggleGroup: (host: string) => void asked.done.push("group:" + host),
     onOpen: (target: FleetRowTarget) => void asked.done.push("open:" + JSON.stringify(target)),
+    onFocusIn: (event: FocusEvent) => void asked.done.push("focus:" + String((event as { target: unknown }).target)),
   })) as El[];
 }
 
@@ -355,6 +357,28 @@ describe("the Fleet's list (S10.1)", () => {
     }
     // The steward's session under Needs you is another row than the steward's own.
     expect(marked(list(screen(), { done: [] }, { type: "session", id: IDS.steward }))).toEqual(["session:" + IDS.steward]);
+  });
+
+  // X7 of W4's fix wave (S10; Q4 of W2's screens): a row that takes the
+  // focus takes the selection. The list's root hears a focus that comes into
+  // it from any of its controls and hands the event to the screen, which
+  // finds the row by the name the row says of itself: every row the keys
+  // move over is drawn under that name, with the control that takes the
+  // focus in it. The search and the sort heads stand in no row.
+  it("theListsRootHandsTheScreenAFocusThatComesIntoItAndEveryKeyedRowSaysItsName", async () => {
+    const { screen } = await fleetOf();
+    const asked: Asked = { done: [] }, made = screen({ sort: "status" });
+    for (const one of [screen(), made]) {
+      const [fleet] = list(one, asked) as [El];
+      (fleet.props.onFocusIn as (event: unknown) => void)({ target: "a control" });
+      expect(asked.done.splice(0)).toEqual(["focus:a control"]);
+      const rows = all([fleet], (el) => el.tag === "tr" && el.props["data-row"] !== undefined);
+      expect(new Set(rows.map((row) => row.props["data-row"]))).toEqual(new Set(one.keyRows.map(shownKey)));
+      for (const row of rows) expect(all([row], (el) => el.tag === "button"), String(row.props["data-row"])).toHaveLength(1);
+      // Neither the search nor a sort head stands in a row.
+      const inARow = all(rows, (el) => el.props["data-testid"] === "fleet-search" || String(el.props["data-testid"]).startsWith("sort-"));
+      expect(inARow).toEqual([]);
+    }
   });
 });
 
@@ -909,6 +933,25 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain("void openFleetChat(session, target, shownNow, push);");
     expect(screenText).toContain("keys.current = taker;");
     expect(screenText).toContain("if (keys.current === taker) keys.current = null;");
+  });
+
+  // X7 of W4's fix wave: the focus and the selection are one cursor, and C,
+  // P and O are told whether John sees the selected row. Which row a focus
+  // names (rowNamed) and what a key comes to on a row out of view
+  // (fleetKeyEffect's `seen`) are core's, held in test/core/side; whether a
+  // row stands within the scroller's box is the stream's own two functions,
+  // read at the press. Here only the wiring.
+  it("aRowThatTakesTheFocusTakesTheSelectionAndTheKeysAreToldWhatJohnSees", () => {
+    expect(screenText).toContain('const row = rowNamed(screen.keyRows, event.target instanceof Element ? event.target.closest("tr[data-row]")?.getAttribute("data-row") ?? null : null);\n'
+      + "    if (row !== null) kept.selection.select(row);");
+    expect(screenText).toContain('<div class="fleet" data-testid="fleet" data-sort={screen.sort} data-old={flag(screen.old)} ref={root} onFocusIn={onFocusIn}>');
+    expect(screenText).toContain("onOpen={open} onFocusIn={focusTaken} />");
+    expect(screenText.match(/onFocusIn=/g)).toHaveLength(2);
+    expect(screenText).toContain("const box = clearOfItsFoot(scroller.getBoundingClientRect(), parseFloat(getComputedStyle(scroller).paddingBottom));\n"
+      + "    return rowsOf(target).some((row) => rowInView(row.getBoundingClientRect(), box));");
+    expect(screenText).toContain("pushed: pushedOver(state), seen,");
+    // The one hand that gives a row the focus and brings it into view is the key's `select`: a key that came to it asked hera for nothing.
+    expect(screenText.match(/scrollIntoView\(\{ block: "nearest" \}\)/g)).toHaveLength(1);
   });
 
   it("noFileOfTheFleetsWritesTheHistoryStartsAWriteOrComparesAStatus", () => {

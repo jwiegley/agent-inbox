@@ -238,6 +238,15 @@ export function sameTarget(a: FleetRowTarget | null, b: FleetRowTarget | null): 
   return shownKey(a) === shownKey(b);
 }
 
+// The row named `key` among `rows`, the name a drawn row says of itself
+// (shownKey of its target): by it the row a control stands in is found when
+// that control takes the focus, so that the row takes the selection. Null
+// for a name no row has, and for none.
+export function rowNamed(rows: readonly FleetRowTarget[], key: string | null): FleetRowTarget | null {
+  if (key === null) return null;
+  return rows.find((row) => shownKey(row) === key) ?? null;
+}
+
 // The rows of the Fleet's table that the keys move over (S11), top to bottom
 // as the table draws them in `sort`: Needs you; the conductors whose rows
 // open something; the topics; then the sessions under the hosts, by host, a

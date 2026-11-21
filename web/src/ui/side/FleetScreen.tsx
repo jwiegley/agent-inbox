@@ -13,7 +13,11 @@
 //   not show text: the model asks hera for those rows' lines alone;
 // - the selected row, which the keys act on (section 8): the page's one key
 //   listener hands this screen the key map's actions while it is in front,
-//   and what each comes to is core's to say (core/side/keys.ts);
+//   and what each comes to is core's to say (core/side/keys.ts). A row
+//   whose control takes the focus takes the selection, so that the focus and
+//   the selection are one cursor; and at each press the screen says whether
+//   a row stands within the scroller's box, so that Return, O, C and P act
+//   on no row John cannot see;
 // - where the page stands, so that a chat hera opens after a wait is pushed
 //   only where John still is.
 //
@@ -42,11 +46,12 @@ import { detailBeside, fleetScreen, keyChat, keyPane, sectionKey } from "../../c
 import type { FleetKept, FleetScreenModel, FleetSection } from "../../core/side/fleetScreen";
 import { detailTopOf, fleetKeyEffect, keyHolder } from "../../core/side/keys";
 import { openFleetChat, screenOf, sideScreenOf, stateFor, topKey } from "../../core/side/screens";
-import { sameTarget } from "../../core/side/sections";
+import { rowNamed, sameTarget } from "../../core/side/sections";
 import type { FleetRowTarget, FleetSort } from "../../core/side/sections";
 import { shownKey } from "../../core/side/shown";
 import type { FleetShown } from "../../core/side/shown";
 import { FleetRowsOnScreen } from "../../core/side/visible";
+import { clearOfItsFoot, rowInView } from "../../core/stream/selection";
 import type { JsonValue } from "../../core/wire/json";
 import { signalOf } from "../cells";
 import { fleetKey, takerOf } from "../keys";
@@ -80,6 +85,8 @@ export interface FleetListProps {
   onToggleGroup: (host: string) => void;
   // Opens a row: its session's detail, its steward's or its topic.
   onOpen: (target: FleetRowTarget) => void;
+  // A control of the list took the focus: the screen's to read which row it stands in, if any.
+  onFocusIn: (event: FocusEvent) => void;
 }
 
 // One of the list's sections that is no part of the sessions' table: its
@@ -97,11 +104,12 @@ function Section({ section, title, children }: { section: FleetSection; title: s
 
 // The Fleet's list, drawn of core's one value: the head, then each section
 // in core's order, the hosts' and the run as the one table of sessions after
-// the others. A function of its props, which calls no hook.
-export function FleetList({ screen, query, selected, timeZone, root, onQuery, onSort, onToggleGroup, onOpen }: FleetListProps): VNode {
+// the others. Its root hears a focus that comes into the list, from any row's
+// control. A function of its props, which calls no hook.
+export function FleetList({ screen, query, selected, timeZone, root, onQuery, onSort, onToggleGroup, onOpen, onFocusIn }: FleetListProps): VNode {
   const hosts = screen.sections.flatMap((section) => (section.type === "host" || section.type === "run" ? [section] : []));
   return (
-    <div class="fleet" data-testid="fleet" data-sort={screen.sort} data-old={flag(screen.old)} ref={root}>
+    <div class="fleet" data-testid="fleet" data-sort={screen.sort} data-old={flag(screen.old)} ref={root} onFocusIn={onFocusIn}>
       <FleetHeader header={screen.header} line={screen.line} query={query} onQuery={onQuery} />
       {screen.sections.map((section) => {
         switch (section.type) {
@@ -290,29 +298,50 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
     if (opened !== null) push({ name: "fleet" }, { ...stateFor(opened) });
   };
 
-  // The row of `target`, as it stands in the list: the first, where the list draws two.
-  const rowOf = (target: FleetRowTarget): Element | undefined => {
+  // The rows of `target`, as they stand in the list: one, and two where the
+  // list draws a session under two headings.
+  const rowsOf = (target: FleetRowTarget): Element[] => {
     const key = shownKey(target);
-    return [...(list.current?.querySelectorAll("tr[data-row]") ?? [])].find((row) => row.getAttribute("data-row") === key);
+    return [...(list.current?.querySelectorAll("tr[data-row]") ?? [])].filter((row) => row.getAttribute("data-row") === key);
+  };
+  // Whether a row of `target` is within the scroller's box, as the two stand
+  // now, by the stream's own rule for a row John sees (rowInView): the box
+  // less the room the scroller keeps at its foot, which under 700 is where
+  // the undo strip is laid. A row that is not drawn, or one with no scroller
+  // to stand in, is not seen.
+  const seen = (target: FleetRowTarget): boolean => {
+    const scroller = list.current?.closest(".scroll") ?? null;
+    if (scroller === null) return false;
+    const box = clearOfItsFoot(scroller.getBoundingClientRect(), parseFloat(getComputedStyle(scroller).paddingBottom));
+    return rowsOf(target).some((row) => rowInView(row.getBoundingClientRect(), box));
+  };
+  // A row that takes the focus takes the selection (section 8), by Tab, by a
+  // script or by a press as by J and K, so that the focus and the selection
+  // are one cursor and a key acts from the row John is on. The search and
+  // the sort heads stand in no row, and select nothing.
+  const focusTaken = (event: FocusEvent): void => {
+    const row = rowNamed(screen.keyRows, event.target instanceof Element ? event.target.closest("tr[data-row]")?.getAttribute("data-row") ?? null : null);
+    if (row !== null) kept.selection.select(row);
   };
 
   // An action of the key map, while this screen is in front (section 8); it
   // says whether the key was taken. What the action comes to is core's to
   // say, by who holds the keys beside what is on top (fleetKeyEffect), and
   // which hand each effect goes to is plain code (fleetKey of ui/keys.ts): a
-  // row selected, which then takes the focus and is brought into view; a row
-  // opened, as its control opens it; the chat or the pane of the session
-  // John reads, each only where core says there is one to open (keyChat,
-  // keyPane); the way back; the strip's Undo.
+  // row selected, which then takes the focus and is brought into view, as
+  // the selected row is first where a key would act on it out of John's
+  // sight; a row opened, as its control opens it; the chat or the pane of
+  // the session John reads, each only where core says there is one to open
+  // (keyChat, keyPane); the way back; the strip's Undo.
   const onKey = (action: KeyAction): boolean => {
     const top = detailTopOf("fleet", side, null);
     const effect = fleetKeyEffect(action, {
-      holder: keyHolder("fleet", top, layout), top, rows: screen.keyRows, selected: kept.selection.selected.get(), pushed: pushedOver(state),
+      holder: keyHolder("fleet", top, layout), top, rows: screen.keyRows, selected: kept.selection.selected.get(), pushed: pushedOver(state), seen,
     });
     return fleetKey(effect, {
       select: (row) => {
         kept.selection.select(row);
-        const drawn = rowOf(row);
+        const [drawn] = rowsOf(row);
         drawn?.querySelector("button")?.focus();
         drawn?.scrollIntoView({ block: "nearest" });
       },
@@ -345,6 +374,6 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
 
   return (
     <FleetList screen={screen} query={query} selected={selected} timeZone={timeZone} root={list}
-      onQuery={(words) => kept.query.set(words)} onSort={(sort) => kept.sort.set(sort)} onToggleGroup={(host) => kept.toggleGroup(host)} onOpen={open} />
+      onQuery={(words) => kept.query.set(words)} onSort={(sort) => kept.sort.set(sort)} onToggleGroup={(host) => kept.toggleGroup(host)} onOpen={open} onFocusIn={focusTaken} />
   );
 }

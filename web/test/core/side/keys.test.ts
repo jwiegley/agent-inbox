@@ -36,6 +36,11 @@ function fullRows(): FleetRowTarget[] {
   return keyRows(makeSections(fleetFull()), "host", new Set());
 }
 
+// What the screen reads off the page at a press, as the cases that came
+// before the fix wave of W4 had it: every row the list draws stands within
+// the scroller's box.
+const IN_VIEW = { seen: (): boolean => true };
+
 describe("FleetTableTests.swift", () => {
   // The plan's lines, then the Swift's walk over every pair of a list and a
   // top, beside a detail and in the one column. The Swift's `shape`, and its
@@ -164,7 +169,7 @@ describe("the plan's own cases", () => {
   it("theFleetsKeysActOnTheListAndOnWhatTheDetailShows", () => {
     const rows = keyRows(makeSections(fleetFull()), "host", new Set());
     const effect = (type: KeyAction["type"], top: DetailTop, selected: FleetRowTarget | null, pushed = false, layout: Layout = "three") =>
-      fleetKeyEffect({ type } as KeyAction, { holder: keyHolder("fleet", top, layout), top, rows, selected, pushed });
+      fleetKeyEffect({ type } as KeyAction, { holder: keyHolder("fleet", top, layout), top, rows, selected, pushed, ...IN_VIEW });
     expect(effect("next", { type: "none" }, null)).toEqual({ type: "select", target: rows[0] });
     expect(effect("next", { type: "none" }, rows[0]!)).toEqual({ type: "select", target: rows[1] });
     expect(effect("previous", { type: "none" }, rows[0]!)).toBeNull();
@@ -189,7 +194,7 @@ describe("the plan's own cases", () => {
         for (const layout of LAYOUTS) {
           const holder = keyHolder(list, top, layout);
           for (const type of ["next", "previous", "open"] as const) {
-            const got = fleetKeyEffect({ type }, { holder, top, rows, selected: rows[1]!, pushed: false });
+            const got = fleetKeyEffect({ type }, { holder, top, rows, selected: rows[1]!, pushed: false, ...IN_VIEW });
             if (holder.listHolds) expect(got, [list, top.type, layout, type].join(" ")).not.toBeNull();
             else expect(got, [list, top.type, layout, type].join(" ")).toBeNull();
           }
@@ -198,7 +203,7 @@ describe("the plan's own cases", () => {
     }
     const held = keyHolder("fleet", { type: "none" }, "three");
     const at = (type: "next" | "previous" | "open", selected: FleetRowTarget | null, among: readonly FleetRowTarget[] = rows) =>
-      fleetKeyEffect({ type }, { holder: held, top: { type: "none" }, rows: among, selected, pushed: false });
+      fleetKeyEffect({ type }, { holder: held, top: { type: "none" }, rows: among, selected, pushed: false, ...IN_VIEW });
     expect(at("previous", rows[1]!)).toEqual({ type: "select", target: rows[0] });
     expect(at("next", rows.at(-1)!)).toBeNull();                                               // past the last row
     // A selected row the list no longer draws: each key goes to the first row, and Return opens nothing unseen.
@@ -216,7 +221,7 @@ describe("the plan's own cases", () => {
   it("cAndPGoToTheDetailOnTopElseToTheSelectedSessionsRowWhileTheListHoldsTheKeys", () => {
     const rows = fullRows(), andoria: FleetRowTarget = { type: "session", id: IDS.andoria };
     const of = (type: "chat" | "pane", list: ListScreen, top: DetailTop, layout: Layout, selected: FleetRowTarget | null) =>
-      fleetKeyEffect({ type }, { holder: keyHolder(list, top, layout), top, rows, selected, pushed: top.type !== "none" });
+      fleetKeyEffect({ type }, { holder: keyHolder(list, top, layout), top, rows, selected, pushed: top.type !== "none", ...IN_VIEW });
     for (const type of ["chat", "pane"] as const) {
       // The detail on top, whatever row is selected, in every layout and beside every list.
       for (const list of LISTS) {
@@ -253,7 +258,7 @@ describe("the plan's own cases", () => {
     for (const list of LISTS) {
       for (const top of TOPS) {
         for (const layout of LAYOUTS) {
-          const p = { holder: keyHolder(list, top, layout), top, rows, selected: rows[0]! };
+          const p = { holder: keyHolder(list, top, layout), top, rows, selected: rows[0]!, ...IN_VIEW };
           expect(fleetKeyEffect({ type: "escape" }, { ...p, pushed: true }), [list, top.type, layout].join(" ")).toEqual({ type: "back" });
           expect(fleetKeyEffect({ type: "escape" }, { ...p, pushed: false }), [list, top.type, layout].join(" ")).toBeNull();
         }
@@ -270,7 +275,7 @@ describe("the plan's own cases", () => {
     for (const list of LISTS) {
       for (const top of TOPS) {
         for (const layout of LAYOUTS) {
-          const p = { holder: keyHolder(list, top, layout), top, rows, selected: rows[0]!, pushed: true };
+          const p = { holder: keyHolder(list, top, layout), top, rows, selected: rows[0]!, pushed: true, ...IN_VIEW };
           expect([fleetKeyEffect({ type: "undo" }, p), fleetKeyEffect({ type: "inspector" }, p)]).toEqual([{ type: "undo" }, { type: "inspector" }]);
           for (const action of others) expect(fleetKeyEffect(action, p), action.type).toBeNull();
         }
@@ -377,5 +382,99 @@ describe("the plan's own cases", () => {
     const late = new AbortController();
     await rest.rest(IDS.ares, () => { late.abort(); return Promise.resolve(); }, late.signal);
     expect(rest.rested.get()).toBeNull();
+  });
+});
+
+// X7 of W4's fix wave (S10; Q4 of W2's screens, for the Fleet): C, P and O
+// from the LIST act only on a selected row that stands within the scroller's
+// box, which the screen reads off the page at the press (`seen`). On a row
+// John cannot see, the key first comes to `select`, whose hand gives the row
+// the focus and brings it into view: nothing is asked of hera and nothing is
+// pushed by that press, and the next one acts. Where a detail gives the
+// target, the keys act on what John reads there, whatever the row's place.
+describe("the fix wave of W4: C, P and O act on a row John sees (X7)", () => {
+  const andoria: FleetRowTarget = { type: "session", id: IDS.andoria }, steward: FleetRowTarget = { type: "steward", name: "nix-steward" };
+  const topic: FleetRowTarget = { type: "topic", channel: "fleet" };
+  // What a key comes to with `selected` selected, each row in view or not as `inView` says; `asked` notes the rows the screen was asked of.
+  function at(type: "chat" | "pane" | "open", top: DetailTop, layout: Layout, selected: FleetRowTarget | null, inView: boolean, asked: FleetRowTarget[] = []) {
+    return fleetKeyEffect({ type }, { holder: keyHolder("fleet", top, layout), top, rows: fullRows(), selected, pushed: top.type !== "none", seen: (target) => {
+      asked.push(target);
+      return inView;
+    } });
+  }
+
+  it("cOnTheListAsksNothingOfARowOutOfView", () => {
+    for (const layout of LAYOUTS) {
+      const asked: FleetRowTarget[] = [];
+      expect(at("chat", { type: "none" }, layout, andoria, false, asked), layout).toEqual({ type: "select", target: andoria });
+      expect(at("chat", { type: "none" }, layout, andoria, true, asked), layout).toEqual({ type: "chat", of: { type: "session", id: IDS.andoria } });
+      // The row asked of is the selected one, each time.
+      expect(asked, layout).toEqual([andoria, andoria]);
+    }
+    // The director's session's row is a session's: the same.
+    expect(at("chat", { type: "none" }, "three", { type: "session", id: IDS.director }, false)).toEqual({ type: "select", target: { type: "session", id: IDS.director } });
+    // A row with nobody to chat with from the list, a steward's or a topic's, one the list no longer draws, and none: nothing, seen or not, and nothing to bring into view.
+    for (const inView of [true, false]) {
+      const asked: FleetRowTarget[] = [];
+      for (const selected of [steward, topic, { type: "session", id: "ffffffff-1794000000" }, null] as (FleetRowTarget | null)[])
+        expect(at("chat", { type: "none" }, "three", selected, inView, asked), JSON.stringify(selected)).toBeNull();
+      expect(asked).toEqual([]);
+    }
+  });
+
+  it("pAndOLikewise", () => {
+    for (const layout of LAYOUTS) {
+      expect([at("pane", { type: "none" }, layout, andoria, false), at("pane", { type: "none" }, layout, andoria, true)], layout)
+        .toEqual([{ type: "select", target: andoria }, { type: "pane", of: { type: "session", id: IDS.andoria } }]);
+      // Return and O open the selected row, a session's, a steward's or a topic's, only where John sees it.
+      for (const row of [andoria, steward, topic]) {
+        const asked: FleetRowTarget[] = [];
+        expect([at("open", { type: "none" }, layout, row, false, asked), at("open", { type: "none" }, layout, row, true, asked), asked], layout + " " + row.type)
+          .toEqual([{ type: "select", target: row }, { type: "open", target: row }, [row, row]]);
+      }
+    }
+    // With none selected, or one the list no longer draws, O selects the first row as before, and the page is asked nothing of it.
+    const asked: FleetRowTarget[] = [];
+    for (const selected of [null, { type: "session", id: "ffffffff-1794000000" }] as (FleetRowTarget | null)[])
+      expect(at("open", { type: "none" }, "three", selected, true, asked)).toEqual({ type: "select", target: fullRows()[0] });
+    expect(asked).toEqual([]);
+    // Beside a detail the list still holds O: the row is opened only where it is seen, whatever the detail shows.
+    expect([at("open", SESSION, "three", topic, false), at("open", SESSION, "three", topic, true)]).toEqual([{ type: "select", target: topic }, { type: "open", target: topic }]);
+    // J and K move the selection whatever is seen: they are how John comes to a row.
+    for (const type of ["next", "previous"] as const) {
+      const moved = fleetKeyEffect({ type }, { holder: keyHolder("fleet", { type: "none" }, "three"), top: { type: "none" }, rows: fullRows(), selected: fullRows()[1]!, pushed: false,
+        seen: () => false });
+      expect(moved?.type, type).toBe("select");
+    }
+  });
+
+  it("cBesideADetailActsOnTheDetailWhateverTheRowsPlace", () => {
+    for (const type of ["chat", "pane"] as const) {
+      const asked: FleetRowTarget[] = [];
+      // Beside the list from 700, where the list holds the keys and the detail is the target; and in the one column, where the detail in front holds its own.
+      for (const layout of LAYOUTS) {
+        for (const selected of [null, andoria, { type: "session", id: IDS.ares }, topic] as (FleetRowTarget | null)[]) {
+          expect(at(type, SESSION, layout, selected, false, asked), layout).toEqual({ type, of: { type: "session", id: IDS.andoria } });
+          expect(at(type, STEWARD, layout, selected, false, asked), layout).toEqual({ type, of: { type: "steward", name: "nix-steward" } });
+        }
+      }
+      // The page is asked of no row: what John reads is the detail.
+      expect(asked, type).toEqual([]);
+    }
+  });
+
+  it("cBesideAPaneActsOnTheSelectedRowOnlyInView", () => {
+    for (const type of ["chat", "pane"] as const) {
+      for (const top of [{ type: "other" }, { type: "topic" }] as DetailTop[]) {
+        for (const layout of ["two", "three"] as const) {
+          expect([at(type, top, layout, andoria, false), at(type, top, layout, andoria, true)], [type, top.type, layout].join(" "))
+            .toEqual([{ type: "select", target: andoria }, { type, of: { type: "session", id: IDS.andoria } }]);
+          expect([at(type, top, layout, steward, false), at(type, top, layout, null, false)], [type, top.type, layout].join(" ")).toEqual([null, null]);
+        }
+        // In the one column the pane or the topic in front holds the keys, and the list's selected row is not what John reads: nothing, and no row is selected under it.
+        const asked: FleetRowTarget[] = [];
+        expect([at(type, top, "one", andoria, false, asked), at(type, top, "one", andoria, true, asked), asked], type + " " + top.type).toEqual([null, null, []]);
+      }
+    }
   });
 });

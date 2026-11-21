@@ -8,8 +8,8 @@
 // no build lists (`napping`, titled w-new) and two stopped, and a steward
 // with no session.
 import { describe, expect, it } from "vitest";
-import { FLEET_SORTS, chatAndPane, keyRowTarget, keyRows, makeSections, matching, others, run, sameTarget, sessionsDrawn, sortOffered, sortTitle,
-  sorted, targetOf } from "../../../src/core/side/sections";
+import { FLEET_SORTS, chatAndPane, keyRowTarget, keyRows, makeSections, matching, others, rowNamed, run, sameTarget, sessionsDrawn, sortOffered,
+  sortTitle, sorted, targetOf } from "../../../src/core/side/sections";
 import type { FleetRowTarget, FleetSections } from "../../../src/core/side/sections";
 import { shownKey } from "../../../src/core/side/shown";
 import type { FleetShown } from "../../../src/core/side/shown";
@@ -402,6 +402,19 @@ describe("the plan's own cases", () => {
     expect(sameTarget(NIX, { type: "steward", name: "nix-steward" })).toBe(true);
     expect([sameTarget(NIX, { type: "topic", channel: "nix-steward" }), sameTarget(NIX, session("nix-steward"))]).toEqual([false, false]);
     expect(sameTarget({ type: "topic", channel: "fleet" }, { type: "topic", channel: "fleet" })).toBe(true);
+  });
+
+  // X7 of W4's fix wave: the row a control of the list stands in is found by
+  // the name its row says of itself (`data-row`, shownKey's), among the rows
+  // the keys move over; a name no row has, and none, find no row. It is by
+  // this that a row which takes the focus takes the selection.
+  it("aRowIsFoundByItsName", () => {
+    const rows = keyRows(makeSections(fleetFull()), "host", new Set());
+    for (const row of rows) expect(rowNamed(rows, shownKey(row)), shownKey(row)).toBe(row);
+    expect([rowNamed(rows, "session:" + IDS.ares), rowNamed(rows, "steward:nix-steward"), rowNamed(rows, "topic:fleet")]).toEqual([ARES, NIX, { type: "topic", channel: "fleet" }]);
+    // A session and a steward of one spelling are two names; a bare identifier is no row's name.
+    expect([rowNamed(rows, "session:nix-steward"), rowNamed(rows, "topic:nix-steward"), rowNamed(rows, IDS.ares), rowNamed(rows, "nix-steward")]).toEqual([null, null, null, null]);
+    expect([rowNamed(rows, "session:ffffffff-1794000000"), rowNamed(rows, ""), rowNamed(rows, null), rowNamed([], "session:" + IDS.ares)]).toEqual([null, null, null, null]);
   });
 
   // A conductor that leads nowhere has no row among the keys', and the rows
