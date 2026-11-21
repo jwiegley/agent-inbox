@@ -7,6 +7,7 @@
 // links by Node's own SHA-256 and never by the code under test.
 import { beforeAll, describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
+import { chainPruned } from "../../../src/core/security/alarms";
 import { GENESIS, START, link, verify } from "../../../src/core/security/audit";
 import type { AuditCheckpoint } from "../../../src/core/security/audit";
 import type { AuditBase, AuditSummary } from "../../../src/core/wire/sync";
@@ -51,6 +52,8 @@ describe("AuditTests.swift", () => {
 });
 
 describe("AuditBaseTests.swift", () => {
+  // The Swift file's own time, at which its alarms are raised.
+  const AT = "2026-11-07T22:20:05.311Z";
   // One history from genesis to seq 905, as the Swift file's own.
   let history: AuditSummary[] = [];
   beforeAll(async () => {
@@ -68,8 +71,12 @@ describe("AuditBaseTests.swift", () => {
   it("aPrunePastTheCheckpointRaisesItsAlarmBeforeGoingOnFromTheBase", async () => {
     // A device verified to 900, then record 901 was removed and the base set
     // to (901, H901). The page starts at 902 and links to the base.
-    expect(await verify(records(902, 903), checkpoint(900), base(901), null))
-      .toEqual({ type: "prunedPastCheckpoint", seq: 900, then: { type: "ok", checkpoint: checkpoint(903) } });
+    const verdict = await verify(records(902, 903), checkpoint(900), base(901), null);
+    expect(verdict).toEqual({ type: "prunedPastCheckpoint", seq: 900, then: { type: "ok", checkpoint: checkpoint(903) } });
+    // The alarm that verdict raises, of the seq it carries.
+    const seq = verdict.type === "prunedPastCheckpoint" ? verdict.seq : -1;
+    const alarm = chainPruned(seq, AT);
+    expect([alarm.id, alarm.text]).toEqual(["chain:900", "The audit was pruned past this device's checkpoint at record 900."]);
     // Without a base, the same page is a gap after the checkpoint.
     expect(await verify(records(902, 903), checkpoint(900), null, null)).toEqual({ type: "broken", atSeq: 902 });
   });
@@ -81,8 +88,12 @@ describe("AuditBaseTests.swift", () => {
   });
 
   it("aFarPruneRaisesTheAlarmOnceAndGoesOnFromTheBase", async () => {
-    expect(await verify(records(501, 502), checkpoint(10), base(500), null))
-      .toEqual({ type: "prunedPastCheckpoint", seq: 10, then: { type: "ok", checkpoint: checkpoint(502) } });
+    const verdict = await verify(records(501, 502), checkpoint(10), base(500), null);
+    expect(verdict).toEqual({ type: "prunedPastCheckpoint", seq: 10, then: { type: "ok", checkpoint: checkpoint(502) } });
+    // The alarm that verdict raises, of the seq it carries: its id and its kind are a break's.
+    const seq = verdict.type === "prunedPastCheckpoint" ? verdict.seq : -1;
+    expect(chainPruned(seq, AT)).toStrictEqual({ id: "chain:10", kind: "chainBroken", text: "The audit was pruned past this device's checkpoint at record 10.",
+      raised_at: AT, acknowledged_at: null, device_id: null });
     // Going on from the base: an empty page moves the checkpoint to the base,
     // and a page that does not link to the base's hash breaks at its first
     // record, after the alarm.

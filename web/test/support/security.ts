@@ -1,8 +1,9 @@
 // Audit chains and audit pages for the tests of the device's checks (C2.4,
-// C4.5), and vector A1. A chain here is linked by Node's own SHA-256 and never
-// by the code under test, so that a test which verifies one checks the code
-// against the formula and not against itself.
+// C4.5), vector A1, and a device of the roster. A chain here is linked by
+// Node's own SHA-256 and never by the code under test, so that a test which
+// verifies one checks the code against the formula and not against itself.
 import type { AuditCheckpoint } from "../../src/core/security/audit";
+import type { Device } from "../../src/core/wire/device";
 import type { AuditBase, AuditPage, AuditSummary } from "../../src/core/wire/sync";
 import { sha256Hex } from "./node";
 
@@ -65,3 +66,11 @@ export function auditPage(records: AuditSummary[], p: { head?: number; more?: bo
     base: p.base ?? { seq: 0, hash: A1.h0 },
   };
 }
+
+// A device of the roster (C6.5) for the tests of the roster watch and of the
+// alarm a new device raises: a web device named `Mac Chrome`, active, which
+// the terminal approved and which was paired at 22:02Z on 7 November 2026,
+// but for what `o` gives.
+export const dev = (id: string, o: Partial<Device> = {}): Device => ({ device_id: id, name: "Mac Chrome", platform: "web", key_storage: "webcrypto", roster_guard: "none",
+  state: "active", awaiting: [], paired_at: "2026-11-07T22:02:00.000Z", revoked_at: null, approved_by: "terminal", sig_key_sha256: "ab".repeat(32),
+  roster_key_sha256: null, build: null, rekey_pending: false, ...o });
