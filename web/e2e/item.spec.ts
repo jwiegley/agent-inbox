@@ -29,6 +29,8 @@ import {
 
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
+// The page's title while no Positron item, and no session that may be a Positron one, is in front (the design, section 8).
+const INBOX_TITLE = /^Inbox(?: \(\d+\))?$/;
 
 // The steward's question, which the fleet asks once.
 const STEWARD_QUESTION = "stq:dev-steward:dev-1";
@@ -218,6 +220,10 @@ test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) 
   expect(pane).toEqual({ v: 1, item_id: id, session_id: expect.stringMatching(/^[0-9a-f]{8}-\d+$/), view: "pane" });
   const session = String(member(pane, "session_id"));
   await expect(paneScreen).toHaveAttribute("data-session", session);
+  // The pane's screen is titled `Positron item` until the fleet has said that its session is none (the design,
+  // section 8). An open pane reads the fleet, so with dev-menu's pane on top the title comes to read the Inbox's
+  // count again, and stays so no longer than that read takes.
+  await expect(page).toHaveTitle(INBOX_TITLE, { timeout: LIVE_WAIT_MS });
   await page.getByTestId("pane-back").click();
   await expect(paneScreen).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", id);

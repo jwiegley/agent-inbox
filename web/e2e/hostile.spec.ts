@@ -28,7 +28,6 @@
 // dashboard's two tests set nothing, type nothing and open no chat.
 import type { Page } from "@playwright/test";
 import { PANE_DRAW_COLUMNS, PANE_DRAW_LINES } from "../src/core/side/pane";
-import { PANE_HANDOVER_MS } from "../src/core/side/paneLease";
 import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { CONFLICT_LINE, digestOf, HEX64, objectOf, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
@@ -258,9 +257,6 @@ test("hostilePaneTextIsDrawnAsTextAndThePageStillAnswers", async ({ page, guard 
   const end = await alter(page, PANE_READS, (answer) => ({ ...objectOf(answer), text: hostile }));
   await openFleet(page);
   await openSession(page, "dev-menu");
-  // The test's first pane, on a page that cannot know when the page of a test before it last read one: hera's
-  // second for a device's captures is let pass first.
-  await page.waitForTimeout(PANE_HANDOVER_MS);
   await page.getByTestId("detail-pane").click();
   const text = page.getByTestId("pane-text");
   await expect(text).toHaveAttribute("data-cut", "true");

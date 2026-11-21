@@ -30,7 +30,6 @@
 // declares nothing and types nothing: it reads the session's detail and its
 // pane, and leaves the pane by its own way back.
 import type { Locator, Page } from "@playwright/test";
-import { PANE_HANDOVER_MS } from "../src/core/side/paneLease";
 import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
@@ -459,9 +458,7 @@ test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
   expect(said, "the head of the last response").toMatch(/\S/);
 
   // Its pane shows the session's text: every line of it that says something is kept, as the page drew it, without
-  // what the pane's program draws before a line. It is the test's first pane, on a page that cannot know when the
-  // page of a test before it last read one: hera's second for a device's captures is let pass first.
-  await page.waitForTimeout(PANE_HANDOVER_MS);
+  // what the pane's program draws before a line.
   await detail.getByTestId("detail-pane").click();
   await expect(pane).toHaveAttribute("data-session", id);
   await expect(pane).toHaveAttribute("data-turn", "reading");
@@ -483,9 +480,8 @@ test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
   await expect.poll(paneReads.asked, { message: "the pane is asked for again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
   await expect(text).toHaveCount(0);
   await expect(page).toHaveTitle(POSITRON_ITEM);
-  // The page just loaded cannot know when the page before the reload last read the pane, and asked at once: its
-  // read, held back here, is let through once hera's second for a device's captures has passed.
-  await page.waitForTimeout(PANE_HANDOVER_MS);
+  // The read, held back here for the title's sake alone, is let through as it stands: the page just loaded asked
+  // for its pane no sooner than a hand-over after its lease was made (src/core/side/paneLease.ts), so hera serves it.
   paneReads.letGo();
   await expect(text).toContainText(lines[0] ?? "", { timeout: TEXT_WAIT_MS });
 
@@ -530,7 +526,7 @@ test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
   detailReads.letGo();
   await expect(response).not.toBeEmpty({ timeout: TEXT_WAIT_MS });
   expect((await response.evaluate(firstBlock)).slice(0, SAID_HEAD)).toBe(said);
-  // The pane was read afresh three times, at its opening, after the reload and at the page's return, where the
-  // tab that had let the pane go waited the hand-over's second: hera served every read of it.
+  // The pane was read afresh three times, at its opening, after the reload and at the page's return, each no
+  // sooner than a hand-over after the tab last let the pane go or was loaded: hera served every read of it.
   expect(seen.statuses.filter((status) => status !== 200), "the reads of the pane that hera did not serve").toEqual([]);
 });
