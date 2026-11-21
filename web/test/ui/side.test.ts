@@ -67,7 +67,7 @@ import type { StewardDetailDrawnProps } from "../../src/ui/side/StewardDetail";
 import { TopicScreenDrawn } from "../../src/ui/side/TopicScreen";
 import { settle, TestClock } from "../support/clock";
 import { fleetFixture, OFFLINE_LINE, scriptFleet } from "../support/fleetFixture";
-import { fleetBody, IDS, paneBody, readsBody } from "../support/fleetSamples";
+import { activityApart, fleetBody, IDS, paneBody, readsBody } from "../support/fleetSamples";
 import { T0 } from "../support/keys";
 import { TestChannel, TestLocks } from "../support/locks";
 import { fixture, listFiles, readText } from "../support/node";
@@ -285,6 +285,15 @@ describe("the Fleet's list (S10.1)", () => {
     expect(withId(byActivity, "fleet-section").map((section) => section.props["data-section"])).toEqual(["needs", "conductors", "topics", "run"]);
     expect(all(byActivity, (el) => el.tag === "tbody" && el.props["data-section"] === "run").flatMap((run) => withId(run, "session-row")).map((row) => row.props["data-session"]))
       .toEqual([IDS.positron, IDS.andoria, IDS.clio]);
+    // In the sample that is the hosts' own order too, so a run left unsorted would read the same. With the
+    // sample's orders set apart (activityApart) the run is drawn by last activity, and by host the hosts' order stands.
+    const apart = await fleetOf("fleet-full", [], activityApart);
+    const hosted = (drawn: El[]): unknown[] => all(drawn, (el) => el.tag === "tbody" && String(el.props["data-section"]).startsWith("host:"))
+      .flatMap((host) => withId(host, "session-row")).map((row) => row.props["data-session"]);
+    expect(all(list(apart.screen({ sort: "lastActivity" })), (el) => el.tag === "tbody" && el.props["data-section"] === "run").flatMap((run) => withId(run, "session-row"))
+      .map((row) => row.props["data-session"])).toEqual([IDS.andoria, IDS.positron, IDS.clio]);
+    expect(hosted(list(apart.screen()))).toEqual([IDS.positron, IDS.andoria, IDS.clio]);
+    expect(hosted(list(apart.screen({ sort: "lastActivity" })))).toEqual([]);
     expect(list(screen({ sort: "status" })).flatMap((el) => all([el], (one) => one.tag === "th" && one.props.scope === "col")).map((head) => head.props["aria-sort"]))
       .toEqual(["ascending", undefined, "none", "none"]);
     // In one column the table offers no sort: no head is drawn, and the order is by host.

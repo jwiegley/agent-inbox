@@ -16,7 +16,7 @@ import type { FleetShown } from "../../../src/core/side/shown";
 import { decodeFleetSnapshot } from "../../../src/core/wire/fleet";
 import type { FleetSession } from "../../../src/core/wire/fleet";
 import type { JsonValue } from "../../../src/core/wire/json";
-import { IDS, fleetBody, fleetFull, fleetWords } from "../../support/fleetSamples";
+import { IDS, fleetBody, fleetFull, fleetFullApart, fleetWords } from "../../support/fleetSamples";
 
 // The ids and the titles of some sessions, in their order.
 const ids = (sessions: readonly FleetSession[]) => sessions.map((x) => x.id);
@@ -66,6 +66,12 @@ describe("FleetSectionsTests.swift", () => {
     expect(run(s, "host")).toBeNull();
     expect(run(s, "status")!.map((x) => x.id)).toEqual([IDS.clio, IDS.positron, IDS.andoria]);
     expect(run(s, "lastActivity")!.map((x) => x.id)).toEqual([IDS.positron, IDS.andoria, IDS.clio]);
+    // In the sample that is the hosts' own order too. With andoria-08's session the newest the two are apart:
+    // the run by last activity is not the order the hosts give, nor the one by status.
+    const apart = makeSections(fleetFullApart());
+    expect(ids(others(apart))).toEqual([IDS.positron, IDS.andoria, IDS.clio]);
+    expect(ids(run(apart, "lastActivity")!)).toEqual([IDS.andoria, IDS.positron, IDS.clio]);
+    expect(ids(run(apart, "status")!)).toEqual([IDS.clio, IDS.positron, IDS.andoria]);
     expect(sessionsDrawn(s, "host").map((x) => x.id)).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
     const nix = matching(s, "  NIX ");
     expect([nix.needsYou.map((x) => x.id), nix.conductors.map((c) => c.name), nix.topics.map((t) => t.channel), nix.hosts]).toEqual([[IDS.steward], ["nix-steward"], ["nix-config"], []]);
@@ -199,6 +205,10 @@ describe("FleetTableTests.swift", () => {
     expect(run(full, "host")).toBeNull();
     expect(ids(run(full, "status")!)).toEqual([IDS.clio, IDS.positron, IDS.andoria]);
     expect(ids(run(full, "lastActivity")!)).toEqual([IDS.positron, IDS.andoria, IDS.clio]);
+    // The same with the sample's orders set apart: what is drawn by last activity is the run in that order, under Needs you.
+    const apart = makeSections(fleetFullApart());
+    expect(ids(sessionsDrawn(apart, "lastActivity"))).toEqual([IDS.ares, IDS.steward, IDS.andoria, IDS.positron, IDS.clio]);
+    expect(ids(sessionsDrawn(apart, "host"))).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
     expect(ids(sessionsDrawn(full, "host"))).toEqual([IDS.ares, IDS.steward, IDS.positron, IDS.andoria, IDS.clio]);
     expect(ids(sessionsDrawn(full, "status"))).toEqual([IDS.ares, IDS.steward, IDS.clio, IDS.positron, IDS.andoria]);
     const w = makeSections(fleetWords());

@@ -87,6 +87,28 @@ export function fleetFull(): FleetSnapshot {
   return decodeFleetSnapshot(fleetBody("fleet-full"));
 }
 
+// A change of `fleet-full` (fleetBody's `change`) that sets its orders apart.
+// In C3.7's example the three sessions under the hosts were last active in
+// the hosts' own order, the Positron session on hera, then andoria-08's,
+// then clio's, so a run sorted by last activity and one left by host read
+// the same. Here andoria-08's is the newest, a second after the Positron
+// session's: by last activity andoria, positron, clio; by host positron,
+// andoria, clio; by status clio, positron, andoria. The sample itself is a
+// copy of the Swift's, held to it byte for byte (test/fixtures.test.ts), and
+// is not changed.
+export function activityApart(raw: { [key: string]: JsonValue }): void {
+  const sessions = raw["sessions"];
+  if (!Array.isArray(sessions)) throw new Error("the samples hold no list at sessions");
+  const andoria = sessions.map((row) => objectAt(row, "sessions")).find((row) => row["id"] === IDS.andoria);
+  if (andoria === undefined) throw new Error("fleet-full holds no session on andoria-08");
+  andoria["last_activity_at"] = "2026-11-07T22:19:59.000Z";
+}
+
+// C3.7's example fleet with its orders set apart (activityApart), as the client reads it.
+export function fleetFullApart(): FleetSnapshot {
+  return decodeFleetSnapshot(fleetBody("fleet-full", activityApart));
+}
+
 // The fleet of every word as the client reads it.
 export function fleetWords(): FleetSnapshot {
   return decodeFleetSnapshot(fleetBody("fleet-every-word"));
