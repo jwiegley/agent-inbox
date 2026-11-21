@@ -36,9 +36,20 @@
 // panels changes (`above`), since that moves every panel under it. While it
 // waits, no control of the detail that starts a write takes anything: a
 // panel's options, its Next and its Reply (the list refuses them), and a
-// steward's Digest (`digest`). The view is set anew once the wait has had
-// its time, a panel listed or not, so that the screen draws its controls
-// free again.
+// steward's Digest (`digest`); and the detail's foot, which stands where the
+// Fleet's lowest rows stood a frame before, opens neither a chat nor a pane
+// (`mayOpen`). The view is set anew once the wait has had its time, a panel
+// listed or not, so that the screen draws its controls free again.
+//
+// A steward's Digest is sent once. It marks no item and moves nothing the
+// detail draws, and hera places a hold at every POST and types `digest` for
+// each, so three things hold its button, each of which alone leaves a hole:
+// the hold's life, which the flow keeps (its `digests`: no second Digest for
+// a steward while one of this tab's is on its way or in its hold); the
+// detail's clock, which a Digest's answer moves, whatever the answer was;
+// and the click's count, by which the later clicks of a double click start
+// nothing. The settle time is shorter than a system's double click, and a
+// hold may be of no time at all.
 //
 // Nothing here is stored (C1.6, S13.13): the ids are of items the session
 // holds, and the key of what stands over the panels is a sum that holds no
@@ -195,12 +206,48 @@ export class DetailPanels {
   }
 
   // A steward's Digest (S10.6, C3.4): a held write of the flow's, whose line
-  // and Undo show on the strip, and whose refusal shows hera's line. Null,
-  // with nothing sent, while the detail's controls wait, and once the screen
-  // has gone.
-  digest(steward: string): Promise<FlowResult | null> {
-    if (this.#closed || this.still.waits()) return Promise.resolve(null);
-    return this.#deps.session.flow.write({ type: "digest", steward }, null);
+  // and Undo show on the strip, and whose refusal shows hera's line.
+  // `clicks` is the count of the click that pressed it (`event.detail`): 1
+  // for a single click and the first of a double click, 0 for a key's press
+  // of the button.
+  //
+  // Null, with nothing sent: once the screen has gone; while the detail's
+  // controls wait; for a click whose count is above 1, the later clicks of a
+  // double click, as a row of the stream refuses them (`RowStillness.takes`),
+  // and for a count that is no number; and while a Digest of this tab's is
+  // out for the steward, on its way or in its hold (the flow's `digests`),
+  // so that one Undo is the whole of a Digest.
+  //
+  // Whatever the write's answer was, held, refused or uncertain, the
+  // detail's clock is told of a move when it comes: every write control of
+  // the detail waits the settle time from a Digest's answer, a refused one's
+  // too, which leaves no hold to wait by.
+  async digest(steward: string, clicks: number): Promise<FlowResult | null> {
+    if (this.#closed || this.still.waits() || !(clicks <= 1) || this.#deps.session.flow.digests.get().has(steward)) return null;
+    try {
+      return await this.#deps.session.flow.write({ type: "digest", steward }, null);
+    } finally {
+      if (!this.#closed) this.#guarded(() => this.still.moved());
+    }
+  }
+
+  // Whether the Digest of `steward` waits, and is drawn so: while the
+  // detail's controls do, and while a Digest of this tab's is out for the
+  // steward. The screen reads it in its drawing, which the flow's `digests`
+  // brings about anew when a Digest comes or goes.
+  digestWaits(steward: string): boolean {
+    return this.still.waits() || this.#deps.session.flow.digests.get().has(steward);
+  }
+
+  // Whether the detail's foot may open what its button says, a chat or a
+  // pane, for a click of the count `clicks` (`event.detail`). Not once the
+  // screen has gone; not while the detail's controls wait, its first drawing
+  // among it, when the foot stands where a row of the Fleet's list stood a
+  // frame before; and not for a click whose count is above 1, the later
+  // clicks of a double click, nor for a count that is no number. A key's
+  // press of the button has the count 0.
+  mayOpen(clicks: number): boolean {
+    return !this.#closed && !this.still.waits() && clicks <= 1;
   }
 
   // The detail's screen has gone: no timer is kept, and nothing draws, answers or writes afterwards.

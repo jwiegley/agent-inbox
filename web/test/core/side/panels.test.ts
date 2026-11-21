@@ -26,6 +26,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the check mark "\u2713".
 import { describe, expect, it } from "vitest";
+import { BottomWrites } from "../../../src/core/chat/bottom";
 import { offersNext, pinnedBar } from "../../../src/core/chat/questions";
 import type { PinnedQuestion } from "../../../src/core/chat/questions";
 import { digestOfItem } from "../../../src/core/digest";
@@ -38,12 +39,13 @@ import { STORES } from "../../../src/core/store/db";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import { formatWireTime } from "../../../src/core/wire/time";
 import { settle } from "../../support/clock";
 import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
 import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-import { H, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
+import { H, H2, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
   sentTo, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
@@ -538,18 +540,19 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     const panels = panelsOver(b);
     panels.setListed([]);
     panels.above("a1");
-    expect([await panels.digest("nix-steward"), posts(b)]).toEqual([null, []]);
+    expect([await panels.digest("nix-steward", 1), posts(b)]).toEqual([null, []]);
     await b.clock.advance(SETTLE_MS - 1);
-    expect([await panels.digest("nix-steward"), posts(b)]).toEqual([null, []]);
+    expect([await panels.digest("nix-steward", 1), posts(b)]).toEqual([null, []]);
     await b.clock.advance(1);
-    expect(await panels.digest("nix-steward")).toEqual({ type: "held", holdId: H });
+    expect(await panels.digest("nix-steward", 1)).toEqual({ type: "held", holdId: H });
     expect(bodiesTo(b.f, DIGEST)).toEqual([{ hold_ms: 3000 }]);
     expect(b.session.flow.strip.get()).toMatchObject({ text: "Digest \u00B7 nix-steward \u00B7 Undo", undoable: true, holdId: H });
     await b.session.flow.undo();
     expect(deletes(b.f)).toEqual([holdOf(H)]);
-    // hera's refusal is the flow's to show: its line, as it stands.
+    // hera's refusal is the flow's to show: its line, as it stands. The detail waited the settle time from the first Digest's answer (the fix wave's X1).
     b.f.on("POST", DIGEST, { status: 404, json: { error: { code: "not_a_steward", reason: "No such steward.", args: {}, retry_after_s: null } } });
-    expect(await panels.digest("nix-steward")).toEqual({ type: "refused", line: "No such steward." });
+    await b.clock.advance(SETTLE_MS);
+    expect(await panels.digest("nix-steward", 1)).toEqual({ type: "refused", line: "No such steward." });
     expect(b.session.flow.strip.get()).toMatchObject({ text: "No such steward.", undoable: false });
     panels.close();
   });
@@ -577,8 +580,189 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     await b.session.changed(change({ items: [POLL], unread: [POLL] }));
     await settle();
     expect([panels.view.get() === before, sets.count, b.clock.pending]).toEqual([true, 0, timers]);
-    expect([await panels.digest("nix-steward"), await panels.questions.tapOption(POLL, "1"), await panels.questions.markRead(POLL), posts(b), b.faults]).toEqual(
-      [null, null, null, [], []]);
+    expect([await panels.digest("nix-steward", 1), panels.mayOpen(1), await panels.questions.tapOption(POLL, "1"), await panels.questions.markRead(POLL), posts(b),
+      b.faults]).toEqual([null, false, null, null, [], []]);
     panels.close();
+  });
+});
+
+// The fix wave of W4. X1: a steward's Digest is sent once. hera places a hold
+// at every POST and types `digest` for each, and a Digest marks no item and
+// moves nothing on the detail, so three things hold its button, each of which
+// leaves a hole alone: the hold's life, which the flow keeps (`digests`); a
+// move of the detail's clock at the Digest's answer, whatever it was; and the
+// click's count, as a row of the stream refuses the later clicks of a double
+// click. X2: the detail's foot opens nothing inside the detail's wait.
+describe("a detail's open items as panels: the fix wave of W4", () => {
+  const NIX = "nix-steward", DIGEST = "/v1/stewards/nix-steward/digest", NIX_CHAT = "chat:5e6f7a8b-1794003600";
+  const MAIL = "mail-steward", MAIL_DIGEST = "/v1/stewards/mail-steward/digest", MAIL_CHAT = "chat:6f7a8b9c-1794003700";
+  const LINE = "Digest \u00B7 nix-steward \u00B7 Undo";
+
+  // hera's 202 for a Digest: the hold `holdId` on `chat`, due `holdMs` from `b`'s now.
+  const takes = (b: Bench, holdId: string, chat: string = NIX_CHAT, holdMs: number = 3000): Scripted =>
+    accepted(holdId, "digest", chat, { due_at: formatWireTime(b.clock.now() + holdMs) });
+
+  // The panels of a steward's detail that lists no question, its first drawing behind it and its controls free; and what
+  // a press of its Digest came to, each begun through the detail's one record of its writes, as the screen begins it.
+  async function detail(): Promise<{ b: Bench; panels: DetailPanels; writes: BottomWrites; results: unknown[]; press: (steward?: string, clicks?: number) => Promise<void> }> {
+    const b = await synced([]);
+    const panels = panelsOver(b), writes = new BottomWrites(), results: unknown[] = [];
+    panels.setListed([]);
+    panels.above("a1");
+    await b.clock.advance(SETTLE_MS);
+    const press = (steward: string = NIX, clicks: number = 1): Promise<void> => writes.run(async () => {
+      results.push(await panels.digest(steward, clicks));
+    });
+    return { b, panels, writes, results, press };
+  }
+
+  // The reviewers' probe: two presses through a real BottomWrites, the first
+  // one's 202 in and the clock past the settle time from it.
+  it("twoDigestsInARowSendOne", async () => {
+    const { b, panels, writes, results, press } = await detail();
+    b.f.on("POST", DIGEST, takes(b, H));
+    expect(panels.digestWaits(NIX)).toBe(false);
+    await press();
+    expect([results, writes.busy, panels.digestWaits(NIX), [...b.session.flow.digests.get()]]).toEqual([[{ type: "held", holdId: H }], false, true, [NIX]]);
+    // The detail's own wait from the answer is over; the hold is not, and the button waits by it.
+    await b.clock.advance(SETTLE_MS);
+    expect([panels.still.waits(), panels.digestWaits(NIX)]).toEqual([false, true]);
+    b.f.on("POST", DIGEST, takes(b, H2));
+    await press();
+    expect([results, posts(b)]).toEqual([[{ type: "held", holdId: H }, null], [DIGEST]]);
+    expect(b.session.flow.strip.get()).toMatchObject({ text: LINE, undoable: true, holdId: H });
+    panels.close();
+  });
+
+  it("oneUndoIsTheWholeOfADigest", async () => {
+    const { b, panels, results, press } = await detail();
+    b.f.on("POST", DIGEST, takes(b, H));
+    b.f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
+    b.f.on("DELETE", holdOf(H2), cancelled(H2, "digest", NIX_CHAT));
+    await press();
+    await b.clock.advance(SETTLE_MS);
+    b.f.on("POST", DIGEST, takes(b, H2));
+    await press();
+    expect([results, posts(b)]).toEqual([[{ type: "held", holdId: H }, null], [DIGEST]]);
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(b.f), b.session.flow.strip.get(), panels.digestWaits(NIX)]).toEqual([[holdOf(H)], null, false]);
+    expect([await b.session.flow.undo(), deletes(b.f)]).toEqual([{ type: "nothing" }, [holdOf(H)]]);
+    panels.close();
+  });
+
+  // Three ends of a hold, each of which frees the steward: John's Undo; the
+  // hold applied, as the stream tells it; and its `due_at` passed with no
+  // frame, at the session's next tick.
+  it("aDigestGoesAgainOnceItsHoldHasEnded", async () => {
+    const { b, panels, results, press } = await detail();
+    const A = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", B = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e";
+    b.f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
+    // Undone.
+    b.f.on("POST", DIGEST, takes(b, H));
+    await press();
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    await b.clock.advance(SETTLE_MS);
+    expect(panels.digestWaits(NIX)).toBe(false);
+    // Applied: the hold's frame comes through the session.
+    b.f.on("POST", DIGEST, takes(b, H2));
+    await press();
+    await b.clock.advance(SETTLE_MS);
+    expect([posts(b).length, panels.digestWaits(NIX)]).toEqual([2, true]);
+    await b.session.changed(change({ holds: [hold(H2, "digest", NIX_CHAT, "applied")] }));
+    expect(panels.digestWaits(NIX)).toBe(false);
+    // Due, and the stream tells nothing: free at the tick at its `due_at`, and not a tick before.
+    b.f.on("POST", DIGEST, takes(b, A));
+    await press();
+    await b.clock.advance(2999);
+    b.session.tick(b.clock.now());
+    expect([posts(b).length, panels.digestWaits(NIX)]).toEqual([3, true]);
+    await b.clock.advance(1);
+    b.session.tick(b.clock.now());
+    expect(panels.digestWaits(NIX)).toBe(false);
+    b.f.on("POST", DIGEST, takes(b, B));
+    await press();
+    expect([results, posts(b)]).toEqual([[H, H2, A, B].map((holdId) => ({ type: "held", holdId })), [DIGEST, DIGEST, DIGEST, DIGEST]]);
+    panels.close();
+  });
+
+  it("aDigestForAnotherStewardIsNotHeld", async () => {
+    const { b, panels, results, press } = await detail();
+    b.f.on("POST", DIGEST, takes(b, H));
+    b.f.on("POST", MAIL_DIGEST, takes(b, H2, MAIL_CHAT));
+    await press();
+    await b.clock.advance(SETTLE_MS);
+    expect([panels.digestWaits(NIX), panels.digestWaits(MAIL)]).toEqual([true, false]);
+    await press(MAIL);
+    expect([results, posts(b)]).toEqual([[{ type: "held", holdId: H }, { type: "held", holdId: H2 }], [DIGEST, MAIL_DIGEST]]);
+    panels.close();
+  });
+
+  // A Digest's answer moves the detail's clock, whatever the answer was: a
+  // refusal leaves no hold to wait by, and the second tap of a hurried double
+  // tap comes right behind it.
+  it("aDigestsAnswerHoldsTheDetailForTheSettleTime", async () => {
+    for (const [status, code, reason] of [[429, "rate_limited", "Too many requests: wait 2 s."], [503, "restarting", "hera is restarting."]] as const) {
+      const { b, panels, results, press } = await detail();
+      b.f.on("POST", DIGEST, { status, json: { error: { code, reason, args: {}, retry_after_s: null } } });
+      const sets = setsOf(panels);
+      await press();
+      expect([results, panels.still.waits(), panels.digestWaits(NIX), [...b.session.flow.digests.get()]], code).toEqual([[{ type: "refused", line: reason }], true, true, []]);
+      b.f.on("POST", DIGEST, takes(b, H));
+      await press();
+      await b.clock.advance(SETTLE_MS - 1);
+      await press();
+      expect([results.slice(1), posts(b)], code).toEqual([[null, null], [DIGEST]]);
+      // The wait is waited out by the detail's one timer, which sets the view anew so that the screen draws the button free.
+      await b.clock.advance(1);
+      expect([panels.still.waits(), panels.digestWaits(NIX), sets.count], code).toEqual([false, false, 1]);
+      await press();
+      expect([results.slice(3), posts(b)], code).toEqual([[{ type: "held", holdId: H }], [DIGEST, DIGEST]]);
+      panels.close();
+    }
+  });
+
+  // The count of a click (`event.detail`): the later clicks of a double
+  // click start nothing, as on a row of the stream; a key's press of the
+  // button has the count 0.
+  it("theLaterClickOfADoubleClickSendsNoDigest", async () => {
+    const { b, panels, results, press } = await detail();
+    b.f.on("POST", DIGEST, takes(b, H, NIX_CHAT, 0));
+    for (const clicks of [2, 3, Number.NaN]) await press(NIX, clicks);
+    expect([results, posts(b), panels.still.waits()]).toEqual([[null, null, null], [], false]);
+    // A hold of 0 has no life to wait by: the first click's own answer holds the detail, and the count the click after it.
+    await press(NIX, 1);
+    expect([results.slice(3), posts(b), panels.digestWaits(NIX), [...b.session.flow.digests.get()]]).toEqual([[{ type: "held", holdId: H }], [DIGEST], true, []]);
+    await b.clock.advance(SETTLE_MS);
+    await press(NIX, 2);
+    expect([results.slice(4), posts(b)]).toEqual([[null], [DIGEST]]);
+    b.f.on("POST", DIGEST, takes(b, H2, NIX_CHAT, 0));
+    await press(NIX, 0);
+    expect([results.slice(5), posts(b)]).toEqual([[{ type: "held", holdId: H2 }], [DIGEST, DIGEST]]);
+    panels.close();
+  });
+
+  // X2. The foot of a detail stands where the Fleet's lowest rows stood a
+  // frame before: its Chat and its Pane open nothing inside the detail's
+  // wait, its first drawing among it, nor for the later clicks of a double
+  // click, nor once the screen has gone.
+  it("theFootOpensNothingInsideTheWait", async () => {
+    const b = await synced([]);
+    const panels = panelsOver(b);
+    panels.setListed([]);
+    expect(panels.mayOpen(1)).toBe(true);
+    panels.above("a1");
+    expect([panels.still.waits(), panels.mayOpen(1), panels.mayOpen(0)]).toEqual([true, false, false]);
+    await b.clock.advance(SETTLE_MS - 1);
+    expect(panels.mayOpen(1)).toBe(false);
+    await b.clock.advance(1);
+    expect([panels.mayOpen(1), panels.mayOpen(0)]).toEqual([true, true]);
+    for (const clicks of [2, 3, Number.NaN]) expect(panels.mayOpen(clicks), String(clicks)).toBe(false);
+    // What stands over the panels moved again: the foot waits with every other control.
+    panels.above("b2");
+    expect([panels.mayOpen(1), panels.mayOpen(2)]).toEqual([false, false]);
+    await b.clock.advance(SETTLE_MS);
+    expect(panels.mayOpen(1)).toBe(true);
+    panels.close();
+    expect([panels.mayOpen(1), panels.mayOpen(0)]).toEqual([false, false]);
   });
 });

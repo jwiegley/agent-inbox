@@ -121,12 +121,18 @@ export function DetailLine({ line, testid }: { line: string | null; testid: stri
 // pinned under the scroller on the look's panel. Each does nothing, and is
 // drawn so, until the fleet has listed what the detail shows. Chat leads to
 // the chat's own screen and its composer: a detail has no field of its own.
-export function DetailFoot({ pane, chat }: { pane?: (() => void) | null; chat: (() => void) | null }): VNode {
+//
+// In one column the foot stands where the lowest rows of the Fleet's list
+// stood a frame before, so both are drawn busy, and take nothing, while
+// `waits`: the detail's controls wait, its first drawing among it, or a
+// write or an opening of the detail's is under way. Each press is handed on
+// with its event, whose count core judges (`DetailPanels.mayOpen`).
+export function DetailFoot({ pane, chat, waits }: { pane?: ((event: MouseEvent) => void) | null; chat: ((event: MouseEvent) => void) | null; waits: boolean }): VNode {
   return (
     <footer class="panel">
       <div class="side-foot">
-        {pane !== undefined && <Button icon="pane" testid="detail-pane" disabled={pane === null} onClick={pane ?? undefined}>{L.pane}</Button>}
-        <Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} onClick={chat ?? undefined}>{L.chatAction}</Button>
+        {pane !== undefined && <Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} onClick={pane ?? undefined}>{L.pane}</Button>}
+        <Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} onClick={chat ?? undefined}>{L.chatAction}</Button>
       </div>
     </footer>
   );

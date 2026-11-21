@@ -16,12 +16,16 @@
 // - that a view of this session's detail stands, for as long as it does: the
 //   model reads a detail only while one is shown, and again every 30 s;
 // - what stands over the open items, so that their controls wait a moment
-//   after it changed;
+//   after it changed. The foot's Pane and Chat wait with them, and while a
+//   write or an opening of the detail's is under way, drawn so: core says at
+//   each press whether the foot may open anything;
 // - where the page stands, so that a chat hera opens after a wait is pushed
 //   only where John still is;
 // - the keys (section 8; S11): C is Chat, P is Pane, Escape closes an open
 //   sheet and else goes back, and Z undoes. Beside a list the list holds J,
-//   K, Return and O.
+//   K, Return and O. C and P act on an identifier and take no wait; C opens
+//   the chat through the detail's one record of its writes, as the button
+//   does, so that one opening is out at a time.
 //
 // The heading in the bar shows the session's title whole, a Positron
 // session's too: it is the screen's content. The page's title is the root's,
@@ -82,13 +86,14 @@ export interface SessionDetailDrawnProps {
   doing: DetailDoing | null;
   // The last response; null while there is nothing to say of it.
   response: LastResponseView | null;
-  // The open items, as panels, and whether a write of the detail's is under way.
+  // The open items, as panels; whether the detail's write controls wait; and whether a write of the detail's is under way.
   panels: readonly DetailPanel[];
+  waits: boolean;
   busy: boolean;
   hands: PanelHands;
-  // What Pane and Chat do; null until the fleet has listed the session.
-  pane: (() => void) | null;
-  chat: (() => void) | null;
+  // What Pane and Chat do, each given its press; null until the fleet has listed the session.
+  pane: ((event: MouseEvent) => void) | null;
+  chat: ((event: MouseEvent) => void) | null;
   timeZone: string;
   // The page's own origin, which no link of the last response may go to.
   origin: string;
@@ -104,7 +109,7 @@ export function SessionDetailDrawn(props: SessionDetailDrawnProps): VNode {
   const { row, doing, response } = props;
   return (
     <SideFrame testid="session-detail" sessionId={props.id} positron={row !== null && row.positron} title={props.title} heading={props.heading} onBack={props.onBack}
-      pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} />} sheet={props.sheet}>
+      pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} waits={props.waits || props.busy} />} sheet={props.sheet}>
       {row !== null && <SessionHead row={row} timeZone={props.timeZone} />}
       <DetailLine line={props.line} testid="detail-line" />
       {doing !== null && (
@@ -155,15 +160,21 @@ export function SessionDetail(props: SessionDetailProps): VNode {
   const heading = useRef<HTMLHeadingElement>(null);
   useHeadingFocus(heading);
 
-  // Pane: the session's pane, pushed over the detail. Chat: hera is asked for the session's chat, and its screen is pushed.
+  // Pane: the session's pane, pushed over the detail. Chat: hera is asked for the session's chat, and its screen is pushed. Neither
+  // opens anything while core says the foot may not (the detail's wait, a later click of a double click), and a chat's opening is
+  // begun through the detail's one record of its writes: one is out at a time, and the detail's controls wait by it.
   const paneOf = target === null ? null : target.pane;
-  const pane = paneOf === null ? null : (): void => props.over({ ...stateFor({ type: "pane", sessionId: paneOf.sessionId }, state) });
-  const chat = target === null ? null : (): void => void openFleetChat(session, target, shownNow, props.push);
+  const pane = paneOf === null ? null : (event: MouseEvent): void => {
+    if (open.panels.mayOpen(event.detail)) props.over({ ...stateFor({ type: "pane", sessionId: paneOf.sessionId }, state) });
+  };
+  const chat = target === null ? null : (event: MouseEvent): void => {
+    if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, target, shownNow, props.push));
+  };
 
   useSideKeys(props.keys, open.over, {
     chat: () => {
       const of = keyChat(fleet, what);
-      if (of !== null) void openFleetChat(session, of, shownNow, props.push);
+      if (of !== null) open.run(() => openFleetChat(session, of, shownNow, props.push));
       return of !== null;
     },
     pane: () => {
@@ -178,7 +189,7 @@ export function SessionDetail(props: SessionDetailProps): VNode {
   });
 
   return (
-    <SessionDetailDrawn id={id} title={detailHeading(what, row)} row={row} line={line} doing={doing} response={response} panels={open.shown} busy={open.busy}
+    <SessionDetailDrawn id={id} title={detailHeading(what, row)} row={row} line={line} doing={doing} response={response} panels={open.shown} waits={open.waits} busy={open.busy}
       hands={open.hands} pane={pane} chat={chat} timeZone={timeZone} origin={location.origin} onBack={props.onBack} heading={heading} pinned={props.pinned}
       sheet={open.sheet} />
   );
