@@ -1445,9 +1445,15 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("<FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />");
     expect(text).toContain("{reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}");
     expect(text).toContain("<ReviewRow key={row.key} row={row} onReview={review} />");
-    // Select: the notices picked, in the stream's order, at most a batch's 200, under one write.
-    expect(text).toContain("const BATCH_MOST = 200;");
-    expect(text).toContain('stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).map((item) => item.id).slice(0, BATCH_MOST);');
+    // Select: the notices picked, in the stream's order, at most a batch's most, under one write. The batch's rule is
+    // core's (history/noticeActions.ts, held by test/core/history/days.test.ts): the screen reads its limit and its test,
+    // for the button and for the write, and holds neither.
+    expect(text).toContain('import { MOST_IN_A_BATCH, canBatch } from "../../core/history/noticeActions";');
+    expect(text).not.toContain("BATCH_MOST");
+    expect(text).not.toMatch(/\b200\b/);
+    expect(text).toContain('stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).slice(0, MOST_IN_A_BATCH);');
+    expect(text).toContain("disabled={!canBatch(pickedNotices())}");
+    expect(text).toMatch(/const notices = pickedNotices\(\);\n\s+if \(!canBatch\(notices\)\) return;\n\s+const ids = notices\.map\(\(item\) => item\.id\);/);
     expect(text).toContain('void session.flow.write({ type: "readBatch", ids }, null);');
     // A touch of the list, by a pointer or by a key, is one for the filter's idle clock.
     expect(text.match(/stream\.touched\(now\(\)\);/g)).toHaveLength(2);
