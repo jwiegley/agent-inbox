@@ -24,7 +24,7 @@ import { PANE_EVERY_MS } from "../src/core/side/pane";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm } from "./support/fleet";
-import { lastFleet, noteFleet, openFleet, openSession, paneRequests, takePacedReads } from "./support/fleetPage";
+import { lastFleet, noteFleet, openFleet, openSession, paneRequests } from "./support/fleetPage";
 import { ACT_WAIT_MS, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
@@ -46,6 +46,9 @@ const PROSE = "dev-prose", MENU = "dev-menu";
 const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 const DETAIL_PATH = /^\/v1\/sessions\/([^/]+)$/;
 
+// What hera answers a read it serves.
+const SERVED = 200;
+
 const DESKTOP_ONLY = "the desktop projects: a wide window and a keyboard";
 const PHONE_ONLY = "the phone projects: one column";
 // How many automatic repeats of a held key the test makes.
@@ -63,8 +66,8 @@ const BETWEEN_PRESSES_MS = 250;
 const INSPECTED_WITHIN_MS = 4_000;
 // How long the page is watched for its reads of a pane while the detail shows the pane the inspector showed, and
 // how many one view makes meanwhile: one each 2 s and the time hera takes to answer it. Two views would make twice
-// as many. A first read that hera paced, the detail's view having found the lock free a moment after the
-// inspector's let it go, is made again a second later and is one of the five.
+// as many. The detail's view found the lock free a moment after the inspector's let it go, and waits the
+// hand-over's second before its first read, which is one of them.
 const PANE_WATCH_MS = 4 * PANE_EVERY_MS;
 const PANE_READS_LEAST = 3, PANE_READS_MOST = 5;
 // A window of the two-pane layout, under the 1,100 CSS pixels from which the inspector is offered.
@@ -177,7 +180,7 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-test("row16TheWideFleetWithAKeyboard", async ({ page, profile, guard }, info) => {
+test("row16TheWideFleetWithAKeyboard", async ({ page, profile }, info) => {
   test.skip(isPhone(info), DESKTOP_ONLY);
   test.setTimeout(ROW16_MS);
   const seen = watch(profile.context), panes = paneRequests(page);
@@ -277,11 +280,11 @@ test("row16TheWideFleetWithAKeyboard", async ({ page, profile, guard }, info) =>
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
   expect(seen.bodies("POST", "/v1/chats")).toEqual([{ session: id }]);
   await expect(page.getByTestId("freshness")).toHaveText(/^Live/);
-  // One opening of a pane.
-  await takePacedReads(guard, [panes], 1);
+  // One opening of a pane, minutes after any other: hera served every read of it.
+  expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
 });
 
-test("theInspectorFollowsTheSelectedItem", async ({ page, guard }, info) => {
+test("theInspectorFollowsTheSelectedItem", async ({ page }, info) => {
   test.skip(isPhone(info), DESKTOP_ONLY);
   test.setTimeout(INSPECTOR_MS);
   openForm(MENU);
@@ -394,11 +397,11 @@ test("theInspectorFollowsTheSelectedItem", async ({ page, guard }, info) => {
   await expect(app).toHaveAttribute("data-layout", "three");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(inspector).toHaveCount(0);
-  // A pane began to be read afresh five times, each of which may follow the read before it within hera's second
-  // for a device's captures: the inspector's, of the session the keys rested on, of dev-menu's and of the chat's,
-  // each a second after the selection came to rest; and dev-menu's as the detail took it from the inspector, and
-  // as the inspector took it back.
-  await takePacedReads(guard, [panes], 5);
+  // A pane began to be read afresh five times: the inspector's, of the session the keys rested on, of dev-menu's
+  // and of the chat's, each a second after the selection came to rest; and dev-menu's as the detail took it from
+  // the inspector, and as the inspector took it back, each the hand-over's second after the tab let the pane go
+  // (src/core/side/paneLease.ts). hera served every read: none met its second for a device's captures.
+  expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
 });
 
 test("aPhoneHasNoInspectorAndNoSort", async ({ page }, info) => {

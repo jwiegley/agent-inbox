@@ -14,13 +14,16 @@
 // one view at 2 s spends whole: a read made within a second of the view that
 // read before it is answered 429, with the browser's line in the console.
 // The view that takes the pane over waits the hand-over's second before its
-// first read; where one such read still met the second, the test takes its
-// line out of the guard and holds that there was at most one. And a view
-// that finds the lock free reads at once, however lately another view read:
-// a pane opened straight after another was left, in one test or in the test
-// after it, may be answered 429 once, which the page waits out with nothing
-// shown. Each test says how many such openings it makes and takes their
-// lines out (takePacedReads): any other 429 fails it.
+// first read; where one such read still met the second, the two-window test
+// takes its line out of the guard and holds that there was at most one, and
+// that it was a read of the pane. No other test here allows one: a tab that
+// let the pane go within the second waits the hand-over's second before it
+// reads again (src/core/side/paneLease.ts), so a pane left and the next
+// opened in one tab are a second apart, and each of those tests holds that
+// hera served every read of a pane its page made. What a tab cannot know is
+// when another page last read: a page just loaded reads at once, so a test
+// lets hera's second pass before it opens its first pane (openPane), the
+// page of the test before it having read one a moment ago.
 //
 // The run has one fleet, which the four projects use one after another.
 // Nothing here types into a pane, sets the fleet or opens a chat, and every
@@ -30,9 +33,9 @@
 import type { Locator, Page } from "@playwright/test";
 import { PANE_EVERY_MS } from "../src/core/side/pane";
 import { PANE_HANDOVER_MS } from "../src/core/side/paneLease";
-import { expect, test as paired } from "./fixtures";
+import { expect, takeLines, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
-import { openFleet, openSession, paneRequests, sessionRow, takePacedReads } from "./support/fleetPage";
+import { openFleet, openSession, paneRequests, sessionRow, TOO_MANY_LINE } from "./support/fleetPage";
 import { setVisibility } from "./support/page";
 
 // The browser's second tab: a new page of the worker's profile, beside
@@ -86,10 +89,14 @@ function text(page: Page): Locator {
 }
 
 // The pane of the session `title`, opened as John opens it: the Fleet, the
-// session's row, and Pane on its detail. The session's id.
+// session's row, and Pane on its detail. The session's id. It is a test's
+// first pane, on a page that cannot know when the page of the test before
+// it last read one: hera's second for a device's captures, which is the
+// hand-over's wait, is let pass before Pane is pressed.
 async function openPane(page: Page, title: string): Promise<string> {
   await openFleet(page);
   const id = await openSession(page, title);
+  await page.waitForTimeout(PANE_HANDOVER_MS);
   await page.getByTestId("detail-pane").click();
   await expect(pane(page)).toHaveAttribute("data-session", id);
   return id;
@@ -100,6 +107,11 @@ async function reads(page: Page, within?: number): Promise<void> {
   await expect(pane(page)).toHaveAttribute("data-turn", "reading", within === undefined ? {} : { timeout: within });
   await expect(text(page)).not.toBeEmpty();
   await expect(page.getByTestId("pane-elsewhere")).toHaveCount(0);
+}
+
+// hera served every read of a pane among `seen` (paneRequests): none met its second for a device's captures.
+function allServed(seen: { statuses: readonly number[] }): void {
+  expect(seen.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
 }
 
 // The page's view draws the other-window line with Show it here, and no text.
@@ -197,12 +209,17 @@ test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b, guard }) =>
   await a.getByTestId("pane-back").click();
   await expect(pane(a)).toHaveCount(0);
 
-  // Over the whole test hera served every read of either window, but for at most one that met a hand-over's second.
+  // Over the whole test hera served every read of either window, but for at most one that met a hand-over's
+  // second: the browser's line for an answer of 429 stands in the guard once for each such read of the pane, and
+  // for nothing else.
+  const paced = (): number => [...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status === TOO_MANY).length;
   expect([...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status !== SERVED && status !== TOO_MANY), "the reads hera neither served nor paced").toEqual([]);
-  await takePacedReads(guard, [readsOfA, readsOfB], 1);
+  await expect.poll(() => guard.console.filter((line) => line === TOO_MANY_LINE).length - paced(), "the browser's line for each read of the pane that hera paced, and for no other 429")
+    .toBe(0);
+  expect(takeLines(guard, TOO_MANY_LINE), "the reads of the pane that met a hand-over's second").toBeLessThanOrEqual(1);
 });
 
-test("aHiddenTabPollsNoPane", async ({ page, guard }) => {
+test("aHiddenTabPollsNoPane", async ({ page }) => {
   const seen = paneRequests(page);
   await openPane(page, MENU);
   await reads(page);
@@ -223,11 +240,10 @@ test("aHiddenTabPollsNoPane", async ({ page, guard }) => {
   expect(seen.times.length, "the reads of the pane, with the one made at the return").toBeGreaterThan(hiddenAt);
   await page.getByTestId("pane-back").click();
   await expect(pane(page)).toHaveCount(0);
-  // One opening of a pane, which may follow the last read of the test before this one within a second.
-  await takePacedReads(guard, [seen], 1);
+  allServed(seen);
 });
 
-test("copyGivesTheAttachCommand", async ({ page, guard }, info) => {
+test("copyGivesTheAttachCommand", async ({ page }, info) => {
   const seen = paneRequests(page);
   // A session on hera: the command as John's own terminal runs it.
   const id = await openPane(page, MENU);
@@ -241,6 +257,7 @@ test("copyGivesTheAttachCommand", async ({ page, guard }, info) => {
   // A session on another host: its pane is opened for Copy alone, by P on its selected row beside the list, and by
   // the detail's Pane in one column. The command goes through ssh, whatever the pane itself reads.
   let remote: string;
+  const begun = seen.times.length;
   if (info.project.name.endsWith("-phone")) {
     remote = await openSession(page, REMOTE_SHELL);
     await page.getByTestId("detail-pane").click();
@@ -257,13 +274,17 @@ test("copyGivesTheAttachCommand", async ({ page, guard }, info) => {
   await page.getByTestId("pane-copy").click();
   await expect.poll(() => copies(page), "what the two Copies put on the clipboard")
     .toEqual(["agent-deck session attach " + id, "ssh -t " + REMOTE + " agent-deck session attach " + remote]);
+  // The second pane is read before it is left, and its read answered: opened straight after the first was left, it
+  // waited the hand-over's second first, so that hera serves it.
+  await expect.poll(() => seen.times.length > begun && seen.statuses.length === seen.times.length, { message: "the second pane's first read is begun, and answered", timeout: TURN_WAIT_MS })
+    .toBe(true);
   await page.getByTestId("pane-back").click();
   await expect(pane(page)).toHaveCount(0);
-  // Two openings of a pane, the second straight after the first was left.
-  await takePacedReads(guard, [seen], 2);
+  // Two openings of a pane, the second straight after the first was left: hera served every read of both.
+  allServed(seen);
 });
 
-test("thePaneScrollsInItsOwnBoxAndOpensAtItsFoot", async ({ page, guard }) => {
+test("thePaneScrollsInItsOwnBoxAndOpensAtItsFoot", async ({ page }) => {
   const seen = paneRequests(page);
   // A window short enough that the pane's text is taller than its box.
   const size = page.viewportSize();
@@ -288,6 +309,5 @@ test("thePaneScrollsInItsOwnBoxAndOpensAtItsFoot", async ({ page, guard }) => {
   } finally {
     await page.setViewportSize(size);
   }
-  // One opening of a pane, which may follow the last read of the test before this one within a second.
-  await takePacedReads(guard, [seen], 1);
+  allServed(seen);
 });

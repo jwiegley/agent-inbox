@@ -589,18 +589,6 @@ archived`, `dev-remote`'s two, the conductors `director`, `dev-steward` and
   the tests after it; that hera's own 429 writes the same words rests on
   its answers carrying HTTP's phrase for their status, as its 403 and 401
   do.
-- `takePacedReads(guard, reads, most)` takes out of the guard the
-  browser's line for each read of a pane that hera answered 429, among
-  what `reads` noted (`paneRequests`, one for each page of the test), and
-  gives their number, which is `most` at the most. A view that finds the
-  lock `pane` free reads at once, so a pane opened within a second of the
-  last read of any pane is answered 429 once, which the page waits out
-  with nothing shown (below, "A pane opened within a second of another
-  view's last read is answered 429 once"). A test that opens a pane
-  straight after another says how many such openings it makes and calls
-  this once it has left its last pane; the line of any other 429 stays
-  in the guard, and fails the test. The harness's proof reads it off a
-  read of a pane that its own route answered.
 
 What a spec of the dashboard meets beside the limits above. hera gives a
 device 30 reads a minute each of the rows on screen, of a detail and of a
@@ -2792,7 +2780,8 @@ another window.` with `Show it here`, which asks for the pane over the
 channel (`{"t":"pane","op":"take"}`); a view that draws the line never
 takes the pane by itself, though the view that read has gone; and a view
 that takes the pane over waits a second before its first read, since hera
-gives a device one capture a second. A hidden page reads nothing, lets the
+gives a device one capture a second, as does a view whose own tab let the
+pane go within the second before. A hidden page reads nothing, lets the
 lock go and drops the text.
 
 **The inspector** (`inspector.ts`; `Inspector.tsx`; S11). From 1,100 CSS
@@ -2826,7 +2815,7 @@ line as the page's notice (E21); every row opened beside a detail an entry
 of the history, as the stream's rows are (E11); and what a panel on a
 detail offers (E14).
 
-**How it is held.** `npm test` runs 3,227 tests in 133 files, the Swift
+**How it is held.** `npm test` runs 3,229 tests in 133 files, the Swift
 dashboard cases that have a web counterpart among them, each under its
 Swift name: `test/PORT-LEDGER.md` has a row for every Swift test file of the
 dashboard, fourteen of them `done`, and says under its table what the
@@ -2880,7 +2869,7 @@ focuses in a browser where the unit tests hold them in core:
 | `row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds` | fleet-stale | the plan's Review Focus 2: left alone for 70 s while hera answers, no row of a host in reach is grey, the snapshot is not old, and an age reads a later minute; the gateway stopped, the freshness line reads `Offline \u00B7 last synced` with the rows still drawn, and within 125 s of the stop the list is old, the Fleet's line begins `as of` its time, every session's, conductor's and topic's row is grey, and the list draws no line of its own; the gateway let go on, the page is live, the snapshot fresh and `dev-idle`'s row not grey. The stop writes no line to the console | all four |
 | `thePaneIsOpenInOneWindowAtATime` | pane | 7.8 and the plan's Review Focus 3, in two tabs of one device: the first reads `dev-menu`'s pane, and the second, at the same pane, draws `The pane is open in another window.` with `Show it here` and no text; over 12 s the second makes no read and the first from four to seven, none answered 429; Show it here moves the reading within 5 s, and over the next 12 s the first makes none; the second gone, the first still draws the line and reads nothing until its own Show it here; over the whole test at most one read met a hand-over's second | all four |
 | `aHiddenTabPollsNoPane` | pane | a hidden page is covered, its view is `away` with no text, and over 6 s it begins no read of the pane; shown again it reads within 5 s | all four |
-| `copyGivesTheAttachCommand` | pane | Copy on `dev-menu`'s pane writes `agent-deck session attach` and its id to the clipboard, and on `dev-remote-shell`'s, opened by P on its selected row beside the list and by the detail's Pane in one column, `ssh -t dev-remote agent-deck session attach` and its id | all four |
+| `copyGivesTheAttachCommand` | pane | Copy on `dev-menu`'s pane writes `agent-deck session attach` and its id to the clipboard, and on `dev-remote-shell`'s, opened by P on its selected row beside the list and by the detail's Pane in one column, `ssh -t dev-remote agent-deck session attach` and its id; the second pane, opened straight after the first was left, is read before it is left, and hera served every read of both | all four |
 | `thePaneScrollsInItsOwnBoxAndOpensAtItsFoot` | pane | in a window 480 CSS pixels tall the pane's text is taller than its box, and the box stands within 2 pixels of its foot; the text's `white-space` is `pre` and it can be selected; the document is no wider than the window; and the pane's screen holds no field | all four |
 | `row16TheWideFleetWithAKeyboard` | fleet-wide | S11: the layout of three panes; the sidebar's four entries, each of which brings its section's heading into view and gives it the focus; J, J, K over the rows, and a key held down with its repeats moves one row; Return and O each open the selected row's screen beside the list with the selection kept, and two rows opened are two entries of the history (E11); by status the run's rows stand in C3.8's precedence, by last activity newest first by what hera served, and by host the hosts' sections are back; with `dev-prose`'s detail open, P opens its pane, Escape returns, and C asks hera for its chat, once | desktop |
 | `theInspectorFollowsTheSelectedItem` | fleet-wide | S11: I shows the inspector and its button says so; J pressed three times within 600 ms over the stream, read off the page's own record of the inspected session: each session the selection passed was left within the inspector's second, and hera was asked for the one it rested on and for no other; `dev-menu`'s item opened, the status line stands at once, and within 4 s the word and the reason are what hera served, the last response and the pane's text are drawn; P shows the pane in the detail, the inspector draws none, and over 8 s the page makes from three to five reads of it, one view's; Escape gives the inspector its pane back; no button beside the Fleet; beside a chat the button stands in the chat's bar, pressed; I again hides the inspector; and at 900 CSS pixels wide there is no button, and I changes nothing | desktop |
@@ -2892,31 +2881,51 @@ focuses in a browser where the unit tests hold them in core:
 What the specs of the last task found of the page, of hera and of the
 fleet, and what they leave:
 
-- **A pane opened within a second of another view's last read is answered
-  429 once.** hera gives a device one capture of a pane a second
-  (`PANE_GAP_PER_MINUTE` of `gateway/agent_inbox/limits.py`), and a view
-  that finds the lock `pane` free reads at once, however lately another
-  view read: the lease hands on the hand-over's second only under a hold
-  that passes from view to view, to a take-over, and to an asking made in
-  the very turn in which the tab let the lock go
-  (`src/core/side/paneLease.ts`, the rule its head states). So one pane
-  left and another opened inside a second, in one tab, may meet hera's
-  429. Seen in the first runs of `pane.spec.ts` and `fleet-wide.spec.ts`
-  in `chromium-desktop`, one line each: in Copy's case, whose second pane
-  is opened straight after the first was left; in the hidden tab's case,
-  which follows the two-window case's last read; and in the inspector's,
-  as P gave the detail the pane that the inspector showed, the
-  inspector's view going in the drawing and the detail's taking the pane
-  in an effect after it. The pane's model waits the second out with
-  nothing shown and reads again, so John loses a second and sees no line;
-  the browser writes its line for the 429 to the console. The rule is the
-  plan's, and the lease's file states it; a mend would have the lease
-  remember when its tab last held the lock, and is not made here. Each
-  test that opens a pane says how many such openings
-  it makes and takes exactly those lines out of the guard
-  (`takePacedReads` of `e2e/support/fleetPage.ts`); any other 429 fails
-  it. The first twelve seconds of the two-window case, and its hand-overs,
-  which wait their second, are held to none and to at most one.
+- **A pane opened within a second of another view's last read was
+  answered 429 once, and in one tab no longer is.** hera gives a device
+  one capture of a pane a second (`PANE_GAP_PER_MINUTE` of
+  `gateway/agent_inbox/limits.py`), and a view that found the lock `pane`
+  free read at once, however lately another view had read: the lease
+  handed on the hand-over's second only under a hold that passed from view
+  to view, to a take-over, and to an asking made in the very turn in which
+  the tab let the lock go. So one pane left and another opened inside a
+  second, in one tab, met hera's 429: seen in the first runs of
+  `pane.spec.ts` and `fleet-wide.spec.ts` in `chromium-desktop`, in Copy's
+  case, whose second pane is opened straight after the first was left,
+  and in the inspector's, as P gave the detail the pane that the inspector
+  showed, the inspector's view going in the drawing and the detail's
+  taking the pane in an effect after it. The pane's model waited the
+  second out with nothing shown and read again, so John lost a second and
+  saw no line, and the browser wrote its line for the 429 to the console.
+  It is mended in the lease (`src/core/side/paneLease.ts`, the rule its
+  head states): a tab remembers when it last let the lock go, and a view
+  granted a free lock within a second of that moment waits the hand-over's
+  second before its first read, as a view under a hold handed on does. The
+  cases are `aViewerThatEntersWithinASecondOfItsTabsLettingGoWaitsTheHandOversSecond`
+  and `aScreenClosedAndAnotherShownAMomentLaterNeverReadsWithinTheSecond`
+  of `test/core/side/paneLease.test.ts`; and Copy's test and the
+  inspector's each hold that hera served every read of a pane their page
+  made, the second pane's first read and the detail's among them, which
+  both failed, on a 429, with the lease's memory taken out. No test but
+  the two-window one allows a 429: its hand-overs wait their second and
+  are held to at most one read that met it (E35), its first twelve seconds
+  to none.
+- **What a tab cannot know, it still reads into.** A tab that did not
+  hold the lock knows nothing of the view that did, nothing is kept for a
+  tab but in its memory, and the tabs tell each other nothing but the
+  take. So a page just loaded reads a pane at once, as after a reload on a
+  pane, and so does a window that opens a pane within a second of another
+  window's leaving one: either may meet hera's 429 once, waited out with
+  nothing shown as before. In the specs that is the page of one test
+  opening a pane within a second of the last read by the page of the test
+  before it, seen once, in the hidden tab's case after the two-window
+  one: each test that opens a pane as its first act lets hera's second
+  pass before it does (`openPane` of `e2e/pane.spec.ts`, and the same
+  wait in the Positron and the hostile pane's tests), and the Positron
+  test, which holds the reloaded page's read of the pane back, lets it
+  through a second later. No test shows a reload's 429, and none allows
+  it; a mend would have a lease count its own making as a letting go, at
+  the price of a second with nothing shown after every reload on a pane.
 - **A stopped gateway writes nothing to the console.** The page gives up
   each call that hera does not answer, at its own time, and neither engine
   writes a line for a request that its page ended: row 7 holds the count
@@ -3042,9 +3051,9 @@ parked by name):
   - The Fleet's own line and the frame's freshness line as one line, if
     John prefers C10.2's single line once he has seen the two.
   - The two-window case of the pane without its one tolerated 429, and,
-    with it, the pane left and opened again within a second in one tab
-    (above, "A pane opened within a second of another view's last read is
-    answered 429 once").
+    with it, the pane of a page just loaded, as after a reload on one, and
+    of a window that opens one within a second of another window's
+    leaving one (above, "What a tab cannot know, it still reads into").
   - The composer growing, and text zoom, moving a detail's panels; and a
     run's sticky heading covering a row that the keys count as in view on
     the Fleet's list, as parked for the stream.
@@ -3057,8 +3066,8 @@ parked by name):
     Back and Escape return there.
 
 And what the phase found and did not settle, each recorded where it was
-found: the 429 of a pane opened within a second of another's last read
-(above); and that the steward's question is asked once for each fleet, so
+found: the 429 of a pane read by a page that cannot know of the read
+before it (above); and that the steward's question is asked once for each fleet, so
 that its answer applied is seen on a detail in no browser but as the
 decision it left, in one project.
 
