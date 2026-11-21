@@ -11,10 +11,11 @@ import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
+import * as endpoints from "../../../src/core/net/endpoints";
 import {
   IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, cancelHold, chatDone, chatMessages, drop, fleet, heldChat, heldChatBody, markRead, markReadBatch, more,
-  openChat, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, sessionDetail, sessionsRead, startChat,
-  stewardDetail, typeDigest,
+  openChat, openItems, pair, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, sessionDetail, sessionsRead,
+  startChat, stewardDetail, stream, sync, typeDigest,
 } from "../../../src/core/net/endpoints";
 import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src/core/net/endpoints";
 import { utf8 } from "../../../src/core/wire/hex";
@@ -508,5 +509,72 @@ describe("GatewayClientContractTests.swift", () => {
       [shape(stewardDetail("nix-steward", true)), "GET /v1/stewards/nix-steward?digest=1 sig"],
     ];
     for (const [made, expected] of calls) expect(made).toBe(expected);
+  });
+});
+
+describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () => {
+  // The exports of endpoints.ts that build no call: the four limits, and the three builders of a body.
+  const NO_CALL = ["IDS_LIMIT", "MESSAGES_LIMIT", "PAGE_LIMIT", "SESSIONS_LIMIT", "answerBody", "heldChatBody", "replyBody"];
+
+  // One call of every other export, built from sample arguments. A call a
+  // later plan adds to endpoints.ts joins this table in that plan's commit:
+  // the test fails for an export that has no row here.
+  const SAMPLES: Record<string, () => Endpoint<unknown>> = {
+    sync: () => sync({ after: 0, auditAfter: 0, build: "a".repeat(64) }),
+    stream: () => stream(0),
+    openItems: () => openItems(),
+    pair: () => pair({ code: "day6-mTEWr8OgGabwfPAjg", sigKey: GENERATOR_B64URL, origin: ORIGIN, bundle: "a".repeat(64) }),
+    readItem: () => readItem(STQ),
+    readItems: () => readItems([POLL, CHAT]),
+    readItemByTag: () => readItemByTag("4eb450bb3e22b520"),
+    answer: () => answer(POLL, s1, ANSWER_ID),
+    reply: () => reply(POLL, { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 3000 }, REPLY_ID),
+    heldChat: () => heldChat(POLL, { message_id: CHAT_ID, display_digest: D, text: null, as_command: false, hold_ms: 3000 }, CHAT_ID),
+    openChat: () => openChat(STQ),
+    more: () => more(STQ, 3000),
+    drop: () => drop(STQ, D, 3000),
+    markRead: () => markRead(POLL, true, "read", 3000),
+    markReadBatch: () => markReadBatch(["page:0123456789abcdef0123456789abcdef"], 3000),
+    cancelHold: () => cancelHold(HOLD),
+    presence: () => presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }),
+    startChat: () => startChat("6f7a8b9c-1794003700"),
+    chatMessages: () => chatMessages(CHAT, null),
+    postMessage: () => postMessage(CHAT, { message_id: REPLY_ID, text: "x", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: null }, REPLY_ID),
+    resendMessage: () => resendMessage(CHAT, REPLY_ID, { resend_id: CHAT_ID, hold_ms: 3000, shown_message_id: null }, CHAT_ID),
+    chatDone: () => chatDone(CHAT, 3000),
+    fleet: () => fleet(),
+    sessionsRead: () => sessionsRead(["7f6e5d4c-1794002400"]),
+    sessionDetail: () => sessionDetail("48d63b54-1793914207"),
+    stewardDetail: () => stewardDetail("nix-steward", false),
+    pane: () => pane("48d63b54-1793914207"),
+    typeDigest: () => typeDigest("nix-steward", 3000),
+  };
+
+  // The id of its own a body names, and what it is journalled as (C0.5): an
+  // answer's `answer_id`; a message's `message_id`; and a Send again's
+  // `resend_id`, which becomes the new message's id (C3.4). A key that holds
+  // no string names none.
+  function idOf(body: JsonValue | null): { id: string; kind: "answer" | "message" } | null {
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+    const { answer_id: answerId, message_id: messageId, resend_id: resendId } = body;
+    if (typeof answerId === "string") return { id: answerId, kind: "answer" };
+    if (typeof messageId === "string") return { id: messageId, kind: "message" };
+    return typeof resendId === "string" ? { id: resendId, kind: "message" } : null;
+  }
+
+  it("everyWriteThatCarriesAnIdNamesItForTheJournal", () => {
+    const exported = Object.keys(endpoints).sort();
+    // Every export is a call with its row, or one of the seven named: none goes unlisted, and no row outlives its export.
+    expect([...Object.keys(SAMPLES), ...NO_CALL].sort()).toEqual(exported);
+    for (const name of NO_CALL) expect(SAMPLES[name], name).toBeUndefined();
+    const journalled: string[] = [];
+    for (const [name, build] of Object.entries(SAMPLES)) {
+      const call = build();
+      expect(call.journal, name).toEqual(idOf(call.body));
+      if (call.journal !== null) journalled.push(name + " " + call.journal.kind + " " + call.journal.id);
+    }
+    // The five that sign under an id of their own, each under the id its body carries.
+    expect(journalled).toEqual(["answer answer " + ANSWER_ID, "reply message " + REPLY_ID, "heldChat message " + CHAT_ID, "postMessage message " + REPLY_ID,
+      "resendMessage message " + CHAT_ID]);
   });
 });

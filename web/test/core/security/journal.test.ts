@@ -203,6 +203,46 @@ describe("JournalFloorTests.swift", () => {
   });
 });
 
+// The journal's two tests of the native store's file, on `Journal`: a row is
+// read from the store `journal` where the Swift reads the database's file,
+// the Swift's kind `resend` is a message's here (C3.4), and the prune is
+// handed the verified audit's time where the Swift's store reads a value of
+// its own.
+describe("InboxStoreContractTests.swift", () => {
+  // `days` days and `millis` milliseconds before the Swift's `now`, which is T0.
+  const ago = (days: number, millis: number = 0): number => T0 - days * DAY - millis;
+
+  it("theJournalKeepsItsFirstKindAndItsLatestSigning", async () => {
+    await journal.record(ANSWERED, "answer", ago(2));
+    await journal.record(ANSWERED, "message", ago(1));
+    expect([await journal.contains(ANSWERED), await journal.contains(ANSWERED.toUpperCase()), await journal.contains("0f8e5a52")]).toEqual([true, false, false]);
+    expect([await kept(), await rowOf(ANSWERED)]).toEqual([[ANSWERED], { kind: "answer", at: ago(1) }]);
+    // An earlier time leaves it; a time one millisecond later moves it.
+    await journal.record(ANSWERED, "message", ago(2));
+    expect([await kept(), await rowOf(ANSWERED)]).toEqual([[ANSWERED], { kind: "answer", at: ago(1) }]);
+    await journal.record(ANSWERED, "answer", ago(1) + 1);
+    expect([await kept(), await rowOf(ANSWERED)]).toEqual([[ANSWERED], { kind: "answer", at: ago(1) + 1 }]);
+  });
+
+  it("theJournalNeedsBothConditions", async () => {
+    // The verified audit's time whose floor is `floor`.
+    const audit = (floor: number): number => floor + 600_000;
+    const held = async (): Promise<boolean[]> => Promise.all(["31 days", "30 days and 1 ms", "30 days", "1 day"].map((id) => journal.contains(id)));
+    await journal.record("31 days", "message", ago(31));
+    await journal.record("30 days and 1 ms", "answer", ago(30, 1));
+    await journal.record("30 days", "answer", ago(30));
+    await journal.record("1 day", "message", ago(1));
+    // None is older than the floor.
+    await journal.prune(T0, audit(ago(31, 1)));
+    expect(await held()).toEqual([true, true, true, true]);
+    // As old as the floor is not older.
+    await journal.prune(T0, audit(ago(30, 1)));
+    expect(await held()).toEqual([false, true, true, true]);
+    await journal.prune(T0, audit(T0));
+    expect(await held()).toEqual([false, false, true, true]);
+  });
+});
+
 describe("the journal and the strangers, this client's own cases (5.5, S12.9)", () => {
   it("nothingAtOrBelowTheFloorIsAStranger", () => {
     const records = [rec(3, { device: OWN, answer: A, message: B }), rec(7, { op: "message", device: OWN, message: B })];

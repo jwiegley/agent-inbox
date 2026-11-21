@@ -8,10 +8,12 @@
 // The phase is `starting` until start() has read the key store, then `paired`
 // while the page keeps an active key and `unpaired` while it keeps none.
 //
-// The pairing in force has one client, which signs as its key, and one engine
-// over that client, which syncs while the page is visible and fills the
-// cells. They are made when an active key is read, at the start or once hera
-// has taken a pairing, and they end together:
+// The pairing in force has one client, which signs as its key and writes
+// each answer's and each message's id to the app's journal before it signs
+// it (the design, 5.5), and one engine over that client, which syncs while
+// the page is visible and fills the cells. They are made when an active key
+// is read, at the start or once hera has taken a pairing, and they end
+// together:
 //
 // - At a revocation (5.3). The stores are wiped and the device's key
 //   deleted, where the database's active key is still that device's, and the
@@ -45,6 +47,7 @@ import { SyncEngine } from "../net/sync";
 import type { Connection, FaultKind, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import type { ChannelPort, LockPort } from "../ports";
+import { Journal } from "../security/journal";
 import { Cache } from "../store/cache";
 import type { CacheSnapshot, Found, PageWrite, Stand } from "../store/cache";
 import { wipeRevoked } from "../store/db";
@@ -206,6 +209,11 @@ export class InboxApp {
   readonly unreadable: Cell<number> = new Cell<number>(0);
   // The session of the pairing in force; null without a pairing, and from a pairing's end until the next is opened.
   readonly session: Cell<InboxSession | null> = new Cell<InboxSession | null>(null);
+  // The answer journal (the design, 5.5; security/journal.ts), over the
+  // page's database: the one object every client of a pairing in force
+  // records under before it signs an answer's or a message's id. The store
+  // is the browser's, so a row another tab wrote is held here too (7.8).
+  readonly journal: Journal;
 
   readonly #db: IDBDatabase;
   readonly #origin: string;
@@ -240,6 +248,7 @@ export class InboxApp {
     this.#storage = env.storage;
     this.#fn = detached(env);
     this.#keys = new KeyStore(env.db);
+    this.journal = new Journal(env.db);
     env.db.addEventListener("versionchange", () => this.#taken());
     this.pairing = new PairingFlow({
       db: env.db,
@@ -247,7 +256,8 @@ export class InboxApp {
       locks: env.locks,
       origin: env.origin,
       bundle: env.bundle,
-      clientFor: (identity) => this.#clientFor(identity),
+      // The pairing's own calls name no id to journal, and its client is given no journal.
+      clientFor: (identity) => this.#clientFor(identity, false),
       now: this.#fn.now,
       sleep: this.#fn.sleep,
       shown: () => this.#visible,
@@ -394,7 +404,7 @@ export class InboxApp {
       // emptied either is the engine's to meet, and to show.
       if (error instanceof DecodeError) await cache.empty().catch(() => undefined);
     }
-    const client = this.#clientFor({ deviceId: key.deviceId, privateKey: key.privateKey, point: key.point });
+    const client = this.#clientFor({ deviceId: key.deviceId, privateKey: key.privateKey, point: key.point }, true);
     // Whether this session has rejected a change, or a listener of its
     // answer flow's cells has thrown. What the change brought is then missing
     // from its memory until a reload, though the cache holds it, and what
@@ -502,10 +512,14 @@ export class InboxApp {
     this.phase.set("unpaired");
   }
 
-  // A client that signs as `identity`: the active key's for the engine, and a pairing's own for its flow.
-  #clientFor(identity: Identity): GatewayClient {
+  // A client that signs as `identity`: the active key's for the engine, and
+  // a pairing's own for its flow. Where `journals`, which is for the active
+  // key's alone, it is handed the app's journal itself, and records there
+  // each id it signs under before it signs (client.ts, step 3).
+  #clientFor(identity: Identity, journals: boolean): GatewayClient {
     const { fetch, now, setTimeout, clearTimeout } = this.#fn;
-    return new GatewayClient({ fetch, origin: this.#origin, identity: async () => identity, now, setTimeout, clearTimeout });
+    return new GatewayClient({ fetch, origin: this.#origin, identity: async () => identity, now, setTimeout, clearTimeout,
+      journal: journals ? this.journal : null });
   }
 
   // A change of the engine in force: the counts, the health and the roster it carries, each as hera sent it.

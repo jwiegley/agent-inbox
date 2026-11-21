@@ -68,6 +68,11 @@
 // own line, but nothing is concluded from it about the item or the hold, so
 // no entry leaves the outbox for it and no Undo is said done or too late.
 //
+// A call whose id the journal could not keep is never signed (the design,
+// 5.5; net/client.ts), so it too was never sent: its line is `Store could
+// not be read.` wherever the call is read (`unsentLine`), nothing is queued,
+// an entry of the outbox stays as it was, and its flush ends there.
+//
 // The outbox is a database, so what it holds is read after each write the
 // flow makes to it, and the flow's writes to it go one after another, in the
 // order asked. Everything from a tap up to its line on the strip waits for
@@ -145,6 +150,7 @@ import type { AnswerParts, AnswerPath, Endpoint } from "../net/endpoints";
 import { Cell } from "../observe";
 import { LOCK_OUTBOX } from "../ports";
 import type { LockPort } from "../ports";
+import { JournalError } from "../security/journal";
 import type { DraftStore } from "../store/drafts";
 import { OutboxRefused, goesByItself } from "../store/outbox";
 import type { MessageMove, Outbox, OutboxEntry, OutboxRefusal } from "../store/outbox";
@@ -529,10 +535,23 @@ class TrackedWrite {
 // - refused: an answer outside 2xx: hera's own refusal, with its code, or one under 500 that brought no body of C0.6's, with none.
 // - unreadable: hera answered 2xx, and its body could not be read as the call's answer: hera took the write.
 // - lost: no answer of hera's came: none at all, or one of 500 or more that brought no body of C0.6's. The request may or may not have reached hera.
-// - unsent: nothing was sent: the target was refused, or the request could not be built or signed.
+// - unsent: nothing was sent: the target was refused, or the request could
+//   not be built or signed, or, with the `cause` `journal`, the journal could
+//   not keep the id the call signs under, and so nothing was signed.
 // - dropped: the pairing ended, before the call or before its reply, which is then shown, kept and sent on nowhere.
 export type CallResult<R> = { type: "accepted"; value: R } | { type: "refused"; status: number; refusal: Refusal } | { type: "unreadable" } | { type: "lost" }
-  | { type: "unsent" } | { type: "dropped" };
+  | Unsent | { type: "dropped" };
+
+// A call that was never sent, and why where the reason is the journal's.
+export interface Unsent { type: "unsent"; cause?: "journal" }
+
+// The line of a call that was never sent: `Store could not be read.` where
+// the journal could not keep its id (the design, 5.5), else `otherwise`, the
+// line of whoever reads the call for a request that could not be built or
+// signed.
+export function unsentLine(reply: Unsent, otherwise: string): string {
+  return reply.cause === "journal" ? L.storeCouldNotBeRead : otherwise;
+}
 
 // What the outbox held when it was last read: its answers, those of them
 // that wait for John's review, their number by run, and its messages.
@@ -571,6 +590,8 @@ type WriteTap = { type: "done"; result: FlowResult }
 interface Sent { result: FlowResult; goOn: boolean; passOver: string | null }
 
 const QUEUED: FlowResult = { type: "queued" };
+// A write whose request could not be built, its digest not computed: never sent, and for no cause of the journal's.
+const NOT_BUILT: Unsent = { type: "unsent" };
 const UNDONE: UndoOutcome = { type: "undone" };
 const WAITING: UndoOutcome = { type: "waiting" };
 const NOTHING: UndoOutcome = { type: "nothing" };
@@ -824,7 +845,7 @@ export class AnswerFlow {
     try {
       digest = await digestOf(covered);
     } catch {
-      return this.#changing(() => this.#unsent(write));
+      return this.#changing(() => this.#unsent(write, NOT_BUILT));
     }
     const reply = await this.call(() => answerCall(item.id, answerBody(parts, digest), parts.answer_id));
     switch (reply.type) {
@@ -848,7 +869,7 @@ export class AnswerFlow {
         if (write.undoRequested) return this.#changing(() => this.#awaitSync(write, OFFLINE_LINE, "neutral"));
         return this.#lost(write, shown, parts);
       case "unsent":
-        return this.#changing(() => this.#unsent(write));
+        return this.#changing(() => this.#unsent(write, reply));
       case "dropped":
         return this.#changing(() => {
           this.#end(write);
@@ -997,7 +1018,7 @@ export class AnswerFlow {
       case "lost":
         return refused(OFFLINE_LINE);
       case "unsent":
-        return refused(L.answerInThePane);
+        return refused(unsentLine(reply, L.answerInThePane));
       case "dropped":
         return refused(L.deviceRevoked);
     }
@@ -1300,7 +1321,7 @@ export class AnswerFlow {
     const { write, covered, call } = tap;
     const target = write.target;
     const digest = covered === null ? null : await this.#digest(covered);
-    if (covered !== null && digest === null) return this.#changing(() => this.#unsent(write));
+    if (covered !== null && digest === null) return this.#changing(() => this.#unsent(write, NOT_BUILT));
     const reply = await this.call(() => call(digest));
     switch (reply.type) {
       case "accepted": {
@@ -1328,7 +1349,7 @@ export class AnswerFlow {
           return this.#refuse(OFFLINE_LINE, target);
         });
       case "unsent":
-        return this.#changing(() => this.#unsent(write));
+        return this.#changing(() => this.#unsent(write, reply));
       case "dropped":
         return this.#changing(() => {
           this.#end(write);
@@ -1643,9 +1664,12 @@ export class AnswerFlow {
   // two, that the answer still waits; and no flush sends before
   // `retry_after_s` is over when hera gives one. An entry whose request was
   // never sent, because it could not be
-  // built or signed, is kept and passed over. An answer without its key, its
-  // path or its digest cannot be sent: it leaves the outbox with nothing
-  // shown, so that its item is not queued for ever.
+  // built or signed, is kept and passed over. One whose id the journal could
+  // not keep was never signed (the design, 5.5): it is kept as it is, the
+  // strip says `Store could not be read.`, and the flush ends there, since
+  // the next entry's id would meet the same store. An answer without its
+  // key, its path or its digest cannot be sent: it leaves the outbox with
+  // nothing shown, so that its item is not queued for ever.
   //
   // An entry is marked in the store as one a send of which was tried before
   // its POST is made, and no POST is made of an entry that could not be
@@ -1876,11 +1900,13 @@ export class AnswerFlow {
     return { type: "uncertain", line: L.uncertain };
   }
 
-  // `write` was never sent: it is over, and the strip says for 2 s that the
-  // device could not answer it, unless John asked to undo it meanwhile.
-  #unsent(write: TrackedWrite): FlowResult {
+  // `write` was never sent, as `why` says: it is over, and the strip says for
+  // 2 s that the device could not answer it, or that the journal could not
+  // keep its id (`unsentLine`), unless John asked to undo it meanwhile.
+  #unsent(write: TrackedWrite, why: Unsent): FlowResult {
+    const line = unsentLine(why, L.answerInThePane);
     this.#end(write);
-    return write.undoRequested ? refused(L.answerInThePane) : this.#refuse(L.answerInThePane, write.target);
+    return write.undoRequested ? refused(line) : this.#refuse(line, write.target);
   }
 
   // hera answered `write` with a 2xx the device could not read. hera holds
@@ -2049,10 +2075,12 @@ export class AnswerFlow {
           return reply.status === 404 ? UNDONE : refused(line);
         }
         case "lost":
-        case "unsent":
+        case "unsent": {
+          const line = reply.type === "unsent" ? unsentLine(reply, OFFLINE_LINE) : OFFLINE_LINE;
           write.undoRequested = false;
-          this.#offerUndoAgain(write, OFFLINE_LINE);
-          return refused(OFFLINE_LINE);
+          this.#offerUndoAgain(write, line);
+          return refused(line);
+        }
         case "dropped":
           return NOTHING;
       }
@@ -2322,8 +2350,9 @@ export class AnswerFlow {
   // typed. A call that gets no answer keeps the text and the id with `Not
   // sent \u00B7 Send` and ends, or, when John asked to undo it meanwhile, waits
   // for a sync. One that was never sent keeps them with `Answer in the
-  // pane.` A refusal's line and `Not sent \u00B7 Send` show on the strip for 2 s
-  // for a write that carries a sheet's text, but for hera's 422
+  // pane.`, or with `Store could not be read.` where the journal could not
+  // keep its id. A refusal's line and `Not sent \u00B7 Send` show on the
+  // strip for 2 s for a write that carries a sheet's text, but for hera's 422
   // `confirm_command`, whose question is the sheet's to ask: the strip then
   // reads `Not sent \u00B7 Send`. A 202 that is hera's replay of a write whose
   // receipt is final is not held: refused where the receipt put the text
@@ -2388,7 +2417,7 @@ export class AnswerFlow {
           return this.#endUnsent(write, L.notSentSend);
         }));
       case "unsent":
-        return came(this.#changing(() => this.#endUnsent(write, L.answerInThePane)));
+        return came(this.#changing(() => this.#endUnsent(write, unsentLine(reply, L.answerInThePane))));
       case "dropped":
         return came(this.#changing(() => {
           this.#end(write);
@@ -3192,13 +3221,18 @@ export class AnswerFlow {
       }
       case "unsent": {
         // Never sent: the entry is kept, unless John took it back, and a flush goes on to the next.
-        const undoing = write.undoRequested;
+        const undoing = write.undoRequested, line = unsentLine(reply, L.answerInThePane);
         this.#changing(() => {
           this.#end(write);
-          if (!undoing) this.#showLate(L.answerInThePane, "neutral", entry.target, write);
+          if (!undoing) this.#showLate(line, "neutral", entry.target, write);
         });
+        // The journal could not keep the id (the design, 5.5): the entry
+        // stays as it is, with its mark of a send tried, since a store that
+        // has just refused a write is asked for no other, and the flush ends
+        // there. So marked, it is never called undone.
+        if (reply.cause === "journal") return { result: refused(line), goOn: false, passOver: null };
         if (undoing && !(await this.#takeBack(entry, key))) return { result: QUEUED, goOn: true, passOver: null };
-        return { result: refused(L.answerInThePane), goOn: true, passOver: null };
+        return { result: refused(line), goOn: true, passOver: null };
       }
       case "dropped":
         return { result: refused(L.deviceRevoked), goOn: false, passOver: null };
@@ -3233,7 +3267,9 @@ export class AnswerFlow {
   // over the later messages of its chat, which go in their order, and goes
   // on. Any other refusal, hera's or a proxy's, and a call that gets no
   // answer keep it and end the flush, the strip saying, where the word was
-  // not hera's own, that the message still waits.
+  // not hera's own, that the message still waits. One whose id the journal
+  // could not keep was never signed: it is kept, and the flush ends, under
+  // `Store could not be read.`
   //
   // While the POST is out, the cache's write of the chat's first Positron
   // snapshot may take the entry out of the outbox: the flow is then handed
@@ -3321,6 +3357,14 @@ export class AnswerFlow {
           this.#say(L.queued, "neutral", target);
           return went(QUEUED, false);
         case "unsent":
+          if (reply.cause === "journal") {
+            // The journal could not keep the id (the design, 5.5): the entry
+            // is kept as it is, with its mark, the strip says why, and the
+            // flush ends there, as an answer's does (`send`).
+            if (gaveBackIfTurned()) return went(refused(L.notSentSend), false);
+            this.#say(L.storeCouldNotBeRead, "neutral", target);
+            return went(refused(L.storeCouldNotBeRead), false);
+          }
           // Never sent: the entry is kept, and a flush goes on to the next.
           gaveBackIfTurned();
           return went(refused(L.notSentSend), true, entryScope(id));
@@ -3629,13 +3673,19 @@ export class AnswerFlow {
   // is read as lost. hera's own 500 carries its code, and is its refusal.
   // The flow gives a call no signal, so none is aborted; one that were would
   // be read as lost, since its request may have gone.
+  //
+  // The journal's failure is read here too, and nowhere else: the client
+  // records the id a call signs under before it signs, and throws the
+  // journal's error as it stands when the row was not kept (net/client.ts),
+  // so such a call was never sent, and says why (`cause`).
   async call<R>(endpoint: () => Endpoint<R>): Promise<CallResult<R>> {
     if (this.#closed) return { type: "dropped" };
     let reply: CallResult<R>;
     try {
       reply = { type: "accepted", value: await this.#deps.client.call(endpoint()) };
     } catch (error) {
-      if (!(error instanceof GatewayError)) reply = { type: "unsent" };
+      if (error instanceof JournalError) reply = { type: "unsent", cause: "journal" };
+      else if (!(error instanceof GatewayError)) reply = { type: "unsent" };
       else if (error.kind === "notPaired") return { type: "dropped" };
       else if (error.kind === "refused" && error.status !== null && error.refusal !== null)
         reply = error.status >= 500 && !isHerasOwn(error.refusal) ? { type: "lost" } : { type: "refused", status: error.status, refusal: error.refusal };
