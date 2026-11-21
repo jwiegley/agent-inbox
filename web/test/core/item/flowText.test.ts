@@ -1972,6 +1972,72 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
       for (const name of STORES) expect(await requested(one.db.transaction(name).objectStore(name).getAll()), name).toEqual([]);
   });
 
+  // The fix wave of W4 (X1): a steward's Digest is sent once. hera places a
+  // hold at every POST and types `digest` for each, and a Digest marks no
+  // item, so the flow itself refuses a second Digest for a steward while one
+  // of its own is on its way or in its hold: with the first one's line, as a
+  // second answer to an item on its way is refused, with nothing begun,
+  // nothing shown anew and nothing sent. `digests` names the stewards so
+  // held, for the screen that draws their button waiting. The hold's end
+  // frees the steward: here its Undo, and its `due_at` passed with no frame
+  // from the stream, at the next tick.
+  it("aSecondDigestForAStewardWhileOneIsOutIsRefusedWithItsLine", async () => {
+    const DIGEST = "/v1/stewards/nix-steward/digest", MAIL = "/v1/stewards/mail-steward/digest", MAIL_CHAT = "chat:6f7a8b9c-1794003700";
+    const op: WriteOp = { type: "digest", steward: "nix-steward" }, LINE = "Digest \u00B7 nix-steward \u00B7 Undo";
+    const out = (w: World): string[] => [...w.flow.digests.get()];
+    const digestPosts = (w: World): number => sentTo(w.f, DIGEST).length;
+    const w = await world();
+    expect(out(w)).toEqual([]);
+    const posted = gate(w.f, "POST", DIGEST, accepted(H, "digest", NIX_CHAT));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
+    const first = w.flow.write(op, null);
+    await arrived(w.f, 1);
+    // On its way, with no 202 yet.
+    const onItsWay = w.flow.strip.get();
+    expect([out(w), onItsWay?.undoable, onItsWay?.holdId]).toEqual([["nix-steward"], true, null]);
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    expect([w.flow.strip.get(), digestPosts(w)]).toEqual([onItsWay, 1]);
+    posted.open();
+    expect(await first).toEqual({ type: "held", holdId: H });
+    // In its hold, to its last millisecond: the strip is the first one's Undo still.
+    const held = w.flow.strip.get();
+    expect(held).toEqual({ text: LINE, undoable: true, tone: "neutral", target: NIX_CHAT, untilMs: w.clock.now() + 3000, holdId: H });
+    await w.clock.advance(2999);
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    // While hera cannot be heard the repeat is refused the same way, and the Offline line does not take the Undo's place.
+    w.knobs.offline = true;
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    w.knobs.offline = false;
+    expect([w.flow.strip.get(), digestPosts(w), out(w)]).toEqual([held, 1, ["nix-steward"]]);
+    // Another steward's Digest is its own, and is held beside it.
+    w.f.on("POST", MAIL, accepted(H2, "digest", MAIL_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    w.f.on("DELETE", holdOf(H2), cancelled(H2, "digest", MAIL_CHAT));
+    expect(await w.flow.write({ type: "digest", steward: "mail-steward" }, null)).toEqual({ type: "held", holdId: H2 });
+    expect(out(w).sort()).toEqual(["mail-steward", "nix-steward"]);
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(w.f), out(w)]).toEqual([[holdOf(H2)], ["nix-steward"]]);
+    // The first one's Undo is the whole of it: its hold is cancelled, and the steward takes a Digest again.
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(w.f), w.flow.strip.get(), out(w), await w.flow.undo()]).toEqual([[holdOf(H2), holdOf(H)], null, [], { type: "nothing" }]);
+    w.f.on("POST", DIGEST, accepted(H3, "digest", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H3 });
+    expect([digestPosts(w), out(w)]).toEqual([2, ["nix-steward"]]);
+    // Its `due_at` passes and the stream tells nothing of the hold's end: the steward is free at the first tick at or after it.
+    await w.clock.advance(2999);
+    w.flow.tick(w.clock.now());
+    expect(out(w)).toEqual(["nix-steward"]);
+    await w.clock.advance(1);
+    w.flow.tick(w.clock.now());
+    expect(out(w)).toEqual([]);
+    const H4 = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e";
+    w.f.on("POST", DIGEST, accepted(H4, "digest", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H4 });
+    expect(digestPosts(w)).toBe(3);
+    // The pairing ended: nothing is out.
+    w.flow.close();
+    expect(out(w)).toEqual([]);
+  });
+
   // The condition of a steward's letter is judged at the tap as hera judges
   // it, so that one hera would refuse never leaves the device.
   it("aConditionHeraWouldRefuseIsRefusedAtTheTap", async () => {

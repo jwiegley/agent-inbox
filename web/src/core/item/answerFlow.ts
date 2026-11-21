@@ -411,6 +411,10 @@ class TrackedWrite {
   readonly opTargets: readonly string[];
   // What the strip names for it: the item or a batch's first notice at the tap, then the 202's `target` (C3.1).
   target: string;
+  // For a Digest, the steward it was pressed for, which `target` names only
+  // until the 202 names the chat of the steward's session in its place; null
+  // for any other write.
+  steward: string | null = null;
   // hera's hold and its end, once the 202 is back.
   holdId: string | null = null;
   dueAtMs: number | null = null;
@@ -622,6 +626,13 @@ export class AnswerFlow {
   // last read it: a chat's `Queued` line stands while its message's id is
   // here. Set whole, once for a change, as the other cells are.
   readonly waitingMessages = new Cell<ReadonlySet<string>>(new Set());
+  // The stewards a Digest of this flow's is out for (`digestOut`): on its
+  // way to hera, or in its hold. No second Digest is begun for one of them,
+  // and the screen that offers a steward's Digest draws it waiting
+  // meanwhile. Set whole, once for a change, as the other cells are; a tick
+  // is a change, so a Digest whose hold's end the stream never told leaves
+  // at the first tick at or after its `due_at`.
+  readonly digests = new Cell<ReadonlySet<string>>(new Set());
 
   readonly #deps: FlowDeps;
   // The writes that can still be undone or are waiting for their hold to settle, oldest first.
@@ -1264,8 +1275,12 @@ export class AnswerFlow {
   // reads `Done for now \u00B7 {title} \u00B7 Undo`. A Digest marks no
   // item, and its strip reads `Digest \u00B7 {steward} \u00B7 Undo`.
   //
-  // A closed flow refuses with `This device was revoked.` and no strip. While
-  // hera cannot be reached the write is refused with `Offline`. An op that
+  // A closed flow refuses with `This device was revoked.` and no strip. A
+  // Digest for a steward for which one of this flow's is out, on its way or
+  // in its hold (`digests`), is refused with that one's line, and the strip
+  // stays as it is: hera places a hold at every POST and types `digest` for
+  // each, and one Undo is the whole of a Digest. While hera cannot be
+  // reached the write is refused with `Offline`. An op that
   // needs the item it acts on and is given none, and a Drop, which is bound
   // to the version shown, of an item the device cannot act on or digest, are
   // refused with `Answer in the pane.` Otherwise the strip shows the write's
@@ -2676,10 +2691,28 @@ export class AnswerFlow {
 
   // Other writes: the tap
 
+  // The Digest of this flow's that is out for `steward`: tracked, and one
+  // Undo can still take back (`inWindow`): on its way to hera with no 202
+  // yet, or held and before its `due_at`. Null once none is. The write keeps
+  // the steward's name, since the 202 puts a chat in its `target`.
+  #digestOut(steward: string): TrackedWrite | null {
+    const nowMs = this.#deps.now();
+    return this.#writes.find((write) => write.steward === steward && write.inWindow(nowMs)) ?? null;
+  }
+
   // The tap of the write `op` on `item`, up to its line on the strip: `write` says in which order it is refused.
   #writeTap(op: WriteOp, item: Item | null): WriteTap {
     const done = (result: FlowResult): WriteTap => ({ type: "done", result });
     if (this.#closed) return done(refused(L.deviceRevoked));
+    // A steward's Digest is sent once: while one of this flow's is out for
+    // the steward, a second is refused with the first one's line, as a second
+    // answer to an item on its way is. Nothing is begun, shown anew or sent,
+    // and it is judged before hera's reach is, so that a repeat never puts
+    // the Offline line in the place of a live Undo.
+    if (op.type === "digest") {
+      const out = this.#digestOut(op.steward);
+      if (out !== null) return done(refused(out.line));
+    }
     // What the strip names before hera's 202 names the write's `target`: the item, a batch's first notice, the chat, or the steward.
     const target = op.type === "readBatch" ? op.ids[0] ?? "" : op.type === "done" ? op.chat.id : op.type === "digest" ? op.steward : item?.id ?? "";
     if (this.#deps.offline()) return done(this.#refuse(OFFLINE_LINE, target));
@@ -2705,6 +2738,7 @@ export class AnswerFlow {
       // the hold its 202 names, and by nothing else.
       const steward = op.steward;
       const write = new TrackedWrite([], null, null, steward, "digest", []);
+      write.steward = steward;
       this.#begin(write, L.digestHeld(steward));
       return { type: "begun", write, covered: null, call: () => typeDigest(steward, holdMs) };
     }
@@ -2899,6 +2933,11 @@ export class AnswerFlow {
     told(() => {
       const ids = new Set(this.#waiting.messages.map((entry) => entry.id));
       if (!sameSet(this.waitingMessages.get(), ids)) this.waitingMessages.set(ids);
+    });
+    told(() => {
+      const nowMs = this.#deps.now(), stewards = new Set<string>();
+      for (const write of this.#writes) if (write.steward !== null && write.inWindow(nowMs)) stewards.add(write.steward);
+      if (!sameSet(this.digests.get(), stewards)) this.digests.set(stewards);
     });
   }
 
