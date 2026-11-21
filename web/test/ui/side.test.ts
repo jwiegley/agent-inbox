@@ -836,6 +836,18 @@ describe("a steward's detail (S10.5, S10.6)", () => {
       textOf(byTestId(none, "detail-line"))]).toEqual([[], [], [], true, "No such steward."]);
   });
 
+  // The detail's own wait (what its controls stand under moved a moment ago), with no write under way and no Digest out: the foot's Chat and Read
+  // DIGEST.md are drawn busy, which is disabled, and neither is so once the wait is over. The screen hands that wait on by the wiring line pinned below.
+  it("theStewardsFootChatAndReadDigestAreDrawnBusyWhileTheDetailWaits", async () => {
+    const shown = stewardShown(await nix(), "nix-steward", T0, LA);
+    const drawnBusy = (drawn: El[]): unknown[] => ["detail-chat", "steward-read-digest"].map((id) => {
+      const button = byTestId(drawn, id);
+      return [textOf(button), button.props.disabled, button.props["aria-busy"]];
+    });
+    expect(drawnBusy(steward(shown, { waits: true }))).toEqual([["Chat", true, "true"], ["Read DIGEST.md", true, "true"]]);
+    expect(drawnBusy(steward(shown, { waits: false }))).toEqual([["Chat", undefined, undefined], ["Read DIGEST.md", undefined, undefined]]);
+  });
+
   it("whatTheReadOfDigestMdGaveStandsUnderTheTwoButtons", async () => {
     const model = await nix();
     const digestOf = (drawn: El[]): unknown[] => ["steward-digest-text", "steward-digest-cut", "steward-digest-none", "steward-digest-failed"].map((id) => part(drawn[0]!, id));
@@ -1089,6 +1101,7 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(session).toContain("foot={<DetailFoot pane={props.pane} chat={props.chat} waits={props.waits || props.busy} />}");
     expect(steward).toContain("foot={<DetailFoot chat={props.chat} waits={props.waits || props.busy} />}");
     expect(session).toContain("panels={open.shown} waits={open.waits} busy={open.busy}");
+    expect(steward).toContain("panels={open.shown} waits={open.waits}\n      digestWaits={open.panels.digestWaits(name)} busy={open.busy}");
     expect(parts).toContain('<Button icon="pane" testid="detail-pane" disabled={pane === null} busy={waits} onClick={pane ?? undefined}>');
     expect(parts).toContain('<Button variants={["primary"]} icon="chat" testid="detail-chat" disabled={chat === null} busy={waits} onClick={chat ?? undefined}>');
     expect(topic).toContain('onSteward={(name) => props.over({ ...stateFor({ type: "steward", name }) })}');
