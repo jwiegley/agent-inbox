@@ -14,8 +14,10 @@
 // What a failed call means is read in one place, the answer flow's `call`,
 // which this model is handed: it takes no client and catches no error of
 // one. For a read of the pane:
-// - accepted: the text as sent and the time of its capture, and the line
-//   taken away; the next read goes 2 s after.
+// - accepted, and of this session (the reply's `session_id`, C3.2): the
+//   text as sent and the time of its capture, and the line taken away; the
+//   next read goes 2 s after. A reply that names another session is no
+//   answer that could be read (below): nothing of it is kept.
 // - refused by hera with a 429, its own word: hera pacing the reads. Nothing
 //   that is shown changes, a line of an earlier failure included, and the
 //   next read waits the `retry_after_s` it names, a second when it names
@@ -23,9 +25,10 @@
 // - any other refusal of hera's: its `error.reason` as it stands, the last
 //   text left in place; the next read goes 2 s after.
 // - refused by something between the page and hera, a 429 of its among
-//   them, lost, or answered in a form this build cannot read: the
-//   connection's line, `offlineLine()`, the last text left in place; the
-//   next read goes 2 s after.
+//   them, lost, answered in a form this build cannot read, or answered for
+//   another session than the one asked for: the connection's line,
+//   `offlineLine()`, the last text left in place; the next read goes 2 s
+//   after.
 // - unsent, or dropped because the pairing ended: nothing changes, no line
 //   is shown, and the run ends there.
 //
@@ -154,7 +157,7 @@ export class PaneModel {
     const reply = await this.#deps.call(() => pane(this.#deps.sessionId));
     if (ended.aborted || reply.type === "unsent" || reply.type === "dropped") return null;
     const held = this.state.get();
-    if (reply.type === "accepted") this.#set({ text: reply.value.text, capturedAt: reply.value.captured_at, line: null });
+    if (reply.type === "accepted" && reply.value.session_id === this.#deps.sessionId) this.#set({ text: reply.value.text, capturedAt: reply.value.captured_at, line: null });
     else if (reply.type !== "refused" || !isHerasOwn(reply.refusal)) this.#set({ ...held, line: this.#deps.offlineLine() });
     else if (reply.status === TOO_MANY_REQUESTS) return Math.max(LEAST_PACED_S, reply.refusal.error.retry_after_s ?? LEAST_PACED_S) * 1000;
     else this.#set({ ...held, line: reply.refusal.error.reason });

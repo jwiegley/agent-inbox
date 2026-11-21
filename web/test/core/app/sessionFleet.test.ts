@@ -735,6 +735,46 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
     expect(positronTitled(false, { type: "pane", sessionId: IDS.ares }, session.fleet)).toBe(false);
   });
 
+  // X6 of the fix wave (m2): the session hands each pane's screen model
+  // whether the page may show text, so that core no longer rests on the
+  // component's own `onTop && shows`. A view told that it is shown while the
+  // page is hidden, or idle, asks hera for nothing and holds no lock.
+  it("aPaneOfAHiddenOrIdlePageReadsNothingWhateverItsScreenSays", async () => {
+    const b = await shown(), { session, clock, locks } = b;
+    servesPane(b, IDS.ares, "$ make check");
+    const pane = session.openPane(IDS.ares, null);
+    session.setVisible(false);
+    pane.setShown(true);
+    await clock.advance(PANE_HANDOVER_MS + PANE_EVERY_MS);
+    expect([pane.view.get().turn, paneReads(b, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["away", 0, NO_LOCK]);
+    // In front again, and told so: it reads.
+    session.setVisible(true);
+    pane.setShown(true);
+    await clock.advance(PANE_HANDOVER_MS);
+    expect([pane.view.get().drawn?.text, paneReads(b, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["$ make check", 1, ONE_HOLDER]);
+    // Idle: the purge takes the text and the lock, and a screen that says `shown` all the same gets nothing.
+    session.tick(clock.now() + IDLE_PURGE_MS);
+    expect(session.holdsText).toBe(false);
+    pane.setShown(true);
+    await clock.advance(PANE_HANDOVER_MS + PANE_EVERY_MS);
+    expect([pane.view.get().turn, paneReads(b, IDS.ares), locks.held(LOCK_PANE)]).toEqual(["away", 1, NO_LOCK]);
+  });
+
+  // X6 of the fix wave (m23): a fault of a detail's panels goes the session's
+  // own way, which the page reports by the error's name alone (faultReport)
+  // and shows as the `internal` fault; nothing under src writes an error's
+  // message, which may hold what hera sent, to the console.
+  it("aPanelsFaultGoesTheSessionsWay", async () => {
+    const b = await bench(), thrown = new Error("POSITRON TEXT in a message");
+    b.session.fault(thrown);
+    b.session.fault("no error at all");
+    expect(b.faults).toEqual([thrown, "no error at all"]);
+    // Once the pairing has ended it is handed on all the same: the page's report is the one place that says it.
+    await b.session.close();
+    b.session.fault(thrown);
+    expect(b.faults).toEqual([thrown, "no error at all", thrown]);
+  });
+
   it("aPurgeTakesAnOpenPanesTextAndAClosedSessionGivesAClosedPane", async () => {
     const b = await shown(), { session, clock, locks } = b;
     servesPane(b, IDS.positron, "POSITRON TEXT");

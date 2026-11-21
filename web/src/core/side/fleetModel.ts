@@ -49,14 +49,18 @@
 //
 // A detail's read that fails keeps what is held, and says why on that
 // detail's own line, `detailLines`, never on the Fleet's `line`:
-// - accepted: the detail, kept, and its line taken away.
+// - accepted: the detail, kept, and its line taken away. A session's detail
+//   is kept only where it is of the session asked for (its `session.id`,
+//   C3.7): one that names another is no answer that could be read, and
+//   nothing of it is kept under either id.
 // - refused by hera with a 429: no line, and one that stood goes; with a wait
 //   named, no read of that detail begins before the wait is over, and the
 //   detail is read when it ends.
 // - any other refusal of hera's: its `error.reason` as it stands,
 //   `Session not listed.` and `No such steward.` among them.
-// - refused by something between the page and hera, lost, or answered in a
-//   form this build cannot read: the connection's line.
+// - refused by something between the page and hera, lost, answered in a
+//   form this build cannot read, or answered for another session than the
+//   one asked for: the connection's line.
 // - unsent, or dropped because the pairing ended: nothing changes, and no
 //   read follows it.
 //
@@ -667,7 +671,7 @@ export class FleetModel {
         const rowChanged = await this.#load(key, () => sessionDetail(id), (reply, held) => {
           if (lastResponseNotRead(reply)) this.#detailPace.notRead(key, this.#deps.now());
           return { ...held, sessionDetails: new Map(held.sessionDetails).set(id, keeping(reply, held.sessionDetails.get(id) ?? null)) };
-        });
+        }, (reply) => reply.session.id === id);
         again = rowChanged && this.#rowDiffersFromDetail(id);
       } while (again);
     } catch (error) {
@@ -729,9 +733,11 @@ export class FleetModel {
   }
 
   // One read of the detail `key` from `endpoint`, read as the head of this
-  // file has it; `keep` gives the state that holds its reply. It answers
-  // whether the reply was kept and a read of the snapshot changed the
-  // detail's row while it was on its way.
+  // file has it; `keep` gives the state that holds its reply, and `own`,
+  // where it is given, says whether a reply hera served is of what was asked
+  // for: one that is not is kept of nothing, and read as an answer this build
+  // cannot read. It answers whether the reply was kept and a read of the
+  // snapshot changed the detail's row while it was on its way.
   //
   // A reply that is kept takes the detail's line away in the same set. A 429
   // of hera's has no line, and one that stood goes; with a wait named it
@@ -742,7 +748,7 @@ export class FleetModel {
   //
   // Whatever the call does, the read is no longer on its way once it has
   // ended.
-  async #load<D>(key: string, endpoint: () => Endpoint<D>, keep: (reply: D, held: FleetState) => FleetState): Promise<boolean> {
+  async #load<D>(key: string, endpoint: () => Endpoint<D>, keep: (reply: D, held: FleetState) => FleetState, own?: (reply: D) => boolean): Promise<boolean> {
     if (!this.#deps.mayRead() || !this.#detailPace.begin(key, this.#deps.now())) return false;
     const began = this.state.get().epoch;
     let reply: CallResult<D>, rowChanged = false;
@@ -753,17 +759,19 @@ export class FleetModel {
     }
     const held = this.state.get();
     if (held.epoch !== began || reply.type === "unsent" || reply.type === "dropped") return false;
-    if (reply.type === "accepted") {
-      const kept = keep(reply.value, held);
+    // A reply for another session than the one asked for is no answer of what was asked.
+    const failed: Exclude<CallResult<D>, { type: "unsent" | "dropped" }> = reply.type === "accepted" && own !== undefined && !own(reply.value) ? { type: "unreadable" } : reply;
+    if (failed.type === "accepted") {
+      const kept = keep(failed.value, held);
       this.#set({ ...kept, detailLines: withoutLine(kept.detailLines, key) });
       return rowChanged;
     }
-    if (isPaced(reply)) {
-      const waitS = reply.refusal.error.retry_after_s;
+    if (isPaced(failed)) {
+      const waitS = failed.refusal.error.retry_after_s;
       if (waitS !== null) this.#detailPace.rateLimited(key, waitS * 1000, this.#deps.now(), true);
       if (held.detailLines.has(key)) this.#set({ ...held, detailLines: withoutLine(held.detailLines, key) });
     } else {
-      const line = this.#lineOf(reply);
+      const line = this.#lineOf(failed);
       if (held.detailLines.get(key) !== line) this.#set({ ...held, detailLines: new Map(held.detailLines).set(key, line) });
     }
     return false;

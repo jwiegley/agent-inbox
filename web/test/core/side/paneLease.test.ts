@@ -65,18 +65,20 @@ const WHOLE = "granted " + String(PANE_HANDOVER_MS);
 //   unless `over` gives another.
 // - screenIn: a pane's screen model in the tab whose lease is given, for the
 //   session `sessionId` on `host`, over a pane model of its own.
+// - may: whether the page may show text, which every such model is handed as
+//   its `mayRead`; true until a case says otherwise.
 // - times, readOf: the clock at each read of a pane, and the session read.
 // - faults: what a lease or a model handed its `onFault`.
 interface Tabs {
   f: ScriptedFetch; clock: TestClock; locks: TestLocks; channel: TestChannel;
   tab: (over?: Over) => PaneLease;
   screenIn: (lease: PaneLease, sessionId?: string, host?: () => string | null) => PaneScreenModel;
-  times: number[]; readOf: string[]; faults: unknown[];
+  times: number[]; readOf: string[]; faults: unknown[]; may: { value: boolean };
 }
 
 async function tabs(): Promise<Tabs> {
   const { f, clock, flow } = await fleetFixture();
-  const locks = new TestLocks(), channel = new TestChannel(), times: number[] = [], readOf: string[] = [], faults: unknown[] = [];
+  const locks = new TestLocks(), channel = new TestChannel(), times: number[] = [], readOf: string[] = [], faults: unknown[] = [], may = { value: true };
   for (const id of [IDS.ares, IDS.andoria])
     f.on("GET", "/v1/sessions/" + id + "/pane", () => {
       times.push(clock.now());
@@ -96,8 +98,8 @@ async function tabs(): Promise<Tabs> {
   };
   const screenIn = (lease: PaneLease, sessionId: string = IDS.ares, host: () => string | null = () => "hera"): PaneScreenModel =>
     new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => flow.call(endpoint), sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE, onFault }),
-      lease, sessionId, host, timeZone: "America/Los_Angeles", onFault });
-  return { f, clock, locks, channel, tab, screenIn, times, readOf, faults };
+      lease, sessionId, host, mayRead: () => may.value, timeZone: "America/Los_Angeles", onFault });
+  return { f, clock, locks, channel, tab, screenIn, times, readOf, faults, may };
 }
 
 // A viewer that records what it was told, in order, and keeps the signal it
@@ -710,7 +712,7 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     a.close();
 
     const pane = new PaneModel({ call: () => Promise.resolve({ type: "unsent" }), sessionId: IDS.ares, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE });
-    const planted = new PaneScreenModel({ pane, lease: tab(), sessionId: IDS.ares, host: () => "hera", timeZone: "America/Los_Angeles" });
+    const planted = new PaneScreenModel({ pane, lease: tab(), sessionId: IDS.ares, host: () => "hera", mayRead: () => true, timeZone: "America/Los_Angeles" });
     pane.state.set({ text: "kept", capturedAt: "yesterday", line: null });
     expect(planted.view.get()).toEqual({ turn: "away", drawn: { text: "kept", cut: false }, asOf: null, line: null, elsewhere: null });
     planted.close();
@@ -839,6 +841,51 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     expect(times.map((t) => t - T0)).toEqual([PANE_HANDOVER_MS, PANE_HANDOVER_MS + 2_000]);
     a.close(); await settle();
     expect([locks.held("pane"), clock.pending]).toEqual([FREE, 0]);
+  });
+
+  // X6 of the fix wave (m2): whether a pane may be read is core's to say,
+  // not the component's alone. While the page may show no text (`mayRead`:
+  // hidden, purged for idleness, the pairing ended), a view told that it is
+  // shown is as one told that it is hidden: it asks the lease for nothing, so
+  // holds no lock, and reads nothing. Show it here does nothing. And a grant
+  // that arrives while the page may no longer read is handed back: the view
+  // leaves the lease, so that no lock is held for a view that may not read.
+  it("aPaneOfAPageThatMayNotReadAsksForNothing", async () => {
+    const { clock, locks, tab, screenIn, times, may } = await tabs();
+    const asked = counted(locks.port()), a = screenIn(tab({ locks: asked.port }));
+    may.value = false;
+    a.setShown(true); await settle();
+    expect([a.view.get(), asked.asked(), locks.held(LOCK_PANE), times]).toEqual([AWAY, 0, FREE, []]);
+    await a.showHere(); await settle();
+    await clock.advance(10_000);
+    expect([a.view.get(), asked.asked(), locks.held(LOCK_PANE), times, clock.pending]).toEqual([AWAY, 0, FREE, [], 0]);
+    // The page may read again, and the screen tells the view so, as it does at each change of `shows`: it reads.
+    may.value = true;
+    a.setShown(true); await settle();
+    expect([a.view.get().turn, a.view.get().drawn, asked.asked(), locks.held(LOCK_PANE), times.length]).toEqual(["reading", { text: TEXT, cut: false }, 1, HELD, 1]);
+    // Reading, the page may read no longer and the view is told it is shown all the same: the text goes and the lock with it.
+    may.value = false;
+    a.setShown(true); await settle();
+    expect([a.view.get(), locks.held(LOCK_PANE), clock.pending]).toEqual([AWAY, FREE, 0]);
+    await clock.advance(10_000);
+    expect(times.length).toBe(1);
+
+    // A grant on its way when the page stops being allowed to read: the lock comes, and is let go at once, with nothing read.
+    const late = await tabs();
+    const b = late.screenIn(late.tab());
+    b.setShown(true);
+    late.may.value = false;
+    await settle();
+    expect([b.view.get(), late.locks.held(LOCK_PANE), late.times]).toEqual([AWAY, FREE, []]);
+    await late.clock.advance(10_000);
+    expect([late.times, late.clock.pending]).toEqual([[], 0]);
+    // Another view may then have the pane, with no one to take it from.
+    late.may.value = true;
+    const c = late.screenIn(late.tab());
+    c.setShown(true); await settle();
+    expect([c.view.get().turn, c.view.get().elsewhere, late.times.length]).toEqual(["reading", null, 1]);
+    c.close(); await settle();
+    expect(late.locks.held(LOCK_PANE)).toEqual(FREE);
   });
 
   // A read on its way when the view is hidden brings nothing back: its text

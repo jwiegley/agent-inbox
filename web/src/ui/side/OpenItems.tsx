@@ -146,8 +146,10 @@ export function useOpenItems(source: OpenItemsSource): OpenItemsHeld {
 
   // One list of panels for a session's own detail, on a clock of its own;
   // closed when another takes its place and when the screen goes. What a
-  // listener of its view or a watcher of its clock throws is reported as the
-  // page's own error, outside the drawing that told the clock of a move.
+  // listener of its view or a watcher of its clock throws is handed to the
+  // session's own fault path, outside the drawing that told the clock of a
+  // move: the page reports it by the error's name alone, since a message may
+  // hold what hera sent (C1.6).
   const panels = useMemo(() => new DetailPanels({
     session, now, timeZone,
     size: () => latest.current.size,
@@ -156,7 +158,7 @@ export function useOpenItems(source: OpenItemsSource): OpenItemsHeld {
     clearTimeout: (timer) => {
       if (typeof timer === "number") window.clearTimeout(timer);
     },
-    onFault: (error) => reportError(error),
+    onFault: (error) => session.fault(error),
   }), [app, session, key, now, timeZone]);
   useEffect(() => () => panels.close(), [panels]);
   // The one write of a panel's that is under way, and what stands over the

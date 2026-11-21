@@ -1003,6 +1003,34 @@ describe("the plan's own cases", () => {
     expect([count(f, ARES), model.state.get().detailLines.size]).toEqual([6, 0]);
   });
 
+  // X6 of the fix wave (m4; C3.7 names the session a detail is of): a
+  // detail hera served that is of another session than the one asked for is
+  // no answer that could be read. Nothing of it is kept, under the id asked
+  // for or under its own: the detail's own line says the connection's line,
+  // what was held stays, and the next read that is the session's own takes
+  // the line away.
+  it("aDetailForAnotherSessionIsKeptOfNone", async () => {
+    const { f, clock, model } = await fleetFixture(), h = hera(f, clock), key = shownKey(session(IDS.ares));
+    // The first read of all brings another session's detail: nothing is held of either.
+    h.once(ARES, { status: 200, json: detailBody(IDS.andoria) });
+    await model.show(session(IDS.ares));
+    let state = model.state.get();
+    expect([state.sessionDetails.size, state.detailLines.get(key), state.line]).toEqual([0, OFFLINE_LINE, null]);
+    expect(JSON.stringify([...state.sessionDetails])).not.toContain(IDS.andoria);
+    // The session's own: kept, and the line gone.
+    await model.loadSession(IDS.ares);
+    state = model.state.get();
+    const own = state.sessionDetails.get(IDS.ares);
+    expect([own?.session.id, state.sessionDetails.size, state.detailLines.size]).toEqual([IDS.ares, 1, 0]);
+    // Another's again: what is held stays as it was, under the line.
+    h.once(ARES, { status: 200, json: detailBody(IDS.andoria) });
+    await model.loadSession(IDS.ares);
+    state = model.state.get();
+    expect([state.sessionDetails.get(IDS.ares) === own, state.sessionDetails.has(IDS.andoria), state.sessionDetails.size, state.detailLines.get(key)])
+      .toEqual([true, false, 1, OFFLINE_LINE]);
+    expect(count(f, ARES)).toBe(3);
+  });
+
   // A call that was never sent, and one dropped because the pairing ended,
   // say nothing of hera: nothing is kept, no line is shown, a digest's entry
   // goes so that John's next tap asks again, and no read follows a detail's,

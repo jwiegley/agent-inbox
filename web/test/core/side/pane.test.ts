@@ -401,6 +401,27 @@ describe("the plan's own cases", () => {
     stop.abort(); await run;
   });
 
+  // X6 of the fix wave (m4; C3.2 names the session a pane is of): a reply
+  // that hera took the read for, and that names another session than the one
+  // asked for, is no answer that could be read. Nothing of it is kept, under
+  // any session: the connection's line, the last text of the session's own
+  // left in place, and the next read at the 2 s.
+  it("aReplyForAnotherSessionIsKeptOfNone", async () => {
+    const { f, clock, pane, reads } = await paneFixture();
+    const others: Given = { status: 200, json: paneBody(IDS.andoria, "ANOTHER SESSION'S PANE") };
+    inOrder(f, PATH, [others, served("A"), others, served("B")]);
+    const stop = new AbortController(), run = pane.run(stop.signal); await settle();
+    expect(pane.state.get()).toEqual({ text: null, capturedAt: null, line: OFFLINE_LINE });   // the first reply is another's: nothing is held
+    await nextReadAfter(clock, reads, PANE_EVERY_MS);
+    expect(pane.state.get()).toEqual({ text: "A", capturedAt: AT, line: null });
+    await nextReadAfter(clock, reads, PANE_EVERY_MS);
+    expect(pane.state.get()).toEqual({ text: "A", capturedAt: AT, line: OFFLINE_LINE });        // the session's own text stays, under the line
+    expect(JSON.stringify(pane.state.get())).not.toContain("ANOTHER");
+    await nextReadAfter(clock, reads, PANE_EVERY_MS);
+    expect(pane.state.get()).toEqual({ text: "B", capturedAt: AT, line: null });
+    stop.abort(); await run;
+  });
+
   // The pre-flight's ruling E3: a call that was never sent, and one dropped
   // because the pairing ended, keep nothing, show no line and begin no
   // further read: the run ends there, with no wait.

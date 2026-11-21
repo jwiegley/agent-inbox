@@ -955,6 +955,10 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     // One list, one record of what stands over the detail and one of its writes, each the session's own detail's, each ended with the screen.
     expect(items.match(/new DetailPanels\(/g)).toHaveLength(1);
     expect(items).toContain("useEffect(() => () => panels.close(), [panels]);");
+    // X6 of the fix wave (m23): what the panels catch goes the session's own way, which reports an error by its name alone (faultReport of net/sync.ts). No
+    // screen writes an error whole to the console: its message may hold what hera sent (C1.6).
+    expect(items).toContain("onFault: (error) => session.fault(error),");
+    for (const text of [session, steward, topic, items, parts]) expect(text).not.toMatch(/reportError|console\./);
     expect(items).toContain("const over = useMemo(() => new ChatOver<HTMLElement>(session.purges, { prompt: () => null, cancel: () => undefined }), [session, key]);");
     expect(items).toContain("useEffect(() => () => over.gone(), [over]);");
     expect(items).toContain("const writes = useMemo(() => new BottomWrites(), [session, key]);");
@@ -1074,7 +1078,7 @@ async function paneTabs() {
   };
   const screenIn = (lease: PaneLease, sessionId: string = IDS.ares, host: () => string | null = () => "hera"): PaneScreenModel =>
     new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => flow.call(endpoint), sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE }), lease, sessionId, host,
-      timeZone: LA });
+      mayRead: () => true, timeZone: LA });
   return { clock, serve, tab, screenIn };
 }
 

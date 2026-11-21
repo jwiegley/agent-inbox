@@ -723,7 +723,9 @@ export class InboxSession {
     };
     const pane = new PaneModel({ call: (endpoint) => this.flow.call(endpoint), sessionId, sleep: this.sleep, offlineLine: () => this.offlineLine(),
       onFault: this.#fault });
-    const screen = new PaneScreenModel({ pane, lease: this.paneLease, sessionId, host, timeZone: this.#timeZone, onFault: this.#fault });
+    // It reads only while the page may show text, whatever its screen tells it.
+    const screen = new PaneScreenModel({ pane, lease: this.paneLease, sessionId, host, mayRead: () => this.#mayHoldText(), timeZone: this.#timeZone,
+      onFault: this.#fault });
     if (this.#closed) {
       screen.close();
       return screen;
@@ -1022,6 +1024,16 @@ export class InboxSession {
     this.#waits = [];
     for (const wait of waits) wait.go();
     return Promise.resolve();
+  }
+
+  // A fault of a screen's own model that stands on this session, a detail's
+  // panels' among them: handed to the session's own fault path, as what a
+  // listener of the session's throws is, so that the page reports it by the
+  // error's name alone and shows the `internal` fault (`faultReport` of
+  // net/sync.ts; app/inboxApp.ts). No screen writes an error to the console
+  // itself: its message may hold what hera sent (C1.6).
+  fault(error: unknown): void {
+    this.#fault(error);
   }
 
   // Whether the page may hold Positron text now: while it is visible, not from an idle purge until John's next input, and never once the session is closed.

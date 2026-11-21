@@ -2,7 +2,9 @@
 // the screen draws of the pane's model, and whose turn it is to read. The
 // model reads only while this view's tab holds the lock `pane` for it
 // (paneLease.ts): a view that is not shown, or that another view reads in
-// place of, reads nothing and keeps no text.
+// place of, reads nothing and keeps no text. Nor does one whose page may
+// show no text (`mayRead`), whatever a screen tells it: it asks the lease
+// for nothing, and hands back a grant that comes then.
 //
 // The turn:
 // - away: the view shows no pane. It is not on top, the page may not show
@@ -46,6 +48,9 @@ export interface PaneScreenView { turn: PaneTurn; drawn: PaneDrawn | null; asOf:
 // - sessionId: the session whose pane this is.
 // - host: the session's host as the page knows it now; null while it does
 //   not.
+// - mayRead: whether the page may show text now (the session's rule: the
+//   page visible, not purged for idleness, the pairing in force). While it
+//   says no the view reads nothing and holds no lock.
 // - timeZone: the IANA name of the zone the capture's time is drawn in.
 // - onFault: handed what a listener of `view` throws, so that no listener
 //   stops a turn, a hiding or a purge.
@@ -54,6 +59,7 @@ export interface PaneScreenDeps {
   lease: PaneLease;
   sessionId: string;
   host: () => string | null;
+  mayRead: () => boolean;
   timeZone: string;
   onFault?: (error: unknown) => void;
 }
@@ -78,10 +84,12 @@ export class PaneScreenModel implements PaneViewer {
   // Whether the screen is on top and the page may show text
   // (`session.shows`). Shown, the view enters the lease, once; not shown, it
   // leaves it, its text is forgotten and its turn is `away`. Telling it that
-  // it is shown while it is changes nothing.
+  // it is shown while it is changes nothing. A view told that it is shown
+  // while the page may show no text (`mayRead`) is told that it is not: the
+  // rule is this model's, whatever the screen that tells it reads.
   setShown(shows: boolean): void {
     if (this.#closed) return;
-    if (!shows) {
+    if (!shows || !this.#deps.mayRead()) {
       this.#away();
       return;
     }
@@ -92,13 +100,14 @@ export class PaneScreenModel implements PaneViewer {
 
   // Show it here: asks for the pane, from this tab's other view or from
   // another window (the lease's rule 3). Resolves as the lease's `takeOver`
-  // does, at once for a view that is not shown; it never rejects.
+  // does, at once for a view that is not shown and while the page may show
+  // no text, when nothing is asked; it never rejects.
   showHere(): Promise<void> {
-    if (this.#closed || !this.#shown) return Promise.resolve();
+    if (this.#closed || !this.#shown || !this.#deps.mayRead()) return Promise.resolve();
     return this.#deps.lease.takeOver(this);
   }
 
-  // The command that attaches a terminal to the session, for Copy; null while the session's host is not known.
+  // The command that attaches a terminal to the session, for Copy; null while the session's host is not known, and for a host no command is made of (attach.ts).
   attach(): string | null {
     const host = this.#deps.host();
     return host === null ? null : attachCommand(host, this.#deps.sessionId);
@@ -106,9 +115,16 @@ export class PaneScreenModel implements PaneViewer {
 
   // The lease's word: the pane is this view's to read until `signal` aborts,
   // the first read `firstWaitMs` from now. The run is started whatever a
-  // listener of the view does.
+  // listener of the view does. A grant that comes while the page may show no
+  // text is handed back: the view leaves the lease, so that no lock is held
+  // for a view that may not read, and it reads again only once it is told
+  // that it is shown.
   granted(signal: AbortSignal, firstWaitMs: number): void {
     if (this.#closed || !this.#shown) return;
+    if (!this.#deps.mayRead()) {
+      this.#away();
+      return;
+    }
     this.#turn = "reading";
     try {
       this.#draw();

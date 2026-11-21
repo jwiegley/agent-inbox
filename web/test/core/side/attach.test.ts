@@ -22,18 +22,36 @@
 // Those three run on macOS alone, as the Swift's do, where the three shells
 // are.
 //
+// Where a web test differs from the Swift's (X6 of W4's fix wave): a host
+// that holds a control character or a lone surrogate has no command at all
+// here, where the Swift's quoted it, since a terminal acts on pasted control
+// bytes before a shell reads the quotes. So the host `hera` with a newline
+// after it gives none, where the Swift's case has its quoted line, and the
+// host with a newline in it is no line the shells are handed. An id is as
+// the Swift's has it: C0.5 gives it hex digits and `-` alone, and the tests
+// that hand a newline in one hold the quoting only.
+//
 // Every character outside ASCII is written as its escape: "\u00e9" is an e
 // with an acute accent, "\u0301" the combining acute accent, and
 // "\u65e5\u672c" two characters of Japanese.
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { attachCommand } from "../../../src/core/side/attach";
+import { attachCommand as attachOrNone } from "../../../src/core/side/attach";
 import { IDS } from "../../support/fleetSamples";
 import { exists, readBytes, readText, removeDir, run, tempDir, writeText } from "../../support/node";
 
 // The Swift tests' session.
 const ID = "48d63b54-1793914207";
+
+// The command for `host` and `sessionId`, which the cases below read as a
+// text: the test fails where there is none, as for a host that holds a
+// control character (the last case of the contract's block holds those).
+function attachCommand(host: string, sessionId: string): string {
+  const command = attachOrNone(host, sessionId);
+  if (command === null) throw new Error("no command for the host " + JSON.stringify(host));
+  return command;
+}
 const ATTACH = "agent-deck session attach";
 
 // A shell, with the options that keep it from reading startup files.
@@ -68,8 +86,9 @@ const TERMINAL_IDS = [
 ];
 
 // Hosts: a plain one, then values that a shell reads as syntax, and the hosts that ssh reads as options unless `--` comes first.
+// None holds a control character: such a host has no command (aHostWithAControlCharacterOrALoneSurrogateHasNoCommand).
 const TERMINAL_HOSTS = [
-  "clio", "my box; injected", "$(injected)", "it's", "a'\u0301; injected; echo '", "*", "~", "x\ny", "caf\u00e9", "",
+  "clio", "my box; injected", "$(injected)", "it's", "a'\u0301; injected; echo '", "*", "~", "caf\u00e9", "",
   "-oProxyCommand=injected", "-v", "--", "-\u0301x",
 ];
 
@@ -204,7 +223,8 @@ describe("SideModelsContractTests.swift", () => {
     for (const host of ["Hera", "hera.local", "hera2", "xhera"])
       expect(attachCommand(host, ID), host).toBe("ssh -t " + host + " agent-deck session attach 48d63b54-1793914207");
     expect(attachCommand(" hera", ID)).toBe("ssh -t ' hera' agent-deck session attach 48d63b54-1793914207");
-    expect(attachCommand("hera\n", ID)).toBe("ssh -t 'hera\n' agent-deck session attach 48d63b54-1793914207");
+    // The Swift's has the quoted line for `hera` with a newline after it; here such a host has no command, local or not.
+    expect(attachOrNone("hera\n", ID)).toBeNull();
   });
 
   // A host or an id with anything but letters, digits, `.`, `_` and `-`
@@ -255,6 +275,40 @@ describe("SideModelsContractTests.swift", () => {
       expect(attachCommand("clio", word), "id " + word + " on another host").toBe("ssh -t clio " + ATTACH + " " + twice);
     }
     expect(attachCommand("caf\u00e9", "\u65e5\u672c")).toBe("ssh -t 'caf\u00e9' agent-deck session attach ''\\''\u65e5\u672c'\\'''");
+  });
+
+  // X6 of W4's fix wave (m26). A terminal reads pasted bytes before the
+  // shell parses the line: a control character inside the quotes is acted on
+  // at the paste, an end of a bracketed paste followed by an interrupt and a
+  // new line among them, whatever the quoting. So a host that holds one, or
+  // a lone surrogate, which is no character at all, has no command, and Copy
+  // is off as for a host that is not known. The contracts give a host no
+  // pattern, and no host of hera's catalog holds one.
+  it("aHostWithAControlCharacterOrALoneSurrogateHasNoCommand", () => {
+    const controls = ["\n", "\r", "\t", "\u0000", "\u0003", "\u001b", "\u001f", "\u007f", "\u0080", "\u009b", "\u009f", "\ud800", "\udfff"];
+    for (const control of controls) {
+      const name = "U+" + control.charCodeAt(0).toString(16);
+      for (const host of [control, "clio" + control, control + "clio", "cl" + control + "io", "hera" + control, "it's" + control])
+        expect(attachOrNone(host, ID), name + " in " + JSON.stringify(host)).toBeNull();
+    }
+    // The paste the review named: the end of a bracketed paste, an interrupt, and a line of its own.
+    expect(attachOrNone("clio\u001b[201~\u0003\ninjected", ID)).toBeNull();
+    // A low surrogate before a high one is two lone ones, and a high one at the end is alone.
+    expect([attachOrNone("a\udc00\ud800b", ID), attachOrNone("clio\ud83d", ID)]).toEqual([null, null]);
+    // Every control character there is, each alone in a host.
+    for (let code = 0; code <= 0x9f; code += 1) {
+      if (code >= 0x20 && code <= 0x7e) continue;
+      expect(attachOrNone("a" + String.fromCharCode(code) + "b", ID), "U+" + code.toString(16)).toBeNull();
+    }
+    // What stands either side of them is a character like any other, quoted where it is not plain: a space, a tilde, a no-break space, a pair of surrogates
+    // that is one character, and a quote.
+    expect(attachOrNone("a b", ID)).toBe("ssh -t 'a b' " + ATTACH + " " + ID);
+    expect(attachOrNone("a~b", ID)).toBe("ssh -t 'a~b' " + ATTACH + " " + ID);
+    expect(attachOrNone("a\u00a0b", ID)).toBe("ssh -t 'a\u00a0b' " + ATTACH + " " + ID);
+    expect(attachOrNone("a\ud83d\ude00b", ID)).toBe("ssh -t 'a\ud83d\ude00b' " + ATTACH + " " + ID);
+    expect(attachOrNone("it's", ID)).toBe("ssh -t 'it'\\''s' " + ATTACH + " " + ID);
+    // The id is not judged so: C0.5 gives it hex digits and `-`, and one that held more would be quoted, as the cases above hold.
+    expect(attachOrNone("clio", "a\nb")).toBe("ssh -t clio " + ATTACH + " ''\\''a\nb'\\'''");
   });
 
   // A `'` followed by a combining mark is one character as a reader sees it,
