@@ -441,6 +441,20 @@ export async function holdPointer(page: Page, on: Locator, touch: boolean): Prom
   };
 }
 
+// The Chat of a permission dialog's item on screen where the router copy
+// takes no No, then chat (C1.2: an escape that the form offers and no route
+// carries): the button is there, titled `Chat` and no more, disabled, and
+// described by hera's reason, which stands under it; and the item's screen
+// holds no other escape with a reason, a permission dialog having no Reply
+// and no More.
+export async function chatNeedsThePane(page: Page): Promise<void> {
+  const chat = page.getByTestId("escape-chat"), reason = page.getByTestId("escape-reason");
+  await expect(chat).toHaveText("Chat");
+  await expect(chat).toBeDisabled();
+  await expect(reason).toHaveText("Needs the pane for now");
+  expect(await chat.getAttribute("aria-describedby")).toBe(await reason.getAttribute("id"));
+}
+
 // WebKit reports each select it draws as an inline style of its own making
 // (`style-src-attr`), though no source of the client writes a style: the
 // engine's doing, as Playwright's build of it has it, and a finding against

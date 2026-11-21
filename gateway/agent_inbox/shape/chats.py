@@ -21,6 +21,7 @@ result, and the session's title and `substate_detail`. None of it is pane text, 
 message's format is set here, `markdown` for the agent's and `plain` for John's, and is not left to `blank_message`'s
 default.
 """
+import hashlib
 import re
 
 from agent_inbox.clock import ts
@@ -50,6 +51,11 @@ _ANSWERED = ("ready", "done", "notice")
 BINDABLE = ("opening", "active")
 _WAITS = ("queue-prior", "queue-source", "queue-editor")  # the reasons R2 records for a received turn that waits (C8.4)
 _HOLDS = {"not-sent": "held_unsent", "uncertain": "held_uncertain", "no-reply": "held_no_reply"}  # R2's hold reasons
+# A hold that followed a send, as the director counts one (`held_before(sent=True)`; C8.4): a turn in one of these
+# states whose `hold` is not `_NEVER_SENT`, one with no kind on its row among them. `notice` is here the state of a
+# Discord turn's hold whose notice is still to post, which the director counts with the held ones.
+_HOLD_STATES = ("held", "notice")
+_NEVER_SENT = "not-sent"
 
 # §6.3, as the coordinator ruled on Task 22. A prose message breaks, whatever its punctuation, at a blank line, before a
 # list item (`- `, `* `, `+ `, `<n>. `) and before a blockquote, and around a heading and a table row, each of which is
@@ -317,6 +323,14 @@ def _folded(text: str) -> str:
     return " ".join(text.split())
 
 
+def shown_digest(event: str, context: str) -> str:
+    """The digest that the director gives the message it shows for the hold of the turn `event`, whose words are
+    `context` as the director wrote them (`show_current`; C8.3): the first 16 hex characters of SHA-256 over the
+    event, a line feed and the words, in UTF-8. A `shown` row's `digest` is that of the turn it was shown for, so the
+    row of a hold is known by it, and by nothing else that the store keeps."""
+    return hashlib.sha256(f"{event}\n{context}".encode()).hexdigest()[:16]
+
+
 def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[Row]:
     """The rows of `discussion` that make a message of its chat, oldest first (C8.3, "Later messages and messages
     shown after a hold"); `turns` are that discussion's, of any age, and a turn of another is not read.
@@ -348,13 +362,24 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
     a thread"), one posted in another channel or one whose post in the thread Discord does not hold yet: the
     director moves a discussion from the main channel to a thread and counts a question by its post in the thread
     alone, so the message shown there after a hold is the one that a reply can be put to, whatever it repeats, and
-    it makes its message for Send again to name."""
+    it makes its message for Send again to name.
+
+    And a shown row always makes its message, whatever it repeats, where it is the message shown for a hold that
+    followed a send, the recovery post (C8.3, "The message shown for a hold after a send always joins the chat"):
+    its `digest` is `shown_digest` of its own words and the event of a turn of the discussion, among `turns`, that
+    is `held`, or `notice`, with a `hold` other than `not-sent`, as the director counts such a hold. After that hold
+    the director types a reply from the inbox only where it names that message or a newer one (C8.4), so the chat
+    must hold it for the app to draw and name. A hold before which nothing was typed keeps the rule above: its
+    shown row makes none where it repeats the message before it. The recovery post that made its message is the
+    message before each shown row after it, as every shown row that made one is."""
     cutoff = now - RETENTION_S
     counted = [row for row in discussion.rows if row.posted and _ROW_DIGEST.fullmatch(row.digest)]
     if not any(row.kind == "shown" and row.created >= cutoff for row in counted):  # no reply is sanitized for it
         return [row for row in counted if row.kind == "later" and row.created >= cutoff]
     replies = sorted((t for t in turns if t.discussion == discussion.id and _reply_text(t)),
                      key=lambda t: (t.created, t.event))
+    sent_holds = [t.event for t in turns
+                  if t.discussion == discussion.id and t.state in _HOLD_STATES and t.hold != _NEVER_SENT]
     # Each message that the chat shows of the discussion, in the chat's order, a shown row's joining as it is made:
     # (its time, its request, its words as the director wrote them, the director's name of an opening or an answer).
     before = [(discussion.created, discussion.request, discussion.context, f"opening:{discussion.id}"),
@@ -367,7 +392,8 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
             if earlier:
                 _, request, words, name = earlier[-1]  # the stable sort leaves the last of equal times last
                 if (request == row.request and _folded(words) == _folded(row.context)
-                        and name not in discussion.elsewhere):
+                        and name not in discussion.elsewhere
+                        and not any(shown_digest(event, row.context) == row.digest for event in sent_holds)):
                     continue
             before.append((row.created, row.request, row.context, None))
         made.append(row)

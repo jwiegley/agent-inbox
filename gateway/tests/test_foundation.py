@@ -435,9 +435,10 @@ def test_config_takes_every_key_it_lists(tmp_path):
     assert load_config("prod", state_dir=tmp_path).factor_helper_sha256 == "a" * 64
     keys = set(tomllib.loads((tmp_path / "gateway.toml").read_text()))
     # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's, which are whole or
-    # absent together and have their own tests below (C7.6), and the web mode's three, which stand only with
-    # `listen = "loopback"` and have theirs in tests/test_web_config.py (C0.7)
-    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - set(WEB_KEYS)
+    # absent together and have their own tests below (C7.6), and the web mode's three and web push's `push_contact`,
+    # which stand only with `listen = "loopback"` and have theirs in tests/test_web_config.py (C0.7) and
+    # tests/test_push_config.py (C7.10)
+    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - set(WEB_KEYS) - {"push_contact"}
 
 def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "COMMANDS", {})
@@ -731,8 +732,8 @@ def test_an_option_without_the_five_is_refused(tmp_path, option):
 @pytest.mark.parametrize("key, value", [
     ("ha_host", '"homeassistant.local"'), ("ha_host", '"0.0.0.0"'), ("ha_secret_sha256", '"FC69"'),
     ("ha_secret_sha256", f'"{"G" * 64}"'), ("ha_user_id", '""'), ("ha_user_id", '"a b"'), ("ha_user_id", f'"{"a" * 65}"'),
-    ("ha_watch_id", f'"{"w" * 65}"'), ("ha_watch_id", '"a\\tb"'), ("ha_watch_id", "7"), ("ha_iphone", '"7C1E2B9A40D3"'),
-    ("ha_iphone", '"ha"'), ("ha_webhook_pin", '"abcd"'), ("ha_webhook_http", '"true"'), ("ha_webhook_http", "1"),
+    ("ha_watch_id", f'"{"w" * 65}"'), ("ha_watch_id", '"a\\tb"'), ("ha_watch_id", "7"), ("ha_iphone", '" phone"'),
+    ("ha_iphone", '""'), ("ha_webhook_pin", '"abcd"'), ("ha_webhook_http", '"true"'), ("ha_webhook_http", "1"),
     ("ha_host", "7"), ("ha_secret_sha256", "7"), ("ha_secret_sha256", f'"{"a" * 64}\\n"'), ("ha_user_id", "7"),
     ("ha_user_id", '"abc\\n"'), ("ha_watch_id", '"a\\u0085b"'), ("ha_iphone", "7"), ("ha_iphone", '"7c1e2b9a40d3\\n"'),
     ("ha_webhook_pin", "7"), ("ha_webhook_pin", f'"{"AB" * 32}"')])
@@ -741,6 +742,34 @@ def test_a_value_out_of_form_is_refused_by_its_keys_name(tmp_path, key, value):
     for env in ("prod", "dev"):
         with pytest.raises(ValueError, match=rf"gateway\.toml: {key} "):
             cfg_of(tmp_path, BASE + "\n".join(lines) + "\n", env)
+
+
+# John's decision of 2026-11-17: `ha_iphone` names the phone by its device id, as it did, or by the name of its
+# pairing, so that a browser paired again under the name needs no change of gateway.toml. A value in a device id's
+# form is an id; any other is a name, held to what `agent-inbox pair --name` would keep of it.
+@pytest.mark.parametrize("value", ["phone", "Phone Safari", "7C1E2B9A40D3", "ha", "T\u00e9l\u00e9phone", "p" * 64])
+def test_ha_iphone_takes_a_pairings_name_as_pair_would_keep_it(tmp_path, value):
+    ha = cfg_of(tmp_path, BASE + FIVE.replace('ha_iphone = "7c1e2b9a40d3"', f'ha_iphone = "{value}"')).ha
+    assert (ha.iphone, ha.phone_name) == (value, value)
+    assert cfg_of(tmp_path, BASE + FIVE).ha.phone_name is None      # a device id is no name
+
+
+@pytest.mark.parametrize("value, reason", [
+    ("", "which holds something visible"), ("\u200b", "which holds something visible"),
+    ("p" * 65, "of at most 64 characters"),
+    (" Pixel", "as agent-inbox pair --name would keep it"), ("Pixel ", "as agent-inbox pair --name would keep it"),
+    ("Phone  Safari", "as agent-inbox pair --name would keep it"),
+    ("Phone\tSafari", "as agent-inbox pair --name would keep it"),
+    ("Pix\u0007el", "as agent-inbox pair --name would keep it"),
+    ("7c1e2b9a40d3\n", "as agent-inbox pair --name would keep it"),
+    ("password: hunter2hunter2", "as agent-inbox pair --name would keep it")])
+def test_a_name_that_pair_would_not_keep_as_given_is_refused_by_the_keys_name_and_the_reason(tmp_path, value, reason):
+    written = json.dumps(value)                                     # a TOML basic string takes JSON's escapes
+    with pytest.raises(ValueError) as refused:
+        cfg_of(tmp_path, BASE + FIVE.replace('ha_iphone = "7c1e2b9a40d3"', f"ha_iphone = {written}"))
+    said = str(refused.value)
+    assert said == f"gateway.toml: ha_iphone must be a device id or a pairing's name {reason}"
+    assert value.strip() == "" or value.strip() not in said        # the value is never said
 
 
 # The last three are `ha_host`'s (the whole-branch review's triage, ruled must-fix): at setup John pastes five values

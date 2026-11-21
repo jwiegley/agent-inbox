@@ -1262,3 +1262,27 @@ describe("the questions a caller lists by a source of its own", () => {
     });
   });
 });
+
+// The review of the item-read mend, F1: the questions pinned over a chat are all before John, so a read of one that hera refuses for its rate, twice, says hera's line.
+describe("the questions pinned over a chat's composer: a read hera refused for its rate", () => {
+  it("aPinnedQuestionsReadRefusedTwiceSaysHerasLineAndIsNotAskedAgainByItself", async () => {
+    const limited = (waitS: number): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.",
+      args: { n: waitS }, retry_after_s: waitS } } });
+    const refusals = [limited(2), limited(1)];
+    f.on("GET", wholeOf(POLL), () => refusals.shift() ?? whole("c17-poll", "THE POLL'S CONTEXT"));
+    const chat = chatItem();
+    questions.refresh(chat, false);
+    await settle();
+    await clock.advance(2_000);
+    session.tick(clock.now());
+    await settle();
+    expect([readsOf(POLL), session.line.get()]).toEqual([2, "Too many requests: wait 1 s."]);
+    for (let second = 0; second < 10; second += 1) {
+      await clock.advance(1_000);
+      session.tick(clock.now());
+      questions.refresh(chat, false);
+      await settle();
+    }
+    expect(readsOf(POLL), "no timer and no drawing asks again").toBe(2);
+  });
+});

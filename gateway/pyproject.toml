@@ -2,7 +2,9 @@
 name = "agent-inbox-gateway"
 version = "0.1.0"
 requires-python = ">=3.14"
-dependencies = ["aiohttp", "cryptography"]
+# aiohttp has a floor: under 3.14.3 a connection whose request head never ends is not closed, and
+# tests/test_app.py::test_a_head_that_trickles_past_the_bound_is_closed fails; 3.14.5 passes (3.14.4 was not tried).
+dependencies = ["aiohttp>=3.14.5", "cryptography"]
 
 # The record of the development dependencies, which are installed by name (README.md): nothing installs this package.
 # jinja2 and PyYAML render the Home Assistant package, in `dev-fleet ha` and the tests; production imports neither.

@@ -25,6 +25,7 @@ if TYPE_CHECKING:  # the engine and the holds take a context, so their modules a
     from agent_inbox.health import Health
     from agent_inbox.holds import Holds
     from agent_inbox.notify.notifier import Notifier
+    from agent_inbox.notify.webpush import Vapid
     from agent_inbox.sources import Sources
 
 
@@ -81,7 +82,7 @@ class Context:
     ha_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
     ha_unsettled: dict[str, str] = field(default_factory=dict)
     # True once a production gateway in `loopback` mode took a request that carried no forwarded address (C0.7,
-    # CC-77), which the proxies before it never send: logged once, as `proxy.no_forwarded_address`, when it turns,
+    # CC-77), which hera's nginx before it never sends: logged once, as `proxy.no_forwarded_address`, when it turns,
     # and it stays so until the next start. A browser's own request, which carries `Sec-Fetch-Site` and no `Origin`
     # that is gateway.toml's `origin`, and a call of `/v1/ha/*` never turn it (`api.app._client`): a dropped header
     # shows at the client's first POST, and a GET alone shows nothing.
@@ -92,6 +93,10 @@ class Context:
     # The signed requests of each device, which `loopback` mode counts once a request is verified (C3.1, CC-77); in
     # `addresses` mode nothing is taken of it.
     device_requests: DeviceRequests = field(default_factory=DeviceRequests)
+    # Web push's key and its contact (C7.10, CC-87): what a browser subscribes under and what signs each push's
+    # token. None while web push is not configured: a browser's read of its subscription and its making of one
+    # then answer `push_off` (`api.push`).
+    vapid: Vapid | None = None
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

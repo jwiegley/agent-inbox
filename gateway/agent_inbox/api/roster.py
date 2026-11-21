@@ -47,7 +47,8 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         its failed refresh counts in the refresh notice no longer (the coordinator's ruling on Task 37, in 40c). A
         revocation at the terminal reaches neither the streams nor the presence: its device's presence goes stale within
         a minute, since a revoked device can report none. Where gateway.toml holds the notifier's configuration, the
-        revocation is told which device is its iPhone, whose nonces and queue go with it (C7.7)."""
+        revocation is told what names its iPhone, `ha_iphone`'s device id or pairing's name, whose nonces and queue
+        go with it (C7.7)."""
         target, by = request.match_info["device_id"], f"device:{request[DEVICE]['device_id']}"
         ha = ctx.cfg.ha
         with _refusal_recorded(ctx, request, "device-revoke", device_id=_named(target), by=by):

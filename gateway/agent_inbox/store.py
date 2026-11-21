@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "11"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 10. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 11. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -58,7 +58,14 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # accepted one, null until then, `response`, `router_id`, `prior`, `winner` and `ended_at`, and `capped`, 0 unless
 # C8.12's cap took the declaration's time-sensitivity. Version 10 adds the name that `agent-inbox pair` gives a web
 # device (C6.2), kept with its pairing code as `pair_codes.name`, last in its table: null for a code issued without
-# one, and in every row of a version 9 store. Version 11 is the push plan's.
+# one, and in every row of a version 9 store. Version 11 adds web push's three tables (C7.5; the web app's design,
+# 10.3), what a push device keeps for itself where Home Assistant has version 7's: `push_subscriptions`, one row for
+# each device whose browser has subscribed, with the push service's address for it, a bearer address that this column
+# alone holds, the browser's two keys, when the service last accepted a message for it, and the device's own outage;
+# `push_queue`, the messages still owed to each device, `ha_queue`'s columns from `tag` to `first_failed_at` with the
+# device before them and, after them, the number of the decision that made the row and whether its acceptance is to
+# count toward the day; and `push_cards`, what stands under each tag on each device, by the device and the tag. No
+# row of the three holds a word of an item.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -118,6 +125,15 @@ CREATE TABLE steward_lines (steward TEXT NOT NULL, q TEXT NOT NULL, line_sha256 
 CREATE TABLE declarations (id TEXT PRIMARY KEY, session_id TEXT, at REAL NOT NULL, verdict TEXT NOT NULL,
   reason TEXT, item_id TEXT, judged_at REAL NOT NULL, record TEXT, response TEXT, router_id TEXT,
   capped INTEGER NOT NULL DEFAULT 0, prior TEXT, winner TEXT, ended_at REAL);
+CREATE TABLE push_subscriptions (device_id TEXT PRIMARY KEY, endpoint TEXT NOT NULL, p256dh BLOB NOT NULL,
+  auth BLOB NOT NULL, created_at REAL NOT NULL, last_ok_at REAL, state TEXT NOT NULL,
+  outage_open INTEGER NOT NULL, failed_at REAL, ended_at REAL);
+CREATE TABLE push_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, tag TEXT NOT NULL,
+  what TEXT NOT NULL, level TEXT, line TEXT, wanted_at REAL NOT NULL, attempts INTEGER NOT NULL,
+  next_at REAL NOT NULL, first_failed_at REAL, decision INTEGER NOT NULL, counts INTEGER NOT NULL);
+CREATE TABLE push_cards (device_id TEXT NOT NULL, tag TEXT NOT NULL, item_id TEXT, level TEXT,
+  first_at REAL, last_at REAL, count INTEGER NOT NULL, result TEXT NOT NULL, closed_at REAL,
+  PRIMARY KEY (device_id, tag));
 """
 
 # What version 2 adds to a version 1 store: the rekey's two columns of `pair_codes`, as SCHEMA declares them. Task 10d
@@ -151,6 +167,11 @@ _ADDED_IN_9 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CRE
 # What version 10 adds to a version 9 store: the name kept with a pairing code, as SCHEMA declares it, last in its
 # table (`_migrate_from_9`).
 _ADDED_IN_10 = (("pair_codes", "name", "TEXT"),)
+# What version 11 adds to a version 10 store: web push's three tables, each statement as SCHEMA declares it, taken by
+# the table it makes and in SCHEMA's order (`_migrate_from_10`).
+_ADDED_IN_11 = tuple(statement.strip() for statement in SCHEMA.split(";")
+                     if any(f"CREATE TABLE {table} (" in statement
+                            for table in ("push_subscriptions", "push_queue", "push_cards")))
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -249,8 +270,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
     4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`), a version 6 store
     to version 7 (`_migrate_from_6`), a version 7 store to version 8 (`_migrate_from_7`), a version 8 store to
-    version 9 (`_migrate_from_8`) and a version 9 store to version 10 (`_migrate_from_9`), one step after another, in
-    the transaction that reads its version; a store of any other version is refused with a RuntimeError.
+    version 9 (`_migrate_from_8`), a version 9 store to version 10 (`_migrate_from_9`) and a version 10 store to
+    version 11 (`_migrate_from_10`), one step after another, in the transaction that reads its version; a store of any
+    other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -301,6 +323,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_8(db)
             if meta_get(db, "schema_version") == "9":
                 _migrate_from_9(db)
+            if meta_get(db, "schema_version") == "10":
+                _migrate_from_10(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -416,6 +440,16 @@ def _migrate_from_9(db: sqlite3.Connection) -> None:
     null, as a code issued without one has it (C6.2)."""
     _add_columns(db, _ADDED_IN_10)
     meta_set(db, "schema_version", "10")
+
+
+def _migrate_from_10(db: sqlite3.Connection) -> None:
+    """Bring a version 10 store to version 11, inside the caller's transaction: make web push's three tables of
+    `_ADDED_IN_11`, as SCHEMA declares them, then record version 11. Each begins empty: no browser subscribed before
+    the gateway served the calls that subscribe one (C7.10), so that a store of version 10 has no subscription, nothing
+    queued and no card to carry over. Its other rows are kept as they were."""
+    for statement in _ADDED_IN_11:
+        db.execute(statement)
+    meta_set(db, "schema_version", "11")
 
 
 def _kind_in_version_2(item: dict) -> str | None:
@@ -801,7 +835,11 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     `ha_arrivals` row go once the store no longer holds their item, the summary's row, which names none, staying. A
     declaration's row (C8.12) goes 30 days after its verdict, `judged_at`: a dropped one then, and an accepted one
     only once the item that it made or decorated is no longer open (`open_items`' reading), so that the record which
-    the shaper applies to an open item, and the id that keeps its file from being read again, last as long as it."""
+    the shaper applies to an open item, and the id that keeps its file from being read again, last as long as it. Of
+    web push's rows (C7.5), a `push_cards` row goes once the store no longer holds its item, as a `notifications` row
+    does, a device's summary row, which names none, staying; and every `push_cards` and `push_queue` row of a device
+    that has no `push_subscriptions` row goes, since nothing is owed to, and nothing stands on, a browser that is not
+    subscribed."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
@@ -831,6 +869,9 @@ def prune(db: sqlite3.Connection, now: float) -> int:
                    "OR item_id NOT IN (SELECT id FROM items WHERE stream IS NOT NULL "
                    "OR state IN (SELECT value FROM json_each(?))))",
                    (now - DECLARATIONS_KEPT_S, json.dumps(IN_FLIGHT_STATES)))
+        db.execute("DELETE FROM push_cards WHERE (item_id IS NOT NULL AND item_id NOT IN (SELECT id FROM items)) "
+                   "OR device_id NOT IN (SELECT device_id FROM push_subscriptions)")
+        db.execute("DELETE FROM push_queue WHERE device_id NOT IN (SELECT device_id FROM push_subscriptions)")
     return deleted
 
 

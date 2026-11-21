@@ -1,6 +1,7 @@
 // P10 and P5, read from the index as it is written: no translation invited,
-// one module script, nothing inline and nothing from another origin; and the
-// two theme-color metas of 9.1, which hold the tokens' two page colours.
+// one module script, nothing inline and nothing from another origin; the two
+// theme-color metas of 9.1, which hold the tokens' two page colours; and the
+// two links of 9.1, the manifest's and the touch icon's.
 import { describe, expect, it } from "vitest";
 import { parseTokens } from "../support/css";
 import { readText } from "../support/node";
@@ -17,7 +18,21 @@ describe("index.html (P10, P5)", () => {
     expect(scriptsOf(html)).toEqual(['<script type="module" src="/src/main.tsx">']);
     expect(html).toContain("<title>Inbox</title>");
     expect(scanHtml("index.html", html)).toEqual([]);
-    expect(html).not.toMatch(/<link\b/i);
+  });
+
+  // The foundation's index held no link at all. It holds two since the
+  // manifest (9.1): the manifest's and the touch icon's, in that order, each
+  // a path of the gateway's own origin, and no third in any case of its
+  // letters. A style sheet is the build's to link, and nothing is loaded ahead.
+  it("theIndexLinksTheManifestAndTheTouchIconAndNothingElse", () => {
+    const html = readText("index.html");
+    expect(html.match(/<link\b[^>]*>/g)).toEqual(['<link rel="manifest" href="/manifest.webmanifest">', '<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">']);
+    expect(html.match(/<link\b/gi)).toHaveLength(2);
+    expect(html.indexOf("<link")).toBeGreaterThan(html.indexOf("<head>"));
+    expect(html.lastIndexOf("<link")).toBeLessThan(html.indexOf("</head>"));
+    // A third link is found, whatever its case.
+    for (const planted of ['<link rel="stylesheet" href="/x.css">', '<LINK rel="icon" href="/icons/icon-192.png">'])
+      expect(html.replace("</head>", planted + "\n</head>").match(/<link\b/gi), planted).toHaveLength(3);
   });
 
   it("the two theme-color metas are the tokens' page colours (9.1, A2.2)", () => {
@@ -45,7 +60,7 @@ describe("index.html (P10, P5)", () => {
     ];
     // Each is found on the line it was planted at; a name on a line of its own is found from the white space before it.
     for (const [line, rule] of cases)
-      expect(scanHtml("index.html", planted(line)), line).toEqual([{ file: "index.html", line: 13, rule }]);
+      expect(scanHtml("index.html", planted(line)), line).toEqual([{ file: "index.html", line: 15, rule }]);
     expect(scanHtml("index.html", planted('<iframe SrcDoc="x">')).map((f) => f.rule)).toEqual(["iframe", "srcdoc"]);
     for (const line of ["<script>window.x = 1;</script>", "<SCRIPT>window.x = 1;</SCRIPT>", '<Script src="/x.js"></Script>'])
       expect(scriptsOf(planted(line)), line).toHaveLength(2);

@@ -923,7 +923,8 @@ def test_the_stores_read_only_opener_makes_no_store_and_writes_nothing(tmp_path)
         # amended for phase 2C: version 7 adds the notifier's tables
         # amended for phase 2D: version 8 adds steward_lines, and version 9 declarations
         # amended for the web plan: version 10 adds pair_codes.name
-        assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "10"
+        # amended for web push: version 11 adds the three push tables
+        assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "11"
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             db.execute("DELETE FROM items")
     with pytest.raises(sqlite3.OperationalError):

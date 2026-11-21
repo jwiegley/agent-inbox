@@ -43,9 +43,10 @@ from yarl import URL
 from agent_inbox import copycaps, routercopy
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
-from agent_inbox.config import LOOPBACK, Config, HaConfig, load_config, loopback_origin, parse_webhook
+from agent_inbox.config import (LOOPBACK, Config, HaConfig, load_config, loopback_origin, new_vapid_key_text,
+                                parse_webhook, vapid_key_of)
 from agent_inbox.context import Context
-from agent_inbox.devfleet import fake_cli, fleet
+from agent_inbox.devfleet import fake_cli, fakepush, fleet
 from agent_inbox.executors.discussion import delivery, turn_key
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.gitrepo import run_git
@@ -55,7 +56,10 @@ from agent_inbox.launch import LAUNCHER, data_dir
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.model import blank_item, blank_message
+from agent_inbox.notify import push
 from agent_inbox.notify.notifier import Notifier
+from agent_inbox.notify.pushcall import usable
+from agent_inbox.notify.webpush import Vapid, unb64u
 from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
 from agent_inbox.readers.catalog import Catalog, HostState
@@ -264,11 +268,12 @@ def version_2_store(path: Path, items: list[dict], now: float) -> Path:
     """A store at `path` as its schema's version 2 left it, holding `items` as the gateway wrote them then: the schema
     without the holds' two indexes that version 3 adds, the audit's that version 5 adds (Task 40c), the notifier's
     four tables, with the nonces' two indexes, that version 7 adds (phase 2C), the steward lines' table that
-    version 8 adds and the declarations' that version 9 adds (phase 2D), and each item, and the event that announced
-    it, without `native.kind` (`before_native_kind`), stored at `now` under `make_ctx`'s tag key. Closed before it
-    returns."""
+    version 8 adds and the declarations' that version 9 adds (phase 2D), web push's three tables that version 11 adds,
+    and each item, and the event that announced it, without `native.kind` (`before_native_kind`), stored at `now`
+    under `make_ctx`'s tag key. Closed before it returns."""
     later = ("CREATE INDEX holds_", "CREATE INDEX audit_op", "CREATE TABLE ha_", "CREATE INDEX ha_",
-             "CREATE TABLE notifications", "CREATE TABLE steward_lines", "CREATE TABLE declarations")
+             "CREATE TABLE notifications", "CREATE TABLE steward_lines", "CREATE TABLE declarations",
+             "CREATE TABLE push_")
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         db.row_factory = sqlite3.Row
         for statement in SCHEMA.split(";"):
@@ -607,9 +612,10 @@ def enrol(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -
     return device
 
 
-# The web mode (C0.7) as the tests have it: the origin that production's pages come by, Vulcan's address as hera sees
-# it, and the fixture bundle's id and its one script.
-WEB_ORIGIN = "https://inbox.vulcan.lan"
+# The web mode (C0.7) as the tests have it: the origin that production's pages come by; the address, as hera sees it,
+# of a further proxy in front of hera's own nginx, which production has none of (John's decision of 2026-11-18) and
+# which a test names in `forwarders` itself; and the fixture bundle's id and its one script.
+WEB_ORIGIN = "https://inbox.hera.lan"
 FORWARDER = "192.168.1.2"
 BUNDLE_ID = "ab" * 32
 ASSET = "app-0a1b2c3d.js"
@@ -641,42 +647,63 @@ def web_bundle(root: Path) -> Path:
 def as_loopback(ctx: Context, **over: object) -> Context:
     """Turn the context `ctx` to the web mode in place, and return it: its configuration with `listen = "loopback"`,
     `lan` and `wg` 127.0.0.1 and `web_root` the fixture bundle, made under the state directory's `dist`
-    (`web_bundle`); in production `origin` WEB_ORIGIN, the one origin a pairing may name, and `forwarders` FORWARDER
-    alone; in development `origin` the loopback origin of the context's port, the one origin likewise, and no
-    forwarder; then `over` applied to the configuration. The context's pin is None, a loopback gateway having no TLS
-    identity."""
+    (`web_bundle`); in production `origin` WEB_ORIGIN, the one origin a pairing may name; in development `origin` the
+    loopback origin of the context's port, the one origin likewise; in both no forwarder, hera's own nginx being the
+    one proxy, so that a test of a further proxy in front passes `forwarders=(FORWARDER,)`; then `over` applied to
+    the configuration. The context's pin is None, a loopback gateway having no TLS identity."""
     cfg = ctx.cfg
-    if cfg.env == "prod":
-        origin, forwarders = WEB_ORIGIN, (FORWARDER,)
-    else:
-        origin, forwarders = loopback_origin(cfg.port), ()
+    origin = WEB_ORIGIN if cfg.env == "prod" else loopback_origin(cfg.port)
     cfg = dataclasses.replace(cfg, listen="loopback", lan=LOOPBACK, wg=LOOPBACK,
                               web_root=web_bundle(cfg.state_dir / "dist"), origin=origin, origins=(origin,),
-                              forwarders=forwarders)
+                              forwarders=())
     ctx.cfg = dataclasses.replace(cfg, **over)
     ctx.pin = None
     return ctx
 
 
-def enrol_web(ctx: Context, sig: int = 1, name: str = "Phone Safari") -> str:
+def enrol_web(ctx: Context, sig: int = 1, name: str = "Phone Safari", *, confirm: bool = True) -> str:
     """A browser paired with the loopback context `ctx` (`as_loopback`) and confirmed at the terminal, both at the
     context's clock, so that it is active whatever the roster holds (C6.4). Its id. It pairs with the one key whose
     private scalar is `sig`, by a code issued with `name`, the terminal's name for it, naming the context's `origin`
-    as the page's and reporting no build. The store takes two `roster` events and two audit records."""
+    as the page's and reporting no build. The store takes two `roster` events and two audit records. Without
+    `confirm` the terminal has not confirmed it yet: it is `pending`, awaiting the terminal alone, with one event
+    and one record, until a test calls `pairing.confirm_pairing` for it."""
     now = ctx.clock.now()
     s = b64url(point_of(sig))
     body = {"code": issue_pair_code(ctx.db, ctx.cfg, None, now, name=name).code, "name": None, "platform": "web",
             "key_storage": "webcrypto", "roster_guard": "none", "sig_key": s, "roster_key": None,
             "origin": ctx.cfg.origin, "build": None, "rekey": None}
     device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, None, now)["device_id"]
-    confirm_pairing(ctx.db, device, now)
+    if confirm:
+        confirm_pairing(ctx.db, device, now)
     return device
 
 
 def forwarded(client: str) -> dict[str, str]:
-    """The `X-Forwarded-For` header as hera's nginx hands it on for a request of `client`'s that came through Vulcan:
-    the client's address, as Vulcan set it, and then Vulcan's own, FORWARDER, which hera's nginx appended."""
+    """The `X-Forwarded-For` header as hera's nginx, the one proxy, hands it on for a request of `client`'s that
+    sent none of its own: `client`'s address, which is that nginx's peer's, and nothing else."""
+    return {"X-Forwarded-For": client}
+
+
+def fronted(client: str) -> dict[str, str]:
+    """The header as hera's nginx hands it on for a request of `client`'s that came through a further proxy in
+    front, one that `forwarders` names: the client's address, as that proxy set it, and then the proxy's own,
+    FORWARDER, which hera's nginx appended."""
     return {"X-Forwarded-For": f"{client}, {FORWARDER}"}
+
+
+# The two set-ups of the web mode (C0.7), each as its `forwarders` and the header that a client's request arrives with
+# in it: hera's nginx alone, which is production's, and a further proxy in front of it.
+SET_UPS = (((), forwarded), ((FORWARDER,), fronted))
+
+
+PUSH_CONTACT = "mailto:push@example.invalid"  # a `push_contact` for tests: the VAPID `sub` (C7.10)
+
+
+def a_vapid() -> Vapid:
+    """A `Vapid` under a key made at this call and `PUSH_CONTACT`: no test holds a VAPID key that is written down.
+    It is not named `test_...`, so that no module that imports it collects it."""
+    return Vapid(vapid_key_of(new_vapid_key_text()), PUSH_CONTACT)
 
 
 async def until(done: Callable[[], object], timeout: float = 5.0, interval: float = 0.01) -> None:
@@ -1033,6 +1060,67 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
     if ctx.cfg.tmux_tmpdir is not None:
         ctx.cfg.tmux_tmpdir.mkdir()
     return ctx, posts
+
+
+# The browsers of `push_ctx`, each the scalar of its one key and the name the terminal gave it; the phone, which is
+# Home Assistant's device there and no browser of the list, pairs with the scalar 7.
+PUSH_BROWSERS = ((1, "Mac Safari"), (4, "iPad Safari"), (5, "Mac Chrome"), (6, "Mac Firefox"))
+
+
+def push_ctx(tmp_path: Path, *, ha: bool = False, browsers: int = 1) -> tuple[Context, list[dict], list[str]]:
+    """A context whose notifier has the push carrier, the list that Home Assistant's posts are recorded in, and the
+    ids of its subscribed browsers in the order made: a development context in the web mode with the fixture fleet
+    (`as_loopback` over `make_ctx`); `ctx.vapid`, a VAPID key made here (`a_vapid`); and `browsers` web devices, the
+    first of PUSH_BROWSERS (`enrol_web`), each subscribed with a subscription of the fleet's fake push service
+    (`fakepush.new_subscription`, `push.subscribe`), each a microsecond after the one before, which no timestamp
+    shows, so that the order made is the order of age, the order in which the push sender takes its devices.
+
+    With `ha`, one more web device, the phone's, which is not subscribed, and a configuration whose `ha` names it,
+    as `ha_ctx` makes one, with a webhook; without, no configuration for Home Assistant and no webhook. The store's
+    `ha_on_since` is a second before CTX_NOW and its `ha_on_device` the phone, or the word `push` without one, so
+    that the notifier was on, with those carriers, before anything the test stores.
+
+    `ctx.notifier` is a Notifier whose post to Home Assistant appends each body it is given, decoded, to the list and
+    accepts it, as `ha_ctx`'s does, and whose push sender posts to the fleet's fake with no socket (`fakepush.poster`),
+    at the context's clock: the fake opens each message with its subscription's keys and records it (`pushes`), and
+    a test makes it answer otherwise with `fakepush.answer_with`. No real push service is ever called."""
+    if not 0 <= browsers <= len(PUSH_BROWSERS):
+        raise ValueError(f"push_ctx has {len(PUSH_BROWSERS)} browsers at most")
+    ctx = as_loopback(make_ctx(tmp_path, "dev", with_fixture_fleet=True))
+    ctx.vapid = a_vapid()
+    devices = []
+    for n, (scalar, name) in enumerate(PUSH_BROWSERS[:browsers]):
+        devices.append(enrol_web(ctx, scalar, name))
+        made = fakepush.new_subscription(ctx.cfg)
+        push.subscribe(ctx.db, devices[-1], usable(made["endpoint"], ctx.cfg.env), unb64u(made["p256dh"]),
+                       unb64u(made["auth"]), ctx.clock.now() + n * 1e-6)
+    hook, on_with = None, "push"
+    if ha:
+        on_with = enrol_web(ctx, 7, "The phone")
+        ctx.cfg = dataclasses.replace(ctx.cfg, ha=HaConfig(
+            host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser", watch_id="dev-watch", iphone=on_with,
+            webhook_pin=None, webhook_http=True))
+        hook = parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32)
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
+        meta_set(ctx.db, "ha_on_device", on_with)
+    posts: list[dict] = []
+
+    async def record(body: bytes) -> None:
+        posts.append(json.loads(body))
+
+    sender = push.PushSender(ctx, ctx.vapid, post=fakepush.poster(ctx.cfg, ctx.clock))
+    ctx.notifier = Notifier(ctx, hook, post=record, push=sender)
+    return ctx, posts, devices
+
+
+def pushes(ctx: Context) -> list[tuple[str | None, dict]]:
+    """Each call that the fleet's fake push service answered 201 (`fakepush.calls`), oldest first, as the device it
+    went to and its payload in the clear. The device is the one whose subscription's endpoint ends in the call's
+    token, which is the fake's own; None for a call to a subscription that the store holds no more."""
+    devices = {row["endpoint"].rpartition("/")[2]: row["device_id"]
+               for row in ctx.db.execute("SELECT device_id, endpoint FROM push_subscriptions")}
+    return [(devices.get(call["token"]), call["payload"]) for call in fakepush.calls(ctx.cfg) if call["status"] == 201]
 
 
 def ha_step(ctx: Context, dt: float = 0) -> None:

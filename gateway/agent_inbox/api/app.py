@@ -1,6 +1,6 @@
 """The HTTP app (design §12.5, §12.7 checks 0 to 2; C3.1, C4): its listeners, its three middlewares and its calls.
 The listeners are gateway.toml's `listen` (C0.1, CC-76): in `addresses` mode two, each over TLS, on hera's address on
-the LAN and on WireGuard; in `loopback` mode one, plain HTTP on 127.0.0.1, behind the two proxies (C0.7).
+the LAN and on WireGuard; in `loopback` mode one, plain HTTP on 127.0.0.1, behind hera's own nginx (C0.7).
 
 Every request passes three middlewares, outermost first, and the first refusal ends it:
 - errors: a refusal (`GatewayError`) becomes C0.6's body; a request that no route takes is `not_found`; any other
@@ -127,7 +127,7 @@ SECURITY_HEADERS: dict[str, str] = {
 HSTS = "max-age=31536000"
 # The header a browser sets on every request it makes, which no page can change or take off: an intake call that
 # carries it is no call of Home Assistant's (`_ha_served`; C7.3, CC-82), and a request that carries it and no forwarded
-# address says nothing of the proxies, unless its `Origin` is the configured one (`_client`; C0.7).
+# address says nothing of hera's nginx, unless its `Origin` is the configured one (`_client`; C0.7).
 FETCH_SITE = "Sec-Fetch-Site"
 
 # C0.2 and C0.3: non-ASCII characters written as they are, and no NaN or Infinity.
@@ -145,7 +145,7 @@ def build_app(ctx: Context) -> web.Application:
     page's headers as it is prepared (`_headers`). In `addresses` mode no static route is registered, no bundle is
     read and no header is added."""
     # Each group of calls imports this module's helpers, so it comes in here.
-    from agent_inbox.api import builds, chats, ha, reads, roster, router, writes
+    from agent_inbox.api import builds, chats, ha, push, reads, roster, router, writes
     from agent_inbox.api import fleet as fleet_api
     if ctx.fleet is None:
         ctx.fleet = FleetCollector(ctx)
@@ -161,6 +161,7 @@ def build_app(ctx: Context) -> web.Application:
     app.add_routes(writes.routes(ctx))
     app.add_routes(chats.routes(ctx))
     app.add_routes(ha.routes(ctx))
+    app.add_routes(push.routes(ctx))
     if ctx.cfg.listen == "loopback":
         if ctx.bundle is None:
             ctx.bundle = static.load_bundle(ctx.cfg)
@@ -474,17 +475,19 @@ def _own_host(request: web.Request) -> bool:
 def _client(ctx: Context, request: web.Request) -> str:
     """The client's address of `request`, by which the caps count: in `addresses` mode its peer's, the header never
     read; in `loopback` mode the one `proxy.client_address` reads from the end of the `X-Forwarded-For` lines against
-    gateway.toml's `forwarders` (C0.7, CC-77). A request that carried no forwarded address is the direct way in to a
-    development gateway; in production the proxies send none such, so the first one turns `ctx.unforwarded` and is
-    logged, once, as `proxy.no_forwarded_address` with no field. Two such requests turn nothing and are not logged,
-    since neither says anything of the proxies, and each is answered and limited as any other, by its peer's address:
-    one that carries a `Sec-Fetch-Site` header, whatever its value and whatever it asks for, and does not name
-    gateway.toml's `origin` as its own, which is a browser on hera speaking for itself, the header being the browser's
-    own on every request it makes and none that a hop adds (`_spoke_for_itself`); and one of Home Assistant's calls,
-    `/v1/ha/*`, which the caps answer `not_found` (`_ha_served`) and which a page in a browser on hera can send at
-    will. Two requests latch as before: one with neither header, which a hop that dropped the forwarded header hands
-    on from a client that is no browser; and a browser's whose one `Origin` is the configured origin, which only a
-    request through the hops can be, so that a dropped header shows at the client's first POST."""
+    gateway.toml's `forwarders` (C0.7, CC-77), which is empty where hera's nginx is the one proxy, as in production,
+    so that the last entry, that nginx's word on its peer, is the client. A request that carried no forwarded address
+    is the direct way in to a development gateway; in production hera's nginx sends none such, in either set-up, so
+    the first one turns `ctx.unforwarded` and is logged, once, as `proxy.no_forwarded_address` with no field. Two such
+    requests turn nothing and are not logged, since neither says anything of hera's nginx, and each is answered and
+    limited as any other, by its peer's address: one that carries a `Sec-Fetch-Site` header, whatever its value and
+    whatever it asks for, and does not name gateway.toml's `origin` as its own, which is a browser on hera speaking
+    for itself, the header being the browser's own on every request it makes and none that a hop adds
+    (`_spoke_for_itself`); and one of Home Assistant's calls, `/v1/ha/*`, which the caps answer `not_found`
+    (`_ha_served`) and which a page in a browser on hera can send at will. Two requests latch as before: one with
+    neither header, which a hop that dropped the forwarded header hands on from a client that is no browser; and a
+    browser's whose one `Origin` is the configured origin, which only a request through hera's nginx can be, so that
+    a dropped header shows at the client's first POST."""
     peer = request.remote or ""
     if ctx.cfg.listen != "loopback":
         return peer
@@ -497,7 +500,7 @@ def _client(ctx: Context, request: web.Request) -> str:
 
 
 def _spoke_for_itself(ctx: Context, request: web.Request) -> bool:
-    """Whether `request` is a browser on hera speaking for itself, of which nothing about the proxies follows: it
+    """Whether `request` is a browser on hera speaking for itself, of which nothing about hera's nginx follows: it
     carries a `Sec-Fetch-Site` header, of any value, which a browser sets on every request it makes to a loopback
     address and no page can take off (C0.7, C7.3), and it is not the page of the production name that made it.
 
@@ -506,7 +509,7 @@ def _spoke_for_itself(ctx: Context, request: web.Request) -> bool:
     port that is the scheme's own (`config`), so no other spelling is compared; two lines, `null` and any other value
     are no match. A browser writes the header itself, on every POST among others, and no page under another origin
     can send that value: a page on hera has its own origin, and the client's page, served under the name alone, may
-    call nothing but its own origin (CSP). So such a request came through the hops, whatever it lacks.
+    call nothing but its own origin (CSP). So such a request came through hera's nginx, whatever it lacks.
 
     Two residues: a browser that sends no `Sec-Fetch-Site` is not told from a hop; and a browser's request that a hop
     handed on without the forwarded header, and that carries no `Origin`, as a GET of the page's own origin does not,
@@ -565,7 +568,7 @@ def _ha_served(ctx: Context, request: web.Request) -> bool:
     """Whether this gateway serves Home Assistant's calls to `request` (H0; CC-1, CC-82; C7.3, C7.6): never while
     gateway.toml holds no configuration for the notifier, in either mode; in `addresses` mode through the LAN's
     listener alone, so not through WireGuard's; and in `loopback` mode through the one listener there is, by which
-    Home Assistant's calls come as every other request does, through the two proxies (C0.7), but never to a request
+    Home Assistant's calls come as every other request does, through hera's nginx (C0.7), but never to a request
     that a page in a browser on hera could have made. The loopback listener is plain HTTP on 127.0.0.1, so such a
     page reaches it with a cross-site simple request, and the intake's first check counts toward the breaker. Two
     marks tell such a request, and either one refuses it here, before any check of the intake's:
@@ -573,9 +576,9 @@ def _ha_served(ctx: Context, request: web.Request) -> bool:
     - it carries a `Sec-Fetch-Site` header, whatever its value, which a browser sets on every request it makes and
       no page can take off, and which Home Assistant, the fake one among it, never sends: in production and in
       development alike;
-    - in production, it carries no `X-Forwarded-For` header: Home Assistant's calls always come through the two
-      proxies, and a page can add no such header to a simple cross-site request. Development keeps the direct way
-      in, by which the fleet's fake Home Assistant posts."""
+    - in production, it carries no `X-Forwarded-For` header: Home Assistant's calls always come through hera's
+      nginx, which writes it, and a page can add no such header to a simple cross-site request. Development keeps
+      the direct way in, by which the fleet's fake Home Assistant posts."""
     if ctx.cfg.ha is None:
         return False
     if ctx.cfg.listen != "loopback":
@@ -607,7 +610,7 @@ def _headers(ctx: Context) -> Callable[[web.Request, web.StreamResponse], Awaita
     async def headers(request: web.Request, response: web.StreamResponse) -> None:
         """For every response: each of SECURITY_HEADERS, set over whatever was there; `Strict-Transport-Security`
         HSTS where gateway.toml's `origin` is an `https` one and the request carried `X-Forwarded-For`, so came
-        through the proxies that end TLS, and not otherwise; `Cache-Control` as its handler set it for a static
+        through hera's nginx, which ends TLS, and not otherwise; `Cache-Control` as its handler set it for a static
         route's 200, and `no-store` for every other response; `X-Accel-Buffering: no` on a response of
         `text/event-stream`, so that no proxy holds a frame back; and no `Server` header, so that the page's origin
         names no version: aiohttp sets its own as it prepares the headers, before this hook runs, and it is taken

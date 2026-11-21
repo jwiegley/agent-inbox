@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { cleanHistoryState, pushedOver } from "../../../src/core/app/routes";
 import type { HistoryState, Route } from "../../../src/core/app/routes";
+import type { TagFound } from "../../../src/core/app/session";
 import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
 import { Cell } from "../../../src/core/observe";
 import { keyTargetOf } from "../../../src/core/side/detailScreens";
@@ -112,7 +113,7 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
   // A session as the function reads it: the fixture's fleet, with a chat for
   // every session hera is asked for; a tag for every chat, unless `tag` says
   // otherwise; and what was set on the line, pushed and asked, noted.
-  async function fixture(given: { tag?: (chatId: string) => Promise<string | null> } = {}) {
+  async function fixture(given: { tag?: (chatId: string) => Promise<TagFound> } = {}) {
     const { f, model } = await fleetFixture();
     scriptFleet(f);
     f.on("POST", "/v1/chats", { status: 200, json: { chat_id: CHAT, created: true } });
@@ -121,9 +122,9 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
     const session = {
       fleet: model, line: new Cell<string | null>(null), shows: new Cell<boolean>(true),
       heldChatPushed: new Cell<HeldChatReturn | null>({ itemId: "qna:2b3b5c56de32", chatId: "chat:1" }),
-      tagOf: (chatId: string): Promise<string | null> => {
+      tagOf: (chatId: string): Promise<TagFound> => {
         tagsAsked.push(chatId);
-        return given.tag === undefined ? Promise.resolve(TAG) : given.tag(chatId);
+        return given.tag === undefined ? Promise.resolve({ tag: TAG, line: null }) : given.tag(chatId);
       },
     };
     const push = (to: Route, state: JsonValue): void => void pushed.push([to, state]);
@@ -157,10 +158,14 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
     expect([s.session.line.get(), s.pushed, s.tagsAsked]).toEqual(["hera is restarting.", [], []]);
   });
 
+  // The line is the session's own for a path it could not have (`tagOf`): that the item opens when hera answers, or
+  // hera's own for a read it refused for its rate. Either is said as it stands, and nothing is pushed.
   it("aChatWhosePathCannotBeHadSaysThatItOpensWhenHeraAnswers", async () => {
-    const s = await fixture({ tag: () => Promise.resolve(null) });
-    await openFleetChat(s.session, s.target, () => "list", s.push);
-    expect([s.session.line.get(), s.pushed]).toEqual(["Offline: that item opens when hera answers.", []]);
+    for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
+      const s = await fixture({ tag: () => Promise.resolve({ tag: null, line }) });
+      await openFleetChat(s.session, s.target, () => "list", s.push);
+      expect([s.session.line.get(), s.pushed]).toEqual([line, []]);
+    }
   });
 
   // S11: a chat asked beside one screen never comes over another that John has opened meanwhile, nor once the Fleet's screen has gone.
@@ -170,9 +175,9 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
       let top: string | null = asked;
       await openFleetChat(s.session, s.target, () => top, s.push);
       expect(s.pushed, asked).toHaveLength(1);                             // nothing changed: it arrives
-      const again = await fixture({ tag: (): Promise<string | null> => {
+      const again = await fixture({ tag: (): Promise<TagFound> => {
         top = now;
-        return Promise.resolve(TAG);
+        return Promise.resolve({ tag: TAG, line: null });
       } });
       top = asked;
       await openFleetChat(again.session, again.target, () => top, again.push);
@@ -183,16 +188,16 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
 
   // The ruling E21's one test: the check is made with every wait behind it.
   it("aPageThatMayShowTextNoLongerOnceTheTagIsHadPushesNothing", async () => {
-    const s = await fixture({ tag: (): Promise<string | null> => {
+    const s = await fixture({ tag: (): Promise<TagFound> => {
       s.session.shows.set(false);
-      return Promise.resolve(TAG);
+      return Promise.resolve({ tag: TAG, line: null });
     } });
     await openFleetChat(s.session, s.target, () => "list", s.push);
     expect([s.pushed, s.session.line.get(), s.tagsAsked]).toEqual([[], null, [CHAT]]);
     // And one that may not show text while hera is asked, but may again by then, pushes.
-    const back = await fixture({ tag: (): Promise<string | null> => {
+    const back = await fixture({ tag: (): Promise<TagFound> => {
       back.session.shows.set(true);
-      return Promise.resolve(TAG);
+      return Promise.resolve({ tag: TAG, line: null });
     } });
     back.session.shows.set(false);
     await openFleetChat(back.session, back.target, () => "list", back.push);
@@ -208,9 +213,9 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
 describe("the item a detail's panel opens: the plan's own cases", () => {
   const ITEM = "qna:2b3b5c56de32", TAG = "0123456789abcdef", DETAIL = "session:" + IDS.ares;
 
-  function fixture(tag: (id: string) => Promise<string | null> = () => Promise.resolve(TAG)) {
+  function fixture(tag: (id: string) => Promise<TagFound> = () => Promise.resolve({ tag: TAG, line: null })) {
     const pushed: [Route, JsonValue][] = [], asked: string[] = [];
-    const session = { line: new Cell<string | null>(null), tagOf: (id: string): Promise<string | null> => {
+    const session = { line: new Cell<string | null>(null), tagOf: (id: string): Promise<TagFound> => {
       asked.push(id);
       return tag(id);
     } };
@@ -224,10 +229,13 @@ describe("the item a detail's panel opens: the plan's own cases", () => {
     expect([s.asked, s.session.line.get()]).toEqual([[ITEM], null]);
   });
 
+  // As for a chat: the session's own line for a path it could not have, hera's for a refused read among them, is said as it stands.
   it("anItemWhosePathCannotBeHadSaysThatItOpensWhenHeraAnswers", async () => {
-    const s = fixture(() => Promise.resolve(null));
-    await openPanelItem(s.session, ITEM, () => DETAIL, s.push);
-    expect([s.session.line.get(), s.pushed]).toEqual(["Offline: that item opens when hera answers.", []]);
+    for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
+      const s = fixture(() => Promise.resolve({ tag: null, line }));
+      await openPanelItem(s.session, ITEM, () => DETAIL, s.push);
+      expect([s.session.line.get(), s.pushed]).toEqual([line, []]);
+    }
   });
 
   it("anItemAskedOnOneScreenNeverComesOverAnother", async () => {
@@ -235,7 +243,7 @@ describe("the item a detail's panel opens: the plan's own cases", () => {
       let top: string | null = DETAIL;
       const s = fixture(() => {
         top = now;
-        return Promise.resolve(TAG);
+        return Promise.resolve({ tag: TAG, line: null });
       });
       await openPanelItem(s.session, ITEM, () => top, s.push);
       expect([s.pushed, s.session.line.get()], String(now)).toEqual([[], null]);

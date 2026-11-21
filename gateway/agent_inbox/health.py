@@ -76,8 +76,12 @@ if TYPE_CHECKING:  # the context names this module's Health, so it is imported o
 
 SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
 UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
+# C10.1's `notifier.push` while no device holds a push subscription (C7.10), and with no push sender at all.
+PUSH_OFF = {"state": "off", "devices": 0}
 # C10.1's `notifier` while the notifier is off: with no configuration for it, or an iPhone that is not active (C7.7).
-NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
+# Its `device` is null, Home Assistant's path naming none while it is off, and its `push` a copy of PUSH_OFF.
+NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal", "device": None,
+                "push": dict(PUSH_OFF)}
 RECONCILE_FROM = "reconcile_from"  # meta: when the gateway first checked its health, from which receipts count
 DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its local date, `YYYY-MM-DD`
 RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on, each day before it settled
@@ -518,7 +522,7 @@ def _web(ctx: Context) -> dict | None:
 
 def _proxy(ctx: Context) -> str | None:
     """C10.1's `proxy`: None in `addresses` mode, which reads no forwarded header; in `loopback` mode
-    `no_forwarded_address` once a production request has come without the header that the proxies always send (C0.7,
+    `no_forwarded_address` once a production request has come without the header that hera's nginx always sends (C0.7,
     CC-77; `Context.unforwarded`), until the next start, and `ok` otherwise."""
     if ctx.cfg.listen != "loopback":
         return None
@@ -615,7 +619,8 @@ class Health:
             "writes": {"enabled": not kill and not breaker["tripped"], "kill_switch": kill, "breaker": breaker,
                        "paused": switches.paused()},
             "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
-            "notifier": dict(NOTIFIER_OFF) if self.ctx.notifier is None else self.ctx.notifier.health(now),
+            "notifier": ({**NOTIFIER_OFF, "push": dict(PUSH_OFF)} if self.ctx.notifier is None
+                         else self.ctx.notifier.health(now)),
             "executors": _executors(db) if self._executors is None else dict(self._executors),
             "builds": _builds(db, self.ctx.cfg.env),
             "reconciliation": self._reconciliation,

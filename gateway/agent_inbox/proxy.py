@@ -1,26 +1,31 @@
-"""The client's address behind the two proxies (C0.7, CC-77; the web app's design, sections 4 and 5.6 row 6), what
-the limits count it by (`limit_key`), and whether a request names the loopback listener itself (`own_authority`).
+"""The client's address behind hera's nginx (C0.7, CC-77; the web app's design, sections 4 and 5.6 row 6), what the
+limits count it by (`limit_key`), and whether a request names the loopback listener itself (`own_authority`).
 
 In `loopback` mode every request reaches the gateway from hera's own nginx, so its peer is 127.0.0.1 and says nothing
-of who asked. The address is read from the `X-Forwarded-For` header instead, and from its end, because of how the two
-proxies write it:
+of who asked. The address is read from the `X-Forwarded-For` header instead, and from its end, because hera's nginx
+writes the end: it appends its own peer's address to what it was handed (`$proxy_add_x_forwarded_for`), or sets the
+header to that address alone (`$remote_addr`), and either way the last entry is its word on who connected to it, which
+no client can write. What stands before the last entry depends on the set-up, and gateway.toml's `forwarders` says
+which it is:
 
-- Vulcan's nginx sets the header to its own peer's address (`X-Forwarded-For $remote_addr`), replacing whatever the
-  client sent;
-- hera's nginx appends its own peer's address to what it was handed (`$proxy_add_x_forwarded_for`), and hands on what
-  stood before it as it stood.
+- One proxy, hera's nginx alone, which is production (John's decision of 2026-11-18: a virtual host on hera, and no
+  proxy on Vulcan). `forwarders` is empty, the last entry is the client, and nothing before it is read: where hera's
+  nginx appends, whatever stands there is the client's own text.
+- A further proxy in front of hera's nginx, on another machine. `forwarders` names that proxy's address as hera sees
+  it. The proxy sets the header to its own peer's address (`X-Forwarded-For $remote_addr`), replacing whatever the
+  client sent, and hera's nginx appends the proxy's. So where the last entry is one of `forwarders`, the entry before
+  it is that proxy's word on its own peer, which no client can write either, and it is the client. Everything further
+  from the end is the client's own text and is never read: a peer that reaches hera's nginx without the proxy and
+  sends a list of its own is still the last entry, its own address.
 
-So the last entry is always hera's nginx's word on who connected to it, and no client can write it. Where that is one
-of `forwarders`, Vulcan as hera sees it, the entry before it is Vulcan's word on its own peer, which no client can
-write either. Everything further from the end is the client's own text and is never read: a peer that reaches hera's
-route without Vulcan and sends a list of its own is still the last entry, its own address.
-
-What this cannot stop: a process on hera itself. It connects to the loopback listener as a loopback peer, as hera's
-nginx does, and writes the header as it likes, so it is whatever client it says (the design's 5.6, "H2 after the
-change"). Nor a process on a forwarder's machine: it reaches hera's route as that machine's nginx does, hera's nginx
-appends the forwarder's address to the list it sent, and the entry before that, its own text, is read as the client.
-The limits and the intake's source check that are by this address stop the machines other than hera and the
-forwarders, not a process on either.
+What this cannot stop: a process on hera itself, in either set-up. It connects to the loopback listener as a loopback
+peer, as hera's nginx does, and writes the header as it likes, so it is whatever client it says (the design's 5.6,
+"H2 after the change"). Nor, where `forwarders` names one, a process on a forwarder's machine: it reaches hera's nginx
+as that machine's proxy does, hera's nginx appends the forwarder's address to the list it sent, and the entry before
+that, its own text, is read as the client. The limits and the intake's source check that are by this address stop
+the machines other than hera and the forwarders, not a process on either. With one proxy the same holds of the
+machine the address names: every process on a machine comes from that machine's address, so the intake's source
+check, `ha_host`, is passed by any process on Home Assistant's machine, as it is in `addresses` mode.
 """
 import ipaddress
 import re
@@ -28,7 +33,7 @@ from collections.abc import Sequence
 
 from agent_inbox.config import HTTP_PORT, LOOPBACK
 
-FORWARDED = "X-Forwarded-For"  # the header's name, as both proxies write it
+FORWARDED = "X-Forwarded-For"  # the header's name, as hera's nginx and a proxy in front of it write it
 
 V6_PREFIX = 64  # the bits of an IPv6 address that the limits count a client by (`limit_key`)
 OWN_NAMES = (LOOPBACK, "localhost")  # the names a request may give the loopback listener by (`own_authority`)

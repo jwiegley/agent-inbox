@@ -24,7 +24,6 @@
 // has gone (openerMark, openerAmong).
 import type { HistoryState, Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
-import * as L from "../lines";
 import type { JsonValue } from "../wire/json";
 import type { FleetKeyTarget } from "./detailScreens";
 import { chatArrives } from "./keys";
@@ -131,8 +130,9 @@ export async function openFleetChat(session: Pick<InboxSession, "fleet" | "tagOf
     if (opened.line !== null) session.line.set(opened.line);
     return;
   }
-  const tag = await session.tagOf(opened.chatId);
-  if (tag === null) return session.line.set(L.offlineThatItemOpens);
+  const found = await session.tagOf(opened.chatId);
+  if (found.tag === null) return session.line.set(found.line);
+  const tag = found.tag;
   if (!chatArrives(asked, shownNow()) || !session.shows.get()) return;
   session.heldChatPushed.set(null);
   push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
@@ -149,8 +149,9 @@ export async function openFleetChat(session: Pick<InboxSession, "fleet" | "tagOf
 export async function openPanelItem(session: Pick<InboxSession, "tagOf" | "line">, itemId: string, shownNow: () => string | null,
   push: (to: Route, state: JsonValue) => void): Promise<void> {
   const asked = shownNow();
-  const tag = await session.tagOf(itemId);
-  if (tag === null) return session.line.set(L.offlineThatItemOpens);
+  const found = await session.tagOf(itemId);
+  if (found.tag === null) return session.line.set(found.line);
+  const tag = found.tag;
   if (!chatArrives(asked, shownNow())) return;
   push({ name: "item", tag }, { v: 1, item_id: itemId });
 }

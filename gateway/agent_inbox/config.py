@@ -1,5 +1,6 @@
 """Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6), the listener mode and the web mode's
-keys (C0.7), the tag key, and the notifier's configuration with its webhook's address (C7.6)."""
+keys (C0.7), the tag key, the notifier's configuration with its webhook's address (C7.6), and web push's, `push_contact`
+with the VAPID key (C7.10)."""
 import base64
 import ipaddress
 import os
@@ -13,7 +14,10 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric import ec
+
 from agent_inbox import ids
+from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
 
 PORTS = {"prod": 7443, "dev": 7444}  # CC-1: defaults, which `gateway.toml` may override
 STATE_DIRS = {"prod": "agent-inbox", "dev": "agent-inbox-dev"}  # under ~/.local/share
@@ -52,13 +56,13 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _PRIVATE_LAN = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
 # The listener mode (C0.1, C0.7): `addresses`, the default, is the two TLS listeners on `lan` and `wg`; `loopback` is
-# one plain HTTP listener on LOOPBACK at `port`, behind the two proxies, and the only mode that takes WEB_KEYS.
+# one plain HTTP listener on LOOPBACK at `port`, behind hera's own nginx, and the only mode that takes WEB_KEYS.
 LISTEN_MODES = ("addresses", "loopback")
 # The web mode's three keys, in the order in which a missing one is named: each stands only with `listen = "loopback"`.
 WEB_KEYS = ("origin", "web_root", "forwarders")
 LOOPBACK = "127.0.0.1"
 HTTPS_PORT, HTTP_PORT = 443, 80  # each scheme's own port, which a browser's origin never spells (`origin`)
-FORWARDERS_MOST = 4  # how many proxies' addresses `forwarders` may name
+FORWARDERS_MOST = 4  # how many proxies' addresses `forwarders` may name; none where hera's nginx is the one proxy
 # The development gateway's bundle where gateway.toml names none: the checkout's own build of the web client.
 DEV_WEB_ROOT = Path(__file__).resolve().parents[2] / "web" / "dist"
 # `origin`'s form, whole (C0.7): `https://`, a host and an optional port. The host is lowercase labels of 1 to 63
@@ -66,12 +70,22 @@ DEV_WEB_ROOT = Path(__file__).resolve().parents[2] / "web" / "dist"
 # port's range.
 _HOST_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HTTPS_ORIGIN = re.compile(rf"https://({_HOST_LABEL}(?:\.{_HOST_LABEL})*)(?::([1-9][0-9]{{0,4}}))?")
+# Web push's configuration (C7.10): `push_contact`, the VAPID `sub` that the push services see, with which web push is
+# on. Its form, whole: `mailto:` and one `@` with printable ASCII, no space, on each side of it; or `https://` and at
+# least one such character; PUSH_CONTACT_MOST characters at most.
+_PUSH_CONTACT = re.compile(r"mailto:[!-?A-~]+@[!-?A-~]+|https://[!-~]+")
+PUSH_CONTACT_MOST = 254
+# The VAPID key is no key of gateway.toml, as the webhook's address is none: the keychain's in production.
+VAPID_KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agent-inbox-vapid-key", "-w")
+VAPID_FILE = "vapid-key"  # the development gateway's, one line in its state directory, mode 0600
+# The key's text (C7.10): 43 characters of base64url, the 32 bytes of a P-256 private key's scalar.
+_VAPID_KEY = re.compile(r"[A-Za-z0-9_-]{43}")
 # The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
                   "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
-                  "listen", *WEB_KEYS})
+                  "listen", *WEB_KEYS, "push_contact"})
 
 
 @dataclass(frozen=True)
@@ -159,9 +173,15 @@ class HaConfig:
     secret_sha256: str  # the SHA-256 of Home Assistant's secret, in lowercase hex; the secret is never hera's
     user_id: str  # John's Home Assistant user id, the `user_id` of H3
     watch_id: str  # the Watch's `sourceDeviceID`; empty where no Watch is told apart
-    iphone: str  # the device id that John's iPhone has in the roster (C7.7)
+    iphone: str  # `ha_iphone` as written: the phone's device id in the roster, or its pairing's name (C7.6, C7.7)
     webhook_pin: str | None  # the SHA-256 of the SubjectPublicKeyInfo of Home Assistant's certificate, or none
     webhook_http: bool  # true says in so many words that the webhook is called over plain http
+
+    @property
+    def phone_name(self) -> str | None:
+        """The pairing's name by which `ha_iphone` names the phone (C7.6; John's decision of 2026-11-17), or None
+        where it names it by its device id: a value in a device id's form (C0.5) is an id, and any other a name."""
+        return None if ids.DEVICE_ID.fullmatch(self.iphone) else self.iphone
 
 
 @dataclass(frozen=True)
@@ -196,7 +216,8 @@ class Config(StatePaths):
     origin: str | None  # where printed links point (C0.7); None in `addresses` mode
     origins: tuple[str, ...]  # the origins a pairing may name, `origin` first; () in `addresses` mode
     web_root: Path | None  # the directory that holds the web client's bundle; None in `addresses` mode
-    forwarders: tuple[str, ...]  # the proxies whose word on a client's address is taken; () in `addresses` mode
+    forwarders: tuple[str, ...]  # the proxies before hera's nginx whose word on a client is taken; () with none
+    push_contact: str | None  # the VAPID `sub` (C7.10); None while web push is off
 
 
 def _setting(raw: dict, key: str, kind: type, default):
@@ -248,9 +269,7 @@ def _ha_config(raw: dict) -> HaConfig | None:
     watch_id = _setting(raw, "ha_watch_id", str, None)
     if len(watch_id) > 64 or any(unicodedata.category(char) == "Cc" for char in watch_id):
         raise ValueError("gateway.toml: ha_watch_id must be at most 64 characters, none of them a control")
-    iphone = _setting(raw, "ha_iphone", str, None)
-    if not ids.DEVICE_ID.fullmatch(iphone):
-        raise ValueError("gateway.toml: ha_iphone must be a device id, 12 characters of lowercase hex")
+    iphone = _phone(_setting(raw, "ha_iphone", str, None))
     return HaConfig(
         host=host,
         secret_sha256=secret_sha256,
@@ -260,6 +279,30 @@ def _ha_config(raw: dict) -> HaConfig | None:
         webhook_pin=_sha256_hex(raw, "ha_webhook_pin") if "ha_webhook_pin" in raw else None,
         webhook_http=_setting(raw, "ha_webhook_http", bool, False),
     )
+
+
+def _phone(value: str) -> str:
+    """`ha_iphone`'s value, held to its form (C7.6; John's decision of 2026-11-17): a device id (C0.5), which names
+    that device, or a pairing's name, which names the active device that carries it, the newest of several
+    (`pairing.phone`). A name is held to what `agent-inbox pair --name` would keep of it (`sanitize.pairing_name`,
+    and the pairing's own second pass of `sanitize`), so that it is compared with a device's name exactly as the
+    roster keeps one: one that would
+    be kept as nothing visible, as more than WEB_NAME_MOST characters, or otherwise than it is written here, a
+    control character or a space at either end or two together in it, names no browser that `pair` can make and is
+    refused by the key's name and the reason. The value is never said: at setup the notifier's values are pasted
+    side by side, and what stands in this one's place may be any of them."""
+    if ids.DEVICE_ID.fullmatch(value):
+        return value
+    kept = pairing_name(value)
+    if not kept:
+        reason = "which holds something visible"
+    elif len(kept) > WEB_NAME_MOST:
+        reason = f"of at most {WEB_NAME_MOST} characters"
+    elif sanitize(kept) != value:
+        reason = "as agent-inbox pair --name would keep it"
+    else:
+        return value
+    raise ValueError(f"gateway.toml: ha_iphone must be a device id or a pairing's name {reason}")
 
 
 def loopback_origin(port: int) -> str:
@@ -324,7 +367,9 @@ def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Pat
     ValueError says the form: an https origin, which in development may also be the gateway's own loopback origin,
     and which never spells its scheme's own port, refused by a line of its own (`_spells_its_schemes_port`); an
     absolute path once `~` is expanded, of which nothing is read here; and a list of unicast IPv4 addresses in their
-    canonical spelling, each once, 1 to FORWARDERS_MOST of them in production and none to that many in development.
+    canonical spelling, each once, none to FORWARDERS_MOST of them in production and in development alike. The empty
+    list is production's own where hera's nginx is the one proxy (John's decision of 2026-11-18), and production
+    still requires the key, so that `forwarders = []` is written on purpose and never the result of a line left out.
     `origins` is `origin`, and in development the loopback origin after it unless that is `origin` itself."""
     dev = env == "dev"
     if not dev:
@@ -342,13 +387,28 @@ def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Pat
     if web_root is None:
         raise ValueError("gateway.toml: web_root must be an absolute path")
     forwarders = raw.get("forwarders", [])
-    fewest = 0 if dev else 1
-    if not (isinstance(forwarders, list) and fewest <= len(forwarders) <= FORWARDERS_MOST
+    if not (isinstance(forwarders, list) and len(forwarders) <= FORWARDERS_MOST
             and all(_forwarder(entry) for entry in forwarders) and len(set(forwarders)) == len(forwarders)):
-        raise ValueError(f"gateway.toml: forwarders must be a list of {fewest} to {FORWARDERS_MOST} IPv4 addresses, "
-                         "each once")
+        raise ValueError(f"gateway.toml: forwarders must be a list of none to {FORWARDERS_MOST} IPv4 addresses, each "
+                         "once")
     origins = (origin, own) if dev and origin != own else (origin,)
     return origin, origins, web_root, tuple(forwarders)
+
+
+def _push_contact(raw: dict, loopback: bool) -> str | None:
+    """Web push's `push_contact` (C7.10), None where gateway.toml holds none: web push is then off. The key stands only
+    with `listen = "loopback"`, as the web mode's keys do, since only a web device subscribes. Its value is a
+    `mailto:` or an `https:` address in `_PUSH_CONTACT`'s form, PUSH_CONTACT_MOST characters at most; a ValueError
+    says the form and never the value, which is an address of John's."""
+    if "push_contact" not in raw:
+        return None
+    if not loopback:
+        raise ValueError('gateway.toml: push_contact stands only with listen = "loopback"')
+    contact = _setting(raw, "push_contact", str, None)
+    if len(contact) > PUSH_CONTACT_MOST or not _PUSH_CONTACT.fullmatch(contact):
+        raise ValueError("gateway.toml: push_contact must be a mailto: or an https: address of at most "
+                         f"{PUSH_CONTACT_MOST} characters")
+    return contact
 
 
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
@@ -360,7 +420,8 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
 
     `listen` chooses the mode (C0.1): under `addresses`, the default, `lan` and `wg` are required and each of
     WEB_KEYS is refused by its name; under `loopback` `lan` and `wg` are both LOOPBACK, whatever the file holds for
-    them, and the web mode's keys are read (`_web_mode`)."""
+    them, and the web mode's keys are read (`_web_mode`). `push_contact` is read after them, and stands under
+    `loopback` alone (`_push_contact`)."""
     paths = StatePaths.of(env, state_dir)
     state_dir = paths.state_dir
     with open(paths.config_path, "rb") as f:
@@ -380,6 +441,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
             if key in raw:
                 raise ValueError(f'gateway.toml: {key} stands only with listen = "loopback"')
         origin, origins, web_root, forwarders = None, (), None, ()
+    push_contact = _push_contact(raw, loopback)
     hosts = raw.get("positron_hosts", [])
     if not isinstance(hosts, list) or not all(isinstance(host, str) for host in hosts):
         raise ValueError("gateway.toml: positron_hosts must be a list of strings")
@@ -420,6 +482,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         origins=origins,
         web_root=web_root,
         forwarders=forwarders,
+        push_contact=push_contact,
     )
 
 
@@ -595,3 +658,65 @@ def load_webhook(cfg: Config, run=subprocess.run) -> Webhook | None:
                            "ha_webhook_http allows an IPv4 address in 10/8, 172.16/12 or 192.168/16"
                            + (", or in 127/8 for the development gateway" if cfg.env == "dev" else ""))
     return hook
+
+
+def new_vapid_key_text() -> str:
+    """A new VAPID key as its text (C7.10): a P-256 private key made here, its 32-byte scalar in 43 characters of
+    base64url. Nothing keeps it: `agent-inbox vapid new` prints it for John to store."""
+    scalar = ec.generate_private_key(ec.SECP256R1()).private_numbers().private_value
+    return base64.urlsafe_b64encode(scalar.to_bytes(32, "big")).rstrip(b"=").decode("ascii")
+
+
+def vapid_key_of(text: str) -> ec.EllipticCurvePrivateKey:
+    """The P-256 private key that `text` holds, as `new_vapid_key_text` writes one: exactly 43 characters of
+    base64url, the 32 bytes of a scalar from 1 to below the curve's order. Anything else is a ValueError that says
+    `not a VAPID key` and never the text: another length, a character outside the alphabet, padding, a scalar that
+    is no key's, and a second spelling of a scalar, with a padding bit set, so that a key has one text."""
+    if _VAPID_KEY.fullmatch(text) is None:
+        raise ValueError("not a VAPID key")
+    scalar = base64.urlsafe_b64decode(text + "=")
+    if base64.urlsafe_b64encode(scalar).rstrip(b"=") != text.encode("ascii"):
+        raise ValueError("not a VAPID key")
+    try:
+        return ec.derive_private_key(int.from_bytes(scalar, "big"), ec.SECP256R1())
+    except ValueError:  # zero, or the order and beyond
+        raise ValueError("not a VAPID key") from None
+
+
+def _keychain_vapid(run) -> str:
+    try:
+        # undecodable bytes become a character that the form refuses, rather than an error that carries them
+        done = run(list(VAPID_KEYCHAIN_ARGV), capture_output=True, text=True, errors="replace",
+                   timeout=KEYCHAIN_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("the keychain did not give up the VAPID key in time") from None
+    if done.returncode != 0:
+        raise RuntimeError("the keychain would not give up the VAPID key")
+    return done.stdout
+
+
+def _dev_vapid(path: Path) -> str:
+    """The text of the development gateway's `vapid-key`, which must grant nothing to the group or to others: the
+    mode is read from the file that was opened, before a byte of it is."""
+    try:
+        with open(path, "rb") as f:
+            if stat.S_IMODE(os.fstat(f.fileno()).st_mode) & 0o077:
+                raise RuntimeError(f"the development gateway's {VAPID_FILE} must be mode 0600")
+            return f.read().decode("utf-8", errors="replace")  # as above: bytes that are no text are out of form
+    except OSError as exc:
+        raise RuntimeError(f"the development gateway's {VAPID_FILE} cannot be read in its state directory: "
+                           f"{exc.strerror}") from None
+
+
+def load_vapid_key(cfg: Config, run=subprocess.run) -> ec.EllipticCurvePrivateKey | None:
+    """The VAPID key, read once at the start (C7.10): None with no `push_contact`, and nothing is then read; else the
+    login keychain's in production and the one line of `vapid-key`, mode 0600, in development. One final line break is
+    stripped, and what is left must be the key's text whole (`vapid_key_of`). A key that cannot be read or is out of
+    form is a RuntimeError, which stops the start: its sentence says what was wrong and never the key."""
+    if cfg.push_contact is None:
+        return None
+    text = _keychain_vapid(run) if cfg.env == "prod" else _dev_vapid(cfg.state_dir / VAPID_FILE)
+    try:
+        return vapid_key_of(text.removesuffix("\n").removesuffix("\r"))
+    except ValueError:
+        raise RuntimeError("the VAPID key is not 43 characters of base64url that hold a P-256 private key") from None

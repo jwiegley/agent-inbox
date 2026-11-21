@@ -397,6 +397,8 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(read).toMatchObject({ live: true, item: { id: POLL, context: item("c17-poll").context } });
     expect(sentTo(b.f, "GET", wholeOf(POLL))).toHaveLength(2);
 
+    // The copy that landed serves the next asker with no read (the ruling R1; below): a purge ends it, and hera is asked again.
+    b.session.purge();
     b.f.on("GET", wholeOf(POLL), { status: 404, json: refusal("unknown_item", "No such item.") });
     expect(await b.session.whole(POLL)).toEqual({ item: null, live: true });
     b.f.on("GET", wholeOf(POLL), { fail: true });
@@ -412,20 +414,20 @@ describe("one session for a pairing: the plan's own cases", () => {
 
   it("theTagOfAnItemIsTheSessionsTheCachesOrHeras", async () => {
     const b = await following();
-    expect(await b.session.tagOf(POLL)).toBe(POLL_TAG);
+    expect(await b.session.tagOf(POLL)).toEqual({ tag: POLL_TAG, line: null });
     // An item the cache holds, which the session has not been told of.
     const cached = sample(POLL, { id: "qna:0a0b0c0d0e0f", tag: "0a0b0c0d0e0f0a0b" });
     await b.cache.applyPage({ items: [cached], next: 1001, counts: COUNTS, health: null, roster: [], syncedAt: T0 }, await b.cache.stand());
     expect(b.session.stored(cached.id)).toBeNull();
-    expect(await b.session.tagOf(cached.id)).toBe("0a0b0c0d0e0f0a0b");
+    expect(await b.session.tagOf(cached.id)).toEqual({ tag: "0a0b0c0d0e0f0a0b", line: null });
     expect(b.f.requests).toEqual([]);
     b.f.on("GET", wholeOf("qna:e1e2e3e4e5e7"), { status: 200, json: { item: item("answered", { id: "qna:e1e2e3e4e5e7", tag: "67c00ae649a44b05" }) } });
-    expect(await b.session.tagOf("qna:e1e2e3e4e5e7")).toBe("67c00ae649a44b05");
+    expect(await b.session.tagOf("qna:e1e2e3e4e5e7")).toEqual({ tag: "67c00ae649a44b05", line: null });
     b.f.on("GET", wholeOf("qna:e1e2e3e4e5e8"), { fail: true });
-    expect(await b.session.tagOf("qna:e1e2e3e4e5e8")).toBeNull();
+    expect(await b.session.tagOf("qna:e1e2e3e4e5e8")).toEqual({ tag: null, line: "Offline: that item opens when hera answers." });
     // hera answers for another item than the one asked for: its tag is not this item's, and no path is written with it.
     b.f.on("GET", wholeOf("qna:e1e2e3e4e5e9"), { status: 200, json: { item: item("answered", { id: "qna:e1e2e3e4e5e7", tag: "67c00ae649a44b05" }) } });
-    expect(await b.session.tagOf("qna:e1e2e3e4e5e9"), "another id's item").toBeNull();
+    expect(await b.session.tagOf("qna:e1e2e3e4e5e9"), "another id's item").toEqual({ tag: null, line: "Offline: that item opens when hera answers." });
     expect(sentTo(b.f, "GET", wholeOf("qna:e1e2e3e4e5e9"))).toHaveLength(1);
   });
 
@@ -678,10 +680,12 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect((await b.session.whole(POLL)).item?.id).toBe(POLL);
     await settle();
     expect(b.mismatches).toEqual([POLL]);
+    // Each read below is hera's own: a purge ends the copy that landed, which would serve the asker with no read (the ruling R1).
+    b.session.purge();
     b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll") } });
     await b.session.whole(POLL);
     await settle();
-    expect(b.mismatches).toEqual([POLL]);
+    expect([b.mismatches, sentTo(b.f, "GET", wholeOf(POLL)).length]).toEqual([[POLL], 2]);
     // The rows' Positron text.
     b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), display_digest: wrong }] } });
     b.session.rowAppeared(POSITRON);
@@ -691,10 +695,11 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(b.mismatches).toEqual([POLL, POSITRON]);
     // While the check is off, as against a production gateway, nothing is told.
     on = false;
+    b.session.purge();
     b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll", { display_digest: wrong }) } });
     await b.session.whole(POLL);
     await settle();
-    expect(b.mismatches).toEqual([POLL, POSITRON]);
+    expect([b.mismatches, sentTo(b.f, "GET", wholeOf(POLL)).length]).toEqual([[POLL, POSITRON], 3]);
     // The item a link's tag names, which the page did not hold.
     const linked = await bench({ checkDigests: () => true });
     await live(linked);
@@ -2444,5 +2449,328 @@ describe("DialogAppContractTests.swift", () => {
     expect(b.session.shows.get()).toBe(false);
     b.session.setVisible(true);
     expect([b.session.shows.get(), b.session.holdsText]).toEqual([true, true]);
+  });
+});
+
+describe("one session for a pairing: one read of an item serves every asker (the ruling R1 of 2026-11-20)", () => {
+  // hera's answer to the whole read of the poll at `rev`.
+  const wholePoll = (rev: number): Scripted => ({ status: 200, json: { item: item("c17-poll", { rev }) } });
+  const reads = (b: Bench, id: string = POLL): number => sentTo(b.f, "GET", wholeOf(id)).length;
+  const REV = sample(POLL).rev;
+
+  it("twoAskersAtOnceAndAnAskerAfterTheReadLandedAreServedByOneRead", async () => {
+    const b = await following();
+    const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
+    // The item's screen and the questions pinned over a chat ask at one opening.
+    const first = b.session.whole(POLL), second = b.session.whole(POLL);
+    await settle();
+    g.open();
+    const [a, c] = await Promise.all([first, second]);
+    expect([a.item?.context, c.item?.context, a.live]).toEqual([item("c17-poll").context, item("c17-poll").context, true]);
+    expect(reads(b), "the read that was out served both").toBe(1);
+    // The screen made anew for the next opening asks again: nothing has said that the item changed.
+    expect((await b.session.whole(POLL)).item?.context).toBe(item("c17-poll").context);
+    expect(reads(b)).toBe(1);
+  });
+
+  it("theReadForAPathsTagServesTheScreenThatOpensOnIt", async () => {
+    const b = await following();
+    // A chat hera has just opened, of which the session holds no snapshot yet: its tag is read from hera, and then its screen asks for it whole.
+    const chat = item("c17-poll", { id: "chat:de0e0003-1794100000", tag: "0a0b0c0d0e0f0a0b" });
+    b.f.on("GET", wholeOf(chat.id), { status: 200, json: { item: chat } });
+    expect(await b.session.tagOf(chat.id)).toEqual({ tag: chat.tag, line: null });
+    expect((await b.session.whole(chat.id)).item?.id).toBe(chat.id);
+    expect(reads(b, chat.id), "the chat's item was read once at its opening").toBe(1);
+  });
+
+  it("anEventAboveTheCopyAMarkAndAResyncEachEndIt", async () => {
+    const b = await following();
+    // hera serves the item at the rev of the snapshot the session holds, and one above it where that snapshot is marked: the version that could not be read.
+    b.f.on("GET", wholeOf(POLL), () => {
+      const stored = b.session.stored(POLL);
+      return wholePoll((stored?.rev ?? REV) + (stored?.superseded === true ? 1 : 0));
+    });
+    await b.session.whole(POLL);
+    // The stream's frame of the item at the copy's own rev says nothing new.
+    await b.session.changed(frame(sample(POLL, { seq: 2001 })));
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(1);
+    // A later version of the item: the copy is read again, and the new one kept.
+    await b.session.changed(frame(sample(POLL, { seq: 2002, rev: REV + 1 })));
+    expect((await b.session.whole(POLL)).item?.rev).toBe(REV + 1);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(2);
+    // hera's latest word of the item could not be read: the item is marked, and its copy is not what hera holds.
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
+    expect((await b.session.whole(POLL)).item?.rev, "the copy read after the mark stands above the marked snapshot").toBe(REV + 2);
+    expect(reads(b)).toBe(3);
+    // A resync replaces what the session held.
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(3);
+    await b.session.changed(page(STREAM, { resynced: true }));
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(4);
+  });
+
+  it("heraNoLongerHeardThePageHiddenAndAPurgeEachEndEveryCopy", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    await b.session.whole(POLL);
+    // hera is lost and heard anew: an event may have been missed meanwhile.
+    b.session.connectionChanged("connecting", CONNECTION);
+    b.session.connectionChanged("live", CONNECTION);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(2);
+    // The page leaves the front, where every screen lets its copies go (C1.6; item/copies.ts), and comes back.
+    b.session.setVisible(false);
+    b.session.setVisible(true);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(3);
+    // A purge by itself.
+    b.session.purge();
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(4);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(4);
+  });
+
+  it("aCopyThatCameWhileHeraWasNotHeardIsNotKept", async () => {
+    const b = await following();
+    const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
+    const out = b.session.whole(POLL);
+    await settle();
+    b.session.connectionChanged("connecting", CONNECTION);
+    g.open();
+    expect(await out).toMatchObject({ live: false, item: { id: POLL } });
+    b.session.connectionChanged("live", CONNECTION);
+    await b.session.whole(POLL);
+    expect(reads(b), "the screen that took it reads again once hera is heard, and so does the session").toBe(2);
+  });
+
+  it("aWriteOfThisDeviceToTheItemEndsItsCopyAsItBeginsAndAsItIsAnswered", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    await b.session.whole(POLL);
+    const g = gate(b.f, "POST", answerOf(POLL), accepted(H, "answer", POLL));
+    const answer = b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await settle();
+    // While the answer is out the item is no longer what was read: an asker reads for itself.
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(2);
+    g.open();
+    await answer;
+    // And what was read while it was out is not kept past its answer.
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(3);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(3);
+  });
+
+  // The review of the mend, F4: hera's 409 `item_changed` by itself, apart from the write's own beginning and end.
+  it("heras409ItemChangedEndsACopyThatLandedAfterTheWriteWasAnswered", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    await b.session.whole(POLL);
+    const replyable = sample(POLL, { escapes: { ...sample(POLL).escapes, reply: { enabled: true, via: "router-text", reason: null } } });
+    b.f.on("POST", "/v1/items/" + POLL + "/reply", { status: 409, json: refusal("item_changed", "This item changed.") });
+    const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
+    const replied = b.session.flow.reply(show(replyable), "Strict, with the audit log on");
+    // hera has refused the Reply, and the flow reads the item again (C3.3): the write is over, and with it what the write itself ends.
+    await until(() => reads(b) === 2);
+    // An asker comes now, and its read is out beside the flow's.
+    const asker = b.session.whole(POLL);
+    await until(() => reads(b) === 3);
+    g.open();
+    expect((await asker).item?.id).toBe(POLL);
+    expect((await replied).type).toBe("refused");
+    await settle();
+    // The flow then told that the item changed: whatever the asker's read left is not the item as hera holds it.
+    await b.session.whole(POLL);
+    expect(reads(b), "the copy read while the refusal was being taken was ended by the telling").toBe(4);
+  });
+
+  // The review of the mend, F4: the snapshot the session holds stands against a copy, as against a screen's.
+  it("aCopyTheSessionsSnapshotStandsAgainstIsNotKept", async () => {
+    const b = await following();
+    // hera serves the item whole at a rev below the snapshot the stream brought: the asker has it, to judge as a screen does, and it is kept for no one.
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV - 1));
+    expect((await b.session.whole(POLL)).item?.rev).toBe(REV - 1);
+    await b.session.whole(POLL);
+    expect(reads(b), "a copy below the snapshot's rev").toBe(2);
+    // The snapshot is marked as superseded, and hera still serves the item at the snapshot's own rev: that copy would hide the mark.
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    expect((await b.session.whole(POLL)).item?.rev).toBe(REV);
+    await b.session.whole(POLL);
+    expect(reads(b), "a copy at the rev of a snapshot marked as superseded").toBe(4);
+  });
+
+  it("aPositronItemIsReadForEachAskerOnceItsReadHasLanded", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POSITRON), { status: 200, json: { item: fetchedPositron("SHARD CONTEXT WORDS") } });
+    const first = b.session.whole(POSITRON), second = b.session.whole(POSITRON);
+    expect([(await first).item?.withheld, (await second).item?.withheld]).toEqual([false, false]);
+    expect(reads(b, POSITRON), "a read on its way is shared").toBe(1);
+    await b.session.whole(POSITRON);
+    expect(reads(b, POSITRON), "its text is kept by the text cache alone, under its own rules").toBe(2);
+  });
+});
+
+describe("one session for a pairing: a read refused for its rate is asked once more (the ruling R2 of 2026-11-20)", () => {
+  // hera's refusal of a read past the device's 30 a minute, with the wait it asks.
+  const limited = (waitS: number): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.",
+    args: { n: waitS }, retry_after_s: waitS } } });
+  const reads = (b: Bench, id: string = POLL): number => sentTo(b.f, "GET", wholeOf(id)).length;
+  // The page's clock moved on by `ms`, and the tick of that moment.
+  const later = async (b: Bench, ms: number): Promise<void> => {
+    await b.clock.advance(ms);
+    b.session.tick(b.clock.now());
+    await settle();
+  };
+
+  it("aSecondRefusalEndsTheReadWithHerasLineForItsAskerAndNoThirdIsAsked", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), limited(2));
+    let read: { item: Item | null; live: boolean } | null = null;
+    void b.session.whole(POLL).then((came) => {
+      read = came;
+    });
+    await settle();
+    expect([read, reads(b), b.session.line.get()], "the asker waits hera's two seconds, and nothing is said yet").toEqual([null, 1, null]);
+    await later(b, 2_000);
+    // The second try was refused too: the read ends, hera was heard, and the asker is given hera's own words to say
+    // where John is looking at what it asked for; the session says nothing by itself (the review's F1).
+    expect(read).toEqual({ item: null, live: true, refused: "Too many requests: wait 2 s." });
+    expect([reads(b), b.session.line.get()]).toEqual([2, null]);
+    await later(b, 10_000);
+    expect(reads(b), "no third read follows by itself").toBe(2);
+    // Nothing was kept: the next asker, as the item opened again, asks hera, who has earned it a read by then.
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: item("c17-poll") } });
+    expect((await b.session.whole(POLL)).item?.id).toBe(POLL);
+    expect(reads(b)).toBe(3);
+  });
+
+  it("aWaitPastAFewSecondsIsNotWaitedOutAndHerasLineIsGivenAtOnce", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), limited(30));
+    expect(await b.session.whole(POLL)).toEqual({ item: null, live: true, refused: "Too many requests: wait 30 s." });
+    expect([reads(b), b.session.line.get()]).toEqual([1, null]);
+    await later(b, 30_000);
+    expect(reads(b)).toBe(1);
+  });
+
+  it("twoAskersOfOneOpeningShareTheReadAndItsOneSecondTry", async () => {
+    const b = await following();
+    const answers: Scripted[] = [limited(1), { status: 200, json: { item: item("c17-poll") } }];
+    b.f.on("GET", wholeOf(POLL), () => answers.shift() ?? { fail: true });
+    const first = b.session.whole(POLL), second = b.session.whole(POLL);
+    await settle();
+    await later(b, 1_000);
+    expect([(await first).item?.id, (await second).item?.id]).toEqual([POLL, POLL]);
+    expect([reads(b), b.session.line.get()], "one refused read and one after hera's wait, for both").toEqual([2, null]);
+  });
+
+  it("theTagOfAPathIsAskedForOnceMoreAndElseSaysWhyItCouldNotBeHad", async () => {
+    const b = await following();
+    // A chat hera has just opened, of which the session holds no snapshot: its screen opens on the path its tag writes.
+    const chat = item("c17-poll", { id: "chat:de0e0003-1794100000", tag: "0a0b0c0d0e0f0a0b" });
+    const answers: Scripted[] = [limited(1), { status: 200, json: { item: chat } }];
+    b.f.on("GET", wholeOf(chat.id), () => answers.shift() ?? { fail: true });
+    let found: { tag: string | null; line: string | null } | null = null;
+    void b.session.tagOf(chat.id).then((came) => {
+      found = came;
+    });
+    await settle();
+    expect(found).toBeNull();
+    await later(b, 1_000);
+    expect(found, "the screen opens a second later, and not never").toEqual({ tag: chat.tag, line: null });
+    expect(reads(b, chat.id)).toBe(2);
+    // hera refuses the second try too: the caller is given hera's line for the screen, and not the line of a device that is offline.
+    const other = "chat:de0e0004-1794100000";
+    b.f.on("GET", wholeOf(other), limited(2));
+    const refused = b.session.tagOf(other);
+    await settle();
+    await later(b, 2_000);
+    expect(await refused).toEqual({ tag: null, line: "Too many requests: wait 2 s." });
+    expect(reads(b, other)).toBe(2);
+    // hera not answering at all is the line it always was.
+    const unheard = "chat:de0e0005-1794100000";
+    b.f.on("GET", wholeOf(unheard), { fail: true });
+    expect(await b.session.tagOf(unheard)).toEqual({ tag: null, line: "Offline: that item opens when hera answers." });
+    expect(reads(b, unheard)).toBe(1);
+  });
+
+  it("aLinksTagIsAskedForOnceMoreAfterHerasWait", async () => {
+    const b = await bench();
+    await live(b);
+    const answers: Scripted[] = [limited(1), { status: 200, json: { item: item("c17-steward", { context: null }) } }];
+    b.f.on("GET", ITEMS, () => answers.shift() ?? { fail: true });
+    let opened: unknown = null;
+    void b.session.resolveTag(STEWARD_TAG).then((came) => {
+      opened = came;
+    });
+    await settle();
+    expect(opened).toBeNull();
+    await later(b, 1_000);
+    expect(opened).toEqual({ type: "item", id: STEWARD, tag: STEWARD_TAG });
+    expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(2);
+  });
+
+  // The review of the mend, F4: the read of a link's tag at both ends of the rule.
+  it("aLinksTagRefusedTwiceOrWithALongWaitOpensNothingAndIsNotAskedAThirdTime", async () => {
+    const b = await bench();
+    await live(b);
+    b.f.on("GET", ITEMS, limited(2));
+    let opened: unknown = "out";
+    void b.session.resolveTag(STEWARD_TAG).then((came) => {
+      opened = came;
+    });
+    await settle();
+    expect([opened, sentTo(b.f, "GET", ITEMS).length]).toEqual(["out", 1]);
+    await later(b, 2_000);
+    // What a link came to has no member for hera's line: it reads as a link whose item opens when hera answers.
+    expect([opened, sentTo(b.f, "GET", ITEMS).length]).toEqual([{ type: "offline" }, 2]);
+    await later(b, 10_000);
+    expect(sentTo(b.f, "GET", ITEMS), "no third read follows by itself").toHaveLength(2);
+    // A wait past a few seconds is not waited out.
+    b.f.on("GET", ITEMS, limited(30));
+    expect(await b.session.resolveTag("ffffffffffffff02")).toEqual({ type: "offline" });
+    await later(b, 30_000);
+    expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(3);
+  });
+
+  // The review of the mend, F3: no read is sent once the session has closed, the second try of a read that waited among them.
+  it("aSessionClosedDuringHerasWaitSendsNoSecondRead", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), limited(2));
+    const linked = "ffffffffffffff01";
+    b.f.on("GET", ITEMS, limited(2));
+    let read: unknown = "out", tag: unknown = "out", opened: unknown = "out";
+    void b.session.whole(POLL).then((came) => {
+      read = came;
+    });
+    void b.session.tagOf("chat:de0e0003-1794100000").then((came) => {
+      tag = came;
+    });
+    b.f.on("GET", wholeOf("chat:de0e0003-1794100000"), limited(2));
+    void b.session.resolveTag(linked).then((came) => {
+      opened = came;
+    });
+    await settle();
+    const before = b.f.requests.filter((request) => request.method === "GET").length;
+    expect([read, tag, opened, before], "three reads refused, each waiting hera's two seconds").toEqual(["out", "out", "out", 3]);
+    await b.session.close();
+    await settle();
+    expect(b.f.requests.filter((request) => request.method === "GET"), "nothing is asked of hera after the close").toHaveLength(before);
+    expect([read, tag, opened]).toEqual([{ item: null, live: false }, { tag: null, line: "Offline: that item opens when hera answers." }, { type: "offline" }]);
+  });
+
+  it("aWriteThatHeraRefusesForItsRateIsNotSentAgainByThisRule", async () => {
+    const b = await following();
+    b.f.on("POST", answerOf(POLL), { status: 429, json: { error: { code: "device_rate", reason: "Too many answers in a minute: wait a moment.", args: {}, retry_after_s: 2 } } });
+    const result = await b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await later(b, 5_000);
+    expect(result.type).toBe("refused");
+    expect(sentTo(b.f, "POST", answerOf(POLL)), "the answer went once; it is John's to give again").toHaveLength(1);
   });
 });

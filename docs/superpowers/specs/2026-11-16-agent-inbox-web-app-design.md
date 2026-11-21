@@ -2,6 +2,8 @@
 
 *Written 2026-11-16 for John and for the builder, and revised the same day for the builder's six questions; checked against the repository at main 30793d9. Its sources are kept beside it, in `docs/superpowers/research/2026-11-16-web/`: `web-app-decisions.md` (John's J13 to J20 and the coordinator's D1 to D11), `web-client-recon.md` ("the recon") and `builder-check.md` (the six questions that D12 to D17 answer). What it takes from the survey of how `*.vulcan.lan` names are served is Appendix A, so that the document stands alone in the repository. It replaces the client and its edges; the product is the one the approved design describes (`2026-11-07-agent-inbox-design.md`, "the design"; `2026-11-07-agent-inbox-contracts.md`, "the contracts", whose sections are C0.1, C6.2 and so on).*
 
+*Note of 2026-11-18. John decided that day (J39) that production is one proxy: a virtual host of hera's own nginx under `https://inbox.hera.lan`, with staging at `https://inbox-dev.hera.lan`, and no vhost on Vulcan. Wherever this document says `inbox.vulcan.lan`, `inbox-dev.vulcan.lan`, two hops, or Vulcan's nginx as part of the path, that decision stands in its place. What is true now is in the contracts' C0.7, in `gateway/README.md` under "The web mode", and in `docs/requests/2026-11-18-production-vhost-hera.md`. The text below is left as it was written.*
+
 **Marks.** **John**: his decision, by its number. **Call**: the coordinator's, D1 to D17, his to reverse. **Drafter**: a call made here to close a gap, E1 to E28, listed in section 16, his to reverse. A sentence with no mark states a fact and cites it. "(browser fact)" marks a statement about browsers that no file of the repository proves; section 13's spikes name the ones the design leans on. Paths: `gw/` is `gateway/agent_inbox/`, `core/` is `app/AgentInboxCore/Sources/AgentInboxCore/`. Nothing was run to write this, and no network was used.
 
 ## 1. In short
@@ -48,6 +50,8 @@
 - **`tools/inbox-declare`, the fleet's question instructions, the development fleet** and its stand-ins.
 
 ## 4. The system as it will run
+
+*Amended 2026-11-18.* **John** decided on 2026-11-18 that the service runs on hera and is reached by a virtual host there: "I want the agent-inbox service to run here on Hera, not on Vulcan, so it would be accessible using a virtual host here, such as https://inbox.hera.lan." So production is one proxy and not the two that this section draws: a virtual host `inbox.hera.lan` on hera's own nginx, which ends the browser's TLS, in front of the gateway on hera's loopback, and no proxy on Vulcan. The page's origin in production is `https://inbox.hera.lan`, staging's name is `inbox-dev.hera.lan`, and Home Assistant, which runs on Vulcan, calls `https://inbox.hera.lan/v1/ha/...` itself, so that hera's nginx sees Home Assistant's machine as its own peer. Wherever this section, section 5.6's rows 1 and 6, which hold `forwarders` and Vulcan's address, and Appendix A say what Vulcan's nginx does for the name, they now read of hera's nginx alone: `forwarders` is the empty list in production, the last entry of `X-Forwarded-For`, hera's nginx's word on its own peer, is the client, and `ha_host` is Home Assistant's address as hera's nginx sees it. A further proxy in front of hera's nginx remains possible and is what `forwarders` names, and for such a set-up the section reads as written. The contracts' C0.7, C7.3 and C7.6 state the rule as it now stands; nothing else below is rewritten.
 
 ```
  browser (Safari, Chrome; a tab or an installed app)

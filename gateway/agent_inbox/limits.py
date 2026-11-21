@@ -90,8 +90,8 @@ class TokenBucket:
 class AddressLimiter:
     """Requests per source address, counted before authentication (§12.7 check 0, SEC-17): `per_minute` a minute
     with bursts of `burst`, in a bucket for each address. The address is the peer's in `addresses` mode and the
-    client's, as the proxies forward it, in `loopback` mode (C0.7, CC-77), where it may be any address that reaches
-    the proxies and, from a process on hera, any address at all. So the buckets are kept bounded: when an address
+    client's, as hera's nginx forwards it, in `loopback` mode (C0.7, CC-77), where it may be any address that reaches
+    that nginx and, from a process on hera, any address at all. So the buckets are kept bounded: when an address
     that has no bucket arrives while there are BUCKETS_MOST or more, every bucket that is full again is dropped. A
     full bucket and no bucket limit alike, since a bucket is made full, so no address gains by the drop."""
 
@@ -109,7 +109,7 @@ class AddressLimiter:
 
 class DeviceRequests:
     """The signed requests of each device in `loopback` mode (C3.1, CC-77; the web app's design, 5.6 row 7):
-    DEVICE_PER_MINUTE a minute with bursts of DEVICE_BURST, in a bucket for each device. Behind the proxies an address
+    DEVICE_PER_MINUTE a minute with bursts of DEVICE_BURST, in a bucket for each device. Behind hera's nginx an address
     is what a header says, and a process on hera writes the header as it likes (C0.7); a device's key no header
     changes, so this is the limit that no header evades. `api.app` counts a request here once it is verified and its
     nonce taken, so that nothing but the device's own keys spends its requests. The buckets are kept in memory, one
