@@ -20,8 +20,9 @@
 // the Fleet's route it draws the Fleet's list and, from 1,100, the sidebar's
 // entries under Fleet, for the frame to place, and keeps for the pairing
 // what that list keeps between two drawings. And it draws the side screen
-// the entry in front names, a session's detail, a steward's or a topic, for
-// the frame to give the detail to, or for the item's screen to stand under.
+// the entry in front names, a session's detail, a steward's, a topic or a
+// session's pane, for the frame to give the detail to, or for the item's
+// screen to stand under.
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
@@ -53,6 +54,7 @@ import type { KeyFronted, KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { FleetNav } from "./side/FleetNav";
 import { FleetScreen } from "./side/FleetScreen";
+import { PaneScreen } from "./side/PaneScreen";
 import { SessionDetail } from "./side/SessionDetail";
 import { StewardDetail } from "./side/StewardDetail";
 import { TopicScreen } from "./side/TopicScreen";
@@ -357,20 +359,24 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} place={place} now={now} timeZone={timeZone} push={push} hidden={covered.value} layout={layout.value} keys={streamKeys} />
   );
   // The side screen the entry in front names (section 8), a session's
-  // detail, a steward's or a topic, around what is pinned under its bar. On
-  // the Fleet's route and the stream's the frame gives it the detail; on an
-  // item's route the item's screen draws it in its own place, and stays as
-  // it is beneath it. A screen it opens is pushed over it at the path the
-  // page stands at: on the Fleet's route as a row's screen is, so that the
-  // very screen in front gets no second entry, and over an item as the
-  // item's own screens are. The pane is not drawn here.
+  // detail, a steward's, a topic or a session's pane, around what is pinned
+  // under its bar. On the Fleet's route and the stream's the frame gives it
+  // the detail; on an item's route the item's screen draws it in its own
+  // place, and stays as it is beneath it. A screen it opens is pushed over
+  // it at the path the page stands at: on the Fleet's route as a row's
+  // screen is, so that the very screen in front gets no second entry, and
+  // over an item as the item's own screens are. The pane opens no screen;
+  // it is handed the item whose screen opened it, where the entry's state
+  // names one, of which the session reads the pane's host.
   const top = sideScreenOf(entry.value);
   const overHere = (state: JsonValue): void => {
     if (route.value.name === "fleet") push({ name: "fleet" }, state);
     else pushOver(state);
   };
-  const side = framed && session !== null && top !== null && top.type !== "pane" && ((pinned: ComponentChildren) => {
+  const side = framed && session !== null && top !== null && ((pinned: ComponentChildren) => {
     switch (top.type) {
+      case "pane":
+        return <PaneScreen key={topKey(top)} sessionId={top.sessionId} itemId={entry.value.item_id ?? null} session={session} onBack={back} pinned={pinned} keys={sideKeys} />;
       case "session":
         return <SessionDetail key={topKey(top)} id={top.id} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
           push={push} over={overHere} onBack={back} pinned={pinned} keys={sideKeys} />;

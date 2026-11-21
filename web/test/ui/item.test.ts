@@ -1,8 +1,8 @@
 // The item screen's parts (S6.1 to S6.4, S6.7 to S6.9; the look-and-feel
 // addendum, 3.2, 4.1, 4.4, 4.7 and 4.12): the bar and its menu, what scrolls,
-// Markdown as elements, the pinned panel and each answer bar, the screens a
-// later plan fills, the frame's place for the item, and the undo strip with
-// the frame's place for it (4.11). Each is a function of
+// Markdown as elements, the pinned panel and each answer bar, the frame's
+// place for the item, and the undo strip with the frame's place for it
+// (4.11). Each is a function of
 // its props that calls no hook, read through `expand`. The screen itself
 // keeps listeners and refs, and no test here can mount it: what it decides
 // is core's or plain code's, held by cases that run it (the model and its
@@ -42,7 +42,6 @@ import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
-import { Later } from "../../src/ui/item/Later";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
 import { Sheet } from "../../src/ui/item/Sheet";
@@ -579,19 +578,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
   });
 });
 
-describe("the screens a later plan fills, and the frame's place for the item (3.2)", () => {
-  it("aLaterScreenIsItsHeadingAndTheWayBackAndNoOtherWord", () => {
-    const backs: string[] = [];
-    const [later] = expand(Later({ view: "pane", heading: "Pane", back: "Close", onBack: () => backs.push("back"), pinned: h("p", { class: "notice" }) })) as [El];
-    expect([later.props.class, later.props["data-testid"], later.props["data-view"], textOf(later)]).toEqual(["item", "later", "pane", "Pane"]);
-    expect((later.children as El[]).map((el) => el.props.class)).toEqual(["bar", "notice", "scroll scroll--last"]);
-    const back = byTestId([later], "later-back");
-    expect([back.props["aria-label"], (back.children[0] as El).props["data-icon"]]).toEqual(["Close", "back"]);
-    press(back);
-    expect(backs).toEqual(["back"]);
-    expect([byTestId([later], "later-heading").tag, textOf(byTestId([later], "later-heading"))]).toEqual(["h1", "Pane"]);
-  });
-
+describe("the frame's place for the item (3.2)", () => {
   // The item's screen is the detail's whole: the frame draws no bar and no
   // scroller of its own there, and hands the screen what it pins in the one
   // pane under 700, and nothing beside a list, which has it.

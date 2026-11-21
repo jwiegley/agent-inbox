@@ -5,13 +5,17 @@
 // the sidebar's four entries; and where the frame places them. And the
 // screens pushed over another (S10.5, S10.6): a session's detail, a
 // steward's and a topic, each part as core made it, their open items as
-// panels in cards, and their write controls drawn waiting. Vitest runs
-// without a DOM: each component here is a function of its props that calls
-// no hook, drawn through test/support/vnode.ts, over the screen core makes
-// of the samples' fleets. What needs a browser is the end-to-end tests'.
+// panels in cards, and their write controls drawn waiting. And the pane's
+// screen (S6.9; the design, 7.8; the addendum, 4.14): its bar with Copy, the
+// one text in its box, the other-window line with Show it here, and where
+// the box stands against its foot. Vitest runs without a DOM: each
+// component here is a function of its props that calls no hook, drawn
+// through test/support/vnode.ts, over the screen core makes of the samples'
+// fleets. What needs a browser is the end-to-end tests'.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
-// "\u00B7" and the Stopped group's mark "\u203A".
+// "\u00B7", the Stopped group's mark "\u203A", a drawn control character
+// "\uFFFD" and a cut's ellipsis "\u2026".
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
 import type { InboxApp } from "../../src/core/app/inboxApp";
@@ -27,6 +31,10 @@ import type { StewardShown } from "../../src/core/side/detailScreens";
 import type { FleetModel } from "../../src/core/side/fleetModel";
 import { fleetScreen } from "../../src/core/side/fleetScreen";
 import type { FleetScreenModel } from "../../src/core/side/fleetScreen";
+import { PANE_DRAW_LINES, PaneModel } from "../../src/core/side/pane";
+import { PaneLease } from "../../src/core/side/paneLease";
+import { PaneScreenModel } from "../../src/core/side/paneScreen";
+import type { PaneScreenView } from "../../src/core/side/paneScreen";
 import { DetailPanels } from "../../src/core/side/panels";
 import type { DetailPanel } from "../../src/core/side/panels";
 import type { FleetRow } from "../../src/core/side/rows";
@@ -40,6 +48,8 @@ import { FleetNav } from "../../src/ui/side/FleetNav";
 import { FleetList } from "../../src/ui/side/FleetScreen";
 import { OpenItems } from "../../src/ui/side/OpenItems";
 import type { PanelHands } from "../../src/ui/side/OpenItems";
+import { PaneBodyDrawn, PaneFoot, PaneScreenDrawn } from "../../src/ui/side/PaneScreen";
+import type { PaneBodyDrawnProps, PaneScreenDrawnProps } from "../../src/ui/side/PaneScreen";
 import { SessionDetailDrawn } from "../../src/ui/side/SessionDetail";
 import type { SessionDetailDrawnProps } from "../../src/ui/side/SessionDetail";
 import { SessionRow } from "../../src/ui/side/SessionRow";
@@ -47,10 +57,13 @@ import { StewardDetailDrawn } from "../../src/ui/side/StewardDetail";
 import type { StewardDetailDrawnProps } from "../../src/ui/side/StewardDetail";
 import { TopicScreenDrawn } from "../../src/ui/side/TopicScreen";
 import { settle, TestClock } from "../support/clock";
-import { fleetFixture, scriptFleet } from "../support/fleetFixture";
-import { fleetBody, IDS, readsBody } from "../support/fleetSamples";
+import { fleetFixture, OFFLINE_LINE, scriptFleet } from "../support/fleetFixture";
+import { fleetBody, IDS, paneBody, readsBody } from "../support/fleetSamples";
 import { T0 } from "../support/keys";
-import { fixture, readText } from "../support/node";
+import { TestChannel, TestLocks } from "../support/locks";
+import { fixture, listFiles, readText } from "../support/node";
+import { refusal } from "../support/pages";
+import type { Answer } from "../support/scriptedFetch";
 import { bench, item, live, page, wholeOf } from "../support/session";
 import type { Bench } from "../support/session";
 import { all, byTestId, expand, textOf } from "../support/vnode";
@@ -939,9 +952,324 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(shell).toContain('if (route.value.name === "fleet") push({ name: "fleet" }, state);\n    else pushOver(state);');
     expect(shell).toContain("item={item} side={side} fleet={fleet} fleetNav={fleetNav} />}");
     expect(shell).toContain("over={pushOver} side={side} onBack={back} onGone={toStream}");
-    // An item's screen draws the side screen the page hands it in its own place, and the pane's heading until that screen is built; its way back reads Back.
-    expect(itemScreen).toContain('if (covering.type !== "pane" && typeof props.side === "function") return <>{props.side(props.pinned)}</>;');
-    expect(itemScreen).toContain('return <Later view="pane" heading={L.pane} back={L.back} onBack={back} pinned={props.pinned} />;');
+    // An item's screen draws the side screen the page hands it in its own place, the pane's among them, and nothing of its own there.
+    expect(itemScreen).toContain('if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;');
     expect(itemScreen).not.toContain("L.close");
+  });
+});
+
+// The sample pane's text, and what its capture at the samples' now reads as.
+const PANE_TEXT = "$ make test\nok  42 tests";
+
+// The tabs of one browser, each a lease over the test's own locks and
+// channel, and a pane's screen model in one of them as the session makes it:
+// over a pane model that reads through the fixture's flow. `serve` scripts
+// what hera answers a read of the pane of `sessionId` with.
+async function paneTabs() {
+  const { f, clock, flow } = await fleetFixture();
+  const locks = new TestLocks(), channel = new TestChannel();
+  const serve = (sessionId: string, answer: () => Answer): void => f.on("GET", "/v1/sessions/" + sessionId + "/pane", answer);
+  for (const id of [IDS.ares, IDS.andoria]) serve(id, () => ({ status: 200, json: paneBody(id) }));
+  const tab = (): PaneLease => new PaneLease({ locks: locks.port(), channel: channel.port() });
+  const screenIn = (lease: PaneLease, sessionId: string = IDS.ares, host: () => string | null = () => "hera"): PaneScreenModel =>
+    new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => flow.call(endpoint), sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE }), lease, sessionId, host,
+      timeZone: LA });
+  return { clock, serve, tab, screenIn };
+}
+
+// The pane's body as its screen draws `view`, at its foot unless `more` says otherwise.
+function paneBodyOf(view: PaneScreenView | null, more: Partial<PaneBodyDrawnProps> = {}): El[] {
+  return expand(PaneBodyDrawn({ view, atFoot: true, onLatest: () => undefined, onShowHere: () => undefined, ...more })) as El[];
+}
+
+// The pane's screen of the session `ares` as it draws `view`, its body within it.
+function paneScreenOf(view: PaneScreenView | null, more: Partial<PaneScreenDrawnProps> = {}, body: Partial<PaneBodyDrawnProps> = {}): El[] {
+  return expand(PaneScreenDrawn({ sessionId: IDS.ares, turn: view === null ? undefined : view.turn, copy: () => undefined, onBack: () => undefined,
+    children: PaneBodyDrawn({ view, atFoot: true, onLatest: () => undefined, onShowHere: () => undefined, ...body }), ...more })) as El[];
+}
+
+describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => {
+  it("theScreenIsItsBarWhatIsPinnedAndTheOneTextInItsBox", async () => {
+    const { tab, screenIn } = await paneTabs();
+    const model = screenIn(tab());
+    model.setShown(true); await settle();
+    const view = model.view.get();
+    expect(view).toEqual({ turn: "reading", drawn: { text: PANE_TEXT, cut: false }, asOf: "as of 14:20:05", line: null, elsewhere: null, canCopy: true });
+    const done: string[] = [];
+    const drawn = paneScreenOf(view, { pinned: h("div", { class: "strip" }), onBack: () => void done.push("back"), copy: () => void done.push("copy") });
+    expect(drawn).toHaveLength(1);
+    const [screen] = drawn as [El];
+    expect([screen.tag, screen.props.class, screen.props["data-testid"], screen.props["data-session"], screen.props["data-turn"]]).toEqual(["div", "side", "pane", IDS.ares, "reading"]);
+    // The bar, what the frame pins, then the look's wrap, which holds the as-of line and the box: no foot, and no field.
+    expect(partsOf(screen)).toEqual(["bar", "strip", "pane-wrap"]);
+    const [bar] = screen.children as [El];
+    const back = byTestId([bar], "pane-back"), copy = byTestId([bar], "pane-copy");
+    expect([bar.tag, back.tag, back.props["aria-label"], back.props.class, (back.children[0] as El).props["data-icon"]]).toEqual(["header", "button", "Back", "btn btn--icon btn--quiet", "back"]);
+    const [title] = all([bar], (el) => el.tag === "h1") as [El];
+    expect([title.props.class, title.props.tabindex, textOf(title)]).toEqual(["bar-title", -1, "Pane"]);
+    expect([copy.tag, textOf(copy), copy.props.disabled, (copy.children[0] as El).props["data-icon"]]).toEqual(["button", "Copy", undefined, "copy"]);
+    press(back);
+    press(copy);
+    expect(done).toEqual(["back", "copy"]);
+    // Under the bar: when hera captured the text, then the box, a log that takes the focus, with the one `pre`.
+    const wrap = byTestId(drawn, "pane-scroll");
+    expect(partsOf((screen.children as El[])[2]!)).toEqual(["pane-as-of", "pane"]);
+    const asOf = byTestId(drawn, "pane-as-of");
+    expect([asOf.tag, asOf.props.class, textOf(asOf)]).toEqual(["p", "pane-as-of", "as of 14:20:05"]);
+    expect([wrap.tag, wrap.props.class, wrap.props.tabindex, wrap.props.role, wrap.props["aria-live"]]).toEqual(["div", "pane", 0, "log", "off"]);
+    expect((wrap.children as El[]).map((el) => [el.tag, el.props["data-testid"]])).toEqual([["pre", "pane-text"]]);
+    // The `pre` holds exactly one run of text, the drawn text as it stands, and says nothing of a cut.
+    const text = byTestId(drawn, "pane-text");
+    expect([text.children, text.props["data-cut"]]).toEqual([[PANE_TEXT], undefined]);
+    // Nothing is typed into a session from here, and nothing of the text is a link: no field, no anchor, and no other control than the bar's two.
+    expect(all(drawn, (el) => el.tag === "a" || el.tag === "input" || el.tag === "textarea" || el.tag === "select")).toEqual([]);
+    expect(all(drawn, (el) => el.tag === "button").map((el) => el.props["data-testid"])).toEqual(["pane-back", "pane-copy"]);
+    for (const absent of ["pane-line", "pane-elsewhere", "pane-show-here", "pane-latest"]) expect(withId(drawn, absent), absent).toEqual([]);
+  });
+
+  // Hostile text, an escape sequence and a text past the drawing's bounds
+  // reach the page as one run of text of the one `pre`: markup stays its
+  // letters, a control character is a mark, and the cut says so.
+  it("hostileTextIsOneRunOfTextAndACutSaysSo", async () => {
+    const { serve, tab, screenIn } = await paneTabs();
+    const hostile = "<img src=x onerror=alert(1)>\n[a](javascript:alert(1))\n\u001b[31mred\n";
+    serve(IDS.ares, () => ({ status: 200, json: paneBody(IDS.ares, "first\n".repeat(PANE_DRAW_LINES) + hostile) }));
+    const model = screenIn(tab());
+    model.setShown(true); await settle();
+    const view = model.view.get();
+    expect(view.drawn?.cut).toBe(true);
+    const drawn = paneBodyOf(view);
+    const text = byTestId(drawn, "pane-text");
+    expect(text.props["data-cut"]).toBe("true");
+    expect(text.children).toEqual([view.drawn?.text]);
+    expect(textOf(text).endsWith("<img src=x onerror=alert(1)>\n[a](javascript:alert(1))\n\uFFFD[31mred\n")).toBe(true);
+    expect(all(drawn, (el) => ["img", "a", "script", "iframe", "code", "em", "strong"].includes(el.tag))).toEqual([]);
+    expect(all(drawn, (el) => el.tag === "pre")).toHaveLength(1);
+  });
+
+  it("copyIsDisabledUntilTheSessionsHostIsKnown", async () => {
+    const { tab, screenIn } = await paneTabs();
+    let host: string | null = null;
+    const model = screenIn(tab(), IDS.ares, () => host);
+    model.setShown(true); await settle();
+    // What the screen hands its drawing is the model's own answer at that drawing: no command, no Copy.
+    expect(model.attach()).toBeNull();
+    const waiting = byTestId(paneScreenOf(model.view.get(), { copy: null }), "pane-copy");
+    expect([waiting.props.disabled, waiting.props.onClick, textOf(waiting)]).toEqual([true, undefined, "Copy"]);
+    host = "hera";
+    expect(model.attach()).toBe("agent-deck session attach " + IDS.ares);
+    expect(byTestId(paneScreenOf(model.view.get()), "pane-copy").props.disabled).toBeUndefined();
+  });
+
+  // While a view of another window reads the pane, the other-window line and
+  // Show it here stand in the text's place: no box, no text, no pill.
+  it("whileAnotherWindowReadsTheLineAndShowItHereStandInTheTextsPlace", async () => {
+    const { tab, screenIn } = await paneTabs();
+    const first = screenIn(tab()), second = screenIn(tab());
+    first.setShown(true); await settle(); second.setShown(true); await settle();
+    const view = second.view.get();
+    expect([first.view.get().turn, view.turn, view.elsewhere]).toEqual(["reading", "elsewhere", "The pane is open in another window."]);
+    const done: string[] = [];
+    const drawn = paneScreenOf(view, {}, { atFoot: false, onShowHere: () => void done.push("here") });
+    expect((drawn[0] as El).props["data-turn"]).toBe("elsewhere");
+    const line = byTestId(drawn, "pane-elsewhere"), here = byTestId(drawn, "pane-show-here");
+    expect([line.tag, line.props.class, textOf(line)]).toEqual(["p", "empty", "The pane is open in another window."]);
+    expect([here.tag, textOf(here), here.props.class, here.props.disabled]).toEqual(["button", "Show it here", "btn btn--primary", undefined]);
+    press(here);
+    expect(done).toEqual(["here"]);
+    for (const absent of ["pane-scroll", "pane-text", "pane-as-of", "pane-latest"]) expect(withId(drawn, absent), absent).toEqual([]);
+    // Once it has the pane it draws the text, and the first draws the line.
+    void second.showHere(); await settle();
+    expect(withId(paneBodyOf(first.view.get()), "pane-elsewhere")).toHaveLength(1);
+    expect(withId(paneBodyOf(second.view.get()), "pane-elsewhere")).toEqual([]);
+  });
+
+  // A view another view of its own tab reads in place of, as the inspector's
+  // beside a pane's screen, draws neither the line nor the button: the pane
+  // is open in no other window. Nor does a view that shows nothing, or the
+  // screen before the session has handed it its model.
+  it("aViewDisplacedInItsOwnTabDrawsNeitherTheLineNorTheButton", async () => {
+    const { tab, screenIn } = await paneTabs();
+    const lease = tab();
+    const inspector = screenIn(lease), screen = screenIn(lease, IDS.andoria, () => "andoria-08");
+    inspector.setShown(true); await settle(); screen.setShown(true); await settle();
+    expect([inspector.view.get().turn, inspector.view.get().elsewhere, screen.view.get().turn]).toEqual(["away", null, "reading"]);
+    const hidden = screenIn(tab());
+    for (const [name, view] of [["displaced", inspector.view.get()], ["never shown", hidden.view.get()], ["no model", null]] as const) {
+      const drawn = paneScreenOf(view);
+      expect((drawn[0] as El).props["data-turn"], name).toBe(view === null ? undefined : "away");
+      for (const absent of ["pane-elsewhere", "pane-show-here", "pane-text", "pane-as-of", "pane-line", "pane-latest"]) expect(withId(drawn, absent), name + " " + absent).toEqual([]);
+      // The box stands, empty.
+      expect(byTestId(drawn, "pane-scroll").children, name).toEqual([]);
+    }
+  });
+
+  // A read that fails leaves the last text in place under its time, and
+  // hera's reason as it stands over it, as a status.
+  it("aFailedReadsLineStandsOverTheTextThatStays", async () => {
+    const { clock, serve, tab, screenIn } = await paneTabs();
+    const model = screenIn(tab());
+    model.setShown(true); await settle();
+    serve(IDS.ares, () => ({ status: 404, json: refusal("not_found", "Session not listed.") }));
+    await clock.advance(2_000);
+    const view = model.view.get();
+    expect([view.line, view.drawn?.text]).toEqual(["Session not listed.", PANE_TEXT]);
+    const drawn = paneBodyOf(view);
+    expect(partsOf(drawn[0] as El)).toEqual(["pane-as-of", "quote", "pane"]);
+    const line = byTestId(drawn, "pane-line");
+    expect([line.tag, line.props.class, line.props["data-tone"], line.props.role, textOf(line)]).toEqual(["p", "quote", "attention", "status", "Session not listed."]);
+    expect(byTestId(drawn, "pane-text").children).toEqual([PANE_TEXT]);
+  });
+
+  // The pill (4.14): while the box holds a text and does not stand at its
+  // foot, a button of the look with the pill's class, after the box and never
+  // inside what scrolls, which goes back to the foot.
+  it("thePillIsDrawnOnlyWhileTheBoxWithItsTextIsOffItsFoot", async () => {
+    const { tab, screenIn } = await paneTabs();
+    const first = screenIn(tab()), second = screenIn(tab()), never = screenIn(tab());
+    first.setShown(true); await settle(); second.setShown(true); await settle();
+    const done: string[] = [];
+    const drawn = paneBodyOf(first.view.get(), { atFoot: false, onLatest: () => void done.push("latest") });
+    expect(partsOf(drawn[0] as El)).toEqual(["pane-as-of", "pane", "btn pill"]);
+    const pill = byTestId(drawn, "pane-latest");
+    expect([pill.tag, pill.props.type, textOf(pill), (pill.children[0] as El).props["data-icon"]]).toEqual(["button", "button", "Latest", "down"]);
+    press(pill);
+    expect(done).toEqual(["latest"]);
+    expect(withId(paneBodyOf(first.view.get(), { atFoot: true }), "pane-latest")).toEqual([]);
+    // No pill over an empty box, nor beside the other-window line.
+    expect(withId(paneBodyOf(never.view.get(), { atFoot: false }), "pane-latest")).toEqual([]);
+    expect(withId(paneBodyOf(second.view.get(), { atFoot: false }), "pane-latest")).toEqual([]);
+  });
+});
+
+// Where the pane's box stands against its foot, where a terminal's prompt
+// is (S6.9; 4.14): the rule is core's staysAtFoot, and this is what the
+// screen does with it, on a box the test moves.
+describe("where the pane's box stands (S6.9; the addendum, 4.14)", () => {
+  it("theBoxOpensAtItsFootAndFollowsItsTextOnlyWhileItStoodThere", () => {
+    const foot = new PaneFoot(), box = { scrollTop: 0, clientHeight: 100, scrollHeight: 100 };
+    expect(foot.atFoot.get()).toBe(true);
+    // The first text: the box goes to its foot, which the browser holds to the last place there is.
+    box.scrollHeight = 500;
+    foot.changed(box);
+    expect(box.scrollTop).toBe(500);
+    box.scrollTop = 400;
+    foot.scrolled(box);
+    expect(foot.atFoot.get()).toBe(true);
+    // More text while it stands there: it follows.
+    box.scrollHeight = 700;
+    foot.changed(box);
+    expect([box.scrollTop, foot.atFoot.get()]).toEqual([700, true]);
+    // John scrolls back: the place is his, and more text leaves it where he put it.
+    box.scrollTop = 100;
+    foot.scrolled(box);
+    expect(foot.atFoot.get()).toBe(false);
+    box.scrollHeight = 900;
+    foot.changed(box);
+    expect([box.scrollTop, foot.atFoot.get()]).toEqual([100, false]);
+    // Within 2 of the foot is at it (staysAtFoot): a scaled screen's fraction does not take the view off the foot.
+    box.scrollTop = 798.5;
+    foot.scrolled(box);
+    expect(foot.atFoot.get()).toBe(true);
+    box.scrollTop = 797;
+    foot.scrolled(box);
+    expect(foot.atFoot.get()).toBe(false);
+  });
+
+  it("theBoxesOwnSizeFollowsTheSameRuleAndThePillGoesToTheFoot", () => {
+    const foot = new PaneFoot(), box = { scrollTop: 600, clientHeight: 100, scrollHeight: 700 };
+    foot.scrolled(box);
+    expect(foot.atFoot.get()).toBe(true);
+    // The box grew shorter under a keyboard, or taller: at its foot before, at its foot after.
+    box.clientHeight = 60;
+    foot.changed(box);
+    expect(box.scrollTop).toBe(700);
+    // Off its foot it keeps its place through a change of size.
+    box.scrollTop = 200;
+    foot.scrolled(box);
+    box.clientHeight = 100;
+    foot.changed(box);
+    expect([box.scrollTop, foot.atFoot.get()]).toEqual([200, false]);
+    // The pill: to the foot, from wherever it stood.
+    foot.latest(box);
+    expect([box.scrollTop, foot.atFoot.get()]).toEqual([700, true]);
+    foot.latest(null);
+    expect(foot.atFoot.get()).toBe(true);
+  });
+
+  it("aBoxThatWasEmptiedOrHasGoneOpensAtItsFootAgain", () => {
+    const foot = new PaneFoot(), box = { scrollTop: 0, clientHeight: 100, scrollHeight: 700 };
+    foot.scrolled(box);
+    expect(foot.atFoot.get()).toBe(false);
+    // The text was forgotten, as at a purge, with the box at its top: an empty box is at its foot, and the next text opens there.
+    box.scrollHeight = 100;
+    foot.changed(box);
+    expect(foot.atFoot.get()).toBe(true);
+    box.scrollHeight = 400;
+    foot.changed(box);
+    expect(box.scrollTop).toBe(400);
+    // The box went, as while another window reads: the next one opens at its foot.
+    box.scrollTop = 0;
+    foot.scrolled(box);
+    expect(foot.atFoot.get()).toBe(false);
+    foot.changed(null);
+    expect(foot.atFoot.get()).toBe(true);
+  });
+});
+
+// The pane's screen is wired to core, and holds no rule (Q24; the rulings
+// E12, E22): what each rule comes to is held above and in core's own tests
+// (pane.test.ts, paneLease.test.ts, session.test.ts, keys.test.ts); here
+// only that the screen takes the session's one model, tells it when it is
+// shown, and does through it all that it does.
+describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
+  const pane = readText("src/ui/side/PaneScreen.tsx"), shell = readText("src/ui/App.tsx"), itemScreen = readText("src/ui/item/ItemScreen.tsx");
+
+  it("theScreenTakesTheSessionsOneModelAndTellsItWhenItIsShown", () => {
+    // The model is the session's, counted there: taken in an effect of the session and the id, given back once in its cleanup; none is made here, and no client is named.
+    expect(pane.match(/session\.openPane\(/g)).toHaveLength(1);
+    expect(pane.match(/session\.closePane\(/g)).toHaveLength(1);
+    expect(pane).toContain("taken.value = { session, sessionId, model: session.openPane(sessionId, opener.current) };\n    return () => {\n      taken.value = null;\n"
+      + "      session.closePane(sessionId);\n    };\n  }, [session, sessionId, taken]);");
+    expect(pane).toContain("const model = held !== null && held.session === session && held.sessionId === sessionId ? held.model : null;");
+    expect(pane).not.toMatch(/new PaneModel|new PaneScreenModel|new PaneLease|GatewayClient|flow\.call|\.forgetText\(|\.purged\(/);
+    // Shown is on top and the page may show text, said again at each change of either and at each purge.
+    expect(pane).toContain("const shows = signalOf(session.shows).value, purges = signalOf(session.purges).value;");
+    expect(pane).toContain("model?.setShown(onTop && shows);\n  }, [model, onTop, shows, purges]);");
+    expect(pane.match(/\.setShown\(/g)).toHaveLength(1);
+  });
+
+  it("copyShowItHereTheKeysAndTheFootGoThroughCore", () => {
+    // Copy is the model's command, read at the press; the bar is drawn again when the fleet learns the host.
+    expect(pane).toContain("void signalOf(session.fleet.state).value;");
+    expect(pane).toContain("const command = model.attach();\n    if (command !== null) void copyText(command);");
+    expect(pane).toContain("onShowHere={() => void model?.showHere()}");
+    // The keys: the side screens' one taker, with nothing over the screen, no chat and no pane to open; Escape is Back and Z the strip's Undo (sideKey, keys.test.ts).
+    expect(pane).toContain("useSideKeys(props.keys, NOTHING_OVER, {\n    chat: () => false,\n    pane: () => false,\n    back: props.onBack,\n"
+      + "    undo: () => void session.flow.undo(),\n    shut: () => false,\n  });");
+    expect(pane).toContain("useHeadingFocus(heading);");
+    // Where the box stands is one record's, told of each scroll, of each drawing that changed the text or the box, and of the box's own size.
+    expect(pane.match(/staysAtFoot\(box\)/g)).toHaveLength(2);
+    expect(pane).toContain("useLayoutEffect(() => foot.changed(box.current), [foot, text, boxed]);");
+    expect(pane).toContain("const watch = new ResizeObserver(() => foot.changed(element));");
+    expect(pane.match(/\.scrollTop = /g)).toHaveLength(2);
+    expect(pane).not.toMatch(/scrollIntoView|scrollTo\(|scrollBy\(|scroll-behavior|setTimeout|setInterval|requestAnimationFrame/);
+  });
+
+  it("theScreenWritesNoHistoryNoStoreAndStartsNoWrite", () => {
+    expect(pane).not.toMatch(/pushState|replaceState|history\./);
+    expect(pane).not.toMatch(/status\s*===|reason\.code|style=|\.style\./);
+    expect(pane).not.toMatch(/flow\.write|flow\.answer|\.send\(|keydown/);
+    expect(pane).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+    expect(pane.match(/flow\.undo\(\)/g)).toHaveLength(1);
+  });
+
+  it("theRootDrawsThePanesScreenForEveryRouteAndTheLaterScreenIsGone", () => {
+    expect(shell).toContain("const side = framed && session !== null && top !== null && ((pinned: ComponentChildren) => {");
+    expect(shell).toContain("return <PaneScreen key={topKey(top)} sessionId={top.sessionId} itemId={entry.value.item_id ?? null} session={session} onBack={back} pinned={pinned} keys={sideKeys} />;");
+    expect(shell.match(/<PaneScreen /g)).toHaveLength(1);
+    expect(itemScreen).not.toMatch(/Later|PaneScreen/);
+    expect(listFiles("src/ui/item")).not.toContain("Later.tsx");
+    expect(listFiles("src/ui/side")).toContain("PaneScreen.tsx");
   });
 });

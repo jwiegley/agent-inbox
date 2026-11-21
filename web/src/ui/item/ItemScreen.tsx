@@ -18,11 +18,10 @@
 // - a screen pushed over the item: the pane of the session that asks it, a
 //   session's detail, a steward's or a topic. The entry's own state names it
 //   (sideScreenOf of core/side/screens.ts), and the item stays as it is
-//   beneath it with its clock stopped. A detail and a topic are the page's
-//   to draw, and stand in this screen's place; the pane's own screen is a
-//   later task's, and until then its heading and the way back (Later.tsx).
-//   The asker's title in the header leads where core says the item's header
-//   leads (detailAskedBy): to its steward's detail, or to its session's;
+//   beneath it with its clock stopped. Each is the page's to draw, and
+//   stands in this screen's place. The asker's title in the header leads
+//   where core says the item's header leads (detailAskedBy): to its
+//   steward's detail, or to its session's;
 // - a chat, which is an item and opens at this route too: the chat's own
 //   screen is drawn in this one's place (ui/chat/ChatScreen.tsx), under this
 //   screen's model and in its pass;
@@ -111,7 +110,6 @@ import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
 import { ItemBar, itemMenu } from "./ItemBar";
 import type { MenuAct } from "./ItemBar";
-import { Later } from "./Later";
 import { MoreOptionsSheet } from "./MoreOptionsSheet";
 import { Panel } from "./Panel";
 import { ReplySheet } from "./ReplySheet";
@@ -143,8 +141,8 @@ export interface ItemScreenProps {
   push: (route: Route, state: JsonValue) => void;
   // Pushes a screen over this one, at this route's own path, whose state is what may be kept of `state`.
   over: (state: JsonValue) => void;
-  // The side screen the entry's state names, a session's detail, a steward's or a topic, which the page draws around what is pinned under its bar; nothing while the
-  // state names none of the three.
+  // The side screen the entry's state names, the pane of a session, a session's detail, a steward's or a topic, which the page draws around what is pinned under its
+  // bar; nothing while the state names none of the four.
   side?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
   // The way back to the list, the bar's Inbox, Escape and Review: the browser's own Back, or, where this entry is the page's first, the stream in its place.
   onBack: () => void;
@@ -471,13 +469,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   }, [keys, over]);
 
   // A screen pushed over the item stands in the item's place, over a chat
-  // as over any other item. A session's detail, a steward's and a topic are
-  // the page's to draw, around what is pinned here; the pane, until its own
-  // screen is built, is its heading and the way back.
-  if (covering !== null) {
-    if (covering.type !== "pane" && typeof props.side === "function") return <>{props.side(props.pinned)}</>;
-    return <Later view="pane" heading={L.pane} back={L.back} onBack={back} pinned={props.pinned} />;
-  }
+  // as over any other item: the pane of a session, a session's detail, a
+  // steward's or a topic, each the page's to draw, around what is pinned
+  // here. Nothing of the item is drawn under it.
+  if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;
   const screen = view?.screen ?? null;
 
   // The pane of the session that asks the item, pushed over the item by its

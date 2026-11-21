@@ -15,7 +15,8 @@
    After the list's rules stand those of a screen pushed over another, a
    session's detail, a steward's and a topic (S10.5, S10.6): where its bar,
    what is pinned, its scroller and its foot stand, and how its sections and
-   a panel in a card are laid out. It is one layout at every width too. */
+   a panel in a card are laid out. It is one layout at every width too. And
+   last, where the pane's screen places the look's log (S6.9; 4.14). */
 
 /* The Fleet's own line and the room of the one line under it: one line each
    always, whatever its words, cut at its end, so that neither's coming,
@@ -306,4 +307,33 @@
 .side .card > .panel {
   margin: var(--s-4) calc(-1 * var(--s-6)) calc(-1 * var(--s-5));
   padding-block-end: var(--s-5);
+}
+
+/* The pane's screen (S6.9; the addendum, 4.14): a side screen whose one
+   part under what is pinned is the look's wrap, in the scroller's row. The
+   wrap's box scrolls both ways in itself (.pane of base.css), so a long
+   line is reached by panning the box and the page never moves sideways. The
+   box is the screen's last part, with nothing pinned under it, so the wrap
+   adds the bottom inset. */
+.side > .pane-wrap {
+  grid-row: 6;
+  padding-bottom: var(--inset-b);
+}
+
+/* The lines over the box, when the pane was read and why a read failed,
+   keep off the pane's edges, which the box itself reaches. */
+.pane-wrap > .pane-as-of,
+.pane-wrap > .quote {
+  margin: var(--s-3) var(--s-5);
+}
+
+/* In the box's place while a view of another window reads the pane: the
+   other-window line, and under it the button that brings the pane here. */
+.pane-elsewhere {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
 }

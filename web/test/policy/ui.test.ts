@@ -6,12 +6,13 @@
 // a control and the two widths; and the undo strip is a live region that is
 // in the page from the start. And what the fleet's details ask of their
 // components: each draws what core decided, and reads no wire field of a
-// session's. Each scan is tried on planted text first, then run on the
-// project.
+// session's; and what the pane's screen draws of a pane's text: one text in
+// one `pre`, through no parser. Each scan is tried on planted text first,
+// then run on the project.
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { listFiles, readText } from "../support/node";
-import { scanChatScroll, scanClicks, scanCss, scanDetailWire } from "./scan";
+import { scanChatScroll, scanClicks, scanCss, scanDetailWire, scanPaneParser } from "./scan";
 
 // The layout effects of the function `name` of a component's file, in the
 // order they are declared: each as its text, and how many arguments it is
@@ -27,6 +28,30 @@ function layoutEffectsOf(file: string, name: string): { text: string; args: numb
   };
   visit(source, false);
   return effects;
+}
+
+// What the JSX of a .tsx file draws, read from the parsed source: the tag of
+// every element written there, an element of the page and a component alike,
+// in the order they are written; of each `pre`, its children as they are
+// written, the white space between them left out; and how many children in
+// braces, of any element, are the expression `drawn.text`.
+// Not seen: an element made by `h("a", ...)` or `createElement`, a tag
+// reached through another name (`const Tag = "a"`), and the text under
+// another name (`const text = drawn.text`) or read by a destructuring.
+function drawingOf(file: string, text: string): { tags: string[]; pres: string[][]; texts: number } {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const tags: string[] = [], pres: string[][] = [];
+  let texts = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) tags.push(node.tagName.getText(source));
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "pre") pres.push([]);
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "pre")
+      pres.push(node.children.filter((child) => !(ts.isJsxText(child) && child.containsOnlyTriviaWhiteSpaces)).map((child) => child.getText(source)));
+    if (ts.isJsxExpression(node) && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) && node.expression?.getText(source) === "drawn.text") texts += 1;
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return { tags, pres, texts };
 }
 
 describe("what section 8 asks of every control", () => {
@@ -163,5 +188,33 @@ describe("what section 8 asks of every control", () => {
     expect(components.flatMap((f) => scanDetailWire(f, readText(f)))).toEqual([]);
     // At each purge of Positron text the panels' whole copies go (C1.6), as a chat's pinned questions' do.
     expect(readText("src/ui/side/OpenItems.tsx")).toContain("session.purges.subscribe(() => panels.questions.forgetPositronText()),");
+  });
+
+  // The fleet plan's Review Focus 4 (P1, S6.9): pane text is text. The
+  // pane's three files ask for no parser (scanPaneParser, whose own cases
+  // are in sources.test.ts); and the pane's screen, read as parsed JSX,
+  // writes exactly one `pre`, whose one child is the drawn text in braces,
+  // which no other element holds, and no link and no field: nothing is typed
+  // into a session from it, and nothing of its text is an anchor. The reading
+  // is tried on planted text first.
+  it("thePaneScreenDrawsThroughNoParser", () => {
+    const screen = "src/ui/side/PaneScreen.tsx";
+    const planted = (jsx: string): { tags: string[]; pres: string[][]; texts: number } => drawingOf(screen, "const a = (\n  " + jsx + "\n);\n");
+    expect(planted('<pre data-testid="pane-text" data-cut={cut}>{drawn.text}</pre>')).toEqual({ tags: ["pre"], pres: [["{drawn.text}"]], texts: 1 });
+    // The text handed to a parser's component is no child in braces, and the `pre` then holds something else.
+    expect(planted("<pre><Markdown text={drawn.text} /></pre>")).toEqual({ tags: ["pre", "Markdown"], pres: [["<Markdown text={drawn.text} />"]], texts: 0 });
+    // A second child, a second `pre` and the text drawn in another element are each seen; white space about the one child is none.
+    expect(planted("<pre>{drawn.text}{more}</pre>").pres).toEqual([["{drawn.text}", "{more}"]]);
+    expect(planted("<pre>\n  {drawn.text}\n</pre>").pres).toEqual([["{drawn.text}"]]);
+    expect(planted("<div><pre>{drawn.text}</pre><pre /><p>{drawn.text}</p></div>")).toEqual({ tags: ["div", "pre", "pre", "p"], pres: [["{drawn.text}"], []], texts: 2 });
+    // A tag is read whole: an `aside` is no `a`, and a link, a field and a text area are found wherever they stand.
+    expect(planted("<aside><a href={to}>{label}</a><input /><textarea></textarea></aside>").tags).toEqual(["aside", "a", "input", "textarea"]);
+    expect(planted("// <a> and <pre> in a comment\n  <p>{line}</p>").tags).toEqual(["p"]);
+
+    for (const file of ["src/core/side/pane.ts", "src/core/side/paneScreen.ts", screen]) expect(scanPaneParser(file, readText(file)), file).toEqual([]);
+    const drawn = drawingOf(screen, readText(screen));
+    expect(drawn.pres).toEqual([["{drawn.text}"]]);
+    expect(drawn.texts).toBe(1);
+    expect(drawn.tags.filter((tag) => tag === "a" || tag === "input" || tag === "textarea")).toEqual([]);
   });
 });
