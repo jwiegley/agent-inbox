@@ -10,9 +10,10 @@
 // the plan's own, both here.
 import { describe, expect, it } from "vitest";
 import type { KeyAction } from "../../../src/core/app/keyMap";
+import { layoutFor } from "../../../src/core/app/layout";
 import type { Layout } from "../../../src/core/app/layout";
 import { headerLines } from "../../../src/core/item/headerLine";
-import { INSPECTOR_REST_MS, InspectorRest, inspected, inspectorDrawn, inspectorOffered, inspectorShowsPane } from "../../../src/core/side/inspector";
+import { INSPECTOR_REST_MS, INSPECTOR_ROOM, InspectorRest, inspected, inspectorDrawn, inspectorFits, inspectorOffered, inspectorShowsPane } from "../../../src/core/side/inspector";
 import { FleetSelection, chatArrives, detailTopOf, fleetKeyEffect, fleetSearch, keyHolder } from "../../../src/core/side/keys";
 import type { DetailTop, FleetSearch, ListScreen } from "../../../src/core/side/keys";
 import { keyRows, makeSections } from "../../../src/core/side/sections";
@@ -21,6 +22,7 @@ import type { FleetShown } from "../../../src/core/side/shown";
 import { TestClock } from "../../support/clock";
 import { IDS, fleetFull } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
+import { readText } from "../../support/node";
 import { item } from "../../support/session";
 
 const LA = "America/Los_Angeles";
@@ -355,8 +357,8 @@ describe("the plan's own cases", () => {
   });
 
   it("theInspectorIsAWideWindowsAndDrawsNoSecondPane", () => {
-    expect([inspectorOffered("three", "stream"), inspectorOffered("three", "item"), inspectorOffered("three", "fleet"), inspectorOffered("two", "item"), inspectorOffered("one", "stream")])
-      .toEqual([true, true, false, false, false]);
+    expect([inspectorOffered("three", "stream", true), inspectorOffered("three", "item", true), inspectorOffered("three", "fleet", true), inspectorOffered("two", "item", true),
+      inspectorOffered("one", "stream", true)]).toEqual([true, true, false, false, false]);
     expect(inspectorShowsPane(IDS.ares, null)).toBe(true);
     expect(inspectorShowsPane(IDS.ares, { type: "pane", sessionId: IDS.ares })).toBe(false);  // hera reads the session once every 2 s, not twice
     expect(inspectorShowsPane(IDS.ares, { type: "pane", sessionId: IDS.andoria })).toBe(true);
@@ -365,9 +367,10 @@ describe("the plan's own cases", () => {
 
   it("theInspectorIsOfferedOnNoOtherRouteAndItsPaneIsDrawnBesideEveryOtherScreen", () => {
     for (const route of ["history", "fleet", "health", "settings", "pair"] as const) {
-      for (const layout of LAYOUTS) expect(inspectorOffered(layout, route), route + " " + layout).toBe(false);
+      for (const layout of LAYOUTS) expect([inspectorOffered(layout, route, true), inspectorOffered(layout, route, false)], route + " " + layout).toEqual([false, false]);
     }
-    for (const route of ["stream", "item"] as const) expect([inspectorOffered("one", route), inspectorOffered("two", route), inspectorOffered("three", route)], route).toEqual([false, false, true]);
+    for (const route of ["stream", "item"] as const)
+      expect([inspectorOffered("one", route, true), inspectorOffered("two", route, true), inspectorOffered("three", route, true)], route).toEqual([false, false, true]);
     // Only the pane of the very session inspected is a second read of it: its detail, a steward's and a topic are none.
     expect([inspectorShowsPane(IDS.ares, { type: "session", id: IDS.ares }), inspectorShowsPane(IDS.ares, { type: "steward", name: "nix-steward" }),
             inspectorShowsPane(IDS.ares, { type: "topic", channel: "fleet" })]).toEqual([true, true, true]);
@@ -380,12 +383,61 @@ describe("the plan's own cases", () => {
   it("theInspectorIsDrawnWhileItsSwitchIsOnWhereItIsOffered", () => {
     for (const layout of LAYOUTS) {
       for (const route of ["stream", "item", "fleet", "history", "health", "settings", "pair"] as const) {
-        expect(inspectorDrawn(false, layout, route), route + " " + layout).toBe(false);
-        expect(inspectorDrawn(true, layout, route), route + " " + layout).toBe(inspectorOffered(layout, route));
+        for (const fits of [true, false]) {
+          expect(inspectorDrawn(false, layout, route, fits), route + " " + layout).toBe(false);
+          expect(inspectorDrawn(true, layout, route, fits), route + " " + layout).toBe(inspectorOffered(layout, route, fits));
+        }
       }
     }
-    expect([inspectorDrawn(true, "three", "stream"), inspectorDrawn(true, "three", "item"), inspectorDrawn(true, "two", "item"), inspectorDrawn(true, "three", "fleet")])
-      .toEqual([true, true, false, false]);
+    expect([inspectorDrawn(true, "three", "stream", true), inspectorDrawn(true, "three", "item", true), inspectorDrawn(true, "two", "item", true),
+      inspectorDrawn(true, "three", "fleet", true)]).toEqual([true, true, false, false]);
+    // A switch left on in a window that has not the room draws no fourth pane, and the inspector comes back with the width.
+    expect([inspectorDrawn(true, "three", "stream", false), inspectorDrawn(true, "three", "item", false), inspectorDrawn(true, "three", "stream", true)]).toEqual([false, false, true]);
+  });
+
+  // P3 of W4's fix wave (with m18): the inspector is offered only where the
+  // detail keeps its floor beside it, 28rem (plan Task 23). With the sheet's
+  // widths, the sidebar's 13.75rem, the list's clamp(20rem, 32vw, 26rem) and
+  // the inspector's 22rem, at 16 CSS pixels a rem as the layout's own 700
+  // and 1,100 are counted, that is a window from 1,436 CSS pixels wide.
+  it("theInspectorFitsOnlyWhereTheDetailKeepsItsFloor", () => {
+    expect([1_435, 1_436, 1_440, 1_100, Number.NaN].map(inspectorFits)).toEqual([false, true, true, false, false]);
+    // The room, written out: at 1,436 the list has reached its greatest width, and the detail keeps exactly its floor.
+    const R = INSPECTOR_ROOM;
+    expect(R).toEqual({ remPx: 16, sideRem: 13.75, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 });
+    expect(1_436 - (R.sideRem + R.listMostRem + R.inspectorRem) * R.remPx).toBe(R.detailFloorRem * R.remPx);
+    expect(1_436 * R.listVw / 100).toBeGreaterThan(R.listMostRem * R.remPx);
+    // Every width under the floor's has not the room and every one from it has: there is one threshold, and the list's clamp makes no second.
+    for (let width = 0; width <= 2_600; width += 1) expect(inspectorFits(width), String(width)).toBe(width >= 1_436);
+    expect([inspectorFits(1_435.99), inspectorFits(-1), inspectorFits(Number.POSITIVE_INFINITY), inspectorFits(Number.NEGATIVE_INFINITY)]).toEqual([false, false, true, false]);
+    // In the window where the layout first has three columns the detail would keep 176 px beside it: the fault the floor is there for.
+    expect(1_100 - (R.sideRem + 1_100 * R.listVw / 100 / R.remPx + R.inspectorRem) * R.remPx).toBe(176);
+  });
+
+  // The end-to-end desktop projects run in a window 1,440 CSS pixels wide
+  // (playwright.config.ts), 4 px over the floor's 1,436: their inspector's
+  // case finds the toggle and the fourth pane there. A change of a token, or
+  // of a number of the room, that takes the offer from that window goes red
+  // here by name, before a browser is started.
+  it("theDesktopProjectsWindowIsOfferedTheInspector", () => {
+    const desktop = /const desktop = \{ viewport: \{ width: (\d+), height: \d+ \}/.exec(readText("playwright.config.ts"));
+    expect(desktop?.[1]).toBe("1440");
+    const width = Number(desktop?.[1]);
+    expect([inspectorFits(width), inspectorOffered(layoutFor(width), "stream", inspectorFits(width)), inspectorOffered(layoutFor(width), "item", inspectorFits(width))]).toEqual([true, true, true]);
+    const R = INSPECTOR_ROOM;
+    expect(width - (R.sideRem + R.listMostRem + R.inspectorRem) * R.remPx).toBe(452);
+    // The clause the browser case adds: a window one pixel under the floor's is three columns still, and is offered none.
+    expect([layoutFor(1_435), inspectorOffered(layoutFor(1_435), "stream", inspectorFits(1_435)), inspectorOffered(layoutFor(900), "stream", inspectorFits(900))]).toEqual(["three", false, false]);
+  });
+
+  it("theOfferTakesTheLayoutTheRouteAndTheFit", () => {
+    for (const route of ["stream", "item"] as const) {
+      expect(inspectorOffered("three", route, true), route).toBe(true);
+      // Each one missing: a narrower layout, a window without the room, another route.
+      expect([inspectorOffered("two", route, true), inspectorOffered("one", route, true), inspectorOffered("three", route, false), inspectorOffered("two", route, false)], route)
+        .toEqual([false, false, false, false]);
+    }
+    for (const route of ["fleet", "history", "health", "settings", "pair"] as const) expect(inspectorOffered("three", route, true), route).toBe(false);
   });
 
   // What the inspector reads off the item at once, before any rest (S11): the

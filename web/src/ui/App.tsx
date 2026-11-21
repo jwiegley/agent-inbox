@@ -24,7 +24,8 @@
 // session's pane, for the frame to give the detail to, or for the item's
 // screen to stand under. And it holds the inspector's switch (S11), a tab's
 // own and off at first, which the key I and the button in the detail's bar
-// turn wherever the inspector is offered; while it is on there it draws the
+// turn wherever the inspector is offered, which is only in a window that has
+// the room for it beside the detail; while it is on there it draws the
 // inspector, of the item the detail shows or else of the stream's selected
 // row, for the frame to place as a fourth pane, and says so on the root, by
 // which the sheet gives that pane its column.
@@ -44,7 +45,7 @@ import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
 import { positronTitled } from "../core/side/detailScreens";
 import { fleetListInFront, FleetKept } from "../core/side/fleetScreen";
-import { inspectorDrawn, inspectorOffered } from "../core/side/inspector";
+import { inspectorDrawn, inspectorFits, inspectorOffered } from "../core/side/inspector";
 import { sideScreenOf, topKey } from "../core/side/screens";
 import { LinkArrival, ReturnPlace } from "../core/stream/screen";
 import { selectedRow } from "../core/stream/selection";
@@ -93,6 +94,11 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // identifiers of the screen and, for a screen pushed over an item, its word.
   const entry = useSignal<HistoryState>(cleanHistoryState(history.state));
   const layout = useSignal<Layout>(layoutFor(window.innerWidth));
+  // Whether the window has the room for the inspector beside the detail
+  // (inspectorFits of core): read of the same width, at the same two places.
+  // It changes only as the width crosses that one threshold, so the root is
+  // not drawn again at every pixel of a resize.
+  const fits = useSignal(inspectorFits(window.innerWidth));
   // The size of type the page is read at (S6.2; section 8): `large` from
   // twice the root's font size a browser starts from. It is read off the
   // root at the start and at each resize, which a zoom of the page is too.
@@ -105,6 +111,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     };
     const resized = (): void => {
       layout.value = layoutFor(window.innerWidth);
+      fits.value = inspectorFits(window.innerWidth);
       type.value = typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize));
     };
     window.addEventListener("popstate", moved);
@@ -117,7 +124,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
       window.removeEventListener("popstate", moved);
       window.removeEventListener("resize", resized);
     };
-  }, [route, layout, type]);
+  }, [route, layout, fits, type]);
 
   // The cover (the look's addendum, 4.15; the design, section 8): while the
   // page is hidden the root says so, and the sheet draws the cover over
@@ -236,13 +243,16 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The inspector's switch (S11; section 8): off at first, and a tab's own,
   // which no store, URL or entry of the history keeps. The key I and the
   // button in the detail's bar turn it, wherever the inspector is offered:
-  // whether it is, is core's to say, of the layout and the route as they
-  // stand at the press (inspectorOffered).
+  // whether it is, is core's to say, of the layout, the route and the
+  // window's room as they stand at the press (inspectorOffered). In a window
+  // without the room the key is the browser's, no button is drawn and no
+  // fourth pane; the switch stays as John left it, and the inspector comes
+  // back with the width.
   const inspecting = useSignal(false);
   const turnInspector = (): void => {
     inspecting.value = !inspecting.value;
   };
-  const inspectorSwitch: InspectorSwitch = { offered: () => inspectorOffered(layout.value, route.value.name), toggle: turnInspector };
+  const inspectorSwitch: InspectorSwitch = { offered: () => inspectorOffered(layout.value, route.value.name, fits.value), toggle: turnInspector };
   // The row of the stream the keys act on, as the stream's screen says: the
   // inspector follows it where the detail shows no item.
   const selected = useSignal<string | null>(null);
@@ -418,7 +428,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // inspector is offered: it stands in the bar of what the detail holds, the
   // item's screen's or the chat's on an item's route, and the frame's own
   // detail pane's on the stream's.
-  const inspectorToggle = framed && inspectorOffered(layout.value, shown) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;
+  const inspectorToggle = framed && inspectorOffered(layout.value, shown, fits.value) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;
   // The screen of the item the route names, which the frame gives the detail
   // to, around what it pins there.
   const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
@@ -439,7 +449,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // selected (selectedRow), as the session holds it. The selection is read
   // only while the inspector is drawn, so that a move of it draws the root
   // again only then.
-  const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown);
+  const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);
   const inspectedId = inspects ? selectedRow(inFront.value === null ? null : inFront.value.id, selected.value) : null;
   const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;
   return (

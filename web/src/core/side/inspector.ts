@@ -1,6 +1,7 @@
 // The inspector, the fourth pane of a wide window (S11; section 8): where it
-// is offered and when it is drawn, what it reads off the item it inspects,
-// which session it asks hera for, and when it draws that session's pane.
+// is offered, the room a window must have for it, when it is drawn, what it
+// reads off the item it inspects, which session it asks hera for, and when
+// it draws that session's pane.
 // Side/InspectorRest.swift, carried; what it is offered on, its pane's rule
 // and what it reads off the item are the design's and InspectorView.swift's.
 //
@@ -57,20 +58,44 @@ export class InspectorRest {
   }
 }
 
+// The room the inspector's offer is counted in (the plan's Task 23): the
+// widths of the columns that stand beside the detail in the layout of three
+// with the inspector, as the sheet lays them out (tokens.css: `--w-side`
+// 13.75rem, `--w-list` clamp(20rem, 32vw, 26rem), `--w-inspector` 22rem;
+// test/policy/sheets.test.ts holds these numbers to those declarations), the
+// floor the detail keeps beside an open inspector, 28rem, and the CSS pixels
+// a rem is counted as, 16, as the layout's own 700 and 1,100 are.
+export const INSPECTOR_ROOM = { remPx: 16, sideRem: 13.75, listLeastRem: 20, listVw: 32, listMostRem: 26, inspectorRem: 22, detailFloorRem: 28 } as const;
+
+// Whether a window `widthCssPx` CSS pixels wide has the room for the
+// inspector: the width less the sidebar, the list, as wide as its clamp
+// makes it at that width, and the inspector's own column leaves the detail
+// at least its floor. With the sheet's widths that is a window from 1,436
+// CSS pixels wide, where the detail keeps 448: under it an item's screen
+// beside the inspector would stand in a column narrower than a phone (176
+// px in a window of 1,100). A width that is no number has not the room.
+export function inspectorFits(widthCssPx: number): boolean {
+  const R = INSPECTOR_ROOM;
+  const list = Math.min(Math.max(R.listLeastRem * R.remPx, widthCssPx * R.listVw / 100), R.listMostRem * R.remPx);
+  return widthCssPx - R.sideRem * R.remPx - list - R.inspectorRem * R.remPx >= R.detailFloorRem * R.remPx;
+}
+
 // Whether the inspector is offered: in the layout of the sidebar, the list
-// and the detail alone, and there on the stream and on an item's screen,
-// whose selected item it follows. On every other route its key and its
-// switch are no part of the page.
-export function inspectorOffered(layout: Layout, route: Route["name"]): boolean {
-  return layout === "three" && (route === "stream" || route === "item");
+// and the detail alone, there on the stream and on an item's screen, whose
+// selected item it follows, and only in a window that has the room for it
+// beside the detail (`fits`: inspectorFits of the window's width). On every
+// other route, and in a window without the room, its key and its switch are
+// no part of the page: the key is the browser's and no button is drawn.
+export function inspectorOffered(layout: Layout, route: Route["name"], fits: boolean): boolean {
+  return layout === "three" && (route === "stream" || route === "item") && fits;
 }
 
 // Whether the inspector is drawn: its switch is on, `on`, and it is offered
 // where the page stands (`inspectorOffered`). The switch is a tab's own and
 // stays as John left it: in a narrower window and on another route it draws
 // nothing, and the inspector comes back with the wide stream.
-export function inspectorDrawn(on: boolean, layout: Layout, route: Route["name"]): boolean {
-  return on && inspectorOffered(layout, route);
+export function inspectorDrawn(on: boolean, layout: Layout, route: Route["name"], fits: boolean): boolean {
+  return on && inspectorOffered(layout, route, fits);
 }
 
 // What the inspector reads off the item it inspects, at once and before any

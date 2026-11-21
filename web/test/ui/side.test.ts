@@ -1676,6 +1676,22 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     expect(text).not.toMatch(/new PaneModel|new PaneScreenModel|new PaneLease|openPane|closePane|GatewayClient|flow\./);
   });
 
+  // P3 of W4's fix wave: the three readers of the offer, the switch the key
+  // listener is handed, the button and the drawing, each take whether the
+  // window has the room, which the root reads of the window's width where
+  // it reads the layout: at its start and at each resize. Whether a width
+  // has the room is core's (inspectorFits, held in test/core/side/
+  // keys.test.ts); the root counts nothing.
+  it("theRootReadsTheWindowsRoomWhereItReadsTheLayoutAndHandsItToEveryReaderOfTheOffer", () => {
+    expect(shell).toContain("const fits = useSignal(inspectorFits(window.innerWidth));");
+    expect(shell).toContain("      layout.value = layoutFor(window.innerWidth);\n      fits.value = inspectorFits(window.innerWidth);");
+    expect([shell.match(/inspectorFits\(/g)?.length, shell.match(/layoutFor\(/g)?.length]).toEqual([2, 2]);
+    // No reader of the offer is left that does not take the room, and the root names no width of its own.
+    expect([shell.match(/inspectorOffered\(/g)?.length, shell.match(/inspectorOffered\([^)]*, fits\.value\)/g)?.length]).toEqual([2, 2]);
+    expect([shell.match(/inspectorDrawn\(/g)?.length, shell.match(/inspectorDrawn\([^)]*, fits\.value\)/g)?.length]).toEqual([1, 1]);
+    expect(shell).not.toMatch(/innerWidth\s*[<>=]|\b1_?436\b|\b1_?100\b/);
+  });
+
   it("theInspectorWritesNoHistoryNoStoreAndStartsNoWrite", () => {
     expect(text).not.toMatch(/pushState|replaceState|history\./);
     expect(text).not.toMatch(/status\s*===|reason\.code|style=|\.style\./);
@@ -1688,13 +1704,13 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     expect(shell).toContain("const inspecting = useSignal(false);");
     expect(shell.match(/inspecting\.value = /g)).toHaveLength(1);
     expect(shell).toContain("const turnInspector = (): void => {\n    inspecting.value = !inspecting.value;\n  };");
-    expect(shell).toContain("const inspectorSwitch: InspectorSwitch = { offered: () => inspectorOffered(layout.value, route.value.name), toggle: turnInspector };");
+    expect(shell).toContain("const inspectorSwitch: InspectorSwitch = { offered: () => inspectorOffered(layout.value, route.value.name, fits.value), toggle: turnInspector };");
     // The button is drawn only where the inspector is offered, once, and handed to the item's screen and to the frame.
-    expect(shell).toContain("const inspectorToggle = framed && inspectorOffered(layout.value, shown) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;");
+    expect(shell).toContain("const inspectorToggle = framed && inspectorOffered(layout.value, shown, fits.value) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;");
     expect(shell.match(/<InspectorToggle /g)).toHaveLength(1);
     expect(shell).toContain("keys={itemKeys} size={type.value} inspector={inspectorToggle} />");
     // The pane is drawn while core says so, of the item the detail shows or else the stream's selected row's, as the session holds it.
-    expect(shell).toContain("const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown);");
+    expect(shell).toContain("const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);");
     expect(shell).toContain("const inspectedId = inspects ? selectedRow(inFront.value === null ? null : inFront.value.id, selected.value) : null;");
     expect(shell).toContain("const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;");
     expect(shell.match(/<Inspector /g)).toHaveLength(1);

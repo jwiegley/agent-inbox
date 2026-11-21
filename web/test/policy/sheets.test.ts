@@ -3,6 +3,7 @@
 // from the sheet itself, base.css or chat.css, by test/support/css.ts. A task
 // that adds a class adds its rows here; the rest of a rule is the sheet's own.
 import { describe, expect, it } from "vitest";
+import { INSPECTOR_ROOM } from "../../src/core/side/inspector";
 import { decl, expectDecls, rules } from "../support/css";
 import { readText } from "../support/node";
 
@@ -802,6 +803,28 @@ describe("base.css", () => {
     const pane = readText("src/ui/side/Inspector.tsx");
     expect(pane).toContain('<aside class="col inspector" data-testid="inspector" aria-label={name} data-session={props.sessionId ?? undefined}>');
     expect(pane).toContain('{props.pane !== null && <div class="inspector-pane" data-testid="inspector-pane">{props.pane}</div>}');
+  });
+
+  // P3 of W4's fix wave: whether the inspector is offered is counted in core
+  // (inspectorFits of core/side/inspector.ts), from the width of the window
+  // and the widths of the columns beside the detail. Those widths are the
+  // sheet's: the numbers core counts with are tokens.css's own declarations,
+  // and the columns of the root's grid with the inspector are those tokens
+  // and no other width, so that a token changed here and not there, or a
+  // column given a width of its own, goes red. The floor is the plan's, and
+  // no token: no width of the task's own enters the grid (the ruling E31).
+  it("theInspectorsOfferCountsTheSheetsOwnWidths", () => {
+    const tokens = readText("src/styles/tokens.css"), R = INSPECTOR_ROOM;
+    expect(decl(tokens, ":root", "--w-side")).toBe(String(R.sideRem) + "rem");
+    expect(decl(tokens, ":root", "--w-list")).toBe("clamp(" + String(R.listLeastRem) + "rem, " + String(R.listVw) + "vw, " + String(R.listMostRem) + "rem)");
+    expect(decl(tokens, ":root", "--w-inspector")).toBe(String(R.inspectorRem) + "rem");
+    expect([R.detailFloorRem, R.remPx]).toEqual([28, 16]);
+    // The four columns the count is of, in the grid's own words: the sidebar, the list, the detail with what is left, the inspector.
+    const template = decl(base, '.app[data-inspector="true"]', "grid-template", "(min-width: 1100px)")!;
+    expect(template.slice(template.indexOf("/") + 1).trim()).toBe("var(--w-side) var(--w-list) minmax(0, 1fr) var(--w-inspector)");
+    // The root's font size is the browser's own, which the layout's widths count as 16 CSS pixels: no sheet sets one on the root.
+    const onRoot = [...rules(tokens), ...rules(base)].filter((rule) => isTheRoot(rule.selector) && Object.keys(rule.decls).some((property) => property === "font-size" || property === "font"));
+    expect(onRoot.map((rule) => rule.selector)).toEqual([]);
   });
 
   // The chat's list as its scroll measures it, and the chat at the three
