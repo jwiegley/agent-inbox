@@ -52,6 +52,8 @@ export interface SideProps {
   over: (state: JsonValue) => void;
   // The way back to the screen under this one.
   onBack: () => void;
+  // The tag of the item this screen stands over, on an item's route while the item's screen under it shows that item; null elsewhere (itemUnder of core/side/screens.ts).
+  under: string | null;
   // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
   pinned?: ComponentChildren;
   // Where the page's key listener finds the side screen on top: the screen puts itself there while it stands.

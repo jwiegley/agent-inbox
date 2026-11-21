@@ -1054,7 +1054,10 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(items).toContain('if (questions.opens(panel.id, "reply") !== "replySheet") return;\n'
       + '      over.open(panel, { kind: "reply", text: new TextSheet(session.flow, "reply", () => questions.version(panel.id)) }, pressed(event));');
     expect(items).toContain("pane: (sessionId) => latest.current.over({ ...stateFor({ type: \"pane\", sessionId }, latest.current.state) }),");
-    expect(items).toContain("void openPanelItem(session, id, latest.current.shownNow, latest.current.push);");
+    // The fix wave's X10: the title is handed the tag of the item the detail lies over and the screen's own way back, which core takes where the two are one item.
+    expect(items).toContain("void openPanelItem(session, id, latest.current.shownNow, latest.current.push, latest.current.under, latest.current.back);");
+    for (const [name, text] of [["session", session], ["steward", steward]] as const) expect(text, name).toContain("under: props.under, back: props.onBack });");
+    expect(shell.match(/under=\{itemUnder\(route\.value, inFront\.value\)\}/g)).toHaveLength(3);
     // A panel is drawn as a chat's pinned panel is: nothing armed, no Context button, never collapsed, waiting while the list says so.
     expect(items).toContain("<Panel screen={panel.screen} armedKey={null} contextOffered={false} contextFront={false} busy={panel.waits || busy} collapsed={null}");
     expect(items).toContain("next: panel.next === null ? null : () => hands.markRead(panel.id),");
@@ -1122,7 +1125,8 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     // Each side screen is made anew for the screen the entry names, is handed where the listener looks for the screen on top, and pushes over itself where the page stands.
     for (const made of ["<SessionDetail key={topKey(top)} id={top.id} ", "<StewardDetail key={topKey(top)} name={top.name} ", "<TopicScreen key={topKey(top)} channel={top.channel} "])
       expect(shell, made).toContain(made);
-    expect(shell.match(/push=\{push\} over=\{overHere\} onBack=\{back\} pinned=\{pinned\} keys=\{sideKeys\} \/>;/g)).toHaveLength(3);
+    // Each is also told which item it stands over, as core says (itemUnder; the fix wave's X10).
+    expect(shell.match(/push=\{push\} over=\{overHere\} onBack=\{back\} under=\{itemUnder\(route\.value, inFront\.value\)\} pinned=\{pinned\} keys=\{sideKeys\} \/>;/g)).toHaveLength(3);
     expect(shell).toContain('if (route.value.name === "fleet") push({ name: "fleet" }, state);\n    else pushOver(state);');
     expect(shell).toContain("item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}");
     expect(shell).toContain("over={pushOver} side={side} onBack={back} onGone={toStream}");

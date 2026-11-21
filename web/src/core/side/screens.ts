@@ -19,9 +19,10 @@
 // And the chat that a row of the Fleet's list or a detail opens (S7.8, S11;
 // C3.4): one function for the key and the button alike (openFleetChat), with
 // the name of what stands on top that its arrival is judged by (topKey); the
-// item a panel of a detail opens by its title (openPanelItem); and the
-// control that opened a pushed screen, as it is found again when the screen
-// has gone (openerMark, openerAmong).
+// item a panel of a detail opens by its title (openPanelItem), and which
+// item a side screen stands over, for a title that is the way back to it
+// (itemUnder); and the control that opened a pushed screen, as it is found
+// again when the screen has gone (openerMark, openerAmong).
 import type { HistoryState, Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
 import type { JsonValue } from "../wire/json";
@@ -144,23 +145,45 @@ export async function openFleetChat(session: Pick<InboxSession, "fleet" | "tagOf
   push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
 }
 
+// The tag of the item a side screen on `route` stands over, for a panel's
+// title that is the way back to it (openPanelItem): the route's own tag on
+// an item's route, while the item's screen under the side screen has that
+// very item in front (`front`: what that screen says, its tag null once its
+// pass has ended) or has not said yet (`front` null). Null on every other
+// route; and null where the pass has moved the item's screen on to another
+// item, or has ended: the route keeps the tag its pass began at (pushStep),
+// so Back would then show the item the pass is at and not the route's.
+export function itemUnder(route: Route, front: { tag: string | null } | null): string | null {
+  if (route.name !== "item") return null;
+  return front === null || front.tag === route.tag ? route.tag : null;
+}
+
 // Opens the item `itemId` from the panel of a detail that draws it: the
 // item's own screen, pushed at its tag's path with its id and nothing else,
 // as a row of the stream opens it. The path is had of the session, which may
 // have to ask hera for it: where none can be had the session's passing line
 // says the line the session gives for it, as it is given (`tagOf`: hera's
 // own for a read refused for its rate, else that the item opens when hera
-// answers), and the screen is pushed only while what stood on top when it was
+// answers), and the screen is opened only while what stood on top when it was
 // asked for (`shownNow`: topKey's name, or null once the asking screen has
 // gone) stands on top still (chatArrives), so that an item asked for on one
 // detail never comes over another screen.
+//
+// Where the detail stands over that very item, `under` its tag (itemUnder;
+// null where the detail lies over no item), the open is the way back to it,
+// `back`, the screen's own, and nothing is pushed: a push to the path
+// already in front, with a state that is no pushed screen's, writes no entry
+// (pushStep), and the detail would stay on top. That is the usual way to
+// meet the panel, since a detail opened from an item's header lists that
+// item.
 export async function openPanelItem(session: Pick<InboxSession, "tagOf" | "line">, itemId: string, shownNow: () => string | null,
-  push: (to: Route, state: JsonValue) => void): Promise<void> {
+  push: (to: Route, state: JsonValue) => void, under: string | null, back: () => void): Promise<void> {
   const asked = shownNow();
   const found = await session.tagOf(itemId);
   if (found.tag === null) return session.line.set(found.line);
   const tag = found.tag;
   if (!chatArrives(asked, shownNow())) return;
+  if (tag === under) return back();
   push({ name: "item", tag }, { v: 1, item_id: itemId });
 }
 

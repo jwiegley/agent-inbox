@@ -868,7 +868,7 @@ describe("the path of what the fleet's screens open (the fix wave of W4, X5)", (
     expect([read.item?.id, read.item?.tag, read.live, wholeReads(b, CHAT)]).toEqual([CHAT, TAG, true, 1]);
     // And an item a detail's panel opens that the session holds asks hera for nothing.
     await session.changed(page(STREAM));
-    await openPanelItem(session, POLL, () => "session:" + IDS.ares, push);
+    await openPanelItem(session, POLL, () => "session:" + IDS.ares, push, null, () => undefined);
     expect([pushed.at(-1), wholeReads(b, POLL)]).toStrictEqual([[{ name: "item", tag: sample(POLL).tag }, { v: 1, item_id: POLL }], 0]);
   });
 
@@ -886,7 +886,7 @@ describe("the path of what the fleet's screens open (the fix wave of W4, X5)", (
     const other = "qna:e1e2e3e4e5e8";
     b.f.on("GET", wholeOf(other), { status: 429, json: limited(30) });
     session.line.set(null);
-    await openPanelItem(session, other, () => "session:" + IDS.ares, push);
+    await openPanelItem(session, other, () => "session:" + IDS.ares, push, null, () => undefined);
     expect([wholeReads(b, other), session.line.get(), pushed]).toEqual([1, "Too many requests: wait 30 s.", []]);
     // A read that got no answer is the line it always was.
     b.f.on("GET", wholeOf(CHAT), { fail: true });

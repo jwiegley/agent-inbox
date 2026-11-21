@@ -155,7 +155,7 @@ export function SessionDetail(props: SessionDetailProps): VNode {
 
   const shownNow = useShownNow(state);
   const open = useOpenItems({ app, session, what, above: aboveOpenItems({ line, row, doing, statusLine: null, purpose: null }), state, hidden: props.hidden, now, timeZone,
-    size: props.size, shownNow, push: props.push, over: props.over });
+    size: props.size, shownNow, push: props.push, over: props.over, under: props.under, back: props.onBack });
 
   const heading = useRef<HTMLHeadingElement>(null);
   useHeadingFocus(heading);

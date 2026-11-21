@@ -21,8 +21,9 @@
 //   tells the list what stands over the panels before it reads them, so that
 //   a move above them holds their controls;
 // - `OpenItems`, the drawing: under its heading, each panel in a card, the
-//   item's title over it as a link to the item's own screen, and the panel
-//   with the bar core made for a detail. It is a function of its props and
+//   item's title over it as a link to the item's own screen, which on a
+//   detail that stands over that very item is the way back to it, and the
+//   panel with the bar core made for a detail. It is a function of its props and
 //   keeps nothing; every press is handed to the screen, which wires each to
 //   core.
 //
@@ -96,6 +97,10 @@ export interface OpenItemsSource {
   push: (route: Route, state: JsonValue) => void;
   // Pushes a screen over the detail, at the path the page stands at.
   over: (state: JsonValue) => void;
+  // The tag of the item the detail stands over; null where it stands over none (itemUnder of core/side/screens.ts).
+  under: string | null;
+  // The detail's own way back: what the title of the panel of that very item is.
+  back: () => void;
 }
 
 // What the controls of a detail's panels do, each the screen's.
@@ -233,7 +238,7 @@ export function useOpenItems(source: OpenItemsSource): OpenItemsHeld {
       // Any other click is the browser's own: a new tab or a new window (7.8).
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      void openPanelItem(session, id, latest.current.shownNow, latest.current.push);
+      void openPanelItem(session, id, latest.current.shownNow, latest.current.push, latest.current.under, latest.current.back);
     },
   };
 

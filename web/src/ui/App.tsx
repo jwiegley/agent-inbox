@@ -46,7 +46,7 @@ import type { NoticeBoard } from "../core/notice";
 import { positronTitled } from "../core/side/detailScreens";
 import { fleetListInFront, FleetKept } from "../core/side/fleetScreen";
 import { inspectorDrawn, inspectorFits, inspectorOffered } from "../core/side/inspector";
-import { sideScreenOf, topKey } from "../core/side/screens";
+import { itemUnder, sideScreenOf, topKey } from "../core/side/screens";
 import { LinkArrival, ReturnPlace } from "../core/stream/screen";
 import { selectedRow } from "../core/stream/selection";
 import type { JsonValue } from "../core/wire/json";
@@ -401,9 +401,11 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // place, and stays as it is beneath it. A screen it opens is pushed over
   // it at the path the page stands at: on the Fleet's route as a row's
   // screen is, so that the very screen in front gets no second entry, and
-  // over an item as the item's own screens are. The pane opens no screen;
-  // it is handed the item whose screen opened it, where the entry's state
-  // names one, of which the session reads the pane's host.
+  // over an item as the item's own screens are. Each is told which item it
+  // stands over, where it stands over one (itemUnder of core): the title of
+  // that item's panel on a detail is then the way back to it. The pane opens
+  // no screen; it is handed the item whose screen opened it, where the
+  // entry's state names one, of which the session reads the pane's host.
   const top = sideScreenOf(entry.value);
   const overHere = (state: JsonValue): void => {
     if (route.value.name === "fleet") push({ name: "fleet" }, state);
@@ -415,13 +417,13 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
         return <PaneScreen key={topKey(top)} sessionId={top.sessionId} itemId={entry.value.item_id ?? null} session={session} onBack={back} pinned={pinned} keys={sideKeys} />;
       case "session":
         return <SessionDetail key={topKey(top)} id={top.id} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
-          push={push} over={overHere} onBack={back} pinned={pinned} keys={sideKeys} />;
+          push={push} over={overHere} onBack={back} under={itemUnder(route.value, inFront.value)} pinned={pinned} keys={sideKeys} />;
       case "steward":
         return <StewardDetail key={topKey(top)} name={top.name} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
-          push={push} over={overHere} onBack={back} pinned={pinned} keys={sideKeys} />;
+          push={push} over={overHere} onBack={back} under={itemUnder(route.value, inFront.value)} pinned={pinned} keys={sideKeys} />;
       case "topic":
         return <TopicScreen key={topKey(top)} channel={top.channel} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
-          push={push} over={overHere} onBack={back} pinned={pinned} keys={sideKeys} />;
+          push={push} over={overHere} onBack={back} under={itemUnder(route.value, inFront.value)} pinned={pinned} keys={sideKeys} />;
     }
   });
   // The button that shows and hides the inspector, drawn only where the

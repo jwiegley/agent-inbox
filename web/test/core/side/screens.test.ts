@@ -15,7 +15,7 @@ import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
 import { Cell } from "../../../src/core/observe";
 import { keyTargetOf } from "../../../src/core/side/detailScreens";
 import type { FleetKeyTarget } from "../../../src/core/side/detailScreens";
-import { openFleetChat, openPanelItem, openerAmong, openerMark, screenOf, shownOf, sideScreenOf, stateFor, topKey } from "../../../src/core/side/screens";
+import { itemUnder, openFleetChat, openPanelItem, openerAmong, openerMark, screenOf, shownOf, sideScreenOf, stateFor, topKey } from "../../../src/core/side/screens";
 import type { Marked, SideScreen } from "../../../src/core/side/screens";
 import type { FleetShown } from "../../../src/core/side/shown";
 import type { JsonValue } from "../../../src/core/wire/json";
@@ -242,32 +242,93 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
 // E14): the item's own screen, where every escape is. Its path is had of the
 // session, which may ask hera, so it is pushed only while the detail it was
 // asked on still stands on top; and where no path can be had the page's
-// notice says so.
+// notice says so. Where the detail stands over that very item, the title is
+// the way back to it (the fix wave's X10).
 describe("the item a detail's panel opens: the plan's own cases", () => {
   const ITEM = "qna:2b3b5c56de32", TAG = "0123456789abcdef", DETAIL = "session:" + IDS.ares;
 
   function fixture(tag: (id: string) => Promise<TagFound> = () => Promise.resolve({ tag: TAG, line: null })) {
-    const pushed: [Route, JsonValue][] = [], asked: string[] = [];
+    const pushed: [Route, JsonValue][] = [], asked: string[] = [], backs: string[] = [];
     const session = { line: new Cell<string | null>(null), tagOf: (id: string): Promise<TagFound> => {
       asked.push(id);
       return tag(id);
     } };
-    return { session, pushed, asked, push: (to: Route, state: JsonValue): void => void pushed.push([to, state]) };
+    return { session, pushed, asked, backs, push: (to: Route, state: JsonValue): void => void pushed.push([to, state]), back: (): void => void backs.push("back") };
   }
 
   it("aPanelsItemIsPushedAtItsTagWithItsIdAndNothingElse", async () => {
     const s = fixture();
-    await openPanelItem(s.session, ITEM, () => DETAIL, s.push);
+    await openPanelItem(s.session, ITEM, () => DETAIL, s.push, null, s.back);
     expect(s.pushed).toStrictEqual([[{ name: "item", tag: TAG }, { v: 1, item_id: ITEM }]]);
-    expect([s.asked, s.session.line.get()]).toEqual([[ITEM], null]);
+    expect([s.asked, s.session.line.get(), s.backs]).toEqual([[ITEM], null, []]);
+  });
+
+  // X10 of W4's fix wave (m29). A detail opened from an item's own header
+  // lies over that item's route, and lists that item among its open ones: the
+  // usual way to meet its panel. A push to the path already in front, with a
+  // state that is no pushed screen's, writes no entry (pushStep), so the
+  // title did nothing and the detail stayed on top. There the open is the way
+  // back, the browser's own, and nothing is pushed.
+  it("aPanelOfTheItemUnderTheDetailGoesBackToIt", async () => {
+    const s = fixture();
+    await openPanelItem(s.session, ITEM, () => DETAIL, s.push, TAG, s.back);
+    expect([s.backs, s.pushed, s.asked, s.session.line.get()]).toEqual([["back"], [], [ITEM], null]);
+    // Why a push could not do it: over the item's own path the page writes no entry for that state, with the item in front or after its pass moved on.
+    const over: Route = { name: "item", tag: TAG }, detail = stateFor({ type: "session", id: IDS.ares });
+    expect([pushStep(over, over, { v: 1, item_id: ITEM }, { tag: TAG }, detail).entry, pushStep(over, over, { v: 1, item_id: ITEM }, { tag: "fedcba9876543210" }, detail).entry])
+      .toEqual([false, false]);
+    // The same from a steward's detail over the item.
+    const steward = fixture();
+    await openPanelItem(steward.session, ITEM, () => "steward:nix-steward", steward.push, TAG, steward.back);
+    expect([steward.backs, steward.pushed]).toEqual([["back"], []]);
+  });
+
+  it("aPanelOfAnotherItemIsPushed", async () => {
+    // The detail lies over another item's route, over none (the Fleet's or the stream's), or over an item whose screen has moved on.
+    for (const under of ["fedcba9876543210", null, ""]) {
+      const s = fixture();
+      await openPanelItem(s.session, ITEM, () => DETAIL, s.push, under, s.back);
+      expect([s.pushed, s.backs], String(under)).toStrictEqual([[[{ name: "item", tag: TAG }, { v: 1, item_id: ITEM }]], []]);
+    }
+  });
+
+  it("aPanelAskedForOnAScreenThatHasGoneDoesNeither", async () => {
+    for (const under of [TAG, null]) {
+      for (const now of ["list", "steward:nix-steward", null]) {
+        let top: string | null = DETAIL;
+        const s = fixture(() => {
+          top = now;
+          return Promise.resolve({ tag: TAG, line: null });
+        });
+        await openPanelItem(s.session, ITEM, () => top, s.push, under, s.back);
+        expect([s.pushed, s.backs, s.session.line.get()], String(under) + " " + String(now)).toEqual([[], [], null]);
+      }
+    }
+    // Nor does one whose path cannot be had: the line is said, and the detail stands.
+    const s = fixture(() => Promise.resolve({ tag: null, line: "Offline: that item opens when hera answers." }));
+    await openPanelItem(s.session, ITEM, () => DETAIL, s.push, TAG, s.back);
+    expect([s.pushed, s.backs, s.session.line.get()]).toEqual([[], [], "Offline: that item opens when hera answers."]);
+  });
+
+  // Which item a side screen stands over is the route's, and only while the
+  // item's screen under it still has that item in front: the route keeps the
+  // tag its pass began at while the pass moves on (pushStep), and Back from
+  // a detail over a pass that has moved on shows the item the pass is at,
+  // not the route's. There the title is no way back, and is pushed as before.
+  it("theItemUnderASideScreenIsTheRoutesWhileItsScreenStillShowsIt", () => {
+    const route: Route = { name: "item", tag: TAG };
+    expect([itemUnder(route, { tag: TAG }), itemUnder(route, null)]).toEqual([TAG, TAG]);
+    expect([itemUnder(route, { tag: "fedcba9876543210" }), itemUnder(route, { tag: null })]).toEqual([null, null]);
+    for (const other of [{ name: "fleet" }, { name: "stream" }, { name: "history" }, { name: "settings" }] as Route[])
+      expect([itemUnder(other, { tag: TAG }), itemUnder(other, null)], other.name).toEqual([null, null]);
   });
 
   // As for a chat: the session's own line for a path it could not have, hera's for a refused read among them, is said as it stands.
   it("anItemWhosePathCannotBeHadSaysTheLineItIsGivenAndPushesNothing", async () => {
     for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
       const s = fixture(() => Promise.resolve({ tag: null, line }));
-      await openPanelItem(s.session, ITEM, () => DETAIL, s.push);
-      expect([s.session.line.get(), s.pushed]).toEqual([line, []]);
+      await openPanelItem(s.session, ITEM, () => DETAIL, s.push, null, s.back);
+      expect([s.session.line.get(), s.pushed, s.backs]).toEqual([line, [], []]);
     }
   });
 
@@ -278,8 +339,8 @@ describe("the item a detail's panel opens: the plan's own cases", () => {
         top = now;
         return Promise.resolve({ tag: TAG, line: null });
       });
-      await openPanelItem(s.session, ITEM, () => top, s.push);
-      expect([s.pushed, s.session.line.get()], String(now)).toEqual([[], null]);
+      await openPanelItem(s.session, ITEM, () => top, s.push, null, s.back);
+      expect([s.pushed, s.backs, s.session.line.get()], String(now)).toEqual([[], [], null]);
     }
   });
 });

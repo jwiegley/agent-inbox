@@ -213,7 +213,7 @@ export function StewardDetail(props: StewardDetailProps): VNode {
 
   const shownNow = useShownNow(state);
   const open = useOpenItems({ app, session, what, above: aboveStewardsControls(line, shown), state, hidden: props.hidden, now, timeZone, size: props.size, shownNow,
-    push: props.push, over: props.over });
+    push: props.push, over: props.over, under: props.under, back: props.onBack });
 
   const heading = useRef<HTMLHeadingElement>(null);
   useHeadingFocus(heading);
