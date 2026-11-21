@@ -18,6 +18,10 @@
 //   session as a change. Each case stands on a real session over a scripted
 //   hera (test/support/session.ts), its page visible, hera heard, and the
 //   items the case names synced as a sync serves them, without context.
+// - A personal item's panel is drawn of the session's snapshot and asks hera
+//   for nothing (the fix wave's X5); the cases that script a whole read of
+//   one hold that it is not asked for, or are of a snapshot that cannot
+//   serve.
 // - A panel's controls share the clock of their detail: a control that
 //   starts a write takes nothing for SETTLE_MS after the panels, or what
 //   stands over them, last moved, a panel's first drawing among the moves. A
@@ -106,7 +110,7 @@ function question(panels: DetailPanels): PinnedQuestion {
   return view[0];
 }
 
-// The panels of `ids` drawn, each read whole, and the detail still for the settle time: their controls wait no more.
+// The panels of `ids` drawn, each read whole where it needs it, and the detail still for the settle time: their controls wait no more.
 async function drawn(b: Bench, panels: DetailPanels, ids: readonly string[]): Promise<void> {
   panels.setListed(ids);
   await settle();
@@ -210,9 +214,10 @@ describe("a detail's open items as panels: the plan's own cases", () => {
     panels.setListed(["qna:2b3b5c56de32"]);
     await settle();
     const panel = only(panels);
+    // A personal item's panel is drawn of the session's snapshot (the fix wave's X5): its words, no context, which a panel does not draw, and no read of the item.
     expect([panel.id, panel.screen.bar.type, panel.collapsed, panel.next, panel.shown!.item.ask, panel.screen.content.question, panel.screen.content.context]).toEqual(
-      ["qna:2b3b5c56de32", "options", null, null, POLL_ASK, POLL_ASK, "THE POLL'S CONTEXT"]);
-    expect(readsOf(b, POLL)).toBe(1);
+      ["qna:2b3b5c56de32", "options", null, null, POLL_ASK, POLL_ASK, null]);
+    expect(readsOf(b, POLL)).toBe(0);
     // In large type the item's own screen gives its options the full width; a panel's stand stacked.
     const own = question(panels).screen.bar, pinned = panel.screen.bar;
     expect([own.type === "options" && own.style, pinned.type === "options" && pinned.style]).toEqual(["fullWidth", "stacked"]);
@@ -220,7 +225,7 @@ describe("a detail's open items as panels: the plan's own cases", () => {
     const before = panels.view.get();
     panels.refresh();
     await settle();
-    expect([panels.view.get(), readsOf(b, POLL)]).toEqual([before, 1]);
+    expect([panels.view.get(), readsOf(b, POLL)]).toEqual([before, 0]);
     // The list the model gives is the one held: telling it again draws nothing, so that a screen may tell it at every drawing.
     const told = panels.view.get();
     panels.setListed(["qna:2b3b5c56de32"]);
@@ -383,10 +388,11 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     expect([marked.screen.bar, marked.shown!.item.superseded, marked.next]).toEqual([{ type: "needsPane", reason: "Answer in the pane." }, true, null]);
     await b.clock.advance(SETTLE_MS);
     expect([only(panels).waits, await panels.questions.tapOption(POLL, "1"), posts(b)]).toEqual([false, null, []]);
-    // The read made after the mark: its copy is the item as hera holds it, and takes an answer once it has stood.
+    // The read made after the mark, the panel's first of this item (its snapshot served it until the mark): its copy is the item as hera holds it, and takes an
+    // answer once it has stood.
     open();
     await settle();
-    expect([readsOf(b, POLL), only(panels).screen.bar.type, only(panels).screen.content.context, only(panels).shown!.item.rev]).toEqual([2, "options", "THE POLL'S LATER CONTEXT", 2]);
+    expect([readsOf(b, POLL), only(panels).screen.bar.type, only(panels).screen.content.context, only(panels).shown!.item.rev]).toEqual([1, "options", "THE POLL'S LATER CONTEXT", 2]);
     expect(await panels.questions.tapOption(POLL, "1")).toBeNull();
     await b.clock.advance(SETTLE_MS);
     expect(await panels.questions.tapOption(POLL, "1")).toEqual({ type: "held", holdId: H });
@@ -764,5 +770,154 @@ describe("a detail's open items as panels: the fix wave of W4", () => {
     expect(panels.mayOpen(1)).toBe(true);
     panels.close();
     expect([panels.mayOpen(1), panels.mayOpen(0)]).toEqual([false, false]);
+  });
+});
+
+// X5 of the fix wave: W4's reads of an item. hera gives a device 30 reads of
+// an item a minute for everything (limits.py READS_PER_MINUTE), and a
+// snapshot is the item whole but for its `context`, which a detail's panel
+// does not draw and no answer's digest covers. So a detail's panel asks for
+// its item whole only where its snapshot cannot be drawn and answered as it
+// stands: a Positron item's, one marked as superseded, and one whose copy
+// hera's 409 marked stale; and then through the session's one reader.
+describe("a detail's open items as panels: the reads of an item (the fix wave of W4, X5)", () => {
+  // Five personal items of the sample stream, a risky one and a steward's among them.
+  const FIVE = [POLL, "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b", "stq:ingest-steward:ingest-2", "qna:c1c2c3c4c5c6"];
+  // Every whole read of an item hera was sent, by its path, sorted: the reads of one drawing are signed side by side and arrive in no promised order.
+  const wholeReads = (b: Bench): string[] => b.f.requests.filter((request) => request.method === "GET" && request.path.startsWith("/v1/items/")).map((request) => request.path).sort();
+  // hera's refusal of an answer to an item that changed.
+  const CHANGED: Scripted = { status: 409, json: { error: { code: "item_changed", reason: "Item changed: look again.", args: {}, retry_after_s: null } } };
+
+  it("aDetailsPersonalPanelsAskHeraForNothing", async () => {
+    const b = await synced(STREAM);
+    for (const id of FIVE) b.f.on("GET", wholeOf(id), { fail: true });
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    const panels = panelsOver(b);
+    panels.setListed(FIVE);
+    await settle();
+    expect(wholeReads(b)).toEqual([]);
+    // Each panel has its version, the snapshot's own: its words, its digest, and no context, which a panel does not draw.
+    expect(panels.view.get().map((panel) => [panel.id, panel.shown?.item.display_digest, panel.shown?.item.withheld, panel.screen.content.context]))
+      .toEqual(FIVE.map((id) => [id, b.session.stored(id)!.display_digest, false, null]));
+    // Each bar is the snapshot's own, the permission dialog's among them, which is answered in the pane (S6.7): none waits for a read.
+    expect(panels.view.get().map((panel) => panel.screen.bar.type)).toEqual(["options", "options", "needsPane", "options", "options"]);
+    // Drawn again, at a purge and a return, and when hera is heard anew: still nothing is asked.
+    panels.refresh();
+    b.session.setVisible(false);
+    panels.questions.forgetPositronText();
+    panels.refresh();
+    b.session.setVisible(true);
+    panels.refresh();
+    await settle();
+    expect(wholeReads(b)).toEqual([]);
+    // A tap answers the snapshot's version, by its digest, once the detail has stood.
+    await b.clock.advance(SETTLE_MS);
+    expect(await panels.questions.tapOption(POLL, "1")).toEqual({ type: "held", holdId: H });
+    expect(bodiesTo(b.f, answerOf(POLL))).toMatchObject([{ path: "screen", choice: "1", display_digest: POLL_DIGEST }]);
+    expect(await digestOfItem(b.session.stored(POLL)!)).toBe(POLL_DIGEST);
+    await settle();
+    expect([wholeReads(b), posts(b)]).toEqual([[], [answerOf(POLL)]]);
+    panels.close();
+  });
+
+  // m8, m28: a pass over details. Five details of one session's five open
+  // items, each opened and closed in turn, the first opened again, and one
+  // of them through a hide and a return: none of the device's reads of an
+  // item is spent.
+  it("fiveDetailsOpenedInAMinuteSpendNoReadOfAPersonalItem", async () => {
+    const b = await synced(STREAM);
+    for (const id of FIVE) b.f.on("GET", wholeOf(id), { fail: true });
+    for (let pass = 0; pass < 6; pass += 1) {
+      const panels = panelsOver(b);
+      panels.setListed(FIVE);
+      await settle();
+      expect(panels.view.get().map((panel) => [panel.id, panel.shown === null]), String(pass)).toEqual(FIVE.map((id) => [id, false]));
+      if (pass === 3) {
+        b.session.setVisible(false);
+        panels.questions.forgetPositronText();
+        panels.refresh();
+        b.session.setVisible(true);
+        panels.refresh();
+        await settle();
+      }
+      await b.clock.advance(5_000);
+      panels.close();
+    }
+    expect(wholeReads(b)).toEqual([]);
+  });
+
+  // A snapshot marked as superseded cannot be drawn and answered as it
+  // stands (hera holds a later version than any the page could read): its
+  // panel is read whole, once, through the session's reader, so that the
+  // session's copy then serves whoever asks next, and offers its options
+  // once the copy above the mark has come.
+  it("aSupersededPanelIsReadWholeThroughTheSessionsReader", async () => {
+    const b = await synced([served("c17-poll")]);
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
+    b.f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
+    const panels = panelsOver(b);
+    panels.setListed([POLL]);
+    expect([only(panels).screen.bar, only(panels).shown!.item.superseded]).toEqual([{ type: "needsPane", reason: "Answer in the pane." }, true]);
+    await settle();
+    expect([readsOf(b, POLL), only(panels).screen.bar.type, only(panels).shown!.item.rev, only(panels).shown!.item.superseded]).toEqual([1, "options", 2, false]);
+    // The read was the session's own: its copy serves the next asker, the item's screen among them, with no second read.
+    expect([(await b.session.whole(POLL)).item?.rev, readsOf(b, POLL)]).toEqual([2, 1]);
+    // And a second detail of the same item asks hera for nothing.
+    const again = panelsOver(b);
+    again.setListed([POLL]);
+    await settle();
+    expect([only(again).shown!.item.rev, readsOf(b, POLL)]).toEqual([2, 1]);
+    panels.close();
+    again.close();
+  });
+
+  // hera refused an answer because the item changed (409 `item_changed`):
+  // the copy the panel shows is not what hera holds, whatever its `rev`, so
+  // the panel is read whole, once, and its bar then says that it changed
+  // over the words John read.
+  it("aPanelHerasRefusalMarkedStaleIsReadWhole", async () => {
+    const b = await synced([served("c17-poll")]);
+    b.f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2, ask: "Write both migrations now?", display_digest: "1".repeat(64) }));
+    b.f.on("POST", answerOf(POLL), CHANGED);
+    const panels = panelsOver(b);
+    await drawn(b, panels, [POLL]);
+    expect(readsOf(b, POLL)).toBe(0);
+    expect(await panels.questions.tapOption(POLL, "1")).toEqual({ type: "refused", line: "Item changed: look again." });
+    await settle();
+    // No refresh was asked of the panels: the session told their list that the item changed.
+    expect([readsOf(b, POLL), only(panels).screen.bar.type, only(panels).shown!.item.ask]).toEqual([1, "changed", POLL_ASK]);
+    // Read while hera was heard, the copy is stale no longer: drawing again asks nothing more.
+    panels.refresh();
+    await settle();
+    expect(readsOf(b, POLL)).toBe(1);
+    panels.close();
+  });
+
+  // m28, and the main line's own rule (C1.6: no Positron copy is kept): a
+  // Positron panel's text comes only with a whole read, so each is read at
+  // its mount, not while the page may hold no text, and again after a purge.
+  it("aPositronPanelIsReadAtItsMountAndAgainAfterAPurge", async () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    const ids = [1, 2, 3, 4, 5].map((n) => "qna:7d0e4b1c9a" + String(n) + "0");
+    const b = await synced(ids.map((id) => served("c17-positron", { id })));
+    for (const id of ids)
+      b.f.on("GET", wholeOf(id), whole("c17-positron", "SHARD CONTEXT WORDS", { id, withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } }));
+    const panels = panelsOver(b);
+    panels.setListed(ids);
+    await settle();
+    expect([wholeReads(b), panels.view.get().map((panel) => panel.screen.bar.type)]).toEqual([ids.map(wholeOf), ids.map(() => "options")]);
+    // Hidden: the text goes, and nothing is asked.
+    b.session.setVisible(false);
+    panels.questions.forgetPositronText();
+    panels.refresh();
+    await settle();
+    expect([wholeReads(b).length, panels.view.get().map((panel) => panel.shown)]).toEqual([5, ids.map(() => null)]);
+    // The return: five more, one for each panel.
+    b.session.setVisible(true);
+    panels.refresh();
+    await settle();
+    expect([wholeReads(b), panels.view.get().map((panel) => panel.screen.content.question)]).toEqual([[...ids, ...ids].map(wholeOf).sort(), ids.map(() => text.ask)]);
+    panels.close();
   });
 });

@@ -13,6 +13,18 @@
 // items (`refreshFrom`) and draws what it shows, so that a panel on a detail
 // is held to every rule a panel over a chat is, by the same code.
 //
+// One thing a detail tells the list that a chat does not (`snapshotServes`):
+// a panel draws no context, which is all a snapshot lacks of its item (C2,
+// C3.2), and no answer's digest covers the context. So a personal item is
+// drawn and answered of the session's snapshot, as a row of the stream is,
+// and hera is asked for it whole only where that snapshot cannot be drawn
+// and answered as it stands: one marked as superseded, and one whose copy
+// hera's refusal marked stale. A Positron item's text comes only with a
+// whole read, at each mount and after each purge, since no Positron copy is
+// kept. Every such read is the session's (`whole`), which asks hera once
+// for every asker. A pass over details spends none of the device's 30 reads
+// of an item a minute on a personal item.
+//
 // Which panels. Those the fleet's model lists for the detail (`setListed`;
 // `openItemsOf` of detailScreens.ts), and while the model cannot say, those
 // drawn last (`panelIds`); each as the session holds it, and none for an id
@@ -168,8 +180,9 @@ export class DetailPanels {
   constructor(deps: PanelsDeps) {
     this.#deps = deps;
     this.still = new BottomStill(deps.now);
+    // A panel draws no context, which is all a snapshot lacks: a personal item is read whole only where its snapshot cannot be drawn and answered as it stands.
     this.questions = new OpenQuestions(deps.session, { now: deps.now, timeZone: deps.timeZone, size: deps.size, live: deps.live, still: this.still,
-      setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout });
+      setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout, snapshotServes: true });
     this.#unsubscribe = this.questions.view.subscribe((questions) => this.#put(questions, this.still.waits()));
     this.#unwatch = this.still.watch(() => this.#moved());
   }

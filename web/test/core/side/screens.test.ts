@@ -160,7 +160,7 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
 
   // The line is the session's own for a path it could not have (`tagOf`): that the item opens when hera answers, or
   // hera's own for a read it refused for its rate. Either is said as it stands, and nothing is pushed.
-  it("aChatWhosePathCannotBeHadSaysThatItOpensWhenHeraAnswers", async () => {
+  it("aChatWhosePathCannotBeHadSaysTheLineItIsGivenAndPushesNothing", async () => {
     for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
       const s = await fixture({ tag: () => Promise.resolve({ tag: null, line }) });
       await openFleetChat(s.session, s.target, () => "list", s.push);
@@ -263,7 +263,7 @@ describe("the item a detail's panel opens: the plan's own cases", () => {
   });
 
   // As for a chat: the session's own line for a path it could not have, hera's for a refused read among them, is said as it stands.
-  it("anItemWhosePathCannotBeHadSaysThatItOpensWhenHeraAnswers", async () => {
+  it("anItemWhosePathCannotBeHadSaysTheLineItIsGivenAndPushesNothing", async () => {
     for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
       const s = fixture(() => Promise.resolve({ tag: null, line }));
       await openPanelItem(s.session, ITEM, () => DETAIL, s.push);

@@ -113,7 +113,11 @@ export function topKey(screen: SideScreen | null): string {
 // show, which goes to the session's passing line, the page's notice: hera's
 // refusal as it stands, the connection's line, or, for a target with no
 // session, that it has none to chat with. A chat whose path cannot be had
-// while hera is not heard says so there too.
+// puts the line the session gives for it there too, as it is given
+// (`tagOf`): hera's own line for a read it refused for its rate, a second
+// time or with a long wait, and else that the item opens when hera answers.
+// The read for the path is one of the session's whole reads, so the chat's
+// screen that then opens is served by it.
 //
 // Each of the two waits may last seconds. So what stood on top when the chat
 // was asked for is noted first (`shownNow`: topKey's name, or null once the
@@ -144,7 +148,9 @@ export async function openFleetChat(session: Pick<InboxSession, "fleet" | "tagOf
 // item's own screen, pushed at its tag's path with its id and nothing else,
 // as a row of the stream opens it. The path is had of the session, which may
 // have to ask hera for it: where none can be had the session's passing line
-// says so, and the screen is pushed only while what stood on top when it was
+// says the line the session gives for it, as it is given (`tagOf`: hera's
+// own for a read refused for its rate, else that the item opens when hera
+// answers), and the screen is pushed only while what stood on top when it was
 // asked for (`shownNow`: topKey's name, or null once the asking screen has
 // gone) stands on top still (chatArrives), so that an item asked for on one
 // detail never comes over another screen.

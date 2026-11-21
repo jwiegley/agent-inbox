@@ -30,15 +30,18 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { describe, expect, it } from "vitest";
+import type { Route } from "../../../src/core/app/routes";
 import { KeyStore } from "../../../src/core/crypto/key";
 import { decodeFrame } from "../../../src/core/net/sse";
 import { LOCK_PANE } from "../../../src/core/ports";
 import { IDLE_PURGE_MS } from "../../../src/core/positron/purge";
 import { clockOld } from "../../../src/core/side/clock";
-import { positronTitled } from "../../../src/core/side/detailScreens";
+import { keyTargetOf, positronTitled } from "../../../src/core/side/detailScreens";
+import type { FleetKeyTarget } from "../../../src/core/side/detailScreens";
 import type { FleetModel } from "../../../src/core/side/fleetModel";
 import { PANE_EVERY_MS } from "../../../src/core/side/pane";
 import { PANE_HANDOVER_MS } from "../../../src/core/side/paneLease";
+import { openFleetChat, openPanelItem } from "../../../src/core/side/screens";
 import type { FleetShown } from "../../../src/core/side/shown";
 import { Cache } from "../../../src/core/store/cache";
 import { STORES, commitPairing, requested } from "../../../src/core/store/db";
@@ -48,7 +51,7 @@ import { settle } from "../../support/clock";
 import { scriptFleet } from "../../support/fleetFixture";
 import { AT, IDS, detailBody, fleetBody, paneBody, stewardBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
-import { CONNECTION, COUNTS, DEVICE, H, POLL, STREAM, accepted, bench, cancelled, change, displayed, following, gate, holdOf, live, page, sample, sentTo,
+import { CONNECTION, COUNTS, DEVICE, H, POLL, STREAM, accepted, bench, cancelled, change, displayed, following, gate, holdOf, item, live, page, sample, sentTo,
   until } from "../../support/session";
 import type { Bench } from "../../support/session";
 
@@ -758,5 +761,69 @@ describe("the panes a session opens (the pre-flight's E22)", () => {
     late.setShown(true);
     await clock.advance(PANE_EVERY_MS);
     expect([late.view.get().turn, paneReads(b, IDS.positron), locks.held(LOCK_PANE)]).toEqual(["away", 2, NO_LOCK]);
+  });
+});
+
+// X5 of the fix wave: the read for the path of a chat the Fleet opens, or of
+// an item a detail's panel opens, is one of the session's whole reads (the
+// main line's `One read of an item for every asker`), so the screen that
+// then opens on the path is served by it; and a read hera refuses for its
+// rate, after its one second try, says hera's own line, not the line of a
+// device that is offline.
+describe("the path of what the fleet's screens open (the fix wave of W4, X5)", () => {
+  const CHAT = "chat:" + IDS.andoria, TAG = "0a0b0c0d0e0f0a0b";
+  const wholeOf = (id: string): string => "/v1/items/" + id;
+  const wholeReads = (b: Bench, id: string): number => sentTo(b.f, "GET", wholeOf(id)).length;
+  // hera's refusal of a read past the device's 30 a minute, with the wait it asks.
+  const limited = (waitS: number): JsonValue => ({ error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.", args: { n: waitS },
+    retry_after_s: waitS } });
+  // A session with the Fleet shown, whose hera opens andoria's chat; what was pushed; and andoria's row as the keys' target.
+  async function opening(): Promise<{ b: Bench; target: FleetKeyTarget; pushed: [Route, JsonValue][]; push: (to: Route, state: JsonValue) => void }> {
+    const b = await shown();
+    b.f.on("POST", CHATS, { status: 200, json: { chat_id: CHAT, created: true } });
+    const target = keyTargetOf(b.session.fleet, { type: "session", id: IDS.andoria });
+    if (target === null) throw new Error("the sample lists no such session");
+    const pushed: [Route, JsonValue][] = [];
+    return { b, target, pushed, push: (to, state) => void pushed.push([to, state]) };
+  }
+
+  it("theFleetsChatIsOpenedByOneReadThatServesTheChatsScreen", async () => {
+    const { b, target, pushed, push } = await opening(), { session } = b;
+    // A chat hera has just made: neither the session nor the cache holds it.
+    const chat = item("c17-poll", { id: CHAT, tag: TAG });
+    b.f.on("GET", wholeOf(CHAT), { status: 200, json: { item: chat } });
+    expect([session.stored(CHAT), await b.cache.item(CHAT)]).toEqual([null, null]);
+    await openFleetChat(session, target, () => "list", push);
+    expect(pushed).toStrictEqual([[{ name: "item", tag: TAG }, { v: 1, item_id: CHAT }]]);
+    expect([sentTo(b.f, "POST", CHATS).length, wholeReads(b, CHAT), session.line.get()]).toEqual([1, 1, null]);
+    // The chat's screen then asks for its item whole: the read that gave the path serves it.
+    const read = await session.whole(CHAT);
+    expect([read.item?.id, read.item?.tag, read.live, wholeReads(b, CHAT)]).toEqual([CHAT, TAG, true, 1]);
+    // And an item a detail's panel opens that the session holds asks hera for nothing.
+    await session.changed(page(STREAM));
+    await openPanelItem(session, POLL, () => "session:" + IDS.ares, push);
+    expect([pushed.at(-1), wholeReads(b, POLL)]).toStrictEqual([[{ name: "item", tag: sample(POLL).tag }, { v: 1, item_id: POLL }], 0]);
+  });
+
+  it("aChatsPathRefusedForItsRateSaysHerasLine", async () => {
+    const { b, target, pushed, push } = await opening(), { session, clock } = b;
+    b.f.on("GET", wholeOf(CHAT), { status: 429, json: limited(2) });
+    const out = openFleetChat(session, target, () => "list", push);
+    await settle();
+    expect([wholeReads(b, CHAT), session.line.get()]).toEqual([1, null]);            // refused once: asked once more after hera's wait
+    await clock.advance(2_000);
+    session.tick(clock.now());
+    await out;
+    expect([wholeReads(b, CHAT), session.line.get(), pushed]).toEqual([2, "Too many requests: wait 2 s.", []]);
+    // A panel's item whose path cannot be had for the same reason says the same line.
+    const other = "qna:e1e2e3e4e5e8";
+    b.f.on("GET", wholeOf(other), { status: 429, json: limited(30) });
+    session.line.set(null);
+    await openPanelItem(session, other, () => "session:" + IDS.ares, push);
+    expect([wholeReads(b, other), session.line.get(), pushed]).toEqual([1, "Too many requests: wait 30 s.", []]);
+    // A read that got no answer is the line it always was.
+    b.f.on("GET", wholeOf(CHAT), { fail: true });
+    await openFleetChat(session, target, () => "list", push);
+    expect([session.line.get(), pushed]).toEqual(["Offline: that item opens when hera answers.", []]);
   });
 });

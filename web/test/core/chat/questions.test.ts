@@ -1208,6 +1208,43 @@ describe("the questions a caller lists by a source of its own", () => {
     expect(posts()).toHaveLength(1);
   });
 
+  // X5 of W4's fix wave. A list whose panels draw nothing a snapshot lacks
+  // says so (`snapshotServes`), a detail's (side/panels.ts), and asks for a
+  // personal item whole only where its snapshot cannot be drawn and answered
+  // as it stands. The default is not changed by it: a chat's pinned personal
+  // question, and a caller's that does not say so, is still read whole, once,
+  // for its context.
+  it("aChatsPinnedPersonalQuestionIsStillReadWholeAndOnlyAListThatSaysSoIsServedByItsSnapshot", async () => {
+    const chat = chatItem();
+    questions.refresh(chat, false);
+    await settle();
+    expect([readsOf(POLL), only().screen.content.context]).toEqual([1, "THE POLL'S CONTEXT"]);
+    // A caller's source on a list that says nothing of it, and on one that says no: the one path, a whole read each.
+    for (const says of [undefined, false]) {
+      await synced([chatItem(), poll()]);
+      const list = new OpenQuestions(session, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, still: new BottomStill(clock.now),
+        setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, ...(says === undefined ? {} : { snapshotServes: says }) });
+      list.refreshFrom(() => held([POLL]));
+      await settle();
+      expect([readsOf(POLL), list.view.get().map((q) => q.screen.content.context)], String(says)).toEqual([1, ["THE POLL'S CONTEXT"]]);
+      list.close();
+    }
+    // One that says its snapshots serve: nothing is asked, the version is the snapshot's, and a tap answers it by its digest.
+    await synced([chatItem(), poll()]);
+    const serves = new OpenQuestions(session, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, still: new BottomStill(clock.now),
+      setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, snapshotServes: true });
+    serves.refreshFrom(() => held([POLL]));
+    await settle();
+    expect([readsOf(POLL), serves.view.get().map((q) => [q.id, q.screen.bar.type, q.screen.content.context, q.shown?.item.display_digest])])
+      .toEqual([0, [[POLL, "options", null, POLL_DIGEST]]]);
+    f.on("POST", ANSWER, { status: 202, json: ANSWERED });
+    await clock.advance(SETTLE_MS);
+    expect((await serves.tapOption(POLL, "1"))!.type).toBe("held");
+    expect(sentBody(-1)).toMatchObject({ choice: "1", path: "screen", display_digest: POLL_DIGEST });
+    expect(readsOf(POLL)).toBe(0);
+    serves.close();
+  });
+
   it("aCallersSourceNeverCollapsesAPanelAndTheChatsRuleStandsAfterIt", async () => {
     const chat = chatItem();
     // John writes in the chat: its panel is collapsed.

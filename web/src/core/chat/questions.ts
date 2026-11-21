@@ -29,7 +29,13 @@
 // (`#heedMarks`), so that the marked snapshot shows, which takes no answer.
 // Each question is read whole while hera is heard, once for what it is asked
 // under; a Positron question only while the page may hold Positron text, and
-// its text goes at a purge (`forgetPositronText`; C1.6).
+// its text goes at a purge (`forgetPositronText`; C1.6). A list whose panels
+// draw nothing a snapshot lacks (`snapshotServes`: a detail's, which draws no
+// context) asks for a personal question whole only where the snapshot
+// cannot be drawn and answered as it stands: one marked as superseded, and
+// one whose copy hera's refusal marked stale. hera gives a device 30 reads
+// of an item a minute for everything, and a snapshot is the item whole but
+// for its context, which no answer's digest covers (core/digest.ts).
 //
 // What a write carries. An answer is given the version on screen and
 // nothing else, so what hera is sent is the digest of the words John read
@@ -103,8 +109,12 @@ export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | 
 // What the list is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
 // drawing; whether hera is heard; the clock of the chat's bottom, which the
-// chat's model owns; and the browser's timers, by which the list sets its
-// view again once its controls have waited their time.
+// chat's model owns; the browser's timers, by which the list sets its
+// view again once its controls have waited their time; and `snapshotServes`,
+// true for a list whose panels draw nothing a snapshot lacks, which then
+// asks for a personal item whole only where its snapshot cannot be drawn and
+// answered as it stands (`#read`). A chat's list does not say so: its
+// pinned panels are the item's own screen's.
 export interface QuestionsDeps {
   now: () => number;
   timeZone: string;
@@ -113,6 +123,7 @@ export interface QuestionsDeps {
   still: BottomStill;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
+  snapshotServes?: boolean;
 }
 
 // The bar a chat's pinned panel draws for `question` (S7.1;
@@ -515,9 +526,18 @@ export class OpenQuestions {
   // and how often hera was heard, or Positron text allowed, anew. A
   // Positron question is not asked for while the page may hold no Positron
   // text (`holding`). What comes is drawn at once.
+  //
+  // Where the list's snapshots serve (`snapshotServes`), a personal question
+  // whose snapshot is not marked as superseded, and whose copy no refusal of
+  // hera's marked stale, is not asked for at all: its panel is drawn and
+  // answered of the snapshot, as a row of the stream is. A Positron
+  // question, whose text only a whole read brings, a marked snapshot, above
+  // which only a whole read may bring a version that can be read, and a
+  // stale copy are read as on any list.
   #read(stored: Item, holding: boolean): void {
     const id = stored.id;
     this.#heedMarks(id);
+    if (this.#deps.snapshotServes === true && !stored.positron && !stored.superseded && !this.#copies.isStale(id)) return;
     if (this.#reading.has(id) || !this.#copies.needsWhole(id, stored) || (stored.positron && !holding)) return;
     const asking = String(stored.rev) + (stored.superseded ? "s" : "") + "|" + String(this.#session.marksOf(id)) + "|" + String(this.#forgotten) + "|" + String(this.#heardAnew);
     if (this.#asked.get(id) === asking) return;
