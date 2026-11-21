@@ -380,7 +380,8 @@ describe("a chat's opening is asked of hera once at a time", () => {
     // Another session's asking is its own, and a conductor with no session still asks nothing.
     const other = model.openChat(IDS.ares), none = await model.openChat(null);
     await settle();
-    expect([opens(), none]).toEqual([['{"session":"' + IDS.andoria + '"}', '{"session":"' + IDS.ares + '"}'], { chatId: null, line: "Chat with this session in the pane for now." }]);
+    // Each of the two askings is signed before it is sent, so which reaches hera first is not fixed: hera is asked once for each session, in either order.
+    expect([[...opens()].sort(), none]).toEqual([['{"session":"' + IDS.andoria + '"}', '{"session":"' + IDS.ares + '"}'].sort(), { chatId: null, line: "Chat with this session in the pane for now." }]);
     answer();
     const [one, two, three] = await Promise.all([first, second, other]);
     expect([one, two, three]).toEqual([{ chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.ares, line: null }]);
@@ -399,6 +400,27 @@ describe("a chat's opening is asked of hera once at a time", () => {
     model.forget();
     const after = model.openChat(IDS.andoria);
     expect([await before, await after, opens().length]).toEqual([{ chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.andoria, line: null }, 6]);
+  });
+
+  // An asking whose call throws (and not one that comes back with the
+  // connection's line) is forgotten as any other: the asking that joined it
+  // is rejected with it, and the next asking for that session asks hera
+  // again and is not handed the one that failed.
+  it("anAskingThatRejectsIsForgottenAndTheNextAsksHeraAgain", async () => {
+    const { clock, flow } = await fleetFixture(), thrown = new Error("the first asking's own fault");
+    let asked = 0;
+    const model = new FleetModel({ call: (endpoint) => flow.call(endpoint), now: clock.now, offlineLine: () => OFFLINE_LINE, mayRead: () => true,
+      startChat: (sessionId) => {
+        asked += 1;
+        if (asked === 1) throw thrown;
+        return Promise.resolve({ chatId: "chat:" + sessionId, line: null });
+      } });
+    const first = model.openChat(IDS.andoria), joined = model.openChat(IDS.andoria);
+    expect(joined).toBe(first);
+    await expect(first).rejects.toBe(thrown);
+    expect(asked).toBe(1);
+    expect(await model.openChat(IDS.andoria)).toEqual({ chatId: "chat:" + IDS.andoria, line: null });
+    expect(asked).toBe(2);
   });
 });
 
