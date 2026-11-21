@@ -55,6 +55,9 @@ export function notificationsLimited(mode: string, sent: number, limit: number):
   return null;
 }
 
+// The design, 9.3: the segment while a later bundle than the page's own is served and the page has not reloaded for it.
+export const updateReady = "Update ready";
+
 // C10.2: the segment for the gateway's `counts.check`.
 export function toCheck(n: number): string {
   return n + " to check";

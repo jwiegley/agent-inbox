@@ -167,7 +167,7 @@ function health(): Health {
       paused: [{ path: "router", cause: "router_drift", since: "2026-11-07T21:50:00.000Z" }] },
     router_copy: { commit: hex("2", 40), approved_at: "2026-11-06T12:00:00.000Z", commits_since: 3, files_changed: 2, drift: true,
       capabilities: null },
-    notifier: { state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 301, limit: 500, mode: "summaries" },
+    notifier: { state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 301, limit: 500, mode: "summaries", device: null, push: null },
     executors: { router: 1, discussion: 2, conductor: 3 },
     builds: [{ device_id: "7c1e2b9a40d3", name: "iPhone", commit: hex("3", 40), profile_expires_at: "2026-11-12T22:00:00.000Z",
       approved: true, last_refresh: { at: "2026-11-07T03:00:00.000Z", status: "partial", cause: "not_on_wifi" } }],
@@ -980,7 +980,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
       "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
       "router_copy": {"commit": "${hex("2", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "commits_since": 3, "files_changed": 2, "drift": false,
                       "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true, "handover": true}},
-      "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
+      "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal", "device": null, "push": {"state": "off", "devices": 0}},
       "executors": {"router": 0, "discussion": 0, "conductor": 0},
       "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "${hex("3", 40)}", "profile_expires_at": "2026-11-12T22:00:00.000Z", "approved": true,
                   "last_refresh": {"at": "2026-11-07T03:00:00.000Z", "status": "ok", "cause": null}}],
@@ -1032,6 +1032,61 @@ describe("health in the web mode (C10.1, CC-81)", () => {
     expect(decodeHealth(parseJson('{"proxy": "zz-unknown"}')).proxy).toBe("zz-unknown");
     expect(refusal(() => decodeHealth(parseJson('{"proxy": true}'))).message).toBe("typeMismatch at proxy");
     expect([...KNOWN.proxyState]).toEqual(["ok", "no_forwarded_address"]);
+  });
+
+  // W5's row N5 (C10.1 `notifier.push`, CC-90): web push as a carrier of its
+  // own, beside Home Assistant's `notifier.state`. A gateway that does not
+  // send it yet, and whatever is no object of its shape, reads as none, and
+  // costs the snapshot nothing.
+  it("healthReadsTheProxyAndThePushCarrier", () => {
+    const basic = sample("stream-basic")["health"] as JsonObject;
+    const notifier = object('{"state":"off","since":null,"sent_today":1,"limit":500,"mode":"normal","push":{"state":"ok","devices":1}}');
+    const h = decodeHealth({ ...basic, proxy: "no_forwarded_address", notifier });
+    expect(h.proxy).toBe("no_forwarded_address");
+    expect(h.notifier?.push).toEqual({ state: "ok", devices: 1 });
+    expect(h.notifier).toEqual({ state: "off", since: null, sent_today: 1, limit: 500, mode: "normal", device: null, push: { state: "ok", devices: 1 } });
+    // The sample as it stands, from a gateway that sends neither.
+    const asServed = decodeHealth(basic);
+    expect([asServed.proxy, asServed.notifier?.push]).toEqual([null, null]);
+    // A value a later gateway adds is kept as the string it is (C0.2).
+    expect(decodeHealth({ ...basic, notifier: { ...notifier, push: { state: "zz-unknown", devices: 0 } } }).notifier?.push).toEqual({ state: "zz-unknown", devices: 0 });
+    // What is no object of that shape reads as none, and nothing else of the snapshot is lost with it.
+    const spoiled: JsonValue[] = ["on", null, 7, true, [], {}, { state: "ok" }, { devices: 1 }, { state: 1, devices: 1 }, { state: "ok", devices: "1" },
+      { state: "ok", devices: 1.5 }, { state: null, devices: 1 }];
+    for (const push of spoiled) {
+      const read = decodeHealth({ ...basic, proxy: "no_forwarded_address", notifier: { ...notifier, push } });
+      expect(read.notifier?.push, JSON.stringify(push)).toBeNull();
+      expect(read, JSON.stringify(push)).toEqual({ ...h, notifier: { ...h.notifier, push: null } });
+    }
+  });
+
+  // C10.1 `notifier.device` (CC-95): the roster name of the device that
+  // `ha_iphone` names, null while the path is off or that device is not
+  // active. It is shown as served, and read as leniently as `push` is.
+  it("healthReadsTheNotifiersDeviceWhereHeraSendsIt", () => {
+    const basic = sample("stream-basic")["health"] as JsonObject;
+    const notifier = basic["notifier"] as JsonObject;
+    const asServed = decodeHealth(basic);
+    expect(Object.hasOwn(notifier, "device")).toBe(false);
+    expect(asServed.notifier?.device).toBeNull();
+    const named = decodeHealth({ ...basic, notifier: { ...notifier, device: "Phone Safari" } });
+    expect(named.notifier?.device).toBe("Phone Safari");
+    expect(named).toEqual({ ...asServed, notifier: { ...asServed.notifier, device: "Phone Safari" } });
+    // A name is kept as served, to the character.
+    expect(decodeHealth({ ...basic, notifier: { ...notifier, device: " iPhone  (web) " } }).notifier?.device).toBe(" iPhone  (web) ");
+    for (const device of [null, 7, true, ["Phone Safari"], { name: "Phone Safari" }] as JsonValue[]) {
+      const read = decodeHealth({ ...basic, notifier: { ...notifier, device } });
+      expect(read.notifier?.device, JSON.stringify(device)).toBeNull();
+      expect(read, JSON.stringify(device)).toEqual(asServed);
+    }
+  });
+
+  // The notifier's own five keys are held as every other block's are: one that cannot be read costs the snapshot.
+  it("theNotifiersOwnKeysAreStillReadStrictly", () => {
+    expect(refusal(() => decodeHealth(parseJson('{"notifier": {"state": "off", "since": null, "sent_today": "1", "limit": 500, "mode": "normal", "device": 7, "push": "on"}}'))).message)
+      .toBe("typeMismatch at notifier.sent_today");
+    expect(decodeHealth(parseJson('{"notifier": {"state": "off", "since": null, "sent_today": 1, "limit": 500, "mode": "normal", "device": 7, "push": "on"}}')).notifier)
+      .toEqual({ state: "off", since: null, sent_today: 1, limit: 500, mode: "normal", device: null, push: null });
   });
 });
 

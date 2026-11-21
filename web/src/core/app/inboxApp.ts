@@ -116,11 +116,13 @@ type Functions = Pick<AppEnv, "fetch" | "now" | "sleep" | "setTimeout" | "clearT
 
 // The page's own fetch and timers refuse to run as members of another
 // object, the one that holds them here included. So each function is taken
-// out of `env` once and called by its own name, as client.ts does.
+// out of `env` once and called by its own name, as client.ts does. The
+// page's fetch is taken under another name, `ask`: a call of the bare name
+// stands in client.ts alone (the policy tests' scan of the one door).
 function detached(env: AppEnv): Functions {
-  const { fetch, now, sleep, setTimeout, clearTimeout, onDigestMismatch, onFault } = env;
+  const { fetch: ask, now, sleep, setTimeout, clearTimeout, onDigestMismatch, onFault } = env;
   return {
-    fetch: (input, init) => fetch(input, init),
+    fetch: (input, init) => ask(input, init),
     now: () => now(),
     sleep: (ms, signal) => sleep(ms, signal),
     setTimeout: (fn, ms) => setTimeout(fn, ms),

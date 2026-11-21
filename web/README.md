@@ -50,8 +50,10 @@ next reload.
 The build has two entries: the page, whose files lie flat under
 `dist/assets/` with a hash in each name, and the worker, `src/sw.ts`, which
 is emitted as `dist/sw.js` at the root, under that one name, since a worker's
-scope is the directory it is served from. The worker imports nothing, and its
-types are checked with `src/core`, against the library of a worker.
+scope is the directory it is served from. The worker imports nothing but its
+own files under `src/sw/` and the push payload's check, so `sw.js` is one
+script that loads no other, and its types are checked with `src/core`,
+against the library of a worker.
 
 The build is one build: it sets `NODE_ENV` to `production` itself and refuses
 any mode but production's, so the bundle and its id are the same whatever the
@@ -3534,8 +3536,10 @@ These bind every later change. The plan's Global Constraints
   attribute and no `style` prop: classes only, so no `setAttribute` with
   `style` or a handler's name, no `cssText`, no assignment to an element's
   `.style`, and no spread onto an element of an object that is not written out
-  there. An `href` is assigned, as a member or by `setAttribute`, in the one
-  file that holds the link rule.
+  there. An `href` is assigned, as a member or by `setAttribute`, in two
+  files: `src/core/markdown/links.ts`, which holds the link rule, and
+  `src/ui/settings/saveFile.ts`, which hands John the time log as a file by
+  an address the page made itself.
 - **Nothing a session or John wrote in the title, a URL or `history.state`.**
   `document.title` is assigned in `src/ui/App.tsx` alone. `pushState` and
   `replaceState` are called in `src/core/app/routes.ts` alone, through
@@ -3551,10 +3555,14 @@ These bind every later change. The plan's Global Constraints
   file under `src` imports a `node:` module or names `process`, `Buffer` or
   another of Node's own globals, and none names `localStorage`,
   `sessionStorage` or a cookie.
-- **The worker reaches neither the key nor the API.** `src/sw.ts` imports
-  nothing but `./core/push`, the push payload's type and check, which a later
-  plan gives it; it calls no `importScripts`; and it names neither `indexedDB`
-  nor a path under `/v1/`. The page registers it with the value the policy
+- **The worker reaches neither the key nor the API.** The worker is
+  `src/sw.ts` and the files under `src/sw/`. They import nothing but each
+  other, each by its bare name (`./sw/<name>` in `src/sw.ts`, `./<name>` under
+  `src/sw/`), and `src/core/pushPayload.ts`, the push payload's type and
+  check. None of them names `indexedDB`, `IDBDatabase`, `importScripts`,
+  `subtle` or `claim`, in code, in a comment or in a string, and none but
+  `src/sw/rules.ts`, whose rule leaves every such request alone, names a path
+  under `/v1/`. The page registers the worker with the value the policy
   `inbox` made, and never with a string: that call holds the one
   `as unknown as` under `src`.
 - **ASCII only**: bytes 0x20 to 0x7E and LF in every file, no TAB and no CR. A

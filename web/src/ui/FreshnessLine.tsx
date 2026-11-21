@@ -63,9 +63,9 @@ export function FreshnessLine({ app, now, timeZone }: FreshnessLineProps) {
   }, [at, now]);
   const state = signalOf(app.syncState).value.name;
   const connection = signalOf(app.connection).value;
-  // The alarms' count is 0 until the device alarms are built and hand their own.
+  // The alarms' count is 0 until the device alarms are built and hand their own, and no update is ready until the app watches for one.
   const segments = freshnessSegments({
-    state, connection, alarms: 0, health: signalOf(app.health).value, counts: signalOf(app.counts).value, nowMs: at.value, timeZone,
+    state, connection, alarms: 0, health: signalOf(app.health).value, counts: signalOf(app.counts).value, updateReady: false, nowMs: at.value, timeZone,
   });
   // The first segment is the connection's, whatever it reads; the others follow it, each after its joint.
   return <Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)} />;

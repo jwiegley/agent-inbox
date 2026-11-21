@@ -116,7 +116,8 @@ export interface RouterCapabilities {
   handover: boolean;
 }
 
-// The notifier (C10.1 `notifier`).
+// The notifier (C10.1 `notifier`). Its `state` and `since` are Home
+// Assistant's own, whatever web push does.
 export interface NotifierInfo {
   // `off`, `ok` or `down`.
   state: string;
@@ -125,6 +126,21 @@ export interface NotifierInfo {
   limit: number;
   // `normal`, `summaries` or `health_only`.
   mode: string;
+  // The roster name of the device that `ha_iphone` names, as served; null
+  // while that path is off or the device is not active, from a gateway that
+  // does not send the key, and for a value that is no string.
+  device: string | null;
+  // Web push as a carrier of its own; null from a gateway that does not send
+  // the key, and for a value that is no object of this shape.
+  push: PushCarrier | null;
+}
+
+// Web push as the notifier's second carrier (C10.1 `notifier.push`; C7.10).
+export interface PushCarrier {
+  // `off`, `ok` or `down`, kept as sent.
+  state: string;
+  // How many devices hold a push subscription that has not expired.
+  devices: number;
 }
 
 // The build one device runs and how its last refresh went (C10.1 `builds[]`).
@@ -234,12 +250,31 @@ const decodeRouterCopy: Read<RouterCopy> = (raw, at) => ({
   capabilities: partOrNull(raw, "capabilities", at, decodeCapabilities),
 });
 
+const decodePushCarrier: Read<PushCarrier> = (raw, at) => ({
+  state: str(raw, "state", at),
+  devices: int(raw, "devices", at),
+});
+
+// What `read` gives, or null where the value it reads is out of its form.
+// For the two keys of the notifier that a gateway may not send yet, and that
+// the page only shows: one that cannot be read costs the snapshot nothing.
+function orNull<T>(read: () => T | null): T | null {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof DecodeError) return null;
+    throw error;
+  }
+}
+
 const decodeNotifier: Read<NotifierInfo> = (raw, at) => ({
   state: str(raw, "state", at),
   since: timeOrNull(raw, "since", at),
   sent_today: int(raw, "sent_today", at),
   limit: int(raw, "limit", at),
   mode: str(raw, "mode", at),
+  device: orNull(() => strOrNull(raw, "device", at)),
+  push: orNull(() => partOrNull(raw, "push", at, decodePushCarrier)),
 });
 
 const decodeLastRefresh: Read<LastRefresh> = (raw, at) => ({

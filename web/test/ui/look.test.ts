@@ -477,11 +477,12 @@ describe("the freshness line (4.10)", () => {
 
   // The line that ticks draws through the one above, with the words core/
   // gives it: the first segment's, and after it every other segment the
-  // gateway's health and counts give, the device's alarms being none yet.
+  // gateway's health and counts give, the device's alarms being none yet,
+  // and no update ready (W5's Task 24 hands both).
   it("theTickingLineDrawsTheSameParts", () => {
     const text = readText("src/ui/FreshnessLine.tsx");
     expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)} />");
-    expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms: 0, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, nowMs: at\.value, timeZone,\n\s+\}\);/);
+    expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms: 0, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, updateReady: false, nowMs: at\.value, timeZone,\n\s+\}\);/);
   });
 });
 

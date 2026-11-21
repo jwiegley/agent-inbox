@@ -11,7 +11,9 @@
 // - Any state but `unpaired`, on setVisible(false): whatever is on its way is
 //   aborted, the stream included; `hidden`.
 // - `syncing`, on a page short of head: the next page is asked.
-// - `syncing`, on a page that reaches head: `connecting`.
+// - `syncing`, on a page that reaches head: `connecting`; unless its audit
+//   page has more, when the device's checkpoint decides (C2.4; #catchUp):
+//   moved, the next page is asked from the same place; not moved, `backoff`.
 // - `syncing` or `connecting`, on the round's first 410 `resync`: `resyncing`.
 // - `resyncing`, once the open items have replaced the cache: `syncing`.
 // - `connecting`, when the stream opens, which is hera's 200 with the content
@@ -76,7 +78,9 @@
 // stores what hera sends, as cache.ts keeps it, and reports each thing it
 // applied as one SyncChange. It verifies no audit record, keeps no journal,
 // watches no roster and sets no badge: it hands each page's audit page and
-// roster to the change for the modules that do.
+// roster to the change for the modules that do, and asks them where the
+// audit stands (SyncDeps.auditAfter) before each page and after one that says
+// the audit has more.
 import { servedDigestDiffers } from "../digest";
 import { Cell } from "../observe";
 import { movedUnder } from "../store/cache";
@@ -237,7 +241,13 @@ export interface SyncDeps {
   // error that set it: for the page's console, through faultReport. Nothing
   // is told when left out.
   onFault?: (kind: FaultKind, error: unknown) => void;
-  // The last audit seq the device verified, which each page is asked from; 0 when left out.
+  // The last audit seq the device verified, which each page is asked from; 0
+  // when left out. Where it is given, it is asked again after a page that
+  // reached head whose audit page says it has more (C2.4 serves at most 1,000
+  // summaries a page): a seq above the one that page was asked with asks
+  // another page, and one that is not ends the sync in the delay. So what
+  // verifies a change's records moves it before onChange returns. Left out,
+  // the audit's `more` is not read.
   auditAfter?: () => Promise<number>;
   // Whether C5.1's check of the served digests is on (7.6 item 5): asked before each item; off when left out.
   checkDigests?: () => boolean;
@@ -247,6 +257,13 @@ export interface SyncDeps {
 
 // A sync page whose `next` neither reached `head` nor moved past the cursor: asking again from the same cursor would loop.
 class SyncStalled extends Error {}
+
+// A page that reached head whose audit page has more, while the device's
+// checkpoint has not moved past the seq the page was asked with: asking again
+// with the same seq would loop. It is no fault, and sets none: the sync ends
+// in the delay, the line reads offline, and where a chain that broke keeps
+// the checkpoint in its place, the device's own alarm says so (security/).
+class AuditStalled extends Error {}
 
 // The cache failed: `cause` is what it rejected with.
 class StoreFailure extends Error {
@@ -262,10 +279,11 @@ function causeOf(error: unknown): unknown {
 
 // The fault that `error` is, when a round or its stream failed with it; null
 // for a failure that is none: hera's refusal, no answer, no pairing, the
-// caller's abort.
+// caller's abort, an audit that does not move.
 function faultOf(error: unknown): FaultKind | null {
   if (error instanceof StoreFailure || error instanceof CacheUnreadable) return "store";
   if (error instanceof SyncStalled) return "decode";
+  if (error instanceof AuditStalled) return null;
   if (error instanceof GatewayError) {
     if (error.kind === "decoding") return "decode";
     // A target the client would not send is the client's own error.
@@ -396,6 +414,8 @@ export class SyncEngine {
   readonly #cache: Cache;
   readonly #build: string;
   readonly #fn: Functions;
+  // Whether the engine was given the device's audit checkpoint to ask for: only then is a page's `audit.more` read.
+  readonly #readsAuditMore: boolean;
   readonly #streamDeps: StreamDeps;
   // The signal of the loop that runs while the page is visible; null while it is hidden.
   #visible: AbortController | null = null;
@@ -428,6 +448,7 @@ export class SyncEngine {
     this.#build = build;
     this.#at = deps.at ?? null;
     this.#fn = detached(deps);
+    this.#readsAuditMore = deps.auditAfter !== undefined;
     // stream.ts takes each of these out and calls it by its own name.
     this.#streamDeps = { client, now, setTimeout, clearTimeout };
     this.connection = new Cell<Connection>({ lastHeardMs: null, lastSyncedMs, refusalLine: null, clockOff: false, fault: null });
@@ -681,6 +702,13 @@ export class SyncEngine {
   // place, until one reaches hera's head. A page whose `next` neither reached
   // `head` nor moved past the place is not written, and ends the sync.
   //
+  // A page that reached head is the last unless its audit page has more and
+  // the engine was given the device's checkpoint (SyncDeps.auditAfter). Then,
+  // once the page is kept and reported, the checkpoint is asked for again:
+  // above the seq the page was asked with, another page is asked from the
+  // same place, in the same state; not above it, the sync ends in the delay
+  // (AuditStalled), with no fault, the page it reached head with kept.
+  //
   // A page is written by #keep, as far as the cache has not taken it already,
   // and is reported whole either way: the engine's place becomes the page's
   // `next`. After that the events that could not be read are counted, the
@@ -713,7 +741,10 @@ export class SyncEngine {
       }
       await this.#checkDigests(items, signal);
       signal.throwIfAborted();
-      if (atHead) return;
+      if (!atHead) continue;
+      if (!this.#readsAuditMore || !page.audit.more) return;
+      if ((await this.#fn.auditAfter()) <= auditAfter) throw new AuditStalled();
+      signal.throwIfAborted();
     }
   }
 

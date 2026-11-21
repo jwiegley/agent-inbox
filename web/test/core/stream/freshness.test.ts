@@ -47,14 +47,17 @@ function offlineSince(syncedMs: number | null): [SyncState["name"], Connection] 
 
 // What a translated test gives the line: a connection, live and heard 4 s ago
 // when none is given, hera's refusal, the alarms that stand, the health and
-// the counts, and the zone, Los Angeles when none is given. The clock is T0.
-interface Given { connection?: [SyncState["name"], Connection]; refusal?: string; alarms?: number; health?: Health | null; counts?: Counts | null; zone?: string }
+// the counts, whether an update is ready, which none is unless given, and the
+// zone, Los Angeles when none is given. The clock is T0.
+interface Given {
+  connection?: [SyncState["name"], Connection]; refusal?: string; alarms?: number; health?: Health | null; counts?: Counts | null; updateReady?: boolean; zone?: string;
+}
 
 function segmentsOf(given: Given = {}): Segment[] {
   const [state, connection] = given.connection ?? liveSince(T0 - 4_000);
   return freshnessSegments({
     state, connection: { ...connection, refusalLine: given.refusal ?? null }, alarms: given.alarms ?? 0, health: given.health ?? null,
-    counts: given.counts ?? null, nowMs: T0, timeZone: given.zone ?? LA,
+    counts: given.counts ?? null, updateReady: given.updateReady ?? false, nowMs: T0, timeZone: given.zone ?? LA,
   });
 }
 
@@ -136,7 +139,7 @@ describe("the first segment", () => {
     // Whatever was synced under a pairing that has ended, the line names no sync.
     expect(connectionSegment("unpaired", c, T0 + 60_000, LA)).toBe("This browser is not paired.");
     // It is the whole line: no health and no counts stand without a pairing.
-    expect(freshnessSegments({ state: "unpaired", connection: none, alarms: 0, health: null, counts: null, nowMs: T0, timeZone: LA }))
+    expect(freshnessSegments({ state: "unpaired", connection: none, alarms: 0, health: null, counts: null, updateReady: false, nowMs: T0, timeZone: LA }))
       .toEqual([{ kind: "connection", text: "This browser is not paired." }]);
     // A fault still stands in its place: a page whose database another tab took says to reload it.
     expect(connectionSegment("unpaired", { ...none, fault: "internal" }, T0, LA)).toBe("This page stopped on an error. Reload it.");
@@ -209,7 +212,7 @@ describe("a fault (7.4)", () => {
     expect(connectionSegment("live", { ...c, fault: "internal", clockOff: true }, T0, LA)).toBe("This device's clock differs from hera's by more than a minute.");
     expect(connectionSegment("backoff", { ...c, fault: "internal", refusalLine: "Answers paused on hera." }, T0, LA)).toBe("Answers paused on hera.");
     // It is the line's first segment while the engine is live, and what the health reports amiss follows it as it follows `Live`.
-    const segments = freshnessSegments({ state: "live", connection: { ...c, fault: "internal" }, alarms: 1, health: null, counts: null, nowMs: T0 + 2_000, timeZone: LA });
+    const segments = freshnessSegments({ state: "live", connection: { ...c, fault: "internal" }, alarms: 1, health: null, counts: null, updateReady: false, nowMs: T0 + 2_000, timeZone: LA });
     expect(segments.map((segment) => [segment.kind, segment.text])).toEqual([["connection", RELOAD], ["alarms", "1 alarm"]]);
   });
 });
@@ -222,13 +225,13 @@ describe("the line's segments (C10.2)", () => {
       '"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T20:20:05.000Z","open_items":11,"blocking_items":9}],' +
       '"notifier":{"state":"down","since":"2026-11-07T22:02:00.000Z","sent_today":0,"limit":500,"mode":"normal"}}'));
     const counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 } };
-    const segments = freshnessSegments({ state: "live", connection: c, alarms: 1, health, counts, nowMs: T0 + 4_000, timeZone: "America/Los_Angeles" });
+    const segments = freshnessSegments({ state: "live", connection: c, alarms: 1, health, counts, updateReady: false, nowMs: T0 + 4_000, timeZone: "America/Los_Angeles" });
     expect(freshnessText(segments)).toBe("Live \u00B7 synced 4 s ago \u00B7 1 alarm \u00B7 Answers paused on hera \u00B7 Scanner silent 12 min: the stream may be incomplete \u00B7 clio unreachable 2h \u00B7 Notifications down since 14:02 \u00B7 1 to check");
     expect(segments.map((s) => s.kind)).toEqual(["connection", "alarms", "answersPaused", "scannerSilent", "hostUnreachable", "notificationsDown", "toCheck"]);
   });
 
   it("whatHeraHasNotSentAddsNothing", () => {
-    expect(freshnessSegments({ state: "syncing", connection: { ...c, lastSyncedMs: null }, alarms: 0, health: null, counts: null, nowMs: T0, timeZone: "UTC" }))
+    expect(freshnessSegments({ state: "syncing", connection: { ...c, lastSyncedMs: null }, alarms: 0, health: null, counts: null, updateReady: false, nowMs: T0, timeZone: "UTC" }))
       .toEqual([{ kind: "connection", text: "Offline" }]);
   });
 
@@ -283,6 +286,25 @@ describe("the line's segments (C10.2)", () => {
     ]);
     // hera's refusal is the connection's segment too.
     expect(segmentsOf({ refusal: "Not sent: hera refused (500)" })).toEqual([{ kind: "connection", text: "Not sent: hera refused (500)" }]);
+  });
+
+  // W5's row N4 (the design, 9.3): `Update ready` is a segment of the line,
+  // where C10.2 had the build's: after the notifier's, before `{n} to check`.
+  it("updateReadyStandsWhereTheBuildsSegmentStood", () => {
+    const off: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
+    const health = decodeHealth((parseJson(fixture("notifier-limited")) as { health: JsonValue }).health);
+    const segments = freshnessSegments({ state: "backoff", connection: off, alarms: 0, health, counts: { unread: 3, blocking: 1, rest: 2, badge: 1, check: 1,
+      unreachable: {} }, updateReady: true, nowMs: T0, timeZone: LA });
+    expect(segments.slice(-3).map((s) => s.kind)).toEqual(["notificationsLimited", "updateReady", "toCheck"]);
+    expect(segments.at(-2)!.text).toBe("Update ready");
+    expect(L.updateReady).toBe("Update ready");
+    // After a notifier that is down as after one that is limited, and after the alarms when hera reports nothing amiss.
+    const down = healthOf(notifier("down", "2026-11-07T22:02:00.000Z"));
+    expect(texts({ health: down, counts: countsOf(1), updateReady: true })).toEqual(["Live \u00B7 synced 4 s ago", "Notifications down since 14:02", "Update ready", "1 to check"]);
+    expect(segmentsOf({ alarms: 2, updateReady: true })).toEqual([{ kind: "connection", text: "Live \u00B7 synced 4 s ago" }, { kind: "alarms", text: "2 alarms" },
+      { kind: "updateReady", text: "Update ready" }]);
+    // None while no update is ready.
+    expect(segmentsOf({ health, counts: countsOf(1), updateReady: false }).map((s) => s.kind)).toEqual(["connection", "hostUnreachable", "notificationsLimited", "toCheck"]);
   });
 });
 
@@ -437,6 +459,11 @@ describe("FreshnessAndBuildContractTests.swift", () => {
       .toEqual(["Not sent: hera refused (500)", "2 alarms", "Answers paused on hera", "1 to check"]);
     expect(L.standingAlarms(1)).toBe("1 alarm");
     expect(L.standingAlarms(2)).toBe("2 alarms");
+    // W5's Review Focus 5: the segment counts the alarms that stand, on a page that has never heard hera as on any other.
+    const off: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
+    const line = (alarms: number): string => freshnessText(freshnessSegments({ state: "backoff", connection: off, alarms, health: null, counts: null,
+      updateReady: false, nowMs: T0, timeZone: LA }));
+    expect([line(5), line(1), line(0)]).toEqual(["Offline \u00B7 5 alarms", "Offline \u00B7 1 alarm", "Offline"]);
   });
 
   it("theLineJoinsWithAMiddleDotBetweenSpaces", () => {

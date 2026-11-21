@@ -136,6 +136,7 @@ const constants: [string, string][] = [
   ["noThenChatPrompt", "What should the agent do instead?"],
   ["oneLineHint", "One line, at most 2,000 characters"],
   ["answersPaused", "Answers paused on hera"],
+  ["updateReady", "Update ready"],
   ["noItemForThatLink", "No item for that link."],
   ["offlineThatItemOpens", "Offline: that item opens when hera answers."],
   // The chat (W3, Appendix A).

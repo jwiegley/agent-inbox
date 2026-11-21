@@ -344,38 +344,61 @@ export function scanOutsideImport(file: string, text: string): Finding[] {
   return findings;
 }
 
-// P8: the service worker never reads the key, never calls the API, and holds
-// nothing of core/ but the push payload's type and check. In the worker's one
-// file, every module asked for (modulesAsked) but `./core/push`, spelt so, is
-// a finding (rule `worker-import`), a package as much as a file of core/; and
-// so is `importScripts`, a worker's own way to load a script. The name of the
-// browser's database and the API's prefix are findings wherever they stand, a
-// comment included (rule `worker-reach`).
-// Not seen: the database reached through an alias or a name built from parts,
-// and a path built from parts (`"/v" + "1/"`).
-const WORKER_FILE = "src/sw.ts";
-const WORKER_MAY_IMPORT = "./core/push";
-const WORKER_LOADS: Rule = { rule: "worker-import", pattern: /(?<![\w$])importScripts(?![\w$])/g };
-const WORKER_REACH: readonly Rule[] = [
-  { rule: "worker-reach", pattern: /(?<![\w$])indexedDB(?![\w$])/g },
-  { rule: "worker-reach", pattern: /\/v1\//g },
-];
+// P8 (W5's row N6; its Review Focus 1): the service worker never reads the
+// key, never signs, never calls the API, and holds nothing of the page but
+// the push payload's type and check. The worker is its entry, `src/sw.ts`,
+// and every file under `src/sw/`. In those files:
+//
+// - every module asked for (modulesAsked) is a finding (rule `worker-import`),
+//   a package as much as a file of core/, unless it is one of the worker's own
+//   files, named as the file that asks may name it, a file's bare name with
+//   no extension (`./sw/<name>` in the entry, `./<name>` in a file under
+//   `src/sw/`), or the push payload's module (`./core/pushPayload` in the
+//   entry, `../core/pushPayload` under `src/sw/`);
+// - the names `indexedDB`, `IDBDatabase`, `importScripts`, `subtle` and
+//   `claim`, each as a whole word, are findings wherever they stand, a comment
+//   and a string included (rule `worker-reach`): the key's database, a
+//   worker's own way to load a script, the signature's interface, and the
+//   taking of a page the worker did not load;
+// - so is the API's prefix, `/v1/`, in every one of them but
+//   `src/sw/rules.ts`, whose rule is that a request under it is left alone.
+//
+// Not seen: the database, the interface or the taking reached through an
+// alias or a name built from parts, and a path built from parts
+// (`"/v" + "1/"`).
+const WORKER_ENTRY = "src/sw.ts";
+const WORKER_DIRECTORY = "src/sw/";
+const WORKER_RULES = "src/sw/rules.ts";
+// What a file of the worker may ask for: the entry, and a file under the worker's directory.
+const ENTRY_MAY_IMPORT = /^\.\/(?:sw\/[\w-]+|core\/pushPayload)$/;
+const WORKER_FILE_MAY_IMPORT = /^(?:\.\/[\w-]+|\.\.\/core\/pushPayload)$/;
+const WORKER_REACH: Rule = { rule: "worker-reach", pattern: /(?<![\w$])(?:indexedDB|IDBDatabase|importScripts|subtle|claim)(?![\w$])/g };
+const WORKER_API: Rule = { rule: "worker-reach", pattern: /\/v1\//g };
 
-export function scanWorker(file: string, text: string): Finding[] {
-  if (file !== WORKER_FILE) return [];
-  const imports = modulesAsked(file, text).filter(({ name }) => name !== WORKER_MAY_IMPORT).map(({ line }) => ({ file, line, rule: "worker-import" }));
-  return [...imports, ...findAll(file, text, [WORKER_LOADS, ...WORKER_REACH])].sort((a, b) => a.line - b.line);
+// Whether a file is the worker's entry or lies under the worker's directory.
+function ofTheWorker(file: string): boolean {
+  return file === WORKER_ENTRY || file.startsWith(WORKER_DIRECTORY);
 }
 
-// P3: an href is assigned in one file, where the link rule is: as a member, or by setAttribute.
+export function scanWorker(file: string, text: string): Finding[] {
+  if (!ofTheWorker(file)) return [];
+  const allowed = file === WORKER_ENTRY ? ENTRY_MAY_IMPORT : WORKER_FILE_MAY_IMPORT;
+  const imports = modulesAsked(file, text).filter(({ name }) => name === null || !allowed.test(name)).map(({ line }) => ({ file, line, rule: "worker-import" }));
+  return [...imports, ...findAll(file, text, file === WORKER_RULES ? [WORKER_REACH] : [WORKER_REACH, WORKER_API])].sort((a, b) => a.line - b.line);
+}
+
+// P3: an href is assigned in two files, as a member or by setAttribute: where
+// the link rule is, and where the time log is handed to John as a file, by an
+// address the page made itself (W5's row N6).
 // Not seen: setAttributeNS, and the method named as a quoted key.
+const HREF_FILES: readonly string[] = ["src/core/markdown/links.ts", "src/ui/settings/saveFile.ts"];
 const HREF: readonly Rule[] = [
   { rule: "href", pattern: /(?:\.\s*href|\[\s*["'`]href["'`]\s*\])\s*=(?!=)/g },
   { rule: "href", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`]href["'`]/gi },
 ];
 
 export function scanHref(file: string, text: string): Finding[] {
-  return file === "src/core/markdown/links.ts" ? [] : findAll(file, text, HREF);
+  return HREF_FILES.includes(file) ? [] : findAll(file, text, HREF);
 }
 
 // P3, and W2's Review Focus 5: scanHref lets `<a href={path}>` be, so a
@@ -684,14 +707,118 @@ const PANE_SCREEN = "src/ui/side/PaneScreen.tsx";
 const PARSER_PATH = "markdown";
 const PARSER_NAMES = new Set(["Markdown", "parseInline", "parseBlocks", "setLinkTarget"]);
 
-export function scanPaneParser(file: string, text: string): Finding[] {
-  if (!PANE_FILES.includes(file)) return [];
-  const asked = modulesFound(file, text, "pane-parser", (specifier) => specifier.toLowerCase().includes(PARSER_PATH));
-  const named = file !== PANE_SCREEN ? [] : nodesFound(file, text, "pane-parser", (node) => {
+// One finding of `rule` for each way a parsed file reaches a parser of
+// Markdown: a module asked for whose specifier holds `markdown`, in any case;
+// and, where the file is a `screen`, one of the parser's four names as a whole
+// identifier of the code, and an attribute named `href`, whatever its value.
+function parserFound(file: string, text: string, rule: string, screen: boolean): Finding[] {
+  const asked = modulesFound(file, text, rule, (specifier) => specifier.toLowerCase().includes(PARSER_PATH));
+  const named = !screen ? [] : nodesFound(file, text, rule, (node) => {
     if (ts.isIdentifier(node)) return PARSER_NAMES.has(node.text) ? node : null;
     return ts.isJsxAttribute(node) && (ts.isIdentifier(node.name) ? node.name.text : node.name.name.text) === "href" ? node : null;
   });
   return [...asked, ...named].sort((a, b) => a.line - b.line);
+}
+
+export function scanPaneParser(file: string, text: string): Finding[] {
+  return PANE_FILES.includes(file) ? parserFound(file, text, "pane-parser", file === PANE_SCREEN) : [];
+}
+
+// W5's Global Constraint "A diff is text" (P1, S12.1): a review's diff
+// reaches the page as one text node, through no parser. In the review's two
+// files, its model and its screen, a module asked for, by any of the ways
+// there are, whose specifier holds `markdown`, in any case, is a finding; and
+// in the screen so are the names `Markdown`, `parseInline`, `parseBlocks` and
+// `setLinkTarget`, each as a whole identifier of the code, and an attribute
+// named `href`, on an element or on a component, whatever its value (rule
+// `text-only`). The rule is the pane's (scanPaneParser), under its own name
+// and for its own two files.
+// Not seen: a parser reached through a module of another name that hands it
+// on, a specifier that is no plain string, one of the four names under
+// another name, and an href given by a spread or by `h("a", { href })`.
+const REVIEW_FILES: readonly string[] = ["src/core/side/review.ts", "src/ui/health/ReviewScreen.tsx"];
+const REVIEW_SCREEN = "src/ui/health/ReviewScreen.tsx";
+
+export function scanTextOnly(file: string, text: string): Finding[] {
+  return REVIEW_FILES.includes(file) ? parserFound(file, text, "text-only", file === REVIEW_SCREEN) : [];
+}
+
+// W5's Review Focus 3 (the design, 5.5 and 7.8; S12.9): one door for a signed
+// request. Only core/net/client.ts signs and only it calls fetch for the
+// page, so that the journal's write, which stands in that door, comes before
+// every signature, and no later call builds a request of its own. In a .ts or
+// .tsx file under src that is none of the worker's (scanWorker holds those,
+// and a worker answers a request by fetching it):
+//
+// - a call of a member `sign` of something named `subtle`, `subtle.sign(...)`
+//   or `subtle["sign"](...)`, however it is spaced, through any wrapper and
+//   whatever `subtle` is itself a member of, is a finding in every file but
+//   core/crypto/sign.ts, which makes the signature (rule `signs-elsewhere`),
+//   on the line that names the member;
+// - an import or an export from a module whose specifier's last segment is
+//   `sign` that names `sign`, under that name or another, or carries the
+//   whole module (`import * as`, `export *`), is a finding in every file but
+//   the client (rule `signs-elsewhere`), on the specifier's line: the module's
+//   other members, the digest, the base, the check of a signature, are any
+//   file's to take;
+// - a call whose callee is the bare name `fetch`, through any wrapper, is a
+//   finding in every file but the client (rule `fetch-elsewhere`). A member
+//   of that name (`deps.fetch(...)`, `window.fetch(...)`) is none, nor is the
+//   name where nothing is called.
+//
+// A comment and a string that hold one of these are none.
+// Not seen: fetch called as a member of the page (`window.fetch(url)`,
+// `globalThis.fetch(url)`) or under another name (`const ask = fetch`, a
+// destructuring renamed, `.call(` and `.bind(` after the name), a request
+// sent by another means (XMLHttpRequest, sendBeacon, an EventSource); the
+// signature's interface under another name, or `sign` taken out of it by a
+// destructuring; and the signing function reached through a module of another
+// name that hands it on, by `require` or by a type's `import()`.
+const CLIENT_FILE = "src/core/net/client.ts";
+const SIGN_FILE = "src/core/crypto/sign.ts";
+const SIGN_NAME = "sign";
+const SIGN_INTERFACE = "subtle";
+const FETCH_NAME = "fetch";
+
+// An expression with every wrapper taken off.
+function unwrapped(node: ts.Expression): ts.Expression {
+  return isWrapper(node) ? unwrapped(node.expression) : node;
+}
+
+// Where an import or an export of a module takes the function that signs, the module's specifier; null for any other node.
+function takesSign(node: ts.Node): ts.Node | null {
+  if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) return null;
+  const specifier = node.moduleSpecifier;
+  if (specifier === undefined || !ts.isStringLiteralLike(specifier) || specifier.text.split("/").at(-1) !== SIGN_NAME) return null;
+  const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
+  if (bindings !== undefined && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings)))
+    return bindings.elements.some((element) => (element.propertyName ?? element.name).text === SIGN_NAME) ? specifier : null;
+  // No list of names. A namespace and an `export *` carry the whole module; an import that binds no member of it takes nothing.
+  return bindings === undefined && ts.isImportDeclaration(node) ? null : specifier;
+}
+
+// Where a node makes a signature by the interface itself, the place that names its member; null for any other node.
+function signsItself(node: ts.Node): ts.Node | null {
+  if (!ts.isCallExpression(node)) return null;
+  const callee = unwrapped(node.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return null;
+  if (memberName(callee) !== SIGN_NAME || lastName(callee.expression) !== SIGN_INTERFACE) return null;
+  return ts.isPropertyAccessExpression(callee) ? callee.name : callee.argumentExpression;
+}
+
+// Where a node calls the bare name `fetch`, that name; null for any other node.
+function fetchesItself(node: ts.Node): ts.Node | null {
+  if (!ts.isCallExpression(node)) return null;
+  const callee = unwrapped(node.expression);
+  return ts.isIdentifier(callee) && callee.text === FETCH_NAME ? callee : null;
+}
+
+export function scanOneDoor(file: string, text: string): Finding[] {
+  if (!file.startsWith("src/") || ofTheWorker(file) || !(file.endsWith(".ts") || file.endsWith(".tsx"))) return [];
+  const signed = file === SIGN_FILE ? [] : nodesFound(file, text, "signs-elsewhere", signsItself);
+  const taken = file === CLIENT_FILE ? [] : nodesFound(file, text, "signs-elsewhere", takesSign);
+  const fetched = file === CLIENT_FILE ? [] : nodesFound(file, text, "fetch-elsewhere", fetchesItself);
+  return [...signed, ...taken, ...fetched].sort((a, b) => a.line - b.line);
 }
 
 // The fleet plan's Task 21 (Q24; D6): a component of the fleet's draws what

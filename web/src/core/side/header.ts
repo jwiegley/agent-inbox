@@ -99,7 +99,7 @@ function mailPaused(host: string, snapshot: FleetSnapshot, old: boolean, timeZon
 // is none below it and while the gateway has measured none.
 function scannerSilent(given: HeaderGiven): string[] {
   const freshness = freshnessSegments({ state: given.state, connection: given.connection, alarms: 0, health: given.health, counts: null,
-    nowMs: given.nowMs, timeZone: given.timeZone });
+    updateReady: false, nowMs: given.nowMs, timeZone: given.timeZone });
   return freshness.filter((segment) => segment.kind === "scannerSilent").map((segment) => segment.text);
 }
 

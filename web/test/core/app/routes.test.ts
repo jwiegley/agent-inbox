@@ -67,11 +67,16 @@ describe("what history.state keeps", () => {
   });
 
   // What W2 needs of the state (its plan's row N4): which screen an identifier is for.
-  it("the state's view is one of the client's two words", () => {
+  // And W5's row N3: the router review, pushed over Health, is the third word, and names no identifier.
+  it("the state's view is one of the client's three words", () => {
     const pane = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" };
     expect(cleanHistoryState(pane)).toEqual(pane);
     expect(cleanHistoryState({ v: 1, view: "session" })).toEqual({ v: 1, view: "session" });
-    for (const view of ["Pane", "chat", "ares pipeline", 7, null]) expect(cleanHistoryState({ v: 1, view })).toEqual({ v: 1 });
+    expect(cleanHistoryState({ v: 1, view: "review" })).toEqual({ v: 1, view: "review" });
+    expect(cleanHistoryState({ v: 1, view: "reviews" })).toEqual({ v: 1 });
+    for (const view of ["Pane", "chat", "ares pipeline", "Review", "review ", 7, null]) expect(cleanHistoryState({ v: 1, view })).toEqual({ v: 1 });
+    // The review is a screen pushed over another, as the pane and the session are.
+    expect(pushedOver(cleanHistoryState({ view: "review" }))).toBe(true);
   });
 
   it("a view that is dropped is absent, and one that is inherited is none", () => {

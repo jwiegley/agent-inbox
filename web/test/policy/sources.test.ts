@@ -8,11 +8,13 @@
 // reason's code of the client's own, and no parser before pane text. The
 // fleet's fourth, no wire field of a session's read in a component, is tried
 // on planted text in ui.test.ts, beside its own run over the fleet's
-// components, and is run on the project here with the rest.
+// components, and is run on the project here with the rest. And W5's: the
+// worker's files and what they may ask for, the one door a signed request
+// passes, and no parser before a diff.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanChatScroll, scanCore, scanDetailWire, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanPaneParser, scanServedWords,
-  scanShownCast, scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTitleAndHistory, scanWorker } from "./scan";
+import { scanAscii, scanChatScroll, scanCore, scanDetailWire, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOneDoor, scanOutsideImport, scanPaneParser,
+  scanServedWords, scanShownCast, scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTextOnly, scanTitleAndHistory, scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -210,31 +212,128 @@ describe("the scans, on planted text", () => {
     expect(standing).not.toMatch(/[.[]\s*["'`]?display_digest/);
   });
 
-  // P8: the worker imports nothing but the push payload's type and check,
-  // which a later plan gives it, and reaches neither the key's database nor a
-  // call of the API. The two words are found wherever they stand, a comment
-  // included; the scan is of the worker's file and of no other.
-  it("theWorkerImportsNothingOfCoreButThePushCheck", () => {
-    const worker = "src/sw.ts";
-    expect(scanWorker(worker, 'ok();\nimport { x } from "./core/digest";\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
-    expect(scanWorker(worker, 'ok();\nimport "./core/wire/item";\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
-    expect(scanWorker(worker, 'import { checkPush } from "./core/push";')).toEqual([]);
-    expect(scanWorker(worker, 'ok();\nindexedDB.open("inbox")\n')).toEqual([{ file: worker, line: 2, rule: "worker-reach" }]);
-    expect(scanWorker(worker, 'ok();\nfetch("/v1/sync")\n')).toEqual([{ file: worker, line: 2, rule: "worker-reach" }]);
-    // Every way to ask for a module, as the import scan reads them, and a package as much as a file of core.
+  // P8 (W5's row N6; its Review Focus 1): the worker is its one entry and the
+  // files under src/sw/. They ask for each other and for the push payload's
+  // type and check, and for no other module; and none of them reaches the
+  // key's database, signs, takes a page it did not load, loads a script, or
+  // names the API's prefix, but the one file whose rule leaves every such
+  // request alone. The words are found wherever they stand, a comment
+  // included; the scan is of the worker's files and of no other.
+  it("theWorkerImportsOnlyItsOwnFilesAndThePushCheck", () => {
+    expect(scanWorker("src/sw.ts", 'import { respond } from "./sw/handlers";\nimport { checkPush } from "./core/pushPayload";')).toEqual([]);
+    expect(scanWorker("src/sw/push.ts", 'import { checkPush } from "../core/pushPayload";\nimport { cacheName } from "./rules";')).toEqual([]);
+    for (const bad of ['import { sign } from "./core/crypto/sign";', 'import "./core/push";', 'import { x } from "./core/lines";', 'import { h } from "preact";'])
+      expect(scanWorker("src/sw.ts", bad), bad).toEqual([expect.objectContaining({ rule: "worker-import" })]);
+    expect(scanWorker("src/sw/handlers.ts", 'import { x } from "../core/net/client";')).toHaveLength(1);
+    for (const bad of ['indexedDB.open("inbox")', "crypto.subtle.sign(a, k, b)", "self.clients.claim()", "importScripts('x.js')", 'fetch("/v1/sync")'])
+      expect(scanWorker("src/sw/handlers.ts", bad), bad).toEqual([expect.objectContaining({ rule: "worker-reach" })]);
+    expect(scanWorker("src/sw/rules.ts", 'if (path.startsWith("/v1/")) return PASS;')).toEqual([]);
+
+    // Each file's own spellings are the only ones: the entry's are no file's under src/sw/, and the other way about.
+    const entry = "src/sw.ts", handlers = "src/sw/handlers.ts";
+    for (const line of ['import { cacheName } from "./rules";', 'import { checkPush } from "../core/pushPayload";', 'import { respond } from "./sw/handlers.ts";',
+      'import { respond } from "./sw/deep/handlers";', 'import { respond } from "./sw/";', 'import { respond } from "./sw/../core/net/client";',
+      'import { checkPush } from "./core/pushPayload/check";', 'import { checkPush } from "./core/push";'])
+      expect(scanWorker(entry, "ok();\n" + line + "\n"), line).toEqual([{ file: entry, line: 2, rule: "worker-import" }]);
+    for (const line of ['import { respond } from "./sw/handlers";', 'import { checkPush } from "./core/pushPayload";', 'import { x } from "./rules.ts";',
+      'import { x } from "./deep/rules";', 'import { x } from "../sw";', 'import { x } from "./";', 'import { x } from "./../core/lines";',
+      'import { checkPush } from "../core/push";', 'import { render } from "preact";'])
+      expect(scanWorker(handlers, "ok();\n" + line + "\n"), line).toEqual([{ file: handlers, line: 2, rule: "worker-import" }]);
+    // Every way to ask for a module, as the import scan reads them.
     for (const line of ['export { x } from "./core/digest";', 'export * from "./core/lines";', 'import type { Item } from "./core/wire/item";',
-      'import { render } from "preact";', 'import { checkPush } from "./core/push/check";', 'import { checkPush } from "./core/push.ts";',
       'const digest = await import("./core/digest");', 'import digest = require("./core/digest");', 'let item: import("./core/wire/item").Item;'])
-      expect(scanWorker(worker, "ok();\n" + line + "\n"), line).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
-    for (const line of ['import type { PushPayload } from "./core/push";', 'export { checkPush } from "./core/push";', "export {};",
-      'const BUNDLE = "__INBOX_BUNDLE_ID__";', 'self.addEventListener("install", (event) => event.waitUntil(caches.open("inbox-" + BUNDLE)));',
-      "const indexedDBs = 1; // the version v1 of /v10/"])
-      expect(scanWorker(worker, line), line).toEqual([]);
-    expect(scanWorker(worker, 'ok();\nimportScripts("/assets/more.js");\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
-    expect(scanWorker(worker, "ok();\n// never indexedDB, and no call under /v1/\n"))
-      .toEqual([{ file: worker, line: 2, rule: "worker-reach" }, { file: worker, line: 2, rule: "worker-reach" }]);
+      expect(scanWorker(entry, "ok();\n" + line + "\n"), line).toEqual([{ file: entry, line: 2, rule: "worker-import" }]);
+    for (const line of ['import type { PushPayload } from "./core/pushPayload";', 'export { checkPush } from "./core/pushPayload";', 'export * from "./sw/rules";',
+      "export {};", 'const BUNDLE = "__INBOX_BUNDLE_ID__";', 'self.addEventListener("install", (event) => event.waitUntil(caches.open("inbox-" + BUNDLE)));',
+      "const indexedDBs = 1, subtlety = 2, claims = 3, reclaim = 4; // the version v1 of /v10/, and what it IDBDatabases"])
+      expect(scanWorker(entry, line), line).toEqual([]);
+    // Each word wherever it stands, a comment and a string included, and the prefix in every file but the one.
+    for (const file of [entry, handlers, "src/sw/rules.ts", "src/sw/push.ts"]) {
+      for (const line of ["// never indexedDB", "let db: IDBDatabase;", 'const how = "importScripts";', "self.crypto.subtle;", "// no claim of the clients"])
+        expect(scanWorker(file, "ok();\n" + line + "\n"), file + ": " + line).toEqual([{ file, line: 2, rule: "worker-reach" }]);
+      expect(scanWorker(file, "ok();\n// no call under /v1/\n"), file).toEqual(file === "src/sw/rules.ts" ? [] : [{ file, line: 2, rule: "worker-reach" }]);
+    }
+    expect(scanWorker(entry, "ok();\n// never indexedDB, and no call under /v1/\n"))
+      .toEqual([{ file: entry, line: 2, rule: "worker-reach" }, { file: entry, line: 2, rule: "worker-reach" }]);
     // The page's own files may do all of it: the rule is the worker's.
-    expect(scanWorker("src/main.tsx", 'import { openDb } from "./core/store/db";\nindexedDB.open("inbox");\nfetch("/v1/sync");\n')).toEqual([]);
+    for (const file of ["src/main.tsx", "src/swipe.ts", "src/sweep/rules.ts", "src/core/sw/rules.ts", "src/ui/sw.ts"])
+      expect(scanWorker(file, 'import { openDb } from "./core/store/db";\nindexedDB.open("inbox");\nfetch("/v1/sync");\nself.clients.claim();\n'), file).toEqual([]);
+  });
+
+  // P3 (W5's row N6): an address is set in two files, the link rule's and the
+  // one that hands John the time log as a file, an address of the page's own
+  // making; and nowhere else, as a member or by setAttribute.
+  it("anAddressIsSetInTwoFilesAndNowhereElse", () => {
+    expect(scanHref("src/ui/settings/saveFile.ts", 'a.setAttribute("href", url)')).toEqual([]);
+    expect(scanHref("src/ui/settings/SettingsScreen.tsx", "a.setAttribute('href', url)")).toHaveLength(1);
+    expect(scanHref("src/ui/health/ReviewScreen.tsx", "a.href = u")).toHaveLength(1);
+    expect(scanHref("src/ui/settings/saveFile.ts", "a.href = url;\na[`href`] = url;")).toEqual([]);
+    expect(scanHref("src/core/markdown/links.ts", 'a.setAttribute("href", url);\na.href = url;')).toEqual([]);
+    for (const file of ["src/ui/settings/saveFile.tsx", "src/ui/settings/saveFiles.ts", "src/ui/saveFile.ts", "src/core/settings/saveFile.ts"])
+      expect(scanHref(file, "ok();\na.setAttribute(`href`, url)\n"), file).toEqual([{ file, line: 2, rule: "href" }]);
+  });
+
+  // W5's Review Focus 3: one door for a signed request. Only the client signs
+  // and only it calls fetch for the page, so that the journal's write, which
+  // stands in that door, comes before every signature.
+  it("onlyTheClientSignsAndOnlyItFetches", () => {
+    expect(scanOneDoor("src/core/item/answerFlow.ts", 'import { sign } from "../crypto/sign";')).toEqual([expect.objectContaining({ rule: "signs-elsewhere" })]);
+    expect(scanOneDoor("src/core/push.ts", "await crypto.subtle.sign(alg, key, base)")).toHaveLength(1);
+    expect(scanOneDoor("src/ui/history/HistoryScreen.tsx", 'const r = await fetch("/v1/history")')).toEqual([expect.objectContaining({ rule: "fetch-elsewhere" })]);
+    expect(scanOneDoor("src/core/net/client.ts", 'import { sign } from "../crypto/sign";\nconst r = await deps.fetch(url, init);')).toEqual([]);
+    expect(scanOneDoor("src/main.tsx", "const env = { fetch: window.fetch.bind(window) };\n// the page's fetch(url) goes through the client")).toEqual([]);
+    expect(scanOneDoor("src/core/crypto/key.ts", 'import { verify, signatureBase } from "./sign";')).toEqual([]);
+
+    const flow = "src/core/item/answerFlow.ts", found = (file: string, rule: string): Finding[] => [{ file, line: 2, rule }];
+    // The signature itself, however it is spaced or reached, in every file but the one that makes it.
+    for (const line of ["await crypto.subtle.sign(alg, key, base);", "await crypto . subtle . sign (alg, key, base);", "await subtle.sign(alg, key, base);",
+      'await crypto.subtle["sign"](alg, key, base);', "await crypto.subtle!.sign(alg, key, base);", "await crypto.subtle?.sign(alg, key, base);",
+      "const made = (globalThis.crypto.subtle).sign(alg, key, base);"])
+      expect(scanOneDoor(flow, "ok();\n" + line + "\n"), line).toEqual(found(flow, "signs-elsewhere"));
+    expect(scanOneDoor("src/core/crypto/sign.ts", "const signature = new Uint8Array(await crypto.subtle.sign(ECDSA_SHA256, request.key, base));")).toEqual([]);
+    // The function that signs a request, by any import or export that names it or carries the whole module.
+    for (const line of ['import { newNonce, sign } from "../crypto/sign";', 'import { sign as make } from "../crypto/sign";', 'import * as signing from "../crypto/sign";',
+      'import type { sign } from "./sign";', 'export { sign } from "../crypto/sign";', 'export * from "../crypto/sign";', 'import { sign } from "sign";'])
+      expect(scanOneDoor(flow, "ok();\n" + line + "\n"), line).toEqual(found(flow, "signs-elsewhere"));
+    for (const line of ['import { newNonce, contentDigest } from "../crypto/sign";', 'import { sign } from "../crypto/signature";', 'import { sign } from "./design";',
+      'import type { SignedHeaders } from "../crypto/sign";', "const sign = 1; subtle.signal(); design.sign(x); // subtle.sign( and fetch( in a comment",
+      'const said = "crypto.subtle.sign(a, k, b) and fetch(url)";', "crypto.subtle.verify(alg, key, signature, base);"])
+      expect(scanOneDoor(flow, line), line).toEqual([]);
+    // A call of the bare name, however it is spaced or wrapped; a member of that name, and the name where nothing is called, are none.
+    for (const line of ["await fetch(url);", "await fetch (url, init);", "const answer = (fetch)(url);", "await fetch!(url);", "void fetch?.(url);",
+      "const ask = (input: string) => fetch(input);"])
+      expect(scanOneDoor("src/core/app/inboxApp.ts", "ok();\n" + line + "\n"), line).toEqual(found("src/core/app/inboxApp.ts", "fetch-elsewhere"));
+    for (const line of ["await deps.fetch(url);", "await this.#fetch(url);", "await window.fetch(url);", "const { fetch: ask } = env; await ask(url);",
+      "const env = { fetch };", "prefetch(url); fetched(url); fetch$(url); _fetch(url);", "class A { fetch(url: string): void {} }"])
+      expect(scanOneDoor("src/core/app/inboxApp.ts", line), line).toEqual([]);
+    expect(scanOneDoor("src/core/net/client.ts", "const fetch = deps.fetch;\nawait fetch(url, init);\n")).toEqual([]);
+    // The worker's files are not the page: their own rule holds them, and a worker answers a request by fetching it.
+    for (const file of ["src/sw.ts", "src/sw/handlers.ts"]) expect(scanOneDoor(file, "event.respondWith(fetch(event.request));"), file).toEqual([]);
+    expect(scanOneDoor("src/swipe.ts", "fetch(url);")).toHaveLength(1);
+    expect(scanOneDoor("src/styles/base.css", "a { fetch(url); }")).toEqual([]);
+  });
+
+  // W5's Global Constraints (P1, S12.1): a diff is text, and reaches the page
+  // through no parser. The review's model and its screen ask for no module of
+  // the Markdown's, and the screen names no parser and gives nothing an
+  // address.
+  it("aDiffIsDrawnThroughNoParser", () => {
+    expect(scanTextOnly("src/ui/health/ReviewScreen.tsx", 'import { Markdown } from "../markdown/Markdown";')).not.toEqual([]);
+    expect(scanTextOnly("src/ui/health/ReviewScreen.tsx", "<a href={x}>")).toHaveLength(1);
+    expect(scanTextOnly("src/ui/health/ReviewScreen.tsx", '<pre data-testid="review-diff">{file.diff}</pre>')).toEqual([]);
+
+    const screen = "src/ui/health/ReviewScreen.tsx", model = "src/core/side/review.ts";
+    for (const file of [screen, model])
+      expect(scanTextOnly(file, 'ok();\nimport { blocks } from "../../core/Markdown/blocks";\n'), file).toEqual([{ file, line: 2, rule: "text-only" }]);
+    for (const line of ["<Markdown text={file.diff} />;", "parseInline(file.diff);", "parseBlocks(file.diff);", "setLinkTarget(anchor, target);", '<Link href="/health" />;',
+      "<a href={routePath(route)} />;", "<a xlink:href={target} />;"])
+      expect(scanTextOnly(screen, "ok();\n" + line + "\n"), line).toEqual([{ file: screen, line: 2, rule: "text-only" }]);
+    for (const line of ["const parseInlines = 1; // no Markdown, no parseInline", 'const href = "markdown";', "<pre>{file.diff}</pre>;"])
+      expect(scanTextOnly(screen, line), line).toEqual([]);
+    // The parser's names are the screen's rule alone, and the rule is the review's two files' alone.
+    expect(scanTextOnly(model, "export const parseBlocks = 1;")).toEqual([]);
+    for (const file of ["src/ui/health/HealthScreen.tsx", "src/core/side/reviews.ts", "src/ui/side/PaneScreen.tsx"])
+      expect(scanTextOnly(file, 'import { Markdown } from "../markdown/Markdown";\n<a href={x} />;'), file).toEqual([]);
   });
 
   // What W2 needs of the scans (its plan's row N5; its Review Focus 1 and 5).
@@ -482,7 +581,8 @@ describe("the project's own sources", () => {
       findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
         ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text),
         ...scanShownCast(file, text), ...scanJsxHref(file, text), ...scanTap(file, text), ...scanChatScroll(file, text),
-        ...scanSideStore(file, text), ...scanServedWords(file, text), ...scanPaneParser(file, text), ...scanDetailWire(file, text));
+        ...scanSideStore(file, text), ...scanServedWords(file, text), ...scanPaneParser(file, text), ...scanDetailWire(file, text),
+        ...scanOneDoor(file, text), ...scanTextOnly(file, text));
     }
     expect(findings).toEqual([]);
   });
