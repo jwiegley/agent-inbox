@@ -888,6 +888,32 @@ describe("what a pane's screen draws (S6.9, 7.8)", () => {
     expect(late.locks.held(LOCK_PANE)).toEqual(FREE);
   });
 
+  // X6 for the view the case above does not reach, one that IS shown: it
+  // was told that the pane is open in another window, and its page may then
+  // show no text (hidden a moment ago, say, the screen not having told the
+  // view yet). Show it here asks for nothing: no take goes to the other
+  // tabs, the view that holds the pane keeps it, and no lock is asked for.
+  it("showItHereOnAPageThatMayNotReadTakesNothingFromTheViewThatHolds", async () => {
+    const { clock, locks, channel, tab, screenIn, times, may } = await tabs();
+    const holder = viewer(), heard: JsonValue[] = [];
+    await tab().enter(holder.viewer);                                                         // another window's view holds the pane
+    channel.port().subscribe((message) => heard.push(message));
+    const asked = counted(locks.port()), b = screenIn(tab({ locks: asked.port }));
+    b.setShown(true); await settle();
+    expect([b.view.get(), asked.asked(), holder.calls, locks.held(LOCK_PANE)]).toEqual([{ ...AWAY, turn: "elsewhere", elsewhere: ELSEWHERE }, 1, ["granted 0"], HELD]);
+    may.value = false;
+    await b.showHere(); await settle();
+    await clock.advance(10_000);
+    expect([heard, asked.asked(), holder.calls, holder.signal()?.aborted, locks.held(LOCK_PANE), b.view.get().turn, times]).toEqual([[], 1, ["granted 0"], false, HELD,
+      "elsewhere", []]);
+    // With the page allowed to read again the same press is a take: the other window's view is told, and this one reads.
+    may.value = true;
+    await b.showHere(); await settle();
+    expect([heard, asked.asked(), holder.calls, holder.signal()?.aborted, b.view.get().turn]).toEqual([[TAKE], 2, ["granted 0", "refused elsewhere"], true, "reading"]);
+    b.close(); await settle();
+    expect(locks.held(LOCK_PANE)).toEqual(FREE);
+  });
+
   // A read on its way when the view is hidden brings nothing back: its text
   // is dropped when it arrives.
   it("aReadOnItsWayWhenTheViewIsHiddenKeepsNothing", async () => {
