@@ -86,9 +86,11 @@
 //   wait begins.
 //
 // The chat with a session (`POST /v1/chats`, S7.8, C3.4) is opened by the
-// session's own `startChat`, which this model is handed. What the asking
-// came to is the caller's, with the line to show when no chat came of it:
-// nothing of it is held here, and no line of it is the Fleet's.
+// session's own `startChat`, which this model is handed, once at a time for
+// one session: an asking made while another for the same session is out is
+// given that one. What the asking came to is the caller's, with the line to
+// show when no chat came of it: nothing of it is held here once it has its
+// answer, and no line of it is the Fleet's.
 import type { SessionChatOpened } from "../chat/sessionChat";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import * as L from "../lines";
@@ -233,6 +235,10 @@ export class FleetModel {
   // A snapshot has been read that the shown sessions' details have not been
   // held against yet (`#loadDetailsOfChangedRows`).
   #rowsUnchecked = false;
+  // Each asking for a session's chat that hera has yet to answer, by the
+  // session's id (`openChat`). An entry goes when its asking has its answer:
+  // nothing of an answer is kept, and a purge has nothing here to drop.
+  readonly #chatsAsked = new Map<string, Promise<SessionChatOpened>>();
 
   constructor(deps: FleetDeps) {
     this.#deps = deps;
@@ -467,10 +473,31 @@ export class FleetModel {
   // that the fleet lists with no session has no chat to open: null gets
   // `chatUnavailable`, and nothing is sent.
   //
-  // Nothing is kept of it. `line` is the snapshot's read's alone, and an
-  // opening neither sets it nor takes it away.
-  async openChat(sessionId: string | null): Promise<SessionChatOpened> {
-    if (sessionId === null) return { chatId: null, line: L.chatUnavailable };
+  // hera is asked once at a time for one session's chat: an asking for a
+  // session whose asking is still out is given that same asking, and so its
+  // answer, since every `POST /v1/chats` makes or reopens a chat at hera. So
+  // the Fleet's C, a detail's C and a detail's foot, pressed while the first
+  // is on its way, post once. Another session's asking is its own.
+  //
+  // Nothing is kept of it: the asking is forgotten when it has its answer,
+  // whatever that was, and the next one asks hera again. `line` is the
+  // snapshot's read's alone, and an opening neither sets it nor takes it
+  // away.
+  openChat(sessionId: string | null): Promise<SessionChatOpened> {
+    if (sessionId === null) return Promise.resolve({ chatId: null, line: L.chatUnavailable });
+    const out = this.#chatsAsked.get(sessionId);
+    if (out !== undefined) return out;
+    const forget = (): void => {
+      if (this.#chatsAsked.get(sessionId) === asking) this.#chatsAsked.delete(sessionId);
+    };
+    const asking: Promise<SessionChatOpened> = this.#askChat(sessionId).finally(forget);
+    this.#chatsAsked.set(sessionId, asking);
+    return asking;
+  }
+
+  // The session's own `startChat` for `sessionId`, begun in a turn of its
+  // own, so that what it throws before its first wait is the asking's too.
+  async #askChat(sessionId: string): Promise<SessionChatOpened> {
     return this.#deps.startChat(sessionId);
   }
 

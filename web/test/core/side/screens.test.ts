@@ -8,7 +8,7 @@
 // row of the stream's list does, so nothing here says how a row opens; what a
 // push of such a state comes to is `pushStep`'s, held by routes.test.ts.
 import { describe, expect, it } from "vitest";
-import { cleanHistoryState, pushedOver } from "../../../src/core/app/routes";
+import { cleanHistoryState, pushStep, pushedOver } from "../../../src/core/app/routes";
 import type { HistoryState, Route } from "../../../src/core/app/routes";
 import type { TagFound } from "../../../src/core/app/session";
 import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
@@ -184,6 +184,39 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
       expect([again.pushed, again.session.line.get()], String(now)).toEqual([[], null]);
       expect(again.session.heldChatPushed.get(), String(now)).not.toBeNull();
     }
+  });
+
+  // The fix wave of W4 (X2, m19): two presses of Chat while hera has yet to
+  // answer the first, the foot's button and the key C, or the key twice. The
+  // fleet's model gives the second asking the first one's, so hera is asked
+  // once; both askers then go on, and the second push is to the path the
+  // first already shows, for which the page writes no entry (pushStep).
+  it("twoPressesOfChatPostOnceAndPushOnce", async () => {
+    const s = await fixture();
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    s.f.on("POST", "/v1/chats", async () => {
+      await answered;
+      return { status: 200, json: { chat_id: CHAT, created: true } };
+    });
+    // The page as its history stands: on the Fleet's list, and each push judged as the page judges it.
+    let shown: Route = { name: "fleet" }, entry: HistoryState = { v: 1 }, entries = 0;
+    const push = (to: Route, state: JsonValue): void => {
+      s.push(to, state);
+      if (pushStep(shown, to, state, null, entry).entry) entries += 1;
+      shown = to;
+      entry = cleanHistoryState(state);
+    };
+    const first = openFleetChat(s.session, s.target, () => "list", push), second = openFleetChat(s.session, s.target, () => "list", push);
+    await Promise.resolve();
+    answer();
+    await Promise.all([first, second]);
+    expect([s.chats(), s.tagsAsked, entries, s.session.line.get()]).toEqual([1, [CHAT, CHAT], 1, null]);
+    expect(s.pushed).toStrictEqual([[{ name: "item", tag: TAG }, { v: 1, item_id: CHAT }], [{ name: "item", tag: TAG }, { v: 1, item_id: CHAT }]]);
+    // A press once that chat has opened asks hera again: nothing was kept of the first asking.
+    s.f.on("POST", "/v1/chats", { status: 200, json: { chat_id: CHAT, created: false } });
+    await openFleetChat(s.session, s.target, () => "list", push);
+    expect([s.chats(), entries]).toEqual([2, 1]);
   });
 
   // The ruling E21's one test: the check is made with every wait behind it.

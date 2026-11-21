@@ -359,6 +359,49 @@ describe("SessionChatContractTests.swift", () => {
   });
 });
 
+// The fix wave of W4 (X2, m19): the list's C, a detail's C and a detail's
+// foot may each ask for one session's chat while another's asking is still
+// out, and every POST /v1/chats makes or reopens a chat at hera. An asking
+// for a session whose asking is out is given that same asking; nothing of it
+// is kept once it has its answer.
+describe("a chat's opening is asked of hera once at a time", () => {
+  it("twoAskingsForOneSessionsChatAskHeraOnce", async () => {
+    const { f, model } = await fleetFixture(), opens = chatsAsked(f);
+    scriptFleet(f);
+    await model.show({ type: "fleet" });
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    f.on("POST", CHATS, async (request) => {
+      await answered;
+      const asked = (JSON.parse(new TextDecoder().decode(request.body)) as { session: string }).session;
+      return { status: 200, json: { chat_id: "chat:" + asked, created: true } };
+    });
+    const first = model.openChat(IDS.andoria), second = model.openChat(IDS.andoria);
+    // Another session's asking is its own, and a conductor with no session still asks nothing.
+    const other = model.openChat(IDS.ares), none = await model.openChat(null);
+    await settle();
+    expect([opens(), none]).toEqual([['{"session":"' + IDS.andoria + '"}', '{"session":"' + IDS.ares + '"}'], { chatId: null, line: "Chat with this session in the pane for now." }]);
+    answer();
+    const [one, two, three] = await Promise.all([first, second, other]);
+    expect([one, two, three]).toEqual([{ chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.ares, line: null }]);
+    expect(two).toBe(one);
+    // Once the asking has its answer nothing of it is kept: the next asking asks hera again, and so does one after an asking that failed.
+    expect(await model.openChat(IDS.andoria)).toEqual({ chatId: "chat:" + IDS.andoria, line: null });
+    expect(opens()).toHaveLength(3);
+    f.on("POST", CHATS, { fail: true });
+    const lost = model.openChat(IDS.andoria), alsoLost = model.openChat(IDS.andoria);
+    expect([await lost, await alsoLost]).toEqual([{ chatId: null, line: OFFLINE_LINE }, { chatId: null, line: OFFLINE_LINE }]);
+    f.on("POST", CHATS, { status: 200, json: { chat_id: "chat:" + IDS.andoria, created: false } });
+    expect(await model.openChat(IDS.andoria)).toEqual({ chatId: "chat:" + IDS.andoria, line: null });
+    expect(opens()).toHaveLength(5);
+    // An asking holds an identifier and nothing hera served: a purge while one is out leaves it to its askers, and the asking after the purge joins it.
+    const before = model.openChat(IDS.andoria);
+    model.forget();
+    const after = model.openChat(IDS.andoria);
+    expect([await before, await after, opens().length]).toEqual([{ chatId: "chat:" + IDS.andoria, line: null }, { chatId: "chat:" + IDS.andoria, line: null }, 6]);
+  });
+});
+
 describe("the plan's own cases", () => {
   it("aFleetWhoseReadsFailGreysAtNinetySecondsAndKeepsCounting", async () => {
     const { f, clock, model } = await fleetFixture(), gets = fleetReads(f);
