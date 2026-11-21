@@ -21,16 +21,15 @@
 // pairing does is session.test.ts's, and what it does with its fleet
 // sessionFleet.test.ts's; here, that the app makes it, feeds it and closes
 // it.
-import { IDBFactory } from "fake-indexeddb";
+import type { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { InboxApp } from "../../../src/core/app/inboxApp";
-import type { AppEnv } from "../../../src/core/app/inboxApp";
+import type { AppEnv, InboxApp } from "../../../src/core/app/inboxApp";
 import { POLL_MS } from "../../../src/core/app/pairingFlow";
-import { KeyStore, generateKey } from "../../../src/core/crypto/key";
-import type { NewKey } from "../../../src/core/crypto/key";
+import { generateKey } from "../../../src/core/crypto/key";
+import type { KeyStore, NewKey } from "../../../src/core/crypto/key";
 import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
 import { ItemCopies } from "../../../src/core/item/copies";
-import { Cache } from "../../../src/core/store/cache";
+import type { Cache } from "../../../src/core/store/cache";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { connectionSegment } from "../../../src/core/stream/freshness";
 import { DecodeError } from "../../../src/core/wire/decode";
@@ -39,25 +38,23 @@ import { decodeHealth } from "../../../src/core/wire/health";
 import { fromBase64Url } from "../../../src/core/wire/hex";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import { BUNDLE, GONE, ORIGIN, keyId, makeApp as appOver, pairedAs as benchPairedAs, setUp as newBench } from "../../support/app";
+import type { AppBench } from "../../support/app";
 import { TestClock, settle } from "../../support/clock";
 import { IDS, fleetBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0, scalarOneKey } from "../../support/keys";
-import { TestChannel, TestLocks, closableTab } from "../../support/locks";
+import { closableTab } from "../../support/locks";
+import type { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
-import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
-import type { Answer, SentRequest } from "../../support/scriptedFetch";
+import type { Answer, ScriptedFetch, SentRequest, StreamScript } from "../../support/scriptedFetch";
 
-const ORIGIN = "http://127.0.0.1:7444";
-const BUNDLE = "a".repeat(64);
 // The one-time code of vector P1.
 const CODE = "day6-mTEWr8OgGabwfPAjg";
 // The device id hera gives a pairing here, and the one of a pairing made before it.
 const DEVICE = "7c1e2b9a40d3";
 const EARLIER = "aaaaaaaaaaaa";
 const GENERATOR = fromBase64Url(GENERATOR_B64URL)!;
-// The flow of a page that is gone, which a record planted here names as the one that made it.
-const GONE = "a-page-that-is-gone";
 // The ids of the samples c17-poll and prose-yesno.
 const POLL = "qna:2b3b5c56de32";
 const YESNO = "qna:4a5b6c7d8e9f";
@@ -78,6 +75,8 @@ const FIRST_SYNC = "/v1/sync?after=0&limit=500&audit_after=0&build=" + BUNDLE;
 const POLL_SYNC = "/v1/sync?after=0&limit=1&audit_after=0&build=" + BUNDLE;
 const DAY_MS = 86_400_000;
 
+// The bench of test/support/app.ts that a test stands on, and its parts by their own names.
+let bench: AppBench;
 let f: ScriptedFetch;
 let clock: TestClock;
 // The browser's storage: every connection to it is one tab's or window's.
@@ -104,41 +103,14 @@ let apps: InboxApp[];
 
 // A bench of its own for a test, or for a second part of one: nothing of the last is kept.
 async function setUp(): Promise<void> {
-  f = new ScriptedFetch();
-  clock = new TestClock();
-  factory = new IDBFactory();
-  db = await openDb(factory);
-  locks = new TestLocks();
-  channel = new TestChannel();
-  keys = new KeyStore(db);
-  cache = new Cache(db);
-  streams = [];
-  streamOf = [];
+  bench = await newBench();
+  ({ f, clock, factory, db, locks, channel, keys, cache, streams, streamOf, mismatches, faults } = bench);
   closed = new Set();
-  // hera takes every presence report (CC-16): a page that leaves the front says so.
-  f.on("POST", "/v1/presence", { status: 204 });
-  f.on("GET", "/v1/stream", (sent) => {
-    const body = new StreamScript();
-    streams.push(body);
-    streamOf.push((keyId(sent) ?? "").replace(/\.sig$/, ""));
-    return { status: 200, stream: body };
-  });
-  mismatches = [];
-  faults = [];
 }
 
 // An app over the bench, with `over` in place of its parts: the page as a browser opens it.
 function makeApp(over: Partial<AppEnv> = {}): InboxApp {
-  const app = new InboxApp({
-    db, fetch: f.fetch, origin: ORIGIN, bundle: BUNDLE, timeZone: "America/Los_Angeles",
-    now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
-    storage: null,
-    locks: locks.port(),
-    channel: channel.port(),
-    onDigestMismatch: (itemId) => { mismatches.push(itemId); },
-    onFault: (kind) => { faults.push(kind); },
-    ...over,
-  });
+  const app = appOver(bench, over);
   apps.push(app);
   return app;
 }
@@ -170,10 +142,8 @@ function tapsMakeTheTestKey(): void {
 // The browser as a pairing hera took left it: `key` is the active key of
 // `deviceId`. The commit empties every other store, so a test plants its
 // cache after this.
-async function pairedAs(deviceId: string, key: NewKey): Promise<void> {
-  await keys.stage(key, GONE);
-  await keys.accepted({ point: key.point, flow: GONE }, deviceId, T0 - DAY_MS, "239620");
-  expect(await commitPairing(db, deviceId)).toBe("promoted");
+function pairedAs(deviceId: string, key: NewKey): Promise<void> {
+  return benchPairedAs(bench, deviceId, key);
 }
 
 // The cache as a sync that reached head at `syncedAt` left it: the sample c17-poll, the cursor 1001 and KEPT.
@@ -205,10 +175,6 @@ function gate<T>(): { promise: Promise<T>; open: (value: T) => void } {
   let open: (value: T) => void = () => {};
   const promise = new Promise<T>((resolve) => { open = resolve; });
   return { promise, open };
-}
-
-function keyId(sent: SentRequest): string | null {
-  return /keyid="([^"]+)"/.exec(sent.headers["signature-input"] ?? "")?.[1] ?? null;
 }
 
 // hera's answer to `GET /v1/sync` by the device that signed it, each device its own.
