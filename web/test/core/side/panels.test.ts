@@ -586,6 +586,9 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     await b.session.changed(change({ items: [POLL], unread: [POLL] }));
     await settle();
     expect([panels.view.get() === before, sets.count, b.clock.pending]).toEqual([true, 0, timers]);
+    // The move told above has had its settle time, so the wait refuses nothing now: what refuses a Digest and the foot is that the screen has gone.
+    await b.clock.advance(SETTLE_MS);
+    expect(panels.still.waits()).toBe(false);
     expect([await panels.digest("nix-steward", 1), panels.mayOpen(1), await panels.questions.tapOption(POLL, "1"), await panels.questions.markRead(POLL), posts(b),
       b.faults]).toEqual([null, false, null, null, [], []]);
     panels.close();
