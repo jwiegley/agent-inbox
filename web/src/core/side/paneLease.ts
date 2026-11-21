@@ -18,8 +18,9 @@
 //    told nothing, and a lock granted for nobody is let go at once. Where
 //    the tab has just let the lock go and the browser has not freed it yet
 //    (below), the tab asks once it is free: until then its own hold would
-//    refuse it. A lock granted to that asking is granted with the
-//    hand-over's wait: the view that let go may have read a moment before.
+//    refuse it. A lock granted within a second of the tab's letting it go,
+//    to that asking or to a later one, is granted with the hand-over's
+//    wait: the view that let go may have read a moment before.
 // 2. `leave(v)`: `v` wants no more, and is told nothing. Where `v` holds,
 //    its signal is aborted; the viewer of this tab that was displaced last
 //    and still wants is then granted under the same hold, with the
@@ -57,10 +58,23 @@
 // never two within a second), whoever read last: a viewer granted where
 // another view may just have read waits that long before its first read.
 // That is a viewer granted under a hold another viewer of the tab had, one
-// whose tab took the pane over, and one whose asking stood behind the tab's
+// whose tab took the pane over, one whose asking stood behind the tab's
 // own hold on its way out, since that hold's viewer read until the moment
-// it went. Only a lock that was free when the tab asked is read under at
-// once.
+// it went, and one granted a free lock within a second of the moment its
+// tab last let the lock go: one pane left and the next opened, or the
+// detail taking the pane the inspector showed a drawing before. The tab
+// remembers that moment by its clock, and asks nobody who read under the
+// hold: one that came for nobody counts as any other. Only a lock that was
+// free when the tab asked, and that the tab did not let go within the
+// second, is read under at once.
+//
+// What a tab cannot know stays as it was. A tab that did not hold the lock
+// knows nothing of the view that did: a page just loaded, as after a reload
+// on a pane, and a window that opens a pane within a second of another
+// window's leaving one, read at once, and may meet hera's 429, which the
+// pane's model waits out with nothing shown (core/side/pane.ts). Nothing is
+// kept for a tab but in its memory (the design, 7.3), and the tabs tell
+// each other nothing but the take.
 //
 // What a viewer throws when it is told is handed to `onFault` and stops
 // nothing: the next viewer is told, and the lock is let go, all the same. A
@@ -90,9 +104,11 @@ export interface PaneViewer { granted(signal: AbortSignal, firstWaitMs: number):
 // What a lease is handed.
 // - locks, channel: the browser's locks and the channel `inbox`, shared by
 //   its tabs and windows.
+// - now: the clock, in milliseconds, by which the tab remembers when it last
+//   let the lock go.
 // - onFault: handed what a viewer throws when it is told, and what a
 //   browser that refuses a request rejects with.
-export interface PaneLeaseDeps { locks: LockPort; channel: ChannelPort; onFault?: (error: unknown) => void }
+export interface PaneLeaseDeps { locks: LockPort; channel: ChannelPort; now: () => number; onFault?: (error: unknown) => void }
 
 // A viewer that wants, and what it was told last; null until its first answer has come.
 interface Wanter { readonly viewer: PaneViewer; told: "granted" | "here" | "elsewhere" | null }
@@ -114,6 +130,8 @@ export class PaneLease {
   #release: (() => void) | null = null;
   // The hold the tab let go last, while the browser has not freed its lock: it settles when the lock is free. Null while no hold is on its way out.
   #freeing: Promise<void> | null = null;
+  // When the tab last let the lock go, by the clock it was handed; null while it never has.
+  #letGoAt: number | null = null;
   // The request on its way, at most one: whether it waits for the lock (a take-over's) or not (an entering's), and its answer's coming.
   #request: { readonly waits: boolean; readonly answered: Promise<void> } | null = null;
   #stopped = false;
@@ -200,8 +218,9 @@ export class PaneLease {
   // made once a hold on its way out is free; it is the tab's request from
   // now all the same, so that whoever asks meanwhile shares it. The lock
   // that comes to an asking which waited, for another window's hold or for
-  // this tab's own on its way out, comes after a view that may just have
-  // read: its viewer waits the hand-over's second.
+  // this tab's own on its way out, or within a second of the tab's letting
+  // it go, comes after a view that may just have read: its viewer waits the
+  // hand-over's second.
   #ask(waits: boolean): Promise<void> {
     let told: () => void = () => {}, freed: () => void = () => {};
     const answered = new Promise<void>((resolve) => {
@@ -220,7 +239,7 @@ export class PaneLease {
         .request(LOCK_PANE, waits ? { mode: "exclusive" } : { mode: "exclusive", ifAvailable: true }, (granted) => {
           if (this.#request === mine) this.#request = null;
           try {
-            return this.#answered(granted, waits || freeing !== null ? PANE_HANDOVER_MS : 0, over);
+            return this.#answered(granted, waits || freeing !== null || this.#justLetGo() ? PANE_HANDOVER_MS : 0, over);
           } finally {
             told();
           }
@@ -244,7 +263,8 @@ export class PaneLease {
   // come. A lock that comes when nobody wants it any more is let go in the
   // arranging, before the promise is returned. `over` is the request's own
   // settling: from the letting go until it settles, the hold is on its way
-  // out.
+  // out. The moment of the letting go is noted, and the lock is let go
+  // whatever the clock does.
   #answered(granted: boolean, firstWaitMs: number, over: Promise<void>): Promise<void> {
     if (!granted) {
       this.#arrange(0);
@@ -256,10 +276,19 @@ export class PaneLease {
         void over.then(() => {
           if (this.#freeing === over) this.#freeing = null;
         });
-        release();
+        try {
+          this.#letGoAt = this.#deps.now();
+        } finally {
+          release();
+        }
       };
       this.#arrange(firstWaitMs);
     });
+  }
+
+  // Whether the tab let the lock go within the hand-over's second: the view that held it may have read since then.
+  #justLetGo(): boolean {
+    return this.#letGoAt !== null && this.#deps.now() - this.#letGoAt < PANE_HANDOVER_MS;
   }
 
   // Another tab asked for the pane (rule 4).

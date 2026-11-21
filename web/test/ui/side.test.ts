@@ -1011,7 +1011,7 @@ async function paneTabs() {
   const locks = new TestLocks(), channel = new TestChannel();
   const serve = (sessionId: string, answer: () => Answer): void => f.on("GET", "/v1/sessions/" + sessionId + "/pane", answer);
   for (const id of [IDS.ares, IDS.andoria]) serve(id, () => ({ status: 200, json: paneBody(id) }));
-  const tab = (): PaneLease => new PaneLease({ locks: locks.port(), channel: channel.port() });
+  const tab = (): PaneLease => new PaneLease({ locks: locks.port(), channel: channel.port(), now: clock.now });
   const screenIn = (lease: PaneLease, sessionId: string = IDS.ares, host: () => string | null = () => "hera"): PaneScreenModel =>
     new PaneScreenModel({ pane: new PaneModel({ call: (endpoint) => flow.call(endpoint), sessionId, sleep: clock.sleep, offlineLine: () => OFFLINE_LINE }), lease, sessionId, host,
       timeZone: LA });

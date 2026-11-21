@@ -390,7 +390,7 @@ export class InboxSession {
       mayRead: () => this.#mayHoldText(),
       onFault: this.#fault,
     });
-    this.paneLease = new PaneLease({ locks: deps.locks, channel: deps.channel, onFault: this.#fault });
+    this.paneLease = new PaneLease({ locks: deps.locks, channel: deps.channel, now: this.#now, onFault: this.#fault });
     this.#idle = new IdlePurge(this.#now());
     this.#voice = new PresenceVoice({
       locks: deps.locks, channel: deps.channel, now: this.#now,
