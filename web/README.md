@@ -3098,11 +3098,13 @@ above wherever the two differ:
   which writes a name alone.
 - **C, P and O act on a row John sees, and the focus is the selection**
   (X7). On the Fleet's list a row that takes the focus takes the
-  selection, by Tab, a script or a press as by J and K; and Return, O, C
-  and P on the list's selected row act only while that row stands within
-  the scroller's box: else the first press brings it into view, selected
-  and focused, and asks hera for nothing. Beside a detail C and P are
-  that detail's session's, whatever the row's place.
+  selection, by Tab, a script or a press as by J and K; and O, C and P
+  on the list's selected row, and Return while no control has the focus,
+  act only while that row stands within the scroller's box: else the
+  first press brings it into view, selected and focused, and asks hera
+  for nothing. Return on a focused control, a row's own among them, is
+  that control's own press and is not held to this. Beside a detail C
+  and P are that detail's session's, whatever the row's place.
 - **Back returns to the row** (X8). A list of the Fleet that is made
   anew, as after Back from a detail or a pane in one column, brings its
   selected row to the centre once and gives its control the focus where
@@ -3149,7 +3151,7 @@ before hera has listed its sessions again, so that their rows read grey,
 as of the stop, until the page's next read, at the latest 30 s on: the
 row's last clause is given that time.
 
-**How it is held.** `npm test` runs 3,363 tests in 136 files as the fix
+**How it is held.** `npm test` runs 3,366 tests in 136 files as the fix
 wave leaves it (3,229 in 133 as the phase's last task did, and 3,285 in
 136 with the main line merged in), the Swift
 dashboard cases that have a web counterpart among them, each under its

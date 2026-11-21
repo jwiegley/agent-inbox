@@ -191,11 +191,15 @@ function detailRead(p: { holder: KeyHolder; top: DetailTop }): FleetShown | null
 //   neither there, while the list holds the keys, on the selected session's
 //   row while the list draws it (chatAndPane): with nothing on top, and
 //   beside a pane or a topic. Nothing with none.
-// - Wherever Return, O, C or P would act on the list's selected row, it acts
-//   only where John sees that row (`seen`). On a row out of view, scrolled
-//   away or moved by a sort or a snapshot, the key comes to `select` of that
-//   row, whose hand gives it the focus and brings it into view: that press
-//   opens nothing and asks hera for nothing, and the next one acts.
+// - Wherever O, C or P would act on the list's selected row, it acts only
+//   where John sees that row (`seen`), and so does Return where it comes
+//   here as `open`, with the focus on no control. On a row out of view,
+//   scrolled away or moved by a sort or a snapshot, the key comes to
+//   `select` of that row, whose hand gives it the focus and brings it into
+//   view: that press opens nothing and asks hera for nothing, and the next
+//   one acts. Return on a focused control, a row's own among them, never
+//   comes here: it is that control's own press (`pressesControl` of
+//   ui/keys.ts), and is not held to this rule.
 // - Escape in the search field is the field's, in the chat's order for its
 //   composer: with words in it they are cleared, and from an empty field the
 //   focus is taken; neither goes back, whatever stands beside the list. Only

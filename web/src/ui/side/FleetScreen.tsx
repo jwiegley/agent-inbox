@@ -16,9 +16,11 @@
 //   and what each comes to is core's to say (core/side/keys.ts). A row
 //   whose control takes the focus takes the selection, so that the focus and
 //   the selection are one cursor; and at each press the screen says whether
-//   a row stands within the scroller's box, so that Return, O, C and P act
-//   on no row John cannot see, and how the search field stands, so that
-//   Escape typed in it clears it, then leaves it, and never goes back;
+//   a row stands within the scroller's box, so that O, C and P, and Return
+//   while no control has the focus, act on no row John cannot see (Return
+//   on a focused control, a row's own among them, is that control's own
+//   press, which nothing here judges), and how the search field stands, so
+//   that Escape typed in it clears it, then leaves it, and never goes back;
 // - where the page stands, so that a chat hera opens after a wait is pushed
 //   only where John still is.
 //
