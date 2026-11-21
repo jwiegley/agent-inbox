@@ -4,14 +4,16 @@
 // by its title, a conductor's by its name and a topic's by its channel; a
 // session's detail opened from its row; the snapshot that hera served a page,
 // so that a test holds what is drawn against what was served; every read of
-// a pane that a page makes; and the browser's own line for an answer of 429.
+// a pane that a page makes; the browser's own line for an answer of 429; and
+// the reads of a pane that hera paced, taken out of the guard and counted.
 //
 // It stands on support/fleet.ts and support/page.ts as they are and changes
 // neither. A test that sets the fleet puts it back in a `finally`
 // (restoreFleet): the run has one fleet, which every spec after it reads.
 import { expect } from "@playwright/test";
 import type { Locator, Page, Request, Response } from "@playwright/test";
-import { LIVE_WAIT_MS } from "../fixtures";
+import { LIVE_WAIT_MS, takeLines } from "../fixtures";
+import type { Guard } from "../fixtures";
 import { fleet } from "./fleet";
 import { member, openStream } from "./page";
 
@@ -198,4 +200,27 @@ export function paneRequests(page: Page): { times: number[]; statuses: number[] 
     if (aPaneRead(response.request())) seen.statuses.push(response.status());
   });
   return seen;
+}
+
+// What hera answers a read beyond a device's pace.
+const TOO_MANY = 429;
+
+// The reads of a pane that hera answered 429, among what `reads` noted
+// (paneRequests, one for each page of the test), taken out of the guard: how
+// many there were. hera gives a device one capture of a pane a second, and a
+// view that finds the lock `pane` free reads at once, however lately another
+// view read (src/core/side/paneLease.ts): a pane opened, or shown again,
+// within a second of the last read of any pane is answered 429 once, which
+// the page waits out with nothing shown. That is the test's own doing where
+// it opens a pane straight after another, so a test that does says how many
+// such openings it makes, `most`, and calls this once it has left its last
+// pane: there were no more, and the guard held the browser's line for each
+// and for no other answer of 429, which then stays and fails the test.
+export async function takePacedReads(guard: Guard, reads: readonly { statuses: readonly number[] }[], most: number): Promise<number> {
+  const paced = (): number => reads.reduce((sum, one) => sum + one.statuses.filter((status) => status === TOO_MANY).length, 0);
+  await expect.poll(() => guard.console.filter((line) => line === TOO_MANY_LINE).length - paced(), "the browser's line for each read of a pane that hera paced, and for no other 429")
+    .toBe(0);
+  const taken = takeLines(guard, TOO_MANY_LINE);
+  expect(taken, "the reads of a pane that hera answered 429").toBeLessThanOrEqual(most);
+  return taken;
 }

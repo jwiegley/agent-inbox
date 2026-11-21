@@ -6,7 +6,8 @@
 // watches, by `dev-fleet set`, and put back as it began; a session's detail
 // is opened from its row, and the reads of its pane are noted, each with what
 // it was answered; and the browser's own line for an answer of 429 is the one
-// this harness names, in both engines.
+// this harness names, in both engines, and a read of a pane so answered is
+// counted and taken out of the guard.
 //
 // The run has one fleet, which the four projects use one after another: the
 // one change this file makes to it, dev-idle set running, is put back in a
@@ -16,7 +17,7 @@
 import { expect, takeLines, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import {
-  conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, TOO_MANY_LINE, topicRow,
+  conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, takePacedReads, TOO_MANY_LINE, topicRow,
 } from "./support/fleetPage";
 import { ACT_WAIT_MS, openStream } from "./support/page";
 
@@ -31,6 +32,8 @@ const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 const SESSIONS_AT_LEAST = 20;
 // A path of the gateway's origin that the last test's own route answers 429: hera is asked nothing.
 const REFUSED_PATH = "/e2e-fleet-harness-refused";
+// The path of a read of a pane, of a session that is none of hera's, which that route answers 429 too.
+const REFUSED_PANE = "/v1/sessions/e2e-fleet-harness/pane";
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -88,4 +91,12 @@ test("anAnswerOf429WritesTheLineTheHarnessNames", async ({ page, guard }) => {
   expect(await page.evaluate(async (path) => (await fetch(path)).status, REFUSED_PATH)).toBe(429);
   await expect.poll(() => guard.console, "the browser's line for an answer of 429").toContain(TOO_MANY_LINE);
   expect(takeLines(guard, TOO_MANY_LINE)).toBe(1);
+
+  // A read of a pane so answered is noted with its answer, and takePacedReads takes its line out and says that there was one.
+  const reads = paneRequests(page);
+  await page.route((url) => url.pathname === REFUSED_PANE, (route) => route.fulfill({ status: 429, contentType: "application/json", body: "{}" }));
+  expect(await page.evaluate(async (path) => (await fetch(path)).status, REFUSED_PANE)).toBe(429);
+  await expect.poll(() => reads.statuses, "the answer to the read of a pane").toEqual([429]);
+  expect(await takePacedReads(guard, [reads], 1)).toBe(1);
+  expect(guard.console, "the line was taken out of the guard").toEqual([]);
 });
