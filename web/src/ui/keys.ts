@@ -1,5 +1,6 @@
 // What the page's one key listener reads of the browser (the design, section
 // 8): a key event as the key map's press, whether a field has the focus,
+// whether a region that scrolls by the keys has it (scrollHasFocus),
 // whether a press is the focused control's own, what the listener does with
 // a press (keyStep, and keyDown for the whole of it), what a screen in front
 // gives the listener to hand its actions to (KeyTaker, takerOf), and which
@@ -17,7 +18,7 @@
 // the pane, holds its own in one column and shares them with the list beside
 // it from 700 (frontOf's fourth argument, sideKey). The inspector's key is
 // no screen's: the listener takes it itself (inspectorKey).
-import { keyAction } from "../core/app/keyMap";
+import { SCROLL_REGION, keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyPress } from "../core/app/keyMap";
 import type { Layout } from "../core/app/layout";
 import type { FleetKeyEffect } from "../core/side/keys";
@@ -38,6 +39,22 @@ export function pressOf(event: { key: string; metaKey: boolean; ctrlKey: boolean
 export function fieldHasFocus(active: { tagName: string; isContentEditable?: boolean } | null): boolean {
   if (active === null) return false;
   return active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable === true;
+}
+
+// What the listener reads of the document's active element: its tag, whether
+// its content can be edited, and the nearest element about it, itself among
+// them, that a selector names.
+export interface ActiveElement { tagName: string; isContentEditable?: boolean; closest?: (selector: string) => unknown }
+
+// Whether what has the focus is, or stands in, a region of the page that
+// scrolls by the keys (core's SCROLL_REGION): a pane's box, on the pane's
+// screen and in the inspector alike. The arrows and Space are then that
+// region's (core/app/keyMap.ts). `active` is the document's active element;
+// one that cannot be asked for what stands about it is in none.
+export function scrollHasFocus(active: ActiveElement | null): boolean {
+  if (active === null || typeof active.closest !== "function") return false;
+  const region = active.closest(SCROLL_REGION);
+  return region !== null && region !== undefined;
 }
 
 // The elements Return and Space press where they have the focus.
@@ -88,7 +105,10 @@ export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; act
 // took the focus there.
 //
 // The key map is then asked, with its guards (a repeat, a text being
-// composed, a modifier, an open sheet, a focused field). Return and Space on
+// composed, a modifier, an open sheet, a focused field) and with whether a
+// region that scrolls by the keys has the focus, read off `active`: the
+// arrows and Space are then left to the browser, whatever screen is in
+// front, since the inspector's pane belongs to no taker. Return and Space on
 // a button, a link or a summary are then left to that control, with one
 // exception: while an answer is armed, Return confirms the armed option
 // whatever has the focus (S6.7), since the screen says `Return to confirm` of
@@ -99,11 +119,11 @@ export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; act
 // with Cmd or with Ctrl is never the control's own (pressesControl): under an
 // open sheet it is `send`, which the item's screen takes for the sheet's
 // Send, so that the press is kept from the focused letter or Cancel.
-export function keyStep(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFront | null): KeyStep {
+export function keyStep(active: ActiveElement | null, press: KeyPress, front: KeyFront | null): KeyStep {
   if (press.repeat && onControl(active, press)) return { type: "stop" };
   if (front === null) return { type: "leave" };
   const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed,
-    listFocused: front.listFocused === true });
+    listFocused: front.listFocused === true, scrollFocused: scrollHasFocus(active) });
   if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
   return action === null ? { type: "leave" } : { type: "hand", action };
 }
@@ -259,7 +279,7 @@ export function inspectorKey(inspector: InspectorSwitch): boolean {
 // screen in front is then handed the key all the same: none takes it, and an
 // item's screen notes it as John's input, as it does every key (itemKey).
 // With no switch handed in, the key goes to that screen as any action does.
-export function keyDown(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFronted | null, inspector?: InspectorSwitch): boolean {
+export function keyDown(active: ActiveElement | null, press: KeyPress, front: KeyFronted | null, inspector?: InspectorSwitch): boolean {
   const step = keyStep(active, press, front === null ? null
     : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed(), listFocused: front.taker.listFocused?.() === true });
   if (step.type === "hand" && step.action.type === "inspector" && inspector !== undefined) {

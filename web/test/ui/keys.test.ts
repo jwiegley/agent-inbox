@@ -5,7 +5,7 @@
 // map goes to. And what the stream's items offer a filter (S5.5), over the
 // five samples of the stream screen's test.
 import { describe, expect, it } from "vitest";
-import { keyAction } from "../../src/core/app/keyMap";
+import { SCROLL_REGION, keyAction } from "../../src/core/app/keyMap";
 import { filterChoices } from "../../src/core/stream/choices";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
@@ -13,8 +13,8 @@ import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
 import type { FleetKeyEffect } from "../../src/core/side/keys";
 import type { SideScreen } from "../../src/core/side/screens";
-import { chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, inspectorKey, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, sideKey, takerOf, takesItsKeys,
-  undoTaker } from "../../src/ui/keys";
+import { chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, inspectorKey, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, scrollHasFocus, sideKey, takerOf,
+  takesItsKeys, undoTaker } from "../../src/ui/keys";
 import type { ChatHands, ChatScreenState, ChatTaker, FleetHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyTaker, SideHands, SideTakers } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
@@ -740,6 +740,113 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
       expect([keyDown(BODY, pressOf(event("c")), front()), keyDown(BODY, pressOf(event("Escape")), front()), done.splice(0)], layout)
         .toEqual([true, true, ["side:chat", "side:escape"]]);
     }
+  });
+
+  // X4 of W4's fix wave (S4, S9; plan Task 22): the pane's box takes the
+  // focus so that the arrows and Space scroll it. With the focus in a region
+  // that scrolls by the keys, the listener hands the down arrow, the up
+  // arrow, Space and Shift-Space to no taker and keeps none of them from the
+  // browser, whatever screen is in front: the inspector's pane belongs to no
+  // taker, so the fact is read off the focused element (scrollHasFocus). The
+  // takers are the real ones' functions (sideKey, itemScreenKey), each
+  // noting what it is handed, as the review's probe had them.
+  describe("with the focus in a region that scrolls by the keys", () => {
+    // The pane's box as the document's active element: a DIV that says it is, or stands in, a scroll region; and a DIV that does not.
+    const asked: string[] = [];
+    const BOX = { tagName: "DIV", closest: (selector: string): unknown => {
+      asked.push(selector);
+      return selector === SCROLL_REGION ? BOX : null;
+    } };
+    const ELSEWHERE = { tagName: "DIV", closest: (): unknown => null };
+    const SCROLLS = [event("ArrowDown"), event("ArrowUp"), event(" "), event(" ", { shiftKey: true })];
+    const OF_A_LIST: readonly string[] = ["next", "previous", "open"];
+    const listTakes = (action: KeyAction): boolean => OF_A_LIST.includes(action.type);
+    // A list's taker, the pane's screen's own (sideKey over hands that open nothing) and an item's screen's (itemScreenKey over hands that note), each noting what it was handed.
+    const listOf = (name: string, done: string[]): KeyTaker => takerOf({ covers: () => false }, { armed: () => false, act: (action) => {
+      done.push(name + ":" + action.type);
+      return listTakes(action);
+    } });
+    const paneOf = (done: string[]): KeyTaker => takerOf({ covers: () => false }, { armed: () => false, act: (action) => {
+      done.push("pane:" + action.type);
+      return sideKey(action, { chat: () => false, pane: () => false, back: () => undefined, undo: () => undefined, shut: () => false });
+    } });
+    const itemOf = (done: string[]): KeyTaker => {
+      const note = (word: string) => (): void => void done.push(word);
+      const hands: ItemHands = { input: () => undefined, answer: () => undefined, skip: note("SKIP"), previous: note("PREVIOUS"), press: () => false, markRead: () => undefined,
+        page: (pages) => void done.push("PAGE " + String(pages)), undo: () => undefined, shut: () => false, disarm: () => false, back: () => undefined, send: () => false };
+      return takerOf({ covers: () => false }, { armed: () => false, act: (action) => itemScreenKey(action, { model: true, covered: false, chat: false, busy: false }, hands) });
+    };
+    const PANE: SideScreen = { type: "pane", sessionId: "0a1b2c3d-1794000000" };
+    // What each front hands and keeps of the four presses, made on `active`.
+    const scrolled = (active: Parameters<typeof keyDown>[0], front: () => ReturnType<typeof frontOf>): boolean[] => SCROLLS.map((press) => keyDown(active, pressOf(press), front()));
+
+    it("scrollHasFocusReadsTheRegionOffTheFocusedElement", () => {
+      expect([scrollHasFocus(BOX), asked.splice(0)]).toEqual([true, [SCROLL_REGION]]);
+      // An element inside the region is in it too: `closest` answers for the nearest element about it, itself among them.
+      expect(scrollHasFocus({ tagName: "PRE", closest: (selector: string) => (selector === SCROLL_REGION ? BOX : null) })).toBe(true);
+      expect([scrollHasFocus(ELSEWHERE), scrollHasFocus({ tagName: "DIV" }), scrollHasFocus(null), scrollHasFocus({ tagName: "BODY", closest: () => undefined })]).toEqual([false, false, false, false]);
+      // The listener's step reads it: with the box focused the four are left on every screen, and elsewhere each is what it was.
+      for (const screen of ["stream", "item", "chat", "fleet"] as const) {
+        const front: KeyFront = { screen, sheetOpen: false, armed: false };
+        expect(SCROLLS.map((press) => keyStep(BOX, pressOf(press), front).type), screen).toEqual(["leave", "leave", "leave", "leave"]);
+        expect(SCROLLS.map((press) => keyStep(ELSEWHERE, pressOf(press), front)), screen).toEqual(SCROLLS.map((press) => keyStep({ tagName: "DIV" }, pressOf(press), front)));
+      }
+    });
+
+    it("theInspectorsBoxKeepsItsArrowsAndItsSpaceFromTheItemTheChatAndTheStream", () => {
+      const done: string[] = [];
+      const list = listOf("stream", done), detail = itemOf(done);
+      const side = (): SideTakers => ({ fleet: null, top: null, screen: null, layout: "three" });
+      // Beside an item, three columns: nothing skips the item, goes back in the pass or pages its context.
+      const onItem = (): ReturnType<typeof frontOf> => frontOf("item", list, detail, side());
+      expect([onItem()?.screen, scrolled(BOX, onItem), done.splice(0)]).toEqual(["item", [false, false, false, false], []]);
+      // The same four with the focus anywhere else are the item's, as they were: this is what the box was keeping from the browser.
+      expect([scrolled(ELSEWHERE, onItem), done.splice(0)]).toEqual([[true, true, true, true], ["SKIP", "PREVIOUS", "PAGE 0.9", "PAGE -0.9"]]);
+      // J and K still move the pass from the box.
+      expect([keyDown(BOX, pressOf(event("j")), onItem()), keyDown(BOX, pressOf(event("k")), onItem()), done.splice(0)]).toEqual([true, true, ["SKIP", "PREVIOUS"]]);
+      // On the stream's route: the selection stays, so the inspector goes on showing the session John reads.
+      const onStream = (): ReturnType<typeof frontOf> => frontOf("stream", list, null, side());
+      expect([onStream()?.screen, scrolled(BOX, onStream), done.splice(0)]).toEqual(["stream", [false, false, false, false], []]);
+      expect([scrolled(ELSEWHERE, onStream), done.splice(0)]).toEqual([[true, true, false, false], ["stream:next", "stream:previous"]]);
+      expect([keyDown(BOX, pressOf(event("j")), onStream()), keyDown(BOX, pressOf(event("k")), onStream()), done.splice(0)]).toEqual([true, true, ["stream:next", "stream:previous"]]);
+      // Beside a chat: the down arrow leaves the chat nowhere, and J still goes on.
+      const chat: ChatTaker = { covers: () => false, listFocused: () => false, act: (action) => {
+        done.push("chat:" + action.type);
+        return true;
+      } };
+      const onChat = (): ReturnType<typeof frontOf> => frontOf("item", list, detailTaker(detail, () => chat), side());
+      expect([onChat()?.screen, scrolled(BOX, onChat), done.splice(0)]).toEqual(["chat", [false, false, false, false], []]);
+      expect([scrolled(ELSEWHERE, onChat), done.splice(0)]).toEqual([[true, false, false, false], ["chat:next"]]);
+      expect([keyDown(BOX, pressOf(event("j")), onChat()), done.splice(0)]).toEqual([true, ["chat:next"]]);
+    });
+
+    it("thePanesBoxKeepsItsArrowsAndItsSpaceFromTheListBesideIt", () => {
+      for (const layout of ["two", "three"] as const) {
+        const done: string[] = [];
+        const stream = listOf("stream", done), fleet = listOf("fleet", done), detail = itemOf(done), top = paneOf(done);
+        // The pane's screen over an item beside the stream's list, and on the stream's own route.
+        for (const route of ["item", "stream"]) {
+          const beside = (): ReturnType<typeof frontOf> => frontOf(route, stream, route === "item" ? detail : null, { fleet: null, top, screen: PANE, layout });
+          expect([beside()?.screen, scrolled(BOX, beside), done.splice(0)], layout + " " + route).toEqual(["fleet", [false, false, false, false], []]);
+          expect([scrolled(ELSEWHERE, beside), done.splice(0)], layout + " " + route).toEqual([[true, true, false, false], ["stream:next", "stream:previous"]]);
+          expect([keyDown(BOX, pressOf(event("j")), beside()), keyDown(BOX, pressOf(event("k")), beside()), done.splice(0)], layout + " " + route)
+            .toEqual([true, true, ["stream:next", "stream:previous"]]);
+        }
+        // The pane's screen beside the Fleet's list, which holds the keys there.
+        const onFleet = (): ReturnType<typeof frontOf> => frontOf("fleet", null, null, { fleet, top, screen: PANE, layout });
+        expect([onFleet()?.screen, scrolled(BOX, onFleet), done.splice(0)], layout).toEqual(["fleet", [false, false, false, false], []]);
+        expect([scrolled(ELSEWHERE, onFleet), done.splice(0)], layout).toEqual([[true, true, false, false], ["fleet:next", "fleet:previous"]]);
+        expect([keyDown(BOX, pressOf(event("j")), onFleet()), keyDown(BOX, pressOf(event("k")), onFleet()), done.splice(0)], layout).toEqual([true, true, ["fleet:next", "fleet:previous"]]);
+        // Escape from the box still goes to the pane's screen.
+        const beside = frontOf("stream", stream, null, { fleet: null, top, screen: PANE, layout });
+        expect([keyDown(BOX, pressOf(event("Escape")), beside), done.splice(0)], layout).toEqual([true, ["pane:escape"]]);
+      }
+      // In one column the pane's screen holds the keys and takes none of the four, with the box focused or not.
+      const done: string[] = [];
+      const alone = (): ReturnType<typeof frontOf> => frontOf("fleet", null, null, { fleet: listOf("fleet", done), top: paneOf(done), screen: PANE, layout: "one" });
+      expect([scrolled(BOX, alone), done.splice(0)]).toEqual([[false, false, false, false], []]);
+      expect([scrolled(ELSEWHERE, alone), done.splice(0)]).toEqual([[false, false, false, false], ["pane:next", "pane:previous"]]);
+    });
   });
 
   it("aScreenWhoseOwnSheetIsOpenIsInFrontTheSideScreensBeforeTheItemsBeforeTheLists", () => {

@@ -109,8 +109,10 @@ export interface PaneBodyDrawnProps {
 // which calls no hook. In the look's wrap, one under another: `as of` and
 // the time hera captured the text; why the last read failed, hera's reason
 // or the connection's line as it stands; and the box, a log that takes the
-// focus, so that the keys scroll it, and scrolls both ways in itself, with
-// the one `pre` whose one text is the drawn text. While a view of another
+// focus and says that it is a region which scrolls by the keys (core's
+// SCROLL_REGION), so that the arrows and Space scroll it and are no screen's
+// while it has the focus, and scrolls both ways in itself, with the one
+// `pre` whose one text is the drawn text. While a view of another
 // window reads the pane, the other-window line and Show it here stand in the
 // box's place. The pill stands after the box, in the wrap and never in what
 // scrolls, while the box holds a text and is not at its foot.
@@ -127,7 +129,7 @@ export function PaneBodyDrawn({ view, atFoot, box, onScroll, onLatest, onShowHer
           <Button variants={["primary"]} testid="pane-show-here" onClick={onShowHere}>{L.showItHere}</Button>
         </div>
       ) : (
-        <div class="pane" tabindex={0} role="log" aria-live="off" data-testid="pane-scroll" ref={box} onScroll={onScroll}>
+        <div class="pane" tabindex={0} role="log" aria-live="off" data-scroll-region="true" data-testid="pane-scroll" ref={box} onScroll={onScroll}>
           {drawn !== null && <pre data-testid="pane-text" data-cut={flag(drawn.cut)}>{drawn.text}</pre>}
         </div>
       )}

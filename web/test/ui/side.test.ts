@@ -22,6 +22,7 @@
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
 import type { InboxApp } from "../../src/core/app/inboxApp";
+import { SCROLL_REGION } from "../../src/core/app/keyMap";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import type { ThemeController } from "../../src/core/app/theme";
@@ -1125,6 +1126,29 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     expect(all(drawn, (el) => el.tag === "a" || el.tag === "input" || el.tag === "textarea" || el.tag === "select")).toEqual([]);
     expect(all(drawn, (el) => el.tag === "button").map((el) => el.props["data-testid"])).toEqual(["pane-back", "pane-copy"]);
     for (const absent of ["pane-line", "pane-elsewhere", "pane-show-here", "pane-latest"]) expect(withId(drawn, absent), absent).toEqual([]);
+  });
+
+  // X4 of W4's fix wave: the box says that it is a region which scrolls by
+  // the keys, by the attribute core names (SCROLL_REGION), on the very
+  // element that takes the focus, so that the listener finds it from the
+  // focused element and leaves it its arrows and its Space (keys.test.ts).
+  // The inspector draws this same body.
+  it("thePanesBoxSaysItIsARegionThatScrollsByTheKeys", async () => {
+    const named = /^\[([a-z-]+)\]$/.exec(SCROLL_REGION);
+    expect(named?.[1]).toBe("data-scroll-region");
+    const attribute = named?.[1] ?? "";
+    const { tab, screenIn } = await paneTabs();
+    const reading = screenIn(tab()), elsewhere = screenIn(tab());
+    reading.setShown(true); await settle(); elsewhere.setShown(true); await settle();
+    for (const [name, view] of [["reading", reading.view.get()], ["no model", null]] as const) {
+      const drawn = paneBodyOf(view);
+      const box = byTestId(drawn, "pane-scroll");
+      expect([box.props[attribute], box.props.tabindex], name).toEqual(["true", 0]);
+      // It is the one element of the body that says so.
+      expect(all(drawn, (el) => el.props[attribute] !== undefined), name).toEqual([box]);
+    }
+    // While another window reads there is no box, and nothing says it scrolls.
+    expect(all(paneBodyOf(elsewhere.view.get()), (el) => el.props[attribute] !== undefined)).toEqual([]);
   });
 
   // Hostile text, an escape sequence and a text past the drawing's bounds

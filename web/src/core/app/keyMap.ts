@@ -45,13 +45,24 @@ export type KeyAction = { type: "next" } | { type: "previous" } | { type: "open"
 // are (KeyboardEvent.isComposing).
 export interface KeyPress { key: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean; repeat: boolean; composing: boolean }
 
+// What names a region of the page that scrolls by the keys while it has the
+// focus, as a selector: the element that carries the attribute, a pane's
+// box (S6.9), and every element within it. The page says it by this
+// attribute and the listener reads it off the focused element (ui/keys.ts),
+// so that the fact has one name.
+export const SCROLL_REGION = "[data-scroll-region]";
+
 // Where a key is pressed: on the stream's list, on an item's screen, on a
 // chat's or on the Fleet; whether a field has the focus, which then takes
 // the bare keys as text; whether a sheet lies over the screen; whether an
 // answer is armed on a risky or protected item, waiting for Return
-// (`armedKey`); and, on a chat, whether its list of messages has the focus,
-// which then scrolls by the arrows.
-export interface KeyContext { screen: "stream" | "item" | "chat" | "fleet"; fieldFocused: boolean; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
+// (`armedKey`); on a chat, whether its list of messages has the focus,
+// which then scrolls by the arrows; and whether a region of the page that
+// scrolls by the keys has the focus (`scrollFocused`: SCROLL_REGION), on
+// whatever screen, the inspector's pane beside it among them.
+export interface KeyContext {
+  screen: "stream" | "item" | "chat" | "fleet"; fieldFocused: boolean; sheetOpen: boolean; armed: boolean; listFocused?: boolean; scrollFocused?: boolean;
+}
 
 // What the press does in `context`; null for one that does nothing there,
 // which is then the field's or the browser's.
@@ -87,6 +98,13 @@ export interface KeyContext { screen: "stream" | "item" | "chat" | "fleet"; fiel
 // The bare keys of a chat are fewer (chatKey), and those of the Fleet are its
 // own (fleetKey); Escape on either is as on the other screens.
 //
+// While a region that scrolls by the keys has the focus (`scrollFocused`),
+// the down arrow, the up arrow and Space, with Shift or without it, do
+// nothing on any screen: they are the browser's, which scrolls the region,
+// so that one press never both scrolls a pane and moves a list's selection,
+// skips an item or pages its context. J, K, Escape and every other key are
+// as they are with the focus anywhere else.
+//
 // A letter is read whatever its case, so that Caps Lock changes nothing, and
 // only while Shift is not held: Shift goes with Space and with Escape alone.
 export function keyAction(press: KeyPress, context: KeyContext): KeyAction | null {
@@ -100,6 +118,7 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
   }
   if (press.meta || press.ctrl || press.alt) return null;
   if (press.key === "Escape") return { type: "escape" };
+  if (context.scrollFocused === true && (press.key === "ArrowDown" || press.key === "ArrowUp" || press.key === " ")) return null;
   const onItem = context.screen === "item";
   if (press.shift) return press.key === " " && onItem ? { type: "pageUp" } : null;
   const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
