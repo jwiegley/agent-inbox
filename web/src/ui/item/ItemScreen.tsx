@@ -15,10 +15,13 @@
 //   of the purges and of the connection, and once a minute for the ages;
 // - which item is on screen, for the page's title and the list's selected
 //   row, and that John has opened it, which its row then shows;
-// - a screen pushed over the item, the pane of the session that asks it or
-//   that session itself: the entry's own state names it, the item stays as
-//   it is beneath it with its clock stopped, and a later plan draws it
-//   (Later.tsx);
+// - a screen pushed over the item: the pane of the session that asks it, a
+//   session's detail, a steward's or a topic. The entry's own state names it
+//   (sideScreenOf of core/side/screens.ts), and the item stays as it is
+//   beneath it with its clock stopped. Each is the page's to draw, and
+//   stands in this screen's place. The asker's title in the header leads
+//   where core says the item's header leads (detailAskedBy): to its
+//   steward's detail, or to its session's;
 // - a chat, which is an item and opens at this route too: the chat's own
 //   screen is drawn in this one's place (ui/chat/ChatScreen.tsx), under this
 //   screen's model and in its pass;
@@ -90,6 +93,9 @@ import type { OpenSheet as Open } from "../../core/item/over";
 import { ItemScreenModel, leavesSomethingToReview } from "../../core/item/screenModel";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
 import * as L from "../../core/lines";
+import { detailAskedBy } from "../../core/side/detailScreens";
+import { screenOf, sideScreenOf, stateFor } from "../../core/side/screens";
+import type { SideScreen } from "../../core/side/screens";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
@@ -104,7 +110,6 @@ import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
 import { ItemBar, itemMenu } from "./ItemBar";
 import type { MenuAct } from "./ItemBar";
-import { Later } from "./Later";
 import { MoreOptionsSheet } from "./MoreOptionsSheet";
 import { Panel } from "./Panel";
 import { ReplySheet } from "./ReplySheet";
@@ -136,12 +141,16 @@ export interface ItemScreenProps {
   push: (route: Route, state: JsonValue) => void;
   // Pushes a screen over this one, at this route's own path, whose state is what may be kept of `state`.
   over: (state: JsonValue) => void;
+  // The side screen the entry's state names, the pane of a session, a session's detail, a steward's or a topic, which the page draws around what is pinned under its
+  // bar; nothing while the state names none of the four.
+  side?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
   // The way back to the list, the bar's Inbox, Escape and Review: the browser's own Back, or, where this entry is the page's first, the stream in its place.
   onBack: () => void;
   // The route's tag names no item this page can show: the stream is shown in its place.
   onGone: () => void;
-  // Tells the page what the screen shows: the tag of the item in front, null once the pass has ended, and whether it is a Positron item; null once the screen has gone.
-  onShows: (shown: { tag: string | null; positron: boolean } | null) => void;
+  // Tells the page what the screen shows: the id and the tag of the item in front, each null once the pass has ended, and whether it is a Positron item; null once the
+  // screen has gone.
+  onShows: (shown: { id: string | null; tag: string | null; positron: boolean } | null) => void;
   // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
   pinned?: ComponentChildren;
   // Where the page's key listener finds the screen that takes an item's
@@ -149,6 +158,8 @@ export interface ItemScreenProps {
   keys: { current: KeyTaker | null };
   // The size of type the page is read at, which the screen lays out for (S6.2).
   size: TypeSize;
+  // The button that shows and hides the inspector, which the page draws where it offers the inspector, for the bar of the item or of the chat in its place; nothing elsewhere.
+  inspector?: ComponentChildren;
 }
 
 // The controls R, C and P press, each by its test id: the bar's Reply, its Chat, and the Pane button of the screen's bar.
@@ -256,18 +267,22 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const view = current === null ? null : signalOf(current.view).value;
   const shownId = view?.id ?? null;
   const positron = view?.positron === true;
-  const covering = props.state.view;
+  // The screen pushed over the item, as the entry's state names it, null
+  // while none is; and whether one covers the item, the one judgement every
+  // reader of it here takes.
+  const covering = sideScreenOf(props.state);
+  const covered = covering !== null;
 
   // The page is told what is in front, and that it is none once the screen has gone.
   useEffect(() => {
-    page.current.onShows(current === null ? null : { tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
+    page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
   }, [current, shownId, positron, session]);
   useEffect(() => () => page.current.onShows(null), []);
 
   // A screen pushed over the item covers it, and uncovers it when it is popped.
   useEffect(() => {
-    current?.setCovered(covering !== undefined);
-  }, [current, covering]);
+    current?.setCovered(covered);
+  }, [current, covered]);
 
   // What stands over the item in this drawing, as core's record says of the
   // view drawn: the sheet, while this very item offers it and nothing covers
@@ -277,7 +292,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // or covers the root draws no sheet, and none opens again by itself. An
   // open, a close and a purge draw the screen again.
   void signalOf(over.changes).value;
-  const stood = over.drawn(view, covering !== undefined || props.hidden);
+  const stood = over.drawn(view, covered || props.hidden);
 
   // Each item that shows: it is opened, on this device alone; its context
   // opens at its top; and the context's button is as at first. That its
@@ -347,7 +362,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     const found = await session.tagOf(chatId);
     if (found.tag === null) return session.line.set(found.line);
     const chatTag = found.tag;
-    const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: page.current.state.view !== undefined, shows: session.shows.get() });
+    const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });
     if (push === null) return;
     session.heldChatPushed.set(push.pushed);
     page.current.push({ name: "item", tag: chatTag }, push.state);
@@ -417,7 +432,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     control.click();
     return true;
   };
-  const stands = (): ItemScreenState => ({ model: current !== null, covered: covering !== undefined, chat: view?.screen?.item.kind === "chat", busy: busy.value });
+  const stands = (): ItemScreenState => ({ model: current !== null, covered, chat: view?.screen?.item.kind === "chat", busy: busy.value });
   const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {
     input: () => current?.touched(),
     answer: (key) => void current?.key(key),
@@ -457,21 +472,35 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     };
   }, [keys, over]);
 
-  // A screen pushed over the item, by its word. Until a later plan draws it, its heading and the way back.
-  if (covering !== undefined) return <Later view={covering} heading={covering === "pane" ? L.pane : view?.title ?? ""} back={L.close} onBack={back} pinned={props.pinned} />;
+  // A screen pushed over the item stands in the item's place, over a chat
+  // as over any other item: the pane of a session, a session's detail, a
+  // steward's or a topic, each the page's to draw, around what is pinned
+  // here. Nothing of the item is drawn under it.
+  if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;
   const screen = view?.screen ?? null;
 
-  // The pane of the session that asks the item, and that session itself, each pushed over the item by its word.
+  // The pane of the session that asks the item, pushed over the item by its
+  // word; and where the item's header leads (S10.7), which is core's to say
+  // of the item and the fleet as they stand at the press (detailAskedBy): its
+  // steward's detail or its session's, pushed over the item by the state
+  // that names it.
   const asking = screen === null ? null : paneSession(screen.item);
   const pane = asking === null || shownId === null ? null : (): void => props.over({ v: 1, item_id: shownId, session_id: asking, view: "pane" });
-  const asker = asking === null ? null : (): void => props.over({ v: 1, session_id: asking, view: "session" });
+  const leads = (item: Item): SideScreen | null => {
+    const asked = detailAskedBy(item, session.fleet);
+    return asked === null ? null : screenOf(asked);
+  };
+  const asker = screen === null || leads(screen.item) === null ? null : (): void => {
+    const opens = leads(screen.item);
+    if (opens !== null) props.over({ ...stateFor(opens) });
+  };
 
   // A chat is an item, and opens here by its tag: its own screen is drawn in
   // this one's place (ui/chat/ChatScreen.tsx), for the chat as this screen's
   // model shows it, in the pass this screen walks.
   if (screen !== null && screen.item.kind === "chat") {
     return <ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}
-      push={props.push} over={props.over}
+      push={props.push} over={props.over} inspector={props.inspector}
       onBack={back} onNext={() => current?.next()} onPane={pane} pinned={props.pinned} keys={chatKeys} />;
   }
 
@@ -631,7 +660,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
-        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} />
+        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
       <div class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} />}

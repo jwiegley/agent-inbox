@@ -8,7 +8,7 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../../../src/core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -228,6 +228,47 @@ describe("what a push comes to", () => {
     expect(pushStep(A, A, PANE, { tag: B.tag }, OTHER_ITEM)).toEqual({ entry: true, newPass: true });
     expect(pushStep(A, A, PANE, { tag: A.tag }, OTHER_SESSION)).toEqual({ entry: true, newPass: false });
   });
+
+  // The fleet plan's pre-flight, ruling E11: a steward's detail and a topic
+  // are screens pushed over another too, each named by its identifier alone,
+  // with no word of the client's beside it. A state is one of a pushed screen
+  // where it names a view, a steward or a topic; an item's id, a session's
+  // with no word for its screen, where a chat was opened from and a screen's
+  // own number are none.
+  it("aStateOfAScreenPushedOverAnotherNamesAViewAStewardOrATopic", () => {
+    for (const state of [{ v: 1, view: "pane" }, { v: 1, session_id: "48d63b54-1793914207", view: "session" }, { v: 1, steward: "nix-steward" }, { v: 1, topic: "nix-config" },
+      { v: 1, item_id: "qna:2b3b5c56de32", steward: "nix-steward" }] as const) expect(pushedOver(state), JSON.stringify(state)).toBe(true);
+    for (const state of [{ v: 1 }, { v: 1, item_id: "qna:2b3b5c56de32" }, { v: 1, session_id: "48d63b54-1793914207" }, { v: 1, scroll: 120 },
+      { v: 1, item_id: "chat:e6f7a8b9-1794060000", from: "item" }] as const) expect(pushedOver(state), JSON.stringify(state)).toBe(false);
+  });
+
+  // A row of the Fleet's list opens its screen at the Fleet's own path, and a
+  // steward's question leads to its steward from the item's: each is an entry
+  // at the path shown, as the pane is, and the same row opened twice is one.
+  it("aStewardsDetailAndATopicPushedAtThePathShownAreEntriesAndTheScreenInFrontIsNoSecond", () => {
+    const FLEET = { name: "fleet" } as const;
+    const NIX = { v: 1, steward: "nix-steward" }, QUIET = { v: 1, steward: "quiet-steward" }, TOPIC = { v: 1, topic: "nix-config" }, OTHER_TOPIC = { v: 1, topic: "fleet" };
+    for (const state of [NIX, TOPIC, SESSION, { v: 1, session_id: "48d63b54-1793914207", view: "pane" }]) {
+      expect(pushStep(FLEET, FLEET, state, null, FIRST), JSON.stringify(state)).toEqual({ entry: true, newPass: false });
+      expect(pushStep(FLEET, FLEET, state, null, cleanHistoryState(state)), JSON.stringify(state)).toEqual({ entry: false, newPass: false });
+      expect(pushStep(FLEET, FLEET, { ...state, ask: "Shall I?" }, null, cleanHistoryState(state)), JSON.stringify(state)).toEqual({ entry: false, newPass: false });
+    }
+    // Another steward's detail, another topic, and one kind of screen over another: each another screen, an entry.
+    expect(pushStep(FLEET, FLEET, NIX, null, cleanHistoryState(QUIET))).toEqual({ entry: true, newPass: false });
+    expect(pushStep(FLEET, FLEET, TOPIC, null, cleanHistoryState(OTHER_TOPIC))).toEqual({ entry: true, newPass: false });
+    expect(pushStep(FLEET, FLEET, NIX, null, cleanHistoryState(TOPIC))).toEqual({ entry: true, newPass: false });
+    expect(pushStep(FLEET, FLEET, TOPIC, null, cleanHistoryState(NIX))).toEqual({ entry: true, newPass: false });
+    expect(pushStep(FLEET, FLEET, SESSION, null, cleanHistoryState(NIX))).toEqual({ entry: true, newPass: false });
+    expect(pushStep(FLEET, FLEET, NIX, null, cleanHistoryState(SESSION))).toEqual({ entry: true, newPass: false });
+    // The bare Fleet asked for under a screen pushed over it is no entry: the way there is Back.
+    expect(pushStep(FLEET, FLEET, { v: 1 }, null, cleanHistoryState(NIX))).toEqual({ entry: false, newPass: false });
+    expect(pushStep(FLEET, FLEET, null, null, cleanHistoryState(TOPIC))).toEqual({ entry: false, newPass: false });
+    // Over an item's screen, as the header of a steward's question pushes it; the pass is judged as before.
+    expect(pushStep(A, A, NIX, { tag: A.tag }, OPENED)).toEqual({ entry: true, newPass: false });
+    expect(pushStep(A, A, NIX, { tag: B.tag }, OPENED)).toEqual({ entry: true, newPass: true });
+    expect(pushStep(A, A, NIX, { tag: A.tag }, cleanHistoryState(NIX))).toEqual({ entry: false, newPass: false });
+    expect(pushStep(A, A, TOPIC, { tag: A.tag }, cleanHistoryState(NIX))).toEqual({ entry: true, newPass: false });
+  });
 });
 
 // The screens' review, N11 (ruling Q22): the way back from an item's screen.
@@ -252,8 +293,22 @@ describe("the way back from an item's screen", () => {
     expect([wayBack(cleanHistoryState(null)), wayBack(cleanHistoryState(undefined)), wayBack({ v: 1 })]).toEqual(["stream", "stream", "stream"]);
     replaceWithPath(history, "/item/4eb450bb3e22b520#x");
     expect(wayBack(cleanHistoryState(calls.at(-1)![1]))).toBe("stream");
-    // A number of a screen's own, and an identifier no push on an item's route writes alone, are no sign of a push.
-    expect([wayBack({ v: 1, scroll: 120 }), wayBack({ v: 1, session_id: "48d63b54-1793914207" }), wayBack({ v: 1, topic: "nix" })]).toEqual(["stream", "stream", "stream"]);
+    // A number of a screen's own, and an identifier no push writes alone, are no sign of a push.
+    expect([wayBack({ v: 1, scroll: 120 }), wayBack({ v: 1, session_id: "48d63b54-1793914207" })]).toEqual(["stream", "stream"]);
+  });
+
+  // The fleet plan's pre-flight, ruling E11: a steward's detail and a topic
+  // are pushed with the steward's name or the topic's alone, so each of those
+  // is the sign of a push as the word of a screen is, and the way back from
+  // one is the browser's own Back, to the Fleet's list or the item under it.
+  it("aStewardsDetailAndATopicGoBackAsEveryScreenPushedOverAnotherDoes", () => {
+    const { history, calls } = recordedHistory(null);
+    pushScreen(history, { name: "fleet" }, { v: 1, steward: "nix-steward" });
+    pushScreen(history, { name: "fleet" }, { v: 1, topic: "nix-config" });
+    pushScreen(history, { name: "fleet" }, { v: 1, session_id: "48d63b54-1793914207", view: "session" });
+    pushScreen(history, { name: "item", tag: "4eb450bb3e22b520" }, { v: 1, steward: "nix-steward" });
+    expect(calls.map((call) => wayBack(cleanHistoryState(call[1])))).toEqual(["back", "back", "back", "back"]);
+    expect([wayBack({ v: 1, steward: "nix-steward" }), wayBack({ v: 1, topic: "nix" })]).toEqual(["back", "back"]);
   });
 });
 

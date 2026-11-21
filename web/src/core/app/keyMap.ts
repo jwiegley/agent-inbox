@@ -1,16 +1,18 @@
-// The keys of the stream, the item and the chat (section 8; S11's key map
-// for these screens): what a press does where it is pressed, the option a
-// digit, Y or N picks on the answer bar, and the answer a key has armed while
-// the screen still offers it (S6.7). Of KeyMap.swift, carried: the keys of
-// the stream, the item, the chat, a sheet and the strip, `sendAndNext`,
-// `option(for:on:)` and `armedKey`. The palette's keys, `/`, `?` and `G` are
-// later plans' and do nothing here.
+// The keys of the stream, the item, the chat and the Fleet (section 8; S11's
+// key map for these screens): what a press does where it is pressed, the
+// option a digit, Y or N picks on the answer bar, and the answer a key has
+// armed while the screen still offers it (S6.7). Of KeyMap.swift, carried:
+// the keys of the stream, the item, the chat, a sheet and the strip,
+// `sendAndNext`, `inspector`, `option(for:on:)` and `armedKey`. The
+// palette's keys, `/`, `?` and `G` are later plans' and do nothing here.
 //
 // Where the design differs from the native map (section 8): Z undoes and
 // Cmd-Z is left to text fields and to the browser; Ctrl-Return sends as
 // Cmd-Return does; a digit, Y and N act on the stream's selected row too;
-// and send, then the next item, is a chat's chord alone, as are the bare
-// keys of a chat, of which none answers a question pinned there.
+// send, then the next item, is a chat's chord alone, as are the bare keys of
+// a chat, of which none answers a question pinned there; the Fleet has a
+// row of its own (J, K, O, C, P); and the inspector's key is a bare I, since
+// a tab's browser keeps Option-Cmd-I.
 import type { OptionButton } from "../item/answerBar";
 import { isRefusing, optionAtDigit } from "../item/canAct";
 import type { ShownScreen } from "../item/itemScreen";
@@ -31,9 +33,10 @@ import type { ShownScreen } from "../item/itemScreen";
 // - send: sends what a sheet's field holds, or a chat's composer.
 // - sendAndNext: sends what a chat's composer holds, then goes on to the next item.
 // - escape: closes a sheet, leaves a field, or goes back.
+// - inspector: shows or hides the inspector, the fourth pane of a wide window.
 export type KeyAction = { type: "next" } | { type: "previous" } | { type: "open" } | { type: "choose"; index: number } | { type: "yes" } | { type: "no" }
   | { type: "confirm" } | { type: "reply" } | { type: "chat" } | { type: "pane" } | { type: "markReadOrDone" } | { type: "pageDown" } | { type: "pageUp" }
-  | { type: "undo" } | { type: "send" } | { type: "sendAndNext" } | { type: "escape" };
+  | { type: "undo" } | { type: "send" } | { type: "sendAndNext" } | { type: "escape" } | { type: "inspector" };
 
 // A key going down: `key` as KeyboardEvent.key gives it (`j`, `3`, ` `,
 // `Enter`, `Escape`, `ArrowDown`), the modifiers held with it, whether it
@@ -42,13 +45,24 @@ export type KeyAction = { type: "next" } | { type: "previous" } | { type: "open"
 // are (KeyboardEvent.isComposing).
 export interface KeyPress { key: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean; repeat: boolean; composing: boolean }
 
-// Where a key is pressed: on the stream's list, on an item's screen or on a
-// chat's; whether a field has the focus, which then takes the bare keys as
-// text; whether a sheet lies over the screen; whether an answer is armed on
-// a risky or protected item, waiting for Return (`armedKey`); and, on a
-// chat, whether its list of messages has the focus, which then scrolls by
-// the arrows.
-export interface KeyContext { screen: "stream" | "item" | "chat"; fieldFocused: boolean; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
+// What names a region of the page that scrolls by the keys while it has the
+// focus, as a selector: the element that carries the attribute, a pane's
+// box (S6.9), and every element within it. The page says it by this
+// attribute and the listener reads it off the focused element (ui/keys.ts),
+// so that the fact has one name.
+export const SCROLL_REGION = "[data-scroll-region]";
+
+// Where a key is pressed: on the stream's list, on an item's screen, on a
+// chat's or on the Fleet; whether a field has the focus, which then takes
+// the bare keys as text; whether a sheet lies over the screen; whether an
+// answer is armed on a risky or protected item, waiting for Return
+// (`armedKey`); on a chat, whether its list of messages has the focus,
+// which then scrolls by the arrows; and whether a region of the page that
+// scrolls by the keys has the focus (`scrollFocused`: SCROLL_REGION), on
+// whatever screen, the inspector's pane beside it among them.
+export interface KeyContext {
+  screen: "stream" | "item" | "chat" | "fleet"; fieldFocused: boolean; sheetOpen: boolean; armed: boolean; listFocused?: boolean; scrollFocused?: boolean;
+}
 
 // What the press does in `context`; null for one that does nothing there,
 // which is then the field's or the browser's.
@@ -78,10 +92,18 @@ export interface KeyContext { screen: "stream" | "item" | "chat"; fieldFocused: 
 // - `e` is Mark read, or Done for now.
 // - Space pages an item's context down, and with Shift up.
 // - `z` undoes.
+// - `i` is the inspector's.
 // - Escape, with Shift or without it.
 //
-// The bare keys of a chat are fewer (chatKey), and Escape there is as on the
-// other screens.
+// The bare keys of a chat are fewer (chatKey), and those of the Fleet are its
+// own (fleetKey); Escape on either is as on the other screens.
+//
+// While a region that scrolls by the keys has the focus (`scrollFocused`),
+// the down arrow, the up arrow and Space, with Shift or without it, do
+// nothing on any screen: they are the browser's, which scrolls the region,
+// so that one press never both scrolls a pane and moves a list's selection,
+// skips an item or pages its context. J, K, Escape and every other key are
+// as they are with the focus anywhere else.
 //
 // A letter is read whatever its case, so that Caps Lock changes nothing, and
 // only while Shift is not held: Shift goes with Space and with Escape alone.
@@ -96,10 +118,12 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
   }
   if (press.meta || press.ctrl || press.alt) return null;
   if (press.key === "Escape") return { type: "escape" };
+  if (context.scrollFocused === true && (press.key === "ArrowDown" || press.key === "ArrowUp" || press.key === " ")) return null;
   const onItem = context.screen === "item";
   if (press.shift) return press.key === " " && onItem ? { type: "pageUp" } : null;
   const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
   if (inChat) return chatKey(key, context.listFocused === true);
+  if (context.screen === "fleet") return fleetKey(key);
   switch (key) {
     case "j":
     case "ArrowDown": return { type: "next" };
@@ -117,6 +141,7 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
     case "e": return { type: "markReadOrDone" };
     case " ": return onItem ? { type: "pageDown" } : null;
     case "z": return { type: "undo" };
+    case "i": return { type: "inspector" };
     default: return /^[1-9]$/.test(press.key) ? { type: "choose", index: Number(press.key) - 1 } : null;
   }
 }
@@ -133,7 +158,8 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
 //
 // Every other key does nothing: no digit, `y`, `n` or Return answers a
 // question pinned over the composer, whatever is armed, and the chat has no
-// previous item, no row to open, no Reply and no context to page.
+// previous item, no row to open, no Reply, no context to page and no key for
+// the inspector.
 function chatKey(key: string, listFocused: boolean): KeyAction | null {
   switch (key) {
     case "j": return { type: "next" };
@@ -142,6 +168,33 @@ function chatKey(key: string, listFocused: boolean): KeyAction | null {
     case "p": return { type: "pane" };
     case "e": return { type: "markReadOrDone" };
     case "z": return { type: "undo" };
+    default: return null;
+  }
+}
+
+// What the bare key `key` does on the Fleet (section 8's Fleet row), with no
+// field focused, no sheet open and nothing held; a letter in lower case:
+//
+// - `j` or the down arrow is the next row, `k` or the up arrow the previous one.
+// - Return and `o` open the selected row.
+// - `c` and `p` are the selected row's Chat and Pane.
+// - `z` undoes.
+// - `i` is the inspector's.
+//
+// Every other key does nothing: the Fleet's list has no answer to give, no
+// Reply, nothing to mark read and no context to page.
+function fleetKey(key: string): KeyAction | null {
+  switch (key) {
+    case "j":
+    case "ArrowDown": return { type: "next" };
+    case "k":
+    case "ArrowUp": return { type: "previous" };
+    case "Enter":
+    case "o": return { type: "open" };
+    case "c": return { type: "chat" };
+    case "p": return { type: "pane" };
+    case "z": return { type: "undo" };
+    case "i": return { type: "inspector" };
     default: return null;
   }
 }

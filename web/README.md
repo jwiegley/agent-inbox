@@ -130,6 +130,14 @@ npm test                      # the whole suite, in Node
 npm test -- <path>            # one file
 ```
 
+The suite runs with four workers, by the configuration (`maxWorkers` of
+`vite.config.ts`, beside the 20 s a test may take) and by no flag. At
+Vitest's own default, a worker for each core, it starved on a loaded
+machine and failed by timeouts, one to seven a run and never the same
+tests; at four it passes whole, so `npm test` says what the code is. The
+20 s are not raised to hide a starved test: one that times out is run again
+alone, and named with both outcomes.
+
 ### The gateway's bytes, as fixtures
 
 Two files under `test/fixtures/` hold what the gateway's own Python writes,
@@ -459,8 +467,8 @@ key on the item's screen; `queuedMark(row)` is a row's mark `queued` and
 screen is the one hera serves under a router copy without `no_then_chat`:
 titled `Chat`, disabled, and described by the reason under it;
 `backToTheStream(page)` goes back by the screen's own way back, from an
-item's screen, from a chat's (`chat-back`) or from a screen a later plan
-fills, and holds that none of the three stands after; and `holdPointer(page, on,
+item's screen or from a chat's (`chat-back`), the two screens a pass stands
+on, and holds that neither stands after; and `holdPointer(page, on,
 touch)` brings a pointer down at the middle of an element and holds it, the
 mouse or, with `touch`, a touch as dispatched pointer events, and gives back
 the function that lifts it away from any control. `rowOf(page, id)` is the
@@ -606,6 +614,123 @@ events, and the list moves by the whole way. Neither is a finger on a
 phone: whether the list keeps still under John's own touch scroll in iOS
 Safari is John's row.
 
+**The dashboard's harness** (`e2e/support/fleetPage.ts`; its proof is
+`e2e/fleetHarness.spec.ts`, in the four projects). What the specs of the
+Fleet, of a session's and a steward's detail, of the pane and of the
+inspector need beyond the files above, which it stands on and changes none
+of. The fleet's dashboard is what `gateway/README.md` lists ("The
+development gateway", step 6): hera's nineteen sessions and its `1
+archived`, `dev-remote`'s two, the conductors `director`, `dev-steward` and
+`dev-quiet-steward`, and the topics `dev-fleet`, `dev-quiet` and `fleet`.
+
+- `setFleet(args)` is `dev-fleet set` with those arguments, a session's
+  title and its changes, `--remote dev-remote reachable=<true or false>` or
+  `--mail paused=<true or false>`: it gives the one line of JSON that the
+  command printed, what it wrote, and throws what a refused set wrote on
+  its standard error. `restoreFleet()` puts back what the dashboard's specs
+  change, by three sets: `dev-idle status=waiting
+  substate=idle-at-empty-prompt detail= background=none`, `--remote
+  dev-remote reachable=true` and `--mail paused=false`. A set that changes
+  nothing is taken as any other, so it may be called whatever a test
+  changed and however far the test came; all three are made though one is
+  refused, and what was refused is thrown after the last. **Every test that
+  sets the fleet puts it back in a `finally`**, since the run has one fleet,
+  which every spec after it reads. `restoreFleet` waits for nothing: hera
+  lists `dev-idle` again within some 15 s and `dev-remote` within a minute,
+  and it reads its mail's pause every five minutes, so the Fleet's own line
+  may still say `mail paused on hera` to the files after a test that paused
+  it. A spec therefore holds that line at its start alone
+  (`/^hera \d+ \u00B7 remotes \d+/`, and `/^as of \d\d:\d\d \u00B7 /`
+  once the snapshot is old), and what reads `Live` or `Offline` on the
+  test id `freshness`, which the frame keeps above the Fleet.
+- `openFleet(page, hold?)` opens the Fleet as John does: the page at the
+  stream, live, by `openStream`, so that its actions have `ACT_WAIT_MS`,
+  the hold set first where one is named; the navigation's `nav-fleet`
+  pressed; and `fleet-header` awaited until it holds `hera `, which it
+  does once the first snapshot is drawn. The worker's page keeps whatever
+  hold the spec before it left in its settings, so a test that undoes
+  there names its own.
+- `sessionRow(page, title)` is the first `session-row` whose
+  `session-title` is exactly that title; `conductorRow(page, name)` the
+  `conductor-row` of that `data-conductor`; and `topicRow(page, channel)`
+  the `topic-row` of that `data-topic`. A session that needs John stands
+  under Needs you and not under its host; a session that a Conductor names
+  (`conductor-dev-director`, the two stewards') is that conductor's row and
+  has a session's row only while it needs John; and a stopped session has
+  a row only while its host's `stopped-group` is open.
+  `openSession(page, title)` presses that row's `row-open`, waits until
+  `session-detail` stands for the row's session, and gives the session's
+  id.
+- `lastFleet(page)` is the newest snapshot that hera served the page
+  (`GET /v1/fleet`, its 200s alone), its sessions as far as a test reads
+  them, each value as hera sent it, so that a test holds what is drawn
+  against what was served; the page draws a snapshot a moment after it
+  arrives, so such a test polls. Its listener is `noteFleet(page)`, which
+  `openFleet` calls, and which a test whose page reads the fleet with no
+  Fleet open, as the inspector's does, calls itself before the page is
+  loaded.
+- `paneRequests(page)` notes every read of a pane that the page makes from
+  then on (`GET /v1/sessions/{id}/pane`): `times`, when each was begun by
+  the test's clock, and `statuses`, what each was answered. The two lists
+  are the ones that are filled, so a test reads them again.
+- `TOO_MANY_LINE` is the browser's line in the console for an answer of
+  429, for `takeLines`, as `FORBIDDEN_LINE` is for a 403. The harness's
+  proof reads it, in both engines, off an answer of its own route's, since
+  a 429 of hera's would spend the address's or the device's allowance for
+  the tests after it; that hera's own 429 writes the same words rests on
+  its answers carrying HTTP's phrase for their status, as its 403 and 401
+  do.
+
+What a spec of the dashboard meets beside the limits above. hera gives a
+device 30 reads a minute each of the rows on screen, of a detail and of a
+pane, a pane's no closer than a second apart
+(`gateway/agent_inbox/limits.py`), and one beyond is answered 429 with
+`TOO_MANY_LINE` in the console, which the guard fails a test for: a test
+that opens many details or panes in a row pairs a device of its own
+(`ownDevice` of `e2e/support/chat.ts`). A pane is read every 2 s by one
+view of the device for as long as its screen stands, so a test leaves a
+pane by its own way back (`pane-back`) before it ends, as
+`thePaneTheChatAndTheSessionOpenTheirLaterScreens` of `e2e/item.spec.ts`
+does since the pane behind the item's Pane button is a real one. No spec
+of the dashboard allows a service worker, starts the fleet again, binds a
+session, holds the loop still or resets the breaker.
+
+The dashboard's specs, and where they run. `e2e/fleet.spec.ts` and
+`e2e/fleet-detail.spec.ts` are the dashboard's run, and
+`e2e/fleet-stale.spec.ts`, `e2e/pane.spec.ts` and `e2e/fleet-wide.spec.ts`
+the staleness, the pane in two tabs and the wide layout; their rows and
+their tests have their tables in the phase's own section (below, "W4: what
+is built"). By their names the
+five `fleet` files run after `digest.spec.ts` and before
+`gallery.spec.ts`, so after the chat's four files and before the
+handover's, and `pane.spec.ts` between `pair.spec.ts` and
+`positron.spec.ts`; `fleetHarness.spec.ts` sorts last of the five, so in a
+whole run a broken helper shows first in `fleet-detail.spec.ts`. Each of
+them puts the fixture fleet back as above. Two of the run's rows are in
+`chromium-desktop` alone: `row6`'s real run, which pauses hera's mail by
+`--mail paused=true` and waits for hera's own reading of it, up to 330 s,
+a wait that one project makes for the four; and the
+steward's decision row, which reads the decision John gave and so stands
+at the end of `e2e/zz-steward.spec.ts`, behind the one test that answers
+the steward's question, which the fleet asks once and that file answers in
+`chromium-desktop` alone.
+
+What the Fleet's screens changed in the files before them. The Fleet's row
+of `SCREENS` (`e2e/support/look.ts`) says `quiet: false`, since the Fleet
+reads while it is shown, and `anIdlePageAsksOnlyForItsStream` of
+`e2e/look.spec.ts` leaves the four quiet roots alone and passes the Fleet
+over: its idleness is the dashboard's own case, which names its reads to
+`idle`. `look.spec.ts` opens the Fleet in its other tests of every
+screen, the widths, the floors, the stores and the console, and allows a
+service worker, so in `chromium-desktop` it runs after the two resets of
+the fleet that `zzz-handover-rows.spec.ts` makes. It was seen green there
+on 2026-11-20: `... npm run e2e -- e2e/fleetHarness.spec.ts
+e2e/zzz-handover-rows.spec.ts e2e/look.spec.ts --project=chromium-desktop`,
+25 passed and the matrix skipped, in some seven minutes. The harness's
+file is named in that command because an ordinary file must sort before
+`look`: with the rows' file and `look.spec.ts` alone, `look` runs first
+(below, "The W3 runbook rows").
+
 **The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
 `e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"
 and "What fixture mode cannot run") was run by hand in the Simulator; here
@@ -643,7 +768,7 @@ for a phone project and eight for a desktop one.
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first, and its Chat as the router copy has it: `Chat (No, then chat)`, or `Chat` disabled under hera's reason | all four |
 | `aNoticeIsReadAndThePassGoesOn` | item | S5.7 and S8.3: a notice's Next and Mark read, and the line the pass ends on | all four |
 | `aLinkToAnItemThePageDoesNotHoldIsReadByItsTag` | item | D14: an item read from hera by its tag, and the two lines of a link that opens none | all four |
-| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the pane's and the session's screens, which later plans fill, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
+| `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the session's pane and the session's detail, which W4 built, each pushed over the item and left by its own way back, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
 | `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` | item | S6.5, the item's wait: at an item's first drawing, and on the item the pass moves on to, the options are drawn disabled and busy, a tap where one stands sends nothing, and one tap answers once the wait is over | phone |
 | `aKeyAtOnceAfterTheScreenChangedAnswersNothing` | item | the same wait for the keys: a digit at once after Show new version, and at once after J, answers nothing, and the same digit answers once the wait is over | desktop |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
@@ -1181,7 +1306,11 @@ leave:
   fix wave's held presses type nothing there, the option's being the
   menu's own answer and the other two made at an open menu. So a
   whole run of the three phases would type 76 to 78 lines into
-  `dev-prose` and 40 into `dev-positron`. Many of those lines are the
+  `dev-prose` and 40 into `dev-positron`. W4's specs type none into any
+  pane: each of the three typed operations a project makes there, an
+  answer to `dev-menu`'s menu and the steward's Digest and letter, is
+  undone inside its hold, and its check holds the pane's typed lines to
+  themselves. Many of those lines are the
   same words, `> Keep` above all. A check that counted how often a line
   stood in the pane
   before and after, as these specs did, stops holding there: the count
@@ -1468,7 +1597,8 @@ keepalives in a row need a fleet that is still for 30 s"). The breaker's
 reading was taken at neither run's end. What this section says of how many
 lines a pane is typed in a whole run is still read from the specs, and was
 counted in no run. W3's own whole run is the coordinator's again, after
-that phase's last task (below, "A whole run with W3 in it").
+that phase's last task (below, "A whole run with W3 in it"). So is W4's,
+after its last task (below, "A whole run with W4 in it").
 
 | No. | The case | Where it went |
 |---|---|---|
@@ -1609,7 +1739,7 @@ it stands, the gallery's or the app's:
 | `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
 | `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
 | `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
-| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. The five roots are its rows: `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label, all quiet |
+| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. The five roots are its rows: `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label, all quiet but `fleet`, which reads its snapshot and its rows' lines while it is shown |
 | `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
 | `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
 | `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |
@@ -1738,8 +1868,11 @@ that is never confirmed; the gallery whole; each `page` state of the
 gallery), calls `shoot` on it, and then holds every link of that file to
 naming a file that is there. A row is four pictures: 390 and 1,440 wide,
 light and dark. The gallery's shot is as tall as the gallery is, many
-windows at 390. No shot needs the fixture fleet yet, so `INBOX_E2E_NO_FLEET=1`
-serves in place of the commit.
+windows at 390. The `fleet` shot needs the fixture fleet, whose sections its
+row of that table must show, so the matrix is made with the director's
+commit, as the command above carries it. No other row needs the fleet:
+under `INBOX_E2E_NO_FLEET=1` each of them is the picture it would be, and
+the `fleet` shot alone is not its row's, a dashboard with no section.
 
 Each project that runs makes the same files anew, so what is left is the last
 project's, `chromium-desktop`'s; `--project=webkit-phone`, or another, after
@@ -2756,6 +2889,586 @@ is then answered on the panel pinned over the composer.
 | 4 | Dictate a message by the keyboard's own microphone and tap Send | The dictated words are the composer's text, and they go as the typed message did | | |
 | 5 | Scroll the list back by touch, and have the build session make the session say more (above) | The list stays where it is read: the new message joins below, out of sight, and nothing moves under the finger | | |
 | 6 | On a held message, scroll the list by touch so that its Send again stands in view, and tap Send again | The one tap sends the message again: the strip reads `Message to dev-menu` with Undo, and nothing else on the screen was pressed | | |
+
+## W4: what is built
+
+W4 is the plan `docs/superpowers/plans/2026-11-17-web-client-fleet.md`: the
+dashboard, on W2 and W3. This is the phase as its twenty-six tasks left it,
+under the rulings that its pre-flight made of the plan against the code as
+W2 and W3 had built it (E1 to E36). The Fleet is a root of its own, at
+`/fleet`. A session's detail, a steward's, a topic and a session's pane are
+screens pushed over the Fleet or over an item, each named in its entry of
+the history by an identifier of C0.5 and the client's own word, and by
+nothing a session or John wrote. The inspector is a fourth pane of a wide
+window. What is shown, when hera is asked and which screen holds the keys
+are core's (`src/core/side`), which compiles without the DOM; the
+components (`src/ui/side`) draw what core gives them and keep no rule.
+
+**The Fleet** (`fleetScreen.ts`, `sections.ts`, `rows.ts`, `header.ts`,
+`clock.ts`, `visible.ts`, `fleetModel.ts`; `FleetScreen.tsx` and its rows;
+the system design's S10.1 to S10.5 and S11; C3.7, C10.2). The frame's
+freshness line stays above the Fleet, so C10.2's header is drawn as two
+lines: the freshness line says the connection and the scanner's silence,
+and the Fleet's own line under it (`fleet-header`) the rest, `as of {time}`
+once the snapshot is old, `{host} {n}`, `remotes {n}`, `{host} unreachable
+{age}`, `mail paused on {host}` and the failure line of a reader of the
+fleet's. It is one line always, cut at its end, and the list's one line
+under it has its room with a line or without one, so that neither moves a
+row: `Hidden while this page is idle` after an idle purge, `Nothing to show
+while hera is unreachable` with no snapshot and hera not heard, and else
+the model's own line where the two above do not already say it. Then the
+search, whose words live in the page's memory alone, and the sections:
+Needs you, Stewards and conductors and Topics, each drawn only while it
+holds a row, and the sessions under their hosts as one table, a host's
+stopped sessions in a group that opens. Wherever a detail stands beside
+the list, from 700, the table's three heads sort it, by host, by status in
+C3.8's precedence and by last activity; a phone's one column has no sort. From
+1,100 the sidebar holds four entries under Fleet, each of which brings its
+section into view. J and K move over the rows, Return and O open the
+selected one, C and P are the chat and the pane of the session John reads,
+Escape goes back and Z undoes; one screen holds the keys at a time, which
+core says (`keys.ts`). Every row opened is an entry of the history (the
+ruling E11), and the list holds no control that starts a write, so its rows
+may move at every snapshot: a steward's Digest stands on the steward's own
+detail (E17).
+
+A session's word is the word of the status hera served (`fleetWord` of
+`lines.ts`, and there alone), its reason hera's `reason.text` as it stands,
+and a status this build does not know shows its reason and no word. The
+client decides only ages and grey, on two clocks that are never compared
+(`clock.ts`): a stamp of hera's is aged against the snapshot's `at`, hera's
+too, and the device adds what its own clock has counted since it read that
+snapshot. A value is grey once its source is three of its periods old; a
+session of a host the snapshot marks unreachable is grey from that snapshot
+on, its last line with it under one `as of`; and every value is grey once
+the device has read no snapshot for 90 s, the Fleet's line then beginning
+`as of {time}`. hera is asked for the snapshot when a view of the fleet
+opens, at a `fleet` frame of another revision, at the return to the front,
+at a reconnection and every 30 s while one is shown; and for the said and
+doing lines of the rows on screen alone, which the list counts in its
+scroller's box, at most every 2 s, fifty at the most, again after 30 s, and
+10 s after an asking that was not served.
+
+**A session's detail, a steward's and a topic** (`detailScreens.ts`,
+`detailPace.ts`, `panels.ts`, `screens.ts`; `SessionDetail.tsx`,
+`StewardDetail.tsx`, `TopicScreen.tsx`, `OpenItems.tsx`; S10.5 to S10.7).
+A session's detail shows its word and reason, what it does, its open items,
+its last response, drawn by the parser that draws an item's context, and
+Pane and Chat at its foot. A steward's shows its topic and STATUS's line,
+its purpose, its members, its decisions and its open questions; Digest, a
+held write on the strip with its Undo (`Digest \u00B7 {steward}`); and Read
+DIGEST.md, before which hera reads no DIGEST.md. A topic shows its purpose,
+its posts and members, and its steward, who opens from it, or `No steward`.
+The open items are the item screen's own panels, each in a card, held by
+the list that a chat's pinned questions share (`OpenQuestions` of
+`src/core/chat/questions.ts`), so that a panel on a detail is held to every
+rule a panel over a chat is: it is answered by the version shown, takes
+nothing for the settle time after it moved, and reads a Positron item's
+text only while the page may hold it. A panel offers its options, Show new
+version, a notice's Next, Reply where that is the one-line sheet, and the
+Pane; its title opens the item's own screen, which has the rest. Chat asks
+hera for the session's chat (`POST /v1/chats`) and opens it as an item, and
+a refusal's line is the page's notice. An item's header opens the detail of
+the session that asks it, and a steward's question its steward's. A detail
+is read when it is shown, every 30 s, and when its row changes.
+
+**The pane, and its one view for the device** (`pane.ts`, `paneLease.ts`,
+`paneScreen.ts`, `attach.ts`; `PaneScreen.tsx`; S6.9, C3.2; the design's
+7.8). A pane is read, 2 s are waited after its answer, and it is read
+again, and it is never written: the screen has no field. The model keeps
+the text as hera sent it, and the drawing is bounded so that no text holds
+the page up: its last 1,000 lines, 1,000 code points of each with the cut's
+ellipsis, every control character but a line's end and a tab drawn as
+U+FFFD, all of it the one text of one `pre` and read by no parser. The box
+scrolls both ways in itself, opens at its foot, and follows the text down
+only while it stands there; the pill `Latest` brings it back. Copy puts on
+the clipboard the command that attaches a terminal to the session,
+`agent-deck session attach {id}` on hera and `ssh -t {host} agent-deck
+session attach {id}` on any other host, quoted for each shell that reads
+it. And one view of the device reads at a time, which is 7.8's third
+coordination between tabs, after W2's `outbox` and `front`: the view that
+polls holds the exclusive lock `pane`; any other draws `The pane is open in
+another window.` with `Show it here`, which asks for the pane over the
+channel (`{"t":"pane","op":"take"}`); and a view that draws the line never
+takes the pane by itself, though the view that read has gone. hera gives a
+device one capture a second, so a tab keeps its views' reads further apart
+than that, by the one clock its lease keeps (`PANE_HANDOVER_MS`, 1,250 ms:
+hera's second and a quarter over, since two requests sent a second apart
+can reach hera less than a second apart). A view that takes the pane over,
+or is handed it under a hold, waits the whole hand-over before its first
+read; a view that finds the lock free waits only what is left of it since
+its tab last let the pane go; and a lease counts its own making as a
+letting go, so a page just loaded, as after a reload on a pane, asks for
+its first pane no sooner than a hand-over after it was loaded. The one
+thing a tab cannot know is when another window last read: a window that
+opens a pane within that gap of another window's read reads at once and
+may be answered 429 once, which the pane's model waits out with nothing
+shown. A hidden page reads nothing, lets the lock go and drops the text.
+An open pane is also a view of the fleet, as the Fleet itself is: the
+snapshot is read when the pane opens, every 30 s while it is open, at a
+`fleet` frame, at the return to the front and at a reconnection, so that
+the session's host, which Copy's command needs, and whether its session is
+a Positron one, which titles the page, are learned, and learned again
+after a purge, whatever screen the pane was opened from.
+
+**The inspector** (`inspector.ts`; `Inspector.tsx`; S11). In a window at
+least 1,436 CSS pixels wide, where the detail keeps its floor of 28rem
+beside it (`inspectorFits`, counted from the sheet's own widths), on the
+stream and on an item's route, I and a button in the detail's bar show and
+hide a fourth pane, whose switch is the tab's own. In a narrower window of
+three panes, from 1,100, there is no button, the key is the browser's, and
+a switch left on brings the inspector back with the width.
+Beside a chat the button stands in the chat's bar and the pane is drawn,
+and the key does nothing there. It shows the item the detail shows, or
+else the stream's selected row: that item's status line at once, and, once
+the selection has rested on it for a second, its session's word and reason,
+its last response and its pane, so that J and K through the stream ask
+hera for no session they only passed. While the detail shows that very
+session's pane the inspector draws none: hera reads a pane for one view.
+
+**All of it is in memory only** (C1.6, S13.13; the design's 7.3). The
+snapshot, a `fleet` frame, the rows' lines, a detail, a DIGEST.md and pane
+text live in `FleetModel` and in `PaneModel`, one fleet for a pairing, and
+in no store, no outbox, no log and no cache storage: neither model takes a
+database, and no file under `src/core/side` or `src/ui/side` imports from
+`src/core/store` (`scanSideStore`). Every purge of Positron text empties
+them before anything is awaited, every session's alike, and a reply that
+arrives after a purge is dropped by the epoch its read began in. A
+session's detail and its pane survive a reload by their identifier, which
+is all their entry holds, and read what they show again; while the session
+may be a Positron one the page's title is `Positron item`.
+
+**What the pre-flight ruled on John's behalf**, each his to reverse: the
+line `Hidden while this page is idle` (E19); which dot stands beside each
+of the nine words (E6); Digest on the steward's detail and on no row of the
+Fleet's list (E17); two lines where C10.2 draws one (E18); a refused Chat's
+line as the page's notice (E21); every row opened beside a detail an entry
+of the history, as the stream's rows are (E11); and what a panel on a
+detail offers (E14).
+
+**W4's fix wave.** A review of the whole branch, after the phase's last
+task and before the main line's mend of an item's reads was merged in, left
+11 findings and 31 minors standing, and a fix wave on the merged branch
+mended all but what it parked by name (below, "What W4 leaves"). The rules
+it changed, each under the ruling that made it (X1 to X16, and P1 to P4,
+the four the phase itself had parked), which stand over the paragraphs
+above wherever the two differ:
+
+- **A steward's Digest is sent once** (X1). While a Digest of this tab's
+  for a steward is on its way or in its hold, a second for that steward is
+  refused in the flow with the first one's line (`digests` of
+  `answerFlow.ts`), nothing begun and nothing shown anew; on the detail
+  the button waits for the hold, for a settle time after any Digest's
+  answer, and takes no later click of a double click (`digest` and
+  `digestWaits` of `panels.ts`). One strip line, one Undo, and that Undo is
+  the whole of it.
+- **A detail's foot waits with the detail, and a chat is asked for once at
+  a time** (X2). Chat and Pane at a detail's foot are drawn busy in the
+  detail's wait, its first frame among it, since they stand where the
+  list's lowest rows stood a frame before, and take no later click of a
+  double click (`mayOpen`); the key C goes through the detail's one run of
+  writes; and the fleet's model gives two askings for one session's chat
+  the one call (`openChat` of `fleetModel.ts`).
+- **The key over a steward's write controls holds no clock's text** (X3).
+  A conductor's row has a still form, its line with no age in it
+  (`ConductorRow.still`), and what stands over a steward's controls is
+  keyed by that: before, the STATUS line's age moved the key at every
+  second of the first minute after a post, and held the controls each
+  time. `detailTitle` is gone: no function gives a title that names a
+  session.
+- **The arrows and Space are a focused pane box's** (X4). While a region
+  that scrolls by the keys has the focus (`SCROLL_REGION`, which the
+  pane's box carries, in the inspector too), Down, Up, Space and
+  Shift-Space are no action of any screen and stay the browser's
+  (`keyAction`); J, K and Escape are as they were.
+- **A detail's panel asks for its item whole only where its snapshot does
+  not serve** (X5). A personal item's panel is drawn and answered of the
+  stream's snapshot, which lacks only the context that a panel never
+  draws: a pass over details spends none of the device's thirty reads a
+  minute on them. A Positron panel, a snapshot marked superseded and a
+  copy hera's refusal marked stale are still read whole, through the
+  session's one reader; and the read for a chat's path from the Fleet is
+  the read the chat's screen is then served by, with hera's own line
+  where that read was refused for its rate.
+- **Four small mends of what is read, kept, copied and logged** (X6). A
+  pane's screen model asks for nothing while the page may show no text;
+  a pane's or a detail's reply for another session than the one asked is
+  kept of none; Copy is off for a host whose name holds a control
+  character; and a fault of a detail's panels goes the session's own way,
+  which writes a name alone.
+- **C, P and O act on a row John sees, and the focus is the selection**
+  (X7). On the Fleet's list a row that takes the focus takes the
+  selection, by Tab, a script or a press as by J and K; and O, C and P
+  on the list's selected row, and Return while no control has the focus,
+  act only while that row stands within the scroller's box: else the
+  first press brings it into view, selected and focused, and asks hera
+  for nothing. Return on a focused control, a row's own among them, is
+  that control's own press and is not held to this. Beside a detail C
+  and P are that detail's session's, whatever the row's place.
+- **Back returns to the row** (X8). A list of the Fleet that is made
+  anew, as after Back from a detail or a pane in one column, brings its
+  selected row to the centre once and gives its control the focus where
+  nothing has it (`FleetPlace`), and the selection outlives a purge.
+- **Escape in the search is the search's** (X9): it clears the words,
+  then leaves the field, and is Back only outside the field.
+- **A panel's title over its own item is the way back** (X10). On a
+  detail that stands over the very item a panel shows, the panel's title
+  goes back to that item, where before it pushed the path already in
+  front and did nothing.
+- **The proofs** (X11 to X13). Row 7 reads the age of one session, of a
+  last activity the test itself serves, so that it reads the same on a
+  fleet of any age; the sort by last activity is held to the exact order
+  of times the test set apart, with one session of none; rows 10 and 11
+  hold exactly one POST for each write they tap, row 11's Digest pressed
+  by a double click; and a `finally` puts the fleet back before it awaits
+  anything.
+- **The four the phase had parked** (P1 to P4): the pane's first read, the
+  rest of hera's gap with a margin, a page just loaded counted (above,
+  "The pane, and its one view for the device"); an open pane as a view of
+  the fleet (the same paragraph); the inspector offered only where the
+  detail keeps 28rem, from 1,436 CSS pixels (above, "The inspector"); and
+  the unit suite's four workers, by its configuration (above, "Unit
+  tests").
+- **Copy says nothing, whether it copied or the browser refused** (X16),
+  as W2 built it: a word for it is John's to give, and none was built.
+
+The wave's browser cases are in the tables below. Each changed spec was
+run by itself, one file and one project at a time, on a gateway and a
+fleet of its own, at the director's corrected line
+(`01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`); the whole run is the
+coordinator's. Three things those runs found, none of them mended in the
+client. Playwright's WebKit scrolls no focused box by an arrow key, though
+the page leaves the key alone, and does by Shift-Space and Page Up: so in
+`webkit-desktop` the pane's case holds that Up is left to the browser and
+moves nothing else, and holds the box's scroll by Shift-Space, and Up's
+own scroll is held in `chromium-desktop`. The inspector follows the item
+that the detail shows a drawing after that item's screen has said what it
+shows, and until then still names the session of the stream's selected
+row: its test awaits the session there, by its title in the snapshot,
+where it read the inspector at once. And after the gateway that row 7
+stops goes on, the page's first read of the snapshot can be answered
+before hera has listed its sessions again, so that their rows read grey,
+as of the stop, until the page's next read, at the latest 30 s on: the
+row's last clause is given that time.
+
+**How it is held.** `npm test` runs 3,366 tests in 136 files as the fix
+wave leaves it (3,229 in 133 as the phase's last task did, and 3,285 in
+136 with the main line merged in), the Swift
+dashboard cases that have a web counterpart among them, each under its
+Swift name: `test/PORT-LEDGER.md` has a row for every Swift test file of the
+dashboard, fourteen of them `done`, and says under its table what the
+phase left `part` and why. Three scans hold the phase's rules of the
+source: `scanSideStore` (no module of the fleet reaches a store),
+`scanServedWords` (no file but `lines.ts` names a status word, and none
+reads a reason's code) and `scanPaneParser` (the pane's screen draws
+through no parser). The end-to-end specs run against the fixture fleet:
+the harness's own proof (`fleetHarness`), the dashboard's run (`fleet`,
+`fleet-detail`, and one test at the end of `zz-steward`), and staleness,
+the pane in two windows, the wide layout, and what a Positron session and
+hostile text leave (`fleet-stale`, `pane`, `fleet-wide`, and the tests
+that `positron` and `hostile` gained), with their tables below.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/fleet-stale.spec.ts
+e2e/pane.spec.ts e2e/fleet-wide.spec.ts` runs the three new files, in some
+six minutes for each project and eleven in `chromium-desktop`.
+
+The dashboard's run is the seventeen rows of `app/README.md` ("Phase 2B's
+dashboard run"), which was run by hand in the Simulator; here each row is a
+test named for it, in the four projects unless its line says otherwise.
+The rows read `Live` and `Offline` on the frame's freshness line and the
+rest of the native header on the Fleet's own line (E18).
+
+| Row | Test | Spec | Not run headless, and why |
+|---|---|---|---|
+| 1 | `row1TheFleetOpensWithItsHeaderAndSections` | fleet | |
+| 2 | `row2EveryWordWithItsReasonAsServed` | fleet | |
+| 3 | `row3RowsOnScreenAreAskedForAloneAndKeepTheirLines`, `anIdleFleetAsksOnlyForItsSnapshotAndItsRowsOnScreen` | fleet | hera's own log of its reads (`fleet.said_read`): the tests hold the client's half, the requests the page made |
+| 4 | `row4ASetShowsWithinTwentySecondsWithNoReload` | fleet | |
+| 5 | `row5AnUnreachableHostGreysItsRowsAtOnce`; the grey reason's contrast in `theDashboardMeetsSectionEightsRulesForControlsAndGrey` | fleet-stale, fleet | |
+| 6 | `row6MailPausedShowsInTheHeader` | fleet-stale | hera's own reading of the pause, up to 330 s, in `chromium-desktop` alone; in the four projects the pause is put into hera's snapshot on its way to the page |
+| 7 | `row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds` | fleet-stale | the restart: the harness stops the gateway where it stands and lets it go on, and cannot start another on its port, so the lower revision of a gateway started anew is `aLowerRevisionAfterARestartReadsAgain` of `test/core/side/fleetModel.test.ts` |
+| 8 | `row8ThreeTapsReachASessionsChat` | fleet-detail | the message and its reply: sending in a chat is the chat's specs' (above, "The W3 runbook rows"), and the dashboard's specs write nothing into a chat |
+| 9 | `row9APositronSessionsRowDetailAndTitle`, `aPositronSessionsDetailAndPaneLeaveNothingBehind` | fleet, positron | the app switcher's card: a browser has none, and the cover over a hidden page stands for it |
+| 10 | `row10ASessionsDetail` | fleet-detail | |
+| 11 | `row11TheStewardsDetail`; `row11TheDecisionJohnGaveIsListed` in `chromium-desktop` alone | fleet-detail, zz-steward | the Digest's reply in the steward's chat: the Digest is undone inside its hold. `Sent` and then `Applied` on a detail's panel is Vitest's, the fleet asking the steward's question once |
+| 12 | `row12ThePausedSteward` | fleet-detail | |
+| 13 | `row13AConductorThatIsNeithersIsASessionWithItsMark` | fleet | a message sent there, which the fleet's stand-in refuses for a session with no pane |
+| 14 | `row14ATopic` | fleet | |
+| 15 | `row15AnItemsHeaderOpensItsSessionOrItsSteward` | fleet-detail | |
+| 16 | `row16TheWideFleetWithAKeyboard`, `theInspectorFollowsTheSelectedItem`; the Fleet in a window of its own is a second tab, `thePaneIsOpenInOneWindowAtATime` | fleet-wide, pane | Cmd-3: its web form is G then F, W5's, and `nav-fleet` stands for it. The desktop projects alone |
+| 17 | `row17NothingOfTheFleetIsInAnyStore` | fleet | |
+
+The tests of the phase's last task, which hold the plan's five review
+focuses in a browser where the unit tests hold them in core:
+
+| Test | Spec | What it holds | Projects |
+|---|---|---|---|
+| `row5AnUnreachableHostGreysItsRowsAtOnce` | fleet-stale | S10.4: `dev-remote` set unreachable: within 90 s both its rows read `unreachable`, and at that same sight each is grey under the word `Unreachable`, hera's reason `dev-remote unreachable since` its time and `as of` its time, its last line grey with it and with no `as of` of its own, and the Fleet's line holds `dev-remote unreachable` and an age; within reach again, neither row is grey | all four |
+| `row6MailPausedShowsInTheHeader` | fleet-stale | C10.2: the first host's `mail_paused` set in hera's snapshot on its way to the page: the Fleet's line holds `mail paused on hera` within 35 s; and with nothing changed on the way, after `dev-fleet set --mail paused=true`, within 330 s | all four; hera's own reading in `chromium-desktop` |
+| `row7AQuietFleetAgesAndAStoppedGatewayGreysEverythingAtNinetySeconds` | fleet-stale | the plan's Review Focus 2: left alone for 70 s while hera answers, no row of a host in reach is grey, the snapshot is not old, and `dev-idle`'s age, of a last activity that the test serves in each snapshot, half a minute before it began, reads a later minute than it did; the gateway stopped, the freshness line reads `Offline \u00B7 last synced` with the rows still drawn, and within 125 s of the stop the list is old, the Fleet's line begins `as of` its time, every session's, conductor's and topic's row is grey, and the list draws no line of its own; the gateway let go on, the page is live, the snapshot fresh and, by the page's next read of it at the latest, `dev-idle`'s row not grey. The stop writes no line to the console | all four |
+| `thePaneIsOpenInOneWindowAtATime` | pane | 7.8 and the plan's Review Focus 3, in two tabs of one device: the first reads `dev-menu`'s pane, and the second, at the same pane, draws `The pane is open in another window.` with `Show it here` and no text; over 12 s the second makes no read and the first from four to seven, none answered 429; Show it here moves the reading within 5 s, and over the next 12 s the first makes none; the second gone, the first still draws the line and reads nothing until its own Show it here; over the whole test at most one read met a hand-over's second | all four |
+| `aHiddenTabPollsNoPane` | pane | a hidden page is covered, its view is `away` with no text, and over 6 s it begins no read of the pane; shown again it reads within 5 s, and Copy, offered before the hide, is offered again once the pane on top has read the fleet anew, which in one column no other view does | all four |
+| `aReloadOnAPaneIsServedItsFirstRead` | pane | the page is loaded again on `dev-menu`'s pane straight after hera answered a read of it: the new page asks for the pane no sooner than the hand-over's 1,250 ms after the load began, and hera served every read of the pane before and after the load | all four |
+| `theArrowsScrollAFocusedPaneAndNotTheListBesideIt` | pane | in a window 480 CSS pixels tall, with the pane beside the Fleet's list and its box focused: the page leaves Up to the browser, the list's selected row and the focus stay where they were, and Shift-Space scrolls the box back by a page; in Chromium Up itself scrolls the box by a line | desktop |
+| `copyGivesTheAttachCommand` | pane | Copy on `dev-menu`'s pane writes `agent-deck session attach` and its id to the clipboard, and on `dev-remote-shell`'s, opened by P on its selected row beside the list and by the detail's Pane in one column, `ssh -t dev-remote agent-deck session attach` and its id; the second pane, opened straight after the first was left, is read before it is left, and hera served every read of both | all four |
+| `thePaneScrollsInItsOwnBoxAndOpensAtItsFoot` | pane | in a window 480 CSS pixels tall the pane's text is taller than its box, and the box stands within 2 pixels of its foot; the text's `white-space` is `pre` and it can be selected; the document is no wider than the window; and the pane's screen holds no field | all four |
+| `row16TheWideFleetWithAKeyboard` | fleet-wide | S11: the layout of three panes; the sidebar's four entries, each of which brings its section's heading into view and gives it the focus; J, J, K over the rows, and a key held down with its repeats moves one row; Return and O each open the selected row's screen beside the list with the selection kept, and two rows opened are two entries of the history (E11); by status the run's rows stand in C3.8's precedence, by last activity newest first by what hera served, and by host the hosts' sections are back; with `dev-prose`'s detail open, P opens its pane, Escape returns, and C asks hera for its chat, once. The order by last activity is the exact order of times the test serves in each snapshot, a minute apart and none for one session of the run, which stands last, and is first held to be neither the order by status nor the one by host | desktop |
+| `theInspectorFollowsTheSelectedItem` | fleet-wide | S11: I shows the inspector and its button says so; J pressed three times within 600 ms over the stream, read off the page's own record of the inspected session: each session the selection passed was left within the inspector's second, and hera was asked for the one it rested on and for no other; `dev-menu`'s item opened, the status line stands at once, and within 4 s the word and the reason are what hera served, the last response and the pane's text are drawn; P shows the pane in the detail, the inspector draws none, and over 8 s the page makes from three to five reads of it, one view's; Escape gives the inspector its pane back; no button beside the Fleet; beside a chat the button stands in the chat's bar, pressed; I again hides the inspector; and at 900 CSS pixels wide, and at 1,435, a pixel under the room the inspector needs, there is no button, and I changes nothing: back at the project's 1,440 the switch is as it was left | desktop |
+| `theArrowsStayInTheInspectorsPaneWhileItsBoxHasTheFocus` | fleet-wide | with the inspector's pane box focused: on the stream, with the selection on `dev-menu`'s question, Down, Up and Down leave the selected row and the session the inspector shows as they were, a second on; and on that item, once its wait is over, in a window short enough that the pane's text is taller than the inspector's box, Up and then Down each leave the item in front, a second on, and in Chromium one of the two scrolls the box | desktop |
+| `cActsOnlyOnASelectedRowJohnSeesAndFromTheRowThatHasTheFocus` | fleet-wide | in a window 480 CSS pixels tall, with no detail open: `dev-prose`'s row selected by J and the list then scrolled until the row is out of its box, C asks hera for nothing and brings the row back, selected and focused; C again asks once for that session's chat; and with the focus put on `conductor-dev-ops`'s row, that row is the selected one and C asks for its session's chat | desktop |
+| `escapeInTheSearchClearsItThenLeavesItAndOnlyThenGoesBack` | fleet-wide | with `dev-prose`'s detail beside the list and words typed in the search: Escape empties the field, which keeps the focus; Escape again leaves the field; the detail stands through both, and a third Escape goes back from it | desktop |
+| `aPhoneHasNoInspectorAndNoSort` | fleet-wide | in one column the inspector's button, the inspector and the table's sort are absent on the stream, where I does nothing, on an item and on the Fleet | phone |
+| `backInOneColumnReturnsToTheRowJohnOpened` | fleet | the list's last session's row brought on screen, so that the list stands below its top, and opened: after the detail's own way back the row is in the viewport, selected, and the list is not at its top; and the same through the detail's Pane, the pane's way back and the detail's | phone |
+| `aDoubleClickOnALowRowOpensItsDetailAndNoChat` | fleet-detail | a double click at a point that is on a session's row of the list and, once that row's detail is drawn, on the foot's Chat: the detail of that session opens, Chat takes a press within a second, hera is asked for no chat, and the page stands on the detail at `/fleet` | phone |
+| `aPositronSessionsDetailAndPaneLeaveNothingBehind` | positron | P9 for a session's detail and its pane, the plan's Review Focus 5, on `dev-positron`: the detail and the pane are titled `Positron item`; the pane's entry of the history holds the session's id and the client's word `pane` alone; after a reload on the pane the title reads so before any text shows; with the text read again, nothing the page keeps holds the session's title, the head of its last response's first block or a line of its pane that the page drew, under the address `/fleet`; hidden, the page is covered and the pane's text is gone, and shown again the view passes through `away` to `reading`, the text read anew; back on the detail, hidden and shown, the last response is absent until the detail is read again | all four |
+| `hostilePaneTextIsDrawnAsTextAndThePageStillAnswers` | hostile | P1 and the plan's Review Focus 4, on hera's own answer to each read of `dev-menu`'s pane with the hostile text as the pane's: markup, an escape sequence, a link that would run code, and one line of two million characters: the `pre` holds one text and no element; the markup and the link are their characters, the escape character is U+FFFD before its letters, and the text is cut, of no more than 1,002,000 characters; nothing ran; a click on Copy is taken and handled within 2 s; and the guard's lists are empty | all four |
+| `aHostileTitleReasonAndLastResponseAreDrawnAsText` | hostile | P1 and P3 on the dashboard: markup as the title and as hera's reason of the snapshot's first session that has a row of its own is exactly those characters on its row, the Fleet draws no picture, and the page's title stays the Inbox's; that session's last response as W2's hostile context, in Markdown, is drawn in the parser's elements alone, with exactly three links and no handler, and nothing ran | all four |
+
+What the specs of the last task found of the page, of hera and of the
+fleet, and what they leave:
+
+- **A pane opened within a second of another view's last read was
+  answered 429 once, and in one tab no longer is.** hera gives a device
+  one capture of a pane a second (`PANE_GAP_PER_MINUTE` of
+  `gateway/agent_inbox/limits.py`), and a view that found the lock `pane`
+  free read at once, however lately another view had read: the lease
+  handed on the hand-over's second only under a hold that passed from view
+  to view, to a take-over, and to an asking made in the very turn in which
+  the tab let the lock go. So one pane left and another opened inside a
+  second, in one tab, met hera's 429: seen in the first runs of
+  `pane.spec.ts` and `fleet-wide.spec.ts` in `chromium-desktop`, in Copy's
+  case, whose second pane is opened straight after the first was left,
+  and in the inspector's, as P gave the detail the pane that the inspector
+  showed, the inspector's view going in the drawing and the detail's
+  taking the pane in an effect after it. The pane's model waited the
+  second out with nothing shown and read again, so John lost a second and
+  saw no line, and the browser wrote its line for the 429 to the console.
+  It is mended in the lease (`src/core/side/paneLease.ts`, the rule its
+  head states): a tab remembers when it last let the lock go, and a view
+  granted a free lock within a second of that moment waits the hand-over's
+  second before its first read, as a view under a hold handed on does. The
+  cases are `aViewerThatEntersWithinTheGapOfItsTabsLettingGoWaitsOutItsRest`
+  and `aScreenClosedAndAnotherShownAMomentLaterNeverReadsWithinTheSecond`
+  of `test/core/side/paneLease.test.ts`; and Copy's test and the
+  inspector's each hold that hera served every read of a pane their page
+  made, the second pane's first read and the detail's among them, which
+  both failed, on a 429, with the lease's memory taken out. No test but
+  the two-window one allows a 429: its hand-overs wait their time and
+  are held to at most one read that met it (E35), its first twelve seconds
+  to none. The fix wave gave the wait its margin and made it the rest of
+  the gap where the lock was free (above, "W4's fix wave", P1).
+- **What a tab cannot know is another window's read; a page just loaded
+  now knows enough.** A tab that did not hold the lock knows nothing of
+  the view that did, nothing is kept for a tab but in its memory, and the
+  tabs tell each other nothing but the take. As the phase's tasks left it,
+  a page just loaded read a pane at once, as after a reload on a pane,
+  and the specs stepped round it: each test that opened a pane as its
+  first act let hera's second pass first, and the Positron test let the
+  reloaded page's read, which it holds back, through a second later. The
+  fix wave mended it in the lease (P1): a lease counts its own making as a
+  letting go, so a page asks for its first pane no sooner than the
+  hand-over's 1,250 ms after it was loaded, the page before it having read
+  no later than that, at the price of that wait with nothing shown after a
+  reload on a pane. The timed waits are out of the specs; the Positron
+  test still holds the reloaded page's read back, for its title's clause
+  alone, and lets it go as it stands; and
+  `aReloadOnAPaneIsServedItsFirstRead` holds that hera serves a reloaded
+  page's first read. What is left is a window that opens a pane within the
+  gap of ANOTHER window's last read: it reads at once and may meet hera's
+  429 once, waited out with nothing shown, which the two-window test alone
+  allows, once.
+- **A stopped gateway writes nothing to the console.** The page gives up
+  each call that hera does not answer, at its own time, and neither engine
+  writes a line for a request that its page ended: row 7 holds the count
+  at none.
+- **hera reads its mail's pause every five minutes, from its start.** Row
+  6's real run saw the pause some four and a half minutes after it was
+  set, the gateway having started half a minute before, and the test took
+  five minutes; after it `restoreFleet` clears the pause, which hera reads
+  within five minutes more. So in `chromium-desktop` the files after
+  `fleet-stale.spec.ts` may still read `mail paused on hera` in the
+  Fleet's line, which every spec holds at its start alone.
+- **A remote is listed once a minute.** Row 5 took two minutes in each
+  project: `dev-remote` read unreachable and came back each within the
+  90 s the row allows, and its two rows keep their last lines while it is
+  out of reach, a doing line and a said line, grey with their rows.
+- **A session with no pane of its own answers a read of its pane with its
+  last response** (the contracts, "The development fleet and the
+  dashboard"), on hera and on `dev-remote`: so `dev-remote-shell`'s pane
+  is read, 200, while its host is in reach, and Copy's case asserts
+  nothing of what it shows.
+- **The inspector's record is read off the page.** The selection moves at
+  a key and the inspector follows a drawing later, so a poll of the test's
+  would miss a session it only passed: the page notes, at each change of
+  its document, which session the inspector says it shows and when, and
+  the test reads that list once the selection has rested. The presses are
+  a quarter of a second apart, three within 600 ms: pressed with nothing
+  between them, an inspector that asked hera at each move of the selection
+  asked for nothing either, its view of each session gone before its read
+  began, and the case could not fail. Were the presses ever a second
+  apart, on a machine too loaded to make them in time, the case would say
+  so and fail, never pass.
+- **Five of the cases were seen red against a fault planted in the client,
+  each taken out again**, in `chromium-desktop`: the hostile pane's, with
+  the escape character left as it is (the mark before `[31mred` missing);
+  row 16's, with a key's automatic repeat acted on (the held J moved past
+  the second row); the inspector's, with no rest before a session's detail
+  is asked for (hera was asked for both sessions the selection passed);
+  row 5's, with a session of an unreachable host left to its listing's age
+  (its row not grey at the sight of `unreachable`); and the hidden tab's,
+  with the pane's screen told that it is shown while the page is hidden
+  (four reads in the six seconds).
+- **What is searched for in what the page keeps of a Positron session.**
+  The session's title; the head of its last response's first block, 40
+  characters, since a stored response would hold its blocks apart and
+  Markdown draws them with nothing between; and each line of its pane that
+  the page itself drew, of ten characters or more, without what the pane's
+  program draws before a line. A text of ten characters or more is
+  searched for as JSON writes it, and a shorter one, as a reply of one
+  word, as a whole string.
+
+**A whole run with W4 in it.** W4's own whole run is the coordinator's to
+make, after this phase's last task and its fix wave (above, "The whole
+runs"). Read from the specs as the fix wave leaves them, W4 adds 160 tests
+to a whole run's count and 21 to its skipped: in each project four of
+`fleetHarness`, eleven of `fleet`, six of `fleet-detail`, three of
+`fleet-stale`, six of `pane`, six of `fleet-wide`, one more of `positron`,
+two more of `hostile` and one more of `zz-steward`. A desktop project skips
+one of `fleet` (the way back in one column), one of `fleet-detail` (the
+double click on a low row) and one of `fleet-wide` (the phone's); a phone
+project skips one of `pane` (the arrows) and five of `fleet-wide`; and the
+one of `zz-steward` runs in `chromium-desktop` alone. By the times their own runs took, each on a
+gateway and a fleet of its own, with other work on the machine: `fleet`
+some four minutes and `fleet-detail` under one, each timed in
+`chromium-desktop` alone; `fleet-stale` under five in each project and
+close to ten in `chromium-desktop`, where row 6 waits for hera's own
+reading; `pane` under a minute; `fleet-wide` half a minute in a desktop
+project; and the rest seconds. That is some eleven minutes a project and
+sixteen in `chromium-desktop`, close to fifty minutes over the four, on top
+of the three phases before it. The fix wave's cases add under a minute to a
+project: by its own runs, one file and one project at a time, `pane` took
+some 85 s, `fleet-wide` under a minute in a desktop project and
+`fleet-detail` some 80 s, and row 7 of `fleet-stale` some three minutes by
+itself, half a minute of it the wait for the page's next snapshot.
+
+Of hera's typed operations W4's files make three in each project, twelve
+in a whole run, each undone inside its hold on a device of its own: the
+answer to `dev-menu`'s menu on its session's detail, and the steward's
+Digest and letter on its detail. The last task's files make none: opening
+a chat is no typed operation, and nothing of theirs is written into one.
+What they leave standing in the fleet: the chat of `dev-prose`, opened
+again and written nothing into; the chat of `dev-positron`, which row 9
+opens again; a chat for `conductor-dev-ops`, which row 13 MAKES where
+there was none and the test of C in `fleet-wide` opens again, an item of
+hera's store, so that it outlives a reset of the fleet; `dev-menu`'s open
+menu, asked for and not answered; `dev-permission`'s dialog, which row 15
+opens and leaves open; and, in `chromium-desktop`, hera's reading of its
+mail's pause for up to five minutes. Every set of the fleet is put back in
+a `finally`, before anything in it is awaited, and the gateway that row 7
+stops is let go on in one.
+
+### What W4 leaves
+
+By the plan that takes each (the plan's Appendix B, and what the pre-flight
+parked by name):
+
+- **W5.** The palette's list of sessions and `G` then `F`; `/` as the key
+  that reaches the Fleet's search; the key map's sheet, which names I and
+  the Fleet's keys; the device list and the router review, which share
+  the Swift's `Side/` directory; and Health's three failure lines of the
+  fleet's readers beside their sources, whose member `lines.ts` holds.
+- **What the fix wave parked,** each under the name its ruling gave it.
+  For the gateway: `one held Digest for a steward`, a second Digest
+  posted while a hold of that steward's waits, as from a second window or
+  device, which one tab's flow cannot refuse. For W5, with `G` then `F`:
+  the Fleet's entry of the navigation does nothing while a detail or a
+  pane stands on `/fleet`. For John: a word that Copy worked or failed
+  (X16). And for W7: `the item's own More and Drop take a second press
+  once the first's 202 lands`; `a detail's Positron panels served from the
+  session's text cache`, each of which costs one whole read at each mount
+  and after each purge today; `the Fleet's list keeps its scroll offset
+  across a purge, and with no row selected`; a detail's Markdown parsed
+  again at every tick of the fleet's clock; `the pane's screen names its
+  session`; the bookkeeping that still lives in hooks, the rows the
+  observer counts and the focus's way back, moved to core with unit
+  cases; the idle line on a pane, a detail and the inspector after an
+  idle purge; a tab that comes to the front before the tab it replaced
+  has let the lock go, which draws the other-window line with no other
+  window, to be measured first in two real tabs; the page's title while
+  the inspector shows a Positron session; and a failure's line that stays
+  on a pane under the other-window line.
+- **W7, the parity pass.** Every row of the ledger that this phase left
+  `part`, beyond what W5 owes; the dashboard's run recorded against
+  staging; and each of these, parked by name with what would bring it
+  forward:
+  - A row of a list beside a detail replaces that detail's entry of the
+    history, for the stream's list and the Fleet's alike: every open
+    pushes today, and the same row opened twice writes one entry. Brought
+    forward by John's report of Back stepping through many details.
+  - Digest as a button on a steward's row of the Fleet's list, with a wait
+    of its own by place. Brought forward by John asking for it.
+  - On a detail's panel, More options, a steward's More and Drop, Not a
+    question, Chat about this and No, then chat, and the steward's letter
+    sheet, its Reply with a condition: the bar draws no control for any of
+    them there, as on a question pinned over a chat's composer (above,
+    "What W3 leaves"), and they were not taken on a detail's panel either.
+    The item's own screen has them all, and the panel's title opens it.
+  - Under 700 the freshness line, the notice and a failed pairing's line
+    stand in flow above a detail's panels, as above the chat's list.
+  - A browser case with the stopped clock for a detail's wait, a panel's
+    option and Digest taking no tap for the settle time after the panels
+    changed; unit tests in core hold it.
+  - Rows of `SCREENS` in `e2e/support/look.ts`, and states of the gallery,
+    for the session's detail, the steward's, the topic, the pane and the
+    inspector.
+  - The answering keys of the stream's list, the digits, Y, N and E, while
+    a session's or a steward's detail, a topic or a pane covers the item
+    beside it: they do nothing there, which costs one Escape.
+  - The key I on a chat.
+  - A reader that takes pane text with a lone surrogate in it: such a
+    pane reads the offline line at every poll today. Brought forward by the
+    first pane in real use that reads Offline while hera is Live.
+  - A hold's frame adopting a Digest whose 202 was lost. Brought forward
+    by John's report of a Digest he could not undo.
+  - The Fleet's own line and the frame's freshness line as one line, if
+    John prefers C10.2's single line once he has seen the two.
+  - The two-window case of the pane without its one tolerated 429: a
+    window that opens a pane within hera's gap of another window's last
+    read reads at once (above, "What a tab cannot know is another
+    window's read"). The page just loaded, parked here with it by the
+    phase's tasks, is mended (P1).
+  - The composer growing, and text zoom, moving a detail's panels; and a
+    run's sticky heading covering a row that the keys count as in view on
+    the Fleet's list, as parked for the stream.
+  - A chat under a pane, a session's or a steward's detail or a topic
+    keeping its model, its list's place and a Positron chat's typed text:
+    it is unmounted under a covering screen today and made anew at the
+    return.
+  - Next, Done for now and J in a chat opened from the Fleet or from a
+    detail go on to the stream's next item, and not back to the Fleet;
+    Back and Escape return there.
+
+And what the phase found and did not settle, each recorded where it was
+found: the 429 of a pane read by a window that cannot know of another
+window's read before it (above); and that the steward's question is asked once for each fleet, so
+that its answer applied is seen on a detail in no browser but as the
+decision it left, in one project.
+
+### John's row on staging
+
+The design's section 13 ends each phase with one row that John runs
+himself, against staging; this is W4's, in five steps, the first three on
+his phone and the last two in the Mac's browser. It is run once
+`inbox-dev.hera.lan` fronts the build session's development gateway and
+its fixture fleet, each browser paired as W2's row has it. No test opens
+the staging name, and what he finds wrong is fixed in the next phase.
+
+| Row | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| 1 | On the phone, open the Fleet from the navigation | The freshness line reads Live, the sections stand under it, Needs you first, and a session's row shows its last line, what it said or what it does | | |
+| 2 | Open `dev-menu`'s detail from its row, and its pane by Pane; pan the pane sideways with a finger; tap Copy | The pane's text is at its foot, it pans sideways inside its box while the page stays still, and Copy puts `agent-deck session attach` and the session's id on the clipboard | | |
+| 3 | Lock the phone, and unlock it | The cover showed over the page as it came back, and the Fleet reads again: its rows return, their last lines a moment after them | | |
+| 4 | In the Mac's browser at full width, open the Fleet, press the Status head of the table, then open the Inbox and press I | The three columns, the sidebar's four entries under Fleet, the sessions under the hosts as one run sorted by status, the most urgent word first and Stopped last, and on the Inbox the inspector as a fourth pane | | |
+| 5 | Open `dev-menu`'s pane in the Mac's browser, and the same pane in a second window; press `Show it here` in the second | The second window reads `The pane is open in another window.` and shows no text until `Show it here`, after which it shows the pane and the first window reads the line | | |
 
 ## Spikes
 

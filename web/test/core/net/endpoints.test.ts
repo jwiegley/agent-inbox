@@ -3,15 +3,18 @@
 // C3.4): what goes to hera, byte for byte, under which key, with which
 // journal id, and how the answer is read. A test under a Swift
 // test's name is that test translated, from the file its block names; the
-// others are this client's own. No test reaches a network: where a call is
-// made, fetch is the scripted stand-in.
+// others are this client's own. The fleet's six calls have their own cases in
+// fleetEndpoints.test.ts and, here, their rows in the Swift's table of every
+// call. No test reaches a network: where a call is made, fetch is the
+// scripted stand-in.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import {
-  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, cancelHold, chatDone, chatMessages, drop, heldChat, heldChatBody, markRead, markReadBatch, more,
-  openChat, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, startChat,
+  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, cancelHold, chatDone, chatMessages, drop, fleet, heldChat, heldChatBody, markRead, markReadBatch, more,
+  openChat, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, sessionDetail, sessionsRead, startChat,
+  stewardDetail, typeDigest,
 } from "../../../src/core/net/endpoints";
 import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src/core/net/endpoints";
 import { utf8 } from "../../../src/core/wire/hex";
@@ -452,13 +455,15 @@ describe("DialogWireContractTests.swift", () => {
 });
 
 describe("GatewayClientContractTests.swift", () => {
-  // The rows of W2's thirteen calls and of W3's five chat calls. The Swift's
-  // column of what may be sent again has none here, as in client.test.ts; and
-  // its table has no row for a Reply, a held Chat or the read by a tag, which
-  // are this client's own. Of the chat calls: a page of messages always names
-  // its limit here, where the Swift's second row names none; and a Send again
-  // is journalled as a message, the kind its new id is of, where the Swift
-  // has a kind `resend`.
+  // The rows of W2's thirteen calls, of W3's five chat calls and of W4's six
+  // fleet calls. The Swift's column of what may be sent again has none here,
+  // as in client.test.ts; and its table has no row for a Reply, a held Chat or
+  // the read by a tag, which are this client's own. Of the chat calls: a page
+  // of messages always names its limit here, where the Swift's second row
+  // names none; and a Send again is journalled as a message, the kind its new
+  // id is of, where the Swift has a kind `resend`. Of the fleet's calls the
+  // Swift's table has the Digest, the snapshot and the pane; the rows of the
+  // on-screen read, a session's detail and a steward's are this client's own.
   it("everyCallOfC31", () => {
     const digest = "a".repeat(64);
     const MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", RESEND_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
@@ -495,6 +500,12 @@ describe("GatewayClientContractTests.swift", () => {
       [shape(resendMessage(CHAT, MESSAGE_ID, { resend_id: RESEND_ID, hold_ms: 3000, shown_message_id: null }, RESEND_ID)),
         "POST /v1/chats/chat:48d63b54-1793914207/messages/" + MESSAGE_ID + '/resend {"hold_ms":3000,"resend_id":"' + RESEND_ID
         + '","shown_message_id":null} sig journal message ' + RESEND_ID],
+      [shape(typeDigest("nix-steward", 3000)), 'POST /v1/stewards/nix-steward/digest {"hold_ms":3000} sig'],
+      [shape(fleet()), "GET /v1/fleet sig"],
+      [shape(pane("48d63b54-1793914207")), "GET /v1/sessions/48d63b54-1793914207/pane sig"],
+      [shape(sessionsRead(["7f6e5d4c-1794002400", "48d63b54-1793914207"])), "GET /v1/sessions?ids=7f6e5d4c-1794002400,48d63b54-1793914207 sig"],
+      [shape(sessionDetail("48d63b54-1793914207")), "GET /v1/sessions/48d63b54-1793914207 sig"],
+      [shape(stewardDetail("nix-steward", true)), "GET /v1/stewards/nix-steward?digest=1 sig"],
     ];
     for (const [made, expected] of calls) expect(made).toBe(expected);
   });

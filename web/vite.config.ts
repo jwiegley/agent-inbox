@@ -70,6 +70,13 @@ export default defineConfig(({ command, mode }) => {
       environment: "node",
       include: ["test/**/*.test.ts"],
       testTimeout: 20000,
+      // Four workers, by the configuration and not by a flag (ruling P4 of
+      // W4's fix wave): at Vitest's default count, one for each core, the
+      // suite starves on a loaded machine and fails by 20 s timeouts, 1 to 7
+      // a run and different tests each time; at four it passes whole. So
+      // `npm test` says what the code is. The limit above is not raised to
+      // hide a starved test: one that times out is run again alone and named.
+      maxWorkers: 4,
     },
   };
 });

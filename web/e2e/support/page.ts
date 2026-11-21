@@ -404,14 +404,16 @@ export function answersOf(row: Locator): Locator {
   return row.locator('[data-testid="row-action"][data-action^="answer:"]');
 }
 
-// Back to the stream by the screen's own way back, from whichever screen
-// stands: an item's (`item`, `item-back`); a chat's, which has a screen of
-// its own with its own way back since W3 (`chat`, `chat-back`), where the
-// pass came to a chat; or a screen that a later plan fills, the pane's or
-// the session's (`later`, `later-back`). None of the three stands after it.
+// Back to the stream by the screen's own way back, from whichever of the
+// two screens a pass stands on: an item's (`item`, `item-back`), or a
+// chat's, which has a screen of its own with its own way back since W3
+// (`chat`, `chat-back`), where the pass came to a chat. Neither stands after
+// it. A pane or a session's detail pushed over an item is no screen of the
+// pass: its own way back (`pane-back`, `detail-back`) returns to the item
+// under it, and a test goes that way first.
 export async function backToTheStream(page: Page): Promise<void> {
-  await page.getByTestId("item-back").or(page.getByTestId("later-back")).or(page.getByTestId("chat-back")).click();
-  await expect(page.getByTestId("item").or(page.getByTestId("later")).or(page.getByTestId("chat"))).toHaveCount(0);
+  await page.getByTestId("item-back").or(page.getByTestId("chat-back")).click();
+  await expect(page.getByTestId("item").or(page.getByTestId("chat"))).toHaveCount(0);
   await expect(page.getByTestId("stream")).toBeVisible();
 }
 

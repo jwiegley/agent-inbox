@@ -28,6 +28,7 @@ import "./styles/base.css";
 import "./styles/chat.css";
 import "./styles/stream.css";
 import "./styles/item.css";
+import "./styles/side.css";
 import { App } from "./ui/App";
 import { browserThemePort } from "./ui/theme";
 

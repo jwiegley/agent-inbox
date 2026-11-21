@@ -120,6 +120,18 @@ export function pushScreen(history: HistoryPort, route: Route, state: JsonValue)
   history.pushState(cleanHistoryState(state), "", routePath(route));
 }
 
+// Whether `state` (as cleanHistoryState gave it) is one of a screen pushed
+// over another: the pane or a session's detail, which the client's word
+// names (`view`), a steward's detail (`steward`) or a topic (`topic`). The
+// page writes such a state only by a push, over an item's screen or over the
+// Fleet's list, so an entry that holds one has the page's own entry under it.
+// An item's id is no such sign, being a row's own open; nor is a session's id
+// with no word for its screen, where a chat was opened from, or a screen's
+// own number.
+export function pushedOver(state: HistoryState): boolean {
+  return state.view !== undefined || state.steward !== undefined || state.topic !== undefined;
+}
+
 // What a push of the screen `to` with `state` comes to, on a page whose route
 // is `shown` and whose entry in front holds `entry` (as cleanHistoryState
 // gave it): whether a new entry is written, and whether the item's screen
@@ -131,9 +143,8 @@ export function pushScreen(history: HistoryPort, route: Route, state: JsonValue)
 // while no item's screen has said). So a push to the path already shown is
 // one of four things:
 //
-// - a screen pushed over the item, where the state names one by the client's
-//   word (`view`): a new entry at the same path, as the item's own Pane
-//   button writes;
+// - a screen pushed over the item, where the state names one (pushedOver):
+//   a new entry at the same path, as the item's own Pane button writes;
 // - that very screen while it is already in front, as Open pane chosen from
 //   the row's menu while the item's pane is pushed over it: no second entry,
 //   or Back would have to be pressed twice. It is the very screen where the
@@ -147,12 +158,21 @@ export function pushScreen(history: HistoryPort, route: Route, state: JsonValue)
 //
 // A push to any other path is a new entry, and the screen it names makes its
 // own pass.
+//
+// The same holds at every path, the Fleet's among them: a row of the Fleet's
+// list pushes its session's detail, its steward's or its topic at the
+// Fleet's own path, each a state of a pushed screen (pushedOver) and so an
+// entry, and the same row opened twice is one. A steward's detail and a topic
+// are named by the steward's name and the topic's with no word beside them,
+// so the very screen is the one whose entry names the same view, item,
+// session, steward and topic.
 export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag: string | null } | null, entry: HistoryState): { entry: boolean; newPass: boolean } {
   if (routePath(to) !== routePath(shown)) return { entry: true, newPass: false };
   const movedOn = to.name === "item" && front !== null && front.tag !== to.tag;
   const over = cleanHistoryState(state);
-  const inFront = over.view === entry.view && over.item_id === entry.item_id && over.session_id === entry.session_id;
-  return { entry: over.view !== undefined && !inFront, newPass: movedOn };
+  const inFront = over.view === entry.view && over.item_id === entry.item_id && over.session_id === entry.session_id
+    && over.steward === entry.steward && over.topic === entry.topic;
+  return { entry: pushedOver(over) && !inFront, newPass: movedOn };
 }
 
 // The way back from an item's screen, by what its entry's state holds
@@ -169,12 +189,13 @@ export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag
 //
 // The two are told apart by the state alone, with no count kept beside the
 // history, which a reload would lose: every push of a screen on an item's
-// route writes the id of its item or the word of the screen pushed over it
-// (`item_id`, `view`), and an entry the browser made by loading the address
-// holds neither. A pushed entry keeps its state through a reload, and its
-// entries before it, so it still goes back.
+// route writes the id of its item or what names the screen pushed over it
+// (`item_id`; pushedOver), and an entry the browser made by loading the
+// address holds neither. A pushed entry keeps its state through a reload,
+// and its entries before it, so it still goes back. A screen pushed over the
+// Fleet's list goes back the same way, by the same sign.
 export function wayBack(state: HistoryState): "back" | "stream" {
-  return state.item_id !== undefined || state.view !== undefined ? "back" : "stream";
+  return state.item_id !== undefined || pushedOver(state) ? "back" : "stream";
 }
 
 // The entry in place at `pathname` alone: a query or a fragment, the page's

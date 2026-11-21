@@ -1,5 +1,6 @@
 // What the page's one key listener reads of the browser (the design, section
 // 8): a key event as the key map's press, whether a field has the focus,
+// whether a region that scrolls by the keys has it (scrollHasFocus),
 // whether a press is the focused control's own, what the listener does with
 // a press (keyStep, and keyDown for the whole of it), what a screen in front
 // gives the listener to hand its actions to (KeyTaker, takerOf), and which
@@ -11,8 +12,19 @@
 // its own under way (itemScreenKey). A chat's screen stands in the item's
 // screen's place: the detail's one taker hands the chat its keys while it
 // stands (detailTaker), each to the hand of the chat's own control (chatKey).
-import { keyAction } from "../core/app/keyMap";
+// The Fleet's list takes the keys of the Fleet's route, each effect of a key
+// going to the hand of what the list already does (fleetKey), and a side
+// screen pushed over another, a session's detail, a steward's, a topic or
+// the pane, holds its own in one column and shares them with the list beside
+// it from 700 (frontOf's fourth argument, sideKey). The inspector's key is
+// no screen's: the listener takes it itself (inspectorKey).
+import { SCROLL_REGION, keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyPress } from "../core/app/keyMap";
+import type { Layout } from "../core/app/layout";
+import type { FleetKeyEffect } from "../core/side/keys";
+import type { SideScreen } from "../core/side/screens";
+import type { FleetRowTarget } from "../core/side/sections";
+import type { FleetShown } from "../core/side/shown";
 
 // The press a `keydown` event is, under the key map's names: its key, the
 // four modifiers, the keyboard's automatic repeat, and whether the key is a
@@ -27,6 +39,22 @@ export function pressOf(event: { key: string; metaKey: boolean; ctrlKey: boolean
 export function fieldHasFocus(active: { tagName: string; isContentEditable?: boolean } | null): boolean {
   if (active === null) return false;
   return active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable === true;
+}
+
+// What the listener reads of the document's active element: its tag, whether
+// its content can be edited, and the nearest element about it, itself among
+// them, that a selector names.
+export interface ActiveElement { tagName: string; isContentEditable?: boolean; closest?: (selector: string) => unknown }
+
+// Whether what has the focus is, or stands in, a region of the page that
+// scrolls by the keys (core's SCROLL_REGION): a pane's box, on the pane's
+// screen and in the inspector alike. The arrows and Space are then that
+// region's (core/app/keyMap.ts). `active` is the document's active element;
+// one that cannot be asked for what stands about it is in none.
+export function scrollHasFocus(active: ActiveElement | null): boolean {
+  if (active === null || typeof active.closest !== "function") return false;
+  const region = active.closest(SCROLL_REGION);
+  return region !== null && region !== undefined;
 }
 
 // The elements Return and Space press where they have the focus.
@@ -55,7 +83,7 @@ export function pressesControl(active: { tagName: string } | null, press: KeyPre
 // key map, whether a sheet or a menu of its own is open over it, whether an
 // answer is armed on it, and, on a chat, whether its list of messages has
 // the focus, which then scrolls by the down arrow.
-export interface KeyFront { screen: "stream" | "item" | "chat"; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
+export interface KeyFront { screen: "stream" | "item" | "chat" | "fleet"; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
 
 // What the page's listener does with a press.
 //
@@ -77,7 +105,10 @@ export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; act
 // took the focus there.
 //
 // The key map is then asked, with its guards (a repeat, a text being
-// composed, a modifier, an open sheet, a focused field). Return and Space on
+// composed, a modifier, an open sheet, a focused field) and with whether a
+// region that scrolls by the keys has the focus, read off `active`: the
+// arrows and Space are then left to the browser, whatever screen is in
+// front, since the inspector's pane belongs to no taker. Return and Space on
 // a button, a link or a summary are then left to that control, with one
 // exception: while an answer is armed, Return confirms the armed option
 // whatever has the focus (S6.7), since the screen says `Return to confirm` of
@@ -88,11 +119,11 @@ export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; act
 // with Cmd or with Ctrl is never the control's own (pressesControl): under an
 // open sheet it is `send`, which the item's screen takes for the sheet's
 // Send, so that the press is kept from the focused letter or Cancel.
-export function keyStep(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFront | null): KeyStep {
+export function keyStep(active: ActiveElement | null, press: KeyPress, front: KeyFront | null): KeyStep {
   if (press.repeat && onControl(active, press)) return { type: "stop" };
   if (front === null) return { type: "leave" };
   const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed,
-    listFocused: front.listFocused === true });
+    listFocused: front.listFocused === true, scrollFocused: scrollHasFocus(active) });
   if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
   return action === null ? { type: "leave" } : { type: "hand", action };
 }
@@ -145,7 +176,26 @@ export function detailTaker(item: KeyTaker, chat: () => ChatTaker | null): KeyTa
 }
 
 // A screen that takes the keys, under the key map's name for it.
-export interface KeyFronted { screen: "stream" | "item" | "chat"; taker: KeyTaker }
+export interface KeyFronted { screen: "stream" | "item" | "chat" | "fleet"; taker: KeyTaker }
+
+// What the root hands frontOf of the Fleet and of the screens pushed over
+// another (S11): the taker of the Fleet's list and that of the side screen
+// on top, each null while its screen does not stand; the side screen the
+// entry in front names, null for none; and the layout.
+export interface SideTakers { fleet: KeyTaker | null; top: KeyTaker | null; screen: SideScreen | null; layout: Layout }
+
+// The actions that are a list's own beside a side screen: J, K, Return and O.
+const OF_THE_LIST: readonly KeyAction["type"][] = ["next", "previous", "open"];
+
+// The taker of a side screen that stands beside a list, from 700 (S11): J,
+// K, Return and O act on the list, `list`, and every other key of the
+// Fleet's column, C, P, Escape and Z among them, goes to the side screen,
+// `top`. Nothing stands over it and no answer is armed on it: the item the
+// side screen covers is handed no key. With no list beside it the side
+// screen takes its own keys alone.
+function besideASideScreen(list: KeyTaker | null, top: KeyTaker): KeyTaker {
+  return { sheetOpen: () => false, armed: () => false, act: (action) => (OF_THE_LIST.includes(action.type) ? list : top)?.act(action) === true };
+}
 
 // The screen in front, which takes the keys (section 8), on the route named
 // `route`; null where none does. `list` is the taker of the stream's screen
@@ -162,11 +212,60 @@ export interface KeyFronted { screen: "stream" | "item" | "chat"; taker: KeyTake
 // chat's screen that stands in the item's screen's place is in front as the
 // item's would be, under the key map's name for a chat. On every other route
 // no screen takes a key.
-export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null): KeyFronted | null {
+//
+// That is the whole of it while nothing of the Fleet is handed in. With
+// `side`, the Fleet's list and the side screens join, in this order (S11):
+//
+// 1. A screen whose own sheet or menu is open is in front: the side screen's
+//    before the item's or the chat's, and those before the list's, the
+//    Fleet's on its own route and the stream's on the stream's and an
+//    item's.
+// 2. Else, with a side screen on top whose own taker stands, on every route:
+//    in one column that screen, which holds its own keys; from 700 the
+//    Fleet's list on the Fleet's route, which says itself where C, P and
+//    Escape go, and on any other route the list beside the side screen with
+//    that screen (besideASideScreen). Each is in front under the key map's
+//    name for the Fleet, so that no key that answers an item is made while a
+//    side screen covers it.
+// 3. Else, on the Fleet's route, the Fleet's list: also under a side screen
+//    whose taker does not stand, as in the moment before it is drawn, so
+//    that Escape still goes back from it.
+// 4. Else as above, which under such a side screen is the screen it covers.
+export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null, side?: SideTakers): KeyFronted | null {
+  if (side !== undefined) {
+    const ofTheFleet = (taker: KeyTaker | null): KeyFronted | null => (taker === null ? null : { screen: "fleet", taker });
+    if (side.top !== null && side.top.sheetOpen()) return ofTheFleet(side.top);
+    // An item's or a chat's own open sheet is in front as it was: the rule below answers for it.
+    const itemsOwn = route === "item" && detail !== null && detail.sheetOpen();
+    if (!itemsOwn) {
+      const beside = route === "fleet" ? side.fleet : route === "stream" || route === "item" ? list : null;
+      if (beside !== null && beside.sheetOpen()) return { screen: route === "fleet" ? "fleet" : "stream", taker: beside };
+      if (side.screen !== null && side.top !== null) {
+        if (side.layout === "one") return ofTheFleet(side.top);
+        return ofTheFleet(route === "fleet" ? side.fleet : besideASideScreen(beside, side.top));
+      }
+      if (route === "fleet") return ofTheFleet(side.fleet);
+    }
+  }
   if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
   if (route !== "item") return null;
   if (list !== null && list.sheetOpen() && (detail === null || !detail.sheetOpen())) return { screen: "stream", taker: list };
   return detail === null ? null : { screen: detail.chat?.() === true ? "chat" : "item", taker: detail };
+}
+
+// The inspector's switch as the root hands it to the listener (S11; section
+// 8): whether the inspector is offered where the page stands, asked at each
+// press, and what turns the switch.
+export interface InspectorSwitch { offered: () => boolean; toggle: () => void }
+
+// The inspector's key, I, made where the key map makes it. It is the page's
+// and no screen's: where the inspector is offered its switch is turned and
+// the key is kept from the browser; elsewhere nothing is turned, and the key
+// is the browser's.
+export function inspectorKey(inspector: InspectorSwitch): boolean {
+  if (!inspector.offered()) return false;
+  inspector.toggle();
+  return true;
 }
 
 // The listener's whole step for `press`, made while `active` has the focus
@@ -174,10 +273,20 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
 // (keyStep), read with what that screen's taker says at this press, and the
 // action handed to the taker where there is one. It says whether the press is
 // to be kept from the browser: a press that is stopped, and one the screen
-// took.
-export function keyDown(active: { tagName: string; isContentEditable?: boolean } | null, press: KeyPress, front: KeyFronted | null): boolean {
+// took. With the inspector's switch handed in, `inspector`, the inspector's
+// key is taken here, before the screen in front is handed anything
+// (inspectorKey), and whether it is kept is the switch's to say alone. The
+// screen in front is then handed the key all the same: none takes it, and an
+// item's screen notes it as John's input, as it does every key (itemKey).
+// With no switch handed in, the key goes to that screen as any action does.
+export function keyDown(active: ActiveElement | null, press: KeyPress, front: KeyFronted | null, inspector?: InspectorSwitch): boolean {
   const step = keyStep(active, press, front === null ? null
     : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed(), listFocused: front.taker.listFocused?.() === true });
+  if (step.type === "hand" && step.action.type === "inspector" && inspector !== undefined) {
+    const kept = inspectorKey(inspector);
+    front?.taker.act(step.action);
+    return kept;
+  }
   return step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action));
 }
 
@@ -242,8 +351,8 @@ const PAGE = 0.9;
 //   sheet the focus is; the key is taken where a sheet with a Send is open,
 //   and is the browser's otherwise.
 //
-// `open` is the stream's and `sendAndNext` a chat's, and neither is taken
-// here.
+// `open` is the stream's and `sendAndNext` a chat's, and `inspector` is no
+// hand of an item's screen: none of the three is taken here.
 export function itemKey(action: KeyAction, hands: ItemHands): boolean {
   hands.input();
   switch (action.type) {
@@ -282,6 +391,7 @@ export function itemKey(action: KeyAction, hands: ItemHands): boolean {
       return hands.send();
     case "open":
     case "sendAndNext":
+    case "inspector":
       return false;
   }
 }
@@ -434,6 +544,116 @@ export function chatKey(action: KeyAction, state: ChatScreenState, hands: ChatHa
     case "escape":
       if (!hands.blur()) hands.back();
       return true;
+    default:
+      return false;
+  }
+}
+
+// What the Fleet's list does for its keys, each hand one thing the list
+// already does.
+export interface FleetHands {
+  // Selects the row, gives it the focus and brings it into view.
+  select: (target: FleetRowTarget) => void;
+  // Opens the row, as its control does.
+  open: (target: FleetRowTarget) => void;
+  // Asks for the chat with the session, or the steward's session, of `of`, and says whether it did: false where there is no session to chat with.
+  chat: (of: FleetShown) => boolean;
+  // Opens the pane of `of`'s session, and says whether it did: false where it has none.
+  pane: (of: FleetShown) => boolean;
+  // The way back from the screen on top.
+  back: () => void;
+  // Escape in the list's search field: clears its words where `clear`, and else takes the focus out of the field.
+  search: (clear: boolean) => void;
+  // The strip's Undo.
+  undo: () => void;
+}
+
+// What a key came to on the Fleet (core's fleetKeyEffect), done by the
+// list's `hands`; it says whether the key was taken.
+//
+// - select, open: the row is selected, or opened.
+// - chat, pane: the chat or the pane of the session John reads, and nothing,
+//   the key not taken, where there is none to open.
+// - back: the screen on top goes back.
+// - search: the search field is cleared, or left. The key is taken either
+//   way: the list does both itself, so that a browser's own clearing of a
+//   search field is not relied on, and the detail beside the list stands.
+// - undo: the strip's Undo.
+//
+// A key that came to nothing is not taken; nor is the inspector's, which is
+// not offered beside the Fleet, whose detail already shows the session.
+export function fleetKey(effect: FleetKeyEffect, hands: FleetHands): boolean {
+  if (effect === null) return false;
+  switch (effect.type) {
+    case "select":
+      hands.select(effect.target);
+      return true;
+    case "open":
+      hands.open(effect.target);
+      return true;
+    case "chat":
+      return hands.chat(effect.of);
+    case "pane":
+      return hands.pane(effect.of);
+    case "back":
+      hands.back();
+      return true;
+    case "search":
+      hands.search(effect.clear);
+      return true;
+    case "undo":
+      hands.undo();
+      return true;
+    case "inspector":
+      return false;
+  }
+}
+
+// What a side screen does for its keys, each hand one thing the screen
+// already does for a press on a control of its own.
+export interface SideHands {
+  // Opens the chat with the screen's session, as its Chat does, and says whether it did: false where the screen has none to chat with.
+  chat: () => boolean;
+  // Opens the pane of the screen's session, as its Pane does, and says whether it did: false where the screen has none.
+  pane: () => boolean;
+  // The way back to the screen under this one.
+  back: () => void;
+  // The strip's Undo.
+  undo: () => void;
+  // Closes the sheet that is open over the screen, and says whether one was.
+  shut: () => boolean;
+  // Sends the sheet that is open, as its Send button does, and says whether a sheet with a Send was open; a screen that has no sheet gives none.
+  send?: () => boolean;
+}
+
+// The action `action` of the key map on a side screen (S11; section 8), a
+// session's detail, a steward's, a topic or the pane, done by the screen's
+// `hands`; it says whether the key was taken.
+//
+// - chat, pane: what the screen's Chat and its Pane open, and nothing, the
+//   key not taken, where the screen has none.
+// - undo: the strip's Undo.
+// - escape: the open sheet is closed; with none open, back.
+// - send: the open sheet's Send, as its button's press, wherever in the
+//   sheet the focus is; the key is taken where a sheet with a Send is open,
+//   and is the browser's otherwise, as on a screen that has no sheet.
+//
+// No other action is a side screen's: J, K, Return and O are the list's
+// beside it, and it has no answer to give.
+export function sideKey(action: KeyAction, hands: SideHands): boolean {
+  switch (action.type) {
+    case "chat":
+      return hands.chat();
+    case "pane":
+      return hands.pane();
+    case "undo":
+      hands.undo();
+      return true;
+    case "escape":
+      if (!hands.shut()) hands.back();
+      return true;
+    case "send":
+      return hands.send?.() === true;
     default:
       return false;
   }

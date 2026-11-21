@@ -14,6 +14,12 @@
 // its way, which the list leaves out meanwhile, stays pinned, its bar
 // saying where the answer is.
 //
+// A caller that is no chat lists its own (`refreshFrom`): a session's and a
+// steward's detail draw their open items as these same questions, in the
+// page's flow (S10.5, S10.6; side/panels.ts). Which items are listed is all
+// that differs. Everything after it is the one path below: the copies, the
+// version on screen, what a write carries, and the stillness.
+//
 // What is shown. Each question is the newer of the session's snapshot and
 // the whole copy read of it (`ItemCopies.shown`); the version of it the
 // screen has shown is noted (`ItemCopies.show`), and while hera serves the
@@ -23,7 +29,13 @@
 // (`#heedMarks`), so that the marked snapshot shows, which takes no answer.
 // Each question is read whole while hera is heard, once for what it is asked
 // under; a Positron question only while the page may hold Positron text, and
-// its text goes at a purge (`forgetPositronText`; C1.6).
+// its text goes at a purge (`forgetPositronText`; C1.6). A list whose panels
+// draw nothing a snapshot lacks (`snapshotServes`: a detail's, which draws no
+// context) asks for a personal question whole only where the snapshot
+// cannot be drawn and answered as it stands: one marked as superseded, and
+// one whose copy hera's refusal marked stale. hera gives a device 30 reads
+// of an item a minute for everything, and a snapshot is the item whole but
+// for its context, which no answer's digest covers (core/digest.ts).
 //
 // What a write carries. An answer is given the version on screen and
 // nothing else, so what hera is sent is the digest of the words John read
@@ -55,6 +67,9 @@
 // question says that its controls wait (`waits`), a tap and Chat about this
 // are refused here meanwhile, whatever a screen drew, and the list sets its
 // view again once the wait has had its time.
+//
+// A notice among the questions, which a detail lists and no chat pins, is
+// marked read on the version on screen (`markRead`), where a tap answers.
 import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../item/answerBar";
@@ -94,8 +109,12 @@ export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | 
 // What the list is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
 // drawing; whether hera is heard; the clock of the chat's bottom, which the
-// chat's model owns; and the browser's timers, by which the list sets its
-// view again once its controls have waited their time.
+// chat's model owns; the browser's timers, by which the list sets its
+// view again once its controls have waited their time; and `snapshotServes`,
+// true for a list whose panels draw nothing a snapshot lacks, which then
+// asks for a personal item whole only where its snapshot cannot be drawn and
+// answered as it stands (`#read`). A chat's list does not say so: its
+// pinned panels are the item's own screen's.
 export interface QuestionsDeps {
   now: () => number;
   timeZone: string;
@@ -104,6 +123,7 @@ export interface QuestionsDeps {
   still: BottomStill;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
+  snapshotServes?: boolean;
 }
 
 // The bar a chat's pinned panel draws for `question` (S7.1;
@@ -221,8 +241,11 @@ export class OpenQuestions {
   readonly #session: QuestionsSession;
   readonly #deps: QuestionsDeps;
   readonly #copies = new ItemCopies();
-  // The chat whose questions are pinned, as `refresh` last gave it, and whether John was writing then; null before the first.
-  #chat: Item | null = null;
+  // Which items are listed, as `refresh` or `refreshFrom` last set it: handed
+  // those listed last, it gives those to list now, each as the session holds
+  // it. Null before the first of either: nothing is drawn. And whether John
+  // was writing in the chat then, which no other caller's source says.
+  #source: ((drawn: readonly Item[]) => Item[]) | null = null;
   #writing = false;
   // The questions `pinned` gave last, each as the session held it then: what the next drawing reads as drawn.
   #listed: Item[] = [];
@@ -269,8 +292,20 @@ export class OpenQuestions {
   // writing.
   refresh(chat: Item, writing: boolean): void {
     if (this.#closed) return;
-    this.#chat = chat;
+    this.#source = (drawn) => this.#pinnedBy(chat, drawn);
     this.#writing = writing;
+    this.#draw();
+  }
+
+  // Brings the view into step with the session for a caller that is no
+  // chat, a detail's open items: `source` is handed the items listed last and
+  // gives those to list now, in its order, each as the session holds it. It
+  // is asked again at every drawing from now on, until another source is
+  // set. No panel is collapsed: no composer stands under these.
+  refreshFrom(source: (drawn: readonly Item[]) => Item[]): void {
+    if (this.#closed) return;
+    this.#source = source;
+    this.#writing = false;
     this.#draw();
   }
 
@@ -286,6 +321,17 @@ export class OpenQuestions {
       return Promise.resolve(null);
     if (question.shown === null || this.#deps.still.waits()) return Promise.resolve(null);
     return this.#session.flow.answer(question.shown, key, null, "screen");
+  }
+
+  // Next on the notice `id`, where a detail lists one (S8.3): it is marked
+  // read on the version on screen, a held write of the flow's, with its line
+  // and its Undo on the strip. Null, with nothing sent, exactly where a tap
+  // answers nothing: for an item the view does not list, while its version
+  // is withheld, and while the controls wait.
+  markRead(id: string): Promise<FlowResult | null> {
+    const question = this.#question(id);
+    if (question === null || question.shown === null || this.#deps.still.waits()) return Promise.resolve(null);
+    return this.#session.flow.write({ type: "read" }, question.shown);
   }
 
   // Chat about this on the question `id` (S6.9; chatAction's `heldChat`): a
@@ -382,27 +428,35 @@ export class OpenQuestions {
     return [...listed, ...sending];
   }
 
-  // Draws the questions of the chat last given, as the session holds them
-  // now: which are pinned; the copies of those alone are kept; each is read
-  // whole where it needs it; and each is shown on its version. A drawing
-  // that shows something else to answer is a move of the bottom, which the
-  // clock is told, and the list's watch of the clock then sets the view, as
-  // it does when whatever else shares the bottom moved it.
+  // The questions `chat` pins now, `drawn` being those listed last: the
+  // chat's own source. Those its asker pins among the stream's items, and of
+  // those listed last that have left it, the one `pinned` keeps in its place,
+  // each as the session holds it now.
+  #pinnedBy(chat: Item, drawn: readonly Item[]): Item[] {
+    const open = pinnedItems(chat, this.#inStream());
+    const openIds = new Set(open.map((item) => item.id));
+    const left = drawn.flatMap((was) => {
+      const stored = openIds.has(was.id) ? null : this.#session.stored(was.id);
+      return stored === null ? [] : [stored];
+    });
+    return pinned(open, drawn, left);
+  }
+
+  // Draws the questions the source last set lists, as the session holds
+  // them now: which are listed; the copies of those alone are kept; each is
+  // read whole where it needs it; and each is shown on its version. A
+  // drawing that shows something else to answer is a move of the bottom,
+  // which the clock is told, and the list's watch of the clock then sets the
+  // view, as it does when whatever else shares the bottom moved it.
   #draw(): void {
-    const chat = this.#chat;
-    if (this.#closed || chat === null) return;
+    const source = this.#source;
+    if (this.#closed || source === null) return;
     const live = this.#deps.live(), holding = this.#session.holdsText;
     if ((live && !this.#wasLive) || (holding && !this.#wasHolding)) this.#heardAnew += 1;
     this.#wasLive = live;
     this.#wasHolding = holding;
 
-    const open = pinnedItems(chat, this.#inStream());
-    const openIds = new Set(open.map((item) => item.id));
-    const left = this.#listed.flatMap((was) => {
-      const stored = openIds.has(was.id) ? null : this.#session.stored(was.id);
-      return stored === null ? [] : [stored];
-    });
-    const listed = pinned(open, this.#listed, left);
+    const listed = source(this.#listed);
     this.#listed = listed;
     const ids = new Set(listed.map((item) => item.id));
     this.#copies.keepOnly([...ids]);
@@ -472,9 +526,18 @@ export class OpenQuestions {
   // and how often hera was heard, or Positron text allowed, anew. A
   // Positron question is not asked for while the page may hold no Positron
   // text (`holding`). What comes is drawn at once.
+  //
+  // Where the list's snapshots serve (`snapshotServes`), a personal question
+  // whose snapshot is not marked as superseded, and whose copy no refusal of
+  // hera's marked stale, is not asked for at all: its panel is drawn and
+  // answered of the snapshot, as a row of the stream is. A Positron
+  // question, whose text only a whole read brings, a marked snapshot, above
+  // which only a whole read may bring a version that can be read, and a
+  // stale copy are read as on any list.
   #read(stored: Item, holding: boolean): void {
     const id = stored.id;
     this.#heedMarks(id);
+    if (this.#deps.snapshotServes === true && !stored.positron && !stored.superseded && !this.#copies.isStale(id)) return;
     if (this.#reading.has(id) || !this.#copies.needsWhole(id, stored) || (stored.positron && !holding)) return;
     const asking = String(stored.rev) + (stored.superseded ? "s" : "") + "|" + String(this.#session.marksOf(id)) + "|" + String(this.#forgotten) + "|" + String(this.#heardAnew);
     if (this.#asked.get(id) === asking) return;

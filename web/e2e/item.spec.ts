@@ -4,7 +4,8 @@
 // inside the hold, after which nothing reaches the pane; the screen as the
 // design draws it, for a menu and for a permission dialog; a notice read and
 // the pass taken to its end; a link to an item the page does not hold (D14);
-// and the screens that later plans fill. web/README.md, "The W2 runbook
+// and the screens that the item's own controls push over it: the session's
+// pane, the session's detail and its chat. web/README.md, "The W2 runbook
 // rows", names the row each test stands for. And the item's wait (S6.5; the
 // design, section 8): for SETTLE_MS after what can be answered on the screen
 // changed, its first drawing among them, neither a tap nor a key answers
@@ -28,6 +29,8 @@ import {
 
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
+// The page's title while no Positron item, and no session that may be a Positron one, is in front (the design, section 8).
+const INBOX_TITLE = /^Inbox(?: \(\d+\))?$/;
 
 // The steward's question, which the fleet asks once.
 const STEWARD_QUESTION = "stq:dev-steward:dev-1";
@@ -204,23 +207,33 @@ test("aLinkToAnItemThePageDoesNotHoldIsReadByItsTag", async ({ page, guard }) =>
 test("thePaneTheChatAndTheSessionOpenTheirLaterScreens", async ({ page }, info) => {
   openForm("dev-menu");
   await openStream(page);
-  const later = page.getByTestId("later"), item = page.getByTestId("item");
+  const item = page.getByTestId("item"), paneScreen = page.getByTestId("pane"), detail = page.getByTestId("session-detail");
   const state = (): Promise<unknown> => page.evaluate(() => history.state as unknown);
 
-  // The Pane button pushes the pane over the item, and Back returns to the item.
+  // The Pane button pushes the session's pane over the item, and the pane's own way back returns to the item. The
+  // pane is read while its screen stands, by this one view of the device, and the screen is left before the test
+  // goes on, so that no read of it is left running.
   const id = await openItem(page, "dev-menu");
   await page.getByTestId("item-pane").click();
-  await expect(later).toHaveAttribute("data-view", "pane");
+  await expect(paneScreen).toBeVisible();
   const pane = await state();
   expect(pane).toEqual({ v: 1, item_id: id, session_id: expect.stringMatching(/^[0-9a-f]{8}-\d+$/), view: "pane" });
-  await page.getByTestId("later-back").click();
+  const session = String(member(pane, "session_id"));
+  await expect(paneScreen).toHaveAttribute("data-session", session);
+  // The pane's screen is titled `Positron item` until the fleet has said that its session is none (the design,
+  // section 8). An open pane reads the fleet, so with dev-menu's pane on top the title comes to read the Inbox's
+  // count again, and stays so no longer than that read takes.
+  await expect(page).toHaveTitle(INBOX_TITLE, { timeout: LIVE_WAIT_MS });
+  await page.getByTestId("pane-back").click();
+  await expect(paneScreen).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", id);
 
-  // The asker's title pushes its session over the item.
+  // The asker's title pushes its session's detail over the item.
   await page.getByTestId("item-asker").click();
-  await expect(later).toHaveAttribute("data-view", "session");
-  expect(await state()).toEqual({ v: 1, session_id: member(pane, "session_id"), view: "session" });
-  await page.getByTestId("later-back").click();
+  await expect(detail).toHaveAttribute("data-session", session);
+  expect(await state()).toEqual({ v: 1, session_id: session, view: "session" });
+  await page.getByTestId("detail-back").click();
+  await expect(detail).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", id);
 
   // Chat with the session, from the menu of the steward's item, opens the session's chat, an item of its own, on the

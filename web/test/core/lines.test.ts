@@ -5,6 +5,9 @@
 // file its block names; the others are this client's own.
 import { describe, expect, it } from "vitest";
 import * as L from "../../src/core/lines";
+import { ageLong, ageShort, ageShortSeconds, ageSpoken, ageSpokenSeconds, ageWithin } from "../../src/core/stream/ages";
+import { STATUS_PRECEDENCE } from "../../src/core/wire/fleet";
+import { parseWireTime } from "../../src/core/wire/time";
 
 // Every constant of lines.ts and its exact text.
 const constants: [string, string][] = [
@@ -144,6 +147,42 @@ const constants: [string, string][] = [
   ["textTooLong", "Too long: at most 4000 characters."],
   ["offlineOpens", "Offline: opens when hera answers"],
   ["openInNewWindow", "Open in New Window"],
+  // The dashboard, the details, the pane and the inspector (W4, Appendix A).
+  ["needsYouEntry", "Needs you"],
+  ["stewardsAndConductors", "Stewards and conductors"],
+  ["topics", "Topics"],
+  ["hosts", "Hosts"],
+  ["status", "Status"],
+  ["sortHost", "Host"],
+  ["sortLastActivity", "Last activity"],
+  ["sessions", "Sessions"],
+  ["doorbellMissing", "doorbell missing"],
+  ["noStatus", "no STATUS"],
+  ["notRunning", "not running"],
+  ["topicsCut", "Topics cut at 8 KB"],
+  ["purpose", "Purpose"],
+  ["subscribersListed", "Subscribers listed"],
+  ["noSteward", "No steward"],
+  ["noLastResponse", "No last response"],
+  ["lastResponseCut", "Last response cut at 64 KB"],
+  ["doingHeading", "Doing"],
+  ["openItems", "Open items"],
+  ["membersHeading", "Members"],
+  ["openQuestions", "Open questions"],
+  ["decisions", "Decisions"],
+  ["stewardDigest", "Digest"],
+  ["readDigest", "Read DIGEST.md"],
+  ["noDigest", "No DIGEST.md"],
+  ["digestCut", "DIGEST.md cut at 32 KB"],
+  ["nothingToShowWhileUnreachable", "Nothing to show while hera is unreachable"],
+  ["hiddenWhileIdle", "Hidden while this page is idle"],
+  ["chatUnavailable", "Chat with this session in the pane for now."],
+  ["copy", "Copy"],
+  ["inspector", "Inspector"],
+  ["search", "Search"],
+  ["back", "Back"],
+  ["paneOpenElsewhere", "The pane is open in another window."],
+  ["showItHere", "Show it here"],
 ];
 
 describe("the lines this client composes", () => {
@@ -235,6 +274,50 @@ describe("the lines this client composes", () => {
     expect([L.afterOtherInput, L.message, L.showMore, L.sendAgain, L.openInNewWindow]).toEqual(["after other input", "Message", "Show more", "Send again", "Open in New Window"]);
     expect(L.textTooLong).toBe("Too long: at most 4000 characters.");
     expect(L.offlineOpens).toBe("Offline: opens when hera answers");
+  });
+
+  // W4's lines (Appendix A of the fleet plan), as its Task 4 gives them.
+  it("the fleet's words and marks", () => {
+    expect(["unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle", "stopped", "napping", "", "Idle"].map(L.fleetWord))
+      .toEqual(["Unreachable", "Needs you", "Error", "Limited", "Paused", "Stale", "Working", "Idle", "Stopped", null, null, null]);
+    expect(["director", "steward", "conductor", "boss"].map(L.roleMark)).toEqual(["director", "steward", "conductor", null]);
+  });
+
+  it("the fleet's header, sections and rows", () => {
+    expect([L.fleetHostCount("hera", 43), L.fleetRemotes(13), L.mailPaused("hera", null), L.mailPaused("hera", "14:05")])
+      .toEqual(["hera 43", "remotes 13", "mail paused on hera", "mail paused on hera as of 14:05"]);
+    expect(["channels", "mail_doctor", "session_output", "scanner"].map(L.fleetSourceFailed)).toEqual(["Topics unreadable: agent-mail channels failed",
+      "Mail pause unknown: agent-mail doctor failed", "Last responses unreadable: agent-deck session output failed", null]);
+    expect([L.needsYou(3), L.sessionsOn("hera"), L.archived(2), L.hostUnreachableSince("12:14"), L.stoppedGroup(21), L.asOf("14:02")])
+      .toEqual(["Needs you 3", "Sessions \u00B7 hera", "2 archived", "unreachable since 12:14", "Stopped 21 \u203A", "as of 14:02"]);
+    expect([L.doing("workflow: ledger-check \u00B7 3/5 \u00B7 6m12s"), L.said("Pushed a59751f", "14:02"), L.said("Pushed a59751f", null)])
+      .toEqual(["doing: workflow: ledger-check \u00B7 3/5 \u00B7 6m12s", 'said 14:02 "Pushed a59751f"', 'said "Pushed a59751f"']);
+    expect([L.plus("nix-config"), L.stewardLine(15, 6, 2, "20m"), L.stewardLine(15, 0, 0, null), L.directorLine(true, "40 s"), L.directorLine(true, null), L.directorLine(false, "40 s")])
+      .toEqual(["+nix-config", "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 20m ago", "tick 15 \u00B7 open 0 \u00B7 active 0 \u00B7 last post none",
+                "running \u00B7 last scan 40 s ago", "running", "not running"]);
+    expect([L.posts(1), L.posts(12), L.lastPost("18:48Z"), L.lastPost(null), L.members(1), L.members(0)])
+      .toEqual(["1 post in 7 days", "12 posts in 7 days", "last 18:48Z", "last post none", "1 member", "0 members"]);
+  });
+
+  it("the details' lines", () => {
+    expect([L.lastResponse("14:08"), L.lastResponse(null), L.stewardNamed("nix-steward"), L.member("nix-1", "hera", "claude"), L.digestHeld("nix-steward")])
+      .toEqual(["Last response 14:08", "Last response", "Steward nix-steward", "nix-1 \u00B7 hera \u00B7 claude", "Digest \u00B7 nix-steward \u00B7 Undo"]);
+    const who = "John, in my session (pane, Discord or app, not distinguishable)";
+    expect(L.decision("D-7", "21:40Z", "nix-4", "A", "john", who)).toBe("D-7 21:40Z \u00B7 nix-4 A \u00B7 by John");
+    expect(L.decision("D-6", "19:05Z", null, null, "default", "steward default after 30 min")).toBe("D-6 19:05Z \u00B7 by steward default");
+    expect(L.decision("D-5", "18:00Z", "nix-3", null, "worker", "nix-1")).toBe("D-5 18:00Z \u00B7 nix-3 \u00B7 by a worker");
+    expect(L.decision("D-4", "17:00Z", null, "B", "other", "ares-1 (relayed)")).toBe("D-4 17:00Z \u00B7 by ares-1 (relayed)");
+    expect(L.decision("D-3", "16:00Z", "nix-2", "C", "committee", "the committee")).toBe("D-3 16:00Z \u00B7 nix-2 C \u00B7 by the committee");
+    expect([L.hmZ(1794090005123), L.hmZ(1794096000000)]).toEqual(["22:20Z", "00:00Z"]);
+  });
+
+  it("the rows as a screen reader says them", () => {
+    expect(L.fleetRowSpoken("Needs you", "ares-pipeline", "hera", "1 waiting on you", null, "11 minutes ago", ['said 14:08 "x"']))
+      .toBe('Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. said 14:08 "x"');
+    expect(L.fleetRowSpoken(null, "w-new", "hera", "napping until 15:00", "conductor", null, [])).toBe("w-new, on hera, napping until 15:00, conductor");
+    expect(L.conductorRowSpoken("nix-steward", "+nix-config", "Needs you", "1 waiting on you", "tick 15", "as of 14:20")).toBe("nix-steward, +nix-config, Needs you, 1 waiting on you. tick 15. as of 14:20");
+    expect(L.conductorRowSpoken("quiet-steward", "+quiet", null, null, "not running", null)).toBe("quiet-steward, +quiet. not running");
+    expect(L.topicRowSpoken("+fleet", "3 posts in 7 days", null)).toBe("+fleet. 3 posts in 7 days");
   });
 
   it("the freshness line's other segments", () => {
@@ -383,5 +466,127 @@ describe("StreamModelContractTests.swift", () => {
     expect(L.rowState("waiting on agent", true)).toBe("waiting on agent, unopened");
     expect(L.rowState("Changed in the pane: re-reading", false)).toBe("Changed in the pane: re-reading");
     expect(L.notSentAnswer("A", "14:02")).toBe("Answer A, given 14:02 offline");
+  });
+});
+
+describe("FleetLinesTests.swift", () => {
+  it("theNineWordsAreC38s", () => {
+    expect(STATUS_PRECEDENCE.map(L.fleetWord)).toEqual(["Unreachable", "Needs you", "Error", "Limited", "Paused", "Stale", "Working", "Idle", "Stopped"]);
+    expect(L.fleetWord("napping")).toBeNull();
+  });
+
+  // The ages the dashboard's lines hold are W2's (stream/ages.ts), which carried Ages.swift whole.
+  it("agesAreC1110s", () => {
+    expect([0, 59, 60, 3599, 3600, 86_399, 86_400].map(ageShortSeconds)).toEqual(["now", "now", "1m", "59m", "1h", "23h", "1d"]);
+    expect([0, 40, 59, 60, 7200].map(ageWithin)).toEqual(["0 s", "40 s", "59 s", "1m", "2h"]);
+    expect([ageSpokenSeconds(715), ageSpokenSeconds(30)]).toEqual(["11 minutes ago", "now"]);
+  });
+
+  it("theHeadersAndTheSectionsLines", () => {
+    expect([L.fleetHostCount("hera", 43), L.fleetRemotes(13)]).toEqual(["hera 43", "remotes 13"]);
+    expect(L.mailPaused("hera", null)).toBe("mail paused on hera");
+    expect(L.mailPaused("hera", "14:05")).toBe("mail paused on hera as of 14:05");
+    expect(L.fleetSourceFailed("channels")).toBe("Topics unreadable: agent-mail channels failed");
+    expect(L.fleetSourceFailed("mail_doctor")).toBe("Mail pause unknown: agent-mail doctor failed");
+    expect(L.fleetSourceFailed("session_output")).toBe("Last responses unreadable: agent-deck session output failed");
+    expect(L.fleetSourceFailed("catalog")).toBeNull();
+    expect([L.needsYou(3), L.stewardsAndConductors, L.topics]).toEqual(["Needs you 3", "Stewards and conductors", "Topics"]);
+    expect([L.sessionsOn("hera"), L.archived(2)]).toEqual(["Sessions \u00B7 hera", "2 archived"]);
+    expect([L.hostUnreachableSince("12:14"), L.stoppedGroup(21)]).toEqual(["unreachable since 12:14", "Stopped 21 \u203A"]);
+    expect([L.needsYouEntry, L.hosts, L.status, L.sortHost, L.sortLastActivity]).toEqual(["Needs you", "Hosts", "Status", "Host", "Last activity"]);
+  });
+
+  // The line of the list after an idle purge names the page here, where the
+  // Swift names a Mac: the idle purge is every device's (the design, section
+  // 8), and the line is the design's own (the fleet plan's ruling E19).
+  it("theRowsLines", () => {
+    expect(L.doing("workflow: ledger-check \u00B7 3/5 \u00B7 6m12s")).toBe("doing: workflow: ledger-check \u00B7 3/5 \u00B7 6m12s");
+    expect([L.said("Pushed a59751f", "14:02"), L.said("Pushed a59751f", null)]).toEqual(['said 14:02 "Pushed a59751f"', 'said "Pushed a59751f"']);
+    expect(["director", "steward", "conductor"].map(L.roleMark)).toEqual(["director", "steward", "conductor"]);
+    expect(L.plus("nix-config")).toBe("+nix-config");
+    expect(L.stewardLine(15, 6, 2, "20m")).toBe("tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 20m ago");
+    expect(L.stewardLine(15, 6, 2, null)).toBe("tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post none");
+    expect([L.doorbellMissing, L.noStatus, L.notRunning]).toEqual(["doorbell missing", "no STATUS", "not running"]);
+    expect(L.directorLine(true, "40 s")).toBe("running \u00B7 last scan 40 s ago");
+    expect([L.directorLine(true, null), L.directorLine(false, "40 s")]).toEqual(["running", "not running"]);
+    expect([L.posts(12), L.posts(1)]).toEqual(["12 posts in 7 days", "1 post in 7 days"]);
+    expect([L.lastPost("18:48Z"), L.lastPost(null)]).toEqual(["last 18:48Z", "last post none"]);
+    expect([L.members(3), L.members(1), L.topicsCut]).toEqual(["3 members", "1 member", "Topics cut at 8 KB"]);
+    expect(L.hiddenWhileIdle).toBe("Hidden while this page is idle");
+    expect(L.nothingToShowWhileUnreachable).toBe("Nothing to show while hera is unreachable");
+    const posted = parseWireTime("2026-11-07T18:48:03.000Z");
+    expect(posted).not.toBeNull();
+    expect(L.hmZ(posted!)).toBe("18:48Z");
+  });
+
+  // A decision's `by` is the wire's own string: the Swift's `.steward` is `default` on the wire.
+  it("theDetailsLines", () => {
+    expect([L.purpose, L.subscribersListed, L.noSteward]).toEqual(["Purpose", "Subscribers listed", "No steward"]);
+    expect(L.stewardNamed("nix-steward")).toBe("Steward nix-steward");
+    expect([L.lastResponse("14:08"), L.lastResponse(null)]).toEqual(["Last response 14:08", "Last response"]);
+    expect([L.noLastResponse, L.lastResponseCut, L.doingHeading, L.openItems, L.chatAction])
+      .toEqual(["No last response", "Last response cut at 64 KB", "Doing", "Open items", "Chat"]);
+    expect([L.membersHeading, L.openQuestions, L.decisions, L.readDigest, L.noDigest, L.digestCut])
+      .toEqual(["Members", "Open questions", "Decisions", "Read DIGEST.md", "No DIGEST.md", "DIGEST.md cut at 32 KB"]);
+    expect(L.member("nix-1", "hera", "claude")).toBe("nix-1 \u00B7 hera \u00B7 claude");
+    const line = (by: string, q: string | null = "nix-4", letter: string | null = "A"): string =>
+      L.decision("D-7", "21:40Z", q, letter, by, "ares-1, by mail");
+    expect([line("john"), line("default")]).toEqual(["D-7 21:40Z \u00B7 nix-4 A \u00B7 by John", "D-7 21:40Z \u00B7 nix-4 A \u00B7 by steward default"]);
+    expect([line("worker"), line("other")]).toEqual(["D-7 21:40Z \u00B7 nix-4 A \u00B7 by a worker", "D-7 21:40Z \u00B7 nix-4 A \u00B7 by ares-1, by mail"]);
+    expect(line("committee")).toBe("D-7 21:40Z \u00B7 nix-4 A \u00B7 by ares-1, by mail");
+    expect(line("john", null, null)).toBe("D-7 21:40Z \u00B7 by John");
+    expect(line("john", "nix-4", null)).toBe("D-7 21:40Z \u00B7 nix-4 \u00B7 by John");
+    expect(L.sessions).toBe("Sessions");
+  });
+
+  // A span that reads negative, as when a stamp is ahead of the clock it is read against, is no time.
+  it("anAgeIsNeverNegative", () => {
+    expect([ageShortSeconds(-5), ageWithin(-5), ageSpokenSeconds(-5)]).toEqual(["now", "0 s", "now"]);
+    expect([ageSpokenSeconds(60), ageSpokenSeconds(7200), ageSpokenSeconds(86_400)]).toEqual(["1 minute ago", "2 hours ago", "1 day ago"]);
+    expect([ageWithin(3599), ageWithin(172_800)]).toEqual(["59m", "2d"]);
+  });
+
+  // The spellings from two moments are the spellings from their seconds.
+  it("theAgesFromTwoMomentsReadAsBefore", () => {
+    const now = 1_794_090_005_000;
+    const table: [number, string, string, string][] = [
+      [0, "now", "0 min", "now"], [59_999, "now", "0 min", "now"], [60_000, "1m", "1 min", "1 minute ago"],
+      [715_000, "11m", "11 min", "11 minutes ago"], [3_600_000, "1h", "1 h", "1 hour ago"],
+      [86_400_000, "1d", "1 d", "1 day ago"], [-90_000, "now", "0 min", "now"],
+    ];
+    for (const [elapsed, short, long, spoken] of table) {
+      const since = now - elapsed;
+      expect(ageShort(since, now), "short, " + elapsed).toBe(short);
+      expect(ageLong(since, now), "long, " + elapsed).toBe(long);
+      expect(ageSpoken(since, now), "spoken, " + elapsed).toBe(spoken);
+    }
+  });
+
+  // A status or a role this build does not know has no word and no mark: the wire's own value is never shown.
+  it("aValueThisBuildDoesNotKnowHasNoWordAndNoMark", () => {
+    expect([L.roleMark("auditor"), L.fleetWord("")]).toEqual([null, null]);
+  });
+
+  it("aDecisionWithALetterAndNoQuestionNamesNeither", () => {
+    expect(L.decision("D-7", "21:40Z", null, "A", "worker", "nix-1")).toBe("D-7 21:40Z \u00B7 by a worker");
+  });
+
+  // What the Swift leaves to a default, a row that is not grey, is null here.
+  it("theSpokenRows", () => {
+    expect(L.fleetRowSpoken("Idle", "conductor-director", "hera", "at its prompt", "director", "41 minutes ago", []))
+      .toBe("Idle, conductor-director, on hera, at its prompt, director, 41 minutes ago");
+    expect(L.fleetRowSpoken(null, "t", "hera", "r", null, null, ["doing: x", "as of 12:13"])).toBe("t, on hera, r. doing: x. as of 12:13");
+    expect(L.conductorRowSpoken("director", null, "Idle", "at its prompt", "running", null)).toBe("director, Idle, at its prompt. running");
+    expect(L.conductorRowSpoken("nix-steward", "+nix-config", null, null, "no STATUS", "as of 14:19")).toBe("nix-steward, +nix-config. no STATUS. as of 14:19");
+    expect(L.topicRowSpoken("+fleet", "1 post in 7 days", "as of 14:15")).toBe("+fleet. 1 post in 7 days. as of 14:15");
+  });
+});
+
+describe("SideScreenLinesTests.swift", () => {
+  // The row that names a member of lines.ts as this plan leaves it. The others,
+  // on a listener's name and on a commit's first 7 hex, are of the Health view
+  // and the router review, which W5 builds, and the port ledger keeps them.
+  it("appendixALinesOfTheSideScreens", () => {
+    expect(L.asOf("14:20:05")).toBe("as of 14:20:05");
   });
 });

@@ -1,0 +1,421 @@
+// A session's pane end to end (S6.9; C3.2; the design's 7.8 and section 11,
+// "Two pages of one browser"), against the fixture fleet, in both engines.
+// One view of the device reads a pane at a time, under the lock `pane`: a
+// second window draws the other-window line and reads nothing until Show it
+// here moves the reading to it, and a view that took the pane keeps it until
+// another asks (the plan's Review Focus 3). A hidden tab reads no pane. Copy
+// gives the command that attaches a terminal to the session, on hera and
+// through ssh on another host, and is offered again once a page that was
+// hidden has read the fleet anew. The pane's text stands in a box that
+// scrolls by itself and opens at its foot, with no field anywhere; and that
+// box, while it has the focus, keeps the arrow keys from the list beside it.
+//
+// The two-window test opens two pages in the worker's profile, a persistent
+// context: `page`, and `second` beside it, which are two tabs of one device.
+// hera gives a device one read of a pane a second and thirty a minute, which
+// one view at 2 s spends whole: a read made within a second of the view that
+// read before it is answered 429, with the browser's line in the console.
+// A tab's lease keeps the reads of its own views apart by more than that
+// second (PANE_HANDOVER_MS of src/core/side/paneLease.ts): a view that
+// takes the pane over waits the whole hand-over before its first read; a
+// view that finds the lock free waits what is left of it since its tab last
+// let the pane go; and a lease counts its own making as a letting go, so a
+// page just loaded, as after a reload on a pane or at a test's start, asks
+// for its first pane no sooner than a hand-over after it was loaded, the
+// page before it having read no later than that. So every test here holds
+// that hera served every read of a pane its page made, the reload's own
+// among them, and none lets time pass before its first pane. The one thing
+// a tab cannot know is when ANOTHER window last read: the two-window test,
+// alone, takes the line of one such read out of the guard and holds that
+// there was at most one, and that it was a read of the pane.
+//
+// The run has one fleet, which the four projects use one after another.
+// Nothing here types into a pane, sets the fleet or opens a chat, and every
+// pane is left by its own way back, so that no read of it runs on. The panes
+// read are dev-menu's, one of the fleet's five, and dev-remote-shell's, a
+// session with no pane of its own, which is opened for Copy's text alone.
+import type { Locator, Page } from "@playwright/test";
+import { PANE_EVERY_MS } from "../src/core/side/pane";
+import { PANE_HANDOVER_MS } from "../src/core/side/paneLease";
+import { expect, LIVE_WAIT_MS, paced, takeLines, test as paired } from "./fixtures";
+import { readEnv } from "./support/env";
+import { openFleet, openSession, paneRequests, sessionRow, TOO_MANY_LINE } from "./support/fleetPage";
+import { member, setVisibility } from "./support/page";
+
+// The browser's second tab: a new page of the worker's profile, beside
+// `page`. The guard is named so that it is torn down after the page.
+const test = paired.extend<{ second: Page }>({
+  second: async ({ profile, guard }, use) => {
+    const page = await profile.context.newPage();
+    try {
+      await use(page);
+    } finally {
+      await page.close();
+    }
+  },
+});
+
+// A fixture session with a pane of its own, and one of the remote host's, which has none.
+const MENU = "dev-menu", REMOTE_SHELL = "dev-remote-shell", REMOTE = "dev-remote";
+// The two lines of 7.8, as the design writes them.
+const OPEN_ELSEWHERE = "The pane is open in another window.";
+const SHOW_IT_HERE = "Show it here";
+// What hera answers a read it serves, and one beyond a device's pace.
+const SERVED = 200, TOO_MANY = 429;
+
+// How long each window is watched for its reads of the pane, and how many
+// the one view that reads makes meanwhile: one each 2 s and the time hera
+// takes to answer it, so six where hera is quick, and from four to seven
+// with the machine's load allowed for.
+const WATCH_MS = 12_000;
+const READS_LEAST = 4, READS_MOST = 7;
+// Within how long of Show it here, and of a page shown again, the view reads: the hand-over's second, and hera's answer.
+const TURN_WAIT_MS = 5_000;
+// How long a view that draws the other-window line is watched after the view that read has gone: past a read's 2 s and the hand-over's second.
+const STAYS_MS = PANE_EVERY_MS + PANE_HANDOVER_MS;
+// How long a hidden page is watched for a read of the pane: three of a view's reads.
+const HIDDEN_WATCH_MS = 3 * PANE_EVERY_MS;
+// The two-window test's whole time: two loads, the three watches and the turns.
+const TWO_WINDOWS_MS = 240_000;
+// How tall the window of the scroll's test is, in CSS pixels: short enough that the pane's text is taller than its box.
+const SHORT_WINDOW_PX = 480;
+// How near its foot a pane's box counts as at it, in CSS pixels (staysAtFoot of src/core/side/pane.ts).
+const FOOT_SLACK_PX = 2;
+// The name, on a page's `window`, of what the recorder of copies keeps, and of what the recorder of keys keeps.
+const COPIED = "e2ePaneCopied", KEYS = "e2ePaneKeys";
+// The two arrow keys the last test presses in the pane's box.
+const ARROWS: readonly string[] = ["ArrowUp", "ArrowDown"];
+
+// The pane's screen, and its text.
+function pane(page: Page): Locator {
+  return page.getByTestId("pane");
+}
+function text(page: Page): Locator {
+  return page.getByTestId("pane-text");
+}
+
+// The pane of the session `title`, opened as John opens it: the Fleet, the
+// session's row, and Pane on its detail. The session's id. Nothing is waited
+// for before Pane is pressed: the page's own lease keeps its first read of a
+// pane a hand-over from its load.
+async function openPane(page: Page, title: string): Promise<string> {
+  await openFleet(page);
+  const id = await openSession(page, title);
+  await page.getByTestId("detail-pane").click();
+  await expect(pane(page)).toHaveAttribute("data-session", id);
+  return id;
+}
+
+// The page's view reads the pane, and draws its text.
+async function reads(page: Page, within?: number): Promise<void> {
+  await expect(pane(page)).toHaveAttribute("data-turn", "reading", within === undefined ? {} : { timeout: within });
+  await expect(text(page)).not.toBeEmpty();
+  await expect(page.getByTestId("pane-elsewhere")).toHaveCount(0);
+}
+
+// hera served every read of a pane among `seen` (paneRequests): none met its second for a device's captures.
+function allServed(seen: { statuses: readonly number[] }): void {
+  expect(seen.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
+}
+
+// The page's view draws the other-window line with Show it here, and no text.
+async function drawsTheLine(page: Page, within?: number): Promise<void> {
+  await expect(pane(page)).toHaveAttribute("data-turn", "elsewhere", within === undefined ? {} : { timeout: within });
+  await expect(page.getByTestId("pane-elsewhere")).toHaveText(OPEN_ELSEWHERE);
+  await expect(page.getByTestId("pane-show-here")).toHaveText(SHOW_IT_HERE);
+  await expect(text(page)).toHaveCount(0);
+}
+
+// In the page: from now on what the page writes to the clipboard is kept, in
+// order, and goes nowhere else: the clipboard's own `writeText` is replaced,
+// and where the browser gives the page no clipboard one that keeps is given.
+function recordCopies(name: string): void {
+  const copied: string[] = [];
+  Reflect.set(window, name, copied);
+  const writeText = (written: string): Promise<void> => {
+    copied.push(written);
+    return Promise.resolve();
+  };
+  const clipboard: Clipboard | undefined = navigator.clipboard;
+  if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
+}
+
+// What the page has copied so far, in order.
+async function copies(page: Page): Promise<string[]> {
+  const kept: unknown = await page.evaluate((name): unknown => Reflect.get(window, name), COPIED);
+  return Array.isArray(kept) ? kept.map(String) : [];
+}
+
+// In the page: from now on every key that is pressed is kept, in order, with
+// whether the page took it from the browser (`preventDefault`): that is read
+// in a task of its own, once every listener of the page has had the event.
+function recordKeys(name: string): void {
+  const pressed: [string, boolean][] = [];
+  Reflect.set(window, name, pressed);
+  window.addEventListener("keydown", (event) => {
+    setTimeout(() => pressed.push([event.key, event.defaultPrevented]), 0);
+  }, true);
+}
+
+// The keys among `keys` that the page was pressed so far, each with whether the page took it from the browser.
+async function pressed(page: Page, keys: readonly string[]): Promise<[string, boolean][]> {
+  const kept: unknown = await page.evaluate((name): unknown => Reflect.get(window, name), KEYS);
+  return (Array.isArray(kept) ? kept : []).map((one: unknown): [string, boolean] => [String(member(one, "0")), member(one, "1") === true]).filter(([key]) => keys.includes(key));
+}
+
+// In the page: how the pane's text and its box stand. The text's computed
+// `white-space` and `user-select`, by whichever name the engine has the
+// second under; the box's offset, its own height and its text's; whether
+// the document is wider than the window; and how many fields the pane's
+// screen holds, an element whose content can be edited among them.
+function paneStands(): { whiteSpace: string; userSelect: string; scrollTop: number; clientHeight: number; scrollHeight: number; sideways: boolean; fields: number } {
+  const screen = document.querySelector('[data-testid="pane"]'), box = document.querySelector('[data-testid="pane-scroll"]');
+  const drawn = document.querySelector('[data-testid="pane-text"]');
+  if (screen === null || box === null || drawn === null) throw new Error("the pane's screen draws no text");
+  const style = getComputedStyle(drawn);
+  return {
+    whiteSpace: style.getPropertyValue("white-space"),
+    userSelect: style.getPropertyValue("user-select") || style.getPropertyValue("-webkit-user-select"),
+    scrollTop: box.scrollTop, clientHeight: box.clientHeight, scrollHeight: box.scrollHeight,
+    sideways: document.documentElement.scrollWidth > innerWidth,
+    fields: screen.querySelectorAll("input, textarea, select, [contenteditable]").length,
+  };
+}
+
+test.beforeEach(() => {
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
+});
+
+test("thePaneIsOpenInOneWindowAtATime", async ({ page: a, second: b, guard }) => {
+  test.setTimeout(TWO_WINDOWS_MS);
+  const readsOfA = paneRequests(a), readsOfB = paneRequests(b);
+  // How many reads of the pane each window begins while both are watched for WATCH_MS.
+  const watched = async (): Promise<{ a: number; b: number }> => {
+    const from = { a: readsOfA.times.length, b: readsOfB.times.length };
+    await a.waitForTimeout(WATCH_MS);
+    return { a: readsOfA.times.length - from.a, b: readsOfB.times.length - from.b };
+  };
+
+  // The first window reads the pane; the second, at the same pane, draws the line and reads nothing.
+  const id = await openPane(a, MENU);
+  await reads(a);
+  expect(await openPane(b, MENU)).toBe(id);
+  await drawsTheLine(b);
+  const first = await watched();
+  expect(first.b, "the reads of the pane by the window that draws the line").toBe(0);
+  expect(first.a, "the reads of the pane by the window that reads").toBeGreaterThanOrEqual(READS_LEAST);
+  expect(first.a).toBeLessThanOrEqual(READS_MOST);
+  expect([...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status !== SERVED), "the reads hera did not serve, before any hand-over").toEqual([]);
+
+  // Show it here moves the reading: the second reads, and the first draws the line and no text.
+  await b.getByTestId("pane-show-here").click();
+  await reads(b, TURN_WAIT_MS);
+  await drawsTheLine(a, TURN_WAIT_MS);
+  const second = await watched();
+  expect(second.a, "the reads of the pane by the window the pane was taken from").toBe(0);
+  expect(second.b, "the reads of the pane by the window that took it").toBeGreaterThanOrEqual(READS_LEAST);
+  expect(second.b).toBeLessThanOrEqual(READS_MOST);
+
+  // The second window leaves the pane: the first never takes it by itself, and reads again once it is asked to.
+  await b.getByTestId("pane-back").click();
+  await expect(pane(b)).toHaveCount(0);
+  const before = readsOfA.times.length;
+  await a.waitForTimeout(STAYS_MS);
+  await drawsTheLine(a);
+  expect(readsOfA.times.length - before, "the reads of the pane by a window that was not asked to show it").toBe(0);
+  await a.getByTestId("pane-show-here").click();
+  await reads(a, TURN_WAIT_MS);
+  await expect(a.getByTestId("pane-line"), "a read that met the hand-over's second is waited out with nothing shown").toHaveCount(0);
+  await a.getByTestId("pane-back").click();
+  await expect(pane(a)).toHaveCount(0);
+
+  // Over the whole test hera served every read of either window, but for at most one that met a hand-over's
+  // second: the browser's line for an answer of 429 stands in the guard once for each such read of the pane, and
+  // for nothing else.
+  const paced = (): number => [...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status === TOO_MANY).length;
+  expect([...readsOfA.statuses, ...readsOfB.statuses].filter((status) => status !== SERVED && status !== TOO_MANY), "the reads hera neither served nor paced").toEqual([]);
+  await expect.poll(() => guard.console.filter((line) => line === TOO_MANY_LINE).length - paced(), "the browser's line for each read of the pane that hera paced, and for no other 429")
+    .toBe(0);
+  expect(takeLines(guard, TOO_MANY_LINE), "the reads of the pane that met a hand-over's second").toBeLessThanOrEqual(1);
+});
+
+test("aHiddenTabPollsNoPane", async ({ page }) => {
+  const seen = paneRequests(page);
+  await openPane(page, MENU);
+  await reads(page);
+  // Copy is offered: the fleet, which an open pane reads as any view of it does, has said which host the session is on.
+  const copy = page.getByTestId("pane-copy");
+  await expect(copy).toBeEnabled({ timeout: LIVE_WAIT_MS });
+
+  // Hidden, the page is covered, its view shows no pane and keeps no text, and it asks hera for none.
+  await setVisibility(page, "hidden");
+  await expect(page.getByTestId("cover")).toBeVisible();
+  await expect(pane(page)).toHaveAttribute("data-turn", "away");
+  await expect(text(page)).toHaveCount(0);
+  const hiddenAt = seen.times.length;
+  await page.waitForTimeout(HIDDEN_WATCH_MS);
+  expect(seen.times.length - hiddenAt, "the reads of the pane that a hidden page began").toBe(0);
+
+  // Shown again, it reads, and the text is back, read anew.
+  await setVisibility(page, "visible");
+  await expect(page.getByTestId("cover")).toBeHidden();
+  await reads(page, TURN_WAIT_MS);
+  expect(seen.times.length, "the reads of the pane, with the one made at the return").toBeGreaterThan(hiddenAt);
+  // The hide emptied the fleet, the session's host with it; the pane on top reads the fleet again, and Copy is
+  // offered again. In one column no other view of the fleet stands under the pane to read it.
+  await expect(copy).toBeEnabled({ timeout: LIVE_WAIT_MS });
+  await page.getByTestId("pane-back").click();
+  await expect(pane(page)).toHaveCount(0);
+  allServed(seen);
+});
+
+test("copyGivesTheAttachCommand", async ({ page }, info) => {
+  const seen = paneRequests(page);
+  // A session on hera: the command as John's own terminal runs it.
+  const id = await openPane(page, MENU);
+  await page.evaluate(recordCopies, COPIED);
+  await page.getByTestId("pane-copy").click();
+  await expect.poll(() => copies(page), "what Copy put on the clipboard").toEqual(["agent-deck session attach " + id]);
+  await page.getByTestId("pane-back").click();
+  await page.getByTestId("detail-back").click();
+  await expect(page.getByTestId("session-detail")).toHaveCount(0);
+
+  // A session on another host: its pane is opened for Copy alone, by P on its selected row beside the list, and by
+  // the detail's Pane in one column. The command goes through ssh, whatever the pane itself reads.
+  let remote: string;
+  const begun = seen.times.length;
+  if (info.project.name.endsWith("-phone")) {
+    remote = await openSession(page, REMOTE_SHELL);
+    await page.getByTestId("detail-pane").click();
+  } else {
+    // The row is selected by opening it, and stays so once its detail has gone.
+    remote = await openSession(page, REMOTE_SHELL);
+    await page.getByTestId("detail-back").click();
+    await expect(page.getByTestId("session-detail")).toHaveCount(0);
+    await expect(sessionRow(page, REMOTE_SHELL)).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("p");
+  }
+  await expect(pane(page)).toHaveAttribute("data-session", remote);
+  expect(remote).not.toBe(id);
+  await page.getByTestId("pane-copy").click();
+  await expect.poll(() => copies(page), "what the two Copies put on the clipboard")
+    .toEqual(["agent-deck session attach " + id, "ssh -t " + REMOTE + " agent-deck session attach " + remote]);
+  // The second pane is read before it is left, and its read answered: opened straight after the first was left, it
+  // waited the hand-over's second first, so that hera serves it.
+  await expect.poll(() => seen.times.length > begun && seen.statuses.length === seen.times.length, { message: "the second pane's first read is begun, and answered", timeout: TURN_WAIT_MS })
+    .toBe(true);
+  await page.getByTestId("pane-back").click();
+  await expect(pane(page)).toHaveCount(0);
+  // Two openings of a pane, the second straight after the first was left: hera served every read of both.
+  allServed(seen);
+});
+
+test("thePaneScrollsInItsOwnBoxAndOpensAtItsFoot", async ({ page }) => {
+  const seen = paneRequests(page);
+  // A window short enough that the pane's text is taller than its box.
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the project gives its pages no window");
+  await page.setViewportSize({ width: size.width, height: SHORT_WINDOW_PX });
+  try {
+    await openPane(page, MENU);
+    await reads(page);
+    const stands = await page.evaluate(paneStands);
+    // The text is kept as written, a line never folded, and can be selected.
+    expect(stands.whiteSpace).toBe("pre");
+    expect(stands.userSelect).not.toBe("none");
+    // The box holds more than it shows, and opened at its foot, where a terminal's prompt is.
+    expect(stands.scrollHeight, "the pane's text is taller than its box").toBeGreaterThan(stands.clientHeight + FOOT_SLACK_PX);
+    expect(stands.scrollHeight - (stands.scrollTop + stands.clientHeight), "how far the box stands from its foot").toBeLessThanOrEqual(FOOT_SLACK_PX);
+    // The pane pans inside its box: the document is no wider than the window.
+    expect(stands.sideways, "the document scrolls sideways").toBe(false);
+    // Nothing is typed into a session from here.
+    expect(stands.fields, "the fields of the pane's screen").toBe(0);
+    await page.getByTestId("pane-back").click();
+    await expect(pane(page)).toHaveCount(0);
+  } finally {
+    await page.setViewportSize(size);
+  }
+  allServed(seen);
+});
+
+test("aReloadOnAPaneIsServedItsFirstRead", async ({ page }) => {
+  const seen = paneRequests(page);
+  const id = await openPane(page, MENU);
+  await reads(page);
+
+  // The page is loaded again straight after hera answered a read of the pane: the page before the load could
+  // have read no later than that.
+  await paced(page);
+  const answered = seen.statuses.length;
+  await expect.poll(() => seen.statuses.length, { message: "a read of the pane is answered", timeout: TURN_WAIT_MS }).toBeGreaterThan(answered);
+  const begun = seen.times.length, loadedAt = Date.now();
+  await page.reload();
+  await expect(pane(page)).toHaveAttribute("data-session", id, { timeout: LIVE_WAIT_MS });
+  await reads(page, LIVE_WAIT_MS);
+
+  // The new page's first read was begun no sooner than a hand-over after its load began, which is before its
+  // lease was made; and hera served it, as every read of the pane before and after the load.
+  expect(seen.times.length, "the reads of the pane after the load").toBeGreaterThan(begun);
+  expect((seen.times[begun] ?? 0) - loadedAt, "how long after the load began the pane was first asked for, in ms").toBeGreaterThanOrEqual(PANE_HANDOVER_MS);
+  await page.getByTestId("pane-back").click();
+  await expect(pane(page)).toHaveCount(0);
+  allServed(seen);
+});
+
+test("theArrowsScrollAFocusedPaneAndNotTheListBesideIt", async ({ page, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard, and the Fleet's list beside the pane");
+  const seen = paneRequests(page);
+  // A window short enough that the pane's text is taller than its box.
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the project gives its pages no window");
+  await page.setViewportSize({ width: size.width, height: SHORT_WINDOW_PX });
+  try {
+    const id = await openPane(page, MENU);
+    await reads(page);
+    const box = page.getByTestId("pane-scroll"), chosen = page.locator('[data-testid="fleet"] tr[data-row][data-selected="true"]');
+    // How far the box stands from its foot, in CSS pixels: read against the text as it then is, so that a line
+    // the pane gained between two looks is no move of the box's.
+    const fromFoot = (): Promise<number> => box.evaluate((drawn) => drawn.scrollHeight - (drawn.scrollTop + drawn.clientHeight));
+    const stands = await page.evaluate(paneStands);
+    expect(stands.scrollHeight, "the pane's text is taller than its box").toBeGreaterThan(stands.clientHeight + FOOT_SLACK_PX);
+    expect(stands.scrollTop, "the box opened at its foot, below its top").toBeGreaterThan(0);
+    expect(await fromFoot(), "how far the box stands from its foot").toBeLessThanOrEqual(FOOT_SLACK_PX);
+    // The list beside the pane has its session's row selected, and that row alone.
+    await expect(chosen).toHaveAttribute("data-row", "session:" + id);
+    await page.evaluate(recordKeys, KEYS);
+
+    // Up and then Down, with the box focused, are the box's: the page leaves each key to the browser, the list's
+    // selection stays where it was, and the focus stays in the box. The selected row may be the list's first, from
+    // which Up has no row to go to: Down is the press that would have moved the list.
+    await box.focus();
+    await expect(box).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(() => pressed(page, ARROWS), "Up, and whether the page took it from the browser").toEqual([["ArrowUp", false]]);
+    // What the browser then does with the key is the engine's. Chromium scrolls the focused box by a line.
+    // Playwright's WebKit does not scroll it by an arrow, though the key reached the box and the page left it
+    // alone, and does by Shift-Space and by Page Up (seen in this run's engine, WebKit 27.2, headless): there the
+    // box's scroll by a key is held by Shift-Space alone, below.
+    if (browserName !== "webkit") await expect.poll(fromFoot, "how far the pane's box stands from its foot after Up").toBeGreaterThan(FOOT_SLACK_PX);
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => pressed(page, ARROWS), "Up and Down, and whether the page took either from the browser").toEqual([["ArrowUp", false], ["ArrowDown", false]]);
+    await page.waitForTimeout(PANE_EVERY_MS);
+    await expect(chosen).toHaveAttribute("data-row", "session:" + id);
+    await expect(pane(page)).toHaveAttribute("data-session", id);
+    await expect(box).toBeFocused();
+
+    // Shift-Space, the box's too, scrolls it back by a page in both engines, and moves nothing else.
+    const before = await fromFoot();
+    await page.keyboard.press("Shift+Space");
+    await expect.poll(() => pressed(page, [" "]), "Shift-Space, and whether the page took it from the browser").toEqual([[" ", false]]);
+    await expect.poll(fromFoot, "how far the pane's box stands from its foot after Shift-Space").toBeGreaterThan(Math.max(before, FOOT_SLACK_PX));
+    await expect(page.locator('[data-testid="fleet"] tr[data-row][data-selected="true"]')).toHaveCount(1);
+    await expect(chosen).toHaveAttribute("data-row", "session:" + id);
+    await expect(box).toBeFocused();
+    await page.getByTestId("pane-back").click();
+    await expect(pane(page)).toHaveCount(0);
+  } finally {
+    await page.setViewportSize(size);
+  }
+  allServed(seen);
+});

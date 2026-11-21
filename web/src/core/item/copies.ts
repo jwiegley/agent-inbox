@@ -107,6 +107,14 @@ export class ItemCopies {
     this.#stale.add(id);
   }
 
+  // Whether the copy of `id` is to be loaded again: `markStale` named it, or
+  // its last fetch ended while hera was not heard. A list that draws its
+  // items of their snapshots asks by this whether one needs a whole read
+  // all the same (chat/questions.ts).
+  isStale(id: string): boolean {
+    return this.#stale.has(id);
+  }
+
   // hera holds a later version of `id` than any copy read before now, one
   // that could not be read (the session marked the item as superseded): the
   // copy held goes, whatever its `rev`, so that the marked snapshot is shown,

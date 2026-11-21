@@ -361,11 +361,12 @@ export interface Screen { name: string; open(page: Page): Promise<void>; quiet: 
 // A root of the app: opened by its path, one load of the many a spec makes in
 // a row, and ready once the root's heading names it. The heading is found by
 // its id and read by its name alone: the stream's has a test id of its own,
-// and carries the stream's counts after its name.
-function root(name: string, path: string, label: string): Screen {
+// and carries the stream's counts after its name. A root is quiet unless its
+// row says otherwise.
+function root(name: string, path: string, label: string, quiet = true): Screen {
   return {
     name,
-    quiet: true,
+    quiet,
     open: async (page) => {
       await paced(page);
       await page.goto(path);
@@ -380,7 +381,8 @@ function root(name: string, path: string, label: string): Screen {
 export const SCREENS: Screen[] = [
   root("stream", "/stream", "Inbox"),
   root("history", "/history", "Read"),
-  root("fleet", "/fleet", "Fleet"),
+  // The Fleet reads its snapshot while it is shown, and the lines of the rows on screen: its own spec names those reads.
+  root("fleet", "/fleet", "Fleet", false),
   root("health", "/health", "Health"),
   root("settings", "/settings", "Settings"),
 ];

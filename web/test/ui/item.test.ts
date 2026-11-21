@@ -1,8 +1,8 @@
 // The item screen's parts (S6.1 to S6.4, S6.7 to S6.9; the look-and-feel
 // addendum, 3.2, 4.1, 4.4, 4.7 and 4.12): the bar and its menu, what scrolls,
-// Markdown as elements, the pinned panel and each answer bar, the screens a
-// later plan fills, the frame's place for the item, and the undo strip with
-// the frame's place for it (4.11). Each is a function of
+// Markdown as elements, the pinned panel and each answer bar, the frame's
+// place for the item, and the undo strip with the frame's place for it
+// (4.11). Each is a function of
 // its props that calls no hook, read through `expand`. The screen itself
 // keeps listeners and refs, and no test here can mount it: what it decides
 // is core's or plain code's, held by cases that run it (the model and its
@@ -42,7 +42,6 @@ import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
-import { Later } from "../../src/ui/item/Later";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
 import { Sheet } from "../../src/ui/item/Sheet";
@@ -385,7 +384,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const client = new GatewayClient({ fetch: f.fetch, origin: "http://127.0.0.1:7444", identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout });
     const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
-      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
     const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
@@ -425,7 +424,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const client = new GatewayClient({ fetch: f.fetch, origin: "http://127.0.0.1:7444", identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout });
     const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
-      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+      deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
     const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
@@ -579,19 +578,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
   });
 });
 
-describe("the screens a later plan fills, and the frame's place for the item (3.2)", () => {
-  it("aLaterScreenIsItsHeadingAndTheWayBackAndNoOtherWord", () => {
-    const backs: string[] = [];
-    const [later] = expand(Later({ view: "pane", heading: "Pane", back: "Close", onBack: () => backs.push("back"), pinned: h("p", { class: "notice" }) })) as [El];
-    expect([later.props.class, later.props["data-testid"], later.props["data-view"], textOf(later)]).toEqual(["item", "later", "pane", "Pane"]);
-    expect((later.children as El[]).map((el) => el.props.class)).toEqual(["bar", "notice", "scroll scroll--last"]);
-    const back = byTestId([later], "later-back");
-    expect([back.props["aria-label"], (back.children[0] as El).props["data-icon"]]).toEqual(["Close", "back"]);
-    press(back);
-    expect(backs).toEqual(["back"]);
-    expect([byTestId([later], "later-heading").tag, textOf(byTestId([later], "later-heading"))]).toEqual(["h1", "Pane"]);
-  });
-
+describe("the frame's place for the item (3.2)", () => {
   // The item's screen is the detail's whole: the frame draws no bar and no
   // scroller of its own there, and hands the screen what it pins in the one
   // pane under 700, and nothing beside a list, which has it.
@@ -649,7 +636,11 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
     expect(readText("src/ui/App.tsx")).toContain('if (wayBack(entry.value) === "stream") toStream();\n    else history.back();');
     expect(readText("src/ui/App.tsx")).toContain("onBack={back} onGone={toStream}");
     expect(text).toContain('props.over({ v: 1, item_id: shownId, session_id: asking, view: "pane" })');
-    expect(text).toContain('props.over({ v: 1, session_id: asking, view: "session" })');
+    // The asker's title leads where core says the item's header leads (detailAskedBy, held by detailScreens.test.ts), to its steward's detail or its session's, by the state
+    // core makes for that screen (stateFor, held by screens.test.ts): for a session's item, its id and the word `session`, as before.
+    expect(text).toContain("const asked = detailAskedBy(item, session.fleet);\n    return asked === null ? null : screenOf(asked);");
+    expect(text).toContain("const opens = leads(screen.item);\n    if (opens !== null) props.over({ ...stateFor(opens) });");
+    expect(text).not.toContain('view: "session"');
     expect(text).toContain("answer: (key) => void current?.tapOption(key),");
     // Chat about this is the model's, which shows a refusal's line: the screen holds no Chat of its own.
     expect(text).toContain("const held = await current.chatAboutThis();");
@@ -657,7 +648,7 @@ describe("the screens a later plan fills, and the frame's place for the item (3.
     // Every chat the screen asks hera for is pushed by its one hand, whose push is core's to allow and to word (chatPush, held by canAct.test.ts): the state it gives,
     // of the item this screen shows then, with the session told of the held Chat whose Undo comes back here, and of the Chat opened on the item.
     expect(text.match(/\.push\(\{ name: "item"/g)).toHaveLength(1);
-    expect(text).toContain("const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: page.current.state.view !== undefined, shows: session.shows.get() });\n"
+    expect(text).toContain("const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });\n"
       + "    if (push === null) return;\n    session.heldChatPushed.set(push.pushed);\n    page.current.push({ name: \"item\", tag: chatTag }, push.state);");
     expect(text).toContain("const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);");
     expect(text).toContain("void session.chatOpenedOn(itemId);");
@@ -861,7 +852,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     // What the screen takes of its keys is plain code (itemScreenKey, held by keys.test.ts: under a screen pushed over the item, on a chat and with no model only Escape, which goes
     // back; while a write of the screen's own is under way no key that answers or marks read): the screen hands it what its drawing knows, and its hands.
-    expect(text).toContain("const stands = (): ItemScreenState => ({ model: current !== null, covered: covering !== undefined, chat: view?.screen?.item.kind === \"chat\", busy: busy.value });");
+    // Whether a screen covers the item is one judgement, of the entry's state as core reads it (sideScreenOf, held by screens.test.ts): a pane, a session's detail, a steward's
+    // or a topic, the last two of which the state names by no word.
+    expect(text).toContain("const covering = sideScreenOf(props.state);\n  const covered = covering !== null;");
+    expect(text).not.toMatch(/state\.view/);
+    expect(text).toContain("const stands = (): ItemScreenState => ({ model: current !== null, covered, chat: view?.screen?.item.kind === \"chat\", busy: busy.value });");
     expect(text).toContain("const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {");
     expect(text).not.toMatch(/itemKey\(|busy\.value \? undefined/);
     expect(text).toContain("keys.current = taker;");
@@ -877,7 +872,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("onPointerDown={touched}");
     // A screen pushed over the item covers it: the model is told, and takes no key and no write of its own screen's meanwhile (screenModel.test.ts, under a screen pushed
     // over the item). The screen hands it none either, by itemScreenKey above, and says of no answer that it is armed while it takes no key of its row.
-    expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covering !== undefined\);\n\s+\}, \[current, covering\]\);/);
+    expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covered\);\n\s+\}, \[current, covered\]\);/);
     expect(text).toContain("armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };");
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current?.disarm() === true,");
@@ -886,7 +881,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // own, judges none, and hears no purge for them.
     expect(text).toContain("const over = useMemo(() => new ItemOver<HTMLElement>(session.purges), [session]);");
     expect(text).toContain("useEffect(() => () => over.gone(), [over]);");
-    expect(text).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(view, covering !== undefined || props.hidden);");
+    expect(text).toContain("void signalOf(over.changes).value;\n  const stood = over.drawn(view, covered || props.hidden);");
     expect(text).toContain("const open = stood.sheet;\n    if (open === null || current === null || screen === null) return null;");
     expect(text).toContain("const menuShown = stood.menu;");
     expect(text).not.toMatch(/sheetStands|useSignal<OpenSheet|menuOpen\.value|sheet\.value|purges\.subscribe\(\(\)/);
