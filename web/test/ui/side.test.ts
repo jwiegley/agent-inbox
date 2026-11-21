@@ -954,6 +954,24 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText.match(/scrollIntoView\(\{ block: "nearest" \}\)/g)).toHaveLength(1);
   });
 
+  // X8 of W4's fix wave: a list made anew returns John to the selected row,
+  // once. Whether a place is owed, whether it waits and whether the row
+  // takes the focus are core's (FleetPlace, held in test/core/side/
+  // fleetScreen.test.ts), and so is the selection's life through a purge
+  // (FleetSelection.follow). Here only that the screen tells core of its
+  // mount, asks it after each drawing and does what it says; no behaviour
+  // rests on these lines.
+  it("aListMadeAnewAsksCoreForItsPlaceAfterEachDrawing", () => {
+    expect(screenText).toContain("useEffect(() => kept.place.made(), [kept]);");
+    expect(screenText).toContain("const step = kept.place.step({ selected: kept.selection.selected.get(), rows: screen.keyRows, held: screen.held, focusNowhere: active === null || active === document.body });");
+    expect(screenText).toContain('if (step.focus) row?.querySelector("button")?.focus({ preventScroll: true });');
+    expect(screenText).toContain('row?.scrollIntoView({ block: "center" });');
+    expect([screenText.match(/kept\.place\./g)?.length, screenText.match(/scrollIntoView\(/g)?.length]).toEqual([2, 2]);
+    // The mount is told before the first drawing's step is asked: the effects run in the order they are written.
+    expect(screenText.indexOf("kept.place.made()")).toBeLessThan(screenText.indexOf("kept.place.step("));
+    expect(screenText).toContain("kept.selection.follow(screen.keyRows, detailBeside(layout, side), screen.held);");
+  });
+
   it("noFileOfTheFleetsWritesTheHistoryStartsAWriteOrComparesAStatus", () => {
     for (const text of files) {
       expect(text).not.toMatch(/pushState|replaceState|history\./);

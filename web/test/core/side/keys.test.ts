@@ -95,18 +95,18 @@ describe("DetailColumnTests.swift", () => {
   it("theSelectionKeepsTheRowTheDetailStillShows", () => {
     const selection = new FleetSelection(), rows = keyRows(makeSections(fleetFull()), "host", new Set());
     selection.select({ type: "session", id: IDS.andoria });
-    selection.follow(rows, null);
+    selection.follow(rows, null, true);
     expect(selection.selected.get()).toEqual({ type: "session", id: IDS.andoria });
-    selection.follow([], { type: "session", id: IDS.andoria });                               // a search hid its row, and its detail is still shown
+    selection.follow([], { type: "session", id: IDS.andoria }, true);                               // a search hid its row, and its detail is still shown
     expect(selection.selected.get()).toEqual({ type: "session", id: IDS.andoria });
-    selection.follow([], { type: "fleet" });
+    selection.follow([], { type: "fleet" }, true);
     expect(selection.selected.get()).toBeNull();
 
     const a: FleetRowTarget = { type: "session", id: IDS.ares }, b: FleetRowTarget = { type: "session", id: IDS.clio }, n1: FleetRowTarget = { type: "steward", name: "nix-steward" };
     const after = (selected: FleetRowTarget | null, among: readonly FleetRowTarget[], shown: FleetShown | null): FleetRowTarget | null => {
       const one = new FleetSelection();
       one.select(selected);
-      one.follow(among, shown);
+      one.follow(among, shown, true);
       return one.selected.get();
     };
     expect(after(a, [n1, b], a)).toEqual(a);                // its row left, and the detail still shows it
@@ -114,6 +114,39 @@ describe("DetailColumnTests.swift", () => {
     expect(after(a, [a, n1], a)).toEqual(a);
     expect(after(n1, [b], a)).toBeNull();                   // the detail shows another row's
     expect(after(null, [a], a)).toBeNull();                 // nothing selected stays nothing, whatever is shown
+  });
+});
+
+// X8 of W4's fix wave (m7's last sentence): a purge empties the fleet's
+// model, and the list then draws no row until the next read lands. The
+// selection is John's own and no served text: it is let go only against a
+// snapshot that is held, so that a purge between a row's opening and the way
+// back, a tab switch on the phone, does not cost him the selected row.
+describe("the fix wave of W4: the selection through a purge (X8)", () => {
+  it("theSelectionIsKeptWhileNoSnapshotIsHeld", () => {
+    const rows = fullRows(), andoria: FleetRowTarget = { type: "session", id: IDS.andoria };
+    for (const detail of [null, { type: "fleet" }, { type: "session", id: IDS.ares }] as (FleetShown | null)[]) {
+      const selection = new FleetSelection(), told: (FleetRowTarget | null)[] = [];
+      selection.select(andoria);
+      selection.selected.subscribe((target) => void told.push(target));
+      // No snapshot is held: no row is drawn, and nothing is let go, at any drawing.
+      selection.follow([], detail, false);
+      selection.follow([], detail, false);
+      expect([selection.selected.get(), told], JSON.stringify(detail)).toEqual([andoria, []]);
+      // The read lands and the row is drawn again: kept.
+      selection.follow(rows, detail, true);
+      expect(selection.selected.get(), JSON.stringify(detail)).toEqual(andoria);
+      // With a snapshot held, a row that has gone is let go as before.
+      selection.follow(rows.filter((row) => row.type !== "session"), detail, true);
+      expect([selection.selected.get(), told], JSON.stringify(detail)).toEqual([null, [null]]);
+    }
+    // A row that left the fleet while the page was hidden is let go by the first snapshot held after it.
+    const gone = new FleetSelection();
+    gone.select({ type: "session", id: "ffffffff-1794000000" });
+    gone.follow([], null, false);
+    expect(gone.selected.get()).not.toBeNull();
+    gone.follow(rows, null, true);
+    expect(gone.selected.get()).toBeNull();
   });
 });
 
@@ -307,17 +340,17 @@ describe("the plan's own cases", () => {
     selection.selected.subscribe((target) => void told.push(target));
     selection.select({ type: "session", id: IDS.andoria });
     selection.select({ type: "session", id: IDS.andoria });                                     // the same row, in another object
-    selection.follow(rows, null);
-    selection.follow([], { type: "session", id: IDS.andoria });
+    selection.follow(rows, null, true);
+    selection.follow([], { type: "session", id: IDS.andoria }, true);
     expect(told).toEqual([{ type: "session", id: IDS.andoria }]);
     selection.select({ type: "topic", channel: "fleet" });
-    selection.follow([], { type: "topic", channel: "fleet" });                                  // a topic's screen still shows its row's
-    selection.follow([], { type: "topic", channel: "nix-config" });
+    selection.follow([], { type: "topic", channel: "fleet" }, true);                                  // a topic's screen still shows its row's
+    selection.follow([], { type: "topic", channel: "nix-config" }, true);
     selection.select(null);
     expect(told).toEqual([{ type: "session", id: IDS.andoria }, { type: "topic", channel: "fleet" }, null]);
     // A session's row is not the steward's of the same letters, nor a session's detail a row's of another kind.
     selection.select({ type: "steward", name: "nix-steward" });
-    selection.follow([], { type: "topic", channel: "nix-steward" });
+    selection.follow([], { type: "topic", channel: "nix-steward" }, true);
     expect(selection.selected.get()).toBeNull();
   });
 

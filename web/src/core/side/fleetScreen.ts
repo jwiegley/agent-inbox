@@ -2,9 +2,10 @@
 // once: its own line under the frame's freshness line, the one line under
 // that, the sections in their order with every row made, the sort that
 // stands, the rows the keys move over, and the sessions drawn. And what the
-// screen keeps between two drawings, where the sidebar's entries lead, how a
-// column of the table stands, and whether the list is in front. The screen
-// is the web's own: natively these were FleetView's body and its state.
+// screen keeps between two drawings, the place a list made anew owes its
+// selected row, where the sidebar's entries lead, how a column of the table
+// stands, and whether the list is in front. The screen is the web's own:
+// natively these were FleetView's body and its state.
 //
 // A component draws what these give and decides nothing. Every text here is
 // a member of the lines or hera's own, passed through by the rows (rows.ts)
@@ -32,7 +33,7 @@ import { conductorRow, hostLine, topicRow } from "./rows";
 import type { ConductorRow, FleetRow, TopicRow } from "./rows";
 import { shownOf } from "./screens";
 import type { SideScreen } from "./screens";
-import { keyRows, makeSections, matching, run, sessionsDrawn, sortOffered, sortTitle, targetOf } from "./sections";
+import { keyRows, makeSections, matching, run, sameTarget, sessionsDrawn, sortOffered, sortTitle, targetOf } from "./sections";
 import type { FleetRowTarget, FleetSort } from "./sections";
 import type { FleetShown } from "./shown";
 
@@ -66,6 +67,10 @@ export interface FleetScreenModel {
   old: boolean;
   // The one line under the header; null for none.
   line: string | null;
+  // The screen is drawn of a snapshot: false while none is held, before the
+  // first read and after a purge, when it has no section and no row whatever
+  // the fleet holds.
+  held: boolean;
   sections: FleetSection[];
   // The order that stands: the one asked for where the table offers its sorts, and by host where it does not.
   sort: FleetSort;
@@ -108,7 +113,7 @@ export function fleetScreen(p: { fleet: FleetModel; state: SyncState["name"]; co
     header: ownSegments(given).join(JOINT), old: clock !== null && clockOld(clock),
     line: listLine({ line: held.line, segments: headerSegments(given), snapshot, offline, idle: p.idle }), sort, sortOffered: offered,
   };
-  if (snapshot === null || clock === null) return { ...top, sections: [], keyRows: [], drawn: [] };
+  if (snapshot === null || clock === null) return { ...top, held: false, sections: [], keyRows: [], drawn: [] };
 
   const matched = matching(makeSections(snapshot), p.query);
   // A row of each session the model can count an age for: every one, while a snapshot is held.
@@ -142,7 +147,7 @@ export function fleetScreen(p: { fleet: FleetModel; state: SyncState["name"]; co
       });
     }
   }
-  return { ...top, sections, keyRows: keyRows(matched, sort, p.openGroups), drawn: sessionsDrawn(matched, sort).map((session) => session.id) };
+  return { ...top, held: true, sections, keyRows: keyRows(matched, sort, p.openGroups), drawn: sessionsDrawn(matched, sort).map((session) => session.id) };
 }
 
 // What a host's section's name begins with.
@@ -228,18 +233,75 @@ export function detailBeside(layout: Layout, side: SideScreen | null): FleetShow
 // The name under which the Fleet's list tells the model its rows on screen (FleetModel.rowsShown): a tab has one such list.
 const LIST_VIEW = "list";
 
+// What a drawing of the Fleet's list does for the place it owes its selected
+// row (FleetPlace.step).
+//
+// - arrive: the row `target` is brought to the centre of the scroller, and
+//   its control is given the focus, without scrolling, where `focus`.
+// - wait: nothing yet; the place is still owed.
+// - none: nothing.
+export type FleetPlaceStep = { type: "arrive"; target: FleetRowTarget; focus: boolean } | { type: "wait" } | { type: "none" };
+
+// The place John comes back to on the Fleet's list (the design, section 8;
+// the stream's twin is ReturnPlace of stream/screen.ts). In one column the
+// frame draws a side screen in the list's place, so Back from a detail or a
+// pane makes a new list in a new scroller, which stands at its top; the
+// selection is kept (FleetKept), and the selected row is then owed its place
+// once. It is owed at every mount of the list, also beside a detail, on
+// arriving at the Fleet with a row selected from before: the same return.
+//
+// The list is drawn again at every snapshot and at every tick of the
+// fleet's clock, so the place is spent here, in the step that says `arrive`,
+// before the row moves: no later drawing pulls the scroller back to a row
+// John has scrolled away from.
+export class FleetPlace {
+  // Whether the list made last still owes its selected row its place.
+  #owed = false;
+
+  // A screen of the list was made anew: its scroller stands at its top, and the selected row is owed its place, once.
+  made(): void {
+    this.#owed = true;
+  }
+
+  // What this drawing does, with `selected` selected, the list drawing
+  // `rows`, `held` saying whether it is drawn of a snapshot, and
+  // `focusNowhere` whether nothing on the page has the focus.
+  //
+  // With nothing owed: `none`. With no row selected: `none`, and the place
+  // is spent, so that a row selected later, by a key or a press, stays
+  // where John sees it. With the selected row among `rows`: `arrive`, the
+  // place spent, and the row's control takes the focus only where nothing
+  // has it, as in an engine whose tapped button took none (`focusNowhere`).
+  // While no snapshot is held, before the first read after the mount or
+  // after a purge: `wait`, the place still owed. Else the row has gone, or a
+  // search hides it: `none`, spent.
+  step(p: { selected: FleetRowTarget | null; rows: readonly FleetRowTarget[]; held: boolean; focusNowhere: boolean }): FleetPlaceStep {
+    if (!this.#owed) return { type: "none" };
+    const selected = p.selected;
+    if (selected !== null && p.rows.some((row) => sameTarget(row, selected))) {
+      this.#owed = false;
+      return { type: "arrive", target: selected, focus: p.focusNowhere };
+    }
+    if (selected !== null && !p.held) return { type: "wait" };
+    this.#owed = false;
+    return { type: "none" };
+  }
+}
+
 // What the Fleet's screen keeps between two drawings, a tab's own: the
 // order, `host` at first; the words sought; the hosts whose stopped groups
-// are open, none at first; the selected row; and the list's name as a view
-// of the model. The page makes one for each pairing and hands it to the
-// screen, which is drawn anew at each return to the Fleet: so a search, an
-// open group and the selected row are there again after Back, and are gone
-// with the tab.
+// are open, none at first; the selected row; the place a list made anew owes
+// that row; and the list's name as a view of the model. The page makes one
+// for each pairing and hands it to the screen, which is drawn anew at each
+// return to the Fleet: so a search, an open group and the selected row are
+// there again after Back, the row where John left it, and are gone with the
+// tab.
 export class FleetKept {
   readonly sort = new Cell<FleetSort>("host");
   readonly query = new Cell<string>("");
   readonly openGroups = new Cell<ReadonlySet<string>>(new Set<string>());
   readonly selection = new FleetSelection();
+  readonly place = new FleetPlace();
   readonly view: string = LIST_VIEW;
 
   // Opens the stopped group of the host `host`, or closes it.

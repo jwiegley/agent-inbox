@@ -23,8 +23,11 @@
 //
 // The order, the words sought, the open stopped groups and the selection
 // are the page's (FleetKept), handed in: this screen is drawn anew at each
-// return to the Fleet, and they are there again. Every model and record here
-// is keyed on the session's fleet, since another pairing's is another's.
+// return to the Fleet, and they are there again. So is John's place: a list
+// made anew, as at Back in one column, where a detail or a pane stood in the
+// list's place, brings its selected row to the centre of the scroller, once,
+// as core says (FleetPlace). Every model and record here is keyed on the
+// session's fleet, since another pairing's is another's.
 //
 // The list holds no control that starts a write, so its rows may move at
 // every snapshot, sort and search: a row opens its screen by a push, the
@@ -272,11 +275,12 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
 
   // The side screen the entry in front names, on top of the list or beside it.
   const side = sideScreenOf(state);
-  // The selection follows its row: kept while the list draws it, and while
-  // the detail beside the list still shows what it selected; let go
-  // otherwise, so that no key acts on a row John cannot see.
+  // The selection follows its row: kept while the list draws it, while the
+  // detail beside the list still shows what it selected, and while the list
+  // is drawn of no snapshot, as after a purge; let go otherwise, so that no
+  // key acts on a row John cannot see.
   useEffect(() => {
-    kept.selection.follow(screen.keyRows, detailBeside(layout, side));
+    kept.selection.follow(screen.keyRows, detailBeside(layout, side), screen.held);
   });
 
   // Where the page stands, as this screen was last drawn: what the entry in
@@ -315,6 +319,23 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
     const box = clearOfItsFoot(scroller.getBoundingClientRect(), parseFloat(getComputedStyle(scroller).paddingBottom));
     return rowsOf(target).some((row) => rowInView(row.getBoundingClientRect(), box));
   };
+  // The place John comes back to (section 8). This list was made anew, and
+  // its scroller stands at its top: core is told so, and after each drawing
+  // it says what becomes of the place the selected row is owed
+  // (FleetPlace.step). The row is brought to the centre once, as the
+  // stream's is, and its control takes the focus, without scrolling, only
+  // where nothing on the page has it: the place is spent in core before the
+  // row moves, so no later drawing pulls the scroller back.
+  useEffect(() => kept.place.made(), [kept]);
+  useEffect(() => {
+    const active = document.activeElement;
+    const step = kept.place.step({ selected: kept.selection.selected.get(), rows: screen.keyRows, held: screen.held, focusNowhere: active === null || active === document.body });
+    if (step.type !== "arrive") return;
+    const [row] = rowsOf(step.target);
+    if (step.focus) row?.querySelector("button")?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
+  });
+
   // A row that takes the focus takes the selection (section 8), by Tab, by a
   // script or by a press as by J and K, so that the focus and the selection
   // are one cursor and a key acts from the row John is on. The search and

@@ -115,9 +115,16 @@ export class FleetSelection {
   // selected, as when a search has hidden the row of the session John reads;
   // let go otherwise, so that no key acts on a row he cannot see. `detail`
   // is null in the one column and while the detail shows none of the fleet.
-  follow(rows: readonly FleetRowTarget[], detail: FleetShown | null): void {
+  //
+  // Nothing is let go while the list is drawn of no snapshot (`held` false):
+  // before the first read, and after a purge, no row is drawn whatever the
+  // fleet holds, and a purge between a row's opening and the way back would
+  // else cost John the selected row. No key acts on a row that is not drawn
+  // meanwhile (keyRowTarget, chatAndPane), and the first snapshot held lets
+  // go of a row that has gone.
+  follow(rows: readonly FleetRowTarget[], detail: FleetShown | null, held: boolean): void {
     const selected = this.selected.get();
-    if (selected === null) return;
+    if (selected === null || !held) return;
     if (rows.some((row) => sameTarget(row, selected))) return;
     if (detail !== null && shownKey(detail) === shownKey(selected)) return;
     this.selected.set(null);

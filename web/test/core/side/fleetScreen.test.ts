@@ -11,9 +11,10 @@
 // "\u00B7" and the Stopped group's mark "\u203A".
 import { describe, expect, it } from "vitest";
 import type { Connection } from "../../../src/core/net/sync";
-import { detailBeside, FLEET_COLUMNS, fleetListInFront, fleetScreen, FleetKept, FLEET_NAV, keyChat, keyPane, navSection, sectionKey, sortStands } from "../../../src/core/side/fleetScreen";
+import { detailBeside, FLEET_COLUMNS, fleetListInFront, fleetScreen, FleetKept, FleetPlace, FLEET_NAV, keyChat, keyPane, navSection, sectionKey, sortStands } from "../../../src/core/side/fleetScreen";
 import type { FleetSection } from "../../../src/core/side/fleetScreen";
 import { FLEET_SORTS } from "../../../src/core/side/sections";
+import type { FleetRowTarget } from "../../../src/core/side/sections";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { parseJson } from "../../../src/core/wire/json";
 import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
@@ -228,5 +229,99 @@ describe("the plan's own cases", () => {
       .toEqual([null, null, null, null, null, null]);
     const words = await shown("fleet-every-word");
     expect([keyChat(words.model, { type: "steward", name: "quiet-steward" }), keyPane(words.model, { type: "steward", name: "quiet-steward" })]).toEqual([null, null]);
+  });
+});
+
+// X8 of W4's fix wave (S11, m7; a twin of Q19, the stream's place): in one
+// column the frame draws a side screen in the list's place, so Back makes a
+// new list in a new scroller, which stands at its top. The selected row is
+// then owed its place once: the screen brings it to the centre of the
+// scroller, and gives its control the focus where nothing has it, as in
+// WebKit, where a tapped button took none. The list is drawn again at every
+// tick of the fleet's clock, so the place is spent here, before the row
+// moves, and no later drawing pulls the scroller back.
+describe("the fix wave of W4: a list made anew returns to its selected row, once (X8)", () => {
+  const ARES: FleetRowTarget = { type: "session", id: IDS.ares }, NIX: FleetRowTarget = { type: "steward", name: "nix-steward" };
+  const TOPIC: FleetRowTarget = { type: "topic", channel: "fleet" };
+  const ROWS: readonly FleetRowTarget[] = [ARES, NIX, TOPIC];
+  const drawn = { rows: ROWS, held: true, focusNowhere: false };
+
+  it("aListMadeAnewArrivesAtItsSelectedRowOnce", () => {
+    for (const selected of ROWS) {
+      const place = new FleetPlace();
+      place.made();
+      expect(place.step({ ...drawn, selected }), selected.type).toEqual({ type: "arrive", target: selected, focus: false });
+      // The place is spent: the drawings that follow, one at each tick, move nothing, whatever is selected by then.
+      expect([place.step({ ...drawn, selected }), place.step({ ...drawn, selected: TOPIC }), place.step({ ...drawn, selected: null })], selected.type)
+        .toEqual([{ type: "none" }, { type: "none" }, { type: "none" }]);
+      // The next list made anew owes it again.
+      place.made();
+      expect(place.step({ ...drawn, selected }).type, selected.type).toBe("arrive");
+    }
+    // The row is found as rows are the same: by its kind and its identifier, in another object.
+    const place = new FleetPlace();
+    place.made();
+    expect(place.step({ ...drawn, selected: { type: "session", id: IDS.ares } })).toEqual({ type: "arrive", target: { type: "session", id: IDS.ares }, focus: false });
+    // What the page keeps for the list holds one place, the list's own.
+    const kept = new FleetKept();
+    expect(kept.place).toBeInstanceOf(FleetPlace);
+    kept.place.made();
+    kept.selection.select(NIX);
+    expect(kept.place.step({ ...drawn, selected: kept.selection.selected.get() })).toEqual({ type: "arrive", target: NIX, focus: false });
+  });
+
+  it("thePlaceWaitsForTheFirstSnapshot", () => {
+    const place = new FleetPlace();
+    place.made();
+    // Before the first read after the mount, and after a purge, no row is drawn yet: the place stays owed, at every such drawing.
+    for (let n = 0; n < 3; n += 1) expect(place.step({ selected: ARES, rows: [], held: false, focusNowhere: true })).toEqual({ type: "wait" });
+    expect(place.step({ selected: ARES, rows: ROWS, held: true, focusNowhere: true })).toEqual({ type: "arrive", target: ARES, focus: true });
+    expect(place.step({ selected: ARES, rows: ROWS, held: true, focusNowhere: true })).toEqual({ type: "none" });
+  });
+
+  it("aRowThatHasGoneSpendsThePlace", () => {
+    // A snapshot is held and the selected row is not among the rows: it has gone, or a search hides it. Nothing moves, then or later.
+    for (const rows of [[NIX, TOPIC], []] as (readonly FleetRowTarget[])[]) {
+      const place = new FleetPlace();
+      place.made();
+      expect(place.step({ selected: ARES, rows, held: true, focusNowhere: true })).toEqual({ type: "none" });
+      expect(place.step({ selected: ARES, rows: ROWS, held: true, focusNowhere: true })).toEqual({ type: "none" });
+    }
+    // With no row selected nothing is owed either, and a row selected later is not moved to: the key or the press that selects it leaves it where John put it.
+    const none = new FleetPlace();
+    none.made();
+    expect([none.step({ ...drawn, selected: null }), none.step({ selected: null, rows: [], held: false, focusNowhere: true })]).toEqual([{ type: "none" }, { type: "none" }]);
+    expect(none.step({ ...drawn, selected: ARES })).toEqual({ type: "none" });
+  });
+
+  it("nothingIsOwedWithoutAMount", () => {
+    const place = new FleetPlace();
+    expect([place.step({ ...drawn, selected: ARES }), place.step({ selected: ARES, rows: [], held: false, focusNowhere: true }), place.step({ ...drawn, selected: null })])
+      .toEqual([{ type: "none" }, { type: "none" }, { type: "none" }]);
+    // A list made twice before its first drawing owes one place.
+    place.made();
+    place.made();
+    expect([place.step({ ...drawn, selected: ARES }).type, place.step({ ...drawn, selected: ARES }).type]).toEqual(["arrive", "none"]);
+  });
+
+  it("theRowTakesTheFocusOnlyWhereNothingHasIt", () => {
+    for (const focusNowhere of [true, false]) {
+      const place = new FleetPlace();
+      place.made();
+      expect(place.step({ selected: NIX, rows: ROWS, held: true, focusNowhere })).toEqual({ type: "arrive", target: NIX, focus: focusNowhere });
+    }
+    // What has the focus is read at the drawing that arrives, not at one that waited.
+    const place = new FleetPlace();
+    place.made();
+    expect(place.step({ selected: NIX, rows: [], held: false, focusNowhere: true })).toEqual({ type: "wait" });
+    expect(place.step({ selected: NIX, rows: ROWS, held: true, focusNowhere: false })).toEqual({ type: "arrive", target: NIX, focus: false });
+  });
+
+  // Whether the screen is drawn of a snapshot is the screen's own to say: by it the place waits and the selection is kept (FleetSelection.follow).
+  it("theScreenSaysWhetherItIsDrawnOfASnapshot", async () => {
+    const { model, screen } = await shown();
+    expect([screen().held, screen({ query: "no such session" }).held, screen({ query: "no such session" }).keyRows]).toEqual([true, true, []]);
+    model.forget();
+    expect([screen().held, screen({ idle: true }).held, screen().keyRows]).toEqual([false, false, []]);
   });
 });
