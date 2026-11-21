@@ -51,8 +51,8 @@ import { settle } from "../../support/clock";
 import { scriptFleet } from "../../support/fleetFixture";
 import { AT, IDS, detailBody, fleetBody, paneBody, stewardBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
-import { CONNECTION, COUNTS, DEVICE, H, POLL, STREAM, accepted, bench, cancelled, change, displayed, following, gate, holdOf, item, live, page, sample, sentTo,
-  until } from "../../support/session";
+import { CONNECTION, COUNTS, DEVICE, H, ITEMS, POLL, POSITRON, STREAM, accepted, bench, cancelled, change, displayed, fetchedPositron, following, gate, holdOf, item, live,
+  page, sample, sentTo, until } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const FLEET = "/v1/fleet", CHATS = "/v1/chats";
@@ -365,6 +365,33 @@ describe("FleetAppContractTests.swift", () => {
 });
 
 describe("the plan's own cases", () => {
+  // The review of the merge, M2: the fleet is emptied FIRST, before anything
+  // else the session served goes. So a listener of the fleet's, told of the
+  // emptied fleet, can still read every other served text at that moment: an
+  // open pane's, which the purge takes next, and the rows' copies, which go
+  // with the text cache after it; and `purges` has not moved. All of it has
+  // gone by the time the purge returns.
+  it("theFleetIsEmptiedBeforeAnyOtherServedTextGoes", async () => {
+    const b = await filled(), { session, clock } = b, fleet = session.fleet;
+    servesPane(b, IDS.positron, "POSITRON PANE TEXT");
+    const pane = session.openPane(IDS.positron, null);
+    pane.setShown(true);
+    await clock.advance(PANE_HANDOVER_MS);
+    await session.changed(page([sample(POLL), sample(POSITRON)]));
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [fetchedPositron()] } });
+    session.rowAppeared(POSITRON);
+    session.tick(clock.now());
+    await settle();
+    expect([pane.view.get().drawn?.text, session.rowCopies.get().size, fleet.isEmpty]).toEqual(["POSITRON PANE TEXT", 1, false]);
+    const purges = session.purges.get(), atEmptying: unknown[] = [];
+    fleet.state.subscribe((held) => {
+      if (held.snapshot === null && atEmptying.length === 0) atEmptying.push([pane.view.get().drawn?.text, session.rowCopies.get().size, session.purges.get()]);
+    });
+    session.purge();
+    expect(atEmptying).toEqual([["POSITRON PANE TEXT", 1, purges]]);
+    expect([fleet.isEmpty, pane.view.get().drawn, session.rowCopies.get().size, session.purges.get()]).toEqual([true, null, 0, purges + 1]);
+  });
+
   it("aLateReplyAfterAPurgeKeepsNothing", async () => {
     const b = await filled(), { session } = b, fleet = session.fleet;
     const TEXT = "POSITRON TEXT";

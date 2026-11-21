@@ -2534,6 +2534,42 @@ describe("one session for a pairing: one read of an item serves every asker (the
     expect(reads(b)).toBe(4);
   });
 
+  // The review of the merge, M1: the two edges of the connection, each by
+  // itself, since the case above crosses both before it asks. hera heard no
+  // longer: the copies go at that edge, so an asker that comes before hera is
+  // heard anew is given no copy read before it.
+  it("heraHeardNoLongerEndsEveryCopyByItself", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    await b.session.whole(POLL);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(1);
+    b.session.connectionChanged("backoff", CONNECTION);
+    expect(await b.session.whole(POLL)).toMatchObject({ live: false, item: { id: POLL } });
+    expect(reads(b), "the copy read while hera was heard went as hera was lost").toBe(2);
+  });
+
+  // And hera heard anew: a read begun while hera was not heard, which lands
+  // once it is, began before an event that may have been missed, so it
+  // leaves no copy though it landed while hera was heard. Only the forget at
+  // this edge says so: the edge before it had no read to spoil.
+  it("heraHeardAnewEndsEveryCopyAndAReadBegunBeforeItByItself", async () => {
+    const b = await following();
+    b.session.connectionChanged("backoff", CONNECTION);
+    const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
+    const out = b.session.whole(POLL);
+    await settle();
+    expect(reads(b)).toBe(1);
+    b.session.connectionChanged("live", CONNECTION);
+    g.open();
+    expect(await out).toMatchObject({ live: true, item: { id: POLL } });
+    await b.session.whole(POLL);
+    expect(reads(b), "the read that began before hera was heard anew left no copy").toBe(2);
+    // The read made since is kept, as any is.
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(2);
+  });
+
   it("aCopyThatCameWhileHeraWasNotHeardIsNotKept", async () => {
     const b = await following();
     const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
