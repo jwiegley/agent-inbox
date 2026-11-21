@@ -8,6 +8,10 @@ import * as L from "../../src/core/lines";
 import { ageLong, ageShort, ageShortSeconds, ageSpoken, ageSpokenSeconds, ageWithin } from "../../src/core/stream/ages";
 import { STATUS_PRECEDENCE } from "../../src/core/wire/fleet";
 import { parseWireTime } from "../../src/core/wire/time";
+import { T0 } from "../support/keys";
+
+// The zone of every case that reads a clock time: T0 is 14:20:05 there, on Saturday 7 November 2026.
+const LA = "America/Los_Angeles";
 
 // Every constant of lines.ts and its exact text.
 const constants: [string, string][] = [
@@ -184,6 +188,85 @@ const constants: [string, string][] = [
   ["back", "Back"],
   ["paneOpenElsewhere", "The pane is open in another window."],
   ["showItHere", "Show it here"],
+  // History, Health, the review, Settings, the alarms, the key map and the palette (W5, Appendix A).
+  ["recentlyAnswered", "Recently Answered"],
+  ["markUnread", "Mark unread"],
+  ["dayToday", "Today"],
+  ["dayYesterday", "Yesterday"],
+  ["searchFoundNothing", "Nothing found."],
+  ["searchFailed", "Search failed."],
+  ["gateway", "Gateway"],
+  ["scanner", "Scanner"],
+  ["sources", "Sources"],
+  ["writes", "Writes"],
+  ["routerCopy", "Router copy"],
+  ["notifier", "Notifier"],
+  ["executors", "Executors"],
+  ["reconciliationHeading", "Reconciliation"],
+  ["roster", "Roster"],
+  ["alarms", "Alarms"],
+  ["environment", "Environment"],
+  ["commit", "Commit"],
+  ["started", "Started"],
+  ["lastPass", "Last pass"],
+  ["lastPassSucceeded", "Last pass succeeded"],
+  ["silentFor", "Silent for"],
+  ["hostsReached", "Hosts reached"],
+  ["hostsFailed", "Hosts failed"],
+  ["writesEnabled", "Enabled"],
+  ["killSwitch", "Kill switch"],
+  ["breaker", "Breaker"],
+  ["approved", "Approved"],
+  ["commitsSince", "Commits since"],
+  ["filesChanged", "Files changed"],
+  ["drift", "Drift"],
+  ["capabilities", "Capabilities"],
+  ["sentToday", "Sent today"],
+  ["limit", "Limit"],
+  ["mode", "Mode"],
+  ["date", "Date"],
+  ["missing", "Missing"],
+  ["appOnly", "Only in the app"],
+  ["on", "On"],
+  ["off", "Off"],
+  ["tripped", "tripped"],
+  ["notTripped", "not tripped"],
+  ["paused", "paused"],
+  ["noValue", "\u2014"],
+  ["acknowledge", "Acknowledge"],
+  ["reviewRouter", "Review router"],
+  ["approve", "Approve"],
+  ["commits", "Commits"],
+  ["files", "Files"],
+  ["reviewAltered", "Masked or invisible content in the diff: approve it at hera's terminal."],
+  ["diffTruncated", "Diff truncated at 256 KiB"],
+  ["reload", "Reload"],
+  ["fullSwipe", "Full swipe to answer"],
+  ["fullSwipeFooter", "A full swipe still marks a notice read or a chat done for now."],
+  ["exportTimeLog", "Export time log"],
+  ["doubleTheHold", "Double the hold"],
+  ["webPushOnThisDevice", "Web push on this device"],
+  ["installToTurnPushOn", "Install the app to the Home Screen to turn web push on"],
+  ["sendATest", "Send a test"],
+  ["keyMap", "Key map"],
+  ["commandPalette", "Command palette"],
+  ["actions", "Actions"],
+  ["items", "Items"],
+  ["conductors", "Conductors"],
+  ["markReadOrDone", "Mark read or Done for now"],
+  ["pageDown", "Page down"],
+  ["pageUp", "Page up"],
+  ["sendAndNext", "Send and next"],
+  ["keyThen", "then"],
+  // The nine entries that are W5's own words (its Appendix A, marked Own), as its ruling F23 leaves them.
+  ["breakerResetAtTerminal", "Reset it at hera's terminal: agent-inbox breaker reset"],
+  ["reloadDropsDraft", "Reload and lose the Positron draft?"],
+  ["webPushBlocked", "Web push is blocked for this site in the browser's settings"],
+  ["installHint", "Install: Add to Home Screen, Add to Dock, or the browser's Install"],
+  ["webPush", "Web push"],
+  ["homeAssistant", "Home Assistant"],
+  ["proxy", "Proxy"],
+  ["thisBrowser", "this browser"],
 ];
 
 describe("the lines this client composes", () => {
@@ -344,6 +427,58 @@ describe("the lines this client composes", () => {
     expect(L.hms(1794096000000, "UTC")).toBe("00:00:00");
     expect(L.hms(1794096000000 + 3 * 3600000 + 4 * 60000 + 5000, "UTC")).toBe("03:04:05");
   });
+
+  // W5's lines (Appendix A of the history, health and app plan), as its Task 2 gives them.
+  it("theDaysLine", () => {                                  // S5.4; HistoryContractTests.theDesignsOwnExampleOfTheLine
+    expect(L.today(63, 41, "9.8", 15, 7)).toBe("Today: 63 handled \u00B7 41 answered (median 9.8 s) \u00B7 15 elsewhere \u00B7 7 read");
+    expect(L.today(0, 0, null, 0, 0)).toBe("Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read");
+  });
+
+  it("aDayIsTitledInEnglishWhateverTheBrowsersLocale", () => {
+    expect(L.dayOf(Date.parse("2026-11-05T20:00:00Z"), LA)).toBe("Thursday 5 November");
+    expect(L.dayOf(Date.parse("2026-11-01T07:30:00Z"), LA)).toBe("Sunday 1 November");
+    expect(L.dayOf(Date.parse("2026-11-05T20:00:00Z"), "Asia/Tokyo")).toBe("Friday 6 November");
+  });
+
+  it("aTimeCarriesItsDateWhenItIsNotToday", () => {          // FreshnessAndBuildContractTests.theHealthViewsTimesCarryADateWhenNotToday
+    expect(L.dated(T0 - 3_600_000, T0, LA, false)).toBe("13:20");
+    expect(L.dated(T0 - 3_600_000, T0, LA, true)).toBe("13:20:05");
+    expect(L.dated(Date.parse("2026-11-06T22:02:00Z"), T0, LA, false)).toBe("6 Nov 14:02");
+  });
+
+  it("theAlarmsLines", () => {                               // AuditTests.alarmsByIdAndText; AuditContractTests.theLinesKeepNamesAndNumbersAsTheyStand
+    expect(L.auditChainBroke(412)).toBe("The audit chain broke at record 412.");
+    expect(L.auditPrunedPastCheckpoint(1000000)).toBe("The audit was pruned past this device's checkpoint at record 1000000.");
+    expect(L.auditEndsBeforeCheckpoint(905)).toBe("The audit ends before this device's checkpoint at record 905.");
+    expect(L.strangerAnswer("Cafe\u0301 ")).toBe("An answer was recorded in your Cafe\u0301 's name that it did not send");
+    expect(L.newDevicePaired("Phone Safari", "web", "14:02")).toBe("New device paired: Phone Safari (web), 14:02");
+  });
+
+  it("theHistorysAndTheReviewsLines", () => {
+    expect([L.confirmUndoDecision("D-3"), L.undoDecision("D-3"), L.markedUnread("mail-dev"), L.decisionUndo("D-3", "nix-steward")])
+      .toEqual(["Confirm: undo decision D-3.", "Undo D-3", "Marked unread \u00B7 mail-dev \u00B7 Undo", "D-3 undo \u00B7 nix-steward \u00B7 Undo"]);
+    expect(L.reconciliation(142, 142, 1)).toBe("Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1");
+    expect(L.approveCommit("2f9b1d6")).toBe("Approve 2f9b1d6?");
+    expect(L.reviewAltered).toBe("Masked or invisible content in the diff: approve it at hera's terminal.");
+  });
+
+  it("aKeyIsNamedAsItsCapReads", () => {                      // A7: the key in a kbd; the names are KeyMap.swift's rows'
+    const bare = { meta: false, shift: false };
+    expect(["j", "Enter", " ", "Escape", "ArrowDown", "ArrowUp", "/", "?", "1"].map((k) => L.keyCap(k, bare)))
+      .toEqual(["J", "Return", "Space", "Esc", "\u2193", "\u2191", "/", "?", "1"]);
+    expect([L.keyCap("k", { meta: true, shift: false }), L.keyCap("Enter", { meta: true, shift: true }), L.keyCap(" ", { meta: false, shift: true })])
+      .toEqual(["\u2318K", "\u2318\u21E7Return", "\u21E7Space"]);
+    expect(L.keyThen).toBe("then");
+  });
+
+  // The rows of Appendix A that compose a line and that no case above reads:
+  // Mark unread's held line without a title, a push subscription as hera
+  // served its two values, and the palette's name for a digit.
+  it("aTitleLeftOutAPushsSubscriptionAndAnOptionsName", () => {
+    expect(L.markedUnread(null)).toBe("Marked unread \u00B7 Undo");
+    expect(L.pushSubscription("fcm.googleapis.com", "failing")).toBe("fcm.googleapis.com \u00B7 failing");
+    expect([L.option(1), L.option(9)]).toEqual(["Option 1", "Option 9"]);
+  });
 });
 
 describe("WirePrimitivesTests.swift", () => {
@@ -428,6 +563,21 @@ describe("DialogLinesTests.swift", () => {
     expect(L.noThenChatPrompt).toBe("What should the agent do instead?");
     expect(L.oneLineHint).toBe("One line, at most 2,000 characters");
     expect(L.chatWithSession).toBe("Chat with the session");
+  });
+
+  // A copy's capabilities are the wire's own object (C10.1), `no_then_chat`
+  // among its keys. The Swift's row on its constant `r8AnswersOnly` is held by
+  // the line that carries the words: the constant is no member here.
+  it("capabilitiesNameThoseTheCopyCarries", () => {          // C11.7
+    const c = (o: object) => ({ r1: false, r2: false, r6: false, r8: false, no_then_chat: false, handover: false, ...o });
+    expect(L.capabilities).toBe("Capabilities");
+    expect(L.capabilityNames(c({ r1: true, r2: true, r6: true, r8: true, no_then_chat: true }))).toBe("R1 R2 R6 R8");
+    expect(L.capabilityNames(c({ r1: true, r2: true, r6: true, r8: true }))).toBe("R1 R2 R6 R8 (answers only)");
+    expect(L.capabilityNames(c({ r1: true, r2: true, r6: true, r8: true, no_then_chat: true, handover: true }))).toBe("R1 R2 R6 R8 Handover");
+    expect(L.capabilityNames(c({ r8: true }))).toBe("R8 (answers only)");
+    expect(L.capabilityNames(c({ r1: true, r2: true }))).toBe("R1 R2");
+    expect([L.capabilityNames(c({})), L.capabilityNames(null)]).toEqual(["\u2014", "\u2014"]);
+    expect(L.noValue).toBe("\u2014");
   });
 });
 
@@ -584,10 +734,87 @@ describe("FleetLinesTests.swift", () => {
 });
 
 describe("SideScreenLinesTests.swift", () => {
-  // The row that names a member of lines.ts as this plan leaves it. The others,
-  // on a listener's name and on a commit's first 7 hex, are of the Health view
-  // and the router review, which W5 builds, and the port ledger keeps them.
+  // The rows that name a member of lines.ts. The Swift's first, on a
+  // listener's name, has no counterpart: the Health of the web client shows no
+  // listener (the design, section 8), and the port ledger says so.
   it("appendixALinesOfTheSideScreens", () => {
     expect(L.asOf("14:20:05")).toBe("as of 14:20:05");
+    const commit = "2f9b1d6e4a8c0357e1b9d4f6a2c8e0b5d7f3a1c9";
+    expect([L.shortCommit(commit), L.approveCommit(L.shortCommit(commit))]).toEqual(["2f9b1d6", "Approve 2f9b1d6?"]);
+    expect([L.shortCommit("dev"), L.shortCommit("")]).toEqual(["dev", ""]);
+  });
+
+  // The Swift's rows on a refresh's outcome and on a profile's days are of the
+  // builds, which the web client's Health does not show (the design, section 8).
+  it("theHealthViewsValues", () => {
+    expect(L.hostHealth(true, null, 3, 1)).toBe("reachable \u00B7 3 open \u00B7 1 blocking");
+    expect(L.hostHealth(false, "13:02", 11, 9)).toBe("unreachable since 13:02 \u00B7 11 open \u00B7 9 blocking");
+    expect(L.hostHealth(false, null, 0, 0)).toBe("unreachable \u00B7 0 open \u00B7 0 blocking");
+    expect(L.stateSince("down", "14:02", null)).toBe("down since 14:02");
+    expect(L.stateSince("tripped", "14:02", "30 a minute")).toBe("tripped since 14:02: 30 a minute");
+    expect(L.stateSince("ok", null, null)).toBe("ok");
+    expect([L.seconds(60), L.seconds(null), L.yesOrNo(true), L.yesOrNo(false), L.yesOrNo(null), L.list(["hera", "clio"])])
+      .toEqual(["60 s", "\u2014", "Yes", "No", "\u2014", "hera, clio"]);
+    expect([L.shortCommit("2f9b1d6e4a7c0b3d5e8f1a2b3c4d5e6f7a8b9c0d"), L.shortCommit("dev"), L.shortCommit(""), L.shortCommit(null)])
+      .toEqual(["2f9b1d6", "dev", "", "\u2014"]);
+    // The Swift's own rows.
+    expect(L.hostHealth(true, null, 0, 0)).toBe("reachable \u00B7 0 open \u00B7 0 blocking");
+    expect(L.hostHealth(false, "13:02", 2, 1)).toBe("unreachable since 13:02 \u00B7 2 open \u00B7 1 blocking");
+    expect(L.hostHealth(false, null, 11, 9)).toBe("unreachable \u00B7 11 open \u00B7 9 blocking");
+    expect(L.stateSince(L.notTripped, null, null)).toBe("not tripped");
+    expect(L.stateSince(L.tripped, "14:02", "typed_rate")).toBe("tripped since 14:02: typed_rate");
+    expect(L.stateSince(L.paused, null, "router_drift")).toBe("paused: router_drift");
+    expect([L.seconds(40), L.list(["hera", "andoria-08"]), L.list([])]).toEqual(["40 s", "hera, andoria-08", ""]);
+    expect([L.yes, L.no, L.on, L.off]).toEqual(["Yes", "No", "On", "Off"]);
+  });
+
+  // A device's row holds its pairing time where the Swift's held its key
+  // storage and its roster guard (the design, 5.3), so the Swift's two devices
+  // read here without their third part. Its row on a revocation's question has
+  // no counterpart: no browser revokes another (the design, 5.5).
+  it("theRostersLines", () => {
+    expect(L.rosterDevice("ipados", "pending", null, false)).toBe("ipados \u00B7 pending");
+    expect(L.rosterDevice("ios", "active", null, true)).toBe("ios \u00B7 active \u00B7 this device");
+    expect(L.rosterDevice("web", "active", "14:02", false)).toBe("web \u00B7 active \u00B7 since 14:02");
+  });
+
+  it("theSettingsWords", () => {                             // with two rows of theRostersLines, and push's value in Health
+    expect([L.hold(3), L.fullSwipeSetting("on"), L.fullSwipeSetting("off"), L.fullSwipeSetting("automatic"), L.fullSwipeTripped(2, 60)])
+      .toEqual(["Hold 3 s", "On", "Off", "Automatic", "Full swipe turned off: 2 of 60 corrected"]);
+    expect(L.rosterDevice("web", "active", "6 Nov 14:02", true)).toBe("web \u00B7 active \u00B7 since 6 Nov 14:02 \u00B7 this device");
+    expect(L.rosterDevice("web", "revoked", null, false)).toBe("web \u00B7 revoked");
+    expect(L.pushHealth("ok", 1)).toBe("ok \u00B7 1 browser"); expect(L.pushHealth("down", 2)).toBe("down \u00B7 2 browsers");
+    // The Swift's own rows.
+    expect([0, 1, 2, 3, 4, 5].map(L.hold)).toEqual(["Hold 0 s", "Hold 1 s", "Hold 2 s", "Hold 3 s", "Hold 4 s", "Hold 5 s"]);
+    expect(L.fullSwipe).toBe("Full swipe to answer");
+    expect(L.fullSwipeFooter).toBe("A full swipe still marks a notice read or a chat done for now.");
+  });
+
+  // The words this client carries. The Swift's others are of controls and
+  // screens it does not have: Revoke, Clear the breaker and Review builds (the
+  // design, 5.5 and section 8), the camera's Scan with its hint, and the line
+  // of a store that could not open.
+  it("theControlsWords", () => {
+    expect([L.copy, L.approve, L.acknowledge, L.reviewRouter]).toEqual(["Copy", "Approve", "Acknowledge", "Review router"]);
+    expect([L.exportTimeLog, L.stewardDigest]).toEqual(["Export time log", "Digest"]);
+    expect(L.diffTruncated).toBe("Diff truncated at 256 KiB");
+  });
+});
+
+describe("FreshnessAndBuildContractTests.swift", () => {
+  // The one test of the file on a member of lines.ts that is no segment of the
+  // freshness line; the others stand in test/core/stream/freshness.test.ts. A
+  // moment is a number of milliseconds and a zone its IANA name.
+  it("theHealthViewsTimesCarryADateWhenNotToday", () => {
+    expect(L.dated(T0 - 3_600_000, T0, LA, false)).toBe("13:20");
+    expect(L.dated(T0 - 3_600_000, T0, LA, true)).toBe("13:20:05");
+    expect(L.dated(T0 - 15 * 3_600_000, T0, LA, false)).toBe("6 Nov 23:20");
+    expect(L.dated(T0 - 7 * 86_400_000, T0, LA, true)).toBe("31 Oct 15:20:05");   // summer time, a week before
+    // The same instant is today's in UTC (22:20 on 7 Nov) and so reads without a date there.
+    expect(L.dated(T0 - 3_600_000, T0, "UTC", false)).toBe("21:20");
+    const justAfterMidnight = parseWireTime("2026-11-08T08:05:00.000Z");
+    expect(justAfterMidnight).not.toBeNull();
+    expect(L.dated(justAfterMidnight!, justAfterMidnight! + 60_000, LA, false)).toBe("00:05");
+    expect(L.dated(T0, justAfterMidnight!, LA, false)).toBe("7 Nov 14:20");
   });
 });

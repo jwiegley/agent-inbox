@@ -4,11 +4,15 @@
 // A view shows these members and composes no text. A line hera composed (a
 // refusal's error.reason, C11.1) is shown as it stands and is no member here.
 // A source written S5.3 is that section of the system's design, of 2026-11-07;
-// "the design" is the web app's own.
+// "the design" is the web app's own. Nine members have none of the three: the
+// design asks for each and gives no text, so their words are this client's
+// own, each marked "Own" in its comment (the plan of History, Health and the
+// app, Appendix A).
 //
 // The middle dot of C10.2's lines is written as its escape, "\u00B7", and so
 // are the pill's arrow, the full swipe's star, the deadline's clock and the
 // Stopped group's mark: this file is ASCII like every other.
+import type { RouterCapabilities } from "./wire/health";
 
 // The freshness line (C10.2)
 
@@ -684,6 +688,11 @@ export function markedRead(title: string): string {
   return "Marked read \u00B7 " + title + " \u00B7 Undo";
 }
 
+// Lines.swift (`markedUnread`): Mark unread, from the history, in its hold; without its title when none shows (null), as C11.0 has a held line.
+export function markedUnread(title: string | null): string {
+  return held("Marked unread", title);
+}
+
 // Lines.swift (`noise`): Not a question, in its hold.
 export function noise(title: string): string {
   return "Noise \u00B7 " + title + " \u00B7 Undo";
@@ -702,6 +711,11 @@ export function dropHeld(qId: string): string {
 // C11.2; Lines.swift (`digest(steward:)`): a steward's Digest, in its hold. The word alone is `stewardDigest`.
 export function digestHeld(steward: string): string {
   return "Digest \u00B7 " + steward + " \u00B7 Undo";
+}
+
+// Lines.swift (`decisionUndo`): the undo of a steward's decision, in its hold. `decision` is the steward's `D-n`.
+export function decisionUndo(decision: string, steward: string): string {
+  return decision + " undo \u00B7 " + steward + " \u00B7 Undo";
 }
 
 // Lines.swift (`markedReadNotices`): a batch of notices marked read under one hold.
@@ -1156,6 +1170,414 @@ export const paneOpenElsewhere = "The pane is open in another window.";
 // The design, 7.8. The control that takes the pane's polling over to this view.
 export const showItHere = "Show it here";
 
+// The history (S5.4)
+
+// S5.4; Lines.swift. The history's filter to the items John answered himself.
+export const recentlyAnswered = "Recently Answered";
+
+// S5.4; Lines.swift. Puts an item the history lists back in the unread stream.
+export const markUnread = "Mark unread";
+
+// History/History.swift. The title of the day the clock is in. Any other day's is `dayOf`.
+export const dayToday = "Today";
+
+// History/History.swift. The title of the day before it.
+export const dayYesterday = "Yesterday";
+
+// S5.4; Lines.swift. The history's first line, the day so far. `medianSeconds` is the {s} of the median, with its one decimal, and null, while the device's log holds no answer's duration, leaves the parenthesis out.
+export function today(handled: number, answered: number, medianSeconds: string | null, elsewhere: number, read: number): string {
+  const median = medianSeconds === null ? "" : " (median " + medianSeconds + " s)";
+  return "Today: " + handled + " handled \u00B7 " + answered + " answered" + median + " \u00B7 " + elsewhere + " elsewhere \u00B7 " + read + " read";
+}
+
+// S5.4; Lines.swift. The history's control for `D-n undo` of a steward's decision. `decision` is the steward's `D-n`.
+export function undoDecision(decision: string): string {
+  return "Undo " + decision;
+}
+
+// S5.4, C11.6; Lines.swift. The question asked before `D-n undo` goes: C11.1's `confirm_control` form with C11.6's effect for that control.
+export function confirmUndoDecision(decision: string): string {
+  return confirmControl("undo decision " + decision);
+}
+
+// Lines.swift. What the search shows when hera has no hit for what John typed.
+export const searchFoundNothing = "Nothing found.";
+
+// Lines.swift. What the search shows when it could not be done and hera gave no line of its own.
+export const searchFailed = "Search failed.";
+
+// C10.1; Lines.swift. The day's reconciliation of Discord pages against the app's items, from the three numbers of C10.1's `reconciliation` that it shows.
+export function reconciliation(discordPages: number, appItems: number, missedMenus: number): string {
+  return "Discord pages today: " + discordPages + " \u00B7 in the app: " + appItems + " \u00B7 menus not read by the scanner: " + missedMenus;
+}
+
+// Health (S5.3, C10.1; the design, section 8)
+
+// Lines.swift. Health's sections, each named for the block of C10.1 it shows.
+export const gateway = "Gateway";
+
+// Lines.swift.
+export const scanner = "Scanner";
+
+// Lines.swift.
+export const sources = "Sources";
+
+// Lines.swift.
+export const writes = "Writes";
+
+// Lines.swift.
+export const routerCopy = "Router copy";
+
+// Lines.swift.
+export const notifier = "Notifier";
+
+// Lines.swift.
+export const executors = "Executors";
+
+// Lines.swift (its constant `reconciliation`, a name the footer's line has here).
+export const reconciliationHeading = "Reconciliation";
+
+// Lines.swift.
+export const roster = "Roster";
+
+// Lines.swift. The section of the device's own alarms.
+export const alarms = "Alarms";
+
+// Lines.swift. The gateway's `env`.
+export const environment = "Environment";
+
+// Lines.swift. The gateway's `commit`.
+export const commit = "Commit";
+
+// Lines.swift. The gateway's `started_at`.
+export const started = "Started";
+
+// Lines.swift. The scanner's `last_pass_at`.
+export const lastPass = "Last pass";
+
+// Lines.swift. The scanner's `last_pass_ok`.
+export const lastPassSucceeded = "Last pass succeeded";
+
+// Lines.swift. The scanner's `silent_s`.
+export const silentFor = "Silent for";
+
+// Lines.swift. The scanner's `hosts_ok`.
+export const hostsReached = "Hosts reached";
+
+// Lines.swift. The scanner's `hosts_failed`.
+export const hostsFailed = "Hosts failed";
+
+// Lines.swift. The writes' `enabled`.
+export const writesEnabled = "Enabled";
+
+// Lines.swift. The writes' `kill_switch`.
+export const killSwitch = "Kill switch";
+
+// Lines.swift. The writes' `breaker`.
+export const breaker = "Breaker";
+
+// Lines.swift. The router copy's `approved_at`.
+export const approved = "Approved";
+
+// Lines.swift. The router copy's `commits_since`.
+export const commitsSince = "Commits since";
+
+// Lines.swift. The router copy's `files_changed`.
+export const filesChanged = "Files changed";
+
+// Lines.swift. The router copy's `drift`.
+export const drift = "Drift";
+
+// C11.7; Lines.swift. The router copy's `capabilities`.
+export const capabilities = "Capabilities";
+
+// Lines.swift. The notifier's `sent_today`.
+export const sentToday = "Sent today";
+
+// Lines.swift. The notifier's `limit`.
+export const limit = "Limit";
+
+// Lines.swift. The notifier's `mode`.
+export const mode = "Mode";
+
+// Lines.swift. The reconciliation's `date`.
+export const date = "Date";
+
+// Lines.swift. The reconciliation's `missing`.
+export const missing = "Missing";
+
+// Lines.swift. The reconciliation's `app_only`.
+export const appOnly = "Only in the app";
+
+// Own, 5 (the design, 10.2). The label of the notifier's `push`.
+export const webPush = "Web push";
+
+// Own, 6 (the design, 10.2). The label of the notifier's own state, which is Home Assistant's.
+export const homeAssistant = "Home Assistant";
+
+// Own, 7 (the design, 5.6, row 11). The label of the health's `proxy`.
+export const proxy = "Proxy";
+
+// Lines.swift. The kill switch's state, and two of the full swipe's choices.
+export const on = "On";
+
+// Lines.swift.
+export const off = "Off";
+
+// Lines.swift. The breaker's state, a first word of `stateSince`.
+export const tripped = "tripped";
+
+// Lines.swift.
+export const notTripped = "not tripped";
+
+// Lines.swift. A paused path's state, a first word of `stateSince`.
+export const paused = "paused";
+
+// Lines.swift. Health's value for a field the snapshot gives as null: the dash of an absent value.
+export const noValue = "\u2014";
+
+// Lines.swift. A host the scanner watches (C10.1 `hosts`). `since` is the {time} of C11.0, of the host's `since`, and null, when the snapshot gives none, leaves it out; a reachable host names none.
+export function hostHealth(reachable: boolean, since: string | null, open: number, blocking: number): string {
+  const state = reachable ? "reachable" : since === null ? "unreachable" : hostUnreachableSince(since);
+  return state + " \u00B7 " + open + " open \u00B7 " + blocking + " blocking";
+}
+
+// Lines.swift. A state, since when and why: the breaker's, a paused path's and the notifier's. `state` is one of the words above or the gateway's as it stands, `since` the {time} of C11.0 and `cause` the gateway's as it stands; a null of either leaves its part out.
+export function stateSince(state: string, since: string | null, cause: string | null): string {
+  return state + (since === null ? "" : " since " + since) + (cause === null ? "" : ": " + cause);
+}
+
+// Lines.swift. A number of seconds, as the scanner's silence; `noValue` for null.
+export function seconds(n: number | null): string {
+  return n === null ? noValue : n + " s";
+}
+
+// Lines.swift. A health field that is a yes or a no; `noValue` for null.
+export function yesOrNo(value: boolean | null): string {
+  return value === null ? noValue : value ? yes : no;
+}
+
+// Lines.swift. Names as the gateway sent them, joined by a comma and a space: the hosts the scanner reached and those it failed.
+export function list(names: readonly string[]): string {
+  return names.join(", ");
+}
+
+// C11.7; Lines.swift. The router copy's capabilities as Health shows them: the
+// names of those that are true, in the order R1, R2, R6, R8, where R8 reads
+// `R8 (answers only)` while the copy carries the one-time answers without No,
+// then chat, and `Handover` last; `noValue` when none is true, and for a
+// gateway that reports none (null).
+export function capabilityNames(capabilities: RouterCapabilities | null): string {
+  if (capabilities === null) return noValue;
+  const names = [
+    capabilities.r1 ? "R1" : null,
+    capabilities.r2 ? "R2" : null,
+    capabilities.r6 ? "R6" : null,
+    capabilities.r8 ? (capabilities.no_then_chat ? "R8" : "R8 (answers only)") : null,
+    capabilities.handover ? "Handover" : null,
+  ].filter((name): name is string => name !== null);
+  return names.length === 0 ? noValue : names.join(" ");
+}
+
+// Lines.swift. A commit as the review and Health show it: its first seven characters, git's short form, so that a value of seven or fewer stands whole; `noValue` for a commit the snapshot gives as null.
+export function shortCommit(commit: string | null): string {
+  return commit === null ? noValue : commit.slice(0, 7);
+}
+
+// Own, 8 (C10.1 `notifier.push`). Web push's value in Health: its state as hera served it, and the browsers subscribed.
+export function pushHealth(state: string, devices: number): string {
+  return state + " \u00B7 " + (devices === 1 ? "1 browser" : devices + " browsers");
+}
+
+// Lines.swift. Acknowledges one of the device's alarms.
+export const acknowledge = "Acknowledge";
+
+// Lines.swift. Opens the router copy's review.
+export const reviewRouter = "Review router";
+
+// Own, 1 (the design, 5.6, row 15; E10). Under a tripped breaker, which no browser clears.
+export const breakerResetAtTerminal = "Reset it at hera's terminal: agent-inbox breaker reset";
+
+// The design, 9.3. The control that loads the bundle `updateReady` names.
+export const reload = "Reload";
+
+// Own, 2 (the design, 9.3). The question Reload asks before it drops a Positron draft.
+export const reloadDropsDraft = "Reload and lose the Positron draft?";
+
+// The device's alarms (S12.9; the design, 5.5)
+
+// Lines.swift. `seq` is the record the chain broke at, in plain digits.
+export function auditChainBroke(seq: number): string {
+  return "The audit chain broke at record " + seq + ".";
+}
+
+// C11.7; Lines.swift. C2.4's base rule: hera pruned the audit past `seq`, the checkpoint this device had verified.
+export function auditPrunedPastCheckpoint(seq: number): string {
+  return "The audit was pruned past this device's checkpoint at record " + seq + ".";
+}
+
+// C11.7; Lines.swift. An audit whose head is below `seq`, the checkpoint this device had verified.
+export function auditEndsBeforeCheckpoint(seq: number): string {
+  return "The audit ends before this device's checkpoint at record " + seq + ".";
+}
+
+// S12.9, C11.8 (`answer-unsigned`); Lines.swift. An answer recorded in this device's name that its journal lacks. `deviceName` is shown as it stands.
+export function strangerAnswer(deviceName: string): string {
+  return "An answer was recorded in your " + deviceName + "'s name that it did not send";
+}
+
+// Own, 9. The name in `strangerAnswer` before any roster names this device.
+export const thisBrowser = "this browser";
+
+// The design, 5.5. A device that turned active and that this browser has not acknowledged. `name` and `platform` are shown as they stand; `time` is `dated`'s, of the device's pairing.
+export function newDevicePaired(name: string, platform: string, time: string): string {
+  return "New device paired: " + name + " (" + platform + "), " + time;
+}
+
+// The router review (S12.1, C3.5)
+
+// Lines.swift. Approves the review's head.
+export const approve = "Approve";
+
+// Lines.swift. The review's section of commits.
+export const commits = "Commits";
+
+// Lines.swift. The review's section of files.
+export const files = "Files";
+
+// C3.5; Lines.swift. The confirmation asked before the review's head is approved. `short` is `shortCommit`'s.
+export function approveCommit(short: string): string {
+  return "Approve " + short + "?";
+}
+
+// C11.1 (`review_altered`); Lines.swift. In place of Approve while a diff of the review is altered: the line hera would answer an approval with, shown before any is sent.
+export const reviewAltered = "Masked or invisible content in the diff: approve it at hera's terminal.";
+
+// C3.5; Lines.swift. Under a diff that hera cut.
+export const diffTruncated = "Diff truncated at 256 KiB";
+
+// Settings (S5.6, S6.6; the design, 5.3, 9.1 and 10.2)
+
+// Lines.swift. The hold's setting, from 0 to 5 s.
+export function hold(seconds: number): string {
+  return "Hold " + seconds + " s";
+}
+
+// The design, section 8 (E17). The setting that doubles the hold.
+export const doubleTheHold = "Double the hold";
+
+// Lines.swift. The full swipe's setting, which governs only the swipe that answers.
+export const fullSwipe = "Full swipe to answer";
+
+// Lines.swift. Under the full swipe's setting.
+export const fullSwipeFooter = "A full swipe still marks a notice read or a chat done for now.";
+
+// Lines.swift. Each choice of the full swipe's setting, by the settings' own value.
+export function fullSwipeSetting(setting: "on" | "off" | "automatic"): string {
+  switch (setting) {
+    case "on": return on;
+    case "off": return off;
+    case "automatic": return "Automatic";
+  }
+}
+
+// Lines.swift. Once `automatic` has turned the full swipe off: `n` full-swipe answers corrected of `m`, as kept with the trip.
+export function fullSwipeTripped(n: number, m: number): string {
+  return "Full swipe turned off: " + n + " of " + m + " corrected";
+}
+
+// Lines.swift. Saves the time log's records.
+export const exportTimeLog = "Export time log";
+
+// Lines.swift (`rosterDevice`), with the pairing time where it had the key
+// storage (the design, 5.3). A device of the roster: its platform and state as
+// hera sent them, then `since` and `time`, which is `dated`'s, of its pairing,
+// and `this device` for the one the page runs on; a null time and any other
+// device leave their part out.
+export function rosterDevice(platform: string, state: string, time: string | null, isThisDevice: boolean): string {
+  return [platform, state, time === null ? null : since(time), isThisDevice ? "this device" : null]
+    .filter((part): part is string => part !== null)
+    .join(" \u00B7 ");
+}
+
+// The design, 10.2. The setting that turns web push on and off for this browser.
+export const webPushOnThisDevice = "Web push on this device";
+
+// The design, 10.2. In place of that setting where push needs the installed app.
+export const installToTurnPushOn = "Install the app to the Home Screen to turn web push on";
+
+// Own, 3. In place of that setting where the browser refuses the permission.
+export const webPushBlocked = "Web push is blocked for this site in the browser's settings";
+
+// The design, 10.2. Asks hera for a test push.
+export const sendATest = "Send a test";
+
+// C7.10. This browser's subscription, its `host` and its `state` both as hera served them.
+export function pushSubscription(host: string, state: string): string {
+  return host + " \u00B7 " + state;
+}
+
+// Own, 4 (the design, 9.1's three ways). How the app is installed.
+export const installHint = "Install: Add to Home Screen, Add to Dock, or the browser's Install";
+
+// The key map and the palette (S11; the design, section 8)
+
+// Lines.swift. The sheet `?` opens.
+export const keyMap = "Key map";
+
+// Lines.swift. The sheet that finds any action, any session and any item by id.
+export const commandPalette = "Command palette";
+
+// Lines.swift. The palette's section of actions.
+export const actions = "Actions";
+
+// Lines.swift. The palette's section of items.
+export const items = "Items";
+
+// Lines.swift. The palette's section of conductors.
+export const conductors = "Conductors";
+
+// Lines.swift. The choice of an option by its place, 1 to 9.
+export function option(n: number): string {
+  return "Option " + n;
+}
+
+// Lines.swift. The action of `E`, which no control on screen names.
+export const markReadOrDone = "Mark read or Done for now";
+
+// Lines.swift.
+export const pageDown = "Page down";
+
+// Lines.swift.
+export const pageUp = "Page up";
+
+// Lines.swift.
+export const sendAndNext = "Send and next";
+
+// App/KeyMap.swift (its rows' names for the caps). A key as its cap reads, for
+// the key help: `key` is a keyboard event's own name for it. A letter stands
+// in capitals, Enter reads Return, the space Space, Escape Esc, the two arrows
+// their arrows, and any other key as it is; the command mark stands before it
+// for `meta`, and then the shift mark for `shift`.
+export function keyCap(key: string, mods: { meta: boolean; shift: boolean }): string {
+  return (mods.meta ? "\u2318" : "") + (mods.shift ? "\u21E7" : "") + capName(key);
+}
+
+// The name on a key's cap, without its marks.
+function capName(key: string): string {
+  switch (key) {
+    case "Enter": return "Return";
+    case " ": return "Space";
+    case "Escape": return "Esc";
+    case "ArrowDown": return "\u2193";
+    case "ArrowUp": return "\u2191";
+    default: return /^[a-z]$/.test(key) ? key.toUpperCase() : key;
+  }
+}
+
+// The design, section 8. Between the two keys of a sequence, as `G` then `I`.
+export const keyThen = "then";
+
 // Clock times (C11.0)
 
 // The fields of `millis` in `timeZone`, two digits each and joined by colons.
@@ -1182,4 +1604,35 @@ export function hms(millis: number, timeZone: string): string {
 // C11.0; Lines.swift. A steward's and a topic's time, which keeps its own UTC form: {HH:MM}Z, whatever the device's zone.
 export function hmZ(millis: number): string {
   return hm(millis, "UTC") + "Z";
+}
+
+// Days (Lines.swift, History/History.swift)
+
+// The year, the day of the month and the month's name in English, short or
+// long, of `millis` in `timeZone`, with the weekday's name beside them. Each
+// is read by its own name from formatToParts and joined by its caller, so
+// that no browser's own order of day and month reaches a line.
+function dayFields(millis: number, timeZone: string, month: "short" | "long"): { year: string; month: string; day: string; weekday: string } {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month, day: "numeric", weekday: "long" }).formatToParts(millis);
+  const field = (type: Intl.DateTimeFormatPartTypes): string => parts.find((part) => part.type === type)?.value ?? "";
+  return { year: field("year"), month: field("month"), day: field("day"), weekday: field("weekday") };
+}
+
+// Lines.swift. A time of Health's and of a device's row: `hm`'s, or `hms`'s
+// with `seconds`, when `millis` falls on the local day of `nowMs` in
+// `timeZone`, and with its day and month before it otherwise, `6 Nov 14:02`,
+// so that a copy approved last week does not read as today's. The days
+// compared are the zone's own, never a span of 24 hours.
+export function dated(millis: number, nowMs: number, timeZone: string, seconds: boolean): string {
+  const time = clock(millis, timeZone, seconds ? "2-digit" : undefined);
+  const day = dayFields(millis, timeZone, "short");
+  const now = dayFields(nowMs, timeZone, "short");
+  const sameDay = day.year === now.year && day.month === now.month && day.day === now.day;
+  return sameDay ? time : day.day + " " + day.month + " " + time;
+}
+
+// History/History.swift. The title of a day of the history that is neither `dayToday` nor `dayYesterday`: its weekday, its day and its month in English, `Thursday 5 November`, whatever the browser's locale.
+export function dayOf(millis: number, timeZone: string): string {
+  const day = dayFields(millis, timeZone, "long");
+  return day.weekday + " " + day.day + " " + day.month;
 }
