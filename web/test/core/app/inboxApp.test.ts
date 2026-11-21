@@ -20,7 +20,9 @@
 // under a Swift test's name is that test on this app. What the session of a
 // pairing does is session.test.ts's, and what it does with its fleet
 // sessionFleet.test.ts's; here, that the app makes it, feeds it and closes
-// it.
+// it. What the watch of a pairing checks is watch.test.ts's; here, that the
+// app makes it, starts it, hands it each change, asks its engine's pages
+// from its checkpoint, shows its alarms and stops it.
 import type { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv, InboxApp } from "../../../src/core/app/inboxApp";
@@ -29,6 +31,10 @@ import { generateKey } from "../../../src/core/crypto/key";
 import type { KeyStore, NewKey } from "../../../src/core/crypto/key";
 import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
 import { ItemCopies } from "../../../src/core/item/copies";
+import type { SyncChange } from "../../../src/core/net/sync";
+import { chainBroken, newDevice } from "../../../src/core/security/alarms";
+import { START } from "../../../src/core/security/audit";
+import { SecurityState } from "../../../src/core/security/state";
 import type { Cache } from "../../../src/core/store/cache";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { connectionSegment } from "../../../src/core/stream/freshness";
@@ -38,6 +44,8 @@ import { decodeHealth } from "../../../src/core/wire/health";
 import { fromBase64Url } from "../../../src/core/wire/hex";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import type { AuditPage } from "../../../src/core/wire/sync";
+import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { BUNDLE, GONE, ORIGIN, keyId, makeApp as appOver, pairedAs as benchPairedAs, setUp as newBench } from "../../support/app";
 import type { AppBench } from "../../support/app";
 import { TestClock, settle } from "../../support/clock";
@@ -48,6 +56,7 @@ import type { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import type { Answer, ScriptedFetch, SentRequest, StreamScript } from "../../support/scriptedFetch";
+import { auditPage, chain, dev } from "../../support/security";
 
 // The one-time code of vector P1.
 const CODE = "day6-mTEWr8OgGabwfPAjg";
@@ -165,6 +174,32 @@ function recordCounts(): Promise<number[]> {
 // A page of C2.4 as hera's answer.
 function page(p: Parameters<typeof syncPage>[0]): Answer {
   return { status: 200, json: syncPage(p) };
+}
+
+// A page of C2.4 whose audit page is `audit`.
+function auditedPage(p: Parameters<typeof syncPage>[0], audit: AuditPage): Answer {
+  return { status: 200, json: { ...(syncPage(p) as object), audit } };
+}
+
+// A `roster` event of the log (C2.1) at `seq`, as the stream's frame: the device as the roster now holds it.
+function rosterFrame(seq: number, device: unknown): string {
+  return sseOf({ seq, at: "2026-11-07T22:20:05.000Z", type: "roster", data: device });
+}
+
+// The alarms the app holds: each one's id and its line.
+function alarmsOf(app: InboxApp): [string, string][] {
+  return app.alarms.get().map((alarm) => [alarm.id, alarm.text]);
+}
+
+// What the store `audit` keeps under `key`.
+function auditKept(key: string): Promise<unknown> {
+  return requested(db.transaction("audit").objectStore("audit").get(key));
+}
+
+// A change of the engine that carries `p` and nothing else.
+function changeOf(p: Partial<SyncChange>): SyncChange {
+  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
+    resynced: false, revoked: false, ...p };
 }
 
 // The page every sync is answered with unless a test says otherwise: the sample c17-poll, and the head at its seq.
@@ -1282,6 +1317,249 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     expect([later === earlier, app.device.get()?.deviceId]).toEqual([false, DEVICE]);
     const poll = new ItemCopies().show(decodeItem(parseJson(fixture("c17-poll"))));
     expect(await earlier.flow.write({ type: "read" }, poll)).toEqual({ type: "refused", line: "This device was revoked." });
+  });
+});
+
+// The device's three checks (the design's 5.5; security/watch.ts) for the
+// pairing in force: one watch, made and started with the pairing's session
+// and engine, handed each of the engine's changes, asked by the engine where
+// the audit stands, and stopped where the pairing ends.
+describe("the watch of the pairing in force (5.5)", () => {
+  const SECOND_SYNC = "/v1/sync?after=1001&limit=500&audit_after=2&build=" + BUNDLE;
+  const syncs = (): string[] => asked().filter((path) => path.startsWith("/v1/sync?"));
+
+  // Review Focus 5, and the alarm of SyncEngineContractTests.theLiveLoopAppliesEachFrameAndReportsIt:
+  // a device that turns up active in a `roster` event while the stream is live.
+  it("aRosterEventOnTheStreamRaisesItToo", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [dev(DEVICE, { name: "Phone Safari" })] }));
+    const app = makeApp();
+    expect([app.watch.get(), app.alarms.get()]).toEqual([null, []]);
+    await app.start(true);
+    await settle();
+    // The first roster is the seed, and raises nothing.
+    expect([app.syncState.get(), app.watch.get() === null, app.alarms.get()]).toEqual([{ name: "live" }, false, []]);
+    // A device that is still pending is not enrolled yet.
+    streams[0]!.push(rosterFrame(1002, dev("dddddddddddd", { state: "pending", awaiting: ["terminal"] })));
+    await settle();
+    expect([app.alarms.get(), app.roster.get()?.map((device) => device.state)]).toEqual([[], ["active", "pending"]]);
+    streams[0]!.push(rosterFrame(1003, dev("dddddddddddd")));
+    await settle();
+    expect(alarmsOf(app)).toEqual([["device:dddddddddddd", "New device paired: Mac Chrome (web), 14:02"]]);
+    expect(app.alarms.get()).toBe(app.watch.get()!.alarms.get());
+    // It stands through every later change, and in the store, for the next open of the page.
+    streams[0]!.push(rosterFrame(1004, dev("dddddddddddd", { name: "Mac Chrome 2" })));
+    streams[0]!.push(sseOf(itemEvent(1005, "prose-yesno")));
+    await settle();
+    expect([alarmsOf(app).length, (await new SecurityState(db).standing()).map((alarm) => alarm.id), faults]).toEqual([1, ["device:dddddddddddd"], []]);
+    app.setVisible(false);
+    f.on("GET", "/v1/sync", { hang: true });
+    const reopened = makeApp();
+    await reopened.start(true);
+    await settle();
+    expect(alarmsOf(reopened)).toEqual([["device:dddddddddddd", "New device paired: Mac Chrome (web), 14:02"]]);
+  });
+
+  it("theSyncAsksFromTheCheckpointTheWatchHolds", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const records = await chain(1, 2);
+    // hera serves the records after the seq it is asked from, and none once the device has them.
+    f.on("GET", "/v1/sync", (sent) => auditedPage({ events: sent.query.includes("after=0&") ? [itemEvent(1001, "c17-poll")] : [], next: 1001, head: 1001 },
+      auditPage(sent.query.includes("audit_after=0") ? records : [], { head: 2 })));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.syncState.get(), syncs(), app.alarms.get()]).toEqual([{ name: "live" }, [FIRST_SYNC], []]);
+    // What the watch kept of the page: the checkpoint at its head, and hera's time on it.
+    const state = new SecurityState(db);
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 2, hash: records[1]!.hash }, parseWireTime("2026-11-07T22:20:05.311Z")]);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    expect([app.syncState.get(), syncs(), app.alarms.get()]).toEqual([{ name: "live" }, [FIRST_SYNC, SECOND_SYNC], []]);
+    // So does the page's next open, with a watch of its own.
+    app.setVisible(false);
+    const reopened = makeApp();
+    await reopened.start(true);
+    await settle();
+    expect(syncs()).toEqual([FIRST_SYNC, SECOND_SYNC, SECOND_SYNC]);
+  });
+
+  // The sum of the engine's rule and the watch's (the pre-flight ruling F6):
+  // a break keeps the checkpoint, so an audit that has more than a page past
+  // it never moves, and every sync ends in the delay under the alarm, which
+  // is the native rule carried, fail closed.
+  it("aBrokenChainWithMoreStallsEverySyncUnderItsAlarm", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const records = await chain(1, 3);
+    records[1] = { ...records[1]!, hash: "ab".repeat(32) };
+    f.on("GET", "/v1/sync", auditedPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }, auditPage(records, { head: 1500, more: true })));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.syncState.get(), alarmsOf(app), syncs()]).toEqual([{ name: "backoff", untilMs: T0 + 1_000 }, [["chain:2", "The audit chain broke at record 2."]], [FIRST_SYNC]]);
+    // No fault: the line reads offline, and the alarm says why.
+    expect([faults, app.connection.get().fault, streams.length]).toEqual([[], null, 0]);
+    expect(connectionSegment(app.syncState.get().name, app.connection.get(), clock.now(), "America/Los_Angeles")).toBe("Offline \u00B7 last synced 14:20");
+    // The next sync asks the same records, finds the same break, raises nothing new, and stalls again.
+    await clock.advance(1_000);
+    expect(syncs()).toEqual([FIRST_SYNC, "/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE]);
+    expect([app.syncState.get(), alarmsOf(app).length, streams.length, faults]).toEqual([{ name: "backoff", untilMs: clock.now() + 2_000 }, 1, 0, []]);
+    expect(await new SecurityState(db).checkpoint()).toEqual(START);
+  });
+
+  it("aRevocationStopsTheWatchAndTheWipeTakesItsStores", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const records = await chain(1, 2);
+    f.on("GET", "/v1/sync", auditedPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [dev(DEVICE)] }, auditPage(records)));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    streams[0]!.push(rosterFrame(1002, dev("dddddddddddd")));
+    await settle();
+    const watch = app.watch.get()!;
+    expect([alarmsOf(app).length, await auditKept("checkpoint"), await auditKept("acknowledged")]).toEqual([1, { seq: 2, hash: records[1]!.hash }, [DEVICE]]);
+    // hera revokes the device: the stream ends, and the sync after it is refused.
+    f.on("GET", "/v1/sync", REVOKED);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    expect([app.phase.get(), app.watch.get(), app.alarms.get(), watch.alarms.get()]).toEqual(["unpaired", null, [], []]);
+    expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // The watch of the pairing that ended checks and writes nothing more, and no acknowledgement reaches it.
+    watch.took(changeOf({ audit: auditPage(await chain(3, 4)), roster: [dev(DEVICE), dev("eeeeeeeeeeee")], serverTime: "2026-11-07T22:20:05.000Z" }));
+    await watch.idle();
+    await watch.acknowledge("device:dddddddddddd");
+    await app.acknowledge("device:dddddddddddd");
+    expect([await recordCounts(), watch.alarms.get(), app.alarms.get(), faults]).toEqual([[0, 0, 0, 0, 0, 0, 0, 0, 0], [], [], []]);
+  });
+
+  // hera revokes the device while a page's check is still on its way: here
+  // the stream's opening is refused, a thousand links being checked
+  // meanwhile. What that check writes is behind it before the wipe.
+  it("aCheckOnItsWayAtARevocationIsWipedWithTheRest", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const records = await chain(1, 1000);
+    f.on("GET", "/v1/sync", auditedPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [dev(DEVICE)] }, auditPage(records)));
+    f.on("GET", "/v1/stream", REVOKED);
+    // The checkpoint as it stood each time a transaction over every store was opened, as the wipe's is.
+    const atTheWipe: Promise<unknown>[] = [];
+    const app = makeApp({ db: watched(db, (stores) => { if (overAll(stores)) atTheWipe.push(auditKept("checkpoint")); }) });
+    await app.start(true);
+    await settle();
+    expect(await Promise.all(atTheWipe)).toEqual([{ seq: 1000, hash: records[999]!.hash }]);
+    expect([app.phase.get(), app.watch.get(), app.alarms.get(), asked()]).toEqual(["unpaired", null, [], [FIRST_SYNC, "/v1/stream?after=1001"]]);
+    expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  // A pairing that replaces the one in force: the watch that ends writes
+  // nothing into the stores of the pairing hera took, whose own watch begins
+  // from nothing: its first page is asked from record 0, and its first roster
+  // is its seed.
+  it("aReplacingPairingStopsTheOldWatchAndTheNewOneBeginsFromNothing", async () => {
+    await pairedAs(EARLIER, await generateKey());
+    const records = await chain(1, 2);
+    const earlier = auditedPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [dev(EARLIER)] }, auditPage(records));
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: earlier, [DEVICE]: PENDING }));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    streams[0]!.push(rosterFrame(1002, dev("dddddddddddd")));
+    await settle();
+    const old = app.watch.get()!;
+    expect([app.device.get()?.deviceId, alarmsOf(app).length, await auditKept("checkpoint")]).toEqual([EARLIER, 1, { seq: 2, hash: records[1]!.hash }]);
+    await app.offerCode(CODE);
+    await toConfirm(app);
+    const roster = [dev(DEVICE), dev(EARLIER), dev("dddddddddddd")];
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: earlier, [DEVICE]: page({ events: [itemEvent(2001, "prose-yesno")], next: 2001, head: 2001, roster }) }));
+    await clock.advance(POLL_MS);
+    expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual(["paired", DEVICE, { name: "live" }]);
+    expect([app.watch.get() === null, app.watch.get() === old, old.alarms.get(), app.alarms.get()]).toEqual([false, false, [], []]);
+    expect(signedBy(DEVICE).map((sent) => sent.path + "?" + sent.query).filter((path) => !path.includes("limit=1&"))).toEqual([FIRST_SYNC, "/v1/stream?after=2001"]);
+    expect([await auditKept("checkpoint"), await auditKept("floor"), await auditKept("acknowledged"), await auditKept("alarm:device:dddddddddddd")])
+      .toEqual([{ seq: 0, hash: "0".repeat(64) }, 0, [DEVICE, EARLIER, "dddddddddddd"], undefined]);
+    // What the old watch is still handed changes none of it.
+    old.took(changeOf({ audit: auditPage(records), roster: [...roster, dev("eeeeeeeeeeee")] }));
+    await old.idle();
+    expect([await auditKept("checkpoint"), await auditKept("alarm:device:eeeeeeeeeeee"), app.alarms.get()]).toEqual([{ seq: 0, hash: "0".repeat(64) }, undefined, []]);
+  });
+
+  it("aListenerOfTheAlarmsThatThrowsIsToldAndShownAsTheInternalFaultAndTheChecksGoOn", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [dev(DEVICE)] }));
+    const told: unknown[] = [];
+    const app = makeApp({ onFault: (kind, error) => { faults.push(kind); told.push(error); } });
+    await app.start(true);
+    await settle();
+    const thrown = new Error("a listener threw");
+    app.alarms.subscribe(() => { throw thrown; });
+    streams[0]!.push(rosterFrame(1002, dev("dddddddddddd")));
+    await settle();
+    // Told once, and shown as the fault whose line says to reload: the alarm the listener was to draw may not be drawn.
+    expect([faults, told, alarmsOf(app).length, app.connection.get().fault, app.syncState.get()]).toEqual([["internal"], [thrown], 1, "internal", { name: "live" }]);
+    // The checks go on all the same, and the fault stands whatever the engine says next.
+    streams[0]!.push(rosterFrame(1003, dev("eeeeeeeeeeee")));
+    await settle();
+    expect([faults, alarmsOf(app).map(([id]) => id)]).toEqual([["internal", "internal"], ["device:dddddddddddd", "device:eeeeeeeeeeee"]]);
+    await clock.advance(5_000);
+    streams[0]!.push(sseOf(itemEvent(1004, "prose-yesno")));
+    await settle();
+    expect([app.connection.get().fault, app.connection.get().lastHeardMs]).toEqual(["internal", T0 + 5_000]);
+    // The pairing's end is not stopped by that listener either.
+    f.on("GET", "/v1/sync", REVOKED);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    expect([app.phase.get(), app.watch.get(), app.alarms.get(), app.connection.get(), app.syncState.get()]).toEqual(["unpaired", null, [], NO_CONNECTION, NO_STATE]);
+  });
+});
+
+// InboxAppContractTests.swift's two tests of the alarms, with an alarm of a
+// new device where the Swift has the one of a Face ID change, which no
+// browser raises (the design's 5.5). An alarm is raised in the store before
+// the page opens, where the Swift raises it before its launch.
+describe("InboxAppContractTests.swift", () => {
+  const AT = formatWireTime(T0);
+  const LA = "America/Los_Angeles";
+
+  it("anAlarmJohnAcknowledgedNoLongerStands", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const state = new SecurityState(db);
+    await state.commit({ raise: [chainBroken(7, AT)] });
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.syncState.get(), alarmsOf(app)]).toEqual([{ name: "live" }, [["chain:7", "The audit chain broke at record 7."]]]);
+    // Acknowledged in the store, as another tab of the browser does it: it stands here until this tab's next change.
+    await state.acknowledge("chain:7", AT);
+    expect(alarmsOf(app).length).toBe(1);
+    streams[0]!.push('event: counts\ndata: {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}\n\n');
+    await settle();
+    expect(app.alarms.get()).toEqual([]);
+  });
+
+  // Acknowledge, in Health: the store notes when, and the alarm leaves `alarms` at once, with no sync between and nothing
+  // sent; the other alarms stand.
+  it("anAlarmAcknowledgedLeavesTheAlarmsAtOnce", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await new SecurityState(db).commit({ raise: [chainBroken(7, AT), newDevice(dev("dddddddddddd"), AT, T0, LA)] });
+    // hera answers no sync here, as the Swift's rig answers none.
+    f.on("GET", "/v1/sync", { hang: true });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const sent = f.requests.length;
+    expect(alarmsOf(app).map(([id]) => id)).toEqual(["chain:7", "device:dddddddddddd"]);
+    await clock.advance(5_000);
+    await app.acknowledge("chain:7");
+    expect(alarmsOf(app).map(([id]) => id)).toEqual(["device:dddddddddddd"]);
+    expect([await auditKept("alarm:chain:7"), await auditKept("alarm:device:dddddddddddd")])
+      .toMatchObject([{ acknowledged_at: formatWireTime(T0 + 5_000) }, { acknowledged_at: null }]);
+    // The device's own alarm too, and with it the device is one this browser alarms on no more.
+    await app.acknowledge("device:dddddddddddd");
+    expect([app.alarms.get(), await auditKept("acknowledged")]).toEqual([[], ["dddddddddddd"]]);
+    // One that does not stand changes nothing, and nothing was sent to hera by any of it.
+    await app.acknowledge("chain:7");
+    await app.acknowledge("chain:8");
+    expect([app.alarms.get(), f.requests.length]).toEqual([[], sent]);
   });
 });
 

@@ -1,0 +1,431 @@
+// The device's three checks at every change of the sync engine (C2.4; the
+// design's 5.5): the audit chain from the stored checkpoint, the answers
+// recorded in this device's name against its journal, and the roster against
+// what this browser acknowledged; what each writes, in one transaction, and
+// the alarms that stand. A test in a block named for a Swift file is that
+// file's test on the watch, which is handed a change where the Swift's engine
+// is asked for a sync; the others are this client's own. Every test has a
+// database of its own, and waits for the watch to be idle after each change.
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as L from "../../../src/core/lines";
+import type { SyncChange } from "../../../src/core/net/sync";
+import { chainBroken, chainPruned, newDevice } from "../../../src/core/security/alarms";
+import { START } from "../../../src/core/security/audit";
+import { Journal } from "../../../src/core/security/journal";
+import { SecurityState } from "../../../src/core/security/state";
+import { SecurityWatch } from "../../../src/core/security/watch";
+import { openDb, requested } from "../../../src/core/store/db";
+import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
+import { TestClock } from "../../support/clock";
+import { T0 } from "../../support/keys";
+import { A1, auditPage, chain, dev } from "../../support/security";
+
+const LA = "America/Los_Angeles";
+const DAY = 86_400_000;
+const OWN = "7c1e2b9a40d3";
+// An id this device signed under, and one it did not.
+const SIGNED = "aaaaaaaa-0000-4000-8000-000000000001";
+const STRANGE = "bbbbbbbb-0000-4000-8000-000000000002";
+// hera's `server_time` on a page, and the moment it names.
+const SERVED = "2026-11-07T22:20:05.000Z";
+const SERVED_MS = parseWireTime(SERVED)!;
+
+let factory: IDBFactory;
+let db: IDBDatabase;
+let state: SecurityState;
+let journal: Journal;
+let clock: TestClock;
+// What a listener of the watch's cell threw, as the watch handed it on.
+let faults: unknown[];
+let watch: SecurityWatch;
+
+// A watch of this device over `over`, a connection to the browser's one database: a tab's.
+function watchOver(over: IDBDatabase): SecurityWatch {
+  return new SecurityWatch({ state: new SecurityState(over), journal: new Journal(over), deviceId: OWN, now: clock.now, timeZone: LA,
+    onFault: (error) => { faults.push(error); } });
+}
+
+beforeEach(async () => {
+  factory = new IDBFactory();
+  db = await openDb(factory);
+  state = new SecurityState(db);
+  journal = new Journal(db);
+  clock = new TestClock();
+  faults = [];
+  watch = watchOver(db);
+  await watch.start();
+});
+
+// A change of the engine that carries `p` and nothing else.
+function change(p: Partial<SyncChange>): SyncChange {
+  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
+    resynced: false, revoked: false, ...p };
+}
+
+// Hands the watch `p` as a change, and waits until it has been checked.
+async function take(p: Partial<SyncChange>, by: SecurityWatch = watch): Promise<void> {
+  by.took(change(p));
+  await by.idle();
+}
+
+// The standing alarms as the cell holds them: each one's id and its line.
+function standing(of: SecurityWatch = watch): [string, string][] {
+  return of.alarms.get().map((alarm) => [alarm.id, alarm.text]);
+}
+
+// Every key the store `audit` keeps, in the keys' order.
+function auditKeys(): Promise<IDBValidKey[]> {
+  return requested(db.transaction("audit").objectStore("audit").getAllKeys());
+}
+
+describe("SyncEngineContractTests.swift", () => {
+  it("aBreakRaisesItsAlarmOnceAndKeepsTheCheckpoint", async () => {
+    const records = await chain(1, 3); records[1] = { ...records[1]!, hash: "ab".repeat(32) };
+    watch.took(change({ audit: auditPage(records) })); await watch.idle();
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["chain:2", "The audit chain broke at record 2."]]);
+    expect(await watch.auditAfter()).toBe(0);
+    watch.took(change({ audit: auditPage(records) })); await watch.idle();
+    expect(watch.alarms.get()).toHaveLength(1);
+    // The Swift's last line: no checkpoint is kept, and no time of a verified audit.
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([START, null]);
+  });
+
+  // The half that survives (the port ledger): the time of the verified audit
+  // is written only by a page whose check reached the audit's head. The
+  // Swift's 429 between its two pages is the engine's.
+  it("lastSyncAtWaitsForTheAuditToBeVerifiedToItsHead", async () => {
+    await take({ audit: auditPage(await chain(1, 1), { head: 2, more: true }), serverTime: "2026-11-07T22:19:05.000Z" });
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 1, hash: (await chain(1, 1))[0]!.hash }, null]);
+    // The next page is asked from record 1.
+    expect(await watch.auditAfter()).toBe(1);
+    // A page that reached the audit's head without the events' head carries no `server_time`, and writes none.
+    await take({ audit: auditPage(await chain(2, 2)) });
+    expect([(await state.checkpoint()).seq, await state.verifiedAtMs()]).toEqual([2, null]);
+    await take({ audit: auditPage([], { head: 2 }), serverTime: SERVED });
+    expect([(await state.checkpoint()).seq, await state.verifiedAtMs()]).toEqual([2, SERVED_MS]);
+    expect(standing()).toEqual([]);
+  });
+
+  // The watch's half: the checkpoint does not move, so the engine, which asks
+  // it again after a page whose audit has more, ends the sync in its delay.
+  it("aBreakWhileTheAuditHasMoreEndsTheSync", async () => {
+    const wrong = [{ ...(await chain(1, 1))[0]!, hash: A1.h2 }];
+    await take({ audit: auditPage(wrong, { head: 2, more: true }), serverTime: SERVED });
+    expect(standing().map(([id]) => id)).toEqual(["chain:1"]);
+    expect([await watch.auditAfter(), await state.verifiedAtMs()]).toEqual([0, null]);
+  });
+
+  it("anAuditThatEndsBeforeTheCheckpointRaisesItsAlarmAndMovesNothing", async () => {
+    const kept = { seq: 905, hash: A1.h2 };
+    await state.commit({ checkpoint: kept, raise: [] });
+    await take({ audit: auditPage([], { head: 3 }), serverTime: SERVED });
+    expect(standing()).toEqual([["chain:905", "The audit ends before this device's checkpoint at record 905."]]);
+    expect(L.auditEndsBeforeCheckpoint(905)).toBe("The audit ends before this device's checkpoint at record 905.");
+    expect(watch.alarms.get()[0]!.kind).toBe("chainRewound");
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([kept, null]);
+  });
+
+  it("aCheckpointThePruneOvertookRaisesItsAlarmAndMovesToTheBase", async () => {
+    await state.commit({ checkpoint: { seq: 1, hash: A1.h1 }, raise: [] });
+    await take({ audit: auditPage([], { head: 2, base: { seq: 2, hash: A1.h2 } }), serverTime: SERVED });
+    expect(standing()).toEqual([["chain:1", L.auditPrunedPastCheckpoint(1)]]);
+    expect(await state.checkpoint()).toEqual({ seq: 2, hash: A1.h2 });
+    // The Swift's `lastSyncAt`: the check from the base reached the audit's head.
+    expect(await state.verifiedAtMs()).toBe(SERVED_MS);
+  });
+
+  // The Swift's device has no floor: its first page is held to the journal.
+  // Here a floor of 0 is kept first, as a first page before any record leaves it.
+  it("strangersAreNamedByTheIdTheJournalLacks", async () => {
+    const sent = "aaaaaaaa-0000-4000-8000-000000000001", forged = "bbbbbbbb-0000-4000-8000-000000000002";
+    await take({ audit: auditPage([]) });
+    expect(await state.floor()).toBe(0);
+    await journal.record(sent, "answer", 0);
+    const [first, second] = await chain(1, 2);
+    const records = [{ ...first!, device_id: OWN, answer_id: sent, message_id: forged },
+      { ...second!, device_id: "0123456789ab", answer_id: "cccccccc-0000-4000-8000-000000000003" }];
+    await take({ audit: auditPage(records) });
+    expect(standing().map(([id]) => id)).toEqual(["stranger:" + forged]);
+  });
+
+  // The plan's case for theFirstSyncSeedsTheKnownDevicesAndLaterOnesAlarm: the
+  // first roster is the seed, and of the Swift's second roster only the device
+  // that reads active and was in no seed raises an alarm.
+  it("theFirstRosterSeedsAndRaisesNothing", async () => {
+    watch.took(change({ roster: [dev("aaaaaaaaaaaa"), dev("cccccccccccc"), dev(OWN)] })); await watch.idle();
+    expect(watch.alarms.get()).toEqual([]);
+    expect([...(await state.acknowledged())!].sort()).toEqual(["aaaaaaaaaaaa", "cccccccccccc", OWN].sort());
+    await take({ roster: [dev(OWN), dev("aaaaaaaaaaaa"), dev("cccccccccccc"), dev("dddddddddddd", { name: "Mallory's iPad" }),
+      dev("eeeeeeeeeeee", { name: "Old iPad", state: "revoked" }), dev("ffffffffffff", { name: "New", state: "pending" })] });
+    expect(standing()).toEqual([["device:dddddddddddd", "New device paired: Mallory's iPad (web), 14:02"]]);
+    expect([...(await state.acknowledged())!].sort()).toEqual(["aaaaaaaaaaaa", "cccccccccccc", OWN].sort());
+  });
+
+  it("anEmptyFirstRosterIsStillTheSeed", async () => {
+    await take({ roster: [] });
+    expect([await state.acknowledged(), standing()]).toEqual([new Set(), []]);
+    await take({ roster: [dev("dddddddddddd", { name: "Mallory's iPad" })] });
+    expect(standing().map(([id]) => id)).toEqual(["device:dddddddddddd"]);
+  });
+});
+
+describe("SyncEngineTests.swift", () => {
+  // The plan's case for strangerAnswersRaiseTheirAlarm (Review Focus 3).
+  it("anAnswerInThisDevicesNameThatItDidNotSignRaisesItsAlarm", async () => {
+    watch.took(change({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN, { name: "Phone Safari" })] })); await watch.idle();     // the floor is 2
+    const next = (await chain(3, 4)).map((r) => ({ ...r, device_id: OWN }));
+    next[0] = { ...next[0]!, answer_id: SIGNED }; next[1] = { ...next[1]!, answer_id: STRANGE };
+    await journal.record(SIGNED, "answer", T0);
+    watch.took(change({ audit: auditPage(next) })); await watch.idle();
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Phone Safari's name that it did not send"]]);
+    expect(await state.floor()).toBe(2);
+  });
+});
+
+describe("AuditPrunedVerdictTests.swift", () => {
+  const checkpoint = { seq: 10, hash: "a".repeat(64) };
+  // The last record the prune removed: the audit goes on from record 501.
+  const base = { seq: 500, hash: "b".repeat(64) };
+
+  it("aPrunePastTheCheckpointRaisesItsAlarmAndStoresTheCheckpointOfTheBase", async () => {
+    await state.commit({ checkpoint, raise: [] });
+    expect(await watch.auditAfter()).toBe(10);
+    await take({ audit: auditPage([], { head: 500, base }), serverTime: SERVED });
+    const pruned = chainPruned(10, formatWireTime(clock.now()));
+    expect(watch.alarms.get()).toEqual([pruned]);
+    expect([pruned.id, pruned.text]).toEqual(["chain:10", L.auditPrunedPastCheckpoint(10)]);
+    expect(await state.checkpoint()).toEqual({ seq: 500, hash: base.hash });
+    // The check from the base reached the audit's head, so the journal's floor moves to the page's time.
+    expect(await state.verifiedAtMs()).toBe(SERVED_MS);
+  });
+
+  it("aBreakAfterThePruneRaisesBothAlarmsAndKeepsTheOldCheckpoint", async () => {
+    await state.commit({ checkpoint, raise: [] });
+    // Record 501 does not link to the base's hash.
+    await take({ audit: auditPage(await chain(501, 501), { head: 501, base }), serverTime: SERVED });
+    const at = formatWireTime(clock.now());
+    expect(watch.alarms.get()).toEqual([chainPruned(10, at), chainBroken(501, at)]);
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([checkpoint, null]);
+  });
+});
+
+describe("JournalFloorTests.swift", () => {
+  it("aSyncThatVerifiesTheAuditToItsHeadSetsTheFloorThePruneKeeps", async () => {
+    // The device's clock runs 45 s ahead of hera's, so its own times are not hera's.
+    clock = new TestClock(SERVED_MS + 45_000);
+    watch = watchOver(db);
+    await watch.start();
+    // The first page verified the audit to record 1 of 2: no time of a verified audit yet.
+    await take({ audit: auditPage(await chain(1, 1), { head: 2, more: true }), serverTime: formatWireTime(SERVED_MS - 60_000) });
+    expect(await state.verifiedAtMs()).toBeNull();
+    await take({ audit: auditPage(await chain(2, 2)), serverTime: SERVED });
+    expect(await state.verifiedAtMs()).toBe(SERVED_MS);
+    // A row 31 days old goes only when it was signed more than 600 s before the floor's audit.
+    await journal.record("signed 300 s before", "answer", SERVED_MS - 300_000);
+    await journal.record("signed 900 s before", "answer", SERVED_MS - 900_000);
+    await journal.prune(SERVED_MS + 31 * DAY, await state.verifiedAtMs());
+    expect([await journal.contains("signed 300 s before"), await journal.contains("signed 900 s before")]).toEqual([true, false]);
+  });
+});
+
+describe("the watch's own (the design's 5.5 and 7.8)", () => {
+  it("anAnswerAnotherTabSignedRaisesNone", async () => {
+    await take({ audit: auditPage(await chain(1, 2)) });
+    // Another tab of the browser signs the answer: its journal is the one database's (7.8).
+    const other = await openDb(factory);
+    await new Journal(other).record(SIGNED, "answer", T0);
+    await take({ audit: auditPage((await chain(3, 3)).map((r) => ({ ...r, device_id: OWN, answer_id: SIGNED }))) });
+    expect([standing(), await watch.auditAfter()]).toEqual([[], 3]);
+  });
+
+  it("answersFromBeforeTheJournalExistedRaiseNothing", async () => {
+    const records = (await chain(1, 3)).map((r) => ({ ...r, device_id: OWN, answer_id: STRANGE }));
+    await take({ audit: auditPage(records, { head: 5, more: true }) });
+    expect([standing(), await state.floor(), await watch.auditAfter()]).toEqual([[], 5, 3]);
+    // Nor does the rest of what the audit held then, on a later page; a record above the floor does.
+    const later = (await chain(4, 6)).map((r) => ({ ...r, device_id: OWN, message_id: "cccccccc-0000-4000-8000-00000000000" + String(r.seq) }));
+    await take({ audit: auditPage(later) });
+    expect([standing().map(([id]) => id), await state.floor()]).toEqual([["stranger:cccccccc-0000-4000-8000-000000000006"], 5]);
+  });
+
+  it("theStrangersNameIsThisBrowserBeforeAnyRosterNamesTheDevice", async () => {
+    await take({ audit: auditPage([]) });
+    await take({ audit: auditPage((await chain(1, 1)).map((r) => ({ ...r, device_id: OWN, answer_id: STRANGE }))), roster: [dev("aaaaaaaaaaaa")] });
+    expect(standing()).toEqual([["stranger:" + STRANGE, "An answer was recorded in your this browser's name that it did not send"]]);
+  });
+
+  it("aDevicePairedElsewhereRaisesOneAlarmOnThisBrowser", async () => {   // Review Focus 5
+    watch.took(change({ roster: [dev(OWN)] })); await watch.idle();
+    const roster = [dev(OWN), dev("dddddddddddd", { name: "Mac Chrome" })];
+    watch.took(change({ roster })); watch.took(change({ roster })); await watch.idle();
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["device:dddddddddddd", "New device paired: Mac Chrome (web), 14:02"]]);
+    await watch.acknowledge("device:dddddddddddd");
+    watch.took(change({ roster })); await watch.idle();
+    expect(watch.alarms.get()).toEqual([]);
+  });
+
+  it("aDeviceSeenPendingAfterTheSeedRaisesItsAlarmWhenItTurnsActive", async () => {
+    await take({ roster: [dev(OWN)] });
+    await take({ roster: [dev(OWN), dev("bbbbbbbbbbbb", { state: "pending" })] });
+    expect(standing()).toEqual([]);
+    await take({ roster: [dev(OWN), dev("bbbbbbbbbbbb")] });
+    expect(watch.alarms.get()).toEqual([newDevice(dev("bbbbbbbbbbbb"), formatWireTime(T0), T0, LA)]);
+  });
+
+  it("auditAfterWaitsForTheChangesItWasGiven", async () => {
+    watch.took(change({ audit: auditPage(await chain(1, 1000), { head: 1500, more: true }) }));
+    expect(await watch.auditAfter()).toBe(1000);              // not 0: the answer waits for the check that was queued
+  });
+
+  it("aStoreThatThrowsWritesNothingAndTheSameRecordsAreAskedAgain", async () => {
+    await take({ roster: [dev(OWN)] });
+    await take({ roster: [dev(OWN), dev("dddddddddddd")] });
+    const before = watch.alarms.get();
+    expect(before.map((alarm) => alarm.id)).toEqual(["device:dddddddddddd"]);
+    db.close();
+    await take({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN), dev("eeeeeeeeeeee")], serverTime: SERVED });
+    expect(watch.alarms.get()).toBe(before);
+    // The watch still answers the engine, with the last seq it read, and an acknowledgement it cannot keep leaves the alarm standing.
+    expect(await watch.auditAfter()).toBe(0);
+    await watch.acknowledge("device:dddddddddddd");
+    expect(watch.alarms.get()).toBe(before);
+    expect(faults).toEqual([]);
+    const fresh = watchOver(await openDb(factory));
+    await fresh.start();
+    expect([await fresh.auditAfter(), standing(fresh).map(([id]) => id)]).toEqual([0, ["device:dddddddddddd"]]);
+  });
+
+  // Two tabs that sync at once ask from the same checkpoint and are served
+  // the same records (7.8). The one that checks second finds the checkpoint
+  // past them: what the browser verified already is no break.
+  it("aPageAnotherTabVerifiedFirstRaisesNoBreak", async () => {
+    const other = watchOver(await openDb(factory));
+    await other.start();
+    expect([await watch.auditAfter(), await other.auditAfter()]).toEqual([0, 0]);
+    const first = auditPage(await chain(1, 3));
+    await take({ audit: first, serverTime: SERVED }, other);
+    await take({ audit: first, serverTime: SERVED });
+    expect([standing(), standing(other), await state.checkpoint()]).toEqual([[], [], { seq: 3, hash: first.records[2]!.hash }]);
+    // A page that overlaps what was verified is checked from the checkpoint on, link by link.
+    await take({ audit: auditPage(await chain(4, 5)) }, other);
+    const overlap = await chain(4, 7);
+    await take({ audit: auditPage(overlap) });
+    expect([standing(), await watch.auditAfter()]).toEqual([[], 7]);
+    // And a record past the checkpoint that does not link to it is still a break.
+    const forked = await chain(6, 9, { seq: 5, hash: "cd".repeat(32) });
+    await take({ audit: auditPage(forked) }, other);
+    expect([standing(other).map(([id]) => id), await other.auditAfter()]).toEqual([["chain:8"], 7]);
+  });
+
+  it("whatAnotherTabRaisedOrAcknowledgedShowsAtTheNextChange", async () => {
+    const other = watchOver(await openDb(factory));
+    await other.start();
+    await take({ roster: [dev(OWN)] });
+    await take({ roster: [dev(OWN), dev("dddddddddddd")] }, other);
+    expect([standing(), standing(other).map(([id]) => id)]).toEqual([[], ["device:dddddddddddd"]]);
+    // Any change at all: here one that carries neither an audit page nor a roster, which writes nothing.
+    const keys = await auditKeys();
+    await take({});
+    expect([standing().map(([id]) => id), await auditKeys()]).toEqual([["device:dddddddddddd"], keys]);
+    await watch.acknowledge("device:dddddddddddd");
+    expect([standing(), standing(other).length]).toEqual([[], 1]);
+    await take({}, other);
+    expect(standing(other)).toEqual([]);
+  });
+
+  it("startReadsTheStandingAlarmsAndPrunesTheAcknowledgedOnesAndTheJournal", async () => {
+    const at = formatWireTime(T0 - 40 * DAY);
+    await state.commit({ verifiedAtMs: T0 - DAY, raise: [chainBroken(7, at), chainBroken(9, at)] });
+    await state.acknowledge("chain:7", formatWireTime(T0 - 31 * DAY));
+    await journal.record("an old row", "answer", T0 - 31 * DAY);
+    await journal.record("a new row", "answer", T0 - 60_000);
+    const fresh = watchOver(await openDb(factory));
+    expect(fresh.alarms.get()).toEqual([]);
+    await fresh.start();
+    expect(standing(fresh).map(([id]) => id)).toEqual(["chain:9"]);
+    expect((await auditKeys()).filter((key) => String(key).startsWith("alarm:"))).toEqual(["alarm:chain:9"]);
+    expect([await journal.contains("an old row"), await journal.contains("a new row")]).toEqual([false, true]);
+  });
+
+  it("theJournalIsPrunedOnceAPageIsVerifiedToItsHead", async () => {
+    await journal.record("signed long before", "answer", T0 - 31 * DAY);
+    await take({ audit: auditPage(await chain(1, 1), { head: 2, more: true }), serverTime: SERVED });
+    expect(await journal.contains("signed long before")).toBe(true);
+    await take({ audit: auditPage(await chain(2, 2)), serverTime: SERVED });
+    expect(await journal.contains("signed long before")).toBe(false);
+  });
+
+  // The store's part is state.test.ts's, under the Swift test's name
+  // (acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm): these are
+  // its lines on the sync that follows.
+  it("afterTheRewindIsAcknowledgedTheNextPageIsVerifiedFromTheStart", async () => {
+    await state.commit({ checkpoint: { seq: 905, hash: A1.h2 }, raise: [] });
+    await take({ audit: auditPage([], { head: 3 }) });
+    expect([standing().map(([id]) => id), await watch.auditAfter()]).toEqual([["chain:905"], 905]);
+    await watch.acknowledge("chain:905");
+    expect([standing(), await watch.auditAfter()]).toEqual([[], 0]);
+    const first = await chain(1, 1);
+    await take({ audit: auditPage(first), serverTime: SERVED });
+    expect([await state.checkpoint(), await state.verifiedAtMs(), standing()]).toEqual([{ seq: 1, hash: first[0]!.hash }, SERVED_MS, []]);
+  });
+
+  it("aRevokedChangeStopsTheWatchAndNothingMoreIsCheckedOrWritten", async () => {
+    await take({ roster: [dev(OWN)] });
+    await take({ roster: [dev(OWN), dev("dddddddddddd")] });
+    expect(standing()).toHaveLength(1);
+    const keys = await auditKeys();
+    await take({ revoked: true });
+    expect(watch.alarms.get()).toEqual([]);
+    await take({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN), dev("eeeeeeeeeeee")], serverTime: SERVED });
+    await watch.acknowledge("device:dddddddddddd");
+    expect([watch.alarms.get(), await auditKeys(), await state.checkpoint()]).toEqual([[], keys, START]);
+    expect((await state.standing()).map((alarm) => alarm.id)).toEqual(["device:dddddddddddd"]);
+  });
+
+  it("aCheckOnItsWayWhenTheWatchIsStoppedWritesNothing", async () => {
+    await take({ roster: [dev(OWN)] });
+    const keys = await auditKeys();
+    const page = { audit: auditPage(await chain(1, 2)), roster: [dev(OWN), dev("dddddddddddd")], serverTime: SERVED };
+    // Stopped while the check waits for its first read of the store, and then while it is still queued.
+    for (const begun of [true, false]) {
+      const one = watchOver(db);
+      await one.start();
+      one.took(change(page));
+      if (begun) await Promise.resolve();
+      one.stop();
+      await one.idle();
+      expect([one.alarms.get(), await auditKeys(), await state.checkpoint()], String(begun)).toEqual([[], keys, START]);
+    }
+  });
+
+  it("aChangeThatLeavesTheAlarmsAsTheyStandTellsNoListener", async () => {
+    await take({ roster: [dev(OWN)] });
+    await take({ roster: [dev(OWN), dev("dddddddddddd")] });
+    const held = watch.alarms.get();
+    let told = 0;
+    watch.alarms.subscribe(() => { told += 1; });
+    await take({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN), dev("dddddddddddd")], serverTime: SERVED });
+    await take({});
+    expect([watch.alarms.get() === held, told]).toEqual([true, 0]);
+  });
+
+  it("aListenerThatThrowsIsHandedOnAndTheCheckIsStillWhole", async () => {
+    await take({ roster: [dev(OWN)] });
+    const thrown = new Error("a listener threw");
+    const seen: number[] = [];
+    watch.alarms.subscribe(() => { throw thrown; });
+    watch.alarms.subscribe((alarms) => { seen.push(alarms.length); });
+    await journal.record("signed long before", "answer", T0 - 31 * DAY);
+    await take({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN), dev("dddddddddddd")], serverTime: SERVED });
+    expect([faults, seen, standing().map(([id]) => id)]).toEqual([[thrown], [1], ["device:dddddddddddd"]]);
+    // What follows the cell is done all the same: the journal's prune, and the next check.
+    expect([await journal.contains("signed long before"), await watch.auditAfter()]).toEqual([false, 2]);
+    await watch.acknowledge("device:dddddddddddd");
+    expect([faults, seen, watch.alarms.get()]).toEqual([[thrown, thrown], [1, 0], []]);
+    watch.alarms.subscribe(() => { throw thrown; });
+    await take({ roster: [dev(OWN), dev("dddddddddddd"), dev("eeeeeeeeeeee")] });
+    watch.stop();
+    expect([faults.length, seen, watch.alarms.get()]).toEqual([4, [1, 0, 1, 0], []]);
+  });
+});

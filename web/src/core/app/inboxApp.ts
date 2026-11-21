@@ -32,6 +32,12 @@
 // one. Each of these changes of what is in force is made one at a time, in
 // the order asked.
 //
+// The pairing in force has one watch too (security/watch.ts), which makes
+// the device's three checks (5.5): it is made where the engine is and
+// started before it, tells the engine which audit record each page is asked
+// from, is handed each of the engine's changes as the engine reports it, and
+// is stopped where the client ends. The alarms it holds are the app's.
+//
 // The pairing in force also has one session (app/session.ts), which the
 // stream's and the item's screens stand on: it is made where the engine is,
 // on what the cache held, is handed each of the engine's changes after the
@@ -47,7 +53,10 @@ import { SyncEngine } from "../net/sync";
 import type { Connection, FaultKind, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import type { ChannelPort, LockPort } from "../ports";
+import type { DeviceAlarm } from "../security/alarms";
 import { Journal } from "../security/journal";
+import { SecurityState } from "../security/state";
+import { SecurityWatch } from "../security/watch";
 import { Cache } from "../store/cache";
 import type { CacheSnapshot, Found, PageWrite, Stand } from "../store/cache";
 import { wipeRevoked } from "../store/db";
@@ -113,6 +122,9 @@ const NO_CONNECTION: Connection = { lastHeardMs: null, lastSyncedMs: null, refus
 const TAKEN: Connection = { ...NO_CONNECTION, fault: "internal" };
 // What a session is opened on where the cache could not be read, and was emptied: nothing, and no sync yet.
 const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
+
+// What the cell of the alarms reads while no pairing is in force: none, and always this one list.
+const NO_ALARMS: DeviceAlarm[] = [];
 
 // The functions of AppEnv, each to be called with no receiver.
 type Functions = Pick<AppEnv, "fetch" | "now" | "sleep" | "setTimeout" | "clearTimeout" | "onDigestMismatch" | "onFault">;
@@ -184,6 +196,8 @@ interface InForce {
   readonly engine: SyncEngine;
   // What the stream's and the item's screens stand on (app/session.ts).
   readonly session: InboxSession;
+  // The device's three checks for this pairing (security/watch.ts).
+  readonly watch: SecurityWatch;
   // Ends the subscriptions that carry the engine's cells to the app's.
   readonly unmirror: () => void;
 }
@@ -214,6 +228,14 @@ export class InboxApp {
   // records under before it signs an answer's or a message's id. The store
   // is the browser's, so a row another tab wrote is held here too (7.8).
   readonly journal: Journal;
+  // The watch of the pairing in force, which makes the device's three checks
+  // at each change of the engine (5.5; security/watch.ts); null without a
+  // pairing, and from a pairing's end until the next is opened.
+  readonly watch: Cell<SecurityWatch | null> = new Cell<SecurityWatch | null>(null);
+  // The device alarms that stand, as that watch holds them, earliest raised
+  // first: Health shows them first, and the freshness line counts them. []
+  // without a pairing.
+  readonly alarms: Cell<DeviceAlarm[]> = new Cell<DeviceAlarm[]>(NO_ALARMS);
 
   readonly #db: IDBDatabase;
   readonly #origin: string;
@@ -325,6 +347,13 @@ export class InboxApp {
     this.pairing.wake();
   }
 
+  // John acknowledged the device alarm `id` (5.5): the store of the pairing
+  // in force notes when, and the alarm leaves `alarms` at once. Nothing is
+  // sent to hera. It never rejects, and does nothing without a pairing.
+  acknowledge(id: string): Promise<void> {
+    return this.#inForce?.watch.acknowledge(id) ?? Promise.resolve();
+  }
+
   // Takes the code of a pairing link the page was opened with. Nothing is sent before the tap (5.2).
   offerCode(code: string): Promise<void> {
     return this.pairing.offer(code);
@@ -406,16 +435,17 @@ export class InboxApp {
     }
     const client = this.#clientFor({ deviceId: key.deviceId, privateKey: key.privateKey, point: key.point }, true);
     // Whether this session has rejected a change, or a listener of its
-    // answer flow's cells has thrown. What the change brought is then missing
-    // from its memory until a reload, though the cache holds it, and what
-    // the listener was to draw is not drawn, so from then on the app's
-    // connection carries the `internal` fault, whose line tells John to
-    // reload, whatever the engine's own connection says: the engine knows
-    // nothing of the session's fault, and its next word would clear it. It
-    // stands while this pairing is in force.
+    // answer flow's cells, or of the watch's alarms, has thrown. What the
+    // change brought is then missing from its memory until a reload, though
+    // the cache holds it, and what the listener was to draw, an alarm among
+    // it, is not drawn, so from then on the app's connection carries the
+    // `internal` fault, whose line tells John to reload, whatever the
+    // engine's own connection says: the engine knows nothing of the
+    // session's fault, and its next word would clear it. It stands while
+    // this pairing is in force.
     let faulted = false;
     const told = (connection: Connection): Connection => (faulted && connection.fault !== "internal" ? { ...connection, fault: "internal" } : connection);
-    // A fault of the session's: told, and shown on the app's connection while the session is the one in force.
+    // A fault of the session's, or of a listener of the alarms: told, and shown on the app's connection while the session is the one in force.
     const sessionFault = (error: unknown): void => {
       faulted = true;
       this.#sessionFault(error, () => {
@@ -429,6 +459,14 @@ export class InboxApp {
       channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, sleep: this.#fn.sleep, setTimeout: this.#fn.setTimeout,
       clearTimeout: this.#fn.clearTimeout, onFault: sessionFault, checkDigests, onDigestMismatch: this.#fn.onDigestMismatch });
     await session.start(kept ?? NO_CACHE);
+    // The device's checks for this pairing, over the store `audit` and the
+    // app's journal, which this pairing's client writes. It is started
+    // before the engine: the alarms that stand are read before any sync. What
+    // a listener of them throws is told and shown as the session's faults
+    // are, the alarm it was to draw being one John must not miss.
+    const watch = new SecurityWatch({ state: new SecurityState(this.#db), journal: this.journal, deviceId: key.deviceId, now: this.#fn.now,
+      timeZone: this.#timeZone, onFault: sessionFault });
+    await watch.start();
     // The session's changes, each after the one before it has been taken.
     let taken: Promise<void> = Promise.resolve();
     const engine = new SyncEngine({
@@ -452,8 +490,13 @@ export class InboxApp {
           // outside the engine's guard: what it rejects with is told as the
           // engine's own fault would be, and shown as one (`told`).
           taken = taken.then(() => session.changed(change)).catch(sessionFault);
+          // The watch too, here and not on the session's chain: the engine's
+          // next question of where the audit stands waits for this change's
+          // checks, whatever the session is still taking (auditAfter).
+          watch.took(change);
         }
       },
+      auditAfter: () => watch.auditAfter(),
       onRevoked: () => this.#revoked(inForce),
       checkDigests,
       onDigestMismatch: this.#fn.onDigestMismatch,
@@ -471,10 +514,14 @@ export class InboxApp {
         session.connectionChanged(engine.state.get().name, connection);
       }),
       engine.unreadable.subscribe((count) => this.unreadable.set(count)),
+      // What a listener of the app's alarms throws goes back through the watch's own set, to `sessionFault`.
+      watch.alarms.subscribe((alarms) => this.alarms.set(alarms)),
     ];
-    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, session, unmirror: () => mirrors.forEach((end) => end()) };
+    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, session, watch, unmirror: () => mirrors.forEach((end) => end()) };
     this.#inForce = inForce;
     this.session.set(session);
+    this.#guarded(() => this.watch.set(watch), sessionFault);
+    this.#guarded(() => this.alarms.set(watch.alarms.get()), sessionFault);
     this.counts.set(kept?.counts ?? null);
     this.health.set(kept?.health ?? null);
     this.roster.set(kept?.roster ?? null);
@@ -546,6 +593,17 @@ export class InboxApp {
     }
   }
 
+  // Sets one of the two cells of the watch. What a listener of the cell
+  // throws is handed to `told`, the cell being set all the same, so that no
+  // listener of an alarm stops a pairing's opening or its end.
+  #guarded(set: () => void, told: (error: unknown) => void): void {
+    try {
+      set();
+    } catch (error) {
+      told(error);
+    }
+  }
+
   // hera has revoked the device this page runs as (5.3). The revocation
   // names that device: the stores are wiped and the active key deleted only
   // where the database's active key is still its key, which the wipe reads
@@ -566,24 +624,34 @@ export class InboxApp {
     return this.#oneAtATime(async () => {
       // An engine that is no longer the one in force wipes nothing: the stores are a later pairing's.
       if (this.#inForce !== inForce) return;
+      // A check of the watch that is still on its way has its write behind
+      // it before the wipe, which then takes it with the rest. The engine
+      // reports no change while it waits here, so none follows.
+      await inForce.watch.idle();
       await wipeRevoked(this.#db, inForce.deviceId);
       await this.#open();
     });
   }
 
   // Ends what works for a pairing, at once: the engine stops, which gives
-  // up its stream and whatever else is on its way; the session closes, with
-  // no wait, so that its flow sends nothing more, its Positron text goes and
-  // its stores take no further write; the client ends, so that nothing more
-  // is signed as the device; the cache takes no further write of that
-  // engine; and the engine's cells read as with no pairing.
+  // up its stream and whatever else is on its way; the watch stops, so that
+  // nothing more of the pairing is checked, and no check on its way writes
+  // into the store after this; the session closes, with no wait, so that its
+  // flow sends nothing more, its Positron text goes and its stores take no
+  // further write; the client ends, so that nothing more is signed as the
+  // device; the cache takes no further write of that engine; and the
+  // engine's cells and the alarms read as with no pairing.
   #end(inForce: InForce): void {
     inForce.unmirror();
     inForce.engine.stop();
+    inForce.watch.stop();
     void inForce.session.close();
     inForce.client.end();
     inForce.cache.end();
     this.#inForce = null;
+    const told = (error: unknown): void => this.#sessionFault(error, () => undefined);
+    this.#guarded(() => this.watch.set(null), told);
+    this.#guarded(() => this.alarms.set(NO_ALARMS), told);
     this.session.set(null);
     this.syncState.set(NO_STATE);
     this.connection.set(this.#closed ? TAKEN : NO_CONNECTION);
