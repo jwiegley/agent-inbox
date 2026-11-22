@@ -53,10 +53,22 @@ function watchOver(over: IDBDatabase, kept: SecurityState = new SecurityState(ov
 // set, as a full disk does, and reads as ever.
 class RefusingState extends SecurityState {
   refusing: Error | null = null;
+  // What an acknowledgement is refused with, while set.
+  refusingAcknowledgement: Error | null = null;
+  // Called as a write is refused, before the refusal is thrown.
+  whenRefusing: () => void = () => undefined;
 
   override async commit(write: StateWrite): Promise<DeviceAlarm[]> {
-    if (this.refusing !== null) throw this.refusing;
+    if (this.refusing !== null) {
+      this.whenRefusing();
+      throw this.refusing;
+    }
     return super.commit(write);
+  }
+
+  override async acknowledge(id: string, at: string): Promise<boolean> {
+    if (this.refusingAcknowledgement !== null) throw this.refusingAcknowledgement;
+    return super.acknowledge(id, at);
   }
 }
 
@@ -343,6 +355,54 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect(standing().map(([id]) => id)).toEqual(["chain:20", "chain:502"]);     // raised at one moment: by id
   });
 
+  // The store refuses the one write of a check (the mid-stream ruling M3):
+  // what the check had found, a break, a stranger's answer and a new device,
+  // is not kept and not shown, nothing of the change is written, and the
+  // failure is handed to `onFault`, once. The checkpoint stays, so the next
+  // sync brings the same records, and its check, written, raises all three.
+  it("aRefusedWriteIsToldOnceAndTheNextCheckRaisesWhatItFound", async () => {
+    const kept = new RefusingState(db);
+    const refused = watchOver(db, kept);
+    await refused.start();
+    await take({ audit: auditPage([]), roster: [dev(OWN)] }, refused);
+    const records = (await chain(1, 2)).map((r) => (r.seq === 1 ? { ...r, device_id: OWN, answer_id: STRANGE } : { ...r, hash: "ab".repeat(32) }));
+    const found: Partial<SyncChange> = { audit: auditPage(records), roster: [dev(OWN), dev("dddddddddddd")], serverTime: SERVED };
+    const thrown = new Error("the store refused the write");
+    kept.refusing = thrown;
+    await take(found, refused);
+    expect([faults, standing(refused), await state.standing(), await state.checkpoint(), await state.verifiedAtMs()]).toEqual([[thrown], [], [], START, null]);
+    expect(await seqOf(refused)).toBe(0);
+    kept.refusing = null;
+    await take(found, refused);
+    expect([faults, standing(refused).map(([id]) => id)]).toEqual([[thrown], ["chain:2", "device:dddddddddddd", "stranger:" + STRANGE]]);
+    // An acknowledgement the store refuses is told the same way, and the alarm stands.
+    const refusal = new Error("the store refused the acknowledgement");
+    kept.refusingAcknowledgement = refusal;
+    await refused.acknowledge("chain:2");
+    expect([faults, standing(refused).map(([id]) => id)]).toEqual([[thrown, refusal], ["chain:2", "device:dddddddddddd", "stranger:" + STRANGE]]);
+  });
+
+  // The start goes the same way: a store that cannot be read shows no alarm, and says so.
+  it("aStartTheStoreFailsIsToldAndShowsNoAlarm", async () => {
+    const closed = await openDb(factory);
+    closed.close();
+    const unread = watchOver(closed);
+    await unread.start();
+    expect([faults.map((error) => (error instanceof Error ? error.name : error)), standing(unread)]).toEqual([["InvalidStateError"], []]);
+  });
+
+  // What a watch that has stopped still had on its way is no check that
+  // failed: the pairing ended, and nothing is told of it.
+  it("whatFailsOnceTheWatchHasStoppedIsNotTold", async () => {
+    const kept = new RefusingState(db);
+    const refused = watchOver(db, kept);
+    await refused.start();
+    kept.refusing = new Error("the store refused the write");
+    kept.whenRefusing = () => { refused.stop(); };
+    await take({ audit: auditPage(await chain(1, 1)) }, refused);
+    expect([faults, standing(refused)]).toEqual([[], []]);
+  });
+
   // Fail closed: the engine is told that a check verified none only once the
   // alarm of the break is kept. Until then it reads a checkpoint that did not
   // move, ends the sync in its delay, and asks the same records again.
@@ -372,11 +432,13 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     db.close();
     await take({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN), dev("eeeeeeeeeeee")], serverTime: SERVED });
     expect(watch.alarms.get()).toBe(before);
-    // The watch still answers the engine, with the last seq it read, and an acknowledgement it cannot keep leaves the alarm standing.
+    // The check that failed is told, once, with what failed it (the mid-stream ruling M3).
+    expect(faults.map((error) => (error instanceof Error ? error.name : error))).toEqual(["InvalidStateError"]);
+    // The watch still answers the engine, with the last seq it read, and an acknowledgement it cannot keep leaves the alarm standing and is told too.
     expect(await seqOf()).toBe(0);
     await watch.acknowledge("device:dddddddddddd");
     expect(watch.alarms.get()).toBe(before);
-    expect(faults).toEqual([]);
+    expect(faults.map((error) => (error instanceof Error ? error.name : error))).toEqual(["InvalidStateError", "InvalidStateError"]);
     const fresh = watchOver(await openDb(factory));
     await fresh.start();
     expect([await seqOf(fresh), standing(fresh).map(([id]) => id)]).toEqual([0, ["device:dddddddddddd"]]);

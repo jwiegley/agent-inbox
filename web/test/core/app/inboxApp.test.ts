@@ -1457,6 +1457,34 @@ describe("the watch of the pairing in force (5.5)", () => {
     expect(await new SecurityState(db).checkpoint()).toEqual(START);
   });
 
+  // The mid-stream ruling M3: a check whose write the store refuses is told
+  // and shown as the session's faults are, the `internal` fault whose line
+  // says to reload, where it was dropped without a word. Nothing of that
+  // change was written, so the next sync brings the same records, and its
+  // check raises the alarm the first had found.
+  it("aCheckTheStoreRefusesIsToldAndShownAsThePagesOwnFault", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const records = await chain(1, 3);
+    records[1] = { ...records[1]!, hash: "ab".repeat(32) };
+    f.on("GET", "/v1/sync", auditedPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }, auditPage(records)));
+    const refused = new Error("the store refused the write");
+    vi.spyOn(SecurityState.prototype, "commit").mockRejectedValueOnce(refused);
+    const told: unknown[] = [];
+    const app = makeApp({ onFault: (kind, error) => { faults.push(kind); told.push(error); } });
+    await app.start(true);
+    await settle();
+    expect([faults, told, app.connection.get().fault, alarmsOf(app)]).toEqual([["internal"], [refused], "internal", []]);
+    expect(await new SecurityState(db).standing()).toEqual([]);
+    app.setVisible(false);
+    await settle();
+    expect(connectionSegment(app.syncState.get().name, app.connection.get(), clock.now(), "UTC")).toBe("This page stopped on an error. Reload it.");
+    // The next sync asks the same records, and what its check finds is kept and shown; nothing more is told.
+    app.setVisible(true);
+    await settle();
+    expect(syncs()).toEqual([FIRST_SYNC, "/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE]);
+    expect([faults, alarmsOf(app)]).toEqual([["internal"], [["chain:2", "The audit chain broke at record 2."]]]);
+  });
+
   it("aRevocationStopsTheWatchAndTheWipeTakesItsStores", async () => {
     await pairedAs(DEVICE, await testKey());
     const records = await chain(1, 2);

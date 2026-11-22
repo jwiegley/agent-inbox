@@ -20,7 +20,10 @@
 //
 // A check that fails, because the store or the journal could not be read or
 // written, writes nothing: the checkpoint stays, the same records are asked
-// for again by the next sync, and the alarms are as they were.
+// for again by the next sync, and the alarms are as they were. What failed
+// it is handed to `onFault`, so that the page says the checks are not being
+// made: whatever alarm that check had found is not kept, and not shown,
+// until a later check can write it.
 import * as L from "../lines";
 import type { AuditStand, SyncChange } from "../net/sync";
 import { Cell } from "../observe";
@@ -40,9 +43,10 @@ import type { SecurityState, StateWrite } from "./state";
 // - deviceId: the device the pairing in force runs as.
 // - now: the time, in milliseconds since 1970.
 // - timeZone: the zone a new device's alarm dates its pairing in.
-// - onFault: handed what a listener of `alarms` throws, so that no listener
-//   stops a check, an acknowledgement or the stop. Nothing is told when left
-//   out.
+// - onFault: handed what a check, an acknowledgement or the start threw or
+//   rejected with, once each, while the watch has not stopped; and what a
+//   listener of `alarms` throws, so that no listener stops a check, an
+//   acknowledgement or the stop. Nothing is told when left out.
 export interface WatchDeps {
   state: SecurityState;
   journal: Journal;
@@ -104,7 +108,8 @@ export class SecurityWatch {
   // At the open of a pairing, before its engine: reads the alarms that
   // stand, then deletes the alarms acknowledged long ago and the journal's
   // rows that are old and lie before the verified audit. It never rejects: a
-  // store that cannot be read shows no alarm, and nothing is pruned.
+  // store that cannot be read shows no alarm, nothing is pruned, and what it
+  // failed with is handed to `onFault`.
   start(): Promise<void> {
     return this.#queued(async () => {
       const { state, journal, now } = this.#deps;
@@ -117,8 +122,9 @@ export class SecurityWatch {
   }
 
   // Takes a change of the engine, and queues its checks. It never throws,
-  // and what its checks meet is never thrown to anyone. A change that says
-  // hera revoked the device stops the watch.
+  // and what its checks meet is never thrown to anyone: a check that fails
+  // is handed to `onFault`. A change that says hera revoked the device stops
+  // the watch.
   took(change: SyncChange): void {
     if (this.#stopped) return;
     if (change.revoked) {
@@ -150,7 +156,8 @@ export class SecurityWatch {
   // John acknowledged the alarm `id`: the store notes when, with what
   // follows from it (state.ts), and the alarm leaves the cell. Nothing is
   // sent to hera. It never rejects: where the store could not keep it, the
-  // alarm stands as it did.
+  // alarm stands as it did, and what the store failed with is handed to
+  // `onFault`.
   acknowledge(id: string): Promise<void> {
     return this.#queued(async () => {
       const { state, now } = this.#deps;
@@ -176,15 +183,17 @@ export class SecurityWatch {
   }
 
   // Runs `work` once everything queued before it has run, unless the watch
-  // has stopped by then. What it throws or rejects with ends it and goes no
-  // further. The promise returned never rejects.
+  // has stopped by then. What it throws or rejects with ends it: nothing
+  // more of that work is done (the head of this file), and the error is
+  // handed to `onFault`, unless the watch stopped meanwhile, the pairing
+  // having ended under the work. The promise returned never rejects.
   #queued(work: () => Promise<void>): Promise<void> {
     const done = this.#tail.then(async () => {
       if (this.#stopped) return;
       try {
         await work();
-      } catch {
-        // The store or the journal failed: nothing more of this work is done (the head of this file).
+      } catch (error) {
+        if (!this.#stopped) this.#fault(error);
       }
     });
     this.#tail = done;
@@ -284,11 +293,16 @@ export class SecurityWatch {
     try {
       this.alarms.set(alarms);
     } catch (error) {
-      try {
-        this.#deps.onFault?.(error);
-      } catch {
-        // What the report itself throws has nowhere further to go.
-      }
+      this.#fault(error);
+    }
+  }
+
+  // Hands `error` to `onFault`. It never throws.
+  #fault(error: unknown): void {
+    try {
+      this.#deps.onFault?.(error);
+    } catch {
+      // What the report itself throws has nowhere further to go.
     }
   }
 }
