@@ -1,0 +1,301 @@
+// Updates (the design, 9.3), each tab for itself (7.8): how a page learns
+// that hera serves another bundle than its own, and when it reloads for it.
+//
+// Learning. Every sync and every health frame names the bundle hera serves
+// (`health.web.bundle`), and the app hands it to `heard`. A bundle that is
+// not the page's own makes the state `ready`, which the freshness line draws
+// as `Update ready`, and has the service worker look for its successor, once
+// for that bundle. The page's own bundle makes the state `current`, and a
+// worker that waits is told to take over, with no reload: this page already
+// runs what hera serves, and the browser's other tabs learn of it by their
+// controller.
+//
+// Reloading by itself. A tab has nothing to lose when the stream's root is
+// in front with nothing over it, no sheet is open, no hold is running, no
+// composer holds text and the outbox is empty (`nothingToLose`). Only such a
+// tab reloads by itself, only while its state is `ready`, and at exactly two
+// moments: when a new worker comes to wait, and when the controller changes
+// (as it does for every tab once one of them let the waiting worker take
+// over). It then records the bundle, tells a waiting worker to take over,
+// waits for that, and reloads. The record is the browser's, and a tab that
+// finds the bundle it heard already in it does not reload: so a tab reloads
+// by itself at most once for a bundle, also against a gateway whose index
+// and whose health disagree, where each reload would find the same update
+// ready. A page without a service worker has neither moment, and makes the
+// same test once, when the bundle is first heard.
+//
+// The takeover is the one step that can take seconds, and John may begin
+// something in them. So a tab that waited for it asks once more what it has
+// to lose, and stays where that is anything.
+//
+// John's own Reload goes in any state and whatever the tab has to lose,
+// with one question first: a Positron draft lives in memory alone and would
+// be dropped, so while one is held the watch asks (`asking`) and goes on
+// only at `confirm`. It tells a waiting worker to take over, waits for
+// that, and reloads; `busy` is true from his tap or his confirmation until
+// the page is told to reload, and a second tap does nothing meanwhile. His
+// Reload neither reads nor writes the record.
+//
+// Whatever cannot be told reloads nothing by itself: a tab whose test, or
+// whose record, could not be read or written stays, and the line still
+// reads `Update ready`.
+import { Cell } from "../observe";
+import { isBundleId } from "../wire/ids";
+import type { Route } from "./routes";
+
+// The page's side of its service worker, as much as 9.3 uses.
+// - update: has the browser look for a new worker (`registration.update()`).
+// - waiting: whether a worker has installed and waits.
+// - activateWaiting: tells the waiting worker to take over; resolves once it
+//   is active, or at once when none waits.
+// - onWaiting: a new worker reached "installed" while another is active.
+// - onControllerChange: another worker took the page over.
+// Each of the last two returns what ends its subscription.
+export interface WorkerPort {
+  update(): Promise<void>;
+  waiting(): boolean;
+  activateWaiting(): Promise<void>;
+  onWaiting(listener: () => void): () => void;
+  onControllerChange(listener: () => void): () => void;
+}
+
+// What a tab could lose by a reload, as the app reads it now.
+// - route: the route in front.
+// - overRoot: something stands over the route's root, an item or a side screen.
+// - sheetOpen: a sheet is open.
+// - holdRunning: an answer's undo hold is running.
+// - composerHasText: a composer holds text.
+// - outboxEmpty: the outbox holds no entry.
+export interface LoseInputs {
+  route: Route["name"];
+  overRoot: boolean;
+  sheetOpen: boolean;
+  holdRunning: boolean;
+  composerHasText: boolean;
+  outboxEmpty: boolean;
+}
+
+// Whether a tab has nothing to lose by a reload (9.3): each of the six alone makes it false.
+export function nothingToLose(p: LoseInputs): boolean {
+  return p.route === "stream" && !p.overRoot && !p.sheetOpen && !p.holdRunning && !p.composerHasText && p.outboxEmpty;
+}
+
+// `current` while hera serves the page's own bundle, as far as the page has heard; `ready` while it serves another.
+export type UpdateState = "current" | "ready";
+
+// What the watch is handed.
+// - ownBundle: the bundle id of the page's own build.
+// - worker: the page's service worker; null where the page has none.
+// - loses: what the tab could lose now.
+// - positronDraft: whether a Positron draft is held, which a reload would drop.
+// - reload: reloads the page.
+// - reloadedFor: the browser's record of the bundle a tab last reloaded for by itself.
+// - onFault: handed what a listener of a cell throws, and what a dep of a
+//   tab's own test or a takeover rejects with, so that none stops a change
+//   of the watch or its stop. Nothing is told when left out.
+export interface UpdateDeps {
+  ownBundle: string;
+  worker: WorkerPort | null;
+  loses: () => Promise<LoseInputs>;
+  positronDraft: () => boolean;
+  reload: () => void;
+  reloadedFor: { get(): Promise<string | null>; set(bundle: string): Promise<void> };
+  onFault?: (error: unknown) => void;
+}
+
+export class UpdateWatch {
+  // Whether hera serves another bundle than the page's own. Only this watch sets it.
+  readonly state: Cell<UpdateState> = new Cell<UpdateState>("current");
+  // John's Reload would drop a Positron draft, and waits for his answer.
+  readonly asking: Cell<boolean> = new Cell(false);
+  // John's Reload is on its way: from his tap, or his confirmation, until the page is told to reload.
+  readonly busy: Cell<boolean> = new Cell(false);
+
+  readonly #deps: UpdateDeps;
+  // The bundle heard last that is not the page's own; null while the state is `current`.
+  #heard: string | null = null;
+  // The bundle the worker was last asked to look for, or the test of a page without one was last made for.
+  #lookedFor: string | null = null;
+  // A takeover that was asked for and has not resolved; null for none.
+  #takingOver: Promise<void> | null = null;
+  // The tab's own tests, one after another in the order of their moments.
+  #tail: Promise<void> = Promise.resolve();
+  // The page has been told to reload: no test of the tab's own tells it again.
+  #left = false;
+  #stopped = false;
+  // What ends the two subscriptions.
+  readonly #ends: (() => void)[] = [];
+
+  constructor(deps: UpdateDeps) {
+    this.#deps = deps;
+    const { worker } = deps;
+    if (worker === null) return;
+    const moment = (): void => {
+      void this.#atAMoment();
+    };
+    this.#ends.push(worker.onWaiting(moment), worker.onControllerChange(moment));
+  }
+
+  // The bundle hera serves, from each sync and each health frame; null, or
+  // what is no bundle id, changes nothing. It resolves once the test of a
+  // page without a worker has been made. With a worker nothing is waited
+  // for: what the worker's look for an update finds comes by its two
+  // moments, and a takeover of the page's own bundle is followed by nothing.
+  async heard(bundle: string | null): Promise<void> {
+    if (this.#stopped || bundle === null || !isBundleId(bundle)) return;
+    const { ownBundle, worker } = this.#deps;
+    if (bundle === ownBundle) {
+      this.#heard = null;
+      this.#set(this.state, "current");
+      void this.#takeOver();
+      return;
+    }
+    this.#heard = bundle;
+    this.#set(this.state, "ready");
+    if (this.#lookedFor === bundle) return;
+    this.#lookedFor = bundle;
+    if (worker === null) {
+      await this.#atAMoment();
+      return;
+    }
+    // A look that failed is dropped, whether it threw or rejected: the page
+    // is offline, or hera is on its way up, and the state says what is known.
+    void (async (): Promise<void> => worker.update())().catch(() => {});
+  }
+
+  // John's Reload, in any state. While a Positron draft is held it asks,
+  // and nothing else happens until `confirm` or `cancel`; else it goes. A
+  // tap while he is asked, or while a Reload is on its way, does nothing.
+  async reloadAsked(): Promise<void> {
+    if (this.#stopped || this.busy.get() || this.asking.get()) return;
+    if (this.#deps.positronDraft()) {
+      this.#set(this.asking, true);
+      return;
+    }
+    await this.#go();
+  }
+
+  // John's answer that the Positron draft may go: the Reload goes on. Nothing
+  // while he is not asked, as he is not once the watch has stopped.
+  async confirm(): Promise<void> {
+    if (!this.asking.get()) return;
+    this.#set(this.asking, false);
+    await this.#go();
+  }
+
+  // John's answer that it may not: nothing reloads.
+  cancel(): void {
+    this.#set(this.asking, false);
+  }
+
+  // Ends the two subscriptions, and the watch: nothing more is heard, no
+  // reload on its way reloads, and no control waits.
+  stop(): void {
+    this.#stopped = true;
+    this.#heard = null;
+    for (const end of this.#ends.splice(0)) {
+      try {
+        end();
+      } catch (error) {
+        this.#fault(error);
+      }
+    }
+    this.#set(this.asking, false);
+    this.#set(this.busy, false);
+  }
+
+  // John's Reload from his tap or his confirmation on: a waiting worker is
+  // told to take over and awaited, then the page reloads, whatever the
+  // takeover came to.
+  async #go(): Promise<void> {
+    this.#set(this.busy, true);
+    await this.#takeOver();
+    if (this.#stopped) return;
+    this.#left = true;
+    try {
+      this.#deps.reload();
+    } finally {
+      this.#set(this.busy, false);
+    }
+  }
+
+  // One of the moments a tab may reload by itself at: its test is made once
+  // every test begun before it has ended. The promise returned never rejects.
+  #atAMoment(): Promise<void> {
+    const done = this.#tail.then(() => this.#testAndReload()).catch((error: unknown) => {
+      this.#fault(error);
+    });
+    this.#tail = done;
+    return done;
+  }
+
+  // The tab's own test, for the bundle heard last (the head of this file).
+  // What a dep rejects with ends it, with nothing reloaded.
+  async #testAndReload(): Promise<void> {
+    const bundle = this.#heard;
+    if (bundle === null || !this.#mayReloadFor(bundle)) return;
+    const { loses, reloadedFor, reload } = this.#deps;
+    if (!nothingToLose(await loses())) return;
+    // Asked again after each wait that is followed by a write, a takeover or the reload.
+    if ((await reloadedFor.get()) === bundle || !this.#mayReloadFor(bundle)) return;
+    await reloadedFor.set(bundle);
+    if (this.#mayReloadFor(bundle) && this.#waits()) {
+      await this.#takeOver();
+      // The takeover took its time: what John began in it is not lost.
+      if (!nothingToLose(await loses())) return;
+    }
+    if (!this.#mayReloadFor(bundle)) return;
+    this.#left = true;
+    reload();
+  }
+
+  // Whether the tab may still reload by itself for `bundle`: the page has
+  // not been told to reload, John's own Reload is not on its way, and
+  // `bundle` is still the one heard last, which no bundle is once the state
+  // is `current` again or the watch has stopped.
+  #mayReloadFor(bundle: string): boolean {
+    return !this.#left && !this.busy.get() && this.#heard === bundle;
+  }
+
+  // Whether a worker waits.
+  #waits(): boolean {
+    const { worker } = this.#deps;
+    return worker !== null && worker.waiting();
+  }
+
+  // Tells a waiting worker to take over, and resolves once it has, or at
+  // once where none waits. A takeover on its way is not asked for again.
+  // What it rejects with is handed to `onFault`: the promise never rejects.
+  #takeOver(): Promise<void> {
+    if (this.#takingOver !== null) return this.#takingOver;
+    const { worker } = this.#deps;
+    if (worker === null || !this.#waits()) return Promise.resolve();
+    const asked = (async (): Promise<void> => worker.activateWaiting())();
+    const done = asked.catch((error: unknown) => {
+      this.#fault(error);
+    }).then(() => {
+      this.#takingOver = null;
+    });
+    this.#takingOver = done;
+    return done;
+  }
+
+  // Sets a cell. What a listener throws is handed to `onFault`: the cell is
+  // set all the same, and whoever set it goes on.
+  #set<T>(cell: Cell<T>, value: T): void {
+    try {
+      cell.set(value);
+    } catch (error) {
+      this.#fault(error);
+    }
+  }
+
+  // Hands `error` on. What `onFault` throws in turn has nowhere further to go.
+  #fault(error: unknown): void {
+    try {
+      this.#deps.onFault?.(error);
+    } catch {
+      // Nothing is left to tell.
+    }
+  }
+}

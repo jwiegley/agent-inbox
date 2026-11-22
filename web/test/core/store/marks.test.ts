@@ -2,7 +2,9 @@
 // time it was set, under `opened:<item id>` of the store `marks`; a seen mark
 // is the seq of the last message John has seen of a chat and the time it was
 // written, under `seen:<chat id>` of the same store; each goes by its own
-// age. A draft is John's text under `draft:<item or chat id>` of the store
+// age. Beside them the store `marks` holds one record that is no mark, the
+// bundle the browser last reloaded for by itself, under `reloaded` (9.3). A
+// draft is John's text under `draft:<item or chat id>` of the store
 // `drafts`, and never a Positron item's. A test under a Swift test's name is
 // that test translated, from InboxStoreContractTests.swift; the others are
 // the plans' own, or this client's.
@@ -10,9 +12,9 @@
 // Every character outside ASCII is written as its escape.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { committed, openDb, requested } from "../../../src/core/store/db";
+import { committed, openDb, requested, wipeAll } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { MARKS_MAX_AGE_MS, MarksStore, seenKey } from "../../../src/core/store/marks";
+import { MARKS_MAX_AGE_MS, MarksStore, reloadedFor, seenKey, setReloadedFor } from "../../../src/core/store/marks";
 import { TestClock } from "../../support/clock";
 import { T0 } from "../../support/keys";
 
@@ -160,6 +162,57 @@ describe("a chat's last message seen", () => {
     }
     await marks.setLastSeen(OTHER, 995);
     expect(await kept(OTHER)).toEqual({ seq: 995, at: T0 });
+  });
+});
+
+// The design's 9.3, by the pre-flight ruling F15: the bundle this browser
+// last reloaded for by itself is one record of the store `marks`, read and
+// written over the database itself and not through a pairing's MarksStore.
+describe("the bundle the browser reloaded for", () => {
+  const NEW = "b".repeat(64);
+  const LATER = "c".repeat(64);
+
+  it("the record is the bundle and a time under reloaded, and a later one takes its place", async () => {
+    expect(await reloadedFor(db)).toBeNull();
+    await setReloadedFor(db, NEW, clock.now());
+    expect(await keysOf("marks")).toEqual(["reloaded"]);
+    expect(await requested(db.transaction("marks").objectStore("marks").get("reloaded"))).toEqual({ bundle: NEW, at: T0 });
+    expect(await reloadedFor(db)).toBe(NEW);
+    await clock.advance(1_000);
+    await setReloadedFor(db, LATER, clock.now());
+    expect(await requested(db.transaction("marks").objectStore("marks").getAll())).toEqual([{ bundle: LATER, at: T0 + 1_000 }]);
+    expect(await reloadedFor(db)).toBe(LATER);
+  });
+
+  it("the prune never takes it, however old, and no mark is read of it", async () => {
+    await setReloadedFor(db, NEW, T0);
+    await marks.markOpened("qna:2b3b5c56de32");
+    await marks.prune(T0 + 10 * MARKS_MAX_AGE_MS);
+    expect(await keysOf("marks")).toEqual(["reloaded"]);
+    expect([await reloadedFor(db), (await marks.opened()).size, await marks.lastSeen("reloaded")]).toEqual([NEW, 0, null]);
+  });
+
+  it("it is written after a pairing's marks have ended, and a wipe takes it", async () => {
+    marks.end();
+    await setReloadedFor(db, NEW, T0);
+    expect(await reloadedFor(db)).toBe(NEW);
+    await wipeAll(db);
+    expect([await reloadedFor(db), await keysOf("marks")]).toEqual([null, []]);
+  });
+
+  it("each is one transaction over the store marks alone, and the write is done when it has committed", async () => {
+    const opened = vi.spyOn(db, "transaction");
+    await setReloadedFor(db, NEW, T0);
+    await reloadedFor(db);
+    expect(opened.mock.calls).toEqual([["marks", "readwrite"], ["marks"]]);
+    opened.mockRestore();
+  });
+
+  it("a record that no call here wrote reads as none", async () => {
+    for (const value of ["text", 7, null, {}, { bundle: 7, at: T0 }, { at: T0 }, [NEW]]) {
+      await plant("marks", "reloaded", value);
+      expect(await reloadedFor(db), JSON.stringify(value)).toBeNull();
+    }
   });
 });
 
