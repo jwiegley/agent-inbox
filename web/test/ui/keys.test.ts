@@ -1441,6 +1441,13 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
     expect(done.splice(0)).toEqual(["open:palette", "show:history"]);
     for (const key of ["?", "/", "g", "i", "z"]) expect(keyDown(INPUT, pressOf(event(key)), front("stream"), undefined, page), key).toBe(false);
     expect(done).toEqual([]);
+    // Ctrl-K in a field is the field's own, which deletes to the end of the line: nothing opens, and the press is not kept from the browser.
+    for (const screen of SCREENS)
+      for (const field of [INPUT, { tagName: "TEXTAREA" }])
+        for (const key of ["k", "K"]) expect(keyDown(field, pressOf(event(key, { ctrlKey: true })), front(screen), undefined, page), screen).toBe(false);
+    expect(done).toEqual([]);
+    // With the focus on no field it opens the palette, as Cmd-K does.
+    expect([keyDown(BODY, pressOf(event("k", { ctrlKey: true })), front("chat"), undefined, page), done]).toEqual([true, ["open:palette"]]);
   });
 
   // `G` then a letter is two presses, which the one reader holds between them (KeyReader of core).

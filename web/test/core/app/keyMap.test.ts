@@ -264,8 +264,15 @@ describe("the plan's own cases", () => {
   // the page receives them, `/` and `?` on every screen, `G` then a letter
   // through the reader, the keys of the History, of Health and of Settings,
   // and the key help's rows, which are what the map gives (the addendum, 7).
+  // Cmd-K is the design's key (section 8) and acts in a field too. Ctrl-K
+  // opens the palette only while no text field has the focus: in a field it
+  // is the system's and the browser's own editing key, which deletes to the
+  // end of the line, so the map gives nothing for it there and no taker
+  // keeps the press (the mid-stream ruling M4).
   it("thePalettesKeyActsEvenInAField", () => {
-    for (const mod of [{ meta: true }, { ctrl: true }]) expect(keyAction(press("k", mod), ctx("item", { fieldFocused: true }))).toEqual({ type: "palette" });
+    expect(keyAction(press("k", { meta: true }), ctx("item", { fieldFocused: true }))).toEqual({ type: "palette" });
+    expect(keyAction(press("k", { ctrl: true }), ctx("item", { fieldFocused: true }))).toBeNull();
+    expect(keyAction(press("k", { ctrl: true }), ctx("item"))).toEqual({ type: "palette" });
     expect(keyAction(press("k", { meta: true, shift: true }), ctx("stream"))).toBeNull();
     expect(keyAction(press("k", { meta: true }), ctx("stream", { sheetOpen: true }))).toBeNull();
   });
@@ -733,18 +740,22 @@ describe("the key map, on what no Swift test holds", () => {
       expect(keyAction(press("Enter", held), writing), JSON.stringify(held)).toBeNull();
     for (const k of ["j", "z", "a"]) expect(keyAction(press(k, { meta: true }), writing), k).toBeNull();
     expect(keyAction(press("k", { meta: true }), writing)).toEqual({ type: "palette" });              // W5's, in a field too
+    expect(keyAction(press("k", { ctrl: true }), writing)).toBeNull();                               // the composer's own: delete to the end of the line
   });
 
   // The palette's key is K with Cmd or with Ctrl, one of the two and nothing
-  // else held, on every screen, in a field or out of it; never on a repeat,
-  // in a composition or under a sheet. A letter is read whatever its case.
+  // else held, on every screen; never on a repeat, in a composition or under
+  // a sheet. A letter is read whatever its case. With Cmd it acts in a field
+  // or out of it; with Ctrl only out of one, K with Ctrl being a text
+  // field's own key, which the map leaves to it on every screen.
   it("thePalettesKeyIsOneOfCmdAndCtrlWithNothingElseOnEveryScreen", () => {
     for (const screen of SCREENS)
       for (const fieldFocused of [false, true]) {
         const context = ctx(screen, { fieldFocused });
         for (const held of [{ meta: true }, { ctrl: true }] as Partial<KeyPress>[]) {
-          expect(keyAction(press("k", held), context), screen).toEqual({ type: "palette" });
-          expect(keyAction(press("K", held), context), screen + ", Caps Lock").toEqual({ type: "palette" });
+          const acts: KeyAction | null = fieldFocused && held.ctrl === true ? null : { type: "palette" };
+          expect(keyAction(press("k", held), context), screen).toEqual(acts);
+          expect(keyAction(press("K", held), context), screen + ", Caps Lock").toEqual(acts);
           expect(keyAction(press("k", { ...held, repeat: true }), context), screen).toBeNull();
           expect(keyAction(press("k", { ...held, composing: true }), context), screen).toBeNull();
           expect(keyAction(press("k", { ...held, alt: true }), context), screen).toBeNull();

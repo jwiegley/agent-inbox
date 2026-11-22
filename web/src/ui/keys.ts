@@ -475,7 +475,8 @@ export function actOn(action: KeyAction, front: KeyFronted | null, inspector?: I
 //   dialog's own and the browser's, Escape among them, which is the dialog's
 //   cancel. A repeat on a control is stopped there as everywhere.
 // - The page's own six actions are done by its hands, and kept from the
-//   browser, the palette's key inside a field too.
+//   browser, Cmd-K inside a field too; Ctrl-K inside a field is the
+//   field's own, which the map gives nothing for, and is not kept.
 export function keyDown(active: ActiveElement | null, press: KeyPress, front: KeyFronted | null, inspector?: InspectorSwitch, page?: PageKeys): boolean {
   if (page !== undefined && page.over !== null && page.over.covers()) return overKey(active, press, page, page.over);
   const own = front !== null && front.taker.sheetOpen();

@@ -17,7 +17,13 @@
 // `/` searches and Cmd-F is left to the browser's find; the three lists are
 // `G` then `I`, `R` or `F`, since a tab's browser keeps Cmd-1 to Cmd-9, and
 // Cmd-1 to Cmd-3 too where the page receives them, as in an installed
-// window; and Ctrl-K opens the palette as Cmd-K does.
+// window.
+//
+// The map's own, which section 8 does not name: Ctrl-K opens the palette as
+// Cmd-K, the design's key, does, but only while no text field has the
+// focus. In a field Ctrl-K is the system's and the browser's own editing
+// key, which deletes to the end of the line: the map gives nothing for it
+// there, so that no taker keeps the press from the field.
 import type { OptionButton } from "../item/answerBar";
 import { isRefusing, optionAtDigit } from "../item/canAct";
 import type { ShownScreen } from "../item/itemScreen";
@@ -100,9 +106,11 @@ function keyOf(press: KeyPress): string {
 // over a chat that send is the sheet's, and send and next is refused.
 //
 // The palette's key and Cmd-1 to Cmd-3 (commandKey) act on every screen,
-// while a field has the focus too, and never under an open sheet. Any other
-// press with Cmd, Ctrl or Alt is the browser's or the field's: Cmd-F, Cmd-Z
-// and Option-Cmd-I among them, which the native map took (section 8).
+// while a field has the focus too, and never under an open sheet; but for
+// Ctrl-K, which acts only while no field has the focus, since in a field it
+// is the field's own key (delete to the end of the line). Any other press
+// with Cmd, Ctrl or Alt is the browser's or the field's: Cmd-F, Cmd-Z and
+// Option-Cmd-I among them, which the native map took (section 8).
 //
 // Of the bare keys, on every screen: Escape, with Shift or without it; `?`
 // shows the key map, typed with Shift or without it, as the keyboard has
@@ -146,7 +154,8 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
   if (context.sheetOpen || context.fieldFocused) {
     if (press.key === "Escape") return { type: "escape" };
     if (chord && !press.shift) return { type: "send" };
-    return context.sheetOpen ? null : commandKey(press);
+    // In a field a press with Ctrl is the field's: of commandKey's presses that leaves out Ctrl-K alone.
+    return context.sheetOpen || press.ctrl ? null : commandKey(press);
   }
   if (press.meta || press.ctrl || press.alt) return commandKey(press);
   if (press.key === "Escape") return { type: "escape" };
@@ -183,8 +192,8 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
 }
 
 // What a press with Cmd or with Ctrl held does, on whatever screen it is
-// made, in a field or out of it (section 8); null for any other press, and
-// for one with Alt or Shift held too:
+// made (section 8); null for any other press, and for one with Alt or Shift
+// held too. keyAction asks it in a field for a press without Ctrl alone.
 //
 // - `k` with Cmd or with Ctrl, one of the two, is the palette's.
 // - `1`, `2` and `3` with Cmd alone are the three lists: the stream, the
@@ -368,9 +377,10 @@ function probe(key: string, held: { meta?: boolean; shift?: boolean } = {}): Key
 // asking the map what each does (keyHelp).
 //
 // A chord is named with Cmd, as the native map's rows name it and as a
-// key's cap can say (lines.ts's keyCap); that Ctrl-Return sends and Ctrl-K
-// opens the palette too is the map's, and no row of the help. `?` is named
-// as the cap reads, without the Shift a keyboard may need for it.
+// key's cap can say (lines.ts's keyCap); that Ctrl-Return sends and that
+// Ctrl-K, outside a text field, opens the palette too is the map's, and no
+// row of the help: the help says Cmd-K. `?` is named as the cap reads,
+// without the Shift a keyboard may need for it.
 export const KEY_PROBES: readonly KeyPress[] = Object.freeze([
   probe("j"), probe("ArrowDown"), probe("k"), probe("ArrowUp"), probe("Enter"), probe("o"),
   ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => probe(digit)),
