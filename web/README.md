@@ -842,9 +842,10 @@ them puts the fixture fleet back as above. Two of the run's rows are in
 `--mail paused=true` and waits for hera's own reading of it, up to 330 s,
 a wait that one project makes for the four; and the
 steward's decision row, which reads the decision John gave and so stands
-at the end of `e2e/zz-steward.spec.ts`, behind the one test that answers
+in `e2e/zz-steward.spec.ts` behind the one test that answers
 the steward's question, which the fleet asks once and that file answers in
-`chromium-desktop` alone.
+`chromium-desktop` alone. The file's last test, behind that row, undoes
+the decision from the History (below, "The History's run").
 
 What the Fleet's screens changed in the files before them. The Fleet's row
 of `SCREENS` (`e2e/support/look.ts`) says `quiet: false`, since the Fleet
@@ -1490,6 +1491,87 @@ leave:
   unanswered, no declared question standing, `dev-prose`'s chat in the
   stream with the session's reply to row 7's message its newest, and the
   served bundle as it was.
+
+**The History's run** (`e2e/history.spec.ts`, and the last test of
+`e2e/zz-steward.spec.ts`; S5.4, the design's section 8 and 7.3). The History
+end to end against the fixture fleet, in the four projects. The history is
+hera's, the same for every device, so each test makes what it reads: a poll
+declared for `dev-prose` and answered, a notice of `dev-limited`'s marked
+read, `dev-menu`'s menu answered in its pane; and a row's reason is held to
+the bytes that `GET /v1/history` served the page (`watch`).
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/history.spec.ts
+--project=<name>` runs the file for one project, nine tests in some two
+minutes.
+
+| Test | What it holds | Projects |
+|---|---|---|
+| `whatLeftTheStreamIsListedByDayWithHerasReason` | a declared poll answered and a notice marked read stand under `Today`, each row's reason the `reason.text` that hera's page served; the day's line reads `Today: {n} handled \u00B7 {n} answered (median {n} s) \u00B7 {n} elsewhere \u00B7 {n} read`, its parenthesis only while the device's log holds an answer of today's | all four |
+| `anItemThatLeavesWhileTheHistoryIsOpenJoinsIt` | with the History in front, a poll answered in a second page of the same browser: its row joins under `Today`, and no page of the history is asked for | all four |
+| `aSearchAsksHeraOnceAndItsWordsAreInNoUrlTitleStateOrStore` | P9: `zebra crossing` typed key by key under a clock that stands; one millisecond short of the pause after the last key nothing was asked, and at the pause's end one request, `GET /v1/history?q=zebra%20crossing&limit=200`; `Nothing found.`; `location.href`, `document.title`, `history.state` and everything the page keeps (`dump`) hold no `zebra`; after a reload the field is empty and no search is asked | all four |
+| `aSearchWhoseCharactersNeedEncodingIsSignedAsSent` | `fix: 50% of "tests" & more` is sent as `q=fix:%2050%25%20of%20%22tests%22%20%26%20more&limit=200`, and hera, which answers only a request signed as it arrived, answers 200 | all four |
+| `markUnreadPutsTheItemBackInItsRun` | under a hold of 5 s, Mark unread on a read notice's row: `Marked unread \u00B7 dev-limited` with Undo, the body `{"read":false,"reason":null,"hold_ms":5000}`; its Undo: hera's hold `cancelled`, and 8 s on the row stands and the stream holds no such notice; Mark unread left to its hold: the row leaves the History and the notice is back in the stream, in the run it stood in | all four; a tap in the phone projects |
+| `recentlyAnsweredKeepsHisOwnAnswers` | a poll answered by the device, a notice read and `dev-menu`'s menu answered in its pane are listed; under Recently Answered the poll alone of the three, and no row whose served `reason.code` is other than `answered`, `answered_text` or `answered_chat`; turned off, the three are back | all four |
+| `aRowOpensItsItemByItsTagAndBackReturns` | a row's own control: the path `/item/<16 hex>`, the tag hera serves for the item, its screen on the bar `resolved` under the row's reason; the browser's Back: `/history`, the History and the row | all four |
+| `theDecisionsUndoAsksFirstAndSendsOnlyAfterTheAnswer` | the sample `history-decision`, as an item of `dev-steward` decided `D-9`, the first item of each page of the history (`alter`): its row offers `Undo D-9`; the press asks `Confirm: undo decision D-9.`; Cancel sends nothing; the confirmation sends `POST /v1/decisions/dev-steward/D-9/undo` once, `{"confirmed":true,"hold_ms":5000}`, which hera refuses 404 `unknown_decision`, and the strip reads `No such decision.` | all four; a tap in the phone projects |
+| `offlineItKeepsItsRowsAndSaysSo` | hera lost while the History is in front and the page not hidden: the freshness line reads `Offline`; a minute of the page's clock on, the History's rows stand as they stood under its line, which begins `Offline`, and no page was asked for; hera heard again, the line goes and the rows stay | all four |
+| `theStewardsDecisionIsUndoneForReal` (zz-steward) | behind the test that gave the decision: the History's row of `stq:dev-steward:dev-1` offers `Undo D-{n}`, the number read from the row; confirmed, hera answers 202, the strip reads `D-{n} undo \u00B7 dev-steward` with Undo, and once the hold of 5 s has passed the steward's pane was typed `> D-{n} undo` and no other line | chromium-desktop |
+
+What the tests found of the page, of hera and of the engines:
+
+- **A row's own control takes a click only from a pointer that has moved
+  over the row.** The History's rows keep the list's stillness
+  (`src/core/stream/stillness.ts`), in which the first sight of a pointer
+  is no move: Playwright's `click` alone, which moves the mouse straight to
+  the button of a screen just drawn, is refused, with nothing sent and no
+  line. A spec hovers the row and then clicks its control; in the phone
+  projects it taps, since a finger that comes down was nowhere before
+  (`press` of `e2e/history.spec.ts`).
+- **A hidden page keeps no history.** The page's purge empties the History
+  with everything else hera served (the design, 7.3), so after `goOffline`,
+  which hides the page and shows it again to end its stream, the History
+  holds no row, and no line of its own either until the minute's tick
+  (seen once, in Chromium: one row before, none and no line after, and the
+  row back within 5 s of `goOnline`). The
+  offline test loses hera as a phone that stays in front loses its network:
+  every call is cut by a route, and the open stream, which a route reaches
+  no more, is given up by the page once 45 s with no byte have passed, by
+  the page's own clock (`fresh.clock.install()`,
+  `page.clock.fastForward(STREAM_IDLE_MS)`); the page's clock is set back to
+  now before hera is heard again. Playwright's `context.setOffline(true)`
+  ends no stream that is open: in Chromium a page stayed `Live` under it,
+  its keepalives still arriving, for the 75 s it was watched.
+- **The History's own line follows the connection at the minute's tick.**
+  The session composes the History anew at the first tick of each minute
+  of the clock and when the health changes, and at no change of the
+  connection (`tick` and `connectionChanged` of `src/core/app/session.ts`):
+  the freshness line reads `Offline` at once, and the History's line, over
+  rows that stay, up to a minute later. The test moves the page's clock a
+  minute on.
+- **Every test pairs a device of its own.** hera gives a device ten pages
+  of the history at once and one more every six seconds
+  (`gateway/agent_inbox/limits.py`). A showing reads up to five pages while
+  the day's items go on, as they do by the time a whole run comes to this
+  file, a search is one more, and a reload reads them again. The search's
+  test waits before its reload for whatever two showings and its search owe
+  beyond ten, and the day's test, where five pages do not reach the day's
+  start, brings the control for the page after into view once every six
+  seconds until the day's line stands; neither wait was met in a run of the
+  file alone, where a showing is one page.
+- **A notice read first has left by the time an answer is recorded.** hera
+  applies what it took in the order it took it, so the day's test marks its
+  notice read before it answers its poll, and opens the History once the
+  strip reads `\u2713 Recorded`: the page that hera then serves holds both.
+- **What the file types and leaves, in a project.** Three typed operations,
+  on three devices: the answers of the day's test, of the joining test and
+  of Recently Answered, each `> Keep` in `dev-prose`'s pane, awaited by
+  `typedOnce`. Five notices of `dev-limited`'s, each ended in a `finally`;
+  `dev-menu`'s menu answered once in its pane; one undo that hera refused.
+  It leaves `dev-menu` at its prompt with no card, no hold on
+  `dev-limited`, no declared question standing and `dev-1` as it found it.
+  The last test of `zz-steward` is one typed operation more, in
+  `chromium-desktop`, on a device of its own: `> D-{n} undo` in the
+  steward's pane, which the fixture steward notes and writes nothing for,
+  so the decision stays listed.
 
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
 `e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
