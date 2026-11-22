@@ -639,7 +639,9 @@ describe("the project's own sources", () => {
 
   // A package's types, or a reference to a library, could bring the DOM's names
   // back into that compile and leave it passing: the program is read as well.
-  // The worker's one file is of that program too (Task 26): its scope has a name in the worker's library alone.
+  // The worker's files are of that program too, its entry (Task 26) and each file under src/sw/ (W5's Tasks 18 to 20,
+  // named here as its task adds it): the worker's scope has a name in the worker's library alone, and no file of the
+  // worker may come to need the page's.
   it("core's program is core's own files and TypeScript's libraries, the DOM's not among them", () => {
     const done = run(nodePath, ["node_modules/typescript/bin/tsc", "-p", "tsconfig.core.json", "--listFilesOnly"], { cwd: webRoot });
     expect(done.status, done.stdout + done.stderr).toBe(0);
@@ -647,9 +649,9 @@ describe("the project's own sources", () => {
     const libraries = files.filter((f) => /\/node_modules\/typescript\/lib\/lib\.[a-z0-9.]+\.d\.ts$/.test(f));
     expect(libraries.some((f) => f.endsWith("/lib.webworker.d.ts"))).toBe(true);
     expect(libraries.filter((f) => f.includes("/lib.dom."))).toEqual([]);
-    const own = files.filter((f) => !f.includes("/node_modules/") && (f.includes("/src/core/") || f.endsWith("/src/sw.ts")));
+    const own = files.filter((f) => !f.includes("/node_modules/") && (f.includes("/src/core/") || f.endsWith("/src/sw.ts") || f.includes("/src/sw/")));
     expect(own.some((f) => f.endsWith("/src/core/observe.ts"))).toBe(true);
-    expect(own.filter((f) => !f.includes("/src/core/")).map((f) => f.slice(f.lastIndexOf("/src/")))).toEqual(["/src/sw.ts"]);
+    expect(own.filter((f) => !f.includes("/src/core/")).map((f) => f.slice(f.lastIndexOf("/src/"))).sort()).toEqual(["/src/sw.ts", "/src/sw/rules.ts"]);
     expect(files.filter((f) => !libraries.includes(f) && !own.includes(f))).toEqual([]);
   }, 120000);
 });
