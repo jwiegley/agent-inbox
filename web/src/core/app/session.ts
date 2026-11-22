@@ -156,6 +156,7 @@ import type { ChannelPort, LockPort } from "../ports";
 import { IdlePurge } from "../positron/purge";
 import { PositronRowFetch } from "../positron/rowFetch";
 import { PositronTextCache } from "../positron/textCache";
+import { judged, sameSettings, settingsChanged } from "../settings/rules";
 import { paneSessionOf, shownSession } from "../side/detailScreens";
 import { FleetModel } from "../side/fleetModel";
 import { PaneModel } from "../side/pane";
@@ -180,8 +181,8 @@ import type { Health } from "../wire/health";
 import { isTag, newUuid } from "../wire/ids";
 import { withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
+import type { JsonValue } from "../wire/json";
 import type { Counts } from "../wire/sync";
-import { formatWireTime } from "../wire/time";
 import { ItemReads, onceMoreAfterHerasWait, writeTarget } from "./itemReads";
 
 // What a session is given: the page's database, the client and the cache of
@@ -246,6 +247,13 @@ function kept(item: Item): Item {
   return item.positron && !item.withheld ? withheldForm(item) : item;
 }
 
+// Whether a message of the channel tells that the settings' record was
+// written, `{"t":"settings"}`: the channel is every tab's, for whatever the
+// tabs tell each other, and a message of any other shape is not this one.
+function settingsTold(message: JsonValue): boolean {
+  return typeof message === "object" && message !== null && !Array.isArray(message) && message["t"] === "settings";
+}
+
 // Whether two feeds of the stream hold the same snapshots, in the same order.
 function sameItems(a: readonly Item[], b: readonly Item[]): boolean {
   return a.length === b.length && a.every((item, index) => item === b[index]);
@@ -265,6 +273,10 @@ export class InboxSession {
   // verdict that turns it off under `automatic` is recorded in the settings
   // as the trip, with its counts.
   readonly fullSwipe = new Cell<boolean>(true);
+  // Counts the times another tab told this one that the settings' record was
+  // written (`settingsWritten`): the theme, which is no part of what the
+  // session judges, follows it.
+  readonly settingsHeard = new Cell<number>(0);
   // The Positron copies of the rows on screen, with their text, by item id: memory only.
   readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
   // The stream's passing line, which whoever sets it shows for 2 s: `tick` ends it.
@@ -302,6 +314,10 @@ export class InboxSession {
   readonly #client: Pick<GatewayClient, "call">;
   readonly #cache: Cache;
   readonly #settingsStore: SettingsStore;
+  // The channel between the browser's tabs, on which a write of the settings' record is told.
+  readonly #channel: ChannelPort;
+  // How many writes of the settings' record this session has on their way.
+  #keeping = 0;
   readonly #now: () => number;
   readonly #deviceId: string;
   readonly #timeZone: string;
@@ -371,6 +387,7 @@ export class InboxSession {
     this.#client = client;
     this.#cache = deps.cache;
     this.#settingsStore = deps.settings;
+    this.#channel = deps.channel;
     this.#now = () => now();
     this.#deviceId = deps.deviceId;
     this.#timeZone = deps.timeZone;
@@ -431,6 +448,10 @@ export class InboxSession {
       this.flow.marks.subscribe(() => this.#refresh()),
       this.line.subscribe((line) => {
         this.#lineUntilMs = line === null ? null : this.#now() + LINE_MS;
+      }),
+      // Another tab wrote the settings' record; a message of any other shape is its own listener's.
+      deps.channel.subscribe((message) => {
+        if (settingsTold(message)) void this.#hearSettings();
       }),
     ];
   }
@@ -887,15 +908,30 @@ export class InboxSession {
     return result;
   }
 
-  // Keeps `next` as John's settings: in the cell at once, so that the next
-  // write carries its hold, then in the store. A change of the full-swipe
-  // setting clears the trip and its counts, and the full swipe is judged
-  // again either way. It rejects when the store cannot keep them.
+  // Keeps `next` as John's settings, as `settingsChanged` reads them beside
+  // the ones in force (settings/rules.ts): the hold in its range, and a change
+  // of the full-swipe setting clearing the trip and its counts. They are in
+  // the cell at once, so that the next write carries its hold, then in the
+  // store, and the full swipe is judged again either way. A save that changed
+  // the record is told to the other tabs. It rejects when the store cannot
+  // keep them.
   async saveSettings(next: Settings): Promise<void> {
     if (this.#closed) return;
-    const changed = next.full_swipe !== this.settings.get().full_swipe;
-    await this.#keepSettings(changed ? { ...next, full_swipe_tripped_at: null, full_swipe_trip_corrected: null, full_swipe_trip_answers: null } : next);
+    await this.#keepSettings(settingsChanged(this.settings.get(), next));
     await this.#judge();
+  }
+
+  // The settings' record was written: the browser's other tabs are told, by
+  // `{"t":"settings"}` on the channel, and each reads the record again
+  // (`settingsHeard`). The session calls it after each write of its own that
+  // changed the record, a save's and a trip's; and the screen that changes
+  // the theme calls it once the theme's controller has written its key
+  // (app/theme.ts), which the session never sees. Nothing is told once the
+  // session has closed. A display nicety and no coordination (the design,
+  // 7.8): a tab that misses it is right at its next load.
+  settingsWritten(): void {
+    if (this.#closed) return;
+    this.#channel.post({ t: "settings" });
   }
 
   // The page became visible, or hidden. Visible: the time log runs again, the
@@ -1351,10 +1387,10 @@ export class InboxSession {
   // Judges the full swipe over the time log's last 30 days (S5.6). Under
   // `automatic` with no trip recorded, the first verdict that turns it off is
   // kept in the settings as the trip, now, with the counts of the records
-  // that verdict read, and keeps it off until John changes the setting. Under
-  // `on`, `off` or a trip recorded the log is not read. A log that cannot be
-  // read judges as an empty one, which trips nothing, and so does a trip the
-  // store cannot keep.
+  // that verdict read (`judged`, settings/rules.ts), and keeps it off until
+  // John changes the setting. Under `on`, `off` or a trip recorded the log is
+  // not read. A log that cannot be read judges as an empty one, which trips
+  // nothing; a trip the store cannot keep stands for this visit.
   async #judge(): Promise<void> {
     const settings = this.settings.get();
     const open = settings.full_swipe === "automatic" && settings.full_swipe_tripped_at === null;
@@ -1370,10 +1406,8 @@ export class InboxSession {
     // The settings changed while the log was read: the verdict is theirs to give, by the judging that change began.
     if (this.#closed || this.settings.get() !== settings) return;
     const enabled = fullSwipeEnabled(settings, records);
-    if (!enabled && open) {
-      const full = records.filter((record) => record.full_swipe);
-      const tripped = { ...settings, full_swipe_tripped_at: formatWireTime(at), full_swipe_trip_corrected: full.filter((record) => record.corrected).length,
-        full_swipe_trip_answers: full.length };
+    const tripped = judged(settings, records, at);
+    if (tripped !== settings) {
       try {
         await this.#keepSettings(tripped);
       } catch {
@@ -1386,19 +1420,56 @@ export class InboxSession {
   // Keeps `next` in the cell, then in the store. The theme is the theme
   // controller's key of the one record (app/theme.ts), which it writes by
   // itself: the theme the store holds stays, so that a record written here
-  // never puts back a theme John has changed since.
+  // never puts back a theme John has changed since. A write that changed the
+  // record, and one over a record that could not be read, is told to the
+  // other tabs once the store has it (`settingsWritten`); one that left the
+  // record as it was is told to nobody. While it is on its way no record
+  // another tab told of is put over the cell (`#hearSettings`).
   async #keepSettings(next: Settings): Promise<void> {
-    this.settings.set(next);
-    let theme = next.theme;
+    this.#keeping += 1;
     try {
-      theme = (await this.#settingsStore.read()).theme;
+      this.settings.set(next);
+      let kept: Settings | null = null;
+      try {
+        kept = await this.#settingsStore.read();
+      } catch {
+        // The settings given are written as they are.
+      }
+      if (this.#closed) return;
+      const record = kept === null || kept.theme === next.theme ? next : { ...next, theme: kept.theme };
+      if (record !== next && this.settings.get() === next) this.settings.set(record);
+      await this.#settingsStore.write(record);
+      if (kept === null || !sameSettings(kept, record)) this.settingsWritten();
+    } finally {
+      this.#keeping -= 1;
+    }
+  }
+
+  // Another tab told this one that the settings' record was written: the
+  // record is read again into the cell, the count moves on by one, and the
+  // full swipe is judged under what was read. A record that cannot be read
+  // leaves the settings as they are. While a write of this session's own is
+  // on its way the cell is left alone: what was read is the record before
+  // that write, which is told to the other tabs in its turn. A listener that
+  // throws as it is told keeps nothing of this from being done, and what it
+  // threw is handed to `onFault`: nobody awaits a message's hearing.
+  async #hearSettings(): Promise<void> {
+    let kept: Settings | null = null;
+    try {
+      kept = await this.#settingsStore.read();
     } catch {
-      // The settings given are written as they are.
+      // The settings stay as they are.
     }
     if (this.#closed) return;
-    const record = theme === next.theme ? next : { ...next, theme };
-    if (record !== next && this.settings.get() === next) this.settings.set(record);
-    await this.#settingsStore.write(record);
+    const read = kept !== null && this.#keeping === 0 && !sameSettings(kept, this.settings.get()) ? kept : null;
+    if (read !== null) this.#guarded(() => this.settings.set(read));
+    this.#guarded(() => this.settingsHeard.set(this.settingsHeard.get() + 1));
+    if (read === null) return;
+    try {
+      await this.#judge();
+    } catch (error) {
+      this.#fault(error);
+    }
   }
 
   // C5.1's check, while it is on, of `items`, which the session has just read
