@@ -114,7 +114,8 @@ first, opens its database, pairs (from the link's fragment, or from the link
 or the code pasted into the unpaired screen's field), syncs while it is
 visible, and shows the freshness line and, at the foot of Health, the block of
 this device: its id, its key's fingerprint, the storage line and the build
-(Settings shows the same block until its own screen is built). On a paired
+(Settings, whose own screen stands in the detail on its route, keeps the
+storage line alone of them). On a paired
 page the whole freshness line is the control that opens Health, one anchor to
 Health's path as tall as a control, with the count of the device's alarms
 that stand in `data-alarms` and `ready` or `current` in `data-update`; on a

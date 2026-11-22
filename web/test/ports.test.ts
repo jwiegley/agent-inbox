@@ -4,9 +4,11 @@
 // as a browser does: with a lock, or with null for one that is not free. The
 // channel between tabs and the clipboard are stood in for the same way. And
 // the worker's registration, over a stand-in for the browser's container;
-// and what the page hears as John's input, over a stand-in for the document.
+// and what the page hears as John's input, over a stand-in for the document;
+// and whether the window is an installed app's, over stand-ins for the
+// window and the browser.
 import { describe, expect, it } from "vitest";
-import { browserChannel, browserLocks, copyText, registerWorker, watchInput } from "../src/ports";
+import { browserChannel, browserLocks, copyText, installedWindow, registerWorker, watchInput } from "../src/ports";
 import { readText } from "./support/node";
 
 // What the adapter asked of the manager, in order.
@@ -216,5 +218,20 @@ describe("what the page hears as John's input (CC-16)", () => {
     expect(main).toContain("watchInput(document, () => app.session.get()?.inputNoted());");
     expect(main.match(/inputNoted\(\)/g)).toHaveLength(1);
     expect(main).not.toMatch(/addEventListener\("(keydown|pointerdown|input)"/);
+  });
+});
+
+describe("an installed app's window (9.1)", () => {
+  it("theWindowIsInstalledByItsDisplayModeOrByIosOwnWord", () => {
+    const asked: string[] = [];
+    const win = (matches: boolean): { matchMedia: (query: string) => { matches: boolean } } => ({ matchMedia: (query) => { asked.push(query); return { matches }; } });
+    expect(installedWindow(win(true), {})).toBe(true);
+    expect(asked).toEqual(["(display-mode: standalone)"]);
+    expect(installedWindow(win(false), {})).toBe(false);
+    // A Home Screen app on iOS says so in the browser's own word, whatever the display mode reads.
+    expect(installedWindow(win(false), { standalone: true })).toBe(true);
+    for (const other of [false, "yes", 1, null, undefined]) expect(installedWindow(win(false), { standalone: other }), String(other)).toBe(false);
+    // A window that answers no media query is a tab.
+    expect(installedWindow({}, {})).toBe(false);
   });
 });

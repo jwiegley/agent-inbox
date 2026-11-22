@@ -35,7 +35,8 @@
 // alarms that stand, which the Health entry's badge carries; and on a paired
 // page it follows a click on the freshness line to Health. And it draws the
 // router review while the entry in front names it over Health, for the
-// frame to give the detail to.
+// frame to give the detail to. On Settings' route it draws Settings' screen,
+// for the frame to place, and hands it the theme's controller.
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
@@ -71,6 +72,7 @@ import { Strip } from "./item/Strip";
 import { frontOf, keyDown, pressOf, undoTaker } from "./keys";
 import type { InspectorSwitch, KeyFronted, KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
+import { SettingsScreen } from "./settings/SettingsScreen";
 import { FleetNav } from "./side/FleetNav";
 import { FleetScreen } from "./side/FleetScreen";
 import { Inspector, InspectorToggle } from "./side/Inspector";
@@ -83,7 +85,7 @@ import { watchViewport } from "./viewport";
 
 export interface AppProps {
   app: InboxApp;
-  // The theme on the page, started before the mount. The frame's Settings pane shows its choice and changes it.
+  // The theme on the page, started before the mount. Settings' screen shows its choice and changes it.
   theme: ThemeController;
   // The page's one notice board (the look's addendum, 4.9). The frame draws
   // its notice under the freshness line; a screen gives it what has no home of its own.
@@ -487,6 +489,12 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const reviewOver = framed && session !== null && reviewInFront(shown, entry.value) && ((pinned: ComponentChildren) => (
     <ReviewScreen session={session} hidden={covered.value} now={now} timeZone={timeZone} onBack={back} pinned={pinned} />
   ));
+  // Settings' screen, which the frame places in the detail on Settings'
+  // route. It reads the app's own cells and the theme's, and is drawn with
+  // or without a session, whose settings and time log its other parts are of.
+  const settingsDetail = framed && shown === "settings" && (
+    <SettingsScreen app={app} session={session} theme={theme} hidden={covered.value} now={now} timeZone={timeZone} />
+  );
   // The inspector, while its switch is on where it is offered (inspectorDrawn
   // of core). The inspected item is the one the detail shows, else the
   // stream's selected row's, by the rule that marks one row of the stream as
@@ -499,7 +507,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, signalOf(app.alarms).value.length)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
+      {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}

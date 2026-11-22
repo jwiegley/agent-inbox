@@ -18,10 +18,8 @@
 // middle dot is "\u00B7".
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
-import type { InboxApp } from "../../src/core/app/inboxApp";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
-import type { ThemeController } from "../../src/core/app/theme";
 import type { ReloadQuestion } from "../../src/core/health/controls";
 import { healthScreen } from "../../src/core/health/screen";
 import type { HealthScreen as HealthScreenModel } from "../../src/core/health/screen";
@@ -331,13 +329,11 @@ describe("the freshness line as the control that opens Health (C10.2; the addend
 });
 
 describe("where the frame places Health (section 8; the pre-flight's F9 and F11)", () => {
-  // The frame reads nothing of the app or of the theme off Settings, whose own pane the look's cases hold (test/ui/look.test.ts).
-  const app = {} as unknown as InboxApp, theme = {} as unknown as ThemeController;
   const clock = new TestClock();
   const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   const line = h("div", { "data-testid": "freshness" }), strip = h("div", { "data-testid": "strip" });
   const health = h("div", { "data-testid": "health" }), stream = h("div", { "data-testid": "stream" }), history = h("div", { "data-testid": "history" });
-  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, strip, health, stream, history, ...more })) as El[];
+  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, health, stream, history, ...more })) as El[];
   // The test ids of what a pane's scroller holds.
   const scrolled = (pane: El): unknown[] => (all([pane], (el) => String(el.props.class).split(" ").includes("scroll"))[0]!.children as El[]).map((el) => el.props["data-testid"]);
 

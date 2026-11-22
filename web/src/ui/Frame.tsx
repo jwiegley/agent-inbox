@@ -31,8 +31,7 @@
 // beside the frame, so the sidebar holds only what a root puts there, which
 // is nothing yet. The list's scroller holds the stream on the routes
 // `stream` and `item`; in one column the stream is the route `stream`'s
-// pane. The detail's holds Settings' own: the theme's setting, and under it
-// this device. An item's screen is the detail's whole: it draws its own bar
+// pane. An item's screen is the detail's whole: it draws its own bar
 // and has its own scroller over its pinned panel, so the frame gives it the
 // pane and what it pins there, the strip among it, and draws no bar of its
 // own over it. On the Fleet's route the list's scroller holds the Fleet's
@@ -49,8 +48,9 @@
 // list beside it holds nothing under its heading and the freshness line.
 // The router review, which is pushed over Health, is given the detail whole
 // on Health's route, as a side screen is on the Fleet's, and in one column
-// the one pane; Health is not drawn under it. The other screens are the
-// later plans'.
+// the one pane; Health is not drawn under it. On Settings' route the
+// detail's scroller holds Settings, which the app draws, as it holds Health
+// on Health's, with nothing in the list beside it from 700.
 //
 // From 1,100 the inspector (S11) is a fourth pane, after the detail, while
 // the app draws it: the frame places it and draws nothing of it. And the
@@ -59,24 +59,16 @@
 // the bar of its own detail pane, which on the stream's route is otherwise
 // empty.
 import type { ComponentChildren, VNode } from "preact";
-import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
 import { NAV, rootOf } from "../core/app/nav";
 import type { Route } from "../core/app/routes";
-import type { ThemeController } from "../core/app/theme";
 import type { NoticeBoard } from "../core/notice";
-import type { Theme } from "../core/store/settings";
 import { titleRest } from "../core/stream/screen";
 import { signalOf } from "./cells";
 import { Notice } from "./look/Notice";
 import { RootHeading } from "./look/RootHeading";
-import { ThemeSetting } from "./settings/ThemeSetting";
-import { ThisDevice } from "./settings/ThisDevice";
 
 export interface FrameProps {
-  app: InboxApp;
-  // The theme on the page, whose choice Settings shows and changes.
-  theme: ThemeController;
   // The page's one notice board, whose notice the frame draws under the freshness line.
   notices: NoticeBoard;
   layout: Layout;
@@ -120,6 +112,9 @@ export interface FrameProps {
   // gives it the detail's pane whole, in Health's place; under 700 it takes
   // the one pane. Nothing while it is not in front.
   review?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
+  // Settings' screen, which the app draws and the frame places in the
+  // detail's scroller on Settings' route; nothing while none is handed.
+  settings?: ComponentChildren;
   // The side screen on top of the Fleet or of the stream, on the Fleet's
   // route and the stream's: the app draws it, around what the frame pins
   // under a bar, and the frame gives it the detail's pane whole, as it gives
@@ -158,7 +153,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, review, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
+export function Frame({ notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, review, settings, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -169,21 +164,8 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
   const heading = label === undefined ? null
     : root === "stream" ? <RootHeading name={label} rest={rest} testid="stream-title" />
     : <RootHeading name={label} />;
-  // A choice of theme. The controller puts it on the page at once and then
-  // keeps it; where the settings cannot be read or written it rejects, and
-  // the rejection is dropped: the page stays as chosen, and the next load
-  // reads the store.
-  const choose = (choice: Theme): void => {
-    theme.choose(choice).catch(() => undefined);
-  };
-  // What the detail holds: on Settings, for now, the theme's setting, and
-  // under it this device; on Health, Health's screen.
-  const detail = route.name === "settings" ? (
-    <>
-      <ThemeSetting theme={signalOf(theme.theme).value} onChoose={choose} />
-      <ThisDevice app={app} />
-    </>
-  ) : route.name === "health" ? health : null;
+  // What the detail holds: on Settings, Settings' screen; on Health, Health's.
+  const detail = route.name === "settings" ? settings : route.name === "health" ? health : null;
   // What is pinned under the bar of the list, and of the one pane under 700:
   // the freshness line, directly under it the notice line, and then a failed pairing's.
   const pinned = (

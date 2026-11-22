@@ -1,0 +1,552 @@
+// What Settings' screen draws (the design, section 8, 5.3, 5.4 and 10.2; the
+// look-and-feel addendum, 2.2, 4.5, 4.7 and section 8): the theme's setting
+// first; the quick replies' editor; the hold with `Double the hold`; the
+// full swipe with its footer and why it turned off; the device list,
+// read-only; the storage line; web push's block; the Home Assistant path;
+// the install hint; Reload; and the time log's export; and where the frame
+// places the screen. Vitest runs without a DOM: each component here is a
+// function of its props that calls no hook, drawn through
+// test/support/vnode.ts, over the values core makes. The screen itself and
+// the push control keep effects, and no test here can mount them: what they
+// decide is core's (test/core/settings/screen.test.ts,
+// test/core/settings/rules.test.ts), and what is read from their text is
+// wiring. What needs a browser is the end-to-end tests'.
+//
+// The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
+// in Los Angeles. Every character outside ASCII is written as its escape: the
+// middle dot is "\u00B7".
+import { h } from "preact";
+import { describe, expect, it } from "vitest";
+import type { Layout } from "../../src/core/app/layout";
+import type { Route } from "../../src/core/app/routes";
+import { NoticeBoard } from "../../src/core/notice";
+import type { PushView } from "../../src/core/push";
+import { pushDrawn, settingsScreen } from "../../src/core/settings/screen";
+import type { RepliesDrawn, SettingsScreenModel, SettingsShown } from "../../src/core/settings/screen";
+import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
+import type { Settings } from "../../src/core/store/settings";
+import { decodeHealth } from "../../src/core/wire/health";
+import { parseJson } from "../../src/core/wire/json";
+import { Frame } from "../../src/ui/Frame";
+import { Devices } from "../../src/ui/settings/Devices";
+import { PushBlock } from "../../src/ui/settings/PushControl";
+import { QuickReplies } from "../../src/ui/settings/QuickReplies";
+import type { QuickRepliesProps } from "../../src/ui/settings/QuickReplies";
+import { SettingsView } from "../../src/ui/settings/SettingsScreen";
+import type { SettingsViewProps } from "../../src/ui/settings/SettingsScreen";
+import { TestClock } from "../support/clock";
+import { expectDecls, rules } from "../support/css";
+import { T0 } from "../support/keys";
+import { fixture, readText } from "../support/node";
+import { dev } from "../support/security";
+import { HEALTH } from "../support/session";
+import { all, byTestId, expand, textOf } from "../support/vnode";
+import type { El, Node } from "../support/vnode";
+
+const LA = "America/Los_Angeles";
+const OWN = "7c1e2b9a40d3";
+const ROSTER = [dev("aaaaaaaaaaaa", { name: "Mac Chrome", sig_key_sha256: "cd".repeat(32) }), dev(OWN, { name: "Phone Safari" })];
+const TRIPPED: Settings = { ...DEFAULT_SETTINGS, full_swipe_tripped_at: "2026-11-07T22:20:05.000Z", full_swipe_trip_corrected: 2, full_swipe_trip_answers: 60 };
+const SHOWN: SettingsShown = { settings: DEFAULT_SETTINGS, roster: ROSTER, ownDeviceId: OWN, persistent: true, health: HEALTH, installed: false, nowMs: T0, timeZone: LA };
+
+// The screen core makes of what is shown, with `over` in the place of some of it.
+const model = (over: Partial<SettingsShown> = {}): SettingsScreenModel => settingsScreen({ ...SHOWN, ...over });
+
+// Every element whose `data-testid` is `id`.
+function withId(nodes: Node[] | El, id: string): El[] {
+  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
+}
+
+// The test ids of `nodes`, in document order.
+const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]));
+
+// Whether a control is held: disabled, and saying that it is busy.
+const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
+
+// What the view's hands were handed, in order.
+type Noted = [string, ...unknown[]][];
+
+// The view of `screen`, drawn, with what its hands were handed noted.
+function viewOf(screen: SettingsScreenModel, more: Partial<SettingsViewProps> = {}): { nodes: El[]; noted: Noted } {
+  const noted: Noted = [];
+  const nodes = expand(SettingsView({ screen, theme: "dark", exporting: false, onTheme: (theme) => void noted.push(["theme", theme]), onHold: (value) => void noted.push(["hold", value]),
+    onDouble: (doubled) => void noted.push(["double", doubled]), onSwipe: (value) => void noted.push(["swipe", value]), onExport: () => void noted.push(["export"]), ...more })) as El[];
+  return { nodes, noted };
+}
+
+describe("Settings' view (section 8)", () => {
+  it("theViewIsTheScreensOneValueDrawnInItsOrderTheThemeFirst", () => {
+    const replies = h("div", { "data-testid": "the-replies" }), push = h("div", { "data-testid": "the-push" }), reload = h("div", { "data-testid": "the-reload" });
+    const health = decodeHealth(parseJson(JSON.stringify({ ...(JSON.parse(fixture("stream-basic")) as { health: { notifier: object } }).health,
+      notifier: { state: "ok", since: null, sent_today: 0, limit: 500, mode: "normal", device: "Phone Safari" } })));
+    const { nodes } = viewOf(model({ settings: TRIPPED, health }), { replies, push, reload });
+    const [root] = nodes;
+    expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"]]).toEqual([1, "div", "settings", "settings"]);
+    expect(ids(nodes)).toEqual(["settings", "theme-setting", "theme-system", "theme-light", "theme-dark", "the-replies", "hold-value", "hold", "double-hold", "full-swipe",
+      "full-swipe-footer", "full-swipe-trip", "roster", "device-row", "device-name", "device-line", "device-key", "device-row", "device-name", "device-line", "device-key",
+      "settings-storage", "the-push", "ha-path", "ha-device", "ha-state", "install-hint", "the-reload", "export-times"]);
+    // Each setting is the look's setting: a section of that class, or what a slot hands.
+    expect((root!.children as El[]).map((part) => [part.tag, part.props.class ?? part.props["data-testid"]])).toEqual([["section", "setting"], ["div", "the-replies"],
+      ["section", "setting"], ["section", "setting"], ["section", "setting"], ["section", "setting"], ["div", "the-push"], ["section", "setting"], ["section", "setting"],
+      ["section", "setting"]]);
+    // The screen draws no heading of the root's: that is the frame's.
+    expect(all(nodes, (el) => el.tag === "h1")).toEqual([]);
+  });
+
+  it("theThemesSettingShowsTheChoiceInForceAndHandsAChoiceOn", () => {
+    const { nodes, noted } = viewOf(model());
+    const pressed = (id: string): unknown => byTestId(nodes, id).props["aria-pressed"];
+    expect([pressed("theme-system"), pressed("theme-light"), pressed("theme-dark")]).toEqual(["false", "false", "true"]);
+    (byTestId(nodes, "theme-system").props.onClick as (event: unknown) => void)({});
+    expect(noted).toEqual([["theme", "system"]]);
+  });
+
+  it("theHoldIsARangeFromNoneToFiveNamedByItsLineWithDoubleTheHoldBesideIt", () => {
+    const { nodes, noted } = viewOf(model());
+    const range = byTestId(nodes, "hold"), line = byTestId(nodes, "hold-value");
+    expect([range.tag, range.props.type, range.props.min, range.props.max, range.props.step, range.props.value]).toEqual(["input", "range", "0", "5", "1", "3"]);
+    // The line is the range's label, by the range's id: so it names it, and says its value in words.
+    expect([line.tag, line.props.class, textOf(line), line.props.for === range.props.id, typeof range.props.id]).toEqual(["label", "label", "Hold 3 s", true, "string"]);
+    (range.props.onInput as (event: unknown) => void)({ currentTarget: { value: "5" } });
+    // `Double the hold` is a checkbox in its label, whose words name it.
+    const box = byTestId(nodes, "double-hold");
+    const [label] = all(nodes, (el) => el.tag === "label" && el.children.includes(box));
+    expect([box.tag, box.props.type, box.props.checked, label!.props.class, textOf(label!)]).toEqual(["input", "checkbox", false, "settings-check", "Double the hold"]);
+    (box.props.onChange as (event: unknown) => void)({ currentTarget: { checked: true } });
+    expect(noted).toEqual([["hold", "5"], ["double", true]]);
+    const other = viewOf(model({ settings: { ...DEFAULT_SETTINGS, hold_seconds: 0, double_hold: true } })).nodes;
+    expect([textOf(byTestId(other, "hold-value")), byTestId(other, "hold").props.value, byTestId(other, "double-hold").props.checked]).toEqual(["Hold 0 s", "0", true]);
+  });
+
+  it("theFullSwipeIsASelectOfThreeUnderItsNameOverItsFooter", () => {
+    const { nodes, noted } = viewOf(model());
+    const select = byTestId(nodes, "full-swipe"), footer = byTestId(nodes, "full-swipe-footer");
+    expect([select.tag, select.props.value]).toEqual(["select", "automatic"]);
+    expect((select.children as El[]).map((option) => [option.tag, option.props.value, textOf(option)])).toEqual([["option", "on", "On"], ["option", "off", "Off"],
+      ["option", "automatic", "Automatic"]]);
+    const [label] = all(nodes, (el) => el.tag === "label" && el.props.for === select.props.id);
+    expect([label!.props.class, textOf(label!)]).toEqual(["label", "Full swipe to answer"]);
+    expect([footer.tag, footer.props.class, textOf(footer), select.props["aria-describedby"] === footer.props.id]).toEqual(["p", "field-status",
+      "A full swipe still marks a notice read or a chat done for now.", true]);
+    (select.props.onChange as (event: unknown) => void)({ currentTarget: { value: "off" } });
+    expect(noted).toEqual([["swipe", "off"]]);
+    // Why it turned off is a note under the footer, absent while there is no trip.
+    expect(withId(nodes, "full-swipe-trip")).toEqual([]);
+    const trip = byTestId(viewOf(model({ settings: TRIPPED })).nodes, "full-swipe-trip");
+    expect([trip.tag, trip.props.class, trip.props["data-tone"], textOf(trip)]).toEqual(["p", "quote", "attention", "Full swipe turned off: 2 of 60 corrected"]);
+  });
+
+  it("theStorageLineIsOneOfTheTwoAndAbsentWhileItIsNotKnown", () => {
+    expect(textOf(byTestId(viewOf(model()).nodes, "settings-storage"))).toBe("Storage: persistent");
+    expect(textOf(byTestId(viewOf(model({ persistent: false })).nodes, "settings-storage"))).toBe("Storage: the browser may clear it, and this browser would then be paired again");
+    expect(withId(viewOf(model({ persistent: null })).nodes, "settings-storage")).toEqual([]);
+    // This device's own block is Health's, and no part of Settings.
+    expect(withId(viewOf(model()).nodes, "this-device")).toEqual([]);
+  });
+
+  it("theHomeAssistantPathIsReadOnlyWithItsDeviceWhereHeraNamesOne", () => {
+    const basic = JSON.parse(fixture("stream-basic")) as { health: Record<string, unknown> };
+    const health = (notifier: object) => decodeHealth(parseJson(JSON.stringify({ ...basic.health, notifier })));
+    const named = viewOf(model({ health: health({ state: "ok", since: null, sent_today: 3, limit: 500, mode: "normal", device: "Phone Safari" }) })).nodes;
+    const path = byTestId(named, "ha-path");
+    expect([path.tag, path.props.class, ids([path])]).toEqual(["section", "setting", ["ha-path", "ha-device", "ha-state"]]);
+    const [heading] = all([path], (el) => el.tag === "h2");
+    expect([heading!.props.class, textOf(heading!)]).toEqual(["label", "Home Assistant"]);
+    expect([byTestId(named, "ha-device").children, textOf(byTestId(named, "ha-state"))]).toEqual([["Phone Safari"], "ok"]);
+    // The state alone where hera names no device; with since when where the snapshot says.
+    const off = viewOf(model({ health: health({ state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 0, limit: 500, mode: "normal", device: null }) })).nodes;
+    expect([withId(off, "ha-device"), textOf(byTestId(off, "ha-state"))]).toEqual([[], "down since 14:02"]);
+    // With no snapshot there is no block; and it holds no control of any kind.
+    expect(withId(viewOf(model({ health: null })).nodes, "ha-path")).toEqual([]);
+    expect(all([path], (el) => ["button", "a", "input", "select"].includes(el.tag))).toEqual([]);
+  });
+
+  it("theInstallHintIsANoteAbsentInAnInstalledWindow", () => {
+    const hint = byTestId(viewOf(model()).nodes, "install-hint");
+    expect([hint.tag, hint.props.class, textOf(hint)]).toEqual(["p", "quote", "Install: Add to Home Screen, Add to Dock, or the browser's Install"]);
+    expect(withId(viewOf(model({ installed: true })).nodes, "install-hint")).toEqual([]);
+  });
+
+  it("exportTimeLogIsAButtonNamedSoThatWaitsWhileAnExportIsOnItsWay", () => {
+    const { nodes, noted } = viewOf(model());
+    const button = byTestId(nodes, "export-times");
+    expect([button.tag, button.props.type, button.props.class, textOf(button), held(button)]).toEqual(["button", "button", "btn", "Export time log", [undefined, undefined]]);
+    (button.props.onClick as (event: unknown) => void)({});
+    expect(noted).toEqual([["export"]]);
+    expect(held(byTestId(viewOf(model(), { exporting: true }).nodes, "export-times"))).toEqual([true, "true"]);
+    // With no session there is no log to export, and no settings to change.
+    const bare = viewOf(model({ settings: null }), { exporting: null }).nodes;
+    expect(ids(bare).filter((id) => ["export-times", "hold", "hold-value", "double-hold", "full-swipe", "full-swipe-footer"].includes(id))).toEqual([]);
+    expect(withId(bare, "theme-setting")).toHaveLength(1);
+  });
+
+  it("theSlotsDrawNothingWhereTheScreenHandsNone", () => {
+    for (const nothing of [false, null, undefined]) {
+      const { nodes } = viewOf(model({ settings: null, roster: null, persistent: null, health: null, installed: true }), { replies: nothing, push: nothing, reload: nothing, exporting: null });
+      expect(ids(nodes), String(nothing)).toEqual(["settings", "theme-setting", "theme-system", "theme-light", "theme-dark"]);
+    }
+  });
+});
+
+describe("the device list (5.3)", () => {
+  const rows = model().devices!;
+
+  it("eachDeviceIsItsNameItsLineAndItsKeysFingerprintThisDeviceFirst", () => {
+    const [section] = expand(Devices({ rows })) as [El];
+    expect([section.tag, section.props.class, section.props["data-testid"]]).toEqual(["section", "setting", "roster"]);
+    const [heading] = all([section], (el) => el.tag === "h2");
+    expect([heading!.props.class, textOf(heading!)]).toEqual(["label", "Roster"]);
+    const drawn = withId(section, "device-row");
+    expect(drawn.map((row) => [row.tag, row.props["data-device"], row.props["data-own"], "data-own" in row.props])).toEqual([["li", OWN, "true", true],
+      ["li", "aaaaaaaaaaaa", undefined, false]]);
+    expect(drawn.map((row) => [textOf(byTestId([row], "device-name")), textOf(byTestId([row], "device-line"))])).toEqual([
+      ["Phone Safari", "web \u00B7 active \u00B7 since 14:02 \u00B7 this device"], ["Mac Chrome", "web \u00B7 active \u00B7 since 14:02"]]);
+    // The key: `sig` as its label, and the 64 hex whole, in the mono face.
+    const key = byTestId([drawn[1]!], "device-key");
+    expect((key.children as El[]).map((part) => [part.tag, part.props.class, textOf(part)])).toEqual([["span", "field-label", "sig"], ["span", "mono", "cd".repeat(32)]]);
+    expect(textOf(byTestId([drawn[0]!], "device-key"))).toBe("sig" + "ab".repeat(32));
+    // A roster of none is the heading over no row.
+    expect(withId(expand(Devices({ rows: [] })), "device-row")).toEqual([]);
+  });
+
+  it("theListIsReadOnlyAndHerasWordsAreTextAsServed", () => {
+    const hostile = "<img src=x onerror=alert(1)> & <b>Mac</b>";
+    const drawn = expand(Devices({ rows: settingsScreen({ ...SHOWN, roster: [dev("aaaaaaaaaaaa", { name: hostile, platform: hostile, state: hostile })] }).devices! }));
+    expect(byTestId(drawn, "device-name").children).toEqual([hostile]);
+    expect(all(drawn, (el) => el.tag === "img" || el.tag === "b")).toEqual([]);
+    // No control of any kind, and no handler: approval and revocation are the terminal's.
+    expect(all(drawn, (el) => ["button", "a", "input", "select", "textarea", "summary"].includes(el.tag))).toEqual([]);
+    expect(all(drawn, (el) => Object.keys(el.props).some((name) => /^on[A-Z]/.test(name)))).toEqual([]);
+    const text = readText("src/ui/settings/Devices.tsx");
+    expect(text).not.toMatch(/<Button|<a |<button|onClick|onChange|onInput|href=|\.call\(|dangerouslySetInnerHTML/);
+  });
+});
+
+describe("the quick replies' editor (the addendum, section 8)", () => {
+  const DRAWN: RepliesDrawn = { rows: [{ index: 0, text: "On it", first: true, last: false }, { index: 1, text: "Go ahead", first: false, last: false },
+    { index: 2, text: "Show me the diff", first: false, last: true }], fresh: "Later", count: "3 of 12", line: null, waits: false };
+
+  // The editor of `drawn`, with what its hands were handed noted.
+  function editorOf(drawn: RepliesDrawn): { nodes: El[]; noted: Noted } {
+    const noted: Noted = [];
+    const hands: Omit<QuickRepliesProps, "drawn"> = { onTyped: (text) => void noted.push(["typed", text]), onEntered: () => void noted.push(["entered"]),
+      onAdd: (clicks) => void noted.push(["add", clicks]), onRowTyped: (index, text) => void noted.push(["rowTyped", index, text]),
+      onRowChanged: (index, text) => void noted.push(["rowChanged", index, text]), onMove: (index, up, clicks) => void noted.push(["move", index, up, clicks]),
+      onRemove: (index, clicks) => void noted.push(["remove", index, clicks]) };
+    return { nodes: expand(QuickReplies({ drawn, ...hands })) as El[], noted };
+  }
+
+  it("theEditorIsAGroupNamedQuickReplies", () => {
+    const { nodes } = editorOf(DRAWN);
+    const [group] = nodes;
+    expect([nodes.length, group!.tag, group!.props.class, group!.props["data-testid"], group!.props.role]).toEqual([1, "section", "setting", "quick-replies", "group"]);
+    const [heading] = all(nodes, (el) => el.tag === "h2");
+    expect([heading!.props.class, textOf(heading!), group!.props["aria-labelledby"] === heading!.props.id]).toEqual(["label", "Quick replies", true]);
+    expect(ids(nodes)).toEqual(["quick-replies", ...Array.from({ length: 3 }, () => ["reply-row", "reply-field", "reply-up", "reply-down", "reply-remove"]).flat(),
+      "reply-new", "reply-add", "reply-status", "reply-count"]);
+  });
+
+  it("aRowIsAFieldAndThreeNamedIconButtonsAndTheEndsDoNotMovePastThem", () => {
+    const { nodes, noted } = editorOf(DRAWN);
+    const rows = withId(nodes, "reply-row");
+    expect(rows.map((row) => [row.tag, row.props.class, row.props["data-index"]])).toEqual([["li", "edit-row", 0], ["li", "edit-row", 1], ["li", "edit-row", 2]]);
+    expect(rows.map((row) => { const field = byTestId([row], "reply-field"); return [field.tag, field.props.type, field.props.class, field.props.value, field.props["aria-label"]]; }))
+      .toEqual([["input", "text", "field", "On it", "Quick replies"], ["input", "text", "field", "Go ahead", "Quick replies"], ["input", "text", "field", "Show me the diff", "Quick replies"]]);
+    const buttons = (row: El): El[] => ["reply-up", "reply-down", "reply-remove"].map((id) => byTestId([row], id));
+    expect(buttons(rows[1]!).map((button) => [button.tag, button.props.class, button.props["aria-label"], textOf(button)])).toEqual([
+      ["button", "btn btn--icon btn--quiet", "Move up", ""], ["button", "btn btn--icon btn--quiet", "Move down", ""], ["button", "btn btn--icon btn--quiet", "Remove", ""]]);
+    // The first row's Move up and the last row's Move down are disabled, and no other.
+    expect(rows.map((row) => buttons(row).map((button) => button.props.disabled))).toEqual([[true, undefined, undefined], [undefined, undefined, undefined], [undefined, true, undefined]]);
+    // Each press is handed on with its row's place and the click's own count; a field's typing and its change with its text.
+    (byTestId([rows[2]!], "reply-up").props.onClick as (event: unknown) => void)({ detail: 1 });
+    (byTestId([rows[0]!], "reply-down").props.onClick as (event: unknown) => void)({ detail: 0 });
+    (byTestId([rows[1]!], "reply-remove").props.onClick as (event: unknown) => void)({ detail: 2 });
+    (byTestId([rows[1]!], "reply-field").props.onInput as (event: unknown) => void)({ currentTarget: { value: "Go" } });
+    (byTestId([rows[1]!], "reply-field").props.onChange as (event: unknown) => void)({ currentTarget: { value: "Go on" } });
+    expect(noted).toEqual([["move", 2, true, 1], ["move", 0, false, 0], ["remove", 1, 2], ["rowTyped", 1, "Go"], ["rowChanged", 1, "Go on"]]);
+    // A row keeps no handler for a drag.
+    expect(all(nodes, (el) => Object.keys(el.props).some((name) => /^onDrag|^onPointer|^draggable$/.test(name)))).toEqual([]);
+  });
+
+  it("aNewReplyIsAFieldWithAddWhoseReturnIsTheFieldsOwn", () => {
+    const { nodes, noted } = editorOf(DRAWN);
+    const fresh = byTestId(nodes, "reply-new"), add = byTestId(nodes, "reply-add");
+    expect([fresh.tag, fresh.props.type, fresh.props.class, fresh.props.value, fresh.props["aria-label"]]).toEqual(["input", "text", "field", "Later", "Add"]);
+    expect([add.tag, add.props.type, add.props.class, textOf(add)]).toEqual(["button", "button", "btn", "Add"]);
+    // The two are one form, a row of the editor: Return in its one field submits it, and the page keeps the submission.
+    const [form] = all(nodes, (el) => el.tag === "form");
+    expect([form!.props.class, ids([form!])]).toEqual(["edit-row", ["reply-new", "reply-add"]]);
+    let prevented = 0;
+    (form!.props.onSubmit as (event: unknown) => void)({ preventDefault: () => void (prevented += 1) });
+    (fresh.props.onInput as (event: unknown) => void)({ currentTarget: { value: "Later, maybe" } });
+    (add.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect([prevented, noted]).toEqual([1, [["entered"], ["typed", "Later, maybe"], ["add", 1]]]);
+  });
+
+  it("theStatusIsTheCountAndUnderItARefusedRepliesLineInTheDangersTone", () => {
+    const status = byTestId(editorOf(DRAWN).nodes, "reply-status");
+    expect([status.props.role, textOf(status), ids([status])]).toEqual(["status", "3 of 12", ["reply-status", "reply-count"]]);
+    // The field of a new reply is described by the status.
+    expect(byTestId(editorOf(DRAWN).nodes, "reply-new").props["aria-describedby"]).toBe(status.props.id);
+    const refused = byTestId(editorOf({ ...DRAWN, line: "Not added: already in the list." }).nodes, "reply-status");
+    expect((refused.children as El[]).map((line) => [line.tag, line.props.class, line.props["data-tone"], textOf(line)])).toEqual([
+      ["p", "field-status", undefined, "3 of 12"], ["p", "field-status", "danger", "Not added: already in the list."]]);
+  });
+
+  it("theButtonsAreDrawnWaitingWhileCoreSaysSoAndADisabledEndNever", () => {
+    const { nodes } = editorOf({ ...DRAWN, waits: true });
+    const rows = withId(nodes, "reply-row");
+    expect(rows.map((row) => ["reply-up", "reply-down", "reply-remove"].map((id) => held(byTestId([row], id))))).toEqual([
+      [[true, undefined], [true, "true"], [true, "true"]], [[true, "true"], [true, "true"], [true, "true"]], [[true, "true"], [true, undefined], [true, "true"]]]);
+    expect(held(byTestId(nodes, "reply-add"))).toEqual([true, "true"]);
+    // The fields are never held: typing waits for nothing.
+    expect([...withId(nodes, "reply-field"), byTestId(nodes, "reply-new")].map((field) => field.props.disabled)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(held(byTestId(editorOf(DRAWN).nodes, "reply-add"))).toEqual([undefined, undefined]);
+  });
+
+  it("anEmptyListIsTheFieldAndAddOverTheCount", () => {
+    const { nodes } = editorOf({ rows: [], fresh: "", count: "0 of 12", line: null, waits: false });
+    expect(ids(nodes)).toEqual(["quick-replies", "reply-new", "reply-add", "reply-status", "reply-count"]);
+    expect(textOf(byTestId(nodes, "reply-status"))).toBe("0 of 12");
+  });
+
+  it("johnsOwnTextIsTextInItsField", () => {
+    const hostile = "<img src=x onerror=alert(1)>";
+    const { nodes } = editorOf({ ...DRAWN, rows: [{ index: 0, text: hostile, first: true, last: true }], fresh: hostile });
+    expect([byTestId(nodes, "reply-field").props.value, byTestId(nodes, "reply-new").props.value]).toEqual([hostile, hostile]);
+    expect(all(nodes, (el) => el.tag === "img")).toEqual([]);
+  });
+});
+
+describe("web push's block (10.2)", () => {
+  const ON: PushView = { name: "on", host: "web.push.apple.com", state: "ok" };
+
+  // The block of `view`, with what its hands were handed noted.
+  function blockOf(view: PushView, line: string | null = null, busy: boolean = false): { nodes: El[]; noted: string[] } {
+    const noted: string[] = [];
+    return { nodes: expand(PushBlock({ drawn: pushDrawn(view, line, busy)!, onToggle: () => void noted.push("toggle"), onTest: () => void noted.push("test") })) as El[], noted };
+  }
+
+  it("theBlockSaysItsViewAndOnIsTheCheckboxTheSubscriptionAndSendATest", () => {
+    const { nodes, noted } = blockOf(ON);
+    const [block] = nodes;
+    expect([nodes.length, block!.tag, block!.props.class, block!.props["data-testid"], block!.props["data-view"]]).toEqual([1, "section", "setting", "push", "on"]);
+    expect(ids(nodes)).toEqual(["push", "push-toggle", "push-state", "push-test"]);
+    const box = byTestId(nodes, "push-toggle");
+    const [label] = all(nodes, (el) => el.tag === "label" && el.children.includes(box));
+    expect([box.tag, box.props.type, box.props.checked, box.props.disabled, "aria-busy" in box.props, label!.props.class, textOf(label!)]).toEqual(["input", "checkbox", true, false, false,
+      "settings-check", "Web push on this device"]);
+    expect(textOf(byTestId(nodes, "push-state"))).toBe("web.push.apple.com \u00B7 ok");
+    const test = byTestId(nodes, "push-test");
+    expect([test.tag, test.props.type, textOf(test), held(test)]).toEqual(["button", "button", "Send a test", [undefined, undefined]]);
+    (test.props.onClick as (event: unknown) => void)({});
+    expect(noted).toEqual(["test"]);
+  });
+
+  it("eachOtherViewDrawsWhatCoreSaysOfIt", () => {
+    expect(ids(blockOf({ name: "needsInstall" }).nodes)).toEqual(["push", "push-install"]);
+    const install = byTestId(blockOf({ name: "needsInstall" }).nodes, "push-install");
+    expect([install.tag, install.props.class, textOf(install)]).toEqual(["p", "quote", "Install the app to the Home Screen to turn web push on"]);
+    for (const [view, wanted, checked, disabled, line] of [
+      [{ name: "off" }, ["push", "push-toggle"], false, false, null],
+      [{ name: "blocked" }, ["push", "push-toggle", "push-line"], false, false, "Web push is blocked for this site in the browser's settings"],
+      [{ name: "serverOff", line: "Web push is not set up on hera." }, ["push", "push-toggle", "push-line"], false, true, "Web push is not set up on hera."],
+      [{ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, ["push", "push-toggle", "push-line"], false, true, "Offline \u00B7 last synced 14:20:05"]] as const) {
+      const { nodes } = blockOf(view);
+      expect([nodes[0]!.props["data-view"], ids(nodes)], view.name).toEqual([view.name, wanted]);
+      expect([byTestId(nodes, "push-toggle").props.checked, byTestId(nodes, "push-toggle").props.disabled], view.name).toEqual([checked, disabled]);
+      expect(withId(nodes, "push-line").map((el) => textOf(el)), view.name).toEqual(line === null ? [] : [line]);
+    }
+  });
+
+  it("theLineIsANoteInAStatusThatIsAlwaysThere", () => {
+    const refused = "Too many requests: wait 41 s.";
+    const { nodes } = blockOf(ON, refused);
+    const line = byTestId(nodes, "push-line");
+    expect([line.tag, line.props.class, line.props["data-tone"], line.children]).toEqual(["p", "quote", "attention", [refused]]);
+    for (const drawn of [nodes, blockOf(ON).nodes, blockOf({ name: "needsInstall" }).nodes]) expect(all(drawn, (el) => el.props.role === "status")).toHaveLength(1);
+    expect(all(nodes, (el) => el.props.role === "status")[0]!.children).toEqual([line]);
+  });
+
+  it("whileTheModelIsBusyTheCheckboxAndTheTestAreHeld", () => {
+    const { nodes } = blockOf(ON, null, true);
+    expect([held(byTestId(nodes, "push-toggle")), held(byTestId(nodes, "push-test"))]).toEqual([[true, "true"], [true, "true"]]);
+    expect(held(byTestId(blockOf({ name: "off" }, null, true).nodes, "push-toggle"))).toEqual([true, "true"]);
+  });
+
+  it("aTapReachesTheModelFirstAndTheBoxThenSaysWhatTheModelSays", () => {
+    // The browser has turned the box already when its change is heard: the hand is called first, and the box is put back to the view's.
+    for (const [view, on] of [[ON, true], [{ name: "off" }, false], [{ name: "blocked" }, false]] as const) {
+      const { nodes, noted } = blockOf(view);
+      const box = { checked: !on };
+      const seen: boolean[] = [];
+      const block = expand(PushBlock({ drawn: pushDrawn(view, null, false)!, onToggle: () => void seen.push(box.checked), onTest: () => undefined })) as El[];
+      (byTestId(block, "push-toggle").props.onChange as (event: unknown) => void)({ currentTarget: box });
+      expect([seen, box.checked], view.name).toEqual([[!on], on]);
+      (byTestId(nodes, "push-toggle").props.onChange as (event: unknown) => void)({ currentTarget: { checked: !on } });
+      expect(noted, view.name).toEqual(["toggle"]);
+    }
+  });
+});
+
+describe("where the frame places Settings (section 8; the pre-flight's F9 and F11)", () => {
+  const clock = new TestClock();
+  const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+  const line = h("div", { "data-testid": "freshness" }), strip = h("div", { "data-testid": "strip" });
+  const settings = h("div", { "data-testid": "settings" }), health = h("div", { "data-testid": "health" }), stream = h("div", { "data-testid": "stream" });
+  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, settings, health, stream, ...more })) as El[];
+  // The test ids of what a pane's scroller holds.
+  const scrolled = (pane: El): unknown[] => (all([pane], (el) => String(el.props.class).split(" ").includes("scroll"))[0]!.children as El[]).map((el) => el.props["data-testid"]);
+
+  it("settingsStandsInTheDetailAndFrom700TheListBesideItHoldsNothing", () => {
+    expect(frame("three", { name: "settings" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["sidebar", []], ["list", []], ["detail", ["settings"]]]);
+    expect(frame("two", { name: "settings" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["list", []], ["detail", ["settings"]]]);
+    expect(frame("one", { name: "settings" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["detail", ["settings"]]]);
+  });
+
+  it("theRootsHeadingIsTheFramesAndReadsSettings", () => {
+    for (const layout of ["one", "two", "three"] as const) {
+      const drawn = frame(layout, { name: "settings" });
+      const heading = byTestId(drawn, "root-title");
+      expect([heading.tag, textOf(heading)], layout).toEqual(["h1", "Settings"]);
+      expect(all([byTestId(drawn, layout === "one" ? "detail" : "list")], (el) => el === heading), layout).toHaveLength(1);
+      expect(all(drawn, (el) => el.tag === "h1"), layout).toHaveLength(1);
+    }
+  });
+
+  it("onNoOtherRouteIsSettingsDrawnAndTheFrameDrawsNothingOfItsOwnThere", () => {
+    for (const layout of ["one", "two", "three"] as const) {
+      for (const route of [{ name: "stream" }, { name: "history" }, { name: "fleet" }, { name: "health" }, { name: "item", tag: "0123456789abcdef" }, { name: "pair" }] as const)
+        expect(withId(frame(layout, route), "settings"), route.name + " " + layout).toEqual([]);
+      // With none handed the scroller is empty: the theme's setting and this device are no part of the frame.
+      for (const nothing of [false, null, undefined])
+        expect(scrolled(byTestId(frame(layout, { name: "settings" }, { settings: nothing }), "detail")), layout + " " + String(nothing)).toEqual([]);
+      expect([withId(frame(layout, { name: "settings" }), "stream"), withId(frame(layout, { name: "settings" }), "health")], layout).toEqual([[], []]);
+    }
+    expect(readText("src/ui/Frame.tsx")).not.toMatch(/ThemeSetting|ThisDevice|theme\.choose|\bapp\b\./);
+  });
+
+  it("theStripStandsOverItAsOverEveryPairedScreen", () => {
+    expect(withId(frame("one", { name: "settings" }), "strip")).toHaveLength(1);
+    for (const layout of ["two", "three"] as const) {
+      const drawn = frame(layout, { name: "settings" });
+      expect([withId(byTestId(drawn, "list"), "strip").length, withId(byTestId(drawn, "detail"), "strip").length], layout).toEqual([0, 1]);
+    }
+  });
+});
+
+// Settings' own sheet holds where its parts stand, and nothing of how they
+// look: that is the base's, on the tokens (the addendum, 12.2). The browser's
+// own controls get the box a control must have, as layout.
+describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
+  const sheet = readText("src/styles/settings.css");
+
+  it("theScreenIsOneColumnOfReadingWhoseLongWordsBreakAtEveryWidth", () => {
+    expectDecls(sheet, ".settings", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "max-width": "var(--w-read)", "overflow-wrap": "anywhere" });
+    // One layout: nothing stands under a condition, and nothing is cut or held to one line, a fingerprint least of all.
+    expect([...new Set(rules(sheet).map((rule) => rule.media))]).toEqual([null]);
+    for (const rule of rules(sheet))
+      for (const property of ["white-space", "text-overflow", "overflow", "-webkit-line-clamp"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+  });
+
+  it("eachNativeControlHasAControlsBox", () => {
+    expectDecls(sheet, ".settings-check > input", { "width": "2.75rem", "height": "2.75rem", "flex": "none" });
+    expectDecls(sheet, ".settings-check", { "display": "flex", "align-items": "center", "min-height": "2.75rem" });
+    expectDecls(sheet, '.settings input[type="range"]', { "width": "100%", "min-height": "2.75rem" });
+    expectDecls(sheet, ".settings select", { "min-width": "2.75rem", "min-height": "2.75rem", "max-width": "100%" });
+    // Both checkboxes are drawn in that label, and the range and the select inside the screen.
+    const view = readText("src/ui/settings/SettingsScreen.tsx"), push = readText("src/ui/settings/PushControl.tsx");
+    for (const text of [view, push]) expect(text).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" /);
+    expect((view + push).match(/type="checkbox"/g)).toHaveLength(2);
+    expect([view.match(/<input type="range" /g), view.match(/<select /g)].map((found) => found?.length)).toEqual([1, 1]);
+  });
+
+  it("theSheetHoldsLayoutAloneAndTheLookIsTheBases", () => {
+    // No colour, type, weight, corner, border or shadow of its own; nothing fetched.
+    const looks = /^(?:color|background|background-color|font|font-family|font-size|font-weight|line-height|letter-spacing|border|border-.*|outline|box-shadow|text-decoration|text-transform|opacity|appearance|accent-color)$/;
+    expect(rules(sheet).flatMap((rule) => Object.keys(rule.decls).filter((property) => looks.test(property)).map((property) => rule.selector + " { " + property + " }"))).toEqual([]);
+    expect(sheet).not.toMatch(/url\(|@import/);
+    // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
+    const files = ["src/ui/settings/SettingsScreen.tsx", "src/ui/settings/Devices.tsx", "src/ui/settings/QuickReplies.tsx", "src/ui/settings/PushControl.tsx"];
+    const drawn = files.map((file) => readText(file)).join("\n");
+    const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(settings[\w-]*)/g)].map((match) => match[1]!)))].sort();
+    expect(laid).toEqual(["settings", "settings-check", "settings-device", "settings-devices", "settings-replies", "settings-status"]);
+    for (const name of laid) expect(drawn, name).toMatch(new RegExp("[\"\\s]" + name + "[\"\\s]"));
+    expect([...new Set([...drawn.matchAll(/class="([^"]+)"/g)].flatMap((match) => match[1]!.split(" ")).filter((name) => name.startsWith("settings")))].sort()).toEqual(laid);
+    // The fingerprint's face is the base's class, and it wraps by the screen's own rule.
+    expect(readText("src/ui/settings/Devices.tsx")).toContain('<span class="mono">{row.fingerprint}</span>');
+    expect(readText("src/main.tsx")).toContain('import "./styles/settings.css";');
+  });
+});
+
+// The screen's wiring, read from its text: what each hook hands to core.
+// What core does with it is held by cases that run it.
+describe("Settings' screen and its push control: their wiring", () => {
+  const screen = readText("src/ui/settings/SettingsScreen.tsx"), push = readText("src/ui/settings/PushControl.tsx"), shell = readText("src/ui/App.tsx");
+
+  it("theScreenIsCoresValueOfTheSettingsAndTheAppsCells", () => {
+    expect(screen).toContain("const settings = session === null ? null : signalOf(session.settings).value;");
+    expect(screen).toMatch(/const screen = settingsScreen\(\{\n\s+settings, roster: signalOf\(app\.roster\)\.value, ownDeviceId: device === null \? null : device\.deviceId, persistent: signalOf\(app\.persistent\)\.value,\n\s+health: signalOf\(app\.health\)\.value, installed, nowMs: now\(\), timeZone,\n\s+\}\);/);
+    expect(screen).toContain("const installed = useMemo(() => installedWindow(), []);");
+    // It asks hera nothing itself, reads no item, and draws no heading of the root's.
+    expect(screen).not.toMatch(/\.call\(|fetch\(|whole\(|flow\.|RootHeading|document\.title|location\.|history\./);
+  });
+
+  it("eachChangeOfASettingIsOneSaveOfTheWholeSettingsThroughTheSession", () => {
+    expect(screen).toMatch(/const save = \(changed: \(current: Settings\) => Settings\): void => \{\n\s+if \(session !== null\) void session\.saveSettings\(changed\(session\.settings\.get\(\)\)\)\.catch\(\(error: unknown\) => session\.fault\(error\)\);\n\s+\};/);
+    expect(screen).toContain("onHold={(value) => save((current) => holdChosen(current, value))} onDouble={(doubled) => save((current) => doubleChosen(current, doubled))}");
+    expect(screen).toContain("onSwipe={(value) => save((current) => swipeChosen(current, value))}");
+    // The settings are written by the session alone: the editor's saves and these, and nothing writes the store.
+    expect(screen.match(/session\.saveSettings\(/g)).toHaveLength(2);
+    expect(screen).not.toMatch(/SettingsStore|\.write\(|indexedDB/);
+  });
+
+  it("theEditorAndTheExportAreKeyedOnTheSessionAndTheEditorIsToldOfEachDrawing", () => {
+    expect(screen).toMatch(/const editor = useMemo\(\(\) => \(session === null \? null : new ReplyEditor\(\{\n\s+save: \(list\) => session\.saveSettings\(\{ \.\.\.session\.settings\.get\(\), quick_replies: list \}\), now, onFault: \(error\) => session\.fault\(error\),\n\s+\}\)\), \[session, now\]\);/);
+    expect(screen).toMatch(/const log = useMemo\(\(\) => \(session === null \? null : new LogExport\(\{\n\s+read: \(\) => session\.timing\.exportJson\(\), save: \(name, text, type\) => saveFile\(name, text, type\), onFault: \(error\) => session\.fault\(error\),\n\s+\}\)\), \[session\]\);/);
+    expect(screen).toContain("if (editor !== null) void signalOf(editor.changes).value;");
+    expect(screen).toContain("const replies = editor === null || settings === null ? null : editor.drawn(settings.quick_replies);");
+    // The editor is told in the drawing, before anything is drawn of it, and the screen draws again when its wait is over.
+    expect(screen.indexOf("editor.drawn(")).toBeLessThan(screen.indexOf("<SettingsView "));
+    expect(screen).toContain("const left = editor === null ? null : editor.waitsFor();");
+    expect(screen).toContain("onExport={() => void log?.run()}");
+    expect(screen).toContain("exporting={log === null ? null : signalOf(log.busy).value}");
+  });
+
+  it("aChoiceOfThemeGoesToTheControllerAndIsToldThroughTheSessionOnceKept", () => {
+    expect(screen).toContain("theme={signalOf(theme.theme).value}");
+    expect(screen).toContain("onTheme={(choice) => void themeChosen(theme, choice, () => session?.settingsWritten())}");
+    expect(screen).not.toMatch(/theme\.choose\(/);
+  });
+
+  it("reloadIsHealthsButtonUnderSettingsOwnIdAndWebPushIsTheAppsModel", () => {
+    expect(screen).toContain('reload={<ReloadButton app={app} hidden={hidden} now={now} testid="settings-reload" />}');
+    expect(screen).toContain("push={<PushControl app={app} />}");
+    expect(push).toContain("const model = signalOf(app.push).value;");
+    // The model is opened when the block mounts, and again for another pairing's model.
+    expect(push).toMatch(/useEffect\(\(\) => \{\n\s+if \(model !== null\) void model\.open\(\);\n\s+\}, \[model\]\);/);
+    expect(push).toContain("const drawn = pushDrawn(view, signalOf(model.line).value, signalOf(model.busy).value);");
+    expect(push).toContain("onTest={() => void model.sendTest()}");
+  });
+
+  it("theCheckboxsTapCallsTheModelAsItsFirstStatementWithNothingAwaited", () => {
+    // In the block, the change's handler calls the hand first, and that hand is the model's own call, made at once.
+    expect(push).toMatch(/onChange=\{\(event\) => \{\n\s+onToggle\(\);\n\s+event\.currentTarget\.checked = toggle\.on;\n\s+\}\}/);
+    expect(push).toMatch(/onToggle=\{\(\) => \{\n\s+void \(off \? model\.turnOff\(\) : model\.turnOn\(\)\);\n\s+\}\}/);
+    expect(push).toContain("const off = pushTurnsOff(view);");
+    expect(push).not.toMatch(/\bawait\b|\.then\(|setTimeout|requestPermission|Notification\b/);
+    expect([push.match(/model\.turnOn\(\)/g), push.match(/model\.turnOff\(\)/g)].map((found) => found?.length)).toEqual([1, 1]);
+  });
+
+  it("theRootDrawsSettingsOnItsRouteForTheFrameToPlace", () => {
+    expect(shell).toContain('const settingsDetail = framed && shown === "settings" && (');
+    expect(shell.match(/<SettingsScreen /g)).toHaveLength(1);
+    expect(shell).toContain("settings={settingsDetail}");
+  });
+
+  it("noFileOfTheScreenMakesMarkupOfAStringOrSetsAnAddressButTheSave", () => {
+    for (const file of ["SettingsScreen.tsx", "Devices.tsx", "QuickReplies.tsx", "PushControl.tsx"])
+      expect(readText("src/ui/settings/" + file), file).not.toMatch(/dangerouslySetInnerHTML|innerHTML|<Markdown|href|setAttribute/);
+    expect(readText("src/ui/settings/saveFile.ts").match(/setAttribute\("href"/g)).toHaveLength(1);
+  });
+});

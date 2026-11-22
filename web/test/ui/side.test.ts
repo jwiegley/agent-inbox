@@ -21,11 +21,9 @@
 // "\uFFFD" and a cut's ellipsis "\u2026".
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
-import type { InboxApp } from "../../src/core/app/inboxApp";
 import { SCROLL_REGION } from "../../src/core/app/keyMap";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
-import type { ThemeController } from "../../src/core/app/theme";
 import type { Connection } from "../../src/core/net/sync";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
@@ -403,8 +401,6 @@ describe("the sidebar's entries under Fleet (S11)", () => {
 });
 
 describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
-  // The frame reads nothing of the app or of the theme off Settings.
-  const app = {} as unknown as InboxApp, theme = {} as unknown as ThemeController;
   const clock = new TestClock();
   const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   const line = h("div", { "data-testid": "freshness" }), strip = h("div", { "data-testid": "strip" });
@@ -414,7 +410,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     handed.push(pinned);
     return h("div", { "data-testid": "side-screen" }, pinned as never);
   };
-  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, strip, fleet, fleetNav, ...more })) as El[];
+  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, fleet, fleetNav, ...more })) as El[];
   // The test ids of what a pane's scroller holds.
   const scrolled = (pane: El): unknown[] => (all([pane], (el) => String(el.props.class).split(" ").includes("scroll"))[0]!.children as El[]).map((el) => el.props["data-testid"]);
 

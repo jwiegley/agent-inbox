@@ -17,16 +17,13 @@
 import { IDBFactory } from "fake-indexeddb";
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
-import type { InboxApp } from "../../src/core/app/inboxApp";
 import { InboxSession } from "../../src/core/app/session";
-import type { ThemeController } from "../../src/core/app/theme";
 import { shownScreen } from "../../src/core/item/itemScreen";
 import type { ShownScreen } from "../../src/core/item/itemScreen";
 import { ItemOver } from "../../src/core/item/over";
 import { headerParts, ItemScreenModel } from "../../src/core/item/screenModel";
 import { GatewayClient } from "../../src/core/net/client";
 import { NoticeBoard } from "../../src/core/notice";
-import { Cell } from "../../src/core/observe";
 import type { Strip } from "../../src/core/item/strip";
 import { SETTLE_MS } from "../../src/core/settle";
 import { Cache } from "../../src/core/store/cache";
@@ -583,8 +580,6 @@ describe("the frame's place for the item (3.2)", () => {
   // scroller of its own there, and hands the screen what it pins in the one
   // pane under 700, and nothing beside a list, which has it.
   it("theFrameGivesTheItemsScreenTheDetailWholeAndWhatItPinsUnder700", () => {
-    const app = { device: new Cell({ deviceId: "d-1", fingerprint: "ab".repeat(32), bundle: "b-1" }), persistent: new Cell<boolean | null>(null) } as unknown as InboxApp;
-    const theme = { theme: new Cell("system"), choose: () => Promise.resolve() } as unknown as ThemeController;
     const clock = new TestClock();
     const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     const line = h("div", { "data-testid": "freshness" });
@@ -593,7 +588,7 @@ describe("the frame's place for the item (3.2)", () => {
       handed.push(pinned);
       return h("div", { "class": "item", "data-testid": "item" }, pinned as never);
     };
-    const frame = (layout: "one" | "two" | "three", name: "item" | "stream"): El[] => expand(Frame({ app, theme, notices, layout,
+    const frame = (layout: "one" | "two" | "three", name: "item" | "stream"): El[] => expand(Frame({ notices, layout,
       route: name === "item" ? { name, tag: "0123456789abcdef" } : { name }, freshness: line, item: screen as never })) as El[];
     const one = frame("one", "item");
     expect(one.map((pane) => [pane.tag, pane.props.class, pane.props["data-testid"], (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([
@@ -611,7 +606,7 @@ describe("the frame's place for the item (3.2)", () => {
     // On any other route the screen is not drawn, and with none handed over the detail is the frame's own pane.
     expect(withId(frame("two", "stream"), "item")).toEqual([]);
     for (const none of [false, null, undefined] as const) {
-      const plain = expand(Frame({ app, theme, notices, layout: "two", route: { name: "item", tag: "0123456789abcdef" }, freshness: line, item: none })) as El[];
+      const plain = expand(Frame({ notices, layout: "two", route: { name: "item", tag: "0123456789abcdef" }, freshness: line, item: none })) as El[];
       expect((byTestId(plain, "detail").children as El[]).map((el) => el.props.class), String(none)).toEqual(["bar", "scroll scroll--last"]);
     }
   });
@@ -804,14 +799,12 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
 
   // The frame's place for it (3.2): under what is pinned in the one pane under 700, on every route; from 700 at the top of the detail column, and nowhere in the list.
   it("theFramePlacesTheStripInTheOnePaneUnder700AndAtTheTopOfTheDetailFromThere", () => {
-    const app = { device: new Cell({ deviceId: "d-1", fingerprint: "ab".repeat(32), bundle: "b-1" }), persistent: new Cell<boolean | null>(null) } as unknown as InboxApp;
-    const theme = { theme: new Cell("system"), choose: () => Promise.resolve() } as unknown as ThemeController;
     const clock = new TestClock();
     const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     const line = h("div", { "data-testid": "freshness" });
     const strip = h(StripRegion, { strip: null, bar: null, onUndo: () => undefined });
     const screen = (pinned: unknown): unknown => h("div", { "class": "item", "data-testid": "item" }, pinned as never);
-    const frame = (layout: "one" | "two" | "three", name: "item" | "stream" | "settings" | "fleet"): El[] => expand(Frame({ app, theme, notices, layout,
+    const frame = (layout: "one" | "two" | "three", name: "item" | "stream" | "settings" | "fleet"): El[] => expand(Frame({ notices, layout,
       route: name === "item" ? { name, tag: "0123456789abcdef" } : { name }, freshness: line, strip, item: screen as never })) as El[];
     const parts = (el: El): unknown[] => (el.children as El[]).map((child) => child.props.class ?? child.props["data-testid"]);
     // Under 700: one pane, the strip the last of what is pinned, over the scroller; in an item's screen, the last of what it is handed.

@@ -16,10 +16,8 @@
 // "\u00B7".
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
-import type { InboxApp } from "../../src/core/app/inboxApp";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
-import type { ThemeController } from "../../src/core/app/theme";
 import { historyDays } from "../../src/core/history/days";
 import type { HistoryView } from "../../src/core/history/model";
 import { historyRow, historyScreen } from "../../src/core/history/screen";
@@ -334,13 +332,11 @@ describe("the question before `D-n undo` (S5.4, C11.6; the pre-flight's F12 and 
 });
 
 describe("where the frame places the History (section 8; the pre-flight's F9)", () => {
-  // The frame reads nothing of the app or of the theme off Settings.
-  const app = {} as unknown as InboxApp, theme = {} as unknown as ThemeController;
   const clock = new TestClock();
   const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   const line = h("div", { "data-testid": "freshness" }), strip = h("div", { "data-testid": "strip" });
   const history = h("div", { "data-testid": "history" }), stream = h("div", { "data-testid": "stream" }), fleet = h("div", { "data-testid": "fleet" });
-  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, strip, history, stream, fleet, ...more })) as El[];
+  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, history, stream, fleet, ...more })) as El[];
   // The test ids of what a pane's scroller holds.
   const scrolled = (pane: El): unknown[] => (all([pane], (el) => String(el.props.class).split(" ").includes("scroll"))[0]!.children as El[]).map((el) => el.props["data-testid"]);
 

@@ -25,7 +25,7 @@ export const TIME_LOG_FILE = "agent-inbox-times.json";
 export const DAY_MS = 86_400_000;
 
 // The longest hold John can set, in seconds (S6.6): the shortest is none.
-const HOLD_MAX_SECONDS = 5;
+export const HOLD_MAX_SECONDS = 5;
 
 // `settings` without the trip and its counts, as John's change of the
 // full-swipe setting leaves them. With no trip to clear they are the settings

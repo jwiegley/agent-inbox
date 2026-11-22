@@ -18,10 +18,8 @@
 import { h } from "preact";
 import type { ComponentChildren } from "preact";
 import { describe, expect, it } from "vitest";
-import type { InboxApp } from "../../src/core/app/inboxApp";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
-import type { ThemeController } from "../../src/core/app/theme";
 import { exactTitle } from "../../src/core/exactTime";
 import { reviewScreen } from "../../src/core/health/reviewScreen";
 import type { ApproveQuestion, ReviewScreenModel } from "../../src/core/health/reviewScreen";
@@ -266,8 +264,6 @@ describe("the question before an approval (C3.5; the pre-flight's F12 and F13)",
 });
 
 describe("where the frame places the review (section 8; the pre-flight's F9)", () => {
-  // The frame reads nothing of the app or of the theme off Settings, whose own pane the look's cases hold (test/ui/look.test.ts).
-  const app = {} as unknown as InboxApp, theme = {} as unknown as ThemeController;
   const clock = new TestClock();
   const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   const line = h("div", { "data-testid": "freshness" }), strip = h("div", { "data-testid": "strip" });
@@ -278,7 +274,7 @@ describe("where the frame places the review (section 8; the pre-flight's F9)", (
     handed.push(ids(expand(pinned)));
     return h("div", { "data-testid": "the-review" }, pinned);
   };
-  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, strip, health, review, ...more })) as El[];
+  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, health, review, ...more })) as El[];
   // The test ids of what a pane's scroller holds.
   const scrolled = (pane: El): unknown[] => (all([pane], (el) => String(el.props.class).split(" ").includes("scroll"))[0]!.children as El[]).map((el) => el.props["data-testid"]);
 

@@ -2,7 +2,8 @@
 // argument because it names nothing of the DOM (the design, 7.1). main.tsx
 // hands these to the app, and a screen copies a text through copyText. And
 // the worker's registration and the listening for John's input, which
-// main.tsx starts, here so that a test can run them without a browser.
+// main.tsx starts, here so that a test can run them without a browser; and
+// whether the window is an installed app's, which Settings asks.
 import { CHANNEL_NAME } from "./core/ports";
 import type { ChannelPort, LockPort } from "./core/ports";
 import type { JsonValue } from "./core/wire/json";
@@ -140,4 +141,15 @@ const INPUT_EVENTS: readonly string[] = ["keydown", "pointerdown", "input"];
 // starts it, here so that a test can run it without a browser.
 export function watchInput(target: { addEventListener: (type: string, listener: () => void, options: { capture: boolean; passive: boolean }) => void }, noted: () => void): void {
   for (const type of INPUT_EVENTS) target.addEventListener(type, noted, { capture: true, passive: true });
+}
+
+// The media query that holds in a window of the display mode the manifest asks for.
+const STANDALONE = "(display-mode: standalone)";
+
+// Whether the page runs in an installed app's window (the design, 9.1): its
+// display mode is `standalone`, or the browser says so in iOS's own word,
+// `standalone` of the navigator, which a Home Screen app has had since
+// before the display modes. A window that answers no media query is a tab.
+export function installedWindow(win: { matchMedia?: (query: string) => { matches: boolean } } = window, browser: object = navigator): boolean {
+  return win.matchMedia?.(STANDALONE).matches === true || Reflect.get(browser, "standalone") === true;
 }
