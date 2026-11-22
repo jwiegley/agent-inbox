@@ -15,8 +15,9 @@
 // path or the query of a call of the fleet (the fleet's calls), and a
 // steward's name and a decision in the path of the decision's undo (the
 // history's calls), and the commit that an approval names in its body (the
-// router review's calls, last). The client proves each target again before
-// it sends it (client.ts).
+// router review's calls). The client proves each target again before it
+// sends it (client.ts). Web push's four calls, last, name no id: each is of
+// the signing device's own subscription.
 //
 // The digest that a body carries is the one the page computed from what it
 // showed (the design, 7.6). Its key on the wire is spelt in this file alone,
@@ -33,6 +34,8 @@ import type { HistoryResponse } from "../wire/history";
 import { isAgentMessageId, isCommit, isDecision, isItemId, isSessionId, isStewardName, isTag, isUuid } from "../wire/ids";
 import { isChatId } from "../wire/item";
 import type { JsonValue } from "../wire/json";
+import { decodePushState } from "../wire/push";
+import type { PushState } from "../wire/push";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
 import type { OpenItemsResponse, PairAccepted } from "../wire/responses";
 import { decodeRouterApproved, decodeRouterReview } from "../wire/review";
@@ -728,4 +731,47 @@ export function approveRouter(commit: string): Endpoint<RouterApproved> {
     journal: null,
     decode: (answer) => decodeRouterApproved(answer),
   };
+}
+
+// Web push's calls (C7.10; the design, 10.2), each of the signing device's
+// own subscription and of no other's. None names an answer or a message, so
+// each signs under no id of its own.
+
+// `GET /v1/push`: the key a browser subscribes under, and what hera holds
+// of this device's subscription. One answer, whose whole document is
+// checked. While web push is not configured hera refuses it, 409 `push_off`.
+export function pushState(): Endpoint<PushState> {
+  return { method: "GET", path: "/v1/push", query: [], body: null, signWith: "sig", journal: null, decode: (answer) => decodePushState(answer) };
+}
+
+// `PUT /v1/push/subscription`: makes the device's subscription, or replaces
+// it, and answers with the read's body. The body is flat, the three values
+// the browser's subscription gives, each as the browser spelt it: the
+// endpoint, and its two keys in base64url. Nothing else the caller holds
+// beside them goes. The same subscription put again changes nothing at
+// hera, so a page puts its own at each open.
+export function putPushSubscription(body: { endpoint: string; p256dh: string; auth: string }): Endpoint<PushState> {
+  return {
+    method: "PUT",
+    path: "/v1/push/subscription",
+    query: [],
+    body: { endpoint: body.endpoint, p256dh: body.p256dh, auth: body.auth },
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodePushState(answer),
+  };
+}
+
+// `DELETE /v1/push/subscription`: removes the device's subscription. hera
+// answers 200 whether or not it held one, and its body says nothing the
+// status does not, so it is not read.
+export function deletePushSubscription(): Endpoint<null> {
+  return { method: "DELETE", path: "/v1/push/subscription", query: [], body: null, signWith: "sig", journal: null, decode: () => null };
+}
+
+// `POST /v1/push/test`: queues the one notification by which the browser
+// shows that web push reaches it, at most one a minute. Its body is an empty
+// object, and its 202's body is not read.
+export function pushTest(): Endpoint<null> {
+  return { method: "POST", path: "/v1/push/test", query: [], body: {}, signWith: "sig", journal: null, decode: () => null };
 }

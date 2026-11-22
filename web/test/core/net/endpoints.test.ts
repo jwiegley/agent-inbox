@@ -7,17 +7,19 @@
 // fleetEndpoints.test.ts and, here, their rows in the Swift's table of every
 // call. The history's read and the decision's undo (C3.2, C3.4) have a block
 // of their own and their rows in that table, and so have the router review's
-// read and its approval (C3.2, C3.5). No test reaches a network: where a call
-// is made, fetch is the scripted stand-in.
+// read and its approval (C3.2, C3.5), and web push's four calls (C7.10). No
+// test reaches a network: where a call is made, fetch is the scripted
+// stand-in.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import * as endpoints from "../../../src/core/net/endpoints";
 import {
-  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, approveRouter, cancelHold, chatDone, chatMessages, drop, fleet, heldChat, heldChatBody, history, markRead,
-  markReadBatch, more, openChat, openItems, pair, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage,
-  routerReview, sessionDetail, sessionsRead, startChat, stewardDetail, stream, sync, typeDigest, undoDecision,
+  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, approveRouter, cancelHold, chatDone, chatMessages, deletePushSubscription, drop, fleet, heldChat,
+  heldChatBody, history, markRead, markReadBatch, more, openChat, openItems, pair, pane, postMessage, presence, pushState, pushTest, putPushSubscription,
+  readItem, readItemByTag, readItems, reply, replyBody, resendMessage, routerReview, sessionDetail, sessionsRead, startChat, stewardDetail, stream, sync,
+  typeDigest, undoDecision,
 } from "../../../src/core/net/endpoints";
 import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src/core/net/endpoints";
 import { DecodeError } from "../../../src/core/wire/decode";
@@ -482,6 +484,104 @@ describe("the router review's read and its approval (C3.2, C3.5)", () => {
   });
 });
 
+describe("web push's four calls (C7.10)", () => {
+  // hera's key, 87 characters of base64url, and what a browser's subscription gives, at the fleet's fake push service.
+  const KEY = "B" + "A".repeat(86);
+  const SUB = { endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) };
+  // The device's row as hera serves it.
+  const ROW = { host: "127.0.0.1", endpoint_sha256: "c0ffee".repeat(10) + "0123", created_at: "2026-11-07T22:20:10.000Z", last_ok_at: null, state: "ok" };
+  const served = (subscription: unknown, key: unknown = KEY): JsonValue => parseJson(JSON.stringify({ vapid_public_key: key, subscription }));
+
+  it("theFourCallsAreC710s", () => {
+    const read = pushState(), put = putPushSubscription(SUB), remove = deletePushSubscription(), test = pushTest();
+    expect([read.method, read.path, read.query, read.body, read.signWith, read.journal]).toEqual(["GET", "/v1/push", [], null, "sig", null]);
+    expect([put.method, put.path, put.query, put.body, put.signWith, put.journal]).toEqual(["PUT", "/v1/push/subscription", [], SUB, "sig", null]);
+    expect([remove.method, remove.path, remove.query, remove.body, remove.signWith, remove.journal])
+      .toEqual(["DELETE", "/v1/push/subscription", [], null, "sig", null]);
+    expect([test.method, test.path, test.query, test.body, test.signWith, test.journal]).toEqual(["POST", "/v1/push/test", [], {}, "sig", null]);
+    // As sent: the subscription's body flat, the test's an empty object.
+    expect(text(put)).toBe('{"auth":"' + SUB.auth + '","endpoint":"http://127.0.0.1:7446/push/tok","p256dh":"' + SUB.p256dh + '"}');
+    expect(text(test)).toBe("{}");
+    // Each answer is one object, checked whole.
+    expect([read.byParts, put.byParts, remove.byParts, test.byParts]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("theSubscriptionsBodyHoldsTheThreeKeysAndNoOther", () => {
+    // What the browser's side hands on also names the key it was made under: that stays in the page.
+    const wider = { ...SUB, serverKey: KEY, expirationTime: null };
+    expect(putPushSubscription(wider).body).toEqual(SUB);
+  });
+
+  it("eachOfTheFourReadsItsOwnAnswer", () => {
+    for (const e of [pushState(), putPushSubscription(SUB)]) {
+      expect(e.decode(served(null)), e.method).toEqual({ vapid_public_key: KEY, subscription: null });
+      expect(e.decode(served(ROW)), e.method).toEqual({ vapid_public_key: KEY, subscription: ROW });
+      // A row hera's push service has answered for, in each of the three states, kept as sent, and a state this build does not know.
+      for (const state of ["ok", "failing", "expired", "paused"])
+        expect(e.decode(served({ ...ROW, last_ok_at: "2026-11-07T22:21:00.000Z", state })).subscription, state)
+          .toEqual({ ...ROW, last_ok_at: "2026-11-07T22:21:00.000Z", state });
+      // A key the row leaves out reads null where it may be null, and a subscription left out reads none.
+      expect(e.decode(served({ host: ROW.host, endpoint_sha256: ROW.endpoint_sha256, created_at: ROW.created_at, state: ROW.state })).subscription?.last_ok_at)
+        .toBeNull();
+      expect(e.decode(parseJson(JSON.stringify({ vapid_public_key: KEY }))).subscription).toBeNull();
+      // What is no answer of the call is refused by its place.
+      const refusedAt = (raw: JsonValue | null): string => {
+        try {
+          e.decode(raw);
+        } catch (error) {
+          if (error instanceof DecodeError) return error.message;
+          throw error;
+        }
+        throw new Error("it was read");
+      };
+      expect(refusedAt(null)).toBe("valueNotFound");
+      expect(refusedAt(parseJson("[]"))).toBe("typeMismatch");
+      expect(refusedAt(parseJson('{"subscription": null}'))).toBe("keyNotFound at vapid_public_key");
+      // The key is what the browser subscribes under: 87 characters of base64url, or the answer is none.
+      for (const key of ["", KEY.slice(1), KEY + "A", "+" + KEY.slice(1), KEY.slice(0, 86) + "=", KEY.slice(0, 86) + "\n"])
+        expect(refusedAt(served(null, key)), JSON.stringify(key)).toBe("dataCorrupted at vapid_public_key");
+      expect(refusedAt(served(null, 7))).toBe("typeMismatch at vapid_public_key");
+      expect(refusedAt(served("ok"))).toBe("typeMismatch at subscription");
+      expect(refusedAt(served({ ...ROW, endpoint_sha256: ROW.endpoint_sha256.toUpperCase() }))).toBe("dataCorrupted at subscription.endpoint_sha256");
+      expect(refusedAt(served({ ...ROW, endpoint_sha256: ROW.endpoint_sha256.slice(1) }))).toBe("dataCorrupted at subscription.endpoint_sha256");
+      expect(refusedAt(served({ ...ROW, created_at: "yesterday" }))).toBe("dataCorrupted at subscription.created_at");
+      expect(refusedAt(served({ ...ROW, created_at: null }))).toBe("valueNotFound at subscription.created_at");
+      expect(refusedAt(served({ ...ROW, last_ok_at: "soon" }))).toBe("dataCorrupted at subscription.last_ok_at");
+      expect(refusedAt(served({ ...ROW, state: 1 }))).toBe("typeMismatch at subscription.state");
+      expect(refusedAt(served({ ...ROW, host: null }))).toBe("valueNotFound at subscription.host");
+    }
+    // A removal's answer and a test's are not read: each call is known by its status.
+    for (const e of [deletePushSubscription(), pushTest()])
+      for (const body of [null, parseJson('{"subscription": null}'), parseJson('{"queued": true}'), parseJson("[]")])
+        expect(e.decode(body), e.path).toBeNull();
+  });
+
+  it("theFourAreSignedWithSigAndJournalNothing", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const journalled: string[] = [];
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout, journal: { record: async (id, kind) => { journalled.push(kind + " " + id); } } });
+    f.on("GET", "/v1/push", { status: 200, json: { vapid_public_key: KEY, subscription: null } });
+    f.on("PUT", "/v1/push/subscription", { status: 200, json: { vapid_public_key: KEY, subscription: ROW } });
+    f.on("DELETE", "/v1/push/subscription", { status: 200, json: { subscription: null } });
+    f.on("POST", "/v1/push/test", { status: 202, json: { queued: true } });
+    const read = await client.call(pushState());
+    const put = await client.call(putPushSubscription(SUB));
+    expect([read.subscription, put.subscription?.state, await client.call(pushTest()), await client.call(deletePushSubscription())])
+      .toEqual([null, "ok", null, null]);
+    expect(f.requests.map((request) => request.method + " " + request.path + " " + new TextDecoder().decode(request.body))).toEqual([
+      "GET /v1/push ",
+      'PUT /v1/push/subscription {"auth":"' + SUB.auth + '","endpoint":"http://127.0.0.1:7446/push/tok","p256dh":"' + SUB.p256dh + '"}',
+      "POST /v1/push/test {}",
+      "DELETE /v1/push/subscription ",
+    ]);
+    expect(f.requests.every((request) => (request.headers["signature-input"] ?? "").includes('keyid="7c1e2b9a40d3.sig"'))).toBe(true);
+    // None names an answer or a message: each signs under no id of its own.
+    expect(journalled).toEqual([]);
+  });
+});
+
 describe("WireModelsTests.swift", () => {
   it("answerBodyIsS1", () => {
     const bytes = canonicalBytes(answer(POLL, s1, ANSWER_ID).body);
@@ -717,6 +817,10 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     undoDecision: () => undoDecision("nix-steward", "D-3", 3000),
     routerReview: () => routerReview(),
     approveRouter: () => approveRouter("9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"),
+    pushState: () => pushState(),
+    putPushSubscription: () => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }),
+    deletePushSubscription: () => deletePushSubscription(),
+    pushTest: () => pushTest(),
   };
 
   // The id of its own a body names, and what it is journalled as (C0.5): an
