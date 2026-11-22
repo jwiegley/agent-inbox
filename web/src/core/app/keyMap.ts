@@ -1,18 +1,23 @@
-// The keys of the stream, the item, the chat and the Fleet (section 8; S11's
-// key map for these screens): what a press does where it is pressed, the
-// option a digit, Y or N picks on the answer bar, and the answer a key has
-// armed while the screen still offers it (S6.7). Of KeyMap.swift, carried:
-// the keys of the stream, the item, the chat, a sheet and the strip,
-// `sendAndNext`, `inspector`, `option(for:on:)` and `armedKey`. The
-// palette's keys, `/`, `?` and `G` are later plans' and do nothing here.
+// The keys of every screen (section 8; S11's key map): what a press does
+// where it is pressed (keyAction), `G` then a letter, which is two presses
+// (KeyReader), the key help's rows as the map itself gives them (keyHelp),
+// the option a digit, Y or N picks on the answer bar, and the answer a key
+// has armed while the screen still offers it (S6.7). Of KeyMap.swift,
+// carried: every action, `option(for:on:)` and `armedKey`. Its `rows`, the
+// table the `?` sheet shows, are not carried: the help is asked of the map
+// (the addendum, 7), so that there is no second list to drift.
 //
 // Where the design differs from the native map (section 8): Z undoes and
 // Cmd-Z is left to text fields and to the browser; Ctrl-Return sends as
 // Cmd-Return does; a digit, Y and N act on the stream's selected row too;
 // send, then the next item, is a chat's chord alone, as are the bare keys of
 // a chat, of which none answers a question pinned there; the Fleet has a
-// row of its own (J, K, O, C, P); and the inspector's key is a bare I, since
-// a tab's browser keeps Option-Cmd-I.
+// row of its own (J, K, O, C, P), and the History the list's; the
+// inspector's key is a bare I, since a tab's browser keeps Option-Cmd-I;
+// `/` searches and Cmd-F is left to the browser's find; the three lists are
+// `G` then `I`, `R` or `F`, since a tab's browser keeps Cmd-1 to Cmd-9, and
+// Cmd-1 to Cmd-3 too where the page receives them, as in an installed
+// window; and Ctrl-K opens the palette as Cmd-K does.
 import type { OptionButton } from "../item/answerBar";
 import { isRefusing, optionAtDigit } from "../item/canAct";
 import type { ShownScreen } from "../item/itemScreen";
@@ -34,9 +39,15 @@ import type { ShownScreen } from "../item/itemScreen";
 // - sendAndNext: sends what a chat's composer holds, then goes on to the next item.
 // - escape: closes a sheet, leaves a field, or goes back.
 // - inspector: shows or hides the inspector, the fourth pane of a wide window.
+// - palette: the command palette.
+// - search: the search of the screen in front.
+// - keyMap: shows the key map.
+// - showInbox, showRead, showFleet: the three lists: the stream, the read
+//   history and the Fleet.
 export type KeyAction = { type: "next" } | { type: "previous" } | { type: "open" } | { type: "choose"; index: number } | { type: "yes" } | { type: "no" }
   | { type: "confirm" } | { type: "reply" } | { type: "chat" } | { type: "pane" } | { type: "markReadOrDone" } | { type: "pageDown" } | { type: "pageUp" }
-  | { type: "undo" } | { type: "send" } | { type: "sendAndNext" } | { type: "escape" } | { type: "inspector" };
+  | { type: "undo" } | { type: "send" } | { type: "sendAndNext" } | { type: "escape" } | { type: "inspector" }
+  | { type: "palette" } | { type: "search" } | { type: "keyMap" } | { type: "showInbox" } | { type: "showRead" } | { type: "showFleet" };
 
 // A key going down: `key` as KeyboardEvent.key gives it (`j`, `3`, ` `,
 // `Enter`, `Escape`, `ArrowDown`), the modifiers held with it, whether it
@@ -53,15 +64,23 @@ export interface KeyPress { key: string; meta: boolean; ctrl: boolean; alt: bool
 export const SCROLL_REGION = "[data-scroll-region]";
 
 // Where a key is pressed: on the stream's list, on an item's screen, on a
-// chat's or on the Fleet; whether a field has the focus, which then takes
-// the bare keys as text; whether a sheet lies over the screen; whether an
-// answer is armed on a risky or protected item, waiting for Return
-// (`armedKey`); on a chat, whether its list of messages has the focus,
-// which then scrolls by the arrows; and whether a region of the page that
-// scrolls by the keys has the focus (`scrollFocused`: SCROLL_REGION), on
-// whatever screen, the inspector's pane beside it among them.
+// chat's, on the Fleet, on the History, on Health or on Settings; whether a
+// field has the focus, which then takes the bare keys as text; whether a
+// sheet lies over the screen; whether an answer is armed on a risky or
+// protected item, waiting for Return (`armedKey`); on a chat, whether its
+// list of messages has the focus, which then scrolls by the arrows; and
+// whether a region of the page that scrolls by the keys has the focus
+// (`scrollFocused`: SCROLL_REGION), on whatever screen, the inspector's pane
+// beside it among them.
 export interface KeyContext {
-  screen: "stream" | "item" | "chat" | "fleet"; fieldFocused: boolean; sheetOpen: boolean; armed: boolean; listFocused?: boolean; scrollFocused?: boolean;
+  screen: "stream" | "item" | "chat" | "fleet" | "history" | "health" | "settings";
+  fieldFocused: boolean; sheetOpen: boolean; armed: boolean; listFocused?: boolean; scrollFocused?: boolean;
+}
+
+// A key as the map reads it: a letter in lower case, so that Caps Lock
+// changes nothing, and any other key as the keyboard event names it.
+function keyOf(press: KeyPress): string {
+  return press.key.length === 1 ? press.key.toLowerCase() : press.key;
 }
 
 // What the press does in `context`; null for one that does nothing there,
@@ -79,8 +98,17 @@ export interface KeyContext {
 // whatever is held with it, Return with Cmd or with Ctrl, and with nothing
 // else held, sends, and no other press reaches the screen: under a sheet
 // over a chat that send is the sheet's, and send and next is refused.
-// Otherwise a press with Cmd, Ctrl or Alt is the browser's, and of the bare
-// keys of the stream and of an item:
+//
+// The palette's key and Cmd-1 to Cmd-3 (commandKey) act on every screen,
+// while a field has the focus too, and never under an open sheet. Any other
+// press with Cmd, Ctrl or Alt is the browser's or the field's: Cmd-F, Cmd-Z
+// and Option-Cmd-I among them, which the native map took (section 8).
+//
+// Of the bare keys, on every screen: Escape, with Shift or without it; `?`
+// shows the key map, typed with Shift or without it, as the keyboard has
+// it; and `/` searches. `g` does nothing here: it is the first of two
+// presses, which KeyReader holds. And of the bare keys of the stream and of
+// an item:
 //
 // - `j` or the down arrow is the next item, `k` or the up arrow the previous one.
 // - Return opens the selected row on the stream; on an item it confirms the
@@ -95,8 +123,10 @@ export interface KeyContext {
 // - `i` is the inspector's.
 // - Escape, with Shift or without it.
 //
-// The bare keys of a chat are fewer (chatKey), and those of the Fleet are its
-// own (fleetKey); Escape on either is as on the other screens.
+// The bare keys of a chat are fewer (chatKey), those of the Fleet are its
+// own (fleetKey), and the History has a list's (historyKey); Health and
+// Settings have Z alone, which undoes. Escape, `?` and `/` are on each as on
+// the other screens.
 //
 // While a region that scrolls by the keys has the focus (`scrollFocused`),
 // the down arrow, the up arrow and Space, with Shift or without it, do
@@ -106,7 +136,8 @@ export interface KeyContext {
 // as they are with the focus anywhere else.
 //
 // A letter is read whatever its case, so that Caps Lock changes nothing, and
-// only while Shift is not held: Shift goes with Space and with Escape alone.
+// only while Shift is not held: Shift goes with Space, with Escape and with
+// `?` alone.
 export function keyAction(press: KeyPress, context: KeyContext): KeyAction | null {
   if (press.repeat || press.composing) return null;
   const inChat = context.screen === "chat";
@@ -114,16 +145,21 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
   if (inChat && !context.sheetOpen && chord) return press.shift ? { type: "sendAndNext" } : { type: "send" };
   if (context.sheetOpen || context.fieldFocused) {
     if (press.key === "Escape") return { type: "escape" };
-    return chord && !press.shift ? { type: "send" } : null;
+    if (chord && !press.shift) return { type: "send" };
+    return context.sheetOpen ? null : commandKey(press);
   }
-  if (press.meta || press.ctrl || press.alt) return null;
+  if (press.meta || press.ctrl || press.alt) return commandKey(press);
   if (press.key === "Escape") return { type: "escape" };
+  if (press.key === "?") return { type: "keyMap" };
   if (context.scrollFocused === true && (press.key === "ArrowDown" || press.key === "ArrowUp" || press.key === " ")) return null;
   const onItem = context.screen === "item";
   if (press.shift) return press.key === " " && onItem ? { type: "pageUp" } : null;
-  const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
+  const key = keyOf(press);
+  if (key === "/") return { type: "search" };
   if (inChat) return chatKey(key, context.listFocused === true);
   if (context.screen === "fleet") return fleetKey(key);
+  if (context.screen === "history") return historyKey(key);
+  if (context.screen === "health" || context.screen === "settings") return key === "z" ? { type: "undo" } : null;
   switch (key) {
     case "j":
     case "ArrowDown": return { type: "next" };
@@ -143,6 +179,27 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
     case "z": return { type: "undo" };
     case "i": return { type: "inspector" };
     default: return /^[1-9]$/.test(press.key) ? { type: "choose", index: Number(press.key) - 1 } : null;
+  }
+}
+
+// What a press with Cmd or with Ctrl held does, on whatever screen it is
+// made, in a field or out of it (section 8); null for any other press, and
+// for one with Alt or Shift held too:
+//
+// - `k` with Cmd or with Ctrl, one of the two, is the palette's.
+// - `1`, `2` and `3` with Cmd alone are the three lists: the stream, the
+//   read history and the Fleet. A tab's browser keeps these presses for
+//   itself, and an installed window hands them to the page.
+function commandKey(press: KeyPress): KeyAction | null {
+  if (press.alt || press.shift) return null;
+  const key = keyOf(press);
+  if (key === "k" && press.meta !== press.ctrl) return { type: "palette" };
+  if (!press.meta || press.ctrl) return null;
+  switch (key) {
+    case "1": return { type: "showInbox" };
+    case "2": return { type: "showRead" };
+    case "3": return { type: "showFleet" };
+    default: return null;
   }
 }
 
@@ -197,6 +254,200 @@ function fleetKey(key: string): KeyAction | null {
     case "i": return { type: "inspector" };
     default: return null;
   }
+}
+
+// What the bare key `key` does on the History, with no field focused, no
+// sheet open and nothing held; a letter in lower case:
+//
+// - `j` or the down arrow is the next row, `k` or the up arrow the previous one.
+// - Return and `o` open the selected row.
+// - `z` undoes.
+//
+// Every other key does nothing: a row of the History has no answer to give,
+// no Reply, no Chat or Pane by a key, nothing to mark read by one, no
+// context to page and no inspector.
+function historyKey(key: string): KeyAction | null {
+  switch (key) {
+    case "j":
+    case "ArrowDown": return { type: "next" };
+    case "k":
+    case "ArrowUp": return { type: "previous" };
+    case "Enter":
+    case "o": return { type: "open" };
+    case "z": return { type: "undo" };
+    default: return null;
+  }
+}
+
+// How long `G` waits for its letter, in milliseconds.
+export const G_PREFIX_MS = 1_500;
+
+// The letters after `G` (section 8), in the order of the three lists: `i`
+// the stream, `r` the read history, `f` the Fleet.
+const AFTER_G: readonly (readonly [string, KeyAction])[] = [["i", { type: "showInbox" }], ["r", { type: "showRead" }], ["f", { type: "showFleet" }]];
+
+// The list `G` then the bare key `key` goes to; null for any other key.
+function afterG(key: string): KeyAction | null {
+  const found = AFTER_G.find(([letter]) => letter === key);
+  return found === undefined ? null : { ...found[1] };
+}
+
+// The page's reader of every press: the key map, and before it `G` then a
+// letter, which is two presses and so the one thing a press alone does not
+// say. It holds the time `G` was pressed, by the clock `now` it is made
+// with, and nothing else.
+//
+// A bare `g`, with nothing held, no field focused and no sheet open, is no
+// action and begins the prefix, which stands for G_PREFIX_MS from that
+// press, the last millisecond included. While it stands, a bare `i`, `r` or
+// `f` is the list it names, on whatever screen, and the prefix is spent.
+// Any other press ends the prefix and is read as itself, by keyAction: so
+// `g` then `g` begins it again, `g` then `j` is the next item, and a press
+// with a key held, in a field or under a sheet neither begins the prefix nor
+// uses it.
+//
+// An automatic repeat is no press: it acts on nothing (keyAction), and it
+// neither begins, uses nor ends the prefix. A `g` held a moment long repeats
+// before the letter comes, and those repeats are still the one press of
+// `g`; the prefix's time is counted from that press whatever repeats.
+export class KeyReader {
+  readonly #now: () => number;
+  // When `g` was pressed, while its prefix is not yet spent or ended; whether it still stands is `pending`'s to say, by the time.
+  #since: number | null = null;
+
+  constructor(now: () => number) {
+    this.#now = now;
+  }
+
+  // Whether `G` waits for its letter: it was pressed, nothing has spent or
+  // ended it, and no more than G_PREFIX_MS have passed since. A clock that
+  // reads earlier than the press ends it too, so that a clock set back holds
+  // no prefix past its time.
+  get pending(): boolean {
+    if (this.#since === null) return false;
+    const passed = this.#now() - this.#since;
+    return passed >= 0 && passed <= G_PREFIX_MS;
+  }
+
+  // What `press` does in `context`, as keyAction says, but for `G` then a
+  // letter; null for a press that does nothing there, `g` itself among them.
+  read(press: KeyPress, context: KeyContext): KeyAction | null {
+    if (press.repeat) return keyAction(press, context);
+    const pending = this.pending;
+    this.#since = null;
+    if (press.composing || press.meta || press.ctrl || press.alt || press.shift || context.fieldFocused || context.sheetOpen) return keyAction(press, context);
+    const key = keyOf(press), list = pending ? afterG(key) : null;
+    if (list !== null) return list;
+    if (key !== "g") return keyAction(press, context);
+    this.#since = this.#now();
+    return null;
+  }
+}
+
+// The key help (the addendum, 7): the groups of the sheet `?` opens, each
+// one that lines.ts has a heading for. A row of `anywhere` is true on every
+// screen; the others are a screen's own. The map knows no screen of the
+// pane, so keyHelp gives no group under `pane`.
+export type KeyHelpGroupName = "anywhere" | "stream" | "item" | "chat" | "fleet" | "pane";
+
+// One binding: the press, or the two of `G` then a letter, and what it does.
+export interface KeyHelpRow { presses: KeyPress[]; action: KeyAction }
+
+// A group's rows, in the probes' order.
+export interface KeyHelpGroup { group: KeyHelpGroupName; rows: KeyHelpRow[] }
+
+// The press of `key` as a keyboard makes it once, with `held` held.
+function probe(key: string, held: { meta?: boolean; shift?: boolean } = {}): KeyPress {
+  return Object.freeze({ key, meta: held.meta === true, ctrl: false, alt: false, shift: held.shift === true, repeat: false, composing: false });
+}
+
+// Every press the key map's tables name, in the tables' order: the stream's
+// and an item's (W2), a chat's two chords (W3), the inspector's (W4), and
+// the palette's, the three lists', search's and the key map's, with `g` and
+// the one letter after it that is no key by itself (W5). The help is made by
+// asking the map what each does (keyHelp).
+//
+// A chord is named with Cmd, as the native map's rows name it and as a
+// key's cap can say (lines.ts's keyCap); that Ctrl-Return sends and Ctrl-K
+// opens the palette too is the map's, and no row of the help. `?` is named
+// as the cap reads, without the Shift a keyboard may need for it.
+export const KEY_PROBES: readonly KeyPress[] = Object.freeze([
+  probe("j"), probe("ArrowDown"), probe("k"), probe("ArrowUp"), probe("Enter"), probe("o"),
+  ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => probe(digit)),
+  probe("y"), probe("n"), probe("r"), probe("c"), probe("p"), probe("e"), probe(" "), probe(" ", { shift: true }), probe("z"), probe("Escape"),
+  probe("Enter", { meta: true }), probe("Enter", { meta: true, shift: true }),
+  probe("i"),
+  probe("k", { meta: true }), probe("1", { meta: true }), probe("2", { meta: true }), probe("3", { meta: true }), probe("/"), probe("?"), probe("g"), probe("f"),
+]);
+
+// Every screen the map knows, and those of them the help has a group for.
+// The History, Health and Settings have none (lines.ts names no such group):
+// each binding of theirs is a row of `anywhere` or the stream's own row
+// under the same key, which the map's test holds them to.
+const EVERY_SCREEN: readonly KeyContext["screen"][] = ["stream", "item", "chat", "fleet", "history", "health", "settings"];
+const GROUPED_SCREENS = ["stream", "item", "chat", "fleet"] as const;
+
+// The letters a press of `g` may be followed by: those the reader's table
+// names, in its order, and then every other, so that the help is asked of
+// the reader for each and takes none on the table's word.
+const LETTERS: readonly string[] = [...new Set([...AFTER_G.map(([letter]) => letter), ..."abcdefghijklmnopqrstuvwxyz"])];
+
+// Whether two answers of the map are the same.
+function sameAction(a: KeyAction | null, b: KeyAction | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.type === b.type && (a.type !== "choose" || (b.type === "choose" && a.index === b.index));
+}
+
+// What the presses `presses`, read one after another by a reader of their
+// own, come to on `screen`, with no field focused and no sheet open: the
+// last press's action.
+function readOn(presses: readonly KeyPress[], screen: KeyContext["screen"], armed: boolean): KeyAction | null {
+  const reader = new KeyReader(() => 0);
+  let action: KeyAction | null = null;
+  for (const press of presses) action = reader.read(press, { screen, fieldFocused: false, sheetOpen: false, armed });
+  return action;
+}
+
+// What `presses` bind on `screen`: a single press, what the map gives it;
+// `g` then a letter, what the reader gives the letter, and only where the
+// prefix made it other than the letter alone, so that `g` then `j`, which
+// is `j`, is no binding of its own.
+function boundOn(presses: readonly KeyPress[], screen: KeyContext["screen"], armed: boolean): KeyAction | null {
+  const action = readOn(presses, screen, armed);
+  if (presses.length === 1 || action === null) return action;
+  return sameAction(action, readOn(presses.slice(-1), screen, armed)) ? null : action;
+}
+
+// The key help, asked of the map itself (the addendum, 7: there is no
+// second list to drift): for each press of KEY_PROBES, and for `g` followed
+// by each letter, what it does on each screen with no field focused and no
+// sheet open, and once more with an answer armed, which gives Return its
+// `confirm`.
+//
+// A binding that gives the same action on every screen is one row of
+// `anywhere`. Any other is a row of its screen's group, `stream`, `item`,
+// `chat` or `fleet`, one row for each action the press has there. Rows
+// stand in the probes' order, the sequences of `g` after them; the groups in
+// the order above, and a group with no row is left out. Each call gives
+// rows of its own.
+export function keyHelp(): KeyHelpGroup[] {
+  const groups: KeyHelpGroup[] = (["anywhere", ...GROUPED_SCREENS] as const).map((group) => ({ group, rows: [] }));
+  const add = (group: KeyHelpGroupName, presses: readonly KeyPress[], action: KeyAction): void => {
+    groups.find((one) => one.group === group)?.rows.push({ presses: presses.map((press) => ({ ...press })), action: { ...action } });
+  };
+  const g = probe("g");
+  const bindings: KeyPress[][] = [...KEY_PROBES.map((press) => [press]), ...LETTERS.map((letter) => [g, probe(letter)])];
+  for (const presses of bindings) {
+    const first = boundOn(presses, "stream", false);
+    const everywhere = first !== null && EVERY_SCREEN.every((screen) => sameAction(boundOn(presses, screen, false), first)) ? first : null;
+    if (everywhere !== null) add("anywhere", presses, everywhere);
+    for (const screen of GROUPED_SCREENS) {
+      const plain = boundOn(presses, screen, false), armed = boundOn(presses, screen, true);
+      for (const action of sameAction(plain, armed) ? [plain] : [plain, armed])
+        if (action !== null && !sameAction(action, everywhere)) add(screen, presses, action);
+    }
+  }
+  return groups.filter((group) => group.rows.length > 0);
 }
 
 // The option a digit, `y` or `n` picks on `screen`'s answer bar (S6.4, S6.7):

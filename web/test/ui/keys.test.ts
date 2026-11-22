@@ -331,6 +331,19 @@ describe("the item's keys (section 8)", () => {
     expect([done, inputs]).toEqual([[], [[]]]);
   });
 
+  // The palette's key, search's, the key map's and the three lists' (section
+  // 8; W5's row N10) are the page's and no screen's: an item's screen takes
+  // none of them, and no hand of it acts on one. Like every key each is
+  // John's input first.
+  it("thePagesOwnActionsAreNotTheItemsScreensToTake", () => {
+    const pages: KeyAction[] = [{ type: "palette" }, { type: "search" }, { type: "keyMap" }, { type: "showInbox" }, { type: "showRead" }, { type: "showFleet" }];
+    for (const action of pages) {
+      const { done, inputs, hands: given } = hands({ sheet: true, open: true, armed: true });
+      expect(itemKey(action, given), action.type).toBe(false);
+      expect([done, inputs], action.type).toEqual([[], [[]]]);
+    }
+  });
+
   // Every key of an item's row of section 8's table, from the press to the hand: 1 to 9, Y, N, Return while an answer is armed, R, C, P, E, J, K, Space, Shift-Space, Z, Escape.
   it("everyKeyOfTheItemsRowReachesItsHand", () => {
     const on = { screen: "item", fieldFocused: false, sheetOpen: false, armed: true } as const;

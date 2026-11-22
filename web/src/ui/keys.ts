@@ -352,7 +352,9 @@ const PAGE = 0.9;
 //   and is the browser's otherwise.
 //
 // `open` is the stream's and `sendAndNext` a chat's, and `inspector` is no
-// hand of an item's screen: none of the three is taken here.
+// hand of an item's screen: none of the three is taken here. Nor are the
+// palette's key, search's, the key map's and the three lists': they are the
+// page's, and no screen's.
 export function itemKey(action: KeyAction, hands: ItemHands): boolean {
   hands.input();
   switch (action.type) {
@@ -392,6 +394,12 @@ export function itemKey(action: KeyAction, hands: ItemHands): boolean {
     case "open":
     case "sendAndNext":
     case "inspector":
+    case "palette":
+    case "search":
+    case "keyMap":
+    case "showInbox":
+    case "showRead":
+    case "showFleet":
       return false;
   }
 }
