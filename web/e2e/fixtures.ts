@@ -14,7 +14,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
-import type { BrowserContext, BrowserType, ConsoleMessage, Page, ViewportSize } from "@playwright/test";
+import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, ViewportSize } from "@playwright/test";
 import { ALARM_STORE, acknowledgeNewDevices } from "./support/alarms";
 import { readEnv } from "./support/env";
 import { revoke, startPair, uniqueName } from "./support/gateway";
@@ -81,6 +81,53 @@ export const SINK_REFUSED = "require-trusted-types-for trusted-types-sink";
 // or the policy itself.
 const REFUSAL = /Trusted(?:HTML|Script|ScriptURL|TypePolicy)\b|Trusted Type|Content Security Policy/;
 
+// WebKit's line for a request that a page begins while a load of that page
+// is under way, which is from the load's own request until its document has
+// come. WebKit stops the requests of the page that is left as the load
+// begins, its stream among them, and refuses each one the page begins after
+// that, with no request sent, writing this line for it as an error of the
+// page; the same load leaves no line in Chromium. So a page left by a load
+// whose document is in coming for longer than the first delay of the page's
+// reconnection (src/core/net/reconnect.ts, 1 s) begins its next sync inside
+// the load, and a page that polls, as the Fleet's, begins a read there
+// whenever the load falls on one (seen in the whole run of 2026-11-22 for
+// both, in two tests of e2e/look.spec.ts, while the machine was loaded; and
+// of a page at the stream with the next document held back for 1.6 s and
+// for 3.5 s, five times of five, and never with one held back for 0.6 s or
+// not at all, three times; a page just loaded at the Fleet, its first reads
+// still to begin, met it once with no document held back). The line is the
+// engine's, for the test's own load, and says nothing of the page that is
+// loaded. Playwright reads a console error of WebKit's whose source is the
+// page's code as an error thrown in the page, and cuts it at its first
+// colon, which is the one after the URL's scheme: the scheme is read before
+// that colon, and the rest of the URL after it, with one slash or two.
+const CUT_BY_A_LOAD = /^Fetch API cannot load ([a-z]+): ?\/{1,2}(\S+) due to access control checks\.$/;
+
+// The URL named by an error of a page that is WebKit's line for a request
+// cut by a load (CUT_BY_A_LOAD); null for any other error, and for such a
+// line whose URL cannot be read.
+function cutByALoad(error: string): URL | null {
+  const found = CUT_BY_A_LOAD.exec(error);
+  if (found === null) return null;
+  const url = String(found[1]) + "://" + String(found[2]);
+  return URL.canParse(url) ? new URL(url) : null;
+}
+
+// The pages a load of which is under way: from the request of a load of the
+// page's own frame until that frame has a document again, or the load failed.
+const loading = new WeakSet<Page>();
+
+// The lines that the guard of the test that runs now did not keep, each
+// WebKit's own for a request of the gateway's origin that a page began while
+// a load of it was under way (CUT_BY_A_LOAD): the URLs they name, in order.
+// No other error of a page is kept from the guard: not this line in
+// Chromium, not one that names another origin, and not one of a page that
+// no load is under way for.
+let cut: string[] = [];
+export function cutByLoads(): readonly string[] {
+  return cut;
+}
+
 // The gateway gives one address 300 requests a minute, with bursts of 60
 // (gateway/README.md, "Limits"), and answers 429 beyond them; a page that was
 // loaded then is hera's refusal as text. Every test of a run comes from one
@@ -118,7 +165,7 @@ export async function paced(page: Page): Promise<void> {
 
 // Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`:
 // the first load of a context that `installs`, one whose pages may register the worker, by the install's worth more.
-async function watch(context: BrowserContext, origin: string, installs: boolean): Promise<void> {
+async function watch(context: BrowserContext, origin: string, installs: boolean, engine: string): Promise<void> {
   await context.exposeBinding(BINDING, (_source, directive: string, blocked: string) => {
     current?.violations.push(directive + " " + blocked);
   });
@@ -139,6 +186,8 @@ async function watch(context: BrowserContext, origin: string, installs: boolean)
     if (request.isNavigationRequest()) {
       lastLoadAt = Date.now() + (first ? WORKER_INSTALL_MS : 0);
       first = false;
+      const page = loadedPage(request);
+      if (page !== null) loading.add(page);
     }
     if (!URL.canParse(request.url()) || new URL(request.url()).origin !== origin) current?.foreign.push(request.url());
     else noteAsked(serial, request.method(), new URL(request.url()));
@@ -151,9 +200,33 @@ async function watch(context: BrowserContext, origin: string, installs: boolean)
     // hera's answer is read a moment later, where the page still stands: its `error` names the code and `retry_after_s`.
     void response.text().then((body) => { noted.said = body.replace(/\s+/g, " ").slice(0, 300); }, (fault: unknown) => { noted.said = "(its answer was not read: " + String(fault).slice(0, 120) + ")"; });
   });
-  context.on("weberror", (thrown) => {
-    current?.errors.push(String(thrown.error()));
+  // A load is over once its frame has a document again, and once its request has failed.
+  const follow = (page: Page): void => {
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) loading.delete(page);
+    });
+  };
+  context.pages().forEach(follow);
+  context.on("page", follow);
+  context.on("requestfailed", (request) => {
+    const page = request.isNavigationRequest() ? loadedPage(request) : null;
+    if (page !== null) loading.delete(page);
   });
+  context.on("weberror", (thrown) => {
+    const error = String(thrown.error()), page = thrown.page(), url = cutByALoad(error);
+    if (engine === "webkit" && url !== null && url.origin === origin && page !== null && loading.has(page)) cut.push(url.href);
+    else current?.errors.push(error);
+  });
+}
+
+// The page whose own frame `request` loads a document for; null for the request of a frame inside a page, and for one whose frame cannot be told.
+function loadedPage(request: Request): Page | null {
+  try {
+    const frame = request.frame(), page = frame.page();
+    return frame === page.mainFrame() ? page : null;
+  } catch {
+    return null;
+  }
 }
 
 // The name, on a page's `window`, of what its `document.visibilityState` reads.
@@ -221,7 +294,7 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
       headless: true, baseURL: env.origin, viewport: use.viewport ?? null, hasTouch: use.hasTouch ?? false, serviceWorkers: pageWorker,
     });
     try {
-      await watch(context, env.origin, pageWorker === "allow");
+      await watch(context, env.origin, pageWorker === "allow", browser.name());
       await settableVisibility(context);
       if (browser.name() === "webkit") await withoutPushManager(context);
     } catch (error) {
@@ -431,6 +504,7 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profi
     const guard: Guard = { violations: [], foreign: [], errors: [], console: [] };
     current = guard;
     refused = [];
+    cut = [];
     try {
       await use(guard);
     } finally {

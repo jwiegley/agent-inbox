@@ -8,8 +8,8 @@
 // page keeps names every store of a paired page, and is refused for a page
 // that keeps no database, since a test searches a dump for what must be
 // absent from it.
-import type { Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
+import type { Page, Route } from "@playwright/test";
+import { cutByLoads, expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { readEnv } from "./support/env";
 import { fleet, openForm, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
@@ -27,6 +27,11 @@ const CLOCK_WITHIN_MS = 5_000;
 const STORES: readonly string[] = ["audit", "cache", "drafts", "journal", "key", "marks", "outbox", "settings", "timing"];
 // A path of the gateway's origin that a test's own route answers with a page that runs nothing of the client.
 const BARE_PATH = "/e2e-harness-bare";
+
+// How long a test holds a load's document back: longer than the first of the delays after which a page whose
+// stream ended syncs again (src/core/net/reconnect.ts, 1 s), so that the page the load leaves begins a sync while
+// the load is under way; and shorter than that delay and the next together (3 s), after which it would begin another.
+const SLOW_LOAD_MS = 2_000;
 
 // The names, in order, of the members of what `under` names in a dump, which must be an object.
 function namesOf(dumped: unknown, under: string): string[] {
@@ -116,6 +121,33 @@ test("aRouteAnswersForAPageOfADefaultContext", async ({ page }, info) => {
     ? { registered: (await navigator.serviceWorker.getRegistrations()).length, controlled: navigator.serviceWorker.controller !== null }
     : { registered: 0, controlled: false });
   expect(workers).toEqual({ registered: 0, controlled: false });
+});
+
+test("aLoadThatIsSlowInComingLeavesNoErrorOfThePageItLeaves", async ({ page, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "once in each engine, in the desktop projects");
+  await openLive(page);
+  // The page is sent to Health, and the document of that load is held back by the test's route.
+  const held = async (route: Route): Promise<void> => {
+    await new Promise((passed) => { setTimeout(passed, SLOW_LOAD_MS); });
+    await route.continue();
+  };
+  const ofHealth = (url: URL): boolean => url.pathname === "/health";
+  await page.route(ofHealth, held);
+  try {
+    await paced(page);
+    await page.goto("/health");
+  } finally {
+    await page.unroute(ofHealth, held);
+  }
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+  // WebKit stopped the stream of the page that was left as the load began, and refused the sync which that page
+  // began a delay later, inside the load, with its line for it as an error of the page: the fixtures took that line
+  // for the load's own, and nothing else, and the guard holds no error. In Chromium the load left no line.
+  const syncs = cutByLoads().filter((url) => new URL(url).pathname === "/v1/sync");
+  expect(cutByLoads().length, "every line the fixtures took names a sync of the page that was left: " + cutByLoads().join(" ")).toBe(syncs.length);
+  if (browserName === "webkit") expect(syncs.length, "WebKit's lines for the syncs that the load cut").toBeGreaterThan(0);
+  else expect(syncs, "Chromium writes no line for a request that a load cut").toEqual([]);
+  expect(guard.errors, "the errors thrown in the page").toEqual([]);
 });
 
 test("aPairedPagesDumpNamesWhatItKeeps", async ({ page, profile }) => {

@@ -380,7 +380,27 @@ project: `e2e/smoke.spec.ts` plants a request to another origin (a second
 page of the profile, sent to the test's own loopback server; a load that the
 page's policy refuses would not serve, since WebKit reports no request for
 one), an error thrown in a timer of the page and an error written to the
-console, and `e2e/policy.spec.ts` a string given to a markup sink. `pairIn`
+console, and `e2e/policy.spec.ts` a string given to a markup sink. **One
+line of WebKit's is kept from the guard, and only that one.** WebKit stops
+the requests of a page as a load of that page begins, its stream among
+them, and refuses each request the page begins from then until the load's
+document has come, with no request sent and the line `Fetch API cannot load
+<URL> due to access control checks.`, which Playwright reads as an error
+thrown in the page; the same load leaves no line in Chromium. So a page
+left by a load whose document is longer in coming than the first delay of
+its reconnection, 1 s (`src/core/net/reconnect.ts`), begins its next sync
+inside the load, and a
+page that polls, as the Fleet's, a read whenever the load falls on one: two
+tests of `e2e/look.spec.ts` failed by that line in the whole run of
+2026-11-22, while the machine was loaded. The line is the engine's, for the
+test's own load, and says nothing of the page that is loaded. The fixtures
+take it for the load's own where it names a URL of the gateway's origin and
+comes from a page a load of which is under way, from the load's request
+until its frame has a document again, in WebKit alone, and keep the URLs
+they took for the test that runs (`cutByLoads()`); every other error of a
+page fails its test as before. `aLoadThatIsSlowInComingLeavesNoErrorOfThePageItLeaves`
+of `e2e/harness.spec.ts` holds it in each engine, with a load's document
+held back for 2 s. `pairIn`
 pairs a profile with no one at the
 terminal and returns once the page runs as the device that the terminal
 printed: it moves the page to Health and reads its block for this device
