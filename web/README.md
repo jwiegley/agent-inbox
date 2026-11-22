@@ -1948,7 +1948,7 @@ it stands, the gallery's or the app's:
 | `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
 | `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
 | `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
-| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. Its rows are the five roots, `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label and its own screen stands, the History only once its first page is read; and, before `settings`, `review`, the router review, which is no root: Health's own button pushes it over Health, and it is ready once its one read has drawn the copy's files or hera's line. All are quiet but `fleet`, which reads its snapshot and its rows' lines while it is shown. What the review shows is the conductor repository's own commits and diffs on the day, so no row and no assertion reads a commit, a file's name or a diff's text |
+| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. Its rows are the five roots, `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label and its own screen stands, the History only once its first page is read; and, before `settings`, `review`, the router review, which is no root: Health's own button pushes it over Health, and it is ready once hera has answered its one read, awaited from before the press, and the screen has drawn the copy's files or hera's line, or, for a review with nothing to compare (hera's answer before any copy is approved, and so in every run without the fixture fleet), neither. All are quiet but `fleet`, which reads its snapshot and its rows' lines while it is shown. What the review shows is the conductor repository's own commits and diffs on the day, so no row and no assertion reads a commit, a file's name or a diff's text |
 | `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
 | `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
 | `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |
@@ -2089,10 +2089,14 @@ light and dark. The gallery's shot is as tall as the gallery is, many
 windows at 390. The `fleet` shot needs the fixture fleet, whose sections its
 row of that table must show, so the matrix is made with the director's
 commit, as the command above carries it. The `review` shot is the review
-of the router copy that the setup approved for the fleet, and has not been
-made without it. No other row needs the fleet:
-under `INBOX_E2E_NO_FLEET=1` each of them is the picture it would be, and
-the `fleet` shot is not its row's, a dashboard with no section.
+of the router copy that the setup approved for the fleet, and needs it too.
+No other row needs the fleet: under `INBOX_E2E_NO_FLEET=1` each of them is
+the picture it would be, and two shots are not their rows': `fleet`, a
+dashboard with no section, and `review`, its bar with no commit, no file
+and no foot, since no copy is approved and hera has nothing to compare. The other tests
+of the spec that open every row of `SCREENS` hold without the fleet as with
+it: the `review` row is ready on hera's answer to its read, whatever that
+answer gives the screen to draw.
 
 Each project that runs makes the same files anew, so what is left is the last
 project's, `chromium-desktop`'s; `--project=webkit-phone`, or another, after
