@@ -1346,18 +1346,18 @@ words the native run read. Where the plan's table and the native run's
 Result column differ, the Result column stands (the pre-flight ruling for
 the task). `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e --
 e2e/phase2d.spec.ts --project=<name>` runs it for one project, fourteen
-tests in some five minutes on a quiet machine and seven on a loaded one.
+tests in some five and a half minutes on a quiet machine, of which row 10
+waits one for hera's clock.
 
-The run of 2026-11-22, at the director's `01a6eb0`, on a gateway and a fleet
-of each run's own: `chromium-desktop` whole, in the file's order (14 passed
-in 7.0 minutes, at a load of 50 to 57), and each of the other three projects
-in two runs, rows 1 to 7 and rows 8 to 15 (7 passed each time; together 6.1
-minutes for `webkit-desktop`, 6.6 for `webkit-phone` and 6.5 for
-`chromium-phone`, at loads of 27 to 67). Each of those three had passed
-whole and in the file's order the same day, in 4.9 to 5.5 minutes, with the
-rows as they are but for one assertion added to row 13 since, that its row
-has no `!`, and a wait of row 9 given more room. `passed` below is that
-day's result.
+The run of 2026-11-22, at the director's `01a6eb0`: each project whole and
+in the file's order, the file as it stands, on a gateway and a fleet of that
+run's own, 14 passed each time: `chromium-desktop` in 5.3 minutes,
+`webkit-desktop` in 5.5, `webkit-phone` in 5.5 and `chromium-phone` in 5.2,
+between 13:59 and 14:22 PST at loads of 9 to 17. The four were not run one
+after another on one fleet, which is how a whole run meets the file. The
+file as it was first built had passed the same day, at loads of 27 to 67,
+with row 10 in another form (below). `passed` below is that day's result
+of the file as it stands.
 
 | Row | Test | What it holds | webkit-phone | chromium-phone | webkit-desktop | chromium-desktop |
 |---|---|---|---|---|---|---|
@@ -1370,7 +1370,7 @@ day's result.
 | 7 | `row7ADeclaredChatIsBlockingUntilHeReplies` | a question with no options, declared blocking: `CHAT`, `dev-prose` in the blocking run, the `counts.badge` of a sync one more than before, and the Inbox's badge that number; the question is the chat's newest message; his message is typed into the pane, once; the chat's row is then in the rest, and a sync's `counts.badge` what it was | passed | passed | passed | passed |
 | 8 | `row8ADeclarationBesideAMenuIsOneCard` | a record declared with `--menu` and then `dev-fleet menu dev-menu`: one row for `dev-menu` among the questions, the menu's own card (`qna:`) and no `ask:` item, `POLL !` with its deadline's mark and `time-sensitive`; on its screen `Default by {the mark's time}: Permissive \u00B7 in {n} min`, the star on option 1, which the fixture menu marks itself (C8.12), and none on 2, Reply and Chat enabled; 2: `Answered 2 \u00B7 dev-menu` with Undo, then `\u2713 Recorded`, the pane reading `Using Permissive for the evaluation.`, and the one write the answer to that card | passed | passed | passed | passed |
 | 9 | `row9AMenuAnsweredInThePaneLeavesByThatLine` | `1` and Enter in the pane, the card left alone and open on screen: it stays the item shown and reads `Answered in the pane` with Next and no option; nothing was written; the History's row reads `Answered in the pane`, as served; and the row has left the stream | passed | passed | passed | passed |
-| 10 | `row10ATapInsideItsHoldAfterThePaneAnswered` | under a hold of 5 s, 2 is tapped, `Answered 2 \u00B7 dev-menu`, and once hera holds it `1` and Enter go into the pane: the strip then reads `Not sent: already answered in the pane` or the router's refusal (below); the pane reads `Using Strict (Recommended) for the evaluation.` and was typed nothing more, 8 s on | passed, the router's refusal | passed, the router's refusal | passed, the router's refusal | passed, the router's refusal |
+| 10 | `row10ATapInsideItsHoldAfterThePaneAnswered` | under a hold of 5 s, 2 is tapped 2 s before the tick in which hera reads the card's session again (below), `Answered 2 \u00B7 dev-menu`, and once hera holds it `1` and Enter go into the pane: the strip then reads `Not sent: already answered in the pane`, and no other line passes; the pane reads `Using Strict (Recommended) for the evaluation.` and was typed nothing more, 8 s on; one answer, 2, by the path `screen`, at each staging; the History's row reads `Answered in the pane`, as served | passed, at its first staging | passed, at its first staging | passed, at its first staging | passed, at its first staging |
 | 11 | `row11AHoldIsANoticeAndItsEndReadsInTheHistory` | `dev-fleet set dev-limited hold=usage limit reached`: `NOTICE`, `dev-limited`, `\u00B7 hera` in the rest, its line `usage limit reached; answer or recover it in the session.`, and a sync's `counts.badge` unchanged; its screen reads `since {time}` with Next; Chat opens `dev-limited`'s chat, and its way back returns to the notice; `hold=none` and a pass: the notice is resolved, and the History's row reads `Hold ended {time}`, as served | passed | passed | passed | passed |
 | 12 | `row12TheStewardsQuestion` | `stq:dev-steward:dev-1` reads `Q dev-1 \u00B7 blocks 1 item`; the star on A and on no other; each option's label on the bar and in the Options block, and its consequence whole in the Options block, as hera served them in the item read whole; nothing is written | passed | passed | passed | passed |
 | 13 | `row13APositronPollIsFetchedAndFetchedAgain` | the row's own read held back: `POLL`, `Positron item`, `\u00B7 hera`, with no line; the read let go: `dev-positron` and the ask; its screen under the page's title `Positron item`, with the ask and the asker; hidden, the cover and no question; shown, `GET /v1/items/{id}` is made again and the ask is back, under the same title | passed | passed | passed | passed |
@@ -1380,25 +1380,55 @@ day's result.
 What the rows found of hera, of the fleet and of the page, and what they
 leave:
 
-- **Row 10's line is hera's race, and the run read the router's refusal
-  every time.** The native row says "as timing allows". hera drops a hold
-  when its item resolves on other evidence, and for a menu answered in its
-  pane that evidence is hera's read of the session, which it makes at the
-  first tick after a listing shows the session out of its menu. hera lists
-  its own sessions every 10 s and judges its cards every 5 s
-  (`LOCAL_PERIOD_S` of `gateway/agent_inbox/readers/catalog.py`, `TICK_S` of
-  `engine.py`), and the page holds an answer for 5 s at the most: so the
-  hold more often runs out first, and the router then refuses the tap for
+- **Row 10 places its tap by hera's own clock, and reads its own line.**
+  The native row says "as timing allows". hera drops a hold when its item
+  resolves on other evidence, and for a menu answered in its pane that
+  evidence is hera's read of the session (C1.8's rule 7, `_transcript_watch`
+  of `gateway/agent_inbox/withdrawal.py`), which it makes in a tick: in the
+  first tick whose listing shows the session out of its menu, and otherwise
+  in the first tick that begins a minute or more after its last read of
+  that session (`WATCH_S`). The page holds an answer for 5 s at the most;
+  a hold that runs out first is sent, and the router refuses the tap for
   the question that the pane has answered, `That question changed or was
   answered locally. No input sent.`, the line the native run read for a tap
-  that races the pane (its row 9, and the coordinator's ruling there). Nine
-  runs of the row on 2026-11-22, in the four projects, read that line nine
-  times and `Not sent: already answered in the pane` never. The test takes
-  either line, notes which it read as an annotation of the test, and holds
-  what does not turn on the race: nothing of the tap reaches the pane. The
-  dropped hold's line on the strip is held by
-  `test/core/item/answerFlow.test.ts`, as the native row has its own unit
-  test stand for it.
+  that races the pane (its row 9, and the coordinator's ruling there). As
+  the row was first built it tapped 15 s after its card came and answered
+  the pane at once: nine runs of that form on 2026-11-22, in the four
+  projects, read the refusal nine times and `Not sent: already answered in
+  the pane` never, and the test took either line (the review of the task
+  found that it then held nothing of its own line). hera lists its sessions
+  every 10 s and judges every 5 s, by two loops that begin together when
+  the gateway starts (`LOCAL_PERIOD_S` of
+  `gateway/agent_inbox/readers/catalog.py`, `TICK_S` of `engine.py`; in one
+  run's snapshots of the Fleet each listing was dated 30 to 60 ms after a
+  tick's beginning), so whether a listing's read falls inside a 5 s hold
+  turns on where the tap stands against both, and no run of the first form
+  had it. The row now uses the rule's other read, which turns on the tick
+  alone. The worker's own page shows the Fleet, whose snapshot dates hera's
+  newest tick (`sources.stewards.as_of`: the stewards' files are read at
+  each tick, as of its beginning; hera's clock is the test's, on one
+  machine). The tick that brought the card is the last that began before
+  the card came to the page; the read falls due in the first tick a minute
+  or more after it, counted on from a second reading of the clock 10 s
+  before; the fleet's loop is stopped 3 s before the tap, as in row 9; the
+  tap is made 2 s before that tick (`TAP_BEFORE_READ_MS`), and the pane is
+  answered as soon as hera's 202 for the tap is back. In the three stagings
+  that were timed, one with its tap 2.5 s before the tick and two with it
+  2 s before, at loads of 15 to 37, the pane's keys followed the tap by
+  0.1 s, hera closed the card `Answered in the pane` 0.55 to 0.63 s after
+  the tick began, 2.0 to 2.5 s before the hold was due, and the strip read
+  `Not sent: already answered in the pane` some 0.9 s after the tick began.
+  Seven stagings placed so, in the four projects, read that line seven
+  times. A staging that misses reads the router's refusal: the row then
+  stages once more, from the stream, on a fresh menu (`STAGINGS`, two at
+  the most), notes each staging's line as an annotation of the test, and
+  passes on its own line alone. That second path was run once, in
+  `chromium-phone`, with the first tap put 4 s late by hand: the refusal,
+  then the row's line, in 2.7 minutes. A miss is still possible where the
+  machine is slow enough to use up 2 s on either side of the tick, or where
+  hera's twelfth tick after the card's begins a few milliseconds short of
+  the minute, so that the read is the thirteenth's. The dropped hold's line
+  on the strip is held by `test/core/item/answerFlow.test.ts` too.
 - **hera reads a card's session at once only after a listing showed the
   session at its menu.** The rule that finds a menu answered in its pane
   (C1.8's rule 7, `_transcript_watch` of `gateway/agent_inbox/withdrawal.py`)
@@ -1407,8 +1437,7 @@ leave:
   seconds of its card's coming, before any listing showed it, was found
   answered the better part of a minute later, in the one run that tried
   it; answered 15 s after its card came (`LISTED_WAIT_MS`), within some
-  15 s, in every run since. Rows 9 and 10 wait that long before the pane's
-  keys.
+  15 s, in every run since. Row 9 waits that long before the pane's keys.
 - **Row 9 holds the fleet's loop still while the pane is answered.** A
   question answered in its pane leaves by whichever of hera's rules sees the
   pane first (above, "The W2 runbook rows"), and a pass of the scanner that
@@ -1437,10 +1466,11 @@ leave:
   from a sync and, in row 7, from the navigation. Row 9: the line of a tap
   on a stale card, since a card that reads `Answered in the pane` has no
   option left to tap, which the row asserts; and `Question gone` for a card
-  whose tap raced its pane, which no row stages. Row 10: what the item and
-  its History row read after the tap. Row 12: that a button of the bar
-  carries no consequence. Row 13: the header's words while the page is
-  hidden. Row 14: the keys of John's own iPad, which no headless engine has.
+  whose tap raced its pane, which no row stages. Row 10: what the item's
+  own screen reads after the tap; its History row is read. Row 12: that a
+  button of the bar carries no consequence. Row 13: the header's words
+  while the page is hidden. Row 14: the keys of John's own iPad, which no
+  headless engine has.
   Row 15: the files of the browser's profile on disk; `dump` reads the
   database through the page.
 - **What the file types and leaves, in a project.** Nine typed operations,
@@ -1451,8 +1481,11 @@ leave:
   lines are typed into `dev-prose`'s pane (`> Hold`, `> Ship` and the two
   messages) and two into `dev-positron`'s (`> Retry it`, twice), each
   awaited by `typedOnce`; `dev-menu`'s menu is answered once by hera and
-  twice in its pane. Rows 1, 3 and 6 end their poll by having the session
-  say `Never mind.`, with nothing typed. The file leaves `dev-menu` at its
+  twice in its pane. Where row 10 stages a second time, its device taps
+  once more, which the router refuses, and the menu is answered in its pane
+  once more; none of the four runs above did. Rows 1, 3 and 6 end their
+  poll by having the session say `Never mind.`, with nothing typed. The
+  file leaves `dev-menu` at its
   prompt with no card, no hold on `dev-limited`, `dev-1` open and
   unanswered, no declared question standing, `dev-prose`'s chat in the
   stream with the session's reply to row 7's message its newest, and the
