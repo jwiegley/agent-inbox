@@ -1,8 +1,9 @@
 // The page's start, in the one order that holds (the design, 5.2, 6.1 and
 // 7.3): the Trusted Types policy before anything else; the build's stamp;
 // the database; the theme John chose, on the root before anything of the app
-// is drawn (the look's addendum, 2.2); the app over the browser's own network,
-// clock and storage; the page's one notice board over the browser's timers
+// is drawn (the look's addendum, 2.2); the holder of what the page shows now,
+// which the app asks and the root fills (9.3); the app over the browser's own
+// network, clock and storage; the page's one notice board over the browser's timers
 // (the look's addendum, 4.9); the pairing code out of the URL; the mount; what
 // the page tells the session in force of itself (its input, its second, its
 // putting away); then the app's start; and only then the worker, registered
@@ -12,6 +13,7 @@
 import "./styles/tokens.css";
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
+import { ScreenHolder } from "./core/app/over";
 import { codeFromLocation } from "./core/app/pairLink";
 import { parseRoute, replaceWithPath } from "./core/app/routes";
 import { ThemeController } from "./core/app/theme";
@@ -32,6 +34,7 @@ import "./styles/side.css";
 import "./styles/history.css";
 import "./styles/health.css";
 import "./styles/settings.css";
+import "./styles/keys.css";
 import { App } from "./ui/App";
 import { browserThemePort } from "./ui/theme";
 
@@ -105,6 +108,10 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   await theme.start();
   const now = (): number => Date.now();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // What the page shows now, which only its screens know (9.3): the app asks
+  // this holder, and the root fills it once it stands. Until then it answers
+  // the stream's root with nothing over it and no sheet.
+  const screen = new ScreenHolder();
   const app = new InboxApp({
     db,
     fetch,
@@ -127,13 +134,12 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     onFault: (kind, error) => console.error(faultReport(kind, error)),
     // The browser's side of updates, of web push and of the app badge is not
     // wired yet: the page runs as one with no service worker to watch, no
-    // push and no badge, whose reload does nothing, and that shows the
-    // stream's root with nothing over it.
+    // push and no badge, whose reload does nothing.
     worker: null,
     pushPort: null,
     badge: null,
     reload: () => {},
-    screen: () => ({ route: "stream", overRoot: false, sheetOpen: false }),
+    screen: () => screen.now(),
   });
 
   // 5.2 step 3: the code is read and the fragment is gone from the URL, and
@@ -148,7 +154,7 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
 
   // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
   const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
-  render(<App app={app} theme={theme} notices={notices} now={now} timeZone={timeZone} />, root);
+  render(<App app={app} theme={theme} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
   // A page restored from the back-forward cache was frozen with its stream,
   // and that stream is not to be trusted: the app is told the page was

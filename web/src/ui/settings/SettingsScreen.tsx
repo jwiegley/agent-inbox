@@ -3,8 +3,10 @@
 // editor; the hold, with `Double the hold`; the full swipe, with why it
 // turned off; the device list, read-only; what the browser says of its
 // storage; web push for this browser; the Home Assistant path, read-only;
-// how the app is installed; Reload, while an update is ready; and the time
-// log's export. It stands in the detail's pane, under the root's heading,
+// how the app is installed; Reload, while an update is ready; the time
+// log's export; and, at its foot, the two buttons that open the key map and
+// the command palette where there is no keyboard to open them by. It stands
+// in the detail's pane, under the root's heading,
 // which is the frame's. What is drawn is core's, as one value
 // (core/settings/screen.ts) of John's settings and the app's cells; hera's
 // own values, a device's name and state, a path's state, are text nodes as
@@ -26,7 +28,11 @@
 //   session's fault to report;
 // - a choice of theme, which goes to the theme's controller, and is told to
 //   the browser's other tabs through the session once it is kept;
-// - whether the window is an installed app's, read once (ports.ts).
+// - whether the window is an installed app's, read once (ports.ts);
+// - the two buttons at its foot, each of which hands the page's own action,
+//   `keyMap` or `palette`, to the root's one hand for actions, with itself
+//   as the control that asked, which takes the focus back when the sheet
+//   has closed.
 //
 // The editor and the export are keyed on the session, whose settings and log
 // they are of. The theme, the storage line, the path, the hint and Reload
@@ -38,6 +44,7 @@ import { useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useMemo } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
+import type { KeyAction } from "../../core/app/keyMap";
 import type { InboxSession } from "../../core/app/session";
 import type { ThemeController } from "../../core/app/theme";
 import * as L from "../../core/lines";
@@ -75,6 +82,8 @@ export interface SettingsViewProps {
   onSwipe: (value: string) => void;
   // `Export time log` was pressed.
   onExport: () => void;
+  // `Key map` or `Command palette` was pressed: the page's own action for it, and the button pressed. The two are drawn only where this is handed.
+  onSheet?: (action: KeyAction, opener: EventTarget | null) => void;
 }
 
 // The ids by which the hold's line names its range, the full swipe's label its select, and the footer says more of that select.
@@ -86,8 +95,10 @@ const SWIPE_FOOTER_ID = "settings-full-swipe-footer";
 // in the label style, over its control. The hold's line is its range's
 // label; the full swipe is the browser's own select, under its label and
 // over its footer, with why it turned off as a note; the storage line, the
-// path and the hint are text. A function of its props, which calls no hook.
-export function SettingsView({ screen, theme, replies, push, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport }: SettingsViewProps): VNode {
+// path and the hint are text; and the foot holds Reload, the export and the
+// two buttons of the key map and the palette. A function of its props, which
+// calls no hook.
+export function SettingsView({ screen, theme, replies, push, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
   const { hold, swipe, homeAssistant } = screen;
   return (
     <div class="settings" data-testid="settings">
@@ -138,6 +149,8 @@ export function SettingsView({ screen, theme, replies, push, reload, exporting, 
       <section class="setting">
         {reload}
         {exporting !== null && <Button testid="export-times" busy={exporting} onClick={onExport}>{L.exportTimeLog}</Button>}
+        {onSheet !== undefined && <Button testid="open-key-map" onClick={(event) => onSheet({ type: "keyMap" }, event.currentTarget)}>{L.keyMap}</Button>}
+        {onSheet !== undefined && <Button testid="open-palette" onClick={(event) => onSheet({ type: "palette" }, event.currentTarget)}>{L.commandPalette}</Button>}
       </section>
     </div>
   );
@@ -155,9 +168,11 @@ export interface SettingsScreenProps {
   now: () => number;
   // The zone the screen shows its times in.
   timeZone: string;
+  // The page's one hand for actions (the root's): an action of the key map takes effect there, `opener` being the control that asked for it.
+  dispatch: (action: KeyAction, opener: HTMLElement | null) => void;
 }
 
-export function SettingsScreen({ app, session, theme, hidden, now, timeZone }: SettingsScreenProps): VNode {
+export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dispatch }: SettingsScreenProps): VNode {
   // Whether the window is an installed app's: a window's own, for as long as it lives.
   const installed = useMemo(() => installedWindow(), []);
 
@@ -212,6 +227,7 @@ export function SettingsScreen({ app, session, theme, hidden, now, timeZone }: S
       reload={<ReloadButton app={app} hidden={hidden} now={now} testid="settings-reload" />}
       onTheme={(choice) => void themeChosen(theme, choice, () => session?.settingsWritten())}
       onHold={(value) => save((current) => holdChosen(current, value))} onDouble={(doubled) => save((current) => doubleChosen(current, doubled))}
-      onSwipe={(value) => save((current) => swipeChosen(current, value))} onExport={() => void log?.run()} />
+      onSwipe={(value) => save((current) => swipeChosen(current, value))} onExport={() => void log?.run()}
+      onSheet={session === null ? undefined : (action, opener) => dispatch(action, opener instanceof HTMLElement ? opener : null)} />
   );
 }

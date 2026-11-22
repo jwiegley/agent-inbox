@@ -429,7 +429,7 @@ describe("the History's screen: its wiring", () => {
     expect(screen).toContain("return historyKey(effect, {");
     expect(screen).not.toContain("keydown");
     // The root hands the listener the History's taker beside the others, and the frame its screen.
-    expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value }, { history: historyKeys.current });");
+    expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },\n    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current });");
     expect(shell).toContain("keys={historyKeys}");
     expect(shell.match(/<HistoryScreen /g)).toHaveLength(1);
     expect(shell).toContain('const historyList = framed && session !== null && shown === "history" && (');

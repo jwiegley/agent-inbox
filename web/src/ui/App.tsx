@@ -36,17 +36,31 @@
 // page it follows a click on the freshness line to Health. And it draws the
 // router review while the entry in front names it over Health, for the
 // frame to give the detail to. On Settings' route it draws Settings' screen,
-// for the frame to place, and hands it the theme's controller.
+// for the frame to place, and hands it the theme's controller. The keys that
+// work on every screen are the page's own (section 8): the listener reads
+// every press through one reader, which holds `G` then a letter, and the
+// palette, the key map, search and the three lists take effect here, for a
+// key and for an entry of the palette alike. And it draws the key map's
+// sheet or the command palette while core's record says one stands over the
+// app, does what an entry of the palette comes to once the palette has gone
+// from the page, and tells the app what the page shows now, which the watch
+// of updates asks before a tab reloads by itself (9.3).
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
+import { KeyReader } from "../core/app/keyMap";
+import type { KeyAction } from "../core/app/keyMap";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, plainClick, rootOf, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
+import { AppOver, screenNow, standsAt } from "../core/app/over";
+import type { ScreenHolder } from "../core/app/over";
+import type { PaletteTarget } from "../core/app/palette";
 import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../core/app/routes";
 import type { HistoryState, Route } from "../core/app/routes";
+import { takeEntry } from "../core/app/sheets";
 import type { ThemeController } from "../core/app/theme";
 import { reviewInFront } from "../core/health/reviewScreen";
 import { typeSizeFor } from "../core/item/answerBar";
@@ -69,8 +83,10 @@ import { ReviewScreen } from "./health/ReviewScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
-import { frontOf, keyDown, pressOf, undoTaker } from "./keys";
-import type { InspectorSwitch, KeyFronted, KeyTaker } from "./keys";
+import { actOn, frontOf, keyEvent, rootTaker, sheetStands, undoTaker } from "./keys";
+import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker } from "./keys";
+import { KeyMapSheet } from "./keys/KeyMapSheet";
+import { Palette } from "./keys/Palette";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { SettingsScreen } from "./settings/SettingsScreen";
 import { FleetNav } from "./side/FleetNav";
@@ -90,6 +106,9 @@ export interface AppProps {
   // The page's one notice board (the look's addendum, 4.9). The frame draws
   // its notice under the freshness line; a screen gives it what has no home of its own.
   notices: NoticeBoard;
+  // The holder of what the page shows now, which the page's start made and
+  // handed the app (9.3): the root fills it for as long as it stands.
+  screen: ScreenHolder;
   // The page's clock, in milliseconds since 1970.
   now: () => number;
   // The zone the page shows its times in.
@@ -101,7 +120,7 @@ function routeOf(pathname: string): Route {
   return parseRoute(pathname) ?? { name: "stream" };
 }
 
-export function App({ app, theme, notices, now, timeZone }: AppProps) {
+export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   const route = useSignal<Route>(routeOf(location.pathname));
   // What the entry's state holds, as it may be trusted (routes.ts): the
   // identifiers of the screen and, for a screen pushed over an item, its word.
@@ -242,19 +261,28 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // of the Fleet's route, and a side screen on top, a session's detail, a
   // steward's, a topic or the pane, puts itself where the listener looks for
   // the screen on top; the History's list takes those of the History's
-  // route; on every other route a key is the browser's, but for
-  // that repeat. The inspector's key is no screen's: the listener is handed
-  // the inspector's switch, and turns it where the inspector is offered
-  // (inspectorKey of ui/keys.ts).
+  // route; Health and Settings have no key of their own but Z, which
+  // undoes, and are handed in with the one taker of such a root; on every
+  // other route a key is the browser's, but for that repeat. The
+  // inspector's key is no screen's: the listener is handed the inspector's
+  // switch, and turns it where the inspector is offered (inspectorKey of
+  // ui/keys.ts).
   const streamKeys = useRef<KeyTaker | null>(null);
   const itemKeys = useRef<KeyTaker | null>(null);
   const fleetKeys = useRef<KeyTaker | null>(null);
   const sideKeys = useRef<KeyTaker | null>(null);
   const historyKeys = useRef<KeyTaker | null>(null);
+  // Health's taker and Settings', the one taker of a root that has no key
+  // of its own: Z is the strip's Undo, which is the flow's own of the session
+  // in force at the press. It stands where the listener looks only while the
+  // frame does, as the taker of every screen the frame draws.
+  const plain = useMemo(() => rootTaker(() => void app.session.get()?.flow.undo()), [app]);
+  const plainKeys = useRef<KeyTaker | null>(null);
   // The screen in front, which takes the keys, under the key map's name for
   // it; null where none does (frontOf).
   const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,
-    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value }, { history: historyKeys.current });
+    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },
+    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current });
   // The inspector's switch (S11; section 8): off at first, and a tab's own,
   // which no store, URL or entry of the history keeps. The key I and the
   // button in the detail's bar turn it, wherever the inspector is offered:
@@ -271,13 +299,78 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The row of the stream the keys act on, as the stream's screen says: the
   // inspector follows it where the detail shows no item.
   const selected = useSignal<string | null>(null);
+
+  // The session of the pairing in force.
+  const session = signalOf(app.session).value;
+  // The keys that work on every screen (section 8) are the page's and no
+  // screen's. Every press is read through one reader, which holds `G` then a
+  // letter between its two presses. What stands over the app, the key map's
+  // sheet or the command palette, is core's one record, a pairing's own,
+  // which closes at every purge of Positron text: under either only Escape
+  // and the palette's two arrows reach the page (ui/keys.ts), and the
+  // palette puts its taker where the listener looks for its highlight.
+  const reader = useMemo(() => new KeyReader(now), [now]);
+  const over = useMemo(() => (session === null ? null : new AppOver<HTMLElement, PaletteTarget>(session.purges, (error) => session.fault(error))), [session]);
+  useEffect(() => () => over?.gone(), [over]);
+  const paletteKeys = useRef<PaletteTaker | null>(null);
+  // The search field that is owed the focus once the list it stands in is
+  // drawn: the History's, where search was asked for from another route.
+  const searchOwed = useRef<string | null>(null);
+  // Puts the focus in the field of that name, where the page draws it now.
+  const focusField = (field: string): void => document.querySelector<HTMLElement>('[data-testid="' + field + '"]')?.focus();
+  // Whether a modal dialog stands open in the page, read off the document:
+  // a sheet of the screen in front, or one that no taker speaks for, as the
+  // reload's question and the approval's are, under which no key is the
+  // page's or a screen's (keyDown of ui/keys.ts).
+  const modalNow = (): boolean => document.querySelector("dialog[open]") !== null;
+  // What the listener is handed of the page at a press, and what an action
+  // that is the page's own does (appKey of ui/keys.ts): a sheet opens over
+  // the app, with `opener` the control that asked for it, null for a key; a
+  // list is shown as a screen pushed over the one shown, its entry's state
+  // holding nothing; and a search field takes the focus by its name, now
+  // where it is drawn and else once its list is.
+  const pageNow = (opener: HTMLElement | null): PageKeys => ({
+    reader, over, palette: paletteKeys.current, modal: modalNow(), route: route.value.name,
+    hands: {
+      open: (sheet) => void over?.open(sheet, opener),
+      show: (root, focus) => {
+        searchOwed.current = focus;
+        push({ name: root }, { v: 1 });
+      },
+      focus: focusField,
+    },
+  });
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
-      if (keyDown(document.activeElement, pressOf(event), inFrontNow(), inspectorSwitch)) event.preventDefault();
+      if (keyEvent(event, document.activeElement, inFrontNow(), inspectorSwitch, pageNow(null))) event.preventDefault();
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
-  }, [route]);
+  }, [route, over, reader]);
+  // Where an action takes effect, for a key and for the palette alike
+  // (actOn of ui/keys.ts): the page's own six here, the inspector's at its
+  // switch, and every other at the screen in front. Settings' two buttons
+  // come here too, each with itself as the control that asked.
+  const dispatch = (action: KeyAction, opener: HTMLElement | null = null): void => {
+    actOn(action, inFrontNow(), inspectorSwitch, pageNow(opener));
+  };
+  // An entry of the palette is taken once the palette has gone from the
+  // page: core's record holds what was chosen, and hands it over in the
+  // effect of the drawing that drew without the palette, so that the dialog
+  // has given the focus back before anything moves it. What taking it comes
+  // to is core's (takeEntry): an action comes back here, and a chat or an
+  // item hera is asked for arrives only while the page still stands where
+  // it stood at the asking.
+  const changes = over === null ? 0 : signalOf(over.changes).value;
+  useEffect(() => {
+    const target = over === null ? null : over.due();
+    if (target === null || session === null) return;
+    void takeEntry(target, { session, act: (action) => dispatch(action), shownNow: () => standsAt(route.value, entry.value), push }).catch((error: unknown) => session.fault(error));
+  }, [over, changes]);
+  // What the page shows now, for the watch of updates (9.3): the route,
+  // whether something stands over its root, and whether any sheet is open,
+  // each read at the asking. The holder answers by this root while it stands.
+  useEffect(() => screen.fill(() => screenNow(route.value, entry.value, sheetStands(inFrontNow(), over, modalNow()))), [screen, over]);
 
   // Whether the heading of the root just gone to is owed the focus: said by a
   // click on an entry, and spent once that root's screen is drawn.
@@ -308,9 +401,16 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     headingOwedFocus.current = false;
     document.getElementById("root-title")?.focus({ preventScroll: true });
   }, [shown]);
+  // The search field that was owed the focus takes it once its route's list
+  // is drawn, and what is owed is spent either way: a field that is not
+  // there then, as under a screen that covers its list, is owed nothing
+  // later.
+  useEffect(() => {
+    const field = searchOwed.current;
+    searchOwed.current = null;
+    if (field !== null) focusField(field);
+  }, [shown]);
 
-  // The session of the pairing in force, and its stream as it now reads.
-  const session = signalOf(app.session).value;
   // The strip's Undo (S6.6): the undo of the item's screen whenever one
   // stands, which comes back to the item of the write, though a menu or the
   // filter of the list beside it is open; otherwise that of the screen in
@@ -320,6 +420,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     const taker = undoTaker(itemKeys.current, inFrontNow()?.taker ?? null);
     if (taker === null || !taker.act({ type: "undo" })) void session?.flow.undo();
   };
+  // The stream of the session in force, as it now reads.
   const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
   // The tag of the item the path names, and the arrival owed to the tag the
   // page was opened at: a link's, whose row the stream arrives at, once (the
@@ -390,6 +491,10 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // the one navigation with it, as the root's first child. Its Health entry
   // carries the count of the device's alarms that stand.
   const framed = !pairing && phase === "paired";
+  // Health and Settings take their one key, and the page's own keys act on
+  // them, only while the frame stands: on a pairing screen no key is the
+  // page's.
+  plainKeys.current = framed ? plain : null;
   // The freshness line stands once the page has started: under the list's
   // bar on a paired page, where the frame places it, and at the top of a
   // pairing screen, which places it there. In the frame it is the control
@@ -493,7 +598,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // route. It reads the app's own cells and the theme's, and is drawn with
   // or without a session, whose settings and time log its other parts are of.
   const settingsDetail = framed && shown === "settings" && (
-    <SettingsScreen app={app} session={session} theme={theme} hidden={covered.value} now={now} timeZone={timeZone} />
+    <SettingsScreen app={app} session={session} theme={theme} hidden={covered.value} now={now} timeZone={timeZone} dispatch={dispatch} />
   );
   // The inspector, while its switch is on where it is offered (inspectorDrawn
   // of core). The inspected item is the one the detail shows, else the
@@ -504,12 +609,23 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);
   const inspectedId = inspects ? selectedRow(inFront.value === null ? null : inFront.value.id, selected.value) : null;
   const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;
+  // What stands over the app in this drawing, as core's record says: the
+  // key map's sheet or the palette, and neither under the root's cover nor
+  // while a pairing screen stands in the frame's place, where the record
+  // lets go of it for good. The palette is handed the screen in front under
+  // the key map's name, whose keys' actions it lists.
+  const standing = over === null ? null : over.drawn(covered.value || !framed);
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, signalOf(app.alarms).value.length)} onGo={go} />}
       {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
+      {standing?.sheet === "keys" && <KeyMapSheet opener={standing.opener} onClose={() => void over?.shut()} />}
+      {standing?.sheet === "palette" && session !== null && (
+        <Palette session={session} screen={inFrontNow()?.screen ?? null} opener={standing.opener} now={now} timeZone={timeZone} keys={paletteKeys}
+          onChoose={(target) => void over?.choose(target)} onClose={() => void over?.shut()} />
+      )}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}
       <div class="cover" data-testid="cover" aria-hidden="true">
         <Icon name="mark" size="nav" />

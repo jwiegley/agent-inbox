@@ -180,6 +180,29 @@ describe("Settings' view (section 8)", () => {
     expect(withId(bare, "theme-setting")).toHaveLength(1);
   });
 
+  // Section 8 draws the key map and the palette as a sheet on a phone, and
+  // names no way to them without a keyboard: Settings' foot has a button for
+  // each, which hands the page's own action on with itself, the control
+  // that asked (W5's Task 27).
+  it("theFootHasAButtonForTheKeyMapAndOneForThePaletteWhereTheScreenHandsTheirHand", () => {
+    const opened: [unknown, unknown][] = [];
+    const { nodes } = viewOf(model(), { onSheet: (action, opener) => void opened.push([action, opener]) });
+    expect(ids(nodes).slice(-3)).toEqual(["export-times", "open-key-map", "open-palette"]);
+    const map = byTestId(nodes, "open-key-map"), palette = byTestId(nodes, "open-palette");
+    expect([map.tag, map.props.type, map.props.class, textOf(map), held(map)]).toEqual(["button", "button", "btn", "Key map", [undefined, undefined]]);
+    expect([palette.tag, palette.props.type, palette.props.class, textOf(palette), held(palette)]).toEqual(["button", "button", "btn", "Command palette", [undefined, undefined]]);
+    // Both stand in the foot's own setting, after the export.
+    const foot = (byTestId(nodes, "settings").children as El[]).at(-1)!;
+    expect([foot.props.class, withId(foot, "open-key-map").length, withId(foot, "open-palette").length]).toEqual(["setting", 1, 1]);
+    const first = { name: "the key map's button" }, second = { name: "the palette's button" };
+    (map.props.onClick as (event: unknown) => void)({ currentTarget: first });
+    (palette.props.onClick as (event: unknown) => void)({ currentTarget: second });
+    expect(opened).toEqual([[{ type: "keyMap" }, first], [{ type: "palette" }, second]]);
+    // Handed no hand, as while no session stands, the view draws neither.
+    const bare = viewOf(model()).nodes;
+    expect([withId(bare, "open-key-map"), withId(bare, "open-palette")]).toEqual([[], []]);
+  });
+
   it("theSlotsDrawNothingWhereTheScreenHandsNone", () => {
     for (const nothing of [false, null, undefined]) {
       const { nodes } = viewOf(model({ settings: null, roster: null, persistent: null, health: null, installed: true }), { replies: nothing, push: nothing, reload: nothing, exporting: null });
@@ -536,6 +559,13 @@ describe("Settings' screen and its push control: their wiring", () => {
     expect(push).toContain("const off = pushTurnsOff(view);");
     expect(push).not.toMatch(/\bawait\b|\.then\(|setTimeout|requestPermission|Notification\b/);
     expect([push.match(/model\.turnOn\(\)/g), push.match(/model\.turnOff\(\)/g)].map((found) => found?.length)).toEqual([1, 1]);
+  });
+
+  // The two buttons at the foot hand their action to the page's one hand for actions, with the button that asked; and there is neither while no session stands, whose record of what stands over the app they open in.
+  it("theFootsTwoButtonsHandTheirActionToThePagesOneHand", () => {
+    expect(screen).toContain("onSheet={session === null ? undefined : (action, opener) => dispatch(action, opener instanceof HTMLElement ? opener : null)}");
+    expect(screen.match(/dispatch\(/g)).toHaveLength(1);
+    expect(shell).toContain("timeZone={timeZone} dispatch={dispatch} />");
   });
 
   it("theRootDrawsSettingsOnItsRouteForTheFrameToPlace", () => {

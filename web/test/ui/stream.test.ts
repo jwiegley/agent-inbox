@@ -1486,14 +1486,16 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell.match(/addEventListener\("keydown"/g)).toHaveLength(1);
     expect(shell).toContain('document.addEventListener("keydown", down);');
     expect(shell).toContain('return () => document.removeEventListener("keydown", down);');
-    // What a press comes to, whole, is plain code (keyDown of ui/keys.ts, held by keys.test.ts): the listener reads the event and the focus for it, and keeps from the browser
+    // What an event comes to, whole, is plain code (keyEvent of ui/keys.ts, held by keys.test.ts): the listener hands it the event and the focus, and keeps from the browser
     // what it says. Which screen is in front is plain code too (frontOf): the root reads the route and the two screens' takers for it, and judges no key itself.
     // The inspector's switch goes with them (the fleet plan's ruling E31): its key is the page's, which the same function takes before any screen is handed it (inspectorKey).
-    expect(shell).toContain("if (keyDown(document.activeElement, pressOf(event), inFrontNow(), inspectorSwitch)) event.preventDefault();");
+    // And what the page itself takes of the keys goes with them (W5's ruling F8): the one reader, what stands over the app, and the page's own hands (test/ui/keySheets.test.ts).
+    expect(shell).toContain("if (keyEvent(event, document.activeElement, inFrontNow(), inspectorSwitch, pageNow(null))) event.preventDefault();");
     // The Fleet's list and the side screen on top are handed to the same function beside the two, with the screen the entry names and the layout (the fleet plan's ruling E12);
-    // and the History's list after them (W5's ruling F8).
+    // and the History's list after them, with the one taker of Health and of Settings (W5's ruling F8).
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,\n"
-      + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value }, { history: historyKeys.current });");
+      + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },\n"
+      + "    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current });");
     expect(shell).not.toMatch(/pressesControl|keyAction|keyStep\(|fieldHasFocus|sheetOpen/);
     expect(shell.match(/preventDefault\(\)/g)).toHaveLength(3);                  // the key taken or stopped, the navigation's own click, and the freshness line's
     expect(shell).toContain("layout={layout.value} keys={streamKeys}");

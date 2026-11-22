@@ -20,9 +20,17 @@
 // no screen's: the listener takes it itself (inspectorKey). The History's
 // list takes the keys of the History's route (frontOf's fifth argument),
 // each effect of a key going to the hand of what the list already does
-// (historyKey).
+// (historyKey). Health and Settings have no key of their own but Z
+// (rootTaker). And the keys that work on every screen are the page's and no
+// screen's (PageKeys): the listener reads every press through the one reader
+// that holds `G` then a letter, takes the palette, the key map, search and
+// the three lists itself (appKey), hands the key map's sheet and the palette
+// their own keys while one of them stands over the app, and leaves every key
+// to a modal dialog that no taker speaks for. An action takes effect in one
+// place, for a key and for the palette alike (actOn).
 import { SCROLL_REGION, keyAction } from "../core/app/keyMap";
-import type { KeyAction, KeyPress } from "../core/app/keyMap";
+import type { KeyAction, KeyContext, KeyPress } from "../core/app/keyMap";
+import type { AppSheet } from "../core/app/over";
 import type { Layout } from "../core/app/layout";
 import type { HistoryKeyEffect } from "../core/history/screen";
 import type { FleetKeyEffect } from "../core/side/keys";
@@ -87,7 +95,7 @@ export function pressesControl(active: { tagName: string } | null, press: KeyPre
 // key map, whether a sheet or a menu of its own is open over it, whether an
 // answer is armed on it, and, on a chat, whether its list of messages has
 // the focus, which then scrolls by the down arrow.
-export interface KeyFront { screen: "stream" | "item" | "chat" | "fleet" | "history"; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
+export interface KeyFront { screen: KeyContext["screen"]; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
 
 // What the page's listener does with a press.
 //
@@ -123,10 +131,15 @@ export type KeyStep = { type: "leave" } | { type: "stop" } | { type: "hand"; act
 // with Cmd or with Ctrl is never the control's own (pressesControl): under an
 // open sheet it is `send`, which the item's screen takes for the sheet's
 // Send, so that the press is kept from the focused letter or Cancel.
-export function keyStep(active: ActiveElement | null, press: KeyPress, front: KeyFront | null): KeyStep {
+//
+// The key map is asked through `read`: the map itself (keyAction) where none
+// is handed in, and the page's reader, which holds `G` then a letter before
+// it asks the map (KeyReader of core), where the listener hands one.
+export function keyStep(active: ActiveElement | null, press: KeyPress, front: KeyFront | null,
+  read: (press: KeyPress, context: KeyContext) => KeyAction | null = keyAction): KeyStep {
   if (press.repeat && onControl(active, press)) return { type: "stop" };
   if (front === null) return { type: "leave" };
-  const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed,
+  const action = read(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen, armed: front.armed,
     listFocused: front.listFocused === true, scrollFocused: scrollHasFocus(active) });
   if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
   return action === null ? { type: "leave" } : { type: "hand", action };
@@ -180,7 +193,7 @@ export function detailTaker(item: KeyTaker, chat: () => ChatTaker | null): KeyTa
 }
 
 // A screen that takes the keys, under the key map's name for it.
-export interface KeyFronted { screen: "stream" | "item" | "chat" | "fleet" | "history"; taker: KeyTaker }
+export interface KeyFronted { screen: KeyContext["screen"]; taker: KeyTaker }
 
 // What the root hands frontOf of the Fleet and of the screens pushed over
 // another (S11): the taker of the Fleet's list and that of the side screen
@@ -190,8 +203,24 @@ export interface SideTakers { fleet: KeyTaker | null; top: KeyTaker | null; scre
 
 // What the root hands frontOf of the roots that have a screen of their own
 // beside the stream's and the Fleet's: the taker of the History's list,
-// null while its screen does not stand.
-export interface RootTakers { history: KeyTaker | null }
+// null while its screen does not stand; and Health's and Settings', each
+// null or left out where the root hands none.
+export interface RootTakers { history: KeyTaker | null; health?: KeyTaker | null; settings?: KeyTaker | null }
+
+// The taker of a root that has no key of its own (section 8): Health's and
+// Settings', on each of which the key map has Z alone, which undoes, by
+// `undo`. Every other action is not taken, Escape among them: such a root
+// has nothing of its own to close and no way back. It says of no sheet that
+// it is open: a question that stands over such a root, the reload's or the
+// approval's, is a modal dialog of the page that the listener reads off the
+// page itself (PageKeys' `modal`).
+export function rootTaker(undo: () => void): KeyTaker {
+  return { sheetOpen: () => false, armed: () => false, act: (action) => {
+    if (action.type !== "undo") return false;
+    undo();
+    return true;
+  } };
+}
 
 // The actions that are a list's own beside a side screen: J, K, Return and O.
 const OF_THE_LIST: readonly KeyAction["type"][] = ["next", "previous", "open"];
@@ -247,6 +276,9 @@ function besideASideScreen(list: KeyTaker | null, top: KeyTaker): KeyTaker {
 // own question, the one thing that stands over it, is its own open sheet,
 // under which only Escape reaches it. On every other route it changes
 // nothing, and handed nothing of it the History's route takes no key.
+// Health and Settings are each in front on their own route, under the key
+// map's name for them, where the root hands their taker (rootTaker): nothing
+// of the page stands beside either that takes a key.
 export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null, side?: SideTakers, roots?: RootTakers): KeyFronted | null {
   const historyList = route === "history" ? roots?.history ?? null : null;
   if (side !== undefined) {
@@ -266,6 +298,10 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
   }
   if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
   if (route === "history") return historyList === null ? null : { screen: "history", taker: historyList };
+  if (route === "health" || route === "settings") {
+    const taker = roots?.[route] ?? null;
+    return taker === null ? null : { screen: route, taker };
+  }
   if (route !== "item") return null;
   if (list !== null && list.sheetOpen() && (detail === null || !detail.sheetOpen())) return { screen: "stream", taker: list };
   return detail === null ? null : { screen: detail.chat?.() === true ? "chat" : "item", taker: detail };
@@ -286,26 +322,188 @@ export function inspectorKey(inspector: InspectorSwitch): boolean {
   return true;
 }
 
+// The names of the two search fields, as their screens draw them: the Fleet's and the History's.
+export const FLEET_SEARCH = "fleet-search";
+export const HISTORY_SEARCH = "history-search";
+
+// What the page does for the six actions that are its own (section 8), each
+// hand one thing the root does.
+export interface AppHands {
+  // Opens the key map's sheet, or the command palette, over whatever screen is in front.
+  open: (sheet: AppSheet) => void;
+  // Shows one of the three lists, as a screen pushed over the one shown; and where `focus` names a field, puts the focus in it once that list is drawn.
+  show: (root: "stream" | "history" | "fleet", focus: string | null) => void;
+  // Puts the focus in the field named, where the page draws it now.
+  focus: (field: string) => void;
+}
+
+// The action `action` where it is one of the page's own six (section 8),
+// made on the route named `route` and done by the page's `hands`; it says
+// whether it was the page's. No screen takes any of them (itemKey).
+//
+// - palette, keyMap: the command palette, and the key map's sheet.
+// - search: on the Fleet's route the focus goes to the Fleet's own search;
+//   on the History's to the History's; and from anywhere else the History
+//   is shown, and its search takes the focus once it is drawn.
+// - showInbox, showRead, showFleet: the stream, the History and the Fleet.
+export function appKey(action: KeyAction, route: string, hands: AppHands): boolean {
+  switch (action.type) {
+    case "palette":
+      hands.open("palette");
+      return true;
+    case "keyMap":
+      hands.open("keys");
+      return true;
+    case "search":
+      if (route === "fleet") hands.focus(FLEET_SEARCH);
+      else if (route === "history") hands.focus(HISTORY_SEARCH);
+      else hands.show("history", HISTORY_SEARCH);
+      return true;
+    case "showInbox":
+      hands.show("stream", null);
+      return true;
+    case "showRead":
+      hands.show("history", null);
+      return true;
+    case "showFleet":
+      hands.show("fleet", null);
+      return true;
+    default:
+      return false;
+  }
+}
+
+// What the palette gives the page's key listener while it stands: its
+// highlight, moved one entry down, or up.
+export interface PaletteTaker { move: (down: boolean) => void }
+
+// What the root hands the listener of the page itself (section 8).
+export interface PageKeys {
+  // The reader of every press, which holds `G` then a letter (KeyReader of core).
+  reader: { read: (press: KeyPress, context: KeyContext) => KeyAction | null };
+  // What stands over the app, the key map's sheet or the palette (AppOver of core), read at each press; null while no pairing's session stands.
+  over: { covers: () => boolean; shut: () => boolean; readonly sheet: AppSheet | null } | null;
+  // The palette's taker, while the palette stands and has told the listener of itself; null otherwise.
+  palette: PaletteTaker | null;
+  // Whether a modal dialog stands open in the page, as the root reads it off
+  // the document at the press: a screen's own sheet, of which its taker says
+  // so too, or one that no taker speaks for, as the reload's question on
+  // Health and Settings and the approval's on the review are.
+  modal: boolean;
+  // The name of the route the page is on.
+  route: string;
+  // What the page does for its own six actions.
+  hands: AppHands;
+}
+
+// The palette's own key (section 8): with the focus in a field, which under
+// the palette is its own, the down arrow or the up arrow, with nothing held;
+// `down` or `up`, and null for any other press, for a repeat and for a key
+// of a text being composed. Return there is the field's own, which its form
+// takes.
+export function paletteArrow(active: ActiveElement | null, press: KeyPress): "down" | "up" | null {
+  if (press.repeat || press.composing || press.meta || press.ctrl || press.alt || press.shift || !fieldHasFocus(active)) return null;
+  if (press.key === "ArrowDown") return "down";
+  return press.key === "ArrowUp" ? "up" : null;
+}
+
+// What every press is read as under one of the page's own two sheets: a
+// screen under an open sheet, whatever screen is behind it.
+const UNDER_THE_PAGES_SHEET: KeyFront = { screen: "stream", sheetOpen: true, armed: false };
+
+// The listener's step for `press` while the key map's sheet or the palette
+// stands over the app, `over`: Escape, whatever is held with it, closes the
+// sheet and is kept from the browser; under the palette its arrows move its
+// highlight (paletteArrow), where the palette has told the listener of
+// itself; a repeat of Return or Space on a control is stopped, as
+// everywhere; and every other key is the sheet's own and the browser's.
+// Nothing is handed to the screen behind the sheet, and none of the page's
+// six acts. The press is read by the page's reader all the same, so that it
+// ends a wait of `G`.
+function overKey(active: ActiveElement | null, press: KeyPress, page: PageKeys, over: NonNullable<PageKeys["over"]>): boolean {
+  const step = keyStep(active, press, UNDER_THE_PAGES_SHEET, (one, context) => page.reader.read(one, context));
+  if (step.type === "stop") return true;
+  if (step.type === "hand" && step.action.type === "escape") {
+    over.shut();
+    return true;
+  }
+  const arrow = over.sheet === "palette" ? paletteArrow(active, press) : null;
+  if (arrow === null || page.palette === null) return false;
+  page.palette.move(arrow === "down");
+  return true;
+}
+
+// Where an action takes effect, for a key and for the palette alike
+// (section 8), with `front` the screen in front; it says whether the action
+// was taken. With the page handed in, `page`, the six that are the page's
+// own are done by its hands (appKey), on whatever screen. With the
+// inspector's switch handed in, `inspector`, the inspector's key is taken
+// here, before the screen in front is handed anything (inspectorKey), and
+// whether it is taken is the switch's to say alone. The screen in front is
+// then handed the key all the same: none takes it, and an item's screen notes
+// it as John's input, as it does every key (itemKey). Every other action
+// goes to the screen in front, which says whether it took it; with none in
+// front it is not taken.
+export function actOn(action: KeyAction, front: KeyFronted | null, inspector?: InspectorSwitch, page?: PageKeys): boolean {
+  if (page !== undefined && appKey(action, page.route, page.hands)) return true;
+  if (action.type === "inspector" && inspector !== undefined) {
+    const kept = inspectorKey(inspector);
+    front?.taker.act(action);
+    return kept;
+  }
+  return front !== null && front.taker.act(action);
+}
+
 // The listener's whole step for `press`, made while `active` has the focus
 // and `front` is the screen in front: what the press comes to there
 // (keyStep), read with what that screen's taker says at this press, and the
-// action handed to the taker where there is one. It says whether the press is
-// to be kept from the browser: a press that is stopped, and one the screen
-// took. With the inspector's switch handed in, `inspector`, the inspector's
-// key is taken here, before the screen in front is handed anything
-// (inspectorKey), and whether it is kept is the switch's to say alone. The
-// screen in front is then handed the key all the same: none takes it, and an
-// item's screen notes it as John's input, as it does every key (itemKey).
-// With no switch handed in, the key goes to that screen as any action does.
-export function keyDown(active: ActiveElement | null, press: KeyPress, front: KeyFronted | null, inspector?: InspectorSwitch): boolean {
+// action done where there is one (actOn). It says whether the press is to be
+// kept from the browser: a press that is stopped, and one whose action was
+// taken. With the inspector's switch handed in, `inspector`, the inspector's
+// key is the switch's; with no switch handed in, the key goes to the screen
+// in front as any action does.
+//
+// With the page handed in, `page` (section 8's keys that work on every
+// screen):
+//
+// - While the key map's sheet or the palette stands over the app, the press
+//   is that sheet's (overKey), and the screen in front is handed nothing.
+// - Else the press is read through the page's reader, so that `G` then a
+//   letter is one of the three lists.
+// - Under a modal dialog that the taker in front does not speak for
+//   (`modal`), no key is the screen's or the page's: every key is the
+//   dialog's own and the browser's, Escape among them, which is the dialog's
+//   cancel. A repeat on a control is stopped there as everywhere.
+// - The page's own six actions are done by its hands, and kept from the
+//   browser, the palette's key inside a field too.
+export function keyDown(active: ActiveElement | null, press: KeyPress, front: KeyFronted | null, inspector?: InspectorSwitch, page?: PageKeys): boolean {
+  if (page !== undefined && page.over !== null && page.over.covers()) return overKey(active, press, page, page.over);
+  const own = front !== null && front.taker.sheetOpen();
+  const foreign = page !== undefined && page.modal && !own;
   const step = keyStep(active, press, front === null ? null
-    : { screen: front.screen, sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed(), listFocused: front.taker.listFocused?.() === true });
-  if (step.type === "hand" && step.action.type === "inspector" && inspector !== undefined) {
-    const kept = inspectorKey(inspector);
-    front?.taker.act(step.action);
-    return kept;
-  }
-  return step.type === "stop" || (step.type === "hand" && front !== null && front.taker.act(step.action));
+    : { screen: front.screen, sheetOpen: own || foreign, armed: front.taker.armed(), listFocused: front.taker.listFocused?.() === true },
+  page === undefined ? keyAction : (one, context) => page.reader.read(one, context));
+  if (step.type !== "hand" || foreign) return step.type === "stop";
+  return actOn(step.action, front, inspector, page);
+}
+
+// The listener's whole reading of a `keydown` event. A key of a text being
+// composed, as an input method's keys and a dead key's are, is not read at
+// all: not by the page's reader, whose wait for `G`'s letter it would end,
+// and by no screen (the look-and-feel addendum, section 7). Any other event
+// is read as its press (pressOf, keyDown).
+export function keyEvent(event: Parameters<typeof pressOf>[0], active: ActiveElement | null, front: KeyFronted | null, inspector?: InspectorSwitch, page?: PageKeys): boolean {
+  if (event.isComposing) return false;
+  return keyDown(active, pressOf(event), front, inspector, page);
+}
+
+// Whether any sheet is open, as the watch of updates is told (the design,
+// 9.3): one of the screen's own in front, a menu of its own among them, as
+// its taker says; the key map's sheet or the palette, as the record of what
+// stands over the app says (`over`); or a modal dialog of the page that
+// neither speaks for (`modal`).
+export function sheetStands(front: KeyFronted | null, over: { covers: () => boolean } | null, modal: boolean): boolean {
+  return modal || (over !== null && over.covers()) || (front !== null && front.taker.sheetOpen());
 }
 
 // The screen the strip's Undo goes to (S6.6): the item's screen whenever one

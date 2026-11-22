@@ -632,9 +632,9 @@ describe("the app's root (3.2, 4.15)", () => {
   // The theme's controller goes to Settings' screen, which holds its setting
   // (test/ui/settings.test.ts); the frame is handed none of it.
   it("theThemeIsHandedToSettingsScreen", () => {
-    expect(shell).toContain("export function App({ app, theme, notices, now, timeZone }: AppProps) {");
+    expect(shell).toContain("export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {");
     expect(shell.match(/theme=\{theme\}/g)).toHaveLength(1);
-    expect(shell).toContain("<SettingsScreen app={app} session={session} theme={theme} hidden={covered.value} now={now} timeZone={timeZone} />");
+    expect(shell).toContain("<SettingsScreen app={app} session={session} theme={theme} hidden={covered.value} now={now} timeZone={timeZone} dispatch={dispatch} />");
     expect(readText("src/ui/Frame.tsx")).not.toMatch(/\btheme\b|ThemeSetting|ThisDevice/);
   });
 
@@ -646,7 +646,7 @@ describe("the app's root (3.2, 4.15)", () => {
     const main = readText("src/main.tsx");
     expect(main.match(/new NoticeBoard\(/g)).toHaveLength(1);
     expect(main).toMatch(/const notices = new NoticeBoard\(\{ setTimeout: [^\n]*, clearTimeout: [^\n]* \}\);\n/);
-    expect(main).toContain("render(<App app={app} theme={theme} notices={notices} now={now} timeZone={timeZone} />, root);");
+    expect(main).toContain("render(<App app={app} theme={theme} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);");
     expect(main.indexOf("new NoticeBoard(")).toBeLessThan(main.indexOf("render(<App "));
   });
 });
