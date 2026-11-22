@@ -79,6 +79,12 @@ export function makeApp(b: AppBench, over: Partial<AppEnv> = {}): InboxApp {
     channel: b.channel.port(),
     onDigestMismatch: (itemId) => { b.mismatches.push(itemId); },
     onFault: (kind) => { b.faults.push(kind); },
+    // A page with no service worker, no push and no app badge, whose reload does nothing, and that shows the stream's root.
+    worker: null,
+    pushPort: null,
+    badge: null,
+    reload: () => {},
+    screen: () => ({ route: "stream", overRoot: false, sheetOpen: false }),
     ...over,
   });
 }

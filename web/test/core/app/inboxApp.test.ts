@@ -32,6 +32,7 @@ import type { KeyStore, NewKey } from "../../../src/core/crypto/key";
 import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { SyncChange } from "../../../src/core/net/sync";
+import type { PushPort } from "../../../src/core/push";
 import { chainBroken, newDevice } from "../../../src/core/security/alarms";
 import { START } from "../../../src/core/security/audit";
 import { SecurityState } from "../../../src/core/security/state";
@@ -272,10 +273,27 @@ function closeStream(body: StreamScript): void {
   body.end();
 }
 
-// A second window of the browser: an app over a connection of its own to the same database.
-async function secondWindow(): Promise<InboxApp> {
-  return makeApp({ db: await openDb(factory) });
+// A second window of the browser: an app over a connection of its own to the same database, with `over` in place of its parts.
+async function secondWindow(over: Partial<AppEnv> = {}): Promise<InboxApp> {
+  return makeApp({ db: await openDb(factory), ...over });
 }
+
+// The browser's side of web push in a browser that holds no subscription.
+// `calls` is given each call the app and its model of push make of it, in
+// order: `current` and `unsubscribe`.
+function pushPortOf(calls: string[]): PushPort {
+  return {
+    supported: true, ios: false, standalone: false,
+    permission: () => "default",
+    requestPermission: async () => "default",
+    current: async () => { calls.push("current"); return null; },
+    subscribe: async () => { throw new Error("no test here subscribes"); },
+    unsubscribe: async () => { calls.push("unsubscribe"); },
+  };
+}
+
+// hera's answer to `GET /v1/push` while the device holds no subscription.
+const NO_PUSH: Answer = { status: 200, json: { vapid_public_key: "B" + "A".repeat(86), subscription: null } };
 
 // Brings `app` to the wait of a pairing: the link's code, the tap, hera's 202. The polls are answered by the rule in force.
 async function toConfirm(app: InboxApp): Promise<void> {
@@ -576,16 +594,22 @@ describe("revocation (5.3)", () => {
       throw new DOMException("The database refused the transaction.", "UnknownError");
     });
     f.on("GET", "/v1/sync", REVOKED);
-    const app = makeApp({ db: flaky });
+    // The app badge, as the browser's port takes it: every count it was set to.
+    const badges: number[] = [];
+    const app = makeApp({ db: flaky, badge: { set: (count) => { badges.push(count); } } });
     await app.start(true);
     await settle();
     // The wipe failed: the pairing is as it was, and the engine waits out its delay.
     expect([app.phase.get(), app.device.get()?.deviceId, app.counts.get(), app.syncState.get()]).toEqual(["paired", DEVICE, KEPT, { name: "backoff", untilMs: T0 + 1_000 }]);
     expect([(await keys.active())?.deviceId, await cache.cursor(), f.requests.length]).toEqual([DEVICE, 1001, 1]);
+    // The badge is as it was too: the cache's counts set none, and a wipe that failed clears none.
+    expect(badges).toEqual([]);
     // The next sync, which hera refuses in the same way and the device still signs, wipes again.
     await clock.advance(1_000);
     expect([f.requests.length, keyId(f.requests[1]!), app.phase.get(), app.device.get()]).toEqual([2, DEVICE + ".sig", "unpaired", null]);
     expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // The wipe that worked cleared the badge (the Swift's `badges == [1, 0]`, whose 1 is a first sync's that this case has none of).
+    expect(badges).toEqual([0]);
     await clock.advance(120_000);
     expect([f.requests.length, clock.pending]).toEqual([2, 0]);
   });
@@ -637,12 +661,16 @@ describe("revocation (5.3)", () => {
     await pairedAs(EARLIER, await generateKey());
     const later = page({ events: [itemEvent(2001, "prose-yesno")], next: 2001, head: 2001 });
     f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: PENDING }));
+    f.on("GET", "/v1/push", NO_PUSH);
     const one = makeApp();
-    const two = await secondWindow();
+    // Window two is handed the browser's side of push, and reads it once for the pairing it opens on.
+    const pushCalls: string[] = [];
+    const two = await secondWindow({ pushPort: pushPortOf(pushCalls) });
     await one.start(true);
     await two.start(true);
     await settle();
     expect([one.syncState.get(), two.syncState.get(), one.device.get()?.deviceId, two.device.get()?.deviceId]).toEqual([{ name: "live" }, { name: "live" }, EARLIER, EARLIER]);
+    expect(pushCalls).toEqual(["current"]);
 
     // In window one John pairs the browser again, and hera takes the new device.
     await one.offerCode(CODE);
@@ -665,6 +693,9 @@ describe("revocation (5.3)", () => {
     expect((await cache.read()).items.map((kept) => kept.id)).toEqual([YESNO]);
     // Window two stopped its engine, read the key again, and goes on as the later device.
     expect([two.phase.get(), two.device.get(), two.syncState.get()]).toEqual(["paired", { deviceId: DEVICE, fingerprint: GENERATOR_FINGERPRINT, bundle: BUNDLE }, { name: "live" }]);
+    // It wiped nothing, so the browser's push subscription, the later pairing's by now, was not its to end (the
+    // pre-flight ruling F17): it read push again for the device it goes on as, and asked the browser for nothing else.
+    expect([two.push.get() === null, pushCalls]).toEqual([false, ["current", "current"]]);
     expect([one.phase.get(), one.device.get()?.deviceId, one.syncState.get()]).toEqual(["paired", DEVICE, { name: "live" }]);
     expect(openStreams(DEVICE).length).toBe(2);
     // Nothing more is signed as the revoked device, and a window opened afresh is paired.
@@ -680,8 +711,11 @@ describe("revocation (5.3)", () => {
   it("aRevocationMetByTwoWindowsWipesOnceAndLeavesThePendingKey", async () => {
     await pairedAs(EARLIER, await generateKey());
     f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: PENDING }));
-    const one = makeApp();
-    const two = await secondWindow();
+    f.on("GET", "/v1/push", NO_PUSH);
+    // Each window is handed the browser's side of push: what each asked of it, in order.
+    const pushOne: string[] = [], pushTwo: string[] = [];
+    const one = makeApp({ pushPort: pushPortOf(pushOne) });
+    const two = await secondWindow({ pushPort: pushPortOf(pushTwo) });
     // Window one's stream is the first to open, and window two's the second.
     await one.start(true);
     await settle();
@@ -694,6 +728,8 @@ describe("revocation (5.3)", () => {
     await clock.advance(1_000);
     expect([two.phase.get(), two.device.get(), await keys.active(), (await keys.pending())?.deviceId]).toEqual(["unpaired", null, null, DEVICE]);
     expect(await recordCounts()).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // The window that made the wipe ended the browser's push subscription, the revoked device's (E4).
+    expect([pushOne, pushTwo]).toEqual([["current"], ["current", "unsubscribe"]]);
     // Window one reads the same revocation after it, and finds no key of that device to wipe for:
     // what the stores hold by then is not its to empty, and the pending key stays.
     await plant("settings", "kept", 1);
@@ -701,10 +737,14 @@ describe("revocation (5.3)", () => {
     await clock.advance(1_000);
     expect([one.phase.get(), one.device.get(), one.syncState.get(), one.pairing.step.get()]).toEqual(["unpaired", null, NO_STATE, WAITING]);
     expect(await recordCounts()).toEqual([1, 0, 0, 0, 0, 0, 0, 1, 0]);
+    // It made no wipe, and so ended no subscription (the pre-flight ruling F17).
+    expect([pushOne, one.push.get()]).toEqual([["current"], null]);
     // hera takes the later pairing, and window one completes it.
     f.on("GET", "/v1/sync", syncBy({ [EARLIER]: REVOKED, [DEVICE]: ONE_ITEM() }));
     await clock.advance(POLL_MS);
     expect([one.pairing.step.get(), one.phase.get(), one.device.get()?.deviceId, (await keys.active())?.deviceId]).toEqual([{ name: "paired" }, "paired", DEVICE, DEVICE]);
+    // The pairing hera took starts clean: whatever the browser still held is ended before push is read for it.
+    expect(pushOne).toEqual(["current", "unsubscribe", "current"]);
   });
 });
 
@@ -912,7 +952,11 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
 
   // K2 of the closing wave: hera took the device, and the pending record is another attempt's by then.
   it("aCommitThatFindsAnotherKeyLeavesThePairingInForceRunning", async () => {
-    const app = await liveAsEarlier();
+    const pushCalls: string[] = [];
+    f.on("GET", "/v1/push", NO_PUSH);
+    const app = await liveAsEarlier({ pushPort: pushPortOf(pushCalls) });
+    const before = app.push.get();
+    expect([before === null, pushCalls]).toEqual([false, ["current"]]);
     await toConfirm(app);
     // Another tab's tap staged its own key over the pending record.
     await keys.stage(await generateKey(), "another-tab");
@@ -924,6 +968,9 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     expect([(await keys.pending())?.flow, (await cache.read()).items.map((kept) => kept.id)]).toEqual(["another-tab", [POLL]]);
     // The stream it had was given up before the commit was tried, and a new one is open.
     expect([streams.length, streams[0]!.cancelled, streams[1]!.cancelled]).toEqual([2, true, false]);
+    // The browser's push subscription was never ended (the pre-flight ruling F17): the device is paired as it was. Push
+    // has a model again, which read the browser once more after its first sync.
+    expect([app.push.get() === null, app.push.get() === before, pushCalls]).toEqual([false, false, ["current", "current"]]);
   });
 
   // K4 of the closing wave, the reviewers' probe: John opens the pairing link a second time while the first tab waits.

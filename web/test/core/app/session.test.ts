@@ -2529,17 +2529,27 @@ describe("InboxAppContractTests.swift", () => {
     expect(await nothingStoredOrSent(purged)).toBe(true);
   });
 
-  // The chat's half. The Swift's second answer, the steward's question, is
-  // corrected by `D-n undo` of its decision, which is the history plan's.
+  // The Swift's three answers. The first is corrected by Chat opened on its
+  // item. The second, the steward's question, is corrected by `D-n undo` of
+  // the decision it led to, which goes through the session's history: the
+  // history's model is handed the session's own way of noting a correction
+  // (W5's Task 22). The third is past its ten minutes.
   it("chatOpenedAndADecisionUndoneCorrectAFullSwipeWithinTenMinutes", async () => {
     const b = await following();
+    const H3 = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
     b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    b.f.on("POST", answerOf(STQ), accepted(H3, "answer", STQ));
     b.f.on("POST", answerOf(MENU), accepted(H2, "answer", MENU));
-    for (const id of [POLL, MENU]) expect((await b.session.swipeAnswer(show(sample(id)), "1", true)).type).toBe("held");
+    for (const [id, key] of [[POLL, "1"], [STQ, "A"], [MENU, "1"]] as const) expect((await b.session.swipeAnswer(show(sample(id)), key, true)).type).toBe("held");
     await b.session.chatOpenedOn(POLL);
+    // The steward's question as it left the stream: answered A, which led to the decision D-3 (the sample history-decision's answer and reason).
+    const decided = item("history-decision");
+    const left = sample(STQ, { stream: null, state: "answered", seq: 1013, rev: 2, reason: decided.reason, answer: decided.answer });
+    b.f.on("POST", "/v1/decisions/ingest-steward/D-3/undo", accepted(H3, "undo-decision", STQ));
+    expect((await b.session.history.undoDecision(left)).type).toBe("held");
     await b.clock.advance(601_000);
     await b.session.chatOpenedOn(MENU);
-    expect(Object.fromEntries((await logged(b)).map((record) => [record.item_id, record.corrected]))).toEqual({ [POLL]: true, [MENU]: false });
+    expect(Object.fromEntries((await logged(b)).map((record) => [record.item_id, record.corrected]))).toEqual({ [POLL]: true, [STQ]: true, [MENU]: false });
   });
 
   // The web has no read of a chat that gives its line: a chat's screen is

@@ -122,6 +122,15 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     onDigestMismatch: (itemId) => console.error("C5.1: display digest differs: " + itemId),
     // A fault of the engine is written once, as an error: its kind and the error's name, and nothing hera sent.
     onFault: (kind, error) => console.error(faultReport(kind, error)),
+    // The browser's side of updates, of web push and of the app badge is not
+    // wired yet: the page runs as one with no service worker to watch, no
+    // push and no badge, whose reload does nothing, and that shows the
+    // stream's root with nothing over it.
+    worker: null,
+    pushPort: null,
+    badge: null,
+    reload: () => {},
+    screen: () => ({ route: "stream", overRoot: false, sheetOpen: false }),
   });
 
   // 5.2 step 3: the code is read and the fragment is gone from the URL, and
