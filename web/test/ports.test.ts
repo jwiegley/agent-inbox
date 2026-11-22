@@ -531,6 +531,30 @@ describe("the worker's registration, kept (9.3)", () => {
       expect(reported).toEqual(["worker not registered: SecurityError"]);
     }
   });
+
+  // Found by the end-to-end run of W5's harness: a browser in which the
+  // registration is blocked may answer `register` with nothing where it
+  // should reject, as Playwright's `serviceWorkers: "block"` does in both
+  // engines (its `register` resolves with undefined). The page then has no
+  // registration, and its worker's port must read as it does for one that
+  // was refused: nothing waits, nothing is found, and nothing throws.
+  it("aRegistrationTheBrowserAnswersWithNothingIsKeptAsNone", async () => {
+    for (const nothing of [undefined, null]) {
+      const kept = keepRegistration({ register: () => Promise.resolve(nothing) });
+      const reported: string[] = [];
+      await registerWorker(kept.container, "/sw.js", (line) => { reported.push(line); });
+      expect(await kept.registration).toBeNull();
+      expect(reported).toEqual([]);
+      const port = browserWorker(kept.registration, new TestClock(), swContainer().events);
+      if (port === null) throw new Error("a container was handed in");
+      let told = 0;
+      port.onWaiting(() => { told += 1; });
+      await settle();
+      expect([port.waiting(), told]).toEqual([false, 0]);
+      await port.update();
+      await port.activateWaiting();
+    }
+  });
 });
 
 describe("what the page hears of its worker (10.2)", () => {

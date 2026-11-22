@@ -190,9 +190,11 @@ export interface WorkerRegistration {
 // that comes back here, so that it registers as before and its report of a
 // failure stands; `registration` resolves with what the browser made of that
 // one registration, and with null for one that failed, by a rejection or by
-// a throw. Keeping registers nothing, and the promise is pending until the
-// page registers.
-export function keepRegistration(container: { register(url: string, options: { scope: string }): Promise<WorkerRegistration> }): { container: WorkerContainer; registration: Promise<WorkerRegistration | null> } {
+// a throw, and for one that the browser answered with nothing: a browser in
+// which registration is blocked may resolve where it should reject, and the
+// page then has no registration. Keeping registers nothing, and the promise
+// is pending until the page registers.
+export function keepRegistration(container: { register(url: string, options: { scope: string }): Promise<WorkerRegistration | null | undefined> }): { container: WorkerContainer; registration: Promise<WorkerRegistration | null> } {
   let keep: (registration: WorkerRegistration | null) => void = () => undefined;
   const registration = new Promise<WorkerRegistration | null>((resolve) => {
     keep = resolve;
@@ -203,7 +205,7 @@ export function keepRegistration(container: { register(url: string, options: { s
       register: async (url, options) => {
         try {
           const made = await container.register(url, options);
-          keep(made);
+          keep(made ?? null);
           return made;
         } catch (error) {
           keep(null);
