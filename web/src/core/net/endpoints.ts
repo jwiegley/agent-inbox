@@ -12,8 +12,10 @@
 // built. So is a session's id, which goes in a body and names where hera
 // opens a chat, and the id of the message shown, which a body carries (the
 // chat calls, below); and so are a session's id and a steward's name in the
-// path or the query of a call of the fleet (the fleet's calls, last). The
-// client proves each target again before it sends it (client.ts).
+// path or the query of a call of the fleet (the fleet's calls), and a
+// steward's name and a decision in the path of the decision's undo (the
+// history's calls, last). The client proves each target again before it
+// sends it (client.ts).
 //
 // The digest that a body carries is the one the page computed from what it
 // showed (the design, 7.6). Its key on the wire is spelt in this file alone,
@@ -25,7 +27,9 @@ import { decodeMessagesPage } from "../wire/chat";
 import type { MessagesPage } from "../wire/chat";
 import { decodeFleetSnapshot, decodePane, decodeSessionDetail, decodeSessionsRead, decodeStewardDetail } from "../wire/fleet";
 import type { FleetSnapshot, PaneResponse, SessionDetail, SessionsRead, StewardDetail } from "../wire/fleet";
-import { isAgentMessageId, isItemId, isSessionId, isStewardName, isTag, isUuid } from "../wire/ids";
+import { decodeHistory } from "../wire/history";
+import type { HistoryResponse } from "../wire/history";
+import { isAgentMessageId, isDecision, isItemId, isSessionId, isStewardName, isTag, isUuid } from "../wire/ids";
 import { isChatId } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
@@ -628,6 +632,59 @@ export function typeDigest(name: string, holdMs: number): Endpoint<HoldAccepted>
     path: "/v1/stewards/" + stewardNameOf(name) + "/digest",
     query: [],
     body: { hold_ms: holdMs },
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeHoldAccepted(answer),
+  };
+}
+
+// The history's calls (C3.2's page of the history and its search; C3.4's
+// undo of a steward's decision).
+
+// The most items one page of the history carries (C3.2).
+const HISTORY_LIMIT = 200;
+
+// `GET /v1/history` (C3.2): a page of the items out of the stream, newest
+// first, and with `q` those that hera finds for it. The query names `since`,
+// `q`, `limit` and `cursor` in that order, each only when it is given: with
+// no `since` the page reaches back to the oldest item hera keeps, with no
+// `limit` hera gives its own, and `cursor` is the `next_cursor` of the page
+// before. `q` is what John typed, which goes nowhere but into this query,
+// encoded there byte by byte (crypto/query.ts). Its answer is read part by
+// part, so that an item which cannot be read costs no other.
+export function history(q: { since?: string; q?: string; limit?: number; cursor?: string }): Endpoint<HistoryResponse> {
+  if (q.limit !== undefined && !(Number.isInteger(q.limit) && q.limit >= 1 && q.limit <= HISTORY_LIMIT))
+    throw new RangeError("1 to " + HISTORY_LIMIT + " items are read at once");
+  const query: QueryItem[] = [];
+  if (q.since !== undefined) query.push(["since", q.since]);
+  if (q.q !== undefined) query.push(["q", q.q]);
+  if (q.limit !== undefined) query.push(["limit", String(q.limit)]);
+  if (q.cursor !== undefined) query.push(["cursor", q.cursor]);
+  return {
+    method: "GET",
+    path: "/v1/history",
+    query,
+    body: null,
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeHistory(answer),
+    byParts: true,
+  };
+}
+
+// `POST /v1/decisions/{steward}/{decision}/undo` (C3.4): the undo of a
+// steward's decision, which John has confirmed, and which has hera type
+// `D-n undo` into the steward's session once the hold ends. A held write,
+// whose 202 says where the hold ends; it names no answer and no message, so
+// it signs under no id of its own. The decision is C0.5's, D- and its
+// number, or the call is refused.
+export function undoDecision(steward: string, decision: string, holdMs: number): Endpoint<HoldAccepted> {
+  if (!isDecision(decision)) throw new RangeError("a decision out of form");
+  return {
+    method: "POST",
+    path: "/v1/decisions/" + stewardNameOf(steward) + "/" + decision + "/undo",
+    query: [],
+    body: { confirmed: true, hold_ms: holdMs },
     signWith: "sig",
     journal: null,
     decode: (answer) => decodeHoldAccepted(answer),

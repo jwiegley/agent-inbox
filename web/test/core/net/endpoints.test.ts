@@ -5,20 +5,23 @@
 // test's name is that test translated, from the file its block names; the
 // others are this client's own. The fleet's six calls have their own cases in
 // fleetEndpoints.test.ts and, here, their rows in the Swift's table of every
-// call. No test reaches a network: where a call is made, fetch is the
-// scripted stand-in.
+// call. The history's read and the decision's undo (C3.2, C3.4) have a block
+// of their own and their rows in that table. No test reaches a network:
+// where a call is made, fetch is the scripted stand-in.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import * as endpoints from "../../../src/core/net/endpoints";
 import {
-  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, cancelHold, chatDone, chatMessages, drop, fleet, heldChat, heldChatBody, markRead, markReadBatch, more,
-  openChat, openItems, pair, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, sessionDetail, sessionsRead,
-  startChat, stewardDetail, stream, sync, typeDigest,
+  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, cancelHold, chatDone, chatMessages, drop, fleet, heldChat, heldChatBody, history, markRead, markReadBatch,
+  more, openChat, openItems, pair, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, sessionDetail,
+  sessionsRead, startChat, stewardDetail, stream, sync, typeDigest, undoDecision,
 } from "../../../src/core/net/endpoints";
 import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src/core/net/endpoints";
+import { DecodeError } from "../../../src/core/wire/decode";
 import { utf8 } from "../../../src/core/wire/hex";
+import { decodeHistory } from "../../../src/core/wire/history";
 import { isAgentMessageId } from "../../../src/core/wire/ids";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -330,6 +333,103 @@ describe("the five chat calls (C3.2, C3.4)", () => {
   });
 });
 
+describe("the history's read and the decision's undo (C3.2, C3.4)", () => {
+  it("theHistorysCallCarriesOnlyWhatItIsGiven", () => {
+    expect([history({}).method, history({}).path, history({}).query, history({}).journal]).toEqual(["GET", "/v1/history", [], null]);
+    expect(history({ q: 'fix: 50% of "tests" & more', limit: 200, cursor: "c1" }).query).toEqual([["q", 'fix: 50% of "tests" & more'], ["limit", "200"], ["cursor", "c1"]]);
+    expect(() => history({ limit: 201 })).toThrow(RangeError);
+  });
+
+  it("aDecisionsUndoIsConfirmedAndHeld", () => {
+    const e = undoDecision("nix-steward", "D-3", 3000);
+    expect([e.method, e.path, e.body, e.signWith, e.journal]).toEqual(["POST", "/v1/decisions/nix-steward/D-3/undo", { confirmed: true, hold_ms: 3000 }, "sig", null]);
+    for (const bad of ["D-0", "D-03", "d-3", "D-3/../x", "D-1234567"]) expect(() => undoDecision("nix-steward", bad, 0), bad).toThrow(RangeError);
+    expect(() => undoDecision("nix", "D-3", 0)).toThrow(RangeError);
+  });
+
+  it("theHistorysQueryGoesInTheOrderSinceQLimitCursorWhateverTheOrderGiven", () => {
+    const all = history({ cursor: "c/1", limit: 1, q: "retry gpu-7", since: "2026-10-08T22:20:05.123Z" });
+    expect(all.query).toEqual([["since", "2026-10-08T22:20:05.123Z"], ["q", "retry gpu-7"], ["limit", "1"], ["cursor", "c/1"]]);
+    expect([all.body, all.signWith, all.journal]).toEqual([null, "sig", null]);
+    // What John typed is signed and sent as its bytes, each one outside C4.2's set encoded: nothing of it can end the value or add a pair.
+    expect(encodeQuery(history({ q: 'fix: 50% of "tests" & more', limit: 200, cursor: "c1" }).query))
+      .toBe("q=fix:%2050%25%20of%20%22tests%22%20%26%20more&limit=200&cursor=c1");
+    // A part that is not given is not named, alone or beside the others.
+    expect(history({ since: "2026-10-08T22:20:05.123Z" }).query).toEqual([["since", "2026-10-08T22:20:05.123Z"]]);
+    expect(history({ cursor: "c1" }).query).toEqual([["cursor", "c1"]]);
+  });
+
+  it("aHistoryPageIsOfOneToTwoHundredItems", () => {
+    expect([history({ limit: 1 }).query, history({ limit: 200 }).query]).toEqual([[["limit", "1"]], [["limit", "200"]]]);
+    for (const bad of [0, 201, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(outOfForm(() => history({ limit: bad })).message, String(bad)).toBe("1 to 200 items are read at once");
+  });
+
+  it("nothingOutOfFormReachesTheUndosPath", () => {
+    for (const bad of ["D-0", "D-03", "d-3", "D-3/../x", "D-1234567", "", "D-", "D-3 ", "D-3\n", "3", "D-3?x=1", "%44-3"]) {
+      const error = outOfForm(() => undoDecision("nix-steward", bad, 0));
+      // The error says what was out of form and holds nothing of it.
+      expect(error.message, JSON.stringify(bad)).toBe("a decision out of form");
+    }
+    for (const bad of ["nix", "", "Nix-steward", "nix-steward/..", "nix-steward\n", "../nix-steward", "nix-steward?x=1"])
+      expect(outOfForm(() => undoDecision(bad, "D-3", 0)).message, JSON.stringify(bad)).toBe("a steward name out of form");
+    // Each decision of C0.5's form, and each steward's name, goes into the path as it is.
+    expect([undoDecision("conductor-nix-steward", "D-1", 0).path, undoDecision("a-steward", "D-999999", 10000).path])
+      .toEqual(["/v1/decisions/conductor-nix-steward/D-1/undo", "/v1/decisions/a-steward/D-999999/undo"]);
+    expect(text(undoDecision("nix-steward", "D-3", 0))).toBe('{"confirmed":true,"hold_ms":0}');
+  });
+
+  it("eachOfTheTwoReadsItsOwnAnswer", () => {
+    const decision = decodeItem(parseJson(fixture("history-decision"))), read = decodeItem(parseJson(fixture("history-read")));
+    const pageOf = (next: string) => parseJson('{"items": [' + fixture("history-decision") + ', {"id": 7}, ' + fixture("history-read") + '], "next_cursor": '
+      + next + ', "head": 1043}');
+    // An item of a page that cannot be read is null in its place, and costs the others nothing.
+    expect(history({}).decode(pageOf('"c1"'))).toEqual({ items: [decision, null, read], next_cursor: "c1", head: 1043 });
+    expect(history({}).decode(pageOf("null"))).toEqual({ items: [decision, null, read], next_cursor: null, head: 1043 });
+    expect(history({}).decode({ items: [], next_cursor: null, head: 0 })).toEqual({ items: [], next_cursor: null, head: 0 });
+    // A page is read part by part; the undo's 202 is one object, checked whole.
+    expect([history({}).byParts, undoDecision("nix-steward", "D-3", 0).byParts]).toEqual([true, undefined]);
+    const accepted = parseJson('{"hold_id": "' + HOLD + '", "due_at": "2026-11-07T22:20:08.123Z", "op": "undo_decision", "target": "stq:nix-steward:nix-3", '
+      + '"answer_id": null, "message_id": null, "replayed": false}');
+    expect(undoDecision("nix-steward", "D-3", 3000).decode(accepted)).toEqual({ hold_id: HOLD, due_at: "2026-11-07T22:20:08.123Z", op: "undo_decision",
+      target: "stq:nix-steward:nix-3", answer_id: null, message_id: null, replayed: false, receipt: null, chat_id: null });
+  });
+
+  it("aPageThatIsNoPageIsRefusedByItsPlaceAndNeverByItsValue", () => {
+    const refused = (raw: JsonValue): string => {
+      try {
+        decodeHistory(raw);
+      } catch (error) {
+        if (error instanceof DecodeError) return error.message;
+        throw error;
+      }
+      throw new Error("it was read");
+    };
+    expect(refused({ next_cursor: null, head: 1 })).toBe("keyNotFound at items");
+    expect(refused({ items: "SECRET", next_cursor: null, head: 1 })).toBe("typeMismatch at items");
+    expect(refused({ items: [], next_cursor: 7, head: 1 })).toBe("typeMismatch at next_cursor");
+    expect(refused({ items: [], next_cursor: null })).toBe("keyNotFound at head");
+    expect(refused({ items: [], next_cursor: null, head: -1 })).toBe("dataCorrupted at head");
+    // The top of the document has no place to name: the kind stands alone.
+    expect(refused(["SECRET"])).toBe("typeMismatch");
+    // A page that names no next cursor is the last one, as one whose cursor is null.
+    expect(decodeHistory({ items: [], head: 4 })).toEqual({ items: [], next_cursor: null, head: 4 });
+  });
+
+  it("aTornItemOfAHistoryPageCostsTheCallNothingElse", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout });
+    const torn = JSON.stringify({ ...(parseJson(fixture("history-read")) as object), ask: "cut \ud83d" });
+    f.on("GET", "/v1/history", { status: 200, text: '{"items": [' + torn + ", " + fixture("history-decision") + '], "next_cursor": "c2", "head": 1043}' });
+    const page = await client.call(history({ q: 'fix: 50% of "tests" & more', limit: 200, cursor: "c1" }));
+    expect([page.items.map((item) => item?.id ?? null), page.next_cursor, page.head]).toEqual([[null, "stq:nix-steward:nix-3"], "c2", 1043]);
+    // The query as it was signed and sent.
+    expect(f.requests[0]?.query).toBe("q=fix:%2050%25%20of%20%22tests%22%20%26%20more&limit=200&cursor=c1");
+  });
+});
+
 describe("WireModelsTests.swift", () => {
   it("answerBodyIsS1", () => {
     const bytes = canonicalBytes(answer(POLL, s1, ANSWER_ID).body);
@@ -465,6 +565,8 @@ describe("GatewayClientContractTests.swift", () => {
   // id is of, where the Swift has a kind `resend`. Of the fleet's calls the
   // Swift's table has the Digest, the snapshot and the pane; the rows of the
   // on-screen read, a session's detail and a steward's are this client's own.
+  // Since W5's Task 9 the Swift's two rows of the history and its row of the
+  // decision's undo are here as well.
   it("everyCallOfC31", () => {
     const digest = "a".repeat(64);
     const MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", RESEND_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
@@ -507,6 +609,10 @@ describe("GatewayClientContractTests.swift", () => {
       [shape(sessionsRead(["7f6e5d4c-1794002400", "48d63b54-1793914207"])), "GET /v1/sessions?ids=7f6e5d4c-1794002400,48d63b54-1793914207 sig"],
       [shape(sessionDetail("48d63b54-1793914207")), "GET /v1/sessions/48d63b54-1793914207 sig"],
       [shape(stewardDetail("nix-steward", true)), "GET /v1/stewards/nix-steward?digest=1 sig"],
+      [shape(history({ since: "2026-10-08T22:20:05.123Z", q: "retry gpu-7", limit: 200, cursor: "c/1" })),
+        "GET /v1/history?since=2026-10-08T22:20:05.123Z&q=retry%20gpu-7&limit=200&cursor=c%2F1 sig"],
+      [shape(history({ since: "2026-10-08T22:20:05.123Z" })), "GET /v1/history?since=2026-10-08T22:20:05.123Z sig"],
+      [shape(undoDecision("nix-steward", "D-3", 3000)), 'POST /v1/decisions/nix-steward/D-3/undo {"confirmed":true,"hold_ms":3000} sig'],
     ];
     for (const [made, expected] of calls) expect(made).toBe(expected);
   });
@@ -548,6 +654,8 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     stewardDetail: () => stewardDetail("nix-steward", false),
     pane: () => pane("48d63b54-1793914207"),
     typeDigest: () => typeDigest("nix-steward", 3000),
+    history: () => history({ since: "2026-10-08T22:20:05.123Z", q: "retry gpu-7", limit: 200, cursor: "c/1" }),
+    undoDecision: () => undoDecision("nix-steward", "D-3", 3000),
   };
 
   // The id of its own a body names, and what it is journalled as (C0.5): an
