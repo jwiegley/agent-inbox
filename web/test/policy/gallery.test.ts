@@ -387,6 +387,32 @@ describe("the gallery's states", () => {
       "menu", "msg", "nav", "notice", "pane", "panel", "pill", "quote", "replies", "root-heading", "row", "run-head", "seg", "sheet", "strip", "table", "tag", "time"]);
   });
 
+  // The freshness line's states (4.10): on a paired page the whole line is
+  // the control that opens Health, one anchor to Health's own path, and its
+  // states are drawn so, by the app's own component, the frame's line among
+  // them; the line of a browser that is not paired opens nothing. The alarms'
+  // segment follows the first after the lines' own joint, and the line says
+  // its count.
+  it("theStatesOfTheFreshnessLineAreTheControlOnAPairedPage", () => {
+    const ids = STATES.filter((s) => s.component === "freshness").map((s) => s.id);
+    expect(ids).toEqual(["freshness-live", "freshness-offline", "freshness-unpaired", "freshness-alarm"]);
+    const line = (id: string): El => {
+      const found = all(drawn(id), (el) => hasClass(el, "freshness"));
+      expect(found, id).toHaveLength(1);
+      return found[0]!;
+    };
+    for (const id of ["freshness-live", "freshness-offline", "freshness-alarm", "frame-one-pane"])
+      expect([line(id).tag, line(id).props.href, typeof line(id).props.onClick], id).toEqual(["a", "/health", "function"]);
+    expect([line("freshness-unpaired").tag, "href" in line("freshness-unpaired").props, "onClick" in line("freshness-unpaired").props]).toEqual(["div", false, false]);
+    // A click on the gallery's line goes nowhere: the gallery has one page.
+    let prevented = 0;
+    (line("freshness-live").props.onClick as (event: unknown) => void)({ preventDefault: () => void (prevented += 1) });
+    expect(prevented).toBe(1);
+    const alarm = line("freshness-alarm");
+    expect([alarm.props["data-state"], alarm.props["data-alarms"], textOf(alarm)]).toEqual(["live", 2, "Live \u00B7 synced 4 s ago \u00B7 2 alarms"]);
+    expect((alarm.children as El[]).map((child) => [child.props.class, child.props["data-kind"]])).toEqual([["freshness-dot", undefined], ["freshness-seg", undefined], ["freshness-seg", "alarm"]]);
+  });
+
   // The states of rows and run headings (4.3), tables (4.8), messages (4.13),
   // the pane and its pill (4.14), a key (7), the empty line and loading
   // (4.15), a time (5), the kept focus and the hostile text, each by its id,

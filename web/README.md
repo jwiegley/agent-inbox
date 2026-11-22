@@ -112,8 +112,13 @@ finds no fault in it (WebKit's driver offers no such reading).
 What the page is at this point: the shell. It makes the Trusted Types policy
 first, opens its database, pairs (from the link's fragment, or from the link
 or the code pasted into the unpaired screen's field), syncs while it is
-visible, and shows the freshness line and, under Settings, the block of this
-device: its id, its key's fingerprint, the storage line and the build. The
+visible, and shows the freshness line and, at the foot of Health, the block of
+this device: its id, its key's fingerprint, the storage line and the build
+(Settings shows the same block until its own screen is built). On a paired
+page the whole freshness line is the control that opens Health, one anchor to
+Health's path as tall as a control, with the count of the device's alarms
+that stand in `data-alarms` and `ready` or `current` in `data-update`; on a
+pairing screen it is a plain line and opens nothing. The
 frame has its three layouts by the window's width and its five entries. Since
 W2 the stream fills its list and an item's screen its detail (below, "W2: what
 is built"); the other roots' panes are empty until their plans. Once it has

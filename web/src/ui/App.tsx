@@ -30,14 +30,17 @@
 // row, for the frame to place as a fourth pane, and says so on the root, by
 // which the sheet gives that pane its column. On the History's route it
 // draws the History's list, for the frame to place, and hands the key
-// listener that list's taker.
+// listener that list's taker. On Health's route it draws Health's screen,
+// for the frame to place; it hands the navigation the count of the device's
+// alarms that stand, which the Health entry's badge carries; and on a paired
+// page it follows a click on the freshness line to Health.
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
-import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
+import { badges, focusesHeading, plainClick, rootOf, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
 import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../core/app/routes";
 import type { HistoryState, Route } from "../core/app/routes";
@@ -57,6 +60,7 @@ import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
 import { Nav } from "./Nav";
 import { signalOf } from "./cells";
+import { HealthScreen } from "./health/HealthScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
@@ -275,10 +279,18 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // A click on an entry of the navigation.
   const go = (root: Root, event: MouseEvent): void => {
     // Any other click is the browser's own: a new tab or a new window (7.8).
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!plainClick(event)) return;
     event.preventDefault();
     headingOwedFocus.current = focusesHeading(layout.value, rootOf(route.value.name), root);
     navigate({ name: root });
+  };
+  // A click on the freshness line of a paired page (C10.2): Health is pushed,
+  // with no load, as a screen is pushed over the one shown. Any other click
+  // is the browser's own, as on an entry of the navigation.
+  const openHealth = (event: MouseEvent): void => {
+    if (!plainClick(event)) return;
+    event.preventDefault();
+    push({ name: "health" }, { v: 1 });
   };
   // On a change of root at 700 CSS pixels or wider the focus goes to the
   // screen's heading, without scrolling to it (the look's addendum, 3.1). The
@@ -369,13 +381,15 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // page from a code's offer to the end of its attempt.
   const pairing = phase === "unpaired" || step.name === "ready" || step.name === "posting" || step.name === "confirm";
   // The frame is drawn on a paired page with no pairing screen in front, and
-  // the one navigation with it, as the root's first child. The alarms' count
-  // is 0 until the device alarms are built and hand their own.
+  // the one navigation with it, as the root's first child. Its Health entry
+  // carries the count of the device's alarms that stand.
   const framed = !pairing && phase === "paired";
   // The freshness line stands once the page has started: under the list's
   // bar on a paired page, where the frame places it, and at the top of a
-  // pairing screen, which places it there.
-  const freshness = phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} />;
+  // pairing screen, which places it there. In the frame it is the control
+  // that opens Health; on a pairing screen, which can stand over a paired
+  // page too, it opens nothing.
+  const freshness = phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={framed ? openHealth : undefined} />;
   // A pairing that failed on a paired page leaves the page as it was, with
   // the failure's line pinned in the list, where the frame places it: the
   // root's grid has no place for a line of its own.
@@ -456,6 +470,12 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const historyList = framed && session !== null && shown === "history" && (
     <HistoryScreen session={session} layout={layout.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} onBack={back} keys={historyKeys} />
   );
+  // Health's screen, which the frame places in the detail on Health's
+  // route. It reads the app's own cells, and is drawn with or without a
+  // session; its `Review router` pushes the review over it.
+  const healthDetail = framed && shown === "health" && (
+    <HealthScreen app={app} session={session} hidden={covered.value} now={now} timeZone={timeZone} push={push} />
+  );
   // The inspector, while its switch is on where it is offered (inspectorDrawn
   // of core). The inspected item is the one the detail shows, else the
   // stream's selected row's, by the rule that marks one row of the stream as
@@ -467,8 +487,8 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"}>
-      {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
+      {framed && <Nav current={rootOf(shown)} badges={badges(counts, signalOf(app.alarms).value.length)} onGo={go} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}

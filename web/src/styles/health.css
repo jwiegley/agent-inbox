@@ -1,0 +1,86 @@
+/* Health's own sheet (the design, section 8; the look-and-feel addendum,
+   4.3, 4.4 and 12.2): where the parts of Health's screen stand. How a card,
+   a label, a quote, a quiet line, a button and the mono face look is
+   base.css's, on the tokens: nothing here names a colour, a size of type or
+   a corner, and nothing is fetched. A control's least size (.btn) is
+   base.css's too.
+
+   The screen stands in the detail's pane, which is the one pane under 700
+   CSS pixels: so it is written for one column first, a row's label over its
+   value, and from 700 the label stands beside the value. */
+
+/* The screen: its parts one under another, clear of the pane's edges and no
+   wider than a column of reading; a long word breaks where it must. */
+.health {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--s-5);
+  max-width: var(--w-read);
+  padding: var(--s-5) var(--s-6);
+  overflow-wrap: anywhere;
+}
+
+/* The head: the freshness line whole, which wraps and is never cut, then
+   when hera's snapshot was made, then Reload, each at the start of its own
+   line. */
+.health-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  row-gap: var(--s-3);
+}
+
+/* The alarms: one under another, under their heading. */
+.health-alarm-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--s-4);
+  margin-top: var(--s-3);
+}
+
+/* An alarm: its line, since when, and its Acknowledge, one under another,
+   each at the start of its own line. */
+.health-alarm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  row-gap: var(--s-3);
+}
+
+/* A row of a section: its label over its value, and its note under them. A
+   row that is a line by itself has the row to itself. */
+.health-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.health-note {
+  margin-top: var(--s-2);
+}
+
+/* `Review router`: at the start of its own line, in the router copy's
+   section and alone where the snapshot has none. */
+.health-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+/* From 700 the label stands beside its value, in a column of one width
+   through every section; a note stands under the value, and a row that is a
+   line by itself keeps the whole row. */
+@media (min-width: 700px) {
+  .health-row {
+    grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
+    column-gap: var(--s-5);
+    align-items: baseline;
+  }
+
+  .health-row > .health-value:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .health-row > .health-note {
+    grid-column: 2;
+  }
+}

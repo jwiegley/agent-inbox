@@ -476,13 +476,14 @@ describe("the freshness line (4.10)", () => {
   });
 
   // The line that ticks draws through the one above, with the words core/
-  // gives it: the first segment's, and after it every other segment the
-  // gateway's health and counts give, the device's alarms being none yet,
-  // and no update ready (W5's Task 24 hands both).
+  // gives it: the first segment's, and after it every other segment: the
+  // device's alarms that stand, what the gateway's health and counts give,
+  // and that an update is ready (test/ui/health.test.ts holds what it hands
+  // of the alarms, the update and the way to Health).
   it("theTickingLineDrawsTheSameParts", () => {
     const text = readText("src/ui/FreshnessLine.tsx");
-    expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)} />");
-    expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms: 0, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, updateReady: false, nowMs: at\.value, timeZone,\n\s+\}\);/);
+    expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)}\n");
+    expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, updateReady: updateIsReady\(update\), nowMs: at\.value, timeZone,\n\s+\}\);/);
   });
 });
 
@@ -657,7 +658,7 @@ describe("the app's root (3.2, 4.15)", () => {
   // The freshness line is the frame's on a paired page, and the pairing
   // screen's otherwise, which places it at its top: once, wherever it is.
   it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
-    expect(shell).toContain("<Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />");
+    expect(shell).toContain("<Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />");
     expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
     expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
     expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);

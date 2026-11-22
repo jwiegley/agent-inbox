@@ -275,6 +275,8 @@ describe("base.css", () => {
     });
     expectDecls(base, ".root-title-rest", { "font-size": "var(--fs-3)", "font-weight": "400", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
     expectDecls(base, ".freshness", { "flex": "none", "font-size": "var(--fs-2)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    // On a paired page the whole line is the control that opens Health, an anchor (4.10; the pre-flight's F10): as tall as a control, and not underlined.
+    expectDecls(base, ".freshness", { "min-height": "2.75rem", "text-decoration": "none" });
     expectDecls(base, ".freshness-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "border": "1px solid var(--attention)" });
     expectDecls(base, '.freshness[data-state="live"] .freshness-dot', { "background-color": "var(--ok)", "border-color": "var(--ok)" });
     expectDecls(base, '.freshness:not([data-state="live"])', { "color": "var(--attention)" });
@@ -681,10 +683,10 @@ describe("base.css", () => {
     // Whatever scrolls in the chat's sheet keeps its scroll to itself, as in the base.
     for (const rule of rules(chat).filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
-    // The chat's sheet, the stream's, the item's, the Fleet's and the History's stand on the tokens and the base: each is imported after them, and before the app.
+    // The chat's sheet, the stream's, the item's, the Fleet's, the History's and Health's stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
     expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css",
-      "./styles/side.css", "./styles/history.css"]);
+      "./styles/side.css", "./styles/history.css", "./styles/health.css"]);
   });
 
   // The chat's screen (the pre-flight's D5): its list holds controls that

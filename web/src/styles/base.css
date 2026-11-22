@@ -521,17 +521,22 @@ time {
 /* The freshness line (4.10): one line under the list's bar, its words after
    a dot. The dot is solid while the state is live; in every other state it
    is a ring, and the line is in the attention colour with its own words: a
-   shape and a word, and not a colour alone. */
+   shape and a word, and not a colour alone. On a paired page the whole line
+   is the control that opens Health, an anchor: so it is as tall as a
+   control, and its words are not underlined, being a status and no link in
+   a text. */
 .freshness {
   flex: none;
   display: flex;
   align-items: center;
+  min-height: 2.75rem;
   gap: var(--s-3);
   padding-block: var(--s-2);
   padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
   font-size: var(--fs-2);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+  text-decoration: none;
 }
 
 .freshness-dot {

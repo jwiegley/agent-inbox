@@ -1,0 +1,471 @@
+// What Health's screen draws (the design, section 8, 5.5 and 9.3; C10.1,
+// C10.2; the look-and-feel addendum, 4.3, 4.4 and 4.10): the freshness line
+// whole, the time of hera's snapshot, the device's alarms first, each with
+// its Acknowledge, one section for each block of the snapshot with its rows,
+// `Review router`, Reload and its question, and this device at the foot;
+// the freshness line as the control that opens Health, with its count of
+// alarms and whether an update is ready; and where the frame places the
+// screen. Vitest runs without a DOM: each component here is a function of
+// its props that calls no hook, drawn through test/support/vnode.ts, over
+// the screen core makes of the wire's samples. The screen itself and the
+// Reload keep effects, and no test here can mount them: what they decide is
+// core's (test/core/health/controls.test.ts, test/core/health/screen.test.ts),
+// and what is read from their text is wiring. What needs a browser is the
+// end-to-end tests'.
+//
+// The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
+// in Los Angeles. Every character outside ASCII is written as its escape: the
+// middle dot is "\u00B7".
+import { h } from "preact";
+import { describe, expect, it } from "vitest";
+import type { InboxApp } from "../../src/core/app/inboxApp";
+import type { Layout } from "../../src/core/app/layout";
+import type { Route } from "../../src/core/app/routes";
+import type { ThemeController } from "../../src/core/app/theme";
+import type { ReloadQuestion } from "../../src/core/health/controls";
+import { healthScreen } from "../../src/core/health/screen";
+import type { HealthScreen as HealthScreenModel } from "../../src/core/health/screen";
+import { NoticeBoard } from "../../src/core/notice";
+import { chainBroken, stranger } from "../../src/core/security/alarms";
+import type { DeviceAlarm } from "../../src/core/security/alarms";
+import { fleetSourceFailure } from "../../src/core/side/header";
+import { freshnessParts, freshnessSegments, freshnessText } from "../../src/core/stream/freshness";
+import type { Health } from "../../src/core/wire/health";
+import { decodeHealth } from "../../src/core/wire/health";
+import { parseJson } from "../../src/core/wire/json";
+import { Frame } from "../../src/ui/Frame";
+import { Freshness } from "../../src/ui/FreshnessLine";
+import { Alarms } from "../../src/ui/health/Alarms";
+import { HealthView } from "../../src/ui/health/HealthScreen";
+import type { HealthViewProps } from "../../src/ui/health/HealthScreen";
+import { Reload, ReloadConfirm } from "../../src/ui/health/Reload";
+import { Sheet } from "../../src/ui/item/Sheet";
+import { TestClock } from "../support/clock";
+import { decl, expectDecls, rules } from "../support/css";
+import { T0 } from "../support/keys";
+import { fixture, readText } from "../support/node";
+import { CONNECTION, COUNTS, HEALTH } from "../support/session";
+import { all, byTestId, expand, textOf } from "../support/vnode";
+import type { El, Node } from "../support/vnode";
+
+const LA = "America/Los_Angeles";
+const AT = "2026-11-07T22:02:00.000Z";
+const TWO: DeviceAlarm[] = [chainBroken(41, AT), stranger("a-1", "phone", "2026-11-06T22:02:00.000Z")];
+
+// The screen core makes of `health` at T0 in Los Angeles, with `alarms` standing.
+function model(health: Health | null, alarms: readonly DeviceAlarm[] = [], updateReady: boolean = false): HealthScreenModel {
+  return healthScreen({ state: "live", connection: CONNECTION, health, counts: COUNTS, alarms, updateReady, nowMs: T0, timeZone: LA });
+}
+
+// Every element whose `data-testid` is `id`.
+function withId(nodes: Node[] | El, id: string): El[] {
+  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
+}
+
+// The test ids of `nodes`, in document order.
+const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]));
+
+// Whether a control is held: disabled, and saying that it is busy.
+const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
+
+// What the view's hands were handed.
+interface Noted { acks: [string, number][]; reviews: number }
+
+// The view of `screen`, drawn, with what its hands were handed noted.
+function viewOf(screen: HealthScreenModel, more: Partial<HealthViewProps> = {}): { nodes: El[]; noted: Noted } {
+  const noted: Noted = { acks: [], reviews: 0 };
+  const nodes = expand(HealthView({ screen, waits: () => false, onAck: (id, clicks) => void noted.acks.push([id, clicks]), onReview: () => void (noted.reviews += 1), ...more })) as El[];
+  return { nodes, noted };
+}
+
+describe("the device's alarms (5.5; the addendum, 4.4)", () => {
+  it("withNoAlarmThereIsNoSection", () => {
+    expect(expand(Alarms({ alarms: [], waits: () => false, onAck: () => undefined }))).toEqual([]);
+  });
+
+  it("eachAlarmIsAQuoteInTheDangersToneWithItsLineSinceWhenAndAcknowledge", () => {
+    const acks: [string, number][] = [];
+    const drawn = expand(Alarms({ alarms: model(HEALTH, TWO).alarms, waits: () => false, onAck: (id, clicks) => void acks.push([id, clicks]) })) as El[];
+    const section = byTestId(drawn, "alarms");
+    expect([section.tag, drawn.length]).toEqual(["section", 1]);
+    // Under the heading `Alarms`, in the label style.
+    const [heading] = all([section], (el) => el.tag === "h2");
+    expect([heading!.props.class, textOf(heading!)]).toEqual(["label", "Alarms"]);
+    const alarms = withId(section, "alarm");
+    expect(alarms.map((alarm) => [alarm.tag, alarm.props.class, alarm.props["data-tone"], alarm.props["data-alarm"]])).toEqual([
+      ["li", "quote health-alarm", "danger", "chain:41"], ["li", "quote health-alarm", "danger", "stranger:a-1"]]);
+    expect(alarms.map((alarm) => [textOf(byTestId([alarm], "alarm-text")), textOf(byTestId([alarm], "alarm-since"))])).toEqual([
+      ["The audit chain broke at record 41.", "since 14:02"],
+      ["An answer was recorded in your phone's name that it did not send", "since 6 Nov 14:02"]]);
+    expect(alarms.map((alarm) => ids([alarm]))).toEqual([["alarm", "alarm-text", "alarm-since", "alarm-ack"], ["alarm", "alarm-text", "alarm-since", "alarm-ack"]]);
+    // Acknowledge is a real button named so, and its press is handed on with the click's own count.
+    const ack = byTestId([alarms[1]!], "alarm-ack");
+    expect([ack.tag, ack.props.type, ack.props.class, textOf(ack), held(ack)]).toEqual(["button", "button", "btn", "Acknowledge", [undefined, undefined]]);
+    (ack.props.onClick as (event: unknown) => void)({ detail: 1 });
+    (byTestId([alarms[0]!], "alarm-ack").props.onClick as (event: unknown) => void)({ detail: 2 });
+    expect(acks).toEqual([["stranger:a-1", 1], ["chain:41", 2]]);
+  });
+
+  it("anAcknowledgeIsDrawnWaitingWhileCoreSaysSo", () => {
+    const drawn = expand(Alarms({ alarms: model(HEALTH, TWO).alarms, waits: (id) => id === "chain:41", onAck: () => undefined })) as El[];
+    expect(withId(drawn, "alarm-ack").map(held)).toEqual([[true, "true"], [undefined, undefined]]);
+  });
+});
+
+describe("Health's view (section 8; C10.1)", () => {
+  it("theViewIsTheScreensOneValueDrawnInItsOrder", () => {
+    const reload = h("div", { "data-testid": "the-reload" }), device = h("div", { "data-testid": "the-device" });
+    const { nodes } = viewOf(model(HEALTH, TWO), { reload, device });
+    const [root] = nodes;
+    expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"]]).toEqual([1, "div", "health", "health"]);
+    // The line, when hera's snapshot was made, Reload; the alarms first of what follows; the sections; this device.
+    expect((root!.children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "alarms",
+      ...Array.from({ length: 9 }, () => "health-section"), "the-device"]);
+    const [head] = all(nodes, (el) => el.props.class === "health-head");
+    expect(ids([head!])).toEqual(["health-freshness", "health-as-of", "the-reload"]);
+    expect(withId(nodes, "health-section").map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors",
+      "reconciliation"]);
+  });
+
+  it("theLineStandsWholeAndTheTimeOfTheSnapshotUnderIt", () => {
+    const screen = model(HEALTH, TWO, true);
+    const { nodes } = viewOf(screen);
+    const line = byTestId(nodes, "health-freshness");
+    expect(textOf(line)).toBe("Live \u00B7 synced 0 s ago \u00B7 2 alarms \u00B7 clio unreachable 1h \u00B7 Update ready");
+    expect(textOf(line)).toBe(freshnessText(freshnessSegments({ state: "live", connection: CONNECTION, alarms: 2, health: HEALTH, counts: COUNTS, updateReady: true, nowMs: T0, timeZone: LA })));
+    // One text node, in an element with no class of the frame's line, whose segments the list's pane cuts.
+    expect([line.tag, line.children.length, "class" in line.props]).toEqual(["p", 1, false]);
+    const asOf = byTestId(nodes, "health-as-of");
+    expect([asOf.tag, asOf.props.class, textOf(asOf)]).toEqual(["p", "row-mark", "as of 14:20:05"]);
+    // With no snapshot there is no time to show, and the line still stands.
+    const none = viewOf(model(null)).nodes;
+    expect([withId(none, "health-as-of"), textOf(byTestId(none, "health-freshness"))]).toEqual([[], "Live \u00B7 synced 0 s ago"]);
+  });
+
+  it("aSectionIsACardUnderItsTitleAndARowItsLabelItsValueAndItsNote", () => {
+    const { nodes } = viewOf(model(HEALTH));
+    const section = (key: string): El => withId(nodes, "health-section").find((one) => one.props["data-section"] === key)!;
+    const gateway = section("gateway");
+    expect([gateway.tag, gateway.props.class]).toEqual(["section", "card"]);
+    const title = byTestId([gateway], "health-section-title");
+    expect([title.tag, title.props.class, textOf(title)]).toEqual(["h2", "label", "Gateway"]);
+    expect(withId(nodes, "health-section-title").map((one) => textOf(one))).toEqual(["Gateway", "Scanner", "Hosts", "Sources", "Writes", "Router copy", "Notifier", "Executors", "Reconciliation"]);
+    const rows = withId(gateway, "health-row");
+    expect(rows.map((row) => [row.tag, row.props.class, row.props["data-row"], ids([row]), textOf(byTestId([row], "health-label")), textOf(byTestId([row], "health-value"))])).toEqual([
+      ["div", "health-row", "env", ["health-row", "health-label", "health-value"], "Environment", "dev"],
+      ["div", "health-row", "commit", ["health-row", "health-label", "health-value"], "Commit", "9d1f3a5"],
+      ["div", "health-row", "started", ["health-row", "health-label", "health-value"], "Started", "07:00"]]);
+    // A label is the look's label over a value that is only read; a commit is in the mono face, and nothing else is.
+    expect(byTestId([rows[0]!], "health-label").props.class).toBe("field-label");
+    expect(withId(nodes, "health-value").filter((value) => value.props.class === "health-value mono").map((value) => textOf(value))).toEqual(["9d1f3a5", "5c7dd70"]);
+    expect(new Set(withId(nodes, "health-value").map((value) => value.props.class))).toEqual(new Set(["health-value", "health-value mono"]));
+    // A row that is a line by itself has no label, and no element for one.
+    const line = withId(section("reconciliation"), "health-row")[0]!;
+    expect([line.props["data-row"], ids([line]), textOf(line)]).toEqual(["line", ["health-row", "health-value"],
+      "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1"]);
+    // No row of the sample has a note, and none is drawn.
+    expect(withId(nodes, "health-note")).toEqual([]);
+  });
+
+  it("aNoteIsAQuoteUnderItsRowAndAbsentWhileNull", () => {
+    const sample = JSON.parse(fixture("stream-basic")) as { health: { writes: object; sources: object } };
+    const tripped = decodeHealth(parseJson(JSON.stringify({ ...sample.health,
+      writes: { ...sample.health.writes, breaker: { tripped: true, since: "2026-11-07T22:00:00.000Z", cause: "30 typed operations in 60 s" } },
+      sources: { ...sample.health.sources, session_output: "unreadable" } })));
+    const { nodes } = viewOf(model(tripped));
+    const notes = withId(nodes, "health-note");
+    expect(notes.map((note) => [note.tag, note.props.class, note.props["data-tone"], textOf(note)])).toEqual([
+      ["p", "quote health-note", "attention", fleetSourceFailure("session_output", "unreadable")],
+      ["p", "quote health-note", "attention", "Reset it at hera's terminal: agent-inbox breaker reset"]]);
+    const breaker = withId(nodes, "health-row").find((row) => row.props["data-row"] === "breaker")!;
+    expect([ids([breaker]), textOf(byTestId([breaker], "health-value"))]).toEqual([["health-row", "health-label", "health-value", "health-note"],
+      "tripped since 14:00: 30 typed operations in 60 s"]);
+  });
+
+  it("herasValuesAreTextNodesAsServed", () => {
+    const hostile = "<img src=x onerror=alert(1)> & <b>dev</b>";
+    const sample = JSON.parse(fixture("stream-basic")) as { health: { gateway: object } };
+    const { nodes } = viewOf(model(decodeHealth(parseJson(JSON.stringify({ ...sample.health, gateway: { ...sample.health.gateway, env: hostile } })))));
+    const env = withId(nodes, "health-row").find((row) => row.props["data-row"] === "env")!;
+    expect(byTestId([env], "health-value").children).toEqual([hostile]);
+    expect(all(nodes, (el) => el.tag === "img" || el.tag === "b")).toEqual([]);
+    // No prop of the view's own file makes markup of a string.
+    for (const file of ["src/ui/health/HealthScreen.tsx", "src/ui/health/Alarms.tsx", "src/ui/health/Reload.tsx"])
+      expect(readText(file), file).not.toMatch(/dangerouslySetInnerHTML|innerHTML|<Markdown/);
+  });
+
+  it("reviewRouterStandsInTheRouterCopysSectionAndAloneWithNoSnapshot", () => {
+    const { nodes, noted } = viewOf(model(HEALTH));
+    const open = byTestId(nodes, "review-open");
+    expect([open.tag, open.props.type, textOf(open)]).toEqual(["button", "button", "Review router"]);
+    const router = withId(nodes, "health-section").find((one) => one.props["data-section"] === "router")!;
+    expect(all([router], (el) => el === open)).toHaveLength(1);
+    expect((router.children.at(-1) as El).props.class).toBe("health-acts");
+    (open.props.onClick as (event: unknown) => void)({});
+    expect(noted.reviews).toBe(1);
+    // With no snapshot it stands alone under the line, the only thing after the head.
+    const none = viewOf(model(null));
+    expect((byTestId(none.nodes, "health").children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "health-acts"]);
+    expect(withId(none.nodes, "review-open")).toHaveLength(1);
+    expect(withId(none.nodes, "health-section")).toEqual([]);
+    (byTestId(none.nodes, "review-open").props.onClick as (event: unknown) => void)({});
+    expect(none.noted.reviews).toBe(1);
+    // With alarms and no snapshot the alarms still come first.
+    expect((byTestId(viewOf(model(null, TWO)).nodes, "health").children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "alarms", "health-acts"]);
+  });
+
+  it("theAlarmsAreHandedCoresWaitAndTheirPresses", () => {
+    const { nodes, noted } = viewOf(model(HEALTH, TWO), { waits: (id) => id === "stranger:a-1" });
+    expect(withId(nodes, "alarm-ack").map(held)).toEqual([[undefined, undefined], [true, "true"]]);
+    (withId(nodes, "alarm-ack")[0]!.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(noted.acks).toEqual([["chain:41", 1]]);
+    // With no alarm the section is absent, and the sections follow the head.
+    expect(withId(viewOf(model(HEALTH)).nodes, "alarms")).toEqual([]);
+  });
+
+  it("theSlotsDrawNothingWhereTheScreenHandsNone", () => {
+    for (const nothing of [false, null, undefined]) {
+      const { nodes } = viewOf(model(null), { reload: nothing, device: nothing });
+      expect(ids(nodes), String(nothing)).toEqual(["health", "health-freshness", "review-open"]);
+    }
+  });
+});
+
+describe("Reload, and the question before it drops a Positron draft (9.3; the pre-flight's F13 and F15)", () => {
+  const given = (node: { props: unknown }): Record<string, unknown> => node.props as Record<string, unknown>;
+  const asked = (more: Partial<ReloadQuestion> = {}): ReloadQuestion => ({ question: "Reload and lose the Positron draft?", action: "Reload", waits: false, ...more });
+
+  it("reloadIsAButtonNamedReloadDrawnOnlyWhileAnUpdateIsReady", () => {
+    const pressed: unknown[] = [];
+    const drawn = (more: object): Node[] => expand(Reload({ testid: "health-reload", offered: true, busy: false, onReload: (opener) => void pressed.push(opener), ...more }));
+    expect(drawn({ offered: false })).toEqual([]);
+    const [button] = drawn({}) as El[];
+    expect([button!.tag, button!.props.type, button!.props.class, button!.props["data-testid"], textOf(button!), held(button!)]).toEqual(["button", "button", "btn", "health-reload", "Reload",
+      [undefined, undefined]]);
+    // The press is handed on with the button itself, which takes the focus back from the question.
+    const itself = { name: "the button" };
+    (button!.props.onClick as (event: unknown) => void)({ currentTarget: itself });
+    expect(pressed).toEqual([itself]);
+    // Settings draws the same button under its own id; and a Reload on its way is drawn waiting.
+    expect((drawn({ testid: "settings-reload" })[0] as El).props["data-testid"]).toBe("settings-reload");
+    expect(held(drawn({ busy: true })[0] as El)).toEqual([true, "true"]);
+  });
+
+  it("theQuestionIsThePagesOneConfirmationUnderItsOwnIds", () => {
+    const done: string[] = [];
+    const opener = { name: "the Reload button" } as unknown as HTMLElement;
+    const dialog = ReloadConfirm({ asked: asked(), opener, onConfirm: () => done.push("confirm"), onCancel: () => done.push("cancel") });
+    expect([dialog.type === Sheet, given(dialog).kind, given(dialog).title, given(dialog).focus, given(dialog).opener]).toEqual([true, "confirm", "Confirm", "reload-cancel", opener]);
+    // Escape, the scrim and the close button cancel.
+    (given(dialog).onClose as () => void)();
+    expect(done.splice(0)).toEqual(["cancel"]);
+    const body = expand(given(dialog).children), acts = expand(given(dialog).actions);
+    expect(ids(body)).toEqual(["reload-ask", "reload-question"]);
+    expect(textOf(byTestId(body, "reload-question"))).toBe("Reload and lose the Positron draft?");
+    expect(ids(acts)).toEqual(["reload-cancel", "reload-confirm"]);
+    expect([textOf(byTestId(acts, "reload-cancel")), textOf(byTestId(acts, "reload-confirm"))]).toEqual(["Cancel", "Reload"]);
+    (byTestId(acts, "reload-confirm").props.onClick as (event: unknown) => void)({});
+    (byTestId(acts, "reload-cancel").props.onClick as (event: unknown) => void)({});
+    expect(done).toEqual(["confirm", "cancel"]);
+  });
+
+  it("theQuestionsActIsDrawnWaitingWhileCoreSaysSoAndCancelNever", () => {
+    const acts = (waits: boolean): Node[] => expand(given(ReloadConfirm({ asked: asked({ waits }), opener: null, onConfirm: () => undefined, onCancel: () => undefined })).actions);
+    const state = (of: Node[]): unknown[] => [held(byTestId(of, "reload-cancel")), held(byTestId(of, "reload-confirm"))];
+    expect([state(acts(true)), state(acts(false))]).toEqual([[[undefined, undefined], [true, "true"]], [[undefined, undefined], [undefined, undefined]]]);
+  });
+});
+
+describe("the freshness line as the control that opens Health (C10.2; the addendum, 4.10; the pre-flight's F10)", () => {
+  const segments = freshnessSegments({ state: "live", connection: CONNECTION, alarms: 2, health: HEALTH, counts: COUNTS, updateReady: true, nowMs: T0, timeZone: LA });
+  const [first, ...rest] = freshnessParts(segments);
+
+  it("onAPairedPageTheWholeLineIsOneAnchorToHealth", () => {
+    const clicks: unknown[] = [];
+    const [line] = expand(Freshness({ state: "live", line: first!.text, rest, alarms: 2, update: "ready", onOpen: (event) => void clicks.push(event) })) as [El];
+    // The anchor is itself the element of the class and the test id: the sheets select it as a pane's own child.
+    expect([line.tag, line.props.class, line.props["data-testid"], line.props["data-state"], line.props.href]).toEqual(["a", "freshness", "freshness", "live", "/health"]);
+    expect([line.props["data-alarms"], line.props["data-update"]]).toEqual([2, "ready"]);
+    // Its parts are the line's own: the dot, and each segment in an element of its own, the alarms' marked.
+    expect((line.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-kind"], textOf(child)])).toEqual([
+      ["span", "freshness-dot", undefined, ""], ["span", "freshness-seg", undefined, "Live \u00B7 synced 0 s ago"], ["span", "freshness-seg", "alarm", " \u00B7 2 alarms"],
+      ["span", "freshness-seg", undefined, " \u00B7 clio unreachable 1h"], ["span", "freshness-seg", undefined, " \u00B7 Update ready"]]);
+    expect(textOf(line)).toBe(freshnessText(segments));
+    // The click is handed on as it came: whether it is the page's to follow is the root's to say.
+    const event = { button: 0 };
+    (line.props.onClick as (event: unknown) => void)(event);
+    expect(clicks).toEqual([event]);
+  });
+
+  it("withNoHandToOpenHealthTheLineStaysTheElementItWas", () => {
+    for (const state of ["unpaired", "live"]) {
+      const [line] = expand(Freshness({ state, line: "This browser is not paired." })) as [El];
+      expect([line.tag, line.props.class, line.props["data-testid"], "href" in line.props, "onClick" in line.props, "data-alarms" in line.props, "data-update" in line.props], state)
+        .toEqual(["div", "freshness", "freshness", false, false, false, false]);
+    }
+    // The count and the update are said on either element, where they are handed.
+    const [counted] = expand(Freshness({ state: "live", line: "Live", alarms: 0, update: "current" })) as [El];
+    expect([counted.tag, counted.props["data-alarms"], counted.props["data-update"]]).toEqual(["div", 0, "current"]);
+  });
+
+  it("theTickingLineHandsTheAlarmsThatStandAndWhetherAnUpdateIsReady", () => {
+    const text = readText("src/ui/FreshnessLine.tsx");
+    expect(text).toContain("const alarms = signalOf(app.alarms).value.length;");
+    expect(text).toContain("const update = signalOf(app.update.state).value;");
+    expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, updateReady: updateIsReady\(update\), nowMs: at\.value, timeZone,\n\s+\}\);/);
+    expect(text).toContain("alarms={alarms} update={update} onOpen={onOpen} />");
+    // The address is the route's own path, written in the attribute itself, once.
+    expect(text.match(/href=/g)).toHaveLength(1);
+    expect(text).toContain('href={routePath({ name: "health" })}');
+  });
+
+  it("theRootHandsTheLineItsOpenOnAPairedPageAloneAndTheBadgeTheAlarms", () => {
+    const shell = readText("src/ui/App.tsx");
+    expect(shell).toContain("const freshness = phase !== \"starting\" && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={framed ? openHealth : undefined} />;");
+    expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);
+    // A plain click is the page's, and goes to Health by the root's own push, with no load; any other is the browser's.
+    expect(shell).toMatch(/const openHealth = \(event: MouseEvent\): void => \{\n\s+if \(!plainClick\(event\)\) return;\n\s+event\.preventDefault\(\);\n\s+push\(\{ name: "health" \}, \{ v: 1 \}\);\n\s+\};/);
+    expect(shell).toContain("badges={badges(counts, signalOf(app.alarms).value.length)}");
+    expect(shell).not.toContain("badges(counts, 0)");
+  });
+});
+
+describe("where the frame places Health (section 8; the pre-flight's F9 and F11)", () => {
+  // The frame reads nothing of the app or of the theme off Settings, whose own pane the look's cases hold (test/ui/look.test.ts).
+  const app = {} as unknown as InboxApp, theme = {} as unknown as ThemeController;
+  const clock = new TestClock();
+  const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+  const line = h("div", { "data-testid": "freshness" }), strip = h("div", { "data-testid": "strip" });
+  const health = h("div", { "data-testid": "health" }), stream = h("div", { "data-testid": "stream" }), history = h("div", { "data-testid": "history" });
+  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, strip, health, stream, history, ...more })) as El[];
+  // The test ids of what a pane's scroller holds.
+  const scrolled = (pane: El): unknown[] => (all([pane], (el) => String(el.props.class).split(" ").includes("scroll"))[0]!.children as El[]).map((el) => el.props["data-testid"]);
+
+  it("healthStandsInTheDetailAndFrom700TheListBesideItHoldsNothing", () => {
+    expect(frame("three", { name: "health" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["sidebar", []], ["list", []], ["detail", ["health"]]]);
+    expect(frame("two", { name: "health" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["list", []], ["detail", ["health"]]]);
+    expect(frame("one", { name: "health" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["detail", ["health"]]]);
+  });
+
+  it("theRootsHeadingIsTheFramesAndReadsHealth", () => {
+    for (const layout of ["one", "two", "three"] as const) {
+      const drawn = frame(layout, { name: "health" });
+      const heading = byTestId(drawn, "root-title");
+      expect([heading.tag, textOf(heading)], layout).toEqual(["h1", "Health"]);
+      // One heading, in the bar of the list's pane, and of the one pane under 700: the screen draws none of its own.
+      expect(all([byTestId(drawn, layout === "one" ? "detail" : "list")], (el) => el === heading), layout).toHaveLength(1);
+      expect(all(drawn, (el) => el.tag === "h1"), layout).toHaveLength(1);
+    }
+  });
+
+  it("onNoOtherRouteIsHealthDrawnAndWithNoneHandedTheScrollerIsEmpty", () => {
+    for (const layout of ["one", "two", "three"] as const) {
+      for (const route of [{ name: "stream" }, { name: "history" }, { name: "fleet" }, { name: "item", tag: "0123456789abcdef" }, { name: "pair" }] as const)
+        expect(withId(frame(layout, route), "health"), route.name + " " + layout).toEqual([]);
+      for (const nothing of [false, null, undefined])
+        expect(scrolled(byTestId(frame(layout, { name: "health" }, { health: nothing }), "detail")), layout + " " + String(nothing)).toEqual([]);
+      // Nothing of another root stands beside it.
+      expect([withId(frame(layout, { name: "health" }), "stream"), withId(frame(layout, { name: "health" }), "history")], layout).toEqual([[], []]);
+    }
+  });
+
+  it("theStripStandsOverItAsOverEveryPairedScreen", () => {
+    expect(withId(frame("one", { name: "health" }), "strip")).toHaveLength(1);
+    for (const layout of ["two", "three"] as const) {
+      const drawn = frame(layout, { name: "health" });
+      expect([withId(byTestId(drawn, "list"), "strip").length, withId(byTestId(drawn, "detail"), "strip").length], layout).toEqual([0, 1]);
+    }
+  });
+});
+
+// Health's own sheet holds where its parts stand, and nothing of how they
+// look: that is the base's, on the tokens (the addendum, 12.2).
+describe("Health's sheet (section 8; the addendum, 12.2)", () => {
+  const sheet = readText("src/styles/health.css"), TWO = "(min-width: 700px)";
+
+  it("aRowsLabelStandsOverItsValueAndBesideItFrom700", () => {
+    // Under 700 one column: the label, the value and the note one under another.
+    expectDecls(sheet, ".health-row", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)" });
+    // From 700 two: the label beside its value, the note under the value, and a row that is a line by itself across both.
+    expectDecls(sheet, ".health-row", { "grid-template-columns": "minmax(8rem, 14rem) minmax(0, 1fr)", "column-gap": "var(--s-5)", "align-items": "baseline" }, TWO);
+    expectDecls(sheet, ".health-row > .health-note", { "grid-column": "2" }, TWO);
+    expectDecls(sheet, ".health-row > .health-value:first-child", { "grid-column": "1 / -1" }, TWO);
+    // The one condition of the sheet is that width, written from the narrow up.
+    expect([...new Set(rules(sheet).map((rule) => rule.media))]).toEqual([null, TWO]);
+  });
+
+  it("theScreenIsOneColumnOfReadingWhoseLongWordsBreak", () => {
+    expectDecls(sheet, ".health", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "max-width": "var(--w-read)", "overflow-wrap": "anywhere" });
+    // The line whole: nothing of the sheet holds it, or anything of the screen, to one line or cuts it.
+    for (const rule of rules(sheet))
+      for (const property of ["white-space", "text-overflow", "overflow", "-webkit-line-clamp"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+  });
+
+  it("theSheetHoldsLayoutAloneAndTheLookIsTheBases", () => {
+    // No colour, type, weight, corner, border or shadow of its own; nothing fetched.
+    const looks = /^(?:color|background|background-color|font|font-family|font-size|font-weight|line-height|letter-spacing|border|border-.*|outline|box-shadow|text-decoration|text-transform|opacity)$/;
+    expect(rules(sheet).flatMap((rule) => Object.keys(rule.decls).filter((property) => looks.test(property)).map((property) => rule.selector + " { " + property + " }"))).toEqual([]);
+    expect(sheet).not.toMatch(/url\(|@import/);
+    // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
+    const drawn = ["src/ui/health/HealthScreen.tsx", "src/ui/health/Alarms.tsx"].map((file) => readText(file)).join("\n");
+    const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(health[\w-]*)/g)].map((match) => match[1]!)))].sort();
+    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-head", "health-note", "health-row", "health-value"]);
+    for (const name of laid) expect(drawn, name).toMatch(new RegExp("[\"\\s]" + name + "[\"\\s]"));
+    // The commit's face is the base's class, not a face named here.
+    expect(decl(sheet, ".health-value", "font-family")).toBeNull();
+    expect(readText("src/main.tsx")).toContain('import "./styles/health.css";');
+  });
+});
+
+// The screen's wiring, read from its text: what each hook hands to core.
+// What core does with it is held by cases that run it.
+describe("Health's screen and its Reload: their wiring", () => {
+  const screen = readText("src/ui/health/HealthScreen.tsx"), reload = readText("src/ui/health/Reload.tsx"), shell = readText("src/ui/App.tsx");
+
+  it("theScreenIsCoresValueOfTheAppsCellsAtANowThatASecondMoves", () => {
+    expect(screen).toContain("const TICK_MS = 1_000;");
+    expect(screen).toMatch(/const tick = window\.setInterval\(\(\) => \{\n\s+at\.value = now\(\);\n\s+\}, TICK_MS\);\n\s+return \(\) => window\.clearInterval\(tick\);/);
+    expect(screen).toMatch(/const view = healthScreen\(\{\n\s+state: signalOf\(app\.syncState\)\.value\.name, connection: signalOf\(app\.connection\)\.value, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value,\n\s+alarms: signalOf\(app\.alarms\)\.value, updateReady: updateIsReady\(signalOf\(app\.update\.state\)\.value\), nowMs: at\.value, timeZone,\n\s+\}\);/);
+    // It asks hera nothing, and reads no item.
+    expect(screen).not.toMatch(/\.call\(|fetch\(|whole\(|flow\./);
+  });
+
+  it("theAcknowledgementsAreKeyedOnTheSessionToldOfEachDrawingAndMadeThroughCoresRecord", () => {
+    expect(screen).toContain("const acks = useMemo(() => new AlarmAcks(now, (error) => session?.fault(error)), [session, now]);");
+    expect(screen).toContain("acks.drew(view.alarms.map((alarm) => alarm.id));");
+    expect(screen).toContain("void signalOf(acks.busy).value;");
+    expect(screen).toContain("onAck={(id, clicks) => void acks.run(id, clicks, (alarm) => app.acknowledge(alarm))}");
+    // The record is told in the drawing, before anything is drawn of it, and nothing else acknowledges.
+    expect(screen.indexOf("acks.drew(")).toBeLessThan(screen.indexOf("<HealthView "));
+    expect(screen.match(/app\.acknowledge\(/g)).toHaveLength(1);
+    expect(screen).toContain("const left = acks.waitsFor();");
+  });
+
+  it("reviewRouterPushesTheReviewOverHealthAndThisDeviceStandsAtTheFoot", () => {
+    expect(screen).toContain('onReview={() => push({ name: "health" }, { v: 1, view: "review" })}');
+    expect(screen.match(/push\(/g)).toHaveLength(1);
+    expect(screen).toContain('reload={<ReloadButton app={app} hidden={hidden} now={now} testid="health-reload" />}');
+    expect(screen).toContain("device={<ThisDevice app={app} />}");
+    expect(screen).not.toMatch(/document\.title|location\.|history\.|setAttribute|RootHeading/);
+  });
+
+  it("reloadReachesTheWatchThroughCoresRecordAndLetsTheQuestionGoWithTheScreenAndUnderTheCover", () => {
+    expect(reload).toContain("const asked = useMemo(() => new ReloadAsked(app.update, now), [app, now]);");
+    expect(reload).toContain("useEffect(() => () => asked.letGo(), [asked]);");
+    expect(reload).toMatch(/useEffect\(\(\) => \{\n\s+if \(hidden\) asked\.letGo\(\);\n\s+\}, \[asked, hidden\]\);/);
+    expect(reload).toContain("const question = asked.drawn(hidden);");
+    expect(reload).toContain("offered={updateIsReady(signalOf(app.update.state).value)} busy={signalOf(app.update.busy).value}");
+    expect(reload).toContain("asked.ask();");
+    expect(reload).toContain("onConfirm={() => void asked.confirm()} onCancel={() => asked.cancel()}");
+    expect(reload).toContain("const left = asked.waitsFor();");
+    // Nothing of the watch is called but through the record.
+    expect(reload).not.toMatch(/update\.reloadAsked\(|update\.confirm\(|update\.cancel\(|location\.reload/);
+  });
+
+  it("theRootDrawsHealthOnItsRouteForTheFrameToPlace", () => {
+    expect(shell).toContain('const healthDetail = framed && shown === "health" && (');
+    expect(shell).toContain("<HealthScreen app={app} session={session} hidden={covered.value} now={now} timeZone={timeZone} push={push} />");
+    expect(shell.match(/<HealthScreen /g)).toHaveLength(1);
+    expect(shell).toContain("health={healthDetail}");
+  });
+});

@@ -44,7 +44,10 @@
 // screen has the detail, and draws a side screen over itself. On the
 // History's route the list's scroller holds the History, which the app
 // draws; in one column it is the one pane, and from 700 the detail beside
-// it holds nothing. The other screens are the later plans'.
+// it holds nothing. On Health's route the detail's scroller holds Health,
+// which the app draws; in one column it is the one pane, and from 700 the
+// list beside it holds nothing under its heading and the freshness line.
+// The other screens are the later plans'.
 //
 // From 1,100 the inspector (S11) is a fourth pane, after the detail, while
 // the app draws it: the frame places it and draws nothing of it. And the
@@ -106,6 +109,9 @@ export interface FrameProps {
   // list's scroller on the History's route; nothing while no pairing's
   // session stands.
   history?: ComponentChildren;
+  // Health's screen, which the app draws and the frame places in the
+  // detail's scroller on Health's route; nothing while none is handed.
+  health?: ComponentChildren;
   // The side screen on top of the Fleet or of the stream, on the Fleet's
   // route and the stream's: the app draws it, around what the frame pins
   // under a bar, and the frame gives it the detail's pane whole, as it gives
@@ -144,7 +150,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
+export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -162,13 +168,14 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
   const choose = (choice: Theme): void => {
     theme.choose(choice).catch(() => undefined);
   };
-  // What the detail holds for now, on Settings: the theme's setting, and under it this device.
+  // What the detail holds: on Settings, for now, the theme's setting, and
+  // under it this device; on Health, Health's screen.
   const detail = route.name === "settings" ? (
     <>
       <ThemeSetting theme={signalOf(theme.theme).value} onChoose={choose} />
       <ThisDevice app={app} />
     </>
-  ) : null;
+  ) : route.name === "health" ? health : null;
   // What is pinned under the bar of the list, and of the one pane under 700:
   // the freshness line, directly under it the notice line, and then a failed pairing's.
   const pinned = (

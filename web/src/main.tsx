@@ -30,6 +30,7 @@ import "./styles/stream.css";
 import "./styles/item.css";
 import "./styles/side.css";
 import "./styles/history.css";
+import "./styles/health.css";
 import { App } from "./ui/App";
 import { browserThemePort } from "./ui/theme";
 

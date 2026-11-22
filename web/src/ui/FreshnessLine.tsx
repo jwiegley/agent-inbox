@@ -1,17 +1,28 @@
 // The freshness line (S5.3, C10.2; the design, 7.4; the look-and-feel
 // addendum, 4.10): whether the stream can be trusted, shown in every phase
 // once the page has started. Its words are core's (stream/freshness.ts):
-// what the page hears of hera, then what the gateway's health and counts
-// report amiss, each segment in an element of its own, so that the elements
-// read one after another are the line as core joins it. This file says when
-// to read them again, and draws them after a dot that the sheet fills while
+// what the page hears of hera, then the device's own alarms that stand, then
+// what the gateway's health and counts report amiss, and that an update is
+// ready, each segment in an element of its own, so that the elements read
+// one after another are the line as core joins it. This file says when to
+// read them again, and draws them after a dot that the sheet fills while
 // the state is `live` and leaves a ring in every other; but with no pairing
 // in force, where nothing is wrong: the line then says that the browser is
 // not paired, and has no dot.
+//
+// On a paired page the whole line is the control that opens Health (C10.2:
+// "A tap on the line opens the health view"): one anchor to Health's own
+// path, so that the browser can open it in a tab of its own, whose click the
+// root follows with no load. On a pairing screen there is no Health to
+// open, and the line is the plain element it was. Either says, for the
+// sheet and a test, how many of the device's alarms stand and whether an
+// update is ready, which its segments say in words.
 import { useSignal } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
+import { routePath } from "../core/app/routes";
+import { updateIsReady } from "../core/health/controls";
 import { connectionSegment, freshnessParts, freshnessSegments } from "../core/stream/freshness";
 import type { Segment } from "../core/stream/freshness";
 import { signalOf } from "./cells";
@@ -26,22 +37,39 @@ export interface FreshnessProps {
   line: string;
   // The line's parts after the first, each with the joint before its words (freshnessParts); none for a line of one segment.
   rest?: readonly Segment[];
+  // How many of the device's alarms stand, which the line says in `data-alarms`; not said where none is handed.
+  alarms?: number;
+  // The state of the watch of updates, `ready` or `current`, which the line says in `data-update`; not said where none is handed.
+  update?: string;
+  // A click on the line, of any button and with any key held: whether it is
+  // the page's to follow is the caller's to say. Given, the line is the
+  // anchor that opens Health; not given, as on a pairing screen, it opens
+  // nothing.
+  onOpen?: (event: MouseEvent) => void;
 }
 
 // What the line draws: the dot, which says nothing to a reader of the page,
 // and each segment's words in an element of its own, the alarms' marked as
 // such for the sheet. With no pairing in force there is no dot: it is a
-// fault's or a live line's sign, and an unpaired browser has neither. It
-// calls no hook, so that it is drawn the same wherever it is called.
-export function Freshness({ state, line, rest }: FreshnessProps): VNode {
-  return (
-    <div class="freshness" data-testid="freshness" data-state={state}>
+// fault's or a live line's sign, and an unpaired browser has neither. Where
+// the line opens Health its element is itself the anchor, with no element
+// about it: the sheets select the line as a pane's own child. It calls no
+// hook, so that it is drawn the same wherever it is called.
+export function Freshness({ state, line, rest, alarms, update, onOpen }: FreshnessProps): VNode {
+  const parts = (
+    <>
       {state !== "unpaired" && <span class="freshness-dot" aria-hidden="true" />}
       <span class="freshness-seg">{line}</span>
       {rest?.map((part, index) => (
         <span class="freshness-seg" key={index} data-kind={part.kind === "alarms" ? "alarm" : undefined}>{part.text}</span>
       ))}
-    </div>
+    </>
+  );
+  if (onOpen === undefined) return <div class="freshness" data-testid="freshness" data-state={state} data-alarms={alarms} data-update={update}>{parts}</div>;
+  return (
+    <a class="freshness" data-testid="freshness" data-state={state} data-alarms={alarms} data-update={update} href={routePath({ name: "health" })} onClick={onOpen}>
+      {parts}
+    </a>
   );
 }
 
@@ -51,9 +79,11 @@ export interface FreshnessLineProps {
   now: () => number;
   // The zone the line's clock time is shown in.
   timeZone: string;
+  // A click on the line, where the line opens Health: on a paired page. Not given on a pairing screen.
+  onOpen?: (event: MouseEvent) => void;
 }
 
-export function FreshnessLine({ app, now, timeZone }: FreshnessLineProps) {
+export function FreshnessLine({ app, now, timeZone, onOpen }: FreshnessLineProps) {
   const at = useSignal(now());
   useEffect(() => {
     const tick = window.setInterval(() => {
@@ -63,10 +93,15 @@ export function FreshnessLine({ app, now, timeZone }: FreshnessLineProps) {
   }, [at, now]);
   const state = signalOf(app.syncState).value.name;
   const connection = signalOf(app.connection).value;
-  // The alarms' count is 0 until the device alarms are built and hand their own, and no update is ready until the app watches for one.
+  // The device's own alarms that stand, as the app holds them, and what its watch of updates says.
+  const alarms = signalOf(app.alarms).value.length;
+  const update = signalOf(app.update.state).value;
   const segments = freshnessSegments({
-    state, connection, alarms: 0, health: signalOf(app.health).value, counts: signalOf(app.counts).value, updateReady: false, nowMs: at.value, timeZone,
+    state, connection, alarms, health: signalOf(app.health).value, counts: signalOf(app.counts).value, updateReady: updateIsReady(update), nowMs: at.value, timeZone,
   });
   // The first segment is the connection's, whatever it reads; the others follow it, each after its joint.
-  return <Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)} />;
+  return (
+    <Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)}
+      alarms={alarms} update={update} onOpen={onOpen} />
+  );
 }
