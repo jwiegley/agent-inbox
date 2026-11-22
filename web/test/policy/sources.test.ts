@@ -651,7 +651,7 @@ describe("the project's own sources", () => {
     expect(libraries.filter((f) => f.includes("/lib.dom."))).toEqual([]);
     const own = files.filter((f) => !f.includes("/node_modules/") && (f.includes("/src/core/") || f.endsWith("/src/sw.ts") || f.includes("/src/sw/")));
     expect(own.some((f) => f.endsWith("/src/core/observe.ts"))).toBe(true);
-    expect(own.filter((f) => !f.includes("/src/core/")).map((f) => f.slice(f.lastIndexOf("/src/"))).sort()).toEqual(["/src/sw.ts", "/src/sw/rules.ts"]);
+    expect(own.filter((f) => !f.includes("/src/core/")).map((f) => f.slice(f.lastIndexOf("/src/"))).sort()).toEqual(["/src/sw.ts", "/src/sw/handlers.ts", "/src/sw/rules.ts"]);
     expect(files.filter((f) => !libraries.includes(f) && !own.includes(f))).toEqual([]);
   }, 120000);
 });

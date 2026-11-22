@@ -119,11 +119,34 @@ W2 the stream fills its list and an item's screen its detail (below, "W2: what
 is built"); the other roots' panes are empty until their plans. Once it has
 started it registers
 its worker, through the policy: under the gateway's header the worker's URL
-is a guarded sink, which takes the policy's own value and no string. The
-worker of this point only installs. It opens the cache `inbox-<bundle id>`
-and puts nothing into it, and it listens for no request, no push and no
-message, so the page's requests go to the network as before. The worker of
-the design's 9.2 and 9.3 is a later plan's.
+is a guarded sink, which takes the policy's own value and no string.
+
+The worker is the design's 9.2 and 9.3. `src/sw.ts` holds its listeners,
+each of which only hands its event to a handler of `src/sw/handlers.ts`;
+which request is answered, and how, is `classify` of `src/sw/rules.ts`.
+
+- **Install.** It asks hera for `/build.json`, for the index (at `/`) and
+  for each file the list names, each past the browser's own store
+  (`no-store`). Only when all of them came with 200 and are this bundle's,
+  the list by its id and the index by its `inbox-bundle` mark, does it make
+  the cache `inbox-<bundle id>` and fill it: each file under its own path,
+  the index under `/index.html`. An install that did not come whole puts
+  nothing, and a put that fails takes the cache with it, so the cache is
+  one bundle's files whole or it does not exist.
+- **Activate.** It deletes every cache whose name is not this bundle's.
+- **A request.** A navigation to a client route is answered with the
+  network's index when that comes with 200 within 3 s, and with the cached
+  index otherwise, the slow request aborted; with no cached index it is
+  whatever the network gives. A file of the build is answered from the
+  cache, and from the network where the cache lacks it. Every other
+  request, each one under the API's prefix among them, is not answered at
+  all and goes to the network as if no worker stood there.
+- **Nothing is kept at run time.** No handler of a request puts anything
+  into the cache or makes one, so the cache holds what install put and
+  nothing hera served afterwards.
+- **A message.** `{"t":"skipWaiting"}` from a page makes a waiting worker
+  take over (9.3). The worker does not skip its wait by itself and takes no
+  page that it did not load.
 
 ## Unit tests
 
@@ -338,9 +361,9 @@ fixtures' option `pageWorker`, at the top of its file:
 `test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
 `e2e/spikes/s4-policy.spec.ts` and `e2e/look.spec.ts`, one test of which
 counts the worker's cache, do. The reason is WebKit's: it hands the requests
-of a page that a worker controls to no `page.route`, though the worker
-listens for no fetch, so a refusal staged, a sample served or an answer held
-would silently not happen there. Under `block` Playwright answers the page's
+of a page that a worker controls to no `page.route`, as it did even while
+the worker listened for no fetch, so a refusal staged, a sample served or an
+answer held would silently not happen there. Under `block` Playwright answers the page's
 registration itself, with a warning in the console and no worker, and the
 page runs on without one. The option is of the worker's scope, since the
 worker's own profile is opened with it, and Playwright takes such an option
@@ -1804,8 +1827,8 @@ The same task gives the screen its row in the table of
 state of the gallery that is marked `page` needs its row in the same way.
 
 **A route of a test and the service worker.** WebKit passes the requests of
-a page that a service worker controls by a test's `page.route`, though the
-worker listens for no request; Chromium does not. The fixtures' contexts
+a page that a service worker controls by a test's `page.route`, as it did
+even while the worker listened for no request; Chromium does not. The fixtures' contexts
 therefore block the worker for every spec that does not ask for it (above,
 "No service worker over a test's page"). `look.spec.ts` asks for it, since
 one of its tests counts the worker's cache, and there a paired page of the
@@ -3562,8 +3585,11 @@ These bind every later change. The plan's Global Constraints
   check. None of them names `indexedDB`, `IDBDatabase`, `importScripts`,
   `subtle` or `claim`, in code, in a comment or in a string, and none but
   `src/sw/rules.ts`, whose rule leaves every such request alone, names a path
-  under `/v1/`. The page registers the worker with the value the policy
-  `inbox` made, and never with a string: that call holds the one
+  under `/v1/`. The worker's cache holds the files `build.json` lists and
+  the index, put at install and at no other time: no handler of a request
+  puts anything (`nothingIsPutIntoTheCacheAfterInstall` of
+  `test/sw/handlers.test.ts`). The page registers the worker with the value
+  the policy `inbox` made, and never with a string: that call holds the one
   `as unknown as` under `src`.
 - **ASCII only**: bytes 0x20 to 0x7E and LF in every file, no TAB and no CR. A
   character outside ASCII is written as an escape. The exceptions are the
