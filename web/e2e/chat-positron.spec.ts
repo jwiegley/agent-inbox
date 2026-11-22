@@ -249,10 +249,16 @@ function names(text: string, id: string): boolean {
   return false;
 }
 
+// The store of the answer journal in what the page keeps, and the one kind a message's row is signed as there
+// (src/core/security/journal.ts).
+const JOURNAL = "journal";
+const SIGNED_AS_A_MESSAGE = "message";
+
 // Everything the page keeps (`dump`), which holds no word of the chat, of
 // the question, of the session or of that session's pane, and, with
 // `shown`, no text of a message of the agent's that the list drew and no id
-// of a message it drew: as parsed JSON.
+// of a message it drew, but for John's own in his journal (below): as
+// parsed JSON.
 //
 // A word of WORDS is searched for in the dump's text as it stands. A line
 // of the pane and a text of a message may hold a quotation mark or a
@@ -263,7 +269,20 @@ function names(text: string, id: string): boolean {
 // stands, where a key of an object is found too, as of a map kept by
 // message id, which is no string of the parsed dump (stringsOf): an id is
 // the surest sign that a message was stored.
-async function keepsNoWord(page: Page, when: string, shown: Shown | null = null): Promise<unknown> {
+//
+// `signed` names the ids of `shown` that are messages John sent from this
+// device, a Positron chat's too. Each of those the page keeps in one place
+// and no other: as the key of one row of the store `journal`, whose value
+// is `{ kind: "message", at }` with `at` a number and no other member. That
+// is the answer journal (the design's 5.5 and 7.3): the client records every
+// id this device signs under, before it signs the request, so that an id
+// hera attributes to the device and the journal lacks shows the use of a
+// copied key; it keeps the id and never a text. So such an id is searched
+// for as every other id is, in what the page keeps less that one row, and
+// is found nowhere there: in no other store, in no value, in no other key.
+// The id of every other message drawn, the agent's and one John sent from
+// another device, is found nowhere at all, the journal among the places.
+async function keepsNoWord(page: Page, when: string, shown: Shown | null = null, signed: readonly string[] = []): Promise<unknown> {
   const kept = await dump(page);
   const parsed: unknown = JSON.parse(kept);
   const strings = stringsOf(parsed);
@@ -272,8 +291,20 @@ async function keepsNoWord(page: Page, when: string, shown: Shown | null = null)
   for (const text of WORDS) expect(kept.includes(text), "what the page keeps " + when + " holds: " + text).toBe(false);
   for (const line of paneLines()) expect(holds(line), "what the page keeps " + when + " holds the pane's line: " + line).toBe(false);
   for (const text of shown?.texts ?? []) expect(holds(text), "what the page keeps " + when + " holds the text of a message of the agent's: " + text).toBe(false);
-  for (const id of shown?.ids ?? []) expect(strings.filter((one) => names(one, id)), "what the page keeps " + when + " names the message " + id).toEqual([]);
-  for (const id of shown?.ids ?? []) expect(names(kept, id), "the text of what the page keeps " + when + " names the message " + id + ", as a key or in a value").toBe(false);
+  for (const id of signed) expect(shown?.ids ?? [], "the message " + id + ", which John sent from this device, is one the list drew").toContain(id);
+  for (const id of shown?.ids ?? []) {
+    if (!signed.includes(id)) {
+      expect(strings.filter((one) => names(one, id)), "what the page keeps " + when + " names the message " + id).toEqual([]);
+      expect(names(kept, id), "the text of what the page keeps " + when + " names the message " + id + ", as a key or in a value").toBe(false);
+      continue;
+    }
+    // John's own message: its one row of the journal, in its exact shape, and nothing of the id anywhere else.
+    const rows = recordsOf(parsed, JOURNAL).filter((one) => member(one, "key") === id);
+    expect(rows, "the journal's rows under the message " + id + " " + when).toStrictEqual([{ key: id, value: { kind: SIGNED_AS_A_MESSAGE, at: expect.any(Number) } }]);
+    const rest = lessTheRow(parsed, JOURNAL, id);
+    expect(stringsOf(rest).filter((one) => names(one, id)), "what the page keeps " + when + " outside its journal's row names the message " + id).toEqual([]);
+    expect(names(JSON.stringify(rest), id), "the text of what the page keeps " + when + " outside its journal's row names the message " + id + ", as a key or in a value").toBe(false);
+  }
   return parsed;
 }
 
@@ -283,6 +314,14 @@ function recordsOf(kept: unknown, store: string): unknown[] {
   if (!Array.isArray(records)) throw new Error("the dump names no store " + store);
   const all: unknown[] = records;
   return all;
+}
+
+// What the page keeps (`kept`, the parsed dump) less the records of the store `store` whose key is exactly `key`:
+// every other store, every other record of that store, the caches, the title, the address and the state, as they stand.
+function lessTheRow(kept: unknown, store: string, key: string): unknown {
+  const stores: unknown = member(kept, "stores");
+  if (typeof kept !== "object" || kept === null || typeof stores !== "object" || stores === null) throw new Error("the dump names no stores");
+  return { ...kept, stores: { ...stores, [store]: recordsOf(kept, store).filter((one) => member(one, "key") !== key) } };
 }
 
 // The records of that store that name the chat `chatId`, in a key or in a value.
@@ -392,7 +431,7 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   const shown = await shownInTheList(page);
   expect(shown.texts, "the session's reply is drawn").toContain(REPLY);
   expect(shown.ids, "John's message is drawn").toContain(mine);
-  await keepsNoWord(page, "while the chat is on screen", shown);
+  await keepsNoWord(page, "while the chat is on screen", shown, [mine]);
 
   // After a reload the chat lists nothing and reads `Positron item`, and its composer is empty, until its text is read again.
   const reads = await holdBack(page, readsOf(chatId));
@@ -409,7 +448,7 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
 
   // And nothing the page keeps holds a word of the messages, of the half-written one, of the question, of its
   // options, of its session or of that session's pane.
-  const kept = await keepsNoWord(page, "after the reload", shown);
+  const kept = await keepsNoWord(page, "after the reload", shown, [mine]);
   expect(member(kept, "title")).toBe(POSITRON_ITEM);
   expect(new URL(String(member(kept, "href"))).pathname).toMatch(ITEM_PATH);
   // The entry's state names the chat, and every string in it is the client's own word or has a form of C0.5's.
@@ -430,7 +469,7 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   await expect(composer).toHaveValue("");
   // Of the chat the page keeps the mark of the last message seen, a number and a time, and still no word.
   await expect.poll(() => seenMark(page, chatId), "the mark of the last message seen").toEqual({ seq: expect.any(Number), at: expect.any(Number) });
-  await keepsNoWord(page, "once the chat is listed again", shown);
+  await keepsNoWord(page, "once the chat is listed again", shown, [mine]);
 });
 
 test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
@@ -469,7 +508,7 @@ test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
   const hidden = await drawn(page);
   for (const text of WORDS) expect(hidden.includes(text), "what the hidden page draws holds: " + text).toBe(false);
   for (const id of shown.ids) expect(names(hidden, id), "what the hidden page draws names the message " + id).toBe(false);
-  await keepsNoWord(page, "while it is hidden", shown);
+  await keepsNoWord(page, "while it is hidden", shown, [mine]);
   // The hidden page is given its ticks before its reads are counted: a read that it made would be begun at one.
   await page.waitForTimeout(HIDDEN_SETTLE_MS);
   expect(reads.asked(), "a hidden page asks for no text").toBe(0);
@@ -489,7 +528,7 @@ test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
   await expect(list).toHaveAttribute("data-at-end", "true");
   await expect.poll(() => outside(page.locator(AGENTS).last(), list), "the session's reply, within the list").toBeLessThanOrEqual(STILL_PX);
   await expect(composer).toHaveValue(HALF_WRITTEN);
-  await keepsNoWord(page, "once it is shown again", shown);
+  await keepsNoWord(page, "once it is shown again", shown, [mine]);
 });
 
 test("offlineAPositronMessageStaysInItsComposer", async ({ fresh, guard, browserName }) => {
