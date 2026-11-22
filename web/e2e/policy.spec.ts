@@ -2,14 +2,20 @@
 // 7.3), in the four projects, on the worker's paired page: nothing is asked of
 // another origin (P5); every route runs under the header with no violation,
 // and a string given to a markup sink is refused (P2); nothing is kept but in
-// the one database and the worker's one cache, which holds nothing (7.3); and
+// the one database and the worker's one cache, which holds the build's files
+// and the index and nothing else (7.3, 9.2); and
 // the URL, the title and history.state hold a route, the client's own word
 // and a count, and no more (P9, as far as the shell goes). What a test runs
 // in the page is a plain function given to page.evaluate, and nothing of src/.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page, Request } from "@playwright/test";
 import { assignMarkup, expect, LIVE_WAIT_MS, paced, SINK_REFUSED, takeLines, takeViolations, test, WORKER_WAIT_MS } from "./fixtures";
 import type { Guard } from "./fixtures";
+import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
+import { member } from "./support/page";
+import { cacheContents } from "./support/worker";
 
 // The item's route as these tests ask for it: under a tag in form that names no item. The page asks hera for the
 // item of the tag, hera answers 404, and the page shows the stream in the route's place, with its line (D14).
@@ -66,19 +72,27 @@ async function leftForTheStream(page: Page, guard: Guard): Promise<void> {
   expect(takeLines(guard, NOT_FOUND_LINE)).toBe(1);
 }
 
-interface Kept { local: number; session: number; cookie: string; databases: (string | undefined)[]; caches: { name: string; entries: number }[] }
+interface Kept { local: number; session: number; cookie: string; databases: (string | undefined)[]; caches: string[] }
 
-// In the page: everything a script of the origin can find kept, once the
-// worker is active (its install opens the cache) or `within` ms have passed.
+// In the page: everything a script of the origin can find kept, by name, once
+// the worker is active (its install fills the cache) or `within` ms have passed.
 async function whatIsKept(within: number): Promise<Kept> {
   if ("serviceWorker" in navigator)
     await Promise.race([navigator.serviceWorker.ready, new Promise((lapsed) => { setTimeout(lapsed, within); })]);
-  const kept: { name: string; entries: number }[] = [];
-  for (const name of await caches.keys()) kept.push({ name, entries: (await (await caches.open(name)).keys()).length });
   return {
     local: localStorage.length, session: sessionStorage.length, cookie: document.cookie,
-    databases: (await indexedDB.databases()).map((database) => database.name), caches: kept,
+    databases: (await indexedDB.databases()).map((database) => database.name), caches: await caches.keys(),
   };
+}
+
+// The key that the worker keeps the index under (src/sw/rules.ts, INDEX_KEY), which no route of the gateway serves.
+const INDEX_KEY = "/index.html";
+
+// What the worker's cache must hold: the index under its key and the files that the served build lists, sorted.
+function buildsPaths(): string[] {
+  const files: unknown = member(JSON.parse(readFileSync(join(readEnv().webRoot, "build.json"), "utf8")), "files");
+  if (!Array.isArray(files)) throw new Error("the served build lists no files");
+  return [INDEX_KEY, ...files.map(String)].sort();
 }
 
 // In the page: what the browser's history and its title hold of this page.
@@ -86,7 +100,7 @@ function whatTheBrowserKeeps(): { path: string; search: string; hash: string; ti
   return { path: location.pathname, search: location.search, hash: location.hash, title: document.title, state: history.state };
 }
 
-test("thePageAsksNothingOfAnotherOrigin", async ({ page, profile, guard }) => {
+test("thePageAsksNothingOfAnotherOrigin", async ({ page, profile, guard, browserName }) => {
   // Every request of the profile, the worker's own among them: no other page of it is open.
   const origin = readEnv().origin, asked: string[] = [];
   const noted = (request: Request): void => { asked.push(request.url()); };
@@ -112,9 +126,11 @@ test("thePageAsksNothingOfAnotherOrigin", async ({ page, profile, guard }) => {
   expect(asked.filter((url) => !URL.canParse(url) || new URL(url).origin !== origin), "requests of another origin").toEqual([]);
   expect(asked.filter((url) => /^(?:data|blob):/i.test(url)), "requests of data: or blob:").toEqual([]);
   expect(guard.foreign).toEqual([]);
+  // Settings was drawn once, with its one select, which WebKit reports as a style of the engine's own making.
+  await takeSettingsReports(guard, browserName, 1);
 });
 
-test("everyRouteOfTheShellRunsUnderThePolicyWithNoViolation", async ({ page, guard }) => {
+test("everyRouteOfTheShellRunsUnderThePolicyWithNoViolation", async ({ page, guard, browserName }) => {
   for (const [path, route] of ROUTES) {
     await paced(page);
     const response = await page.goto(path);
@@ -126,6 +142,11 @@ test("everyRouteOfTheShellRunsUnderThePolicyWithNoViolation", async ({ page, gua
     if (path === NO_SUCH_ITEM) await leftForTheStream(page, guard);
     else await settled(page, route);
     await expect(page.getByTestId("app"), path).toHaveAttribute("data-phase", "paired");
+    // Settings' one select is the one thing an engine reports here, WebKit alone, of its own making: exactly that is taken.
+    if (route === "settings") {
+      await expect(page.getByTestId("settings")).toBeVisible();
+      await takeSettingsReports(guard, browserName, 1);
+    }
     expect(guard, path).toEqual(CLEAN);
   }
 });
@@ -149,14 +170,18 @@ test("anInnerHtmlAssignmentIsRefusedWhereTheEngineHasTrustedTypes", async ({ pag
 
 test("nothingIsWrittenOutsideTheOneDatabase", async ({ page, profile }) => {
   await openLive(page, "/stream", "stream");
-  await page.getByTestId("nav-settings").click();
+  // The browser has said by now whether the storage is persistent: Health's block for this device shows its line.
+  await page.getByTestId("nav-health").click();
   await expect(page.getByTestId("device-storage")).toBeVisible();
   const kept = await page.evaluate(whatIsKept, WORKER_WAIT_MS);
-  expect(kept).toEqual({ local: 0, session: 0, cookie: "", databases: ["inbox"], caches: [{ name: "inbox-" + readEnv().bundle, entries: 0 }] });
+  expect(kept).toEqual({ local: 0, session: 0, cookie: "", databases: ["inbox"], caches: ["inbox-" + readEnv().bundle] });
+  // The one cache holds what the worker put at its install, the index and the build's files, and nothing since:
+  // no answer of hera's, no file of another build, nothing a page asked for at run time (9.2).
+  expect(await cacheContents(page)).toEqual([{ name: "inbox-" + readEnv().bundle, paths: buildsPaths() }]);
   expect(await profile.context.cookies(), "the profile's cookies, those no script can read among them").toEqual([]);
 });
 
-test("theUrlTheTitleAndTheStateHoldNoWord", async ({ page, guard }) => {
+test("theUrlTheTitleAndTheStateHoldNoWord", async ({ page, guard, browserName }) => {
   // Each route as a page that was loaded there: the entry's state is the browser's own, which is nothing.
   for (const [path, route] of ROUTES) {
     if (path === NO_SUCH_ITEM) {
@@ -179,4 +204,6 @@ test("theUrlTheTitleAndTheStateHoldNoWord", async ({ page, guard }) => {
     await expect(page).toHaveURL(new RegExp(path + "$"));
     expect(await page.evaluate(whatTheBrowserKeeps), entry).toEqual({ path, search: "", hash: "", title: expect.stringMatching(TITLE), state: { v: 1 } });
   }
+  // Settings was drawn twice, as the route it was loaded at and as its entry led to it: its one select, twice.
+  await takeSettingsReports(guard, browserName, 2);
 });

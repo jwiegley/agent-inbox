@@ -9,7 +9,7 @@
 // the client's own 45 s against a gateway that is stopped where it stands. A
 // failure here is the spike's finding: README.md, "Spikes".
 import type { BrowserContext, Page } from "@playwright/test";
-import { expect, FORBIDDEN_LINE, pairCode, takeLines, test } from "../fixtures";
+import { expect, FORBIDDEN_LINE, noteDevice, pairCode, takeLines, test } from "../fixtures";
 import { pauseGateway, resumeGateway, startPair, uniqueName } from "../support/gateway";
 
 // The name on `window` under which the page keeps what its reader read.
@@ -210,6 +210,7 @@ async function pairNotingTheTimes(context: BrowserContext, name: string): Promis
     const code = await pairCode(page);
     expect(await pairing.shown(), "the terminal's comparison code is the page's").toBe(code);
     const deviceId = await pairing.confirm(), pairedAt = Date.now();
+    noteDevice(context, deviceId);  // the profile's end revokes it, as it does a device of pairIn
     await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
     if (postedAt === null) throw new Error("no response to POST /v1/pair was seen");
     return { deviceId, postedAt, pairedAt };

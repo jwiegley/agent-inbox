@@ -7,13 +7,16 @@
 // error to the console. And what more than one spec needs beside them: the
 // one clock that paces the loads of a run against the gateway's limit by
 // address, the waits, and the trial of a markup sink with the report that the
-// guard keeps of it.
+// guard keeps of it. And two things that keep one test's pairings out of the
+// next: a profile of a test's own has its devices revoked when it is closed,
+// and the alarms that stand on the worker's profile are acknowledged before
+// each test's page runs the client.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import type { BrowserContext, BrowserType, ConsoleMessage, Page, ViewportSize } from "@playwright/test";
 import { readEnv } from "./support/env";
-import { startPair, uniqueName } from "./support/gateway";
+import { revoke, startPair, uniqueName } from "./support/gateway";
 
 export interface Profile { context: BrowserContext; deviceId: string }
 // `console` holds every message of the console whose type is `error`, in the
@@ -92,7 +95,16 @@ const REFUSAL = /Trusted(?:HTML|Script|ScriptURL|TypePolicy)\b|Trusted Type|Cont
 // context of these fixtures, paced or not: a paced load therefore keeps its
 // distance from the pairing of the worker's profile and from the last load of
 // the spec before it, as from the load before it in its own spec.
+//
+// The first load of a profile whose pages may register the worker costs more
+// than six requests: the worker installs then, and its install asks for the
+// build's list, the index and every file of the list, some fifteen requests
+// with the manifest and the icon that such a page asks for. So that load
+// moves the clock on by the 3 s in which the address earns fifteen, and
+// pairIn's own load is a paced one: a spec that pairs profile after profile
+// under the worker keeps inside the limit by that alone.
 const BETWEEN_LOADS_MS = 1_500;
+const WORKER_INSTALL_MS = 3_000;
 let lastLoadAt = 0;
 
 // Before a load of `page` (`goto` or `reload`) that is one of many in a row:
@@ -103,8 +115,9 @@ export async function paced(page: Page): Promise<void> {
   lastLoadAt = Date.now();
 }
 
-// Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`.
-async function watch(context: BrowserContext, origin: string): Promise<void> {
+// Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`:
+// the first load of a context that `installs`, one whose pages may register the worker, by the install's worth more.
+async function watch(context: BrowserContext, origin: string, installs: boolean): Promise<void> {
   await context.exposeBinding(BINDING, (_source, directive: string, blocked: string) => {
     current?.violations.push(directive + " " + blocked);
   });
@@ -120,8 +133,12 @@ async function watch(context: BrowserContext, origin: string): Promise<void> {
     if (message.type() === "error") current?.console.push(text);
   });
   const serial = ++contexts;
+  let first = installs;
   context.on("request", (request) => {
-    if (request.isNavigationRequest()) lastLoadAt = Date.now();
+    if (request.isNavigationRequest()) {
+      lastLoadAt = Date.now() + (first ? WORKER_INSTALL_MS : 0);
+      first = false;
+    }
     if (!URL.canParse(request.url()) || new URL(request.url()).origin !== origin) current?.foreign.push(request.url());
     else noteAsked(serial, request.method(), new URL(request.url()));
   });
@@ -153,6 +170,22 @@ async function settableVisibility(context: BrowserContext): Promise<void> {
     Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get: (): unknown => Reflect.get(window, name) });
     Object.defineProperty(Document.prototype, "hidden", { configurable: true, get: (): boolean => Reflect.get(window, name) === "hidden" });
   }, VISIBILITY);
+}
+
+// Every page of `context`, now and later, has no `PushManager`: it reads as
+// a browser without web push, and the client asks nothing of one. It is for
+// WebKit, whose build for Playwright has a `PushManager` with no push
+// service behind it. A page that asked it for its subscription, as the
+// client does once a pairing is in force and its worker is active, was
+// loaded anew by the engine and then answered nothing more, a test's
+// `evaluate` among it (seen 2026-11-22 with Playwright 1.64.1's WebKit, on a
+// profile whose pages may register the worker: under `block` no worker
+// becomes ready, and the client never reaches the manager). A spec of web
+// push gives the context a manager of its own (`stubPush`, support/push.ts).
+async function withoutPushManager(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    Reflect.deleteProperty(window, "PushManager");
+  });
 }
 
 interface Opened { context: BrowserContext; close(): Promise<void> }
@@ -187,8 +220,9 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
       headless: true, baseURL: env.origin, viewport: use.viewport ?? null, hasTouch: use.hasTouch ?? false, serviceWorkers: pageWorker,
     });
     try {
-      await watch(context, env.origin);
+      await watch(context, env.origin, pageWorker === "allow");
       await settableVisibility(context);
+      if (browser.name() === "webkit") await withoutPushManager(context);
     } catch (error) {
       await context.close();
       throw error;
@@ -235,10 +269,24 @@ export async function pairCode(page: Page): Promise<string> {
   return CONFIRM.exec((await line.textContent()) ?? "")?.[1] ?? "";
 }
 
-// The device id in Settings' block for this device, as the page shows it now; null while that block does not stand.
+// The device id in Health's block for this device, as the page shows it now; null while that block does not stand.
 export async function shownDeviceId(page: Page): Promise<string | null> {
   const [id] = await page.getByTestId("this-device").getByTestId("device-id").allTextContents();
   return id ?? null;
+}
+
+// The devices that were paired in each context, by their ids, in the order
+// they were paired: pairIn notes its own, and a test that pairs a context by
+// hand, with `startPair`, notes what it paired (noteDevice).
+const pairedIn = new WeakMap<BrowserContext, string[]>();
+
+// The device `deviceId` was paired in `context`. A profile of a test's own
+// revokes what was noted for it once it is closed (`fresh`, below), so that
+// no test leaves an active device behind: a device that reads active raises
+// an alarm on every other browser that has not acknowledged it (the design,
+// 5.5), and would stand in the freshness line of a later test's page.
+export function noteDevice(context: BrowserContext, deviceId: string): void {
+  pairedIn.set(context, [...(pairedIn.get(context) ?? []), deviceId]);
 }
 
 // Section 11's pairing with no one at the terminal: `pair --name <name>` is
@@ -252,11 +300,12 @@ export async function shownDeviceId(page: Page): Promise<string | null> {
 // The line's `live` alone would not show that: where the profile was paired
 // already, the pairing before goes on working, live, under the pairing's
 // screen until the page's next question to hera, up to 2 s after the terminal
-// has printed, takes the new device. So the page is first moved to Settings,
-// whose entry stands once the pairing's screen is gone, and Settings is read
-// until it shows the terminal's device: the page sets that and the state of
-// the new device's engine in one step, so the `live` awaited after it is the
-// new pairing's. The page is left on Settings.
+// has printed, takes the new device. So the page is first moved to Health,
+// whose entry stands once the pairing's screen is gone, and Health's block
+// for this device is read until it shows the terminal's device: the page
+// sets that and the state of the new device's engine in one step, so the
+// `live` awaited after it is the new pairing's. The page is left on Health.
+// The device is noted for its context (noteDevice).
 //
 // The pairing's own refusals are no fault of the test it runs in: each line
 // that this page's console wrote for a question refused while hera waited is
@@ -271,12 +320,15 @@ export async function pairIn(context: BrowserContext, name: string): Promise<{ p
       if (message.type() === "error" && message.text() === FORBIDDEN_LINE) pending += 1;
     };
     page.on("console", count);
-    await page.goto(await pairing.link());
+    const link = await pairing.link();
+    await paced(page);
+    await page.goto(link);
     await page.getByTestId("pair-button").or(page.getByTestId("pair-replace")).click();
     const code = await pairCode(page);
     expect(await pairing.shown(), "the terminal's comparison code is the page's").toBe(code);
     const deviceId = await pairing.confirm();
-    await page.getByTestId("nav-settings").click({ timeout: LIVE_WAIT_MS });
+    noteDevice(context, deviceId);
+    await page.getByTestId("nav-health").click({ timeout: LIVE_WAIT_MS });
     await expect.poll(() => shownDeviceId(page), { message: "the page runs as the device that the terminal printed", timeout: LIVE_WAIT_MS }).toBe(deviceId);
     await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
     page.off("console", count);
@@ -317,6 +369,87 @@ export function assignMarkup(): string {
   }
 }
 
+// The path of the gateway's origin at which a page reaches the origin's
+// database with none of the client's code: the build's list, which is JSON.
+const BARE_PATH = "/build.json";
+// What one request earns back of the gateway's limit by address, 300 a minute.
+const ONE_REQUEST_MS = 200;
+// The database and its store of the device's alarms, and the keys of that
+// store that this file reads (src/core/security/state.ts).
+const DATABASE = "inbox", AUDIT = "audit", ALARM = "alarm:", ACKNOWLEDGED = "acknowledged";
+
+// In the page, at a path of the origin that runs nothing of the client:
+// every alarm of the store `audit` that stands is acknowledged at `at`, and
+// the device of each alarm for a new device joins the list of the devices
+// that this browser has acknowledged, all in one transaction, as the page's
+// own Acknowledge writes them. A profile that keeps no database, or whose
+// database has no such store, is left as it is: none is made here.
+async function acknowledgeStanding(names: { database: string; store: string; alarm: string; acknowledged: string; at: string }): Promise<number> {
+  if (!(await indexedDB.databases()).some((one) => one.name === names.database)) return 0;
+  const db = await new Promise<IDBDatabase>((opened, failed) => {
+    const request = indexedDB.open(names.database);
+    request.addEventListener("success", () => { opened(request.result); });
+    request.addEventListener("error", () => { failed(request.error ?? new Error("the database could not be opened")); });
+  });
+  try {
+    if (!db.objectStoreNames.contains(names.store)) return 0;
+    const tx = db.transaction(names.store, "readwrite"), store = tx.objectStore(names.store);
+    const done = new Promise<void>((committed, failed) => {
+      tx.addEventListener("complete", () => { committed(); });
+      tx.addEventListener("abort", () => { failed(tx.error ?? new Error("the alarms could not be written")); });
+    });
+    let stood = 0;
+    const keys = store.getAllKeys(), values = store.getAll();
+    values.addEventListener("success", () => {
+      const records: readonly unknown[] = values.result;
+      const kept = new Map(keys.result.map((key, at) => [key, records[at]]));
+      const listed: unknown = kept.get(names.acknowledged);
+      const devices = new Set<unknown>(Array.isArray(listed) ? listed : []);
+      for (const [key, record] of kept) {
+        if (typeof key !== "string" || !key.startsWith(names.alarm) || typeof record !== "object" || record === null) continue;
+        if (Reflect.get(record, "acknowledged_at") !== null) continue;
+        store.put({ ...record, acknowledged_at: names.at }, key);
+        stood += 1;
+        const device: unknown = Reflect.get(record, "device_id");
+        if (Reflect.get(record, "kind") === "newDevice" && typeof device === "string") devices.add(device);
+      }
+      if (stood > 0 && devices.size > 0) store.put([...devices], names.acknowledged);
+    });
+    await done;
+    return stood;
+  } finally {
+    db.close();
+  }
+}
+
+// WebKit's report of its own viewer: it shows a file that is no page as text,
+// in an element that it styles by an attribute of its own making, and the
+// policy that the gateway sends with every answer refuses that attribute.
+const VIEWER_REPORT = "style-src-attr inline";
+
+// Before a test's page runs the client: the alarms that stand on the
+// worker's profile are acknowledged (acknowledgeStanding), through the page
+// itself, loaded at BARE_PATH. So every test begins with a freshness line
+// that counts no alarm, whatever device the tests before it paired beside
+// this profile. The page is left at that path. Its load is one request of
+// the address's limit and no load of the client, so the clock of `paced`
+// is moved by one request's worth and no further. In WebKit (`engine`) the
+// load leaves the viewer's one report and the engine's one line for it in
+// the guard, which are the fixture's own doing and no page's of the
+// client: they are awaited and taken out again, exactly those.
+async function quiet(page: Page, engine: string, guard: Guard): Promise<void> {
+  const before = lastLoadAt, violations = guard.violations.length, lines = guard.console.length;
+  await page.goto(BARE_PATH);
+  await page.evaluate(acknowledgeStanding, { database: DATABASE, store: AUDIT, alarm: ALARM, acknowledged: ACKNOWLEDGED, at: new Date().toISOString() });
+  if (engine === "webkit") {
+    await expect.poll(() => [guard.violations.length - violations, guard.console.length - lines], "what WebKit's viewer of " + BARE_PATH + " left in the guard").toEqual([2, 1]);
+    const [line] = guard.console.splice(lines, 1);
+    expect(line, "the engine's own line for its viewer's style").toMatch(REFUSAL);
+    expect(guard.violations.splice(violations, 2).sort(), "the viewer's report, and the engine's line for it").toEqual([line, VIEWER_REPORT].sort());
+  }
+  lastLoadAt = Math.max(before, Date.now() - BETWEEN_LOADS_MS + ONE_REQUEST_MS);
+}
+
 export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profile: Profile; pageWorker: PageWorker }>({
   // No worker over a page, unless the spec's file allows it (PageWorker, above).
   pageWorker: ["block", { option: true, scope: "worker" }],
@@ -348,23 +481,29 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profi
       .toEqual({ violations: [], foreign: [], errors: [], console: [] });
   }, { auto: true }],
 
-  // A new page of the worker's profile. The guard is named so that it is torn down after the page.
-  page: async ({ profile, guard }, use) => {
+  // A new page of the worker's profile, on which no alarm stands (quiet). The guard is named so that it is torn down after the page.
+  page: async ({ profile, guard, browserName }, use) => {
     const page = await profile.context.newPage();
     try {
+      await quiet(page, browserName, guard);
       await use(page);
     } finally {
       await page.close();
     }
   },
 
-  // A profile of the test's own, unpaired, closed and removed after the test.
+  // A profile of the test's own, unpaired, closed and removed after the test. The devices that were paired in it are
+  // revoked once it is closed, so that none of its pages hears of it, and whatever became of the test and of the close.
   fresh: async ({ playwright, browserName, guard, pageWorker }, use, info) => {
     const opened = await open(playwright[browserName], info.project.use, "fresh", pageWorker);
     try {
       await use(opened.context);
     } finally {
-      await opened.close();
+      try {
+        await opened.close();
+      } finally {
+        for (const deviceId of pairedIn.get(opened.context) ?? []) revoke(deviceId);
+      }
     }
   },
 });

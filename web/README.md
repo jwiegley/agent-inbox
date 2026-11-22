@@ -278,7 +278,9 @@ builds the client (`npm run build`) and runs Playwright with `TMUX` removed.
 The global setup (`e2e/global-setup.ts`) then makes a development gateway of
 the run's own, as the gateway's README has it ("The web mode in development"):
 a new state directory `/tmp/aiw-<random>`, whose `gateway.toml` says
-`listen = "loopback"` and a port found free; the fixture fleet, on the commit
+`listen = "loopback"` and a port found free, `web_root`, the run's own copy
+of the bundle, and `push_contact` (below, "The bundle a run serves, and web
+push"); the fixture fleet, on the commit
 of the conductor's repository that `AGENT_INBOX_DIALOG_COMMIT` names by its
 full id (`approve-router <id>`, `dev-fleet up`, then `dev-fleet run` left
 running), the same variable and the same commit as the gateway's own tests
@@ -288,7 +290,7 @@ marked `hera` take (`gateway/README.md`, "Set up and test"); and
 conductor repository's git objects and writes nothing there. Without the
 variable the setup refuses, naming it and `INBOX_E2E_NO_FLEET`; with
 `INBOX_E2E_NO_FLEET=1` no fleet is started and no commit is asked for, which
-serves the tests that need no fleet. The teardown stops `serve` and the fleet's loop (SIGTERM, then
+serves the tests that need no fleet. The teardown stops `serve`, the fleet's fake push service and the fleet's loop (SIGTERM, then
 SIGKILL after 10 s), brings the fleet's tmux server down and removes the
 state directory, the browsers' profiles under it included. It reads the
 run's file again before it stops the loop, since a test may have started the
@@ -296,6 +298,27 @@ fleet again with a loop of its own (below, "The chat's harness"), and it
 stops that one, by its process id and only while `ps` shows that process to
 be this run's loop. After a run no
 process of it is left and no `/tmp/aiw-*`: `pgrep -f 'aiw-'` prints nothing.
+
+**The bundle a run serves, and web push.** The setup copies `dist` whole to
+`<state directory>/web` and names that directory to the gateway as its
+`web_root`: the development gateway looks each file up as it is asked, so a
+test serves another bundle by replacing that copy's files
+(`e2e/support/bundle.ts`, below), and **`web/dist` is never changed by a
+test**. `readEnv().webRoot` is the copy. Web push is set up for every run,
+since a paired page asks hera for its push state and a gateway without the
+key would refuse each such question with a line in the console: the setup
+writes the one line of `agent-inbox vapid new` to `<state directory>/vapid-key`,
+mode 0600, puts `push_contact = "mailto:inbox-e2e@example.invalid"` into
+`gateway.toml`, and starts the fleet's fake push service, `dev-fleet push`,
+which it leaves running beside the loop (`startPush` and `stopPush` of
+`e2e/support/gateway.ts`). `readEnv().push` says that push is set up, true in
+every run, and `readEnv().pushPid` is the fake's process. **The fake listens
+on one fixed port, 7446 of hera's loopback**, which the gateway's own code
+fixes and every subscription of the fake names: so a machine runs one
+end-to-end run at a time. The setup fails aloud, and starts nothing more,
+where `vapid new` prints no key, where the port is taken (it then stops
+nothing that holds it) and where the fake does not answer within 30 s.
+No real push service is ever called.
 
 Every page a test opens is `http://127.0.0.1:<port>` of that gateway, which
 answers under no other name, and no test reaches anything else, with one
@@ -360,9 +383,28 @@ one), an error thrown in a timer of the page and an error written to the
 console, and `e2e/policy.spec.ts` a string given to a markup sink. `pairIn`
 pairs a profile with no one at the
 terminal and returns once the page runs as the device that the terminal
-printed: it moves the page to Settings and reads there until that device's
-id stands, and only then awaits the line's `live`, which a pairing that is
-being replaced still shows; the page is left on Settings.
+printed: it moves the page to Health and reads its block for this device
+there until that device's id stands, and only then awaits the line's `live`,
+which a pairing that is being replaced still shows; the page is left on
+Health. Its own load is a paced one (below, "The gateway's limit by
+address"). **No test leaves an active device behind**: `pairIn` notes each
+device it pairs against its context, a test that pairs by hand notes its own
+(`noteDevice(context, deviceId)`), and `fresh` revokes what was noted for it
+once the profile is closed, so that none of its pages hears of it. A device
+that reads active raises an alarm on every other browser that has not
+acknowledged it (the design, 5.5), which would stand in the freshness line
+of a later test's page. And **every test's page begins with no standing
+alarm**: before `page` hands its page to a test, it loads the page at
+`/build.json`, a path of the origin that runs nothing of the client, and
+there acknowledges every alarm that stands in the profile's store `audit`,
+each new device's id joining the list of the acknowledged, in one
+transaction, as the page's own Acknowledge writes them. The page is left at
+that path, and a test loads what it needs as before. In WebKit that load
+leaves one report in the guard, the engine's own viewer of a text file
+styling its text by an attribute, which the fixture awaits and takes out
+again. A test that uses `fresh` alone pairs nothing and acknowledges
+nothing. `aSecondProfileIsADeviceOfItsOwn` and
+`everyTestBeginsWithNoStandingAlarm` of `e2e/harness-app.spec.ts` hold both.
 `e2e/support/gateway.ts` holds what a spec needs of the gateway's processes:
 the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
 `revoke`, a tripped breaker reset at the terminal (`resetBreaker`), the
@@ -373,10 +415,11 @@ gives what the setup wrote of the run: the origin and the port, the state
 directory, the bundle's id, the gallery's directory, whether the fleet is up
 (`fleet`), the two directories of the fleet under the state directory,
 `fleetDir` (its `fleet`, the fleet's files) and `tmuxDir` (its `tmux`, the
-fleet's own tmux server), which are there only while the fleet is up, and
+fleet's own tmux server), which are there only while the fleet is up,
 `loopPid`, the process of the fleet's loop as it runs now, 0 without a
 fleet: the setup's, until a test starts the fleet again and writes its new
-loop's there (`writeEnv`).
+loop's there (`writeEnv`), and `webRoot`, `push` and `pushPid` (above, "The
+bundle a run serves, and web push").
 
 **No service worker over a test's page.** The contexts of the fixtures,
 `profile` and `fresh`, are opened with Playwright's `serviceWorkers: "block"`,
@@ -385,17 +428,24 @@ route answers for every request of the page, in both engines. A spec whose
 subject is the worker itself asks for a context that allows it, by the
 fixtures' option `pageWorker`, at the top of its file:
 `test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
-`e2e/spikes/s4-policy.spec.ts` and `e2e/look.spec.ts`, one test of which
-counts the worker's cache, do. The reason is WebKit's: it hands the requests
+`e2e/spikes/s4-policy.spec.ts`, `e2e/look.spec.ts`, one test of which
+counts the worker's cache, and `e2e/harness-app.spec.ts` do. The reason is WebKit's: it hands the requests
 of a page that a worker controls to no `page.route`, as it did even while
 the worker listened for no fetch, so a refusal staged, a sample served or an
 answer held would silently not happen there. Under `block` Playwright answers the page's
 registration itself, with a warning in the console and no worker, and the
-page runs on without one. The option is of the worker's scope, since the
+page runs on without one: its `register` resolves with nothing where a
+browser's would reject, which the page's own port reads as no registration
+(`keepRegistration` of `src/ports.ts`; before it did, every page of a
+`block` profile threw). The option is of the worker's scope, since the
 worker's own profile is opened with it, and Playwright takes such an option
 for a whole file and for no group of tests: the files that allow run in a
 worker process of their own, after the others of their project, on a
-profile that is paired for them. `aRouteAnswersForAPageOfADefaultContext` of
+profile that is paired for them. **They are a project's last group only
+while the project's first file by name allows none**, which today is
+`chat-harness.spec.ts`: Playwright orders the groups by each group's first
+file. So no spec that allows the worker may sort before that file, and the
+proof of this harness is named `harness-app.spec.ts` for it. `aRouteAnswersForAPageOfADefaultContext` of
 `e2e/harness.spec.ts` proves the rule in each engine: a route on `/v1/sync`
 is called for a page that was loaded twice, and no worker is registered for
 it or controls it.
@@ -500,7 +550,9 @@ hold into the page's own `settings` record, John's other settings kept, and
 loads the page again, since Settings' control for it is a later plan's.
 `takeSelectReports(guard, engine, drawings)` takes WebKit's reports for the
 filter's four selects out of the guard, for each time a test drew the
-filter, and expects none in Chromium (below, "WebKit reports each `select`").
+filter, and expects none in Chromium (below, "WebKit reports each `select`");
+a fourth argument names another number of selects than four, as
+`takeSettingsReports` of `e2e/support/appPage.ts` does for Settings' one.
 The waits these helpers and their specs share stand there too: `ACT_WAIT_MS`,
 `ROW_WAIT_MS`, `WRITE_WAIT_MS`, `RECORDED_WAIT_MS`, the hold of a test that
 undoes (`HOLD_S`) and a hand's time before a key (`HAND_MS`).
@@ -781,6 +833,105 @@ e2e/zzz-handover-rows.spec.ts e2e/look.spec.ts --project=chromium-desktop`,
 file is named in that command because an ordinary file must sort before
 `look`: with the rows' file and `look.spec.ts` alone, `look` runs first
 (below, "The W3 runbook rows").
+
+**The harness of the app's later screens, its worker, updates and push**
+(`e2e/support/bundle.ts`, `worker.ts`, `push.ts` and `appPage.ts`; its proof
+is `e2e/harness-app.spec.ts`, in the two desktop projects, on a profile whose
+pages may register the worker).
+
+*A second bundle, served and taken back* (`bundle.ts`). `secondBundle()` is
+`{ dir, bundle }`, made once in a run under the state directory: the project
+built as `npm run build` builds it, its one `assets/main-<hash>.js` renamed
+to `assets/main-<hash>-2.js` with the line `/* second bundle */` appended and
+its name replaced in that directory's index, then stamped; so it is the same
+client under another id. `serveBundle(dir)` copies a directory's files over
+the served copy, each written beside its place and moved there, `build.json`
+last, removes what the copy holds beyond them, and waits until the gateway's
+own `GET /build.json` names that bundle; `serveFirstBundle()` serves
+`web/dist` again; `bundleOf(page)` is the page's `inbox-bundle` meta. **A
+test that serves a second bundle ends by `backToFirstBundle(page)`, in a
+`finally`**: every spec after it stands on the first. It serves the first
+bundle, removes the page's worker registration, loads the page, awaits the
+worker that the page's own start registers anew, loads once more, and holds
+the page to the first bundle with no worker on its way and no cache of
+another bundle. It does not wait a worker out, for two things seen in
+Chromium on 2026-11-22, by the DevTools' own worker events: a worker that
+was told to take over (`skipWaiting`) did so only once the active one was
+idle, some 30 s after the page's last request where the active worker had
+been started again meanwhile; and a reload of the one controlled page made
+in that time never ended, the load having been handed to the old worker as
+the browser stopped it. **The client's own Reload gives a takeover 5 s and
+then reloads** (`TAKEOVER_MS` of `src/ports.ts`), which is that case: the
+specs of updates are to show whether a tab's Reload can hang there.
+
+*The worker as a test reads it* (`worker.ts`). `untilControlled(page)` waits
+for the registration's active worker and loads the page once more where no
+worker controls it, the worker claiming no page; `workerState(page)` is
+`{ controlled, active, waiting }`, `active` the script's URL;
+`cacheContents(page)` is each cache of the origin with the paths of its
+keys, sorted, read from the page's `dump`, so of a page that keeps the
+database; `apiFromWorker(page).stop()` gives the URL of every answer under
+`/v1/` that a worker gave since, which must be none; and
+`wholeOffline(context, off)` takes the whole context off the network, its
+navigations and its worker's requests too, where `goOffline` cuts the calls
+to hera alone by a route, which WebKit hands no request of a controlled page
+to. `takeOfflineLines(guard)` takes the engines' own lines for the requests
+that found no network, Chromium's and WebKit's, at a test's end.
+
+*Web push with no push service* (`push.ts`). `newFakeSubscription()` is a
+subscription of the fleet's fake push service, `{ endpoint, p256dh, auth }`;
+`answerWith(201 | 404 | 410 | 429)` sets what the fake answers from now on;
+`pushCalls()` is what it took, oldest first, each `{ status, topic, urgency,
+payload, problem }` with the payload it opened in the clear. The record is
+the run's, every project's calls in one list, so a test reads what was added
+since it began. `stubPush(context)`, called before the context's first page,
+has every page of it subscribe at the fake: `PushManager`'s `subscribe`
+resolves a new subscription of the fake's, `getSubscription` the one in
+force, which the test's process keeps so that a reload finds it, and
+`Notification.permission` reads `granted`. The three that follow are
+Chromium's alone. `deliver(page, payload)` hands a push to the page's worker
+as the browser hands it one from a push service (the DevTools'
+`ServiceWorker.deliverPushMessage`); `cards(page)` is the cards the worker
+showed that still stand, each `{ title, body, tag, silent,
+requireInteraction, data }`; `workerBadge(page)` is the count the worker
+last set as the app's badge, 0 once it cleared it; and `tapCard(context,
+tag)` gives John's tap on a card to the worker's own `notificationclick`.
+**The cards and the badge are the worker's own list of what it asked the
+browser for, and not the browser's**: Playwright's headless Chromium has no
+notification service, so `showNotification` is refused there whatever a
+test grants (`No notification permission has been granted for this origin`)
+and `getNotifications()` lists nothing, and a worker's own `setAppBadge`
+ends the worker (`Service worker restarted`). So before a push is delivered
+the test sets `showNotification`, `getNotifications`, `setAppBadge` and
+`clearAppBadge` on the worker's own registration and navigator, over their
+prototypes'; the check of the payload, the card made of it and the click's
+path are the client's code, unchanged. A tap is a plain event that carries
+the card, since the browser's `NotificationEvent` takes none but a
+notification of its own making. And in a profile that is not stubbed,
+headless Chromium's Settings reads `Web push is blocked for this site in the
+browser's settings`, its permission being `denied`.
+
+*WebKit has no push at all here.* Playwright's WebKit has a `PushManager`
+with no push service behind it: a page that asked it for its subscription,
+as the client does once a pairing is in force and its worker is active, was
+loaded anew by the engine and then answered nothing more, a test's
+`evaluate` among it. So the fixtures take `PushManager` away from every page
+of a WebKit profile, which then reads as a browser without web push, and
+Settings draws no push block there; `stubPush` gives such a context a
+manager of its own, with which the subscription, hera's four calls and the
+fake are tested in WebKit too.
+
+*The later screens* (`appPage.ts`). `secondProfile(fresh)` pairs a second
+browser in the test's own profile, `{ page, deviceId }`, left on Health; it
+raises the alarm of a pairing on the worker's profile, and is revoked with
+its profile. `openHistory`, `openHealth` and `openSettings` press the
+navigation's entry and await the screen; `alarmIds(page)` is the ids of the
+alarms that Health draws; `syncNow(page)` tells the page that it is hidden
+and shown again and awaits `live`, a sync from the cursor; and
+`takeSettingsReports(guard, engine, drawings)` takes WebKit's report for
+Settings' one select, the full swipe's, once for each time a test drew
+Settings (below, "WebKit reports each `select`": the finding against the
+filter's form holds for Settings' select as it stands).
 
 **The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
 `e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"
@@ -1715,7 +1866,14 @@ the last load. That clock is one for the run's one worker and lives in the
 fixtures alone, so no spec keeps an interval or a clock of its own. Every load
 of a page in a profile of the fixtures moves it, paced or not, in whichever
 spec, the pairing of the worker's profile among them. A load that is not paced
-waits for nothing, and a context that a spec launches itself is not seen. The
+waits for nothing, and a context that a spec launches itself is not seen.
+The first load of a profile whose pages may register the worker costs more
+than six requests, since the worker installs then and its install asks for
+the build's list, the index and every file of the list: that load moves the
+clock on by another 3 s, in which the address earns fifteen requests, and
+`pairIn`'s own load is a paced one, so a spec that pairs profile after
+profile under the worker keeps inside the limit by that alone (the proof of
+W5's harness, which pairs four in a row, was answered 429 before it did). The
 fixtures also hold what more than one spec needs of the policy's trials: the
 waits (`LIVE_WAIT_MS`, `WORKER_WAIT_MS`), the markup sink given a string
 (`assignMarkup`), and the guard's reports awaited and taken out
@@ -1790,7 +1948,7 @@ it stands, the gallery's or the app's:
 | `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
 | `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
 | `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
-| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. The five roots are its rows: `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label, all quiet but `fleet`, which reads its snapshot and its rows' lines while it is shown |
+| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. Its rows are the five roots, `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label and its own screen stands, the History only once its first page is read; and, before `settings`, `review`, the router review, which is no root: Health's own button pushes it over Health, and it is ready once its one read has drawn the copy's files or hera's line. All are quiet but `fleet`, which reads its snapshot and its rows' lines while it is shown. What the review shows is the conductor repository's own commits and diffs on the day, so no row and no assertion reads a commit, a file's name or a diff's text |
 | `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
 | `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
 | `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |
@@ -1839,7 +1997,7 @@ browser shows the choice at its next load; the stores hold what `stores`
 lists after every route was visited; the unpaired screen's field admits the
 CSSOM write; the cover is opaque, the window's size and over everything while
 the page is told it is hidden; the focus and its ring survive the freshness
-line's tick; the console holds nothing after the five roots and a reload; and
+line's tick; the console holds nothing after the six screens and a reload; and
 the table of the screenshot matrix (below) names every screen and every page
 state of the gallery.
 
@@ -1864,6 +2022,15 @@ holds the stream's opening, whose first frame is hera's own counts) first
 removes the worker's registration in the page and then loads it again, as
 `loadedAnew` of that spec does: the page that loads then is controlled by
 none, and its own start registers the worker anew for the load after it.
+The gallery is opened the same way there (`galleryWithoutWorker`): its files
+are handed to the page by a test's routes, and the worker answers a
+controlled page's requests under `/assets/` itself, from its cache and, for
+a file that is not there, from the gateway, which has none of the gallery's
+(seen in Chromium, where the gallery's sheet then came as hera's 404).
+Settings draws one select, which WebKit reports (above, "The later
+screens"): each test of the spec that draws Settings says how often it drew
+it and takes exactly those reports, three in `noWidthScrollsThePage`, whose
+window crosses 700 twice on its way through the five widths and back.
 
 ### The standing rules
 
@@ -1921,9 +2088,11 @@ naming a file that is there. A row is four pictures: 390 and 1,440 wide,
 light and dark. The gallery's shot is as tall as the gallery is, many
 windows at 390. The `fleet` shot needs the fixture fleet, whose sections its
 row of that table must show, so the matrix is made with the director's
-commit, as the command above carries it. No other row needs the fleet:
+commit, as the command above carries it. The `review` shot is the review
+of the router copy that the setup approved for the fleet, and has not been
+made without it. No other row needs the fleet:
 under `INBOX_E2E_NO_FLEET=1` each of them is the picture it would be, and
-the `fleet` shot alone is not its row's, a dashboard with no section.
+the `fleet` shot is not its row's, a dashboard with no section.
 
 Each project that runs makes the same files anew, so what is left is the last
 project's, `chromium-desktop`'s; `--project=webkit-phone`, or another, after
@@ -1943,7 +2112,9 @@ violation of the page's own among them would still fail it.
 `e2e/screenshots/README.md`, and read each row's four pictures against its
 sentence. They hold fixture text only, and what the run's own gateway and
 its pairings gave a profile that the run removes: a device id, a key's
-fingerprint, a comparison code. **They are never committed**:
+fingerprint, a comparison code. The one exception is the `review` row, whose
+pictures show the conductor repository's own files and diffs as hera read
+them on the day. **They are never committed**:
 `.gitignore` holds `e2e/screenshots/*.png`, and `every file this project
 writes is ASCII` (`test/policy/sources.test.ts`) leaves out a `.png` of that
 directory and nothing else of it. The table is committed, and

@@ -142,8 +142,8 @@ test("theRealBundleMountsWithNoViolation", async ({ page, profile, guard }) => {
   noteEngine(profile.context);
   await openLive(page);
   await hasTrustedTypes(page);
-  await page.getByTestId("nav-settings").click();
-  await expect(page).toHaveURL(/\/settings$/);
+  await page.getByTestId("nav-health").click();
+  await expect(page).toHaveURL(/\/health$/);
   await expect(page.getByTestId("device-bundle")).toHaveText(readEnv().bundle);  // the bundle of this run's build
   await paced(page);
   await page.reload();

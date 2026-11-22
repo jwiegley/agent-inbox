@@ -134,7 +134,7 @@ async function join(page: Page, items: readonly Record<string, unknown>[], down?
   }));
 }
 
-// A page of a profile of the test's own, paired; it stands on Settings.
+// A page of a profile of the test's own, paired; it stands on Health.
 async function paired(fresh: BrowserContext, name: string): Promise<Page> {
   return (await pairIn(fresh, uniqueName(name))).page;
 }

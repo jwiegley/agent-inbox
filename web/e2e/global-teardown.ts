@@ -1,5 +1,6 @@
-// After the last test: SIGTERM to serve and to the fleet's loop, SIGKILL after
-// 10 s, the fleet's tmux server down, and the state directory removed. The
+// After the last test: SIGTERM to serve, to the fleet's fake push service and
+// to the fleet's loop, SIGKILL after 10 s, the fleet's tmux server down, and
+// the state directory removed, the served copy of the bundle with it. The
 // directory is the run's own, so nothing is left for a `dev-fleet reset` to
 // reset. A setup that failed has cleaned up after itself and named no file.
 // The run's file is read here, again, and not kept from the setup: a test

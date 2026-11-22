@@ -26,6 +26,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
 import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, paced, pairCode, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
+import { takeSettingsReports } from "./support/appPage";
 import { galleryStates, openGallery } from "./support/gallery";
 import { startPair, uniqueName } from "./support/gateway";
 import {
@@ -78,6 +79,15 @@ const AT_MOUNT = "inboxLookThemeAtMount";
 // The sync and the stream, among the requests of a page.
 const SYNC = (url: URL): boolean => url.pathname === "/v1/sync";
 const STREAM = (url: URL): boolean => url.pathname === "/v1/stream";
+
+// Settings draws one select, the full swipe's, and WebKit reports each select
+// it draws as a style of the engine's own making (support/appPage.ts,
+// takeSettingsReports). So each test below that draws Settings says how
+// often it drew it, and takes exactly those reports out of the guard: a
+// report of anything else, and one more or fewer of these, still fails it.
+// A window that goes through the five widths and back draws Settings anew
+// twice, in the phones' projects as in the desktops' (seen 2026-11-22): it
+// stands in the one column under 700 and in the detail's from there.
 
 // One test of this spec counts the cache that the page's own worker opens
 // (theStoresHoldExactlyWhatTheSpecLists), and Playwright takes an option of
@@ -232,6 +242,22 @@ async function holdStream(page: Page): Promise<void> {
   await page.route(STREAM, () => undefined);
 }
 
+// The gallery opened in a page with no service worker over it. The gallery's
+// files are handed to the page by a test's routes (support/gallery.ts), and
+// the worker answers a controlled page's requests for `/assets/` itself: by
+// its cache, and for a file that is not there by asking the gateway, which
+// has no file of the gallery's (seen in Chromium, where the gallery's sheet
+// then came as hera's 404). So the worker's registration is removed first,
+// in the page as it stands, which is a page of the origin; the app's own
+// start registers the worker anew at its next load.
+async function galleryWithoutWorker(page: Page, options?: Parameters<typeof openGallery>[1]): Promise<void> {
+  await page.evaluate(async () => {
+    if (!("serviceWorker" in navigator)) return;
+    for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
+  });
+  await openGallery(page, options);
+}
+
 // The page loaded again with no service worker over it, so that the routes
 // of the test stand over its requests: WebKit passes the requests of a page
 // that a worker controls by a test's routes, though the worker listens for
@@ -295,7 +321,7 @@ async function tabTo(page: Page, testid: string): Promise<void> {
   expect(await focused(), "what the keyboard brought the focus to").toBe(testid);
 }
 
-test("anIdlePageAsksOnlyForItsStream", async ({ page }) => {
+test("anIdlePageAsksOnlyForItsStream", async ({ page, guard, browserName }) => {
   // Each screen is left alone for its 30 s, after a load that is paced and awaited until it is live, and after the
   // one read of its rows' Positron text that such a load may make (ROWS_TEXT_MS).
   test.setTimeout(SCREENS.length * (IDLE_S * 1_000 + LIVE_WAIT_MS + ROWS_TEXT_MS) + 60_000);
@@ -309,17 +335,21 @@ test("anIdlePageAsksOnlyForItsStream", async ({ page }) => {
     await idle(page, IDLE_S);
     left.push(one.name);
   }
-  // Four of the five roots are quiet, each of them. The Fleet is not: it reads its snapshot and its rows' lines
-  // while it is shown, and the dashboard's own run names those reads to `idle`.
-  expect(left).toEqual(expect.arrayContaining(["stream", "history", "health", "settings"]));
+  // Four of the five roots are quiet, each of them, and the router review over Health: the History and the review
+  // each read once, as they are shown, and their rows are ready only after that read. The Fleet is not quiet: it
+  // reads its snapshot and its rows' lines while it is shown, and the dashboard's own run names those reads to `idle`.
+  expect(left).toEqual(expect.arrayContaining(["stream", "history", "health", "review", "settings"]));
+  await takeSettingsReports(guard, browserName, 1);
 });
 
-test("noWidthScrollsThePage", async ({ page, fresh }) => {
+test("noWidthScrollsThePage", async ({ page, fresh, guard, browserName }) => {
   for (const one of SCREENS) {
     await one.open(page);
     await fits(page);
   }
   await fits(await pairingScreen(fresh));
+  // Settings as it was opened, and anew each of the two times its window crossed 700 on its way through the five widths and back.
+  await takeSettingsReports(guard, browserName, 3);
 });
 
 test("theOneNavigationIsLaidOutThreeWaysAndNeverMoved", async ({ page }) => {
@@ -366,7 +396,7 @@ test("theOneNavigationIsLaidOutThreeWaysAndNeverMoved", async ({ page }) => {
   }
 });
 
-test("theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide", async ({ page }, info) => {
+test("theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide", async ({ page, guard, browserName }, info) => {
   // From Settings, the last of the five, each entry in its order is a change of root.
   await screen("settings").open(page);
   await page.evaluate((name) => { Reflect.set(window, name, true); }, MARK);
@@ -392,6 +422,8 @@ test("theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide", async ({ page 
       expect(at.every((offset) => offset === 0), entry.testid + ": no scroller moved").toBe(true);
     }
   }
+  // Settings as the test began on it, and again as the last entry led back to it.
+  await takeSettingsReports(guard, browserName, 2);
 });
 
 test("theTitleTheBadgeAndTheCountsAgree", async ({ page }) => {
@@ -462,7 +494,7 @@ test("aBadgeIsSpokenWithItsUnit", async ({ page }) => {
   }
 });
 
-test("theShellMeetsTheFloors", async ({ page, fresh }) => {
+test("theShellMeetsTheFloors", async ({ page, fresh, guard, browserName }) => {
   const held = async (shown: Page, what: string): Promise<void> => {
     for (const theme of THEMES) {
       await setTheme(shown, theme);
@@ -477,9 +509,10 @@ test("theShellMeetsTheFloors", async ({ page, fresh }) => {
     await held(page, one.name);
   }
   await held(await pairingScreen(fresh), "the pairing screen");
+  await takeSettingsReports(guard, browserName, 1);
 });
 
-test("aStoredThemeIsOnTheRootBeforeAnythingIsDrawn", async ({ page }) => {
+test("aStoredThemeIsOnTheRootBeforeAnythingIsDrawn", async ({ page, guard, browserName }) => {
   await screen("settings").open(page);
   try {
     await choose(page, "dark");
@@ -501,9 +534,11 @@ test("aStoredThemeIsOnTheRootBeforeAnythingIsDrawn", async ({ page }) => {
   } finally {
     await choose(page, "system");
   }
+  // Settings as it was opened, and as the load after it drew it.
+  await takeSettingsReports(guard, browserName, 2);
 });
 
-test("theMetasFollowTheChoiceAndComeBack", async ({ page, profile }) => {
+test("theMetasFollowTheChoiceAndComeBack", async ({ page, profile, guard, browserName }) => {
   const second = await profile.context.newPage();
   try {
     await screen("settings").open(second);
@@ -534,9 +569,11 @@ test("theMetasFollowTheChoiceAndComeBack", async ({ page, profile }) => {
   } finally {
     await second.close();
   }
+  // Settings on each of the two pages, and on the second as it was loaded again.
+  await takeSettingsReports(guard, browserName, 3);
 });
 
-test("theStoresHoldExactlyWhatTheSpecLists", async ({ page, guard }) => {
+test("theStoresHoldExactlyWhatTheSpecLists", async ({ page, guard, browserName }) => {
   // Every route, the roots last, and of them Settings last, where a theme is chosen and put back.
   for (const [path, route] of OTHER_ROUTES) {
     await paced(page);
@@ -560,6 +597,7 @@ test("theStoresHoldExactlyWhatTheSpecLists", async ({ page, guard }) => {
     await choose(page, "system");
   }
   await stores(page);
+  await takeSettingsReports(guard, browserName, 1);
 });
 
 test("theOneCssomWriteIsAdmitted", async ({ fresh, guard }) => {
@@ -618,7 +656,7 @@ test("focusSurvivesTheFreshnessLinesTick", async ({ page }) => {
   expect(drawnRing.ratio).toBeGreaterThanOrEqual(BOUNDARY_FLOOR);
 });
 
-test("theConsoleIsWhatTheTestProvoked", async ({ page, guard }) => {
+test("theConsoleIsWhatTheTestProvoked", async ({ page, guard, browserName }) => {
   for (const one of SCREENS) {
     await one.open(page);
     await live(page);
@@ -626,6 +664,9 @@ test("theConsoleIsWhatTheTestProvoked", async ({ page, guard }) => {
   await paced(page);
   await page.reload();
   await live(page);
+  // Settings as the last of the screens, and as the reload drew it: the engine's own reports for its select, and nothing of the page's.
+  await expect(page.getByTestId("settings")).toBeVisible();
+  await takeSettingsReports(guard, browserName, 2);
   consoleIs(guard, []);
 });
 
@@ -688,7 +729,7 @@ async function shootPairing(fresh: BrowserContext, guard: Guard, name: string): 
 test("theShotsTableNamesEveryPageStateOfTheGallery", async ({ page }) => {
   const table = shotsTable();
   expect(table.head).toEqual(SHOTS_HEAD);
-  await openGallery(page);
+  await galleryWithoutWorker(page);
   const pages = (await galleryStates(page)).filter((state) => state.page).map((state) => state.id);
   expect(pages.length).toBeGreaterThan(0);
   // A row for each screen, the two of the pairing, the gallery, and then each state that is a page, in the gallery's order; and no other.
@@ -709,7 +750,7 @@ test("theShotsTableNamesEveryPageStateOfTheGallery", async ({ page }) => {
   test.setTimeout(rows.length * 30_000);
   // The pictures of an earlier run go first, so that a file found at the end is one that this run wrote.
   for (const file of readdirSync(SHOTS_DIR)) if (file.endsWith(".png")) rmSync(join(SHOTS_DIR, file));
-  await openGallery(page);
+  await galleryWithoutWorker(page);
   const pages = (await galleryStates(page)).filter((state) => state.page).map((state) => state.id);
   for (const { name } of rows) {
     const own = SCREENS.find((one) => one.name === name);
@@ -721,11 +762,11 @@ test("theShotsTableNamesEveryPageStateOfTheGallery", async ({ page }) => {
       await shootPairing(fresh, guard, name);
     } else if (name === GALLERY_SHOT) {
       // Every state that is no page: the gallery scrolls in a box of its own, and the shot holds the whole of it.
-      await openGallery(page);
+      await galleryWithoutWorker(page);
       await shoot(page, name, page.locator("main"));
     } else {
       expect(pages, "the row " + name + " is no screen, no step of the pairing and no page state of the gallery").toContain(name);
-      await openGallery(page, { state: name });
+      await galleryWithoutWorker(page, { state: name });
       await shoot(page, name);
     }
   }

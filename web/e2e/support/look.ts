@@ -359,11 +359,12 @@ export async function literal(page: Page, holders: string): Promise<void> {
 export interface Screen { name: string; open(page: Page): Promise<void>; quiet: boolean }
 
 // A root of the app: opened by its path, one load of the many a spec makes in
-// a row, and ready once the root's heading names it. The heading is found by
-// its id and read by its name alone: the stream's has a test id of its own,
-// and carries the stream's counts after its name. A root is quiet unless its
-// row says otherwise.
-function root(name: string, path: string, label: string, quiet = true): Screen {
+// a row, and ready once the root's heading names it and, where its row says
+// what more its screen draws, once `body` has seen that. The heading is
+// found by its id and read by its name alone: the stream's has a test id of
+// its own, and carries the stream's counts after its name. A root is quiet
+// unless its row says otherwise.
+function root(name: string, path: string, label: string, quiet = true, body?: (page: Page) => Promise<void>): Screen {
   return {
     name,
     quiet,
@@ -371,20 +372,51 @@ function root(name: string, path: string, label: string, quiet = true): Screen {
       await paced(page);
       await page.goto(path);
       await expect(page.locator("#root-title .display")).toHaveText(label);
+      await body?.(page);
     },
   };
 }
+
+// How long a screen has to end the one read it makes as it is shown: the History's first page, the review's copy.
+const SCREEN_READ_MS = 30_000;
+
+// The History reads its first page once it is shown, and says so while it does: it is ready once that read is over.
+async function historyBody(page: Page): Promise<void> {
+  await expect(page.getByTestId("history")).toBeVisible();
+  await expect(page.getByTestId("history-progress")).toHaveCount(0, { timeout: SCREEN_READ_MS });
+}
+
+const HEALTH = root("health", "/health", "Health", true, (page) => expect(page.getByTestId("health")).toBeVisible());
+
+// The router review is no root and has no path of its own: it is a state of
+// Health's entry of the history, pushed over Health by Health's own button
+// (the design, section 8). It reads the router copy's review once, as it is
+// shown, and is ready once that read has drawn the copy's files or hera's
+// line for a read that failed. What it then shows is the conductor
+// repository's own commits and diffs as they stand on the day, so nothing
+// here, and no row of a spec, reads a commit, a file's name or a diff's text.
+const REVIEW: Screen = {
+  name: "review",
+  quiet: true,
+  open: async (page) => {
+    await HEALTH.open(page);
+    await page.getByTestId("review-open").click();
+    await expect(page.getByTestId("review")).toBeVisible();
+    await expect(page.getByTestId("review-file").or(page.getByTestId("review-line")).first()).toBeVisible({ timeout: SCREEN_READ_MS });
+  },
+};
 
 // The screens of the app, which the spec of the look (e2e/look.spec.ts) holds
 // to the helpers of this file. A task that adds a screen to the app adds its
 // row here, in the same task (the addendum, 12.2, rule 11).
 export const SCREENS: Screen[] = [
   root("stream", "/stream", "Inbox"),
-  root("history", "/history", "Read"),
+  root("history", "/history", "Read", true, historyBody),
   // The Fleet reads its snapshot while it is shown, and the lines of the rows on screen: its own spec names those reads.
   root("fleet", "/fleet", "Fleet", false),
-  root("health", "/health", "Health"),
-  root("settings", "/settings", "Settings"),
+  HEALTH,
+  REVIEW,
+  root("settings", "/settings", "Settings", true, (page) => expect(page.getByTestId("settings")).toBeVisible()),
 ];
 
 // With no input for `seconds` the page began no request whose path no
