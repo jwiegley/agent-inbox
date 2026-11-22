@@ -1,0 +1,779 @@
+// The history's model (S5.4; the design, 7.3; C3.2, C3.3, C3.4): hera's
+// pages kept in memory, what left the stream joined with no read, the day's
+// line, the search and its words, Recently Answered, the offline lines, the
+// two writes, and the stillness of the rows a screen draws. Groups of tests,
+// each named for where its cases come from: the plan's own, then this
+// client's, then the rows'.
+//
+// The model takes its calls through a real answer flow over a real client on
+// a scripted hera, as the session wires it, so that what a failed call means
+// is read where the app reads it. The flow and the time log have a database,
+// as each has; the model is handed none. Time is the test's clock, at T0,
+// which is 14:20:05 on Saturday 7 November 2026 in Los Angeles.
+//
+// Two Swift tests have their counterparts here, each named beside its case:
+// `InboxAppContractTests.eachChangeTheStoreTakesIsAnUpdateTheHistoryReadsAgainOn`,
+// changed by the design, which keeps no store of the history (7.3): what the
+// native view read from its store at each update is what `departed` is
+// handed; and the decision's half of
+// `InboxAppContractTests.chatOpenedAndADecisionUndoneCorrectAFullSwipeWithinTenMinutes`,
+// on the model, which is handed the session's way of correcting an answer.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7".
+import { IDBFactory } from "fake-indexeddb";
+import { describe, expect, it } from "vitest";
+import { HISTORY_PAGE, HISTORY_PAGES_AT_ONCE, HISTORY_REREAD_MS, HistoryModel, HistoryRows, historyPlaces } from "../../../src/core/history/model";
+import type { HistoryView } from "../../../src/core/history/model";
+import { AnswerFlow } from "../../../src/core/item/answerFlow";
+import { GatewayClient } from "../../../src/core/net/client";
+import { STORES, openDb, requested } from "../../../src/core/store/db";
+import { DraftStore } from "../../../src/core/store/drafts";
+import { Outbox } from "../../../src/core/store/outbox";
+import { TimingLog } from "../../../src/core/store/timing";
+import { LIST_SETTLE_MS } from "../../../src/core/stream/stillness";
+import { decodeHealth } from "../../../src/core/wire/health";
+import type { Health } from "../../../src/core/wire/health";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { formatWireTime } from "../../../src/core/wire/time";
+import { TestClock, settle } from "../../support/clock";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { TestLocks } from "../../support/locks";
+import { fixture } from "../../support/node";
+import { refusal } from "../../support/pages";
+import { ScriptedFetch } from "../../support/scriptedFetch";
+import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const DEVICE = "7c1e2b9a40d3";
+const LA = "America/Los_Angeles";
+const HISTORY = "/v1/history";
+const DAY_MS = 86_400_000;
+
+// The connection's line the fixture's model shows for a call that got no answer it could read.
+const OFFLINE_LINE = "Offline \u00B7 last synced 14:20";
+const UNREACHABLE = "Nothing to show while hera is unreachable";
+
+// The three samples the pages serve, by their ids, newest first.
+const ANSWERED = "qna:e1e2e3e4e5e6", DECISION = "stq:nix-steward:nix-3", READ = "page:8899aabbccddeeff0011223344556677";
+// The chat of nix-steward's conductor session, which hera's hold of a `D-n undo` names (C3.4).
+const NIX_CHAT = "chat:3c4d5e6f-1793950500";
+const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", H2 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d";
+
+// A sample as hera's JSON spells it, and decoded.
+const raw = (name: string): Record<string, unknown> => parseJson(fixture(name)) as Record<string, unknown>;
+const sample = (name: string): Item => decodeItem(parseJson(fixture(name)));
+
+// The sample `answered` as hera's JSON spells it, under the id `id`, out of
+// the stream with the reason `code` since `atMs`; and decoded.
+function rawLeft(id: string, code: string, atMs: number): Record<string, unknown> {
+  return { ...raw("answered"), id, reason: { code, text: "Answered 2 \u00B7 9 s", at: formatWireTime(atMs) } };
+}
+const leftWith = (id: string, code: string, atMs: number): Item => decodeItem(parseJson(JSON.stringify(rawLeft(id, code, atMs))));
+
+// `count` items John answered, the first under the id of the number `first`
+// at `fromMs`, each after it a second earlier under the next number.
+function answeredRun(first: number, count: number, fromMs: number): Record<string, unknown>[] {
+  return Array.from({ length: count }, (_, i) => rawLeft("qna:" + (first + i).toString(16).padStart(12, "0"), "answered", fromMs - i * 1000));
+}
+
+// hera's answer of `GET /v1/history`: a page of `items`, the next one asked for with `next`.
+function page(items: unknown[], next: string | null): Scripted {
+  return { status: 200, json: { items, next_cursor: next, head: 1014 } };
+}
+
+// The three samples, as one last page.
+const THREE = (): Scripted => page([raw("history-decision"), raw("answered"), raw("history-read")], null);
+
+// hera's 202 for a held write of `op` on `target`: the hold `holdId`, due 3 s after T0, with no receipt.
+function accepted(holdId: string, op: string, target: string): Scripted {
+  return { status: 202, json: { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op, target, answer_id: null, message_id: null, replayed: false, receipt: null } };
+}
+
+// A model over a scripted hera, with what a case changes between its calls.
+interface Bench {
+  f: ScriptedFetch;
+  clock: TestClock;
+  db: IDBDatabase;
+  flow: AnswerFlow;
+  timing: TimingLog;
+  model: HistoryModel;
+  // What the model reads at each call: whether hera is heard, and the health.
+  knobs: { offline: boolean; health: Health | null };
+  // What the model handed to `onFault`.
+  faults: unknown[];
+}
+
+// A bench of its own: a real client for the device 7c1e2b9a40d3, a flow with
+// a hold of 3 s, a time log on the same database, the clock at T0 in Los
+// Angeles, hera heard and no health. The model's sleep is the clock's.
+async function bench(): Promise<Bench> {
+  const f = new ScriptedFetch(), clock = new TestClock(T0), db = await openDb(new IDBFactory());
+  const knobs: Bench["knobs"] = { offline: false, health: null }, faults: unknown[] = [];
+  const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+  const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout });
+  const flow = new AnswerFlow({ client, outbox: new Outbox(db, DEVICE), drafts: new DraftStore(db), locks: new TestLocks().port(), holdMs: () => 3000,
+    offline: () => knobs.offline, now: clock.now, timeZone: LA, deviceId: DEVICE });
+  await flow.start();
+  const timing = new TimingLog(db, clock.now);
+  const model = new HistoryModel({ call: (endpoint) => flow.call(endpoint), flow, timing, corrected: async (itemId) => { await timing.corrected(itemId); },
+    health: () => knobs.health, offline: () => knobs.offline, offlineLine: () => OFFLINE_LINE, now: clock.now, sleep: clock.sleep, timeZone: LA,
+    onFault: (error) => { faults.push(error); } });
+  return { f, clock, db, flow, timing, model, knobs, faults };
+}
+
+// A bench whose hera serves the three samples as one last page, shown.
+async function shown(): Promise<Bench> {
+  const b = await bench();
+  b.f.on("GET", HISTORY, THREE());
+  await b.model.show();
+  return b;
+}
+
+// Scripts `GET /v1/history` by its query: each query's answer, and a 500 of no body for a query the case did not name.
+function script(f: ScriptedFetch, answers: Record<string, Scripted>): void {
+  f.on("GET", HISTORY, (request) => answers[request.query] ?? { status: 500, text: "the case scripts no answer for " + request.query });
+}
+
+// The requests hera was sent for the history, and the query of each; and those of them that search.
+const reads = (b: Bench): SentRequest[] => b.f.requests.filter((request) => request.method === "GET" && request.path === HISTORY);
+const queries = (b: Bench): string[] => reads(b).map((request) => request.query);
+const searches = (b: Bench): string[] => queries(b).filter((query) => query.includes("q="));
+
+// The POSTs hera was sent to `path`, and the body of the last as its JSON spells it.
+const posts = (b: Bench, path: string): SentRequest[] => b.f.requests.filter((request) => request.method === "POST" && request.path === path);
+const lastBody = (b: Bench, path: string): unknown => JSON.parse(new TextDecoder().decode(posts(b, path).at(-1)!.body));
+
+// What the model shows: its view, the ids of its rows day by day, and each day's title with its ids.
+const view = (b: Bench): HistoryView => b.model.view.get();
+const ids = (b: Bench): string[] => view(b).days.flatMap((day) => day.items.map((item) => item.id));
+const days = (b: Bench): [string, string[]][] => view(b).days.map((day) => [day.title, day.items.map((item) => item.id)]);
+
+// Holds every read of the history until `open` is called, then answers each with `answer`.
+function gate(f: ScriptedFetch, answer: Scripted | ((request: SentRequest) => Scripted)): { open: () => void } {
+  let open: () => void = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  f.on("GET", HISTORY, (request) => opened.then(() => (typeof answer === "function" ? answer(request) : answer)));
+  return { open: () => open() };
+}
+
+// Every record of every store of `db`, as one text.
+async function everythingStored(db: IDBDatabase): Promise<string> {
+  const stored: unknown[] = [];
+  for (const name of STORES) {
+    const store = db.transaction(name).objectStore(name);
+    stored.push(await requested(store.getAllKeys()), await requested(store.getAll()));
+  }
+  return JSON.stringify(stored);
+}
+
+describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
+  it("thePagesAreReadFromHeraAndKeptInMemoryOnly", async () => {
+    const b = await bench();
+    b.f.on("GET", HISTORY, THREE());
+    await b.model.show();
+    expect(queries(b)).toEqual(["limit=100"]);
+    expect(b.model.view.get().days.map((d) => [d.title, d.items.map((i) => i.id)])).toEqual([["Today",
+      ["qna:e1e2e3e4e5e6", "stq:nix-steward:nix-3", "page:8899aabbccddeeff0011223344556677"]]]);
+    expect(b.model.view.get().today).toBe("Today: 3 handled \u00B7 2 answered \u00B7 0 elsewhere \u00B7 1 read");
+    expect(HistoryModel.length).toBe(1);                                   // one argument, and HistoryDeps has no db
+    expect([view(b).line, view(b).loading, view(b).hasMore, view(b).search, view(b).unreadable]).toEqual([null, false, false, null, 0]);
+    // Nothing of it is in any store: the history is memory only.
+    const stored = await everythingStored(b.db);
+    for (const word of ["mail-dev", "nix-steward", "ledger-sync", ANSWERED, DECISION, READ]) expect(stored, word).not.toContain(word);
+    expect([HISTORY_PAGE, HISTORY_REREAD_MS, HISTORY_PAGES_AT_ONCE]).toEqual([100, 60_000, 5]);
+  });
+
+  it("theDaysLineWaitsUntilThePagesReachPastTodaysStart", async () => {
+    // Five pages of 100 items, all of today, each with a page after it.
+    const busy = await bench(), all: Record<string, Scripted> = {};
+    for (let n = 0; n < 5; n += 1) all[n === 0 ? "limit=100" : "limit=100&cursor=c" + n] = page(answeredRun(1 + n * 100, 100, T0 - 1000 - n * 100_000), "c" + (n + 1));
+    script(busy.f, all);
+    await busy.model.show();
+    expect(queries(busy)).toEqual(["limit=100", "limit=100&cursor=c1", "limit=100&cursor=c2", "limit=100&cursor=c3", "limit=100&cursor=c4"]);
+    expect([view(busy).today, view(busy).hasMore, ids(busy).length]).toEqual([null, true, 500]);
+
+    // The second page ends with an item of yesterday: the reading stops there, and the day's count is whole.
+    const b = await bench();
+    script(b.f, { "limit=100": page(answeredRun(1, 100, T0 - 1000), "c1"),
+      "limit=100&cursor=c1": page([...answeredRun(101, 99, T0 - 200_000), rawLeft("qna:0000000000c8", "answered", T0 - DAY_MS)], "c2"),
+      "limit=100&cursor=c2": page(answeredRun(201, 3, T0 - 2 * DAY_MS), null) });
+    await b.model.show();
+    expect(queries(b)).toEqual(["limit=100", "limit=100&cursor=c1"]);
+    expect([view(b).today, view(b).hasMore]).toEqual(["Today: 199 handled \u00B7 199 answered \u00B7 0 elsewhere \u00B7 0 read", true]);
+    expect(view(b).days.map((day) => [day.title, day.items.length])).toEqual([["Today", 199], ["Yesterday", 1]]);
+    // `more()` reads the page after, and that one only.
+    await b.model.more();
+    expect(queries(b).at(-1)).toBe("limit=100&cursor=c2");
+    expect([ids(b).length, view(b).hasMore]).toEqual([203, false]);
+    await b.model.more();
+    expect(reads(b)).toHaveLength(3);
+  });
+
+  // InboxAppContractTests.eachChangeTheStoreTakesIsAnUpdateTheHistoryReadsAgainOn
+  it("anItemThatLeavesTheStreamJoinsWithoutARead", async () => {
+    const b = await shown();
+    const before = b.f.requests.length;
+    b.model.departed([leftWith("qna:00000000000f", "answered_in_pane", T0 - 1000)]);
+    expect(b.model.view.get().days[0]!.items[0]!.id).toBe("qna:00000000000f");
+    expect(view(b).today).toBe("Today: 4 handled \u00B7 2 answered \u00B7 1 elsewhere \u00B7 1 read");
+    b.model.departed([{ ...sample("history-read"), stream: "rest", reason: null }]);      // marked unread: back in its run
+    expect(ids(b)).not.toContain("page:8899aabbccddeeff0011223344556677");
+    expect(ids(b)).toEqual(["qna:00000000000f", ANSWERED, DECISION]);
+    expect(b.f.requests.length).toBe(before);
+  });
+
+  it("aSearchWaitsFourHundredMillisecondsAndAsksOnlyTheLastText", async () => {
+    const b = await shown();
+    b.f.on("GET", HISTORY, page([raw("history-noise")], null));
+    b.model.typed("ze"); await b.clock.advance(399); b.model.typed("zeb"); await b.clock.advance(399);
+    expect(searches(b)).toEqual([]);
+    expect(b.model.view.get().search).toEqual({ type: "asking" });
+    await b.clock.advance(1);
+    expect(reads(b).at(-1)!.query).toBe("q=zeb&limit=200");
+    expect(searches(b)).toHaveLength(1);
+    expect([view(b).search?.type, view(b).typed, ids(b)]).toEqual(["found", "zeb", ["page:ccddeeff00112233445566778899aabb"]]);
+  });
+
+  it("theWordsOfASearchAreKeptNowhereButTheModelAndTheRequest", async () => {
+    const b = await shown();
+    b.model.typed("zebra crossing");
+    await b.clock.advance(400);
+    expect(searches(b).map((query) => new URLSearchParams(query).get("q"))).toEqual(["zebra crossing"]);
+    expect([view(b).search?.type, view(b).typed]).toEqual(["found", "zebra crossing"]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
+    b.model.hide();
+    expect([view(b).search, view(b).typed]).toEqual([null, ""]);
+    expect(ids(b), "the pages stay").toEqual([ANSWERED, DECISION, READ]);
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect([reads(b).length, searches(b).length, reads(b).at(-1)!.query]).toEqual([3, 1, "limit=100"]);
+  });
+
+  it("offlineWithNothingHeldSaysSoAndAsksNothing", async () => {
+    const b = await bench();
+    b.knobs.offline = true;
+    await b.model.show();
+    expect(b.f.requests).toEqual([]);
+    expect([view(b).line, view(b).days, view(b).today]).toEqual([UNREACHABLE, [], null]);
+  });
+
+  it("offlineKeepsTheRowsItHolds", async () => {
+    const b = await shown();
+    b.knobs.offline = true;
+    b.model.refresh();
+    expect([ids(b), view(b).line]).toEqual([[ANSWERED, DECISION, READ], "Offline \u00B7 last synced 14:20"]);
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect([ids(b), view(b).line, reads(b).length]).toEqual([[ANSWERED, DECISION, READ], OFFLINE_LINE, 1]);
+    await b.model.more();
+    expect(reads(b)).toHaveLength(1);
+  });
+
+  it("markUnreadAndTheDecisionsUndoGoThroughTheFlow", async () => {
+    const b = await shown();
+    b.f.on("POST", "/v1/items/" + READ + "/read", accepted(H, "unread", READ));
+    b.f.on("POST", "/v1/decisions/nix-steward/D-3/undo", accepted(H2, "undo-decision", NIX_CHAT));
+    expect(await b.model.markUnread(sample("history-read"))).toEqual({ type: "held", holdId: H });
+    expect(lastBody(b, "/v1/items/" + READ + "/read")).toEqual({ read: false, reason: null, hold_ms: 3000 });
+    expect(b.flow.strip.get()!.text).toBe("Marked unread \u00B7 director \u00B7 Undo");
+    expect(await b.model.undoDecision(sample("history-decision"))).toEqual({ type: "held", holdId: H2 });
+    expect(posts(b, "/v1/decisions/nix-steward/D-3/undo")).toHaveLength(1);
+    expect(lastBody(b, "/v1/decisions/nix-steward/D-3/undo")).toEqual({ confirmed: true, hold_ms: 3000 });
+    expect(b.flow.strip.get()!.text).toBe("D-3 undo \u00B7 nix-steward \u00B7 Undo");
+  });
+
+  // InboxAppContractTests.chatOpenedAndADecisionUndoneCorrectAFullSwipeWithinTenMinutes, its decision half.
+  it("aDecisionUndoneCorrectsAFullSwipeWithinTenMinutes", async () => {
+    const b = await shown(), decision = sample("history-decision");
+    await b.timing.swipeAnswered(decision, "A", true);
+    b.f.on("POST", "/v1/decisions/nix-steward/D-3/undo", accepted(H, "undo-decision", NIX_CHAT));
+    expect((await b.model.undoDecision(decision)).type).toBe("held");
+    expect((await b.timing.records(0)).map((record) => [record.item_id, record.full_swipe, record.corrected])).toEqual([[DECISION, true, true]]);
+
+    // An undo hera refuses corrects nothing, and shows her line.
+    const r = await shown();
+    await r.timing.swipeAnswered(decision, "A", true);
+    r.f.on("POST", "/v1/decisions/nix-steward/D-3/undo", { status: 404, json: refusal("not_found", "No such decision.") });
+    expect(await r.model.undoDecision(decision)).toEqual({ type: "refused", line: "No such decision." });
+    expect((await r.timing.records(0)).map((record) => record.corrected)).toEqual([false]);
+    expect([r.flow.strip.get()!.text, r.flow.strip.get()!.undoable]).toEqual(["No such decision.", false]);
+  });
+
+  it("forgetEmptiesEverything", async () => {
+    const b = await shown();
+    b.model.typed("zeb");
+    b.model.forget();
+    expect([view(b).days, view(b).today, view(b).search, view(b).typed, view(b).line, view(b).hasMore, view(b).loading, view(b).unreadable])
+      .toEqual([[], null, null, "", null, false, false, 0]);
+    // The search that waited is asked for nothing.
+    await b.clock.advance(400);
+    expect(searches(b)).toEqual([]);
+  });
+});
+
+describe("the history's model, this client's own cases", () => {
+  // The pages
+
+  it("a showing reads again only once 60 s have passed since the last read began", async () => {
+    const b = await shown();
+    await b.clock.advance(HISTORY_REREAD_MS - 1);
+    await b.model.show();
+    expect(reads(b)).toHaveLength(1);
+    await b.clock.advance(1);
+    await b.model.show();
+    expect(queries(b)).toEqual(["limit=100", "limit=100"]);
+    // A clock set back behind the last read waits for nothing.
+    await b.clock.advance(-600_000);
+    await b.model.show();
+    expect(reads(b)).toHaveLength(3);
+  });
+
+  it("there is one read of the pages at a time, and a showing that meets one waits for it", async () => {
+    const b = await bench(), held = gate(b.f, THREE());
+    const first = b.model.show(), second = b.model.show();
+    await settle();
+    expect([reads(b).length, view(b).loading]).toEqual([1, true]);
+    held.open();
+    await Promise.all([first, second]);
+    expect([reads(b).length, view(b).loading, ids(b).length]).toEqual([1, false, 3]);
+  });
+
+  it("with nothing held every showing reads", async () => {
+    const b = await bench();
+    b.f.on("GET", HISTORY, page([], null));
+    await b.model.show();
+    await b.model.show();
+    expect(reads(b)).toHaveLength(2);
+    expect([view(b).days, view(b).today]).toEqual([[], "Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read"]);
+  });
+
+  it("of two snapshots of one item the greater rev stays, and an element that cannot be read is counted and not shown", async () => {
+    const b = await bench();
+    const newer = { ...raw("history-read"), rev: 9, reason: { code: "noise", text: "Noise", at: "2026-11-07T21:05:00.000Z" } };
+    b.f.on("GET", HISTORY, page([raw("answered"), { id: "qna:not an item" }, newer, 7], null));
+    await b.model.show();
+    expect([ids(b), view(b).unreadable]).toEqual([[ANSWERED, READ], 2]);
+    // An older snapshot of the item, from a later read, changes nothing; the count is of the pages as last read.
+    await b.clock.advance(HISTORY_REREAD_MS);
+    b.f.on("GET", HISTORY, page([raw("answered"), raw("history-read")], null));
+    await b.model.show();
+    const read = view(b).days[0]!.items.find((item) => item.id === READ)!;
+    expect([read.rev, read.reason?.text, view(b).unreadable]).toEqual([9, "Noise", 0]);
+    // Nor does an older snapshot that a change brings, whether it would join or leave.
+    b.model.departed([{ ...sample("history-read"), rev: 8, stream: "rest", reason: null }]);
+    expect(ids(b)).toEqual([ANSWERED, READ]);
+  });
+
+  it("an item that went back to the stream while a page was on its way is not brought back by that page", async () => {
+    const b = await shown();
+    await b.clock.advance(HISTORY_REREAD_MS);
+    const held = gate(b.f, THREE());
+    const showing = b.model.show();
+    await settle();
+    b.model.departed([{ ...sample("history-read"), rev: 3, stream: "rest", reason: null }]);
+    expect(ids(b)).toEqual([ANSWERED, DECISION]);
+    held.open();
+    await showing;
+    expect(ids(b)).toEqual([ANSWERED, DECISION]);
+    // A later page that serves a newer version of it out of the stream has it join again.
+    await b.clock.advance(HISTORY_REREAD_MS);
+    b.f.on("GET", HISTORY, page([{ ...raw("history-read"), rev: 4 }], null));
+    await b.model.show();
+    expect(ids(b)).toEqual([ANSWERED, DECISION, READ]);
+  });
+
+  it("a snapshot out of the stream with no reason is no item of the history", async () => {
+    const b = await shown();
+    b.model.departed([{ ...sample("answered"), id: "qna:00000000000f", state: "held", reason: null }]);
+    expect(ids(b)).toEqual([ANSWERED, DECISION, READ]);
+    b.model.departed([{ ...sample("answered"), rev: 2, state: "held", reason: null }]);
+    expect(ids(b)).toEqual([DECISION, READ]);
+  });
+
+  it("a Positron item that leaves the stream with its text is kept in its withheld form", async () => {
+    const b = await bench();
+    const fetched: Item = { ...leftWith("qna:00000000000f", "answered", T0 - 1000), positron: true, withheld: false };
+    b.model.departed([fetched]);
+    b.f.on("GET", HISTORY, page([], null));
+    await b.model.show();
+    const kept = view(b).days[0]!.items[0]!;
+    expect([kept.id, kept.withheld, kept.asker.title, kept.ask, kept.options]).toEqual(["qna:00000000000f", true, null, null, null]);
+    expect(fetched.asker.title, "the snapshot handed in is left as it was").toBe("mail-dev");
+  });
+
+  // The day's line and the footer
+
+  it("the day's line has the median of what today's answers took, read from the device's log", async () => {
+    const b = await shown(), poll = sample("answered");
+    b.timing.opened(poll);
+    await b.clock.advance(9_800);
+    await b.timing.closed(poll.id, "answered", "2", "screen");
+    b.model.refresh();
+    await settle();
+    expect(view(b).today).toBe("Today: 3 handled \u00B7 2 answered (median 9.8 s) \u00B7 0 elsewhere \u00B7 1 read");
+  });
+
+  it("the days are titled anew as the clock moves, and the day's line counts the new day", async () => {
+    const b = await shown();
+    await b.clock.advance(DAY_MS);
+    b.model.refresh();
+    expect([days(b), view(b).today]).toEqual([[["Yesterday", [ANSWERED, DECISION, READ]]], "Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read"]);
+  });
+
+  it("the footer is the day's reconciliation of the health, and none without one", async () => {
+    const b = await shown();
+    expect(view(b).footer).toBeNull();
+    b.knobs.health = decodeHealth(parseJson(JSON.stringify((parseJson(fixture("stream-basic")) as { health: unknown }).health)));
+    const told = b.knobs.health.reconciliation!;
+    b.model.refresh();
+    expect(view(b).footer).toBe("Discord pages today: " + told.discord_pages + " \u00B7 in the app: " + told.app_items + " \u00B7 menus not read by the scanner: " + told.missed_menus);
+    b.knobs.health = { ...b.knobs.health, reconciliation: null };
+    b.model.refresh();
+    expect(view(b).footer).toBeNull();
+  });
+
+  // The search
+
+  it("a stale answer is never shown", async () => {
+    const b = await shown();
+    const opens: Record<string, () => void> = {};
+    b.f.on("GET", HISTORY, (request) => new Promise<Scripted>((resolve) => {
+      const q = new URLSearchParams(request.query).get("q") ?? "";
+      opens[q] = () => resolve(page([raw(q === "ze" ? "history-noise" : "history-decision")], null));
+    }));
+    b.model.typed("ze");
+    await b.clock.advance(400);
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    expect(searches(b)).toEqual(["q=ze&limit=200", "q=zeb&limit=200"]);
+    // The first query's answer comes after John typed on: the text in the field is still being asked for.
+    opens.ze!();
+    await settle();
+    expect([view(b).search, ids(b)]).toEqual([{ type: "asking" }, []]);
+    opens.zeb!();
+    await settle();
+    expect([view(b).search?.type, ids(b)]).toEqual(["found", [DECISION]]);
+  });
+
+  it("while a search is on, the days are its results, and none while it is asked for or failed; the day's line stays the pages'", async () => {
+    const b = await shown(), today = view(b).today;
+    b.f.on("GET", HISTORY, { status: 403, json: refusal("forbidden", "Not allowed.") });
+    b.model.typed(" zeb ");
+    expect([view(b).search, ids(b), view(b).today, view(b).typed]).toEqual([{ type: "asking" }, [], today, " zeb "]);
+    await b.clock.advance(400);
+    expect(searches(b)).toEqual(["q=zeb&limit=200"]);
+    expect([view(b).search, ids(b), view(b).today]).toEqual([{ type: "failed", line: "Not allowed." }, [], today]);
+    // A call that got no answer shows the connection's line.
+    b.f.on("GET", HISTORY, { fail: true });
+    b.model.typed("zebr");
+    await b.clock.advance(400);
+    expect(view(b).search).toEqual({ type: "failed", line: OFFLINE_LINE });
+    // The same words typed again, with blanks around them, are the same search: nothing is asked.
+    b.model.typed("zebr ");
+    await b.clock.advance(400);
+    expect([searches(b).length, view(b).search?.type, view(b).typed]).toEqual([2, "failed", "zebr "]);
+    // A blank text ends the search, and the pages show again.
+    b.model.typed("  ");
+    expect([view(b).search, ids(b)]).toEqual([null, [ANSWERED, DECISION, READ]]);
+  });
+
+  it("more() on a search asks for its next page, and each item shows once", async () => {
+    const b = await shown();
+    script(b.f, { "q=zeb&limit=200": page([raw("history-decision"), null], "s1"),
+      "q=zeb&limit=200&cursor=s1": page([raw("history-decision"), raw("history-noise")], null) });
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    expect([ids(b), view(b).hasMore]).toEqual([[DECISION], true]);
+    const search = view(b).search;
+    expect(search?.type === "found" && search.results.unreadable).toBe(1);
+    await b.model.more();
+    expect(searches(b)).toEqual(["q=zeb&limit=200", "q=zeb&limit=200&cursor=s1"]);
+    expect([days(b), view(b).hasMore]).toEqual([[["Today", [DECISION]], ["Yesterday", ["page:ccddeeff00112233445566778899aabb"]]], false]);
+    await b.model.more();
+    expect(searches(b)).toHaveLength(2);
+    // The pages' own next page is not asked for while a search is on.
+    expect(queries(b).filter((query) => !query.includes("q="))).toEqual(["limit=100"]);
+  });
+
+  it("a search's later page is on its way until it comes", async () => {
+    const b = await shown();
+    b.f.on("GET", HISTORY, page([raw("history-decision")], "s1"));
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    const held = gate(b.f, page([raw("history-noise")], null));
+    const more = b.model.more();
+    await settle();
+    expect(view(b).loading).toBe(true);
+    held.open();
+    await more;
+    expect([view(b).loading, ids(b).length]).toEqual([false, 2]);
+  });
+
+  it("the screen that goes takes the search that waited with it", async () => {
+    const b = await shown();
+    b.model.typed("zeb");
+    b.model.hide();
+    await b.clock.advance(400);
+    expect([searches(b), view(b).search, b.clock.pending]).toEqual([[], null, 0]);
+  });
+
+  // Recently Answered
+
+  it("Recently Answered shows John's own answers of what the list shows", async () => {
+    const b = await shown();
+    b.model.departed([leftWith("qna:00000000000f", "answered_in_pane", T0 - 1000)]);
+    b.model.setRecent(true);
+    expect([view(b).recent, ids(b)]).toEqual([true, [ANSWERED, DECISION]]);
+    expect(view(b).today, "the day's line is of the pages, whatever is shown").toBe("Today: 4 handled \u00B7 2 answered \u00B7 1 elsewhere \u00B7 1 read");
+    // Of a search's results too.
+    b.f.on("GET", HISTORY, page([raw("history-read"), raw("answered")], null));
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    expect(ids(b)).toEqual([ANSWERED]);
+    b.model.setRecent(false);
+    expect([view(b).recent, ids(b)]).toEqual([false, [ANSWERED, READ]]);
+  });
+
+  // What a read that did not come shows
+
+  it("a refusal's line is hera's reason, any other failure's the connection's, and a page that comes takes it away", async () => {
+    const b = await shown();
+    await b.clock.advance(HISTORY_REREAD_MS);
+    b.f.on("GET", HISTORY, { status: 403, json: refusal("forbidden", "Not allowed.") });
+    await b.model.show();
+    expect([view(b).line, ids(b).length, view(b).loading]).toEqual(["Not allowed.", 3, false]);
+    await b.clock.advance(HISTORY_REREAD_MS);
+    b.f.on("GET", HISTORY, { status: 502, text: "<html>502 Bad Gateway</html>" });
+    await b.model.show();
+    expect(view(b).line).toBe(OFFLINE_LINE);
+    await b.clock.advance(HISTORY_REREAD_MS);
+    b.f.on("GET", HISTORY, { status: 200, json: { items: "none" } });
+    await b.model.show();
+    expect(view(b).line).toBe(OFFLINE_LINE);
+    await b.clock.advance(HISTORY_REREAD_MS);
+    b.f.on("GET", HISTORY, THREE());
+    await b.model.show();
+    expect([view(b).line, reads(b).length]).toEqual([null, 5]);
+  });
+
+  it("a 429 is asked again once, when the wait hera names is over, while the screen is shown", async () => {
+    const paced = (waitS: number | null): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 7 s.", args: {}, retry_after_s: waitS } } });
+    const b = await bench();
+    b.f.on("GET", HISTORY, paced(7));
+    await b.model.show();
+    expect([reads(b).length, view(b).line]).toEqual([1, "Too many requests: wait 7 s."]);
+    await b.clock.advance(6_999);
+    expect(reads(b)).toHaveLength(1);
+    b.f.on("GET", HISTORY, THREE());
+    await b.clock.advance(1);
+    expect([queries(b), view(b).line, ids(b).length]).toEqual([["limit=100", "limit=100"], null, 3]);
+
+    // A second 429 is not waited for.
+    const twice = await bench();
+    twice.f.on("GET", HISTORY, paced(7));
+    await twice.model.show();
+    await twice.clock.advance(7_000);
+    expect([reads(twice).length, view(twice).line, twice.clock.pending]).toEqual([2, "Too many requests: wait 7 s.", 0]);
+    await twice.clock.advance(60_000);
+    expect(reads(twice)).toHaveLength(2);
+
+    // The screen that goes takes the wait with it; and a 429 that names no wait has none.
+    const gone = await bench();
+    gone.f.on("GET", HISTORY, paced(7));
+    await gone.model.show();
+    gone.model.hide();
+    await gone.clock.advance(7_000);
+    expect([reads(gone).length, gone.clock.pending]).toEqual([1, 0]);
+    const unnamed = await bench();
+    unnamed.f.on("GET", HISTORY, paced(null));
+    await unnamed.model.show();
+    expect([reads(unnamed).length, view(unnamed).line, unnamed.clock.pending]).toEqual([1, "Too many requests: wait 7 s.", 0]);
+  });
+
+  it("the read a showing owed is made once hera is heard again", async () => {
+    const b = await bench();
+    b.knobs.offline = true;
+    await b.model.show();
+    b.model.refresh();
+    expect(reads(b)).toHaveLength(0);
+    b.knobs.offline = false;
+    b.f.on("GET", HISTORY, THREE());
+    b.model.refresh();
+    await settle();
+    expect([reads(b).length, view(b).line, ids(b).length]).toEqual([1, null, 3]);
+    b.model.refresh();
+    await settle();
+    expect(reads(b), "a read that came is owed no more").toHaveLength(1);
+
+    // A read that got no answer is owed too, and one that hera refused is not.
+    await b.clock.advance(HISTORY_REREAD_MS);
+    b.f.on("GET", HISTORY, { fail: true });
+    await b.model.show();
+    expect(view(b).line).toBe(OFFLINE_LINE);
+    b.f.on("GET", HISTORY, { status: 403, json: refusal("forbidden", "Not allowed.") });
+    b.model.refresh();
+    await settle();
+    expect([reads(b).length, view(b).line]).toEqual([3, "Not allowed."]);
+    b.model.refresh();
+    await settle();
+    expect(reads(b)).toHaveLength(3);
+    // Nothing is read for a screen that has gone.
+    const gone = await bench();
+    gone.knobs.offline = true;
+    await gone.model.show();
+    gone.model.hide();
+    gone.knobs.offline = false;
+    gone.model.refresh();
+    await settle();
+    expect(reads(gone)).toHaveLength(0);
+  });
+
+  // The purge
+
+  it("a reply that comes after a purge is kept of nothing", async () => {
+    const b = await bench(), held = gate(b.f, THREE());
+    const showing = b.model.show();
+    await settle();
+    b.model.forget();
+    expect(view(b).loading).toBe(false);
+    held.open();
+    await showing;
+    expect([view(b).days, view(b).today, view(b).loading, view(b).hasMore]).toEqual([[], null, false, false]);
+
+    // A search's reply too, and the words typed are gone with it.
+    const s = await shown(), answer = gate(s.f, page([raw("history-noise")], null));
+    s.model.typed("zeb");
+    await s.clock.advance(400);
+    s.model.forget();
+    expect([view(s).search, view(s).typed, view(s).days]).toEqual([null, "", []]);
+    // The same words typed anew are a new search, of which the old call's reply is no answer.
+    s.model.typed("zeb");
+    answer.open();
+    await settle();
+    expect([view(s).search, ids(s), searches(s).length]).toEqual([{ type: "asking" }, [], 1]);
+    await s.clock.advance(400);
+    expect([view(s).search?.type, ids(s), searches(s).length]).toEqual(["found", ["page:ccddeeff00112233445566778899aabb"], 2]);
+  });
+
+  it("after a purge the screen that is still shown is read again at the next refresh", async () => {
+    const b = await shown();
+    b.model.setRecent(true);
+    b.model.forget();
+    expect([view(b).days, view(b).recent]).toEqual([[], true]);
+    b.model.refresh();
+    await settle();
+    expect([reads(b).length, ids(b)]).toEqual([2, [ANSWERED, DECISION]]);
+  });
+
+  it("a listener that throws stops no purge, and is handed on", async () => {
+    const b = await shown(), thrown = new Error("a listener's own");
+    b.model.view.subscribe(() => {
+      throw thrown;
+    });
+    b.model.forget();
+    expect([view(b).days, b.faults]).toEqual([[], [thrown]]);
+    b.model.departed([leftWith("qna:00000000000f", "answered", T0 - 1000)]);
+    expect([ids(b), b.faults.length]).toEqual([["qna:00000000000f"], 2]);
+  });
+
+  // The writes
+
+  it("an item that offers neither action sends nothing", async () => {
+    const b = await shown();
+    const none = { type: "refused", line: "" };
+    expect(await b.model.markUnread(sample("answered"))).toEqual(none);
+    expect(await b.model.undoDecision(sample("answered"))).toEqual(none);
+    expect(await b.model.undoDecision(sample("history-read"))).toEqual(none);
+    expect(await b.model.markUnread({ ...sample("history-read"), state: "cleared" })).toEqual(none);
+    expect([b.f.requests.length, b.flow.strip.get()]).toEqual([1, null]);
+  });
+
+  it("a withheld item is marked unread under a line that names no title", async () => {
+    const b = await shown(), id = "qna:00000000000f";
+    const withheld: Item = { ...leftWith(id, "marked_read", T0 - 1000), state: "marked_read", positron: true, withheld: true };
+    withheld.asker = { ...withheld.asker, title: null };
+    b.f.on("POST", "/v1/items/" + id + "/read", accepted(H, "unread", id));
+    expect((await b.model.markUnread(withheld)).type).toBe("held");
+    expect(b.flow.strip.get()!.text).toBe("Marked unread \u00B7 Undo");
+  });
+});
+
+describe("the stillness of the history's rows (the pre-flight's F12)", () => {
+  const BUTTON = { by: "button", clicks: 1 } as const;
+
+  it("each row holds one place, counted down the list as it is drawn, with the writes it offers", async () => {
+    const b = await shown();
+    b.model.departed([leftWith("qna:00000000000f", "answered", T0 - DAY_MS)]);
+    expect(historyPlaces(view(b))).toEqual({ places: 7, rows: [
+      { id: ANSWERED, place: 2, moves: 1, writes: [] },
+      { id: DECISION, place: 3, moves: 3, writes: ["chat", "undoDecision:D-3"] },
+      { id: READ, place: 4, moves: 2, writes: ["markUnread"] },
+      { id: "qna:00000000000f", place: 6, moves: 1, writes: [] },
+    ] });
+    // A line above the rows holds a place of its own: the list's line, and what a search says before its rows.
+    b.knobs.offline = true;
+    b.model.refresh();
+    expect(historyPlaces(view(b)).rows.map((row) => row.place)).toEqual([3, 4, 5, 7]);
+    b.knobs.offline = false;
+    b.f.on("GET", HISTORY, page([raw("history-read"), null], null));
+    b.model.typed("zeb");
+    expect(historyPlaces(view(b))).toEqual({ places: 2, rows: [] });
+    await b.clock.advance(400);
+    expect(historyPlaces(view(b))).toEqual({ places: 4, rows: [{ id: READ, place: 3, moves: 2, writes: ["markUnread"] }] });
+    b.f.on("GET", HISTORY, page([], null));
+    b.model.typed("zebr");
+    await b.clock.advance(400);
+    expect(historyPlaces(view(b))).toEqual({ places: 2, rows: [] });
+    b.f.on("GET", HISTORY, { fail: true });
+    b.model.typed("zebra");
+    await b.clock.advance(400);
+    expect(historyPlaces(view(b))).toEqual({ places: 2, rows: [] });
+  });
+
+  it("a row that comes up under the pointer takes no press until it has stood and the pointer has moved over it", async () => {
+    const b = await shown(), rows = new HistoryRows(b.clock.now);
+    rows.drew(view(b));
+    expect([rows.waits(READ), rows.taken(READ, BUTTON)]).toEqual([true, null]);
+    await b.clock.advance(LIST_SETTLE_MS);
+    expect([rows.waits(READ), rows.taken(READ, BUTTON), rows.still.waitsFor(b.clock.now())]).toEqual([false, null, null]);
+    rows.still.pointer(READ, 10, 300);
+    rows.still.pointer(READ, 11, 300);
+    expect(rows.taken(READ, BUTTON)?.id).toBe(READ);
+    expect(rows.taken(READ, { by: "button", clicks: 2 }), "the second click of a double click").toBeNull();
+
+    // The row above leaves: the row comes up to its place, under a pointer at rest.
+    b.model.departed([{ ...sample("history-decision"), rev: 4, stream: "rest", reason: null }]);
+    rows.drew(view(b));
+    rows.still.pointer(READ, 11, 300);
+    expect([rows.waits(READ), rows.taken(READ, BUTTON), rows.taken(READ, { by: "menu", clicks: 1 })]).toEqual([true, null, null]);
+    expect(rows.still.waitsFor(b.clock.now())).toBe(LIST_SETTLE_MS);
+    await b.clock.advance(LIST_SETTLE_MS);
+    expect([rows.waits(READ), rows.taken(READ, BUTTON)]).toEqual([false, null]);
+    rows.still.pointer(READ, 12, 300);
+    expect(rows.taken(READ, BUTTON)?.id).toBe(READ);
+    // A key on the row is held by no place.
+    expect(rows.taken(ANSWERED, { by: "key" })?.id).toBe(ANSWERED);
+  });
+
+  it("a press is made on the item of the last drawing, and on none that is drawn no more", async () => {
+    const b = await shown(), rows = new HistoryRows(b.clock.now);
+    expect([rows.item(READ), rows.waits(READ), rows.taken(READ, { by: "key" })]).toEqual([null, true, null]);
+    rows.drew(view(b));
+    expect(rows.item(READ)).toBe(view(b).days[0]!.items[2]);
+    // A row drawn anew for another version of its item waits, whatever reaches for it.
+    await b.clock.advance(LIST_SETTLE_MS);
+    b.model.departed([{ ...sample("history-read"), rev: 3, reason: { code: "noise", text: "Noise", at: "2026-11-07T21:00:00.000Z" } }]);
+    rows.drew(view(b));
+    expect([rows.item(READ)?.rev, rows.waits(READ), rows.taken(READ, { by: "key" })]).toEqual([3, true, null]);
+    // The purge empties the drawing, and the rows with it.
+    b.model.forget();
+    rows.drew(view(b));
+    expect([rows.item(READ), rows.taken(READ, { by: "key" })]).toEqual([null, null]);
+  });
+});

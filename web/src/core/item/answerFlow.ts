@@ -3,9 +3,9 @@
 // of what is on its way and what waits. AnswerFlow.swift, carried, for an
 // answer, a Reply, a held Chat, the other held writes of an item (Mark read,
 // Not a question, More, Drop, a batch of notices read), a chat's Done for
-// now, a steward's Digest, their Undo and the outbox's sends, of answers and
-// of the messages that wait for a chat; Mark unread and `D-n undo` join this
-// file with the plan that builds them.
+// now, a steward's Digest, the history's Mark unread and `D-n undo`, their
+// Undo and the outbox's sends, of answers and of the messages that wait for
+// a chat.
 //
 // Every answer is held on hera for `holdMs()`, read at each tap, so that the
 // setting reaches it (S6.6). The strip shows the device's line at the tap,
@@ -145,7 +145,7 @@ import * as L from "../lines";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
 import { answer as answerCall, answerBody, cancelHold, chatDone, drop as dropCall, heldChat as heldChatCall, heldChatBody, markRead, markReadBatch,
-  more as moreCall, openChat as openChatCall, postMessage, readItem, reply as replyCall, replyBody, typeDigest } from "../net/endpoints";
+  more as moreCall, openChat as openChatCall, postMessage, readItem, reply as replyCall, replyBody, typeDigest, undoDecision } from "../net/endpoints";
 import type { AnswerParts, AnswerPath, Endpoint } from "../net/endpoints";
 import { Cell } from "../observe";
 import { LOCK_OUTBOX } from "../ports";
@@ -204,9 +204,9 @@ export interface HeldChat { result: FlowResult; chatId: string | null; asksComma
 // line or hera's `error.reason` as it stands.
 export type OpenedChat = { type: "opened"; chatId: string } | { type: "refused"; line: string };
 
-// A held write other than an answer (S6.6, C3.3, C3.4). `readBatch`, `done`
-// and `digest` name what they act on; the others act on the item `write` is
-// given.
+// A held write other than an answer (S6.6, C3.3, C3.4). `readBatch`, `done`,
+// `digest`, `unread` and `undoDecision` name what they act on; the others
+// act on the item `write` is given.
 // - read: Mark read.
 // - noise: Not a question, which marks the item read as noise.
 // - more: a steward question's More.
@@ -218,8 +218,19 @@ export type OpenedChat = { type: "opened"; chatId: string } | { type: "refused";
 // - digest: a steward's Digest (S10.6), which has hera type `digest` into
 //   the steward's session. It names the steward, acts on no item, and
 //   carries nothing of a version shown.
+// - unread: Mark unread, from the history (S5.4). It names the item as the
+//   history holds it, a snapshot and no version shown, so that its line can
+//   be worded again for the item withheld at a purge; the write carries no
+//   digest, and makes no item `sending`: the item stays in the history until
+//   its hold is applied.
+// - undoDecision: `D-n undo` of a steward's decision, once John has
+//   confirmed it (S5.4, C3.4), which has hera type it into the steward's
+//   session. It names the steward and the decision, and the item whose
+//   answer led to the decision, which the strip names until hera's 202 does;
+//   it carries nothing of a version shown.
 export type WriteOp = { type: "read" } | { type: "noise" } | { type: "more" } | { type: "drop" } | { type: "readBatch"; ids: string[] }
-  | { type: "done"; chat: Item } | { type: "digest"; steward: string };
+  | { type: "done"; chat: Item } | { type: "digest"; steward: string } | { type: "unread"; item: Item }
+  | { type: "undoDecision"; itemId: string; steward: string; decision: string };
 
 // What an open chat's composer is handed (`chatOpened`): a text of John's
 // that comes back to it, the line that goes under it, null for none, and the
@@ -401,7 +412,7 @@ function namedBy(refusal: Refusal, key: string): string | null {
 
 // A write of the flow's, from the tap until it can no longer be undone and its hold has settled.
 class TrackedWrite {
-  // The items it makes `sending`; none for an answer queued at the tap, nor for a More, a Drop or a Digest.
+  // The items it makes `sending`; none for an answer queued at the tap, nor for a More, a Drop, a Digest, a Mark unread or a `D-n undo`.
   readonly marks: readonly string[];
   // The answer's id, for an answer, and the message id, for a Reply or a held
   // Chat, which hera records as its answer's id (C3.3): null for any other
@@ -411,8 +422,8 @@ class TrackedWrite {
   // The answer's option key, for an answer: the bar's `Sending {key}` while it is on its way.
   readonly key: string | null;
   // The op its hold names (C2.3), and the ids it names: the item, or a
-  // batch's ids; none for a Digest, whose hold names a chat the device is
-  // not told at the tap.
+  // batch's ids; none for a Digest or a `D-n undo`, whose hold names a chat
+  // the device is not told at the tap.
   readonly op: string;
   readonly opTargets: readonly string[];
   // What the strip names for it: the item or a batch's first notice at the tap, then the 202's `target` (C3.1).
@@ -520,7 +531,8 @@ class TrackedWrite {
   // answer id beside the hold (`itemsChanged`). For any other write: of its
   // op, placed by `deviceId`, this device, whose id the flow must know, on
   // its item, or naming the same ids for a batch, in any order. Never for a
-  // Digest, which names no id: it is known by the hold its 202 names alone.
+  // Digest or a `D-n undo`, which name no id: each is known by the hold its
+  // 202 names alone.
   places(hold: Hold, deviceId: string | null): boolean {
     if (this.byReceipt || hold.op !== this.op) return false;
     if (deviceId === null || hold.device_id !== deviceId) return false;
@@ -1289,12 +1301,16 @@ export class AnswerFlow {
   // Other writes (S6.6, C3.3)
 
   // Makes the write `op`: Mark read, Not a question, More, Drop, a batch
-  // of notices read, a chat's Done for now or a steward's Digest, on the
-  // version `shown`, which a batch, a Done for now and a Digest do not need:
-  // each names what it acts on. A Done for now makes its chat `sending`, so
-  // that the chat's row leaves at once, as a Mark read's does, and its strip
-  // reads `Done for now \u00B7 {title} \u00B7 Undo`. A Digest marks no
-  // item, and its strip reads `Digest \u00B7 {steward} \u00B7 Undo`.
+  // of notices read, a chat's Done for now, a steward's Digest, Mark unread
+  // or `D-n undo`, on the version `shown`, which a batch, a Done for now, a
+  // Digest, a Mark unread and a `D-n undo` do not need: each names what it
+  // acts on. A Done for now makes its chat `sending`, so that the chat's row
+  // leaves at once, as a Mark read's does, and its strip reads
+  // `Done for now \u00B7 {title} \u00B7 Undo`. A Digest marks no item, and
+  // its strip reads `Digest \u00B7 {steward} \u00B7 Undo`. Neither does a
+  // Mark unread, whose strip reads `Marked unread \u00B7 {title} \u00B7 Undo`,
+  // without its title where none shows, nor a `D-n undo`, whose strip reads
+  // `{D-n} undo \u00B7 {steward} \u00B7 Undo`.
   //
   // A closed flow refuses with `This device was revoked.` and no strip. A
   // Digest for a steward for which one of this flow's is out, on its way or
@@ -2742,8 +2758,11 @@ export class AnswerFlow {
       const out = this.#digestOut(op.steward);
       if (out !== null) return done(refused(out.line));
     }
-    // What the strip names before hera's 202 names the write's `target`: the item, a batch's first notice, the chat, or the steward.
-    const target = op.type === "readBatch" ? op.ids[0] ?? "" : op.type === "done" ? op.chat.id : op.type === "digest" ? op.steward : item?.id ?? "";
+    // What the strip names before hera's 202 names the write's `target`:
+    // the item, a batch's first notice, the chat, the steward, the item
+    // marked unread, or the item whose answer led to the decision undone.
+    const target = op.type === "readBatch" ? op.ids[0] ?? "" : op.type === "done" ? op.chat.id : op.type === "digest" ? op.steward
+      : op.type === "unread" ? op.item.id : op.type === "undoDecision" ? op.itemId : item?.id ?? "";
     if (this.#deps.offline()) return done(this.#refuse(OFFLINE_LINE, target));
     const holdMs = this.#deps.holdMs();
     if (op.type === "readBatch") {
@@ -2770,6 +2789,28 @@ export class AnswerFlow {
       write.steward = steward;
       this.#begin(write, L.digestHeld(steward));
       return { type: "begun", write, covered: null, call: () => typeDigest(steward, holdMs) };
+    }
+    if (op.type === "unread") {
+      // The item is named by the op, as the history holds it: its line names
+      // the title where one shows, and is worded again for the item withheld
+      // at a purge. It marks no item: hera's hold of `unread` names the item,
+      // which stays marked read until the hold is applied (C3.3).
+      const unread = op.item, line = (of: Item): string => L.markedUnread(shownTitle(of));
+      const write = new TrackedWrite([], null, null, unread.id, "unread", [unread.id]);
+      write.withheldLine = withheldLineOf(unread, line);
+      this.#begin(write, line(unread));
+      return { type: "begun", write, covered: null, call: () => markRead(unread.id, false, null, holdMs) };
+    }
+    if (op.type === "undoDecision") {
+      // hera's hold of a `D-n undo` names the chat of the steward's session
+      // (C3.4), which the op does not carry, as a Digest's does. So the write
+      // marks no item and names no target a reported hold could be taken for
+      // (`places`): it is known by the hold its 202 names, and by nothing
+      // else.
+      const { steward, decision } = op;
+      const write = new TrackedWrite([], null, null, target, "undo-decision", []);
+      this.#begin(write, L.decisionUndo(decision, steward));
+      return { type: "begun", write, covered: null, call: () => undoDecision(steward, decision, holdMs) };
     }
     if (item === null) return done(this.#refuse(L.answerInThePane, target));
     const id = item.id, qId = item.native.q_id ?? shortId(id);
