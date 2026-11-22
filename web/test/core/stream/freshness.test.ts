@@ -18,6 +18,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { describe, expect, it } from "vitest";
+import { healthScreen } from "../../../src/core/health/screen";
 import * as L from "../../../src/core/lines";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
 import { connectionSegment, freshnessParts, freshnessSegments, freshnessText, unheardLine } from "../../../src/core/stream/freshness";
@@ -472,11 +473,19 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     expect(freshnessText([])).toBe("");
   });
 
-  // The Swift's second line, on the day's reconciliation, is owed with the
-  // health view (the port ledger).
+  // The Swift's second line, on the day's reconciliation, is read as Health
+  // draws it (W5, Task 11): the first row of its section `reconciliation`,
+  // where the Swift calls `HealthLines.reconciliation`. Health's own line
+  // over the same connection is the first line whole.
   it("theFixtureReadsAsTheDesignShowsIt", () => {
-    const line = freshnessText(segmentsOf({ health: decodeHealth(BASIC.health), counts: decodeCounts(BASIC.counts) }));
+    const health = decodeHealth(BASIC.health), counts = decodeCounts(BASIC.counts);
+    const line = freshnessText(segmentsOf({ health, counts }));
     expect(line).toBe("Live \u00B7 synced 4 s ago \u00B7 clio unreachable 1h");
+    const [state, connection] = liveSince(T0 - 4_000);
+    const shown = healthScreen({ state, connection, health, counts, alarms: [], updateReady: false, nowMs: T0, timeZone: LA });
+    expect(shown.freshness).toBe(line);
+    expect(shown.sections.find((section) => section.key === "reconciliation")?.rows[0]?.value)
+      .toBe("Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1");
   });
 });
 
