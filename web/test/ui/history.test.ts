@@ -1,0 +1,454 @@
+// What the History's screen draws (S5.4; the design, section 8; the
+// look-and-feel addendum, 4.3, 4.5, 4.7 and 4.15): the list with its search,
+// its Recently Answered, the day's line, the model's line, every end of a
+// search, the days under their headings, each row with its kind, its asker,
+// its host, hera's reason and what it offers, the control for the page
+// after, and the reconciliation's footer; the question asked before `D-n
+// undo`; and where the frame places the list. Vitest runs without a DOM:
+// each component here is a function of its props that calls no hook, drawn
+// through test/support/vnode.ts, over the screen core makes of the wire's
+// samples. The screen itself keeps effects, and no test here can mount it:
+// what it decides is core's (test/core/history/screen.test.ts, and the keys'
+// cases of keys.test.ts), and what is read from its text is wiring. What
+// needs a browser is the end-to-end tests'.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7".
+import { h } from "preact";
+import { describe, expect, it } from "vitest";
+import type { InboxApp } from "../../src/core/app/inboxApp";
+import type { Layout } from "../../src/core/app/layout";
+import type { Route } from "../../src/core/app/routes";
+import type { ThemeController } from "../../src/core/app/theme";
+import { historyDays } from "../../src/core/history/days";
+import type { HistoryView } from "../../src/core/history/model";
+import { historyRow, historyScreen } from "../../src/core/history/screen";
+import type { HistoryRowAction, UndoQuestion } from "../../src/core/history/screen";
+import { NoticeBoard } from "../../src/core/notice";
+import type { RowPress } from "../../src/core/stream/stillness";
+import { decodeItem, withheldForm } from "../../src/core/wire/item";
+import type { Item } from "../../src/core/wire/item";
+import { parseJson } from "../../src/core/wire/json";
+import { Frame } from "../../src/ui/Frame";
+import { ConfirmDialog, Confirmation } from "../../src/ui/chat/ConfirmDialog";
+import { HistoryRow } from "../../src/ui/history/HistoryRow";
+import { HistoryList } from "../../src/ui/history/HistoryScreen";
+import type { HistoryListProps } from "../../src/ui/history/HistoryScreen";
+import { UndoConfirm } from "../../src/ui/history/UndoConfirm";
+import { Sheet } from "../../src/ui/item/Sheet";
+import { TestClock } from "../support/clock";
+import { T0 } from "../support/keys";
+import { fixture, readText } from "../support/node";
+import { all, byTestId, expand, textOf } from "../support/vnode";
+import type { El, Node } from "../support/vnode";
+
+const LA = "America/Los_Angeles";
+const ANSWERED = "qna:e1e2e3e4e5e6", DECISION = "stq:nix-steward:nix-3", READ = "page:8899aabbccddeeff0011223344556677", NOISE = "page:ccddeeff00112233445566778899aabb";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function sample(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The four samples, newest first.
+const FOUR = (): Item[] => [sample("answered"), sample("history-decision"), sample("history-read"), sample("history-noise")];
+
+// A view of `items` as the model composes it at T0, with `more` in place of what it would say.
+function viewOf(items: Item[], more: Partial<HistoryView> = {}): HistoryView {
+  return { days: historyDays(items, T0, LA), today: null, footer: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
+}
+
+// Every element whose `data-testid` is `id`.
+function withId(nodes: Node[] | El, id: string): El[] {
+  return all(Array.isArray(nodes) ? nodes : [nodes], (el) => el.props["data-testid"] === id);
+}
+
+// The test ids of `nodes`, in document order.
+const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]));
+
+// Whether a control is held: disabled, and saying that it is busy.
+const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
+
+// What the list's hands were handed.
+interface Noted { typed: string[]; recent: boolean[]; more: number; opened: string[]; acts: [string, string, RowPress, unknown][]; pointers: unknown[]; focused: unknown[] }
+
+// The list of `view`, drawn, with what its hands were handed noted.
+function listOf(view: HistoryView, more: Partial<HistoryListProps> = {}): { nodes: El[]; noted: Noted } {
+  const noted: Noted = { typed: [], recent: [], more: 0, opened: [], acts: [], pointers: [], focused: [] };
+  const nodes = expand(HistoryList({
+    screen: historyScreen(view, T0, LA), selected: null, timeZone: LA, waits: () => false,
+    onTyped: (text) => void noted.typed.push(text), onRecent: (on) => void noted.recent.push(on), onMore: () => void (noted.more += 1), onOpen: (id) => void noted.opened.push(id),
+    onAct: (id, action, press, opener) => void noted.acts.push([id, action.code, press, opener]),
+    onPointer: (event) => void noted.pointers.push(event), onFocusIn: (event) => void noted.focused.push(event), ...more,
+  })) as El[];
+  return { nodes, noted };
+}
+
+describe("a row of the history (S5.4; the addendum, 4.3)", () => {
+  // The row of `item`, drawn, with the presses it handed on noted.
+  function rowOf(item: Item, more: { selected?: boolean; busy?: boolean } = {}): { row: El; opened: string[]; acts: [string, HistoryRowAction, RowPress, unknown][] } {
+    const opened: string[] = [], acts: [string, HistoryRowAction, RowPress, unknown][] = [];
+    const [row] = expand(HistoryRow({ row: historyRow(item, T0, LA), selected: more.selected === true, busy: more.busy === true, onOpen: (id) => void opened.push(id),
+      onAct: (id, action, press, opener) => void acts.push([id, action, press, opener]) })) as El[];
+    return { row: row!, opened, acts };
+  }
+
+  it("aRowIsALiWhoseMainControlOpensItAndItsPartsAreCoresWords", () => {
+    const { row, opened } = rowOf(sample("answered"));
+    expect([row.tag, row.props.class, row.props["data-testid"], row.props["data-item"], row.props["data-kind"]]).toEqual(["li", "row", "history-row", ANSWERED, "poll"]);
+    expect(["data-positron" in row.props, "data-selected" in row.props]).toEqual([false, false]);
+    const open = byTestId([row], "row-open");
+    expect([open.tag, open.props.type, open.props.class, "aria-current" in open.props]).toEqual(["button", "button", "btn btn--row", false]);
+    expect([textOf(byTestId([open], "history-kind")), textOf(byTestId([open], "history-row-title")), textOf(byTestId([open], "history-row-host")),
+      textOf(byTestId([open], "history-reason"))]).toEqual(["POLL", "mail-dev", "\u00B7 hera", "Answered 2 \u00B7 9 s"]);
+    // The parts are the look's: the kind's tag, the name, the host, and the reason as a row's line, which the sheet cuts to two lines.
+    expect(["history-kind", "history-row-title", "history-row-host", "history-reason"].map((id) => byTestId([open], id).props.class))
+      .toEqual(["tag tag--kind", "row-name", "row-host", "row-line"]);
+    (open.props.onClick as () => void)();
+    expect(opened).toEqual([ANSWERED]);
+    // A row that offers nothing draws no control beside its own.
+    expect(all([row], (el) => el.tag === "button")).toHaveLength(1);
+  });
+
+  it("anItemWithNoReasonDrawsNoReasonsLine", () => {
+    expect(withId(rowOf(sample("answered", { reason: null })).row, "history-reason")).toEqual([]);
+  });
+
+  it("aPositronItemsRowSaysSoAndShowsNoWordOfItsAsker", () => {
+    const { row } = rowOf(withheldForm(sample("answered", { positron: true })));
+    expect([row.props["data-positron"], textOf(byTestId([row], "history-row-title")), textOf(byTestId([row], "history-reason"))]).toEqual(["true", "Positron item", "Answered 2 \u00B7 9 s"]);
+    expect(textOf(row)).not.toContain("mail-dev");
+  });
+
+  it("theSelectedRowSaysSoAndItsControlIsTheCurrentOne", () => {
+    const { row } = rowOf(sample("answered"), { selected: true });
+    expect([row.props["data-selected"], byTestId([row], "row-open").props["aria-current"]]).toEqual(["true", "true"]);
+  });
+
+  it("whatARowOffersIsAButtonForEachActionNamedAsCoreNamesIt", () => {
+    const read = rowOf(sample("history-read"));
+    const [unread] = withId(read.row, "history-action");
+    expect([unread!.tag, unread!.props["data-action"], textOf(unread!), unread!.props.class, held(unread!)]).toEqual(["button", "unread", "Mark unread", "btn btn--quiet", [undefined, undefined]]);
+    const decided = rowOf(sample("history-decision"));
+    expect(withId(decided.row, "history-action").map((button) => [button.props["data-action"], textOf(button)])).toEqual([["chat", "Chat"], ["undo", "Undo D-3"]]);
+    // A press is handed on with the action, how it came, its click's own count, and the control pressed.
+    const opener = { name: "the button" };
+    (withId(decided.row, "history-action")[1]!.props.onClick as (event: unknown) => void)({ detail: 1, currentTarget: opener });
+    (unread!.props.onClick as (event: unknown) => void)({ detail: 0, currentTarget: null });
+    expect(decided.acts).toEqual([[DECISION, { code: "undo", name: "Undo D-3", action: { type: "undoDecision", steward: "nix-steward", decision: "D-3" } }, { by: "button", clicks: 1 }, opener]]);
+    expect(read.acts.map(([id, action, press, by]) => [id, action.code, press, by])).toEqual([[READ, "unread", { by: "button", clicks: 0 }, null]]);
+    // The actions stand after the row's control, in the row, and are no part of the control that opens it.
+    expect(all([byTestId([decided.row], "row-open")], (el) => el.props["data-testid"] === "history-action")).toEqual([]);
+    expect(decided.row.children.map((child) => (child as El).props.class)).toEqual(["btn btn--row", "history-actions"]);
+  });
+
+  it("aRowsWriteControlsAreDrawnWaitingWhileCoreSaysSoAndItsOpenNever", () => {
+    const { row } = rowOf(sample("history-decision"), { busy: true });
+    expect(withId(row, "history-action").map(held)).toEqual([[true, "true"], [true, "true"]]);
+    expect(held(byTestId([row], "row-open"))).toEqual([undefined, undefined]);
+  });
+});
+
+describe("the History's list (S5.4; section 8)", () => {
+  it("theListIsTheScreensOneValueDrawnInItsOrder", () => {
+    const today = "Today: 3 handled \u00B7 2 answered (median 9.0 s) \u00B7 0 elsewhere \u00B7 1 read";
+    const footer = "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1";
+    const { nodes } = listOf(viewOf(FOUR(), { today, footer, line: "Offline \u00B7 last synced 14:20", hasMore: true, unreadable: 2 }));
+    const [root] = nodes;
+    expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"], "data-searching" in root!.props]).toEqual([1, "div", "history", "history", false]);
+    // The search and the filter first, which never move; then what the rows' places count, in their order.
+    expect(ids(nodes).filter((id) => !["history-kind", "history-row-title", "history-row-host", "history-reason", "row-open", "history-action"].includes(id))).toEqual([
+      "history", "history-search", "history-recent", "history-today", "history-line", "history-unreadable",
+      "history-day", "history-day-title", "history-row", "history-row", "history-row", "history-day", "history-day-title", "history-row",
+      "history-more", "history-footer",
+    ]);
+    expect([textOf(byTestId(nodes, "history-today")), textOf(byTestId(nodes, "history-line")), textOf(byTestId(nodes, "history-unreadable")), textOf(byTestId(nodes, "history-footer"))])
+      .toEqual([today, "Offline \u00B7 last synced 14:20", "2 items could not be read", footer]);
+    // The model's line is the look's quote in the attention's tone, in a status that is in the page from the start.
+    const line = byTestId(nodes, "history-line");
+    expect([line.props.class, line.props["data-tone"]]).toEqual(["quote", "attention"]);
+    const [status] = all(nodes, (el) => el.props.role === "status");
+    expect(all([status!], (el) => el === line)).toHaveLength(1);
+    expect(withId(nodes, "history-row").map((row) => row.props["data-item"])).toEqual([ANSWERED, DECISION, READ, NOISE]);
+  });
+
+  it("eachPartIsAbsentWhileItIsNull", () => {
+    const { nodes } = listOf(viewOf([]));
+    expect(ids(nodes)).toEqual(["history", "history-search", "history-recent"]);
+    // The status is there with a line or without one, so that a reader's software hears the line when it comes.
+    expect(all(nodes, (el) => el.props.role === "status").map((status) => status.children)).toEqual([[]]);
+  });
+
+  it("aDayIsASectionUnderItsHeadingWhichIsATimeOfItsStart", () => {
+    const { nodes } = listOf(viewOf(FOUR()));
+    const days = withId(nodes, "history-day");
+    expect(days.map((day) => day.tag)).toEqual(["section", "section"]);
+    const titles = withId(nodes, "history-day-title");
+    expect(titles.map((title) => [title.tag, title.props.class, textOf(title)])).toEqual([["h2", "run-head label", "Today"], ["h2", "run-head label", "Yesterday"]]);
+    // The title is a date that stands alone: the look's time, whose exact form tells one Saturday 7 November from another.
+    const [time] = all([titles[0]!], (el) => el.tag === "time");
+    expect([time!.props.datetime, time!.props.title, textOf(time!)]).toEqual(["2026-11-07T08:00:00.000Z", "Saturday 7 November 2026, 00:00:00", "Today"]);
+    // A day's rows are a list of its own, under its heading.
+    expect(days.map((day) => day.children.map((child) => (child as El).tag))).toEqual([["h2", "ul"], ["h2", "ul"]]);
+    expect(days.map((day) => withId(day, "history-row").length)).toEqual([3, 1]);
+    // An older day reads by its date.
+    const older = listOf(viewOf([sample("history-noise", { reason: { code: "noise", text: "Noise", at: "2026-11-05T18:00:00.000Z" } })]));
+    expect(textOf(byTestId(older.nodes, "history-day-title"))).toBe("Thursday 5 November");
+  });
+
+  it("theSearchIsAFieldNamedSearchWhoseTextIsTheModelsAndWhoseInputIsHandedOn", () => {
+    const { nodes, noted } = listOf(viewOf([], { typed: " nix", search: { type: "asking" } }));
+    const field = byTestId(nodes, "history-search");
+    expect([field.tag, field.props.type, field.props.class, field.props["aria-label"], field.props.placeholder, field.props.value]).toEqual(["input", "search", "field", "Search", "Search", " nix"]);
+    (field.props.onInput as (event: unknown) => void)({ currentTarget: { value: " nix-" } });
+    expect(noted.typed).toEqual([" nix-"]);
+    // John's words are in the field's value and nowhere else on the page: no other element, and no other attribute, holds them.
+    expect(byTestId(nodes, "history").props["data-searching"]).toBe("true");
+    const holders = all(nodes, (el) => Object.entries(el.props).some(([name, value]) => name !== "value" && typeof value === "string" && value.includes("nix")));
+    expect([holders, textOf(nodes).includes("nix")]).toEqual([[], false]);
+  });
+
+  it("recentlyAnsweredIsAPressedButtonInASegOfOne", () => {
+    const off = listOf(viewOf(FOUR()));
+    const button = byTestId(off.nodes, "history-recent");
+    expect([button.tag, textOf(button), button.props["aria-pressed"]]).toEqual(["button", "Recently Answered", "false"]);
+    const [seg] = all(off.nodes, (el) => el.props.class === "seg");
+    expect(seg!.children).toEqual([button]);
+    (button.props.onClick as (event: unknown) => void)({});
+    const on = listOf(viewOf(FOUR(), { recent: true }));
+    expect(byTestId(on.nodes, "history-recent").props["aria-pressed"]).toBe("true");
+    (byTestId(on.nodes, "history-recent").props.onClick as (event: unknown) => void)({});
+    expect([off.noted.recent, on.noted.recent]).toEqual([[true], [false]]);
+  });
+
+  it("everyEndOfASearchIsDrawnUnderItsOwnId", () => {
+    // Asked for: the words of what loads, as a status that says it is busy, in the rows' place.
+    const asking = listOf(viewOf([], { search: { type: "asking" }, typed: "nix" }));
+    const progress = byTestId(asking.nodes, "history-progress");
+    expect([progress.props.class, progress.props["aria-busy"], textOf(progress)]).toEqual(["empty", "true", "Search"]);
+    expect(all(all(asking.nodes, (el) => el.props.role === "status"), (el) => el === progress)).toHaveLength(1);
+    // A first page that did not come: hera's line, as the model's line reads.
+    const failed = listOf(viewOf([], { search: { type: "failed", line: "Too many requests: wait 4 s." }, typed: "nix" }));
+    const refused = byTestId(failed.nodes, "history-search-line");
+    expect([refused.props.class, refused.props["data-tone"], textOf(refused)]).toEqual(["quote", "attention", "Too many requests: wait 4 s."]);
+    // No hit.
+    const none = listOf(viewOf([], { search: { type: "found", results: { items: [], unreadable: 0, next: null, paging: false, pageLine: null } }, typed: "nix" }));
+    expect([byTestId(none.nodes, "history-nothing").props.class, textOf(byTestId(none.nodes, "history-nothing"))]).toEqual(["empty", "Nothing found."]);
+    // A later page that did not come says why after the rows, before the control that asks for it again.
+    const items = [sample("history-decision")];
+    const later = listOf(viewOf(items, { search: { type: "found", results: { items, unreadable: 1, next: "c2", paging: false, pageLine: "Offline \u00B7 last synced 14:20" } },
+      typed: "nix", hasMore: true }));
+    expect(ids(later.nodes).filter((id) => ["history-unreadable", "history-day", "history-page-line", "history-more"].includes(id)))
+      .toEqual(["history-unreadable", "history-day", "history-page-line", "history-more"]);
+    expect([textOf(byTestId(later.nodes, "history-unreadable")), textOf(byTestId(later.nodes, "history-page-line")), byTestId(later.nodes, "history-page-line").props.role])
+      .toEqual(["1 item could not be read", "Offline \u00B7 last synced 14:20", "status"]);
+  });
+
+  it("moreIsAButtonAtTheListsEndWhileHeraHasAPageAfter", () => {
+    expect(withId(listOf(viewOf(FOUR())).nodes, "history-more")).toEqual([]);
+    const { nodes, noted } = listOf(viewOf(FOUR(), { hasMore: true }));
+    const more = byTestId(nodes, "history-more");
+    expect([more.tag, textOf(more), held(more)]).toEqual(["button", "More", [undefined, undefined]]);
+    (more.props.onClick as (event: unknown) => void)({});
+    expect(noted.more).toBe(1);
+    // While a page is on its way the control says so, and takes no second press.
+    expect(held(byTestId(listOf(viewOf(FOUR(), { hasMore: true, loading: true })).nodes, "history-more"))).toEqual([true, "true"]);
+  });
+
+  it("theSelectedRowAndTheRowsThatWaitAreTheScreensToSay", () => {
+    const { nodes, noted } = listOf(viewOf(FOUR()), { selected: READ, waits: (id) => id === DECISION });
+    expect(withId(nodes, "history-row").map((row) => [row.props["data-item"], row.props["data-selected"]])).toEqual([[ANSWERED, undefined], [DECISION, undefined], [READ, "true"], [NOISE, undefined]]);
+    expect(withId(nodes, "history-action").map((button) => [button.props["data-action"], held(button)]))
+      .toEqual([["chat", [true, "true"]], ["undo", [true, "true"]], ["unread", [undefined, undefined]], ["unread", [undefined, undefined]]]);
+    // A row's open and its actions come back with its item's id.
+    (withId(nodes, "row-open")[3]!.props.onClick as () => void)();
+    (withId(nodes, "history-action")[2]!.props.onClick as (event: unknown) => void)({ detail: 1, currentTarget: null });
+    expect([noted.opened, noted.acts]).toEqual([[NOISE], [[READ, "unread", { by: "button", clicks: 1 }, null]]]);
+  });
+
+  it("theListsRootHearsThePointerOverItsRowsAndAFocusThatComesIn", () => {
+    const { nodes, noted } = listOf(viewOf(FOUR()));
+    const root = byTestId(nodes, "history");
+    const down = { type: "pointerdown" }, moved = { type: "pointermove" }, focus = { type: "focusin" };
+    (root.props.onPointerDown as (event: unknown) => void)(down);
+    (root.props.onPointerMove as (event: unknown) => void)(moved);
+    (root.props.onFocusIn as (event: unknown) => void)(focus);
+    expect([noted.pointers, noted.focused]).toEqual([[down, moved], [focus]]);
+  });
+
+  it("theQuestionIsDrawnAsTheListsLastWhereTheScreenHandsOne", () => {
+    const question = h("div", { "data-testid": "the-question" });
+    const { nodes } = listOf(viewOf(FOUR(), { footer: "Discord pages today: 1" }), { question });
+    expect((byTestId(nodes, "history").children.at(-1) as El).props["data-testid"]).toBe("the-question");
+    for (const nothing of [false, null, undefined]) expect(withId(listOf(viewOf(FOUR()), { question: nothing }).nodes, "the-question"), String(nothing)).toEqual([]);
+  });
+});
+
+// The pre-flight's F13: one confirmation component serves the chat's and the
+// decision's undo. The question is the look's one sheet, of the kind
+// `confirm`, which opens with the focus on Cancel; its act is drawn waiting
+// while core says so (F12).
+describe("the question before `D-n undo` (S5.4, C11.6; the pre-flight's F12 and F13)", () => {
+  const given = (node: { props: unknown }): Record<string, unknown> => node.props as Record<string, unknown>;
+  const asked = (more: Partial<UndoQuestion<HTMLElement>> = {}): UndoQuestion<HTMLElement> =>
+    ({ itemId: DECISION, question: "Confirm: undo decision D-3.", action: "Undo D-3", waits: false, opener: null, ...more });
+
+  it("theQuestionIsASheetThatAsksInCoresWordsAndOpensOnCancel", () => {
+    const done: string[] = [];
+    const opener = { name: "the row's button" } as unknown as HTMLElement;
+    const dialog = UndoConfirm({ asked: asked({ opener }), onUndo: () => done.push("undo"), onCancel: () => done.push("cancel") });
+    expect([dialog.type === Sheet, given(dialog).kind, given(dialog).title, given(dialog).focus, given(dialog).opener]).toEqual([true, "confirm", "Confirm", "history-confirm-cancel", opener]);
+    // Escape, the scrim and the close button cancel.
+    (given(dialog).onClose as () => void)();
+    expect(done.splice(0)).toEqual(["cancel"]);
+    const body = expand(given(dialog).children), acts = expand(given(dialog).actions);
+    expect(ids(body)).toEqual(["history-confirm", "history-confirm-question"]);
+    expect(textOf(byTestId(body, "history-confirm-question"))).toBe("Confirm: undo decision D-3.");
+    expect("data-prompt" in byTestId(body, "history-confirm").props).toBe(false);
+    expect(ids(acts)).toEqual(["history-confirm-cancel", "history-confirm-undo"]);
+    expect([textOf(byTestId(acts, "history-confirm-cancel")), textOf(byTestId(acts, "history-confirm-undo")), byTestId(acts, "history-confirm-undo").props.class])
+      .toEqual(["Cancel", "Undo D-3", "btn btn--danger"]);
+    (byTestId(acts, "history-confirm-undo").props.onClick as (event: unknown) => void)({});
+    (byTestId(acts, "history-confirm-cancel").props.onClick as (event: unknown) => void)({});
+    expect(done).toEqual(["undo", "cancel"]);
+  });
+
+  it("theUndoIsDrawnWaitingWhileCoreSaysSoAndCancelNever", () => {
+    const acts = (waits: boolean): Node[] => expand(given(UndoConfirm({ asked: asked({ waits }), onUndo: () => undefined, onCancel: () => undefined })).actions);
+    const state = (of: Node[]): unknown[] => [held(byTestId(of, "history-confirm-cancel")), held(byTestId(of, "history-confirm-undo"))];
+    expect([state(acts(true)), state(acts(false))]).toEqual([[[undefined, undefined], [true, "true"]], [[undefined, undefined], [undefined, undefined]]]);
+  });
+
+  it("theChatsConfirmationIsTheSameComponentUnderItsOwnIdsAndWords", () => {
+    const done: string[] = [];
+    const chat = ConfirmDialog({ prompt: { type: "command" }, waits: false, onSend: () => done.push("send"), onCancel: () => done.push("cancel") });
+    const same = Confirmation({ question: "Send as a command?", action: "Send", ids: { root: "confirm", question: "confirm-question", action: "confirm-send", cancel: "confirm-cancel" },
+      prompt: "command", waits: false, onConfirm: () => done.push("send"), onCancel: () => done.push("cancel") });
+    const drawn = (dialog: { type: unknown; props: unknown }): unknown[] => [dialog.type === Sheet, given(dialog).kind, given(dialog).title, given(dialog).focus, given(dialog).opener,
+      expand(given(dialog).children).map((node) => JSON.stringify(node)), ids(expand(given(dialog).actions)), textOf(expand(given(dialog).actions))];
+    expect(drawn(chat)).toEqual(drawn(same));
+    expect(drawn(chat).slice(0, 5)).toEqual([true, "confirm", "Confirm", "confirm-cancel", null]);
+    // No hook and nothing awaited in either file: each is its props' drawing.
+    for (const file of ["src/ui/chat/ConfirmDialog.tsx", "src/ui/history/UndoConfirm.tsx", "src/ui/history/HistoryRow.tsx"]) expect(readText(file), file).not.toMatch(/use[A-Z]\w*\(|await|async|onKey/);
+  });
+});
+
+describe("where the frame places the History (section 8; the pre-flight's F9)", () => {
+  // The frame reads nothing of the app or of the theme off Settings.
+  const app = {} as unknown as InboxApp, theme = {} as unknown as ThemeController;
+  const clock = new TestClock();
+  const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+  const line = h("div", { "data-testid": "freshness" }), strip = h("div", { "data-testid": "strip" });
+  const history = h("div", { "data-testid": "history" }), stream = h("div", { "data-testid": "stream" }), fleet = h("div", { "data-testid": "fleet" });
+  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, strip, history, stream, fleet, ...more })) as El[];
+  // The test ids of what a pane's scroller holds.
+  const scrolled = (pane: El): unknown[] => (all([pane], (el) => String(el.props.class).split(" ").includes("scroll"))[0]!.children as El[]).map((el) => el.props["data-testid"]);
+
+  it("onTheHistorysRouteTheListIsInTheListsScrollerAndInOneColumnTheOnlyPane", () => {
+    expect(frame("three", { name: "history" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["sidebar", []], ["list", ["history"]], ["detail", []]]);
+    expect(frame("two", { name: "history" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["list", ["history"]], ["detail", []]]);
+    expect(frame("one", { name: "history" }).map((pane) => [pane.props["data-testid"], scrolled(pane)])).toEqual([["list", ["history"]]]);
+  });
+
+  it("theRootsHeadingIsTheFramesAndReadsRead", () => {
+    for (const layout of ["one", "two", "three"] as const) {
+      const drawn = frame(layout, { name: "history" });
+      const heading = byTestId(drawn, "root-title");
+      expect([heading.tag, textOf(heading)], layout).toEqual(["h1", "Read"]);
+      expect(all([byTestId(drawn, "list")], (el) => el === heading), layout).toHaveLength(1);
+    }
+  });
+
+  it("theStripStandsOverItAsOverEveryPairedScreen", () => {
+    // Under 700 the strip is the last of what is pinned in the one pane; from 700 it stands in the detail, and the list has none.
+    const one = frame("one", { name: "history" });
+    expect(withId(one, "strip")).toHaveLength(1);
+    for (const layout of ["two", "three"] as const) {
+      const drawn = frame(layout, { name: "history" });
+      expect([withId(byTestId(drawn, "list"), "strip").length, withId(byTestId(drawn, "detail"), "strip").length], layout).toEqual([0, 1]);
+    }
+  });
+
+  it("onNoOtherRouteIsTheHistoryDrawnAndWithNoSessionTheScrollerIsEmpty", () => {
+    for (const layout of ["one", "two", "three"] as const) {
+      for (const route of [{ name: "stream" }, { name: "fleet" }, { name: "health" }, { name: "item", tag: "0123456789abcdef" }, { name: "pair" }] as const)
+        expect(withId(frame(layout, route), "history"), route.name + " " + layout).toEqual([]);
+      for (const nothing of [false, null, undefined])
+        expect(scrolled(byTestId(frame(layout, { name: "history" }, { history: nothing }), "list")), layout + " " + String(nothing)).toEqual([]);
+      // Nothing of another root stands beside it.
+      expect([withId(frame(layout, { name: "history" }), "stream"), withId(frame(layout, { name: "history" }), "fleet")], layout).toEqual([[], []]);
+    }
+  });
+});
+
+// The screen's wiring, read from its text: what each hook hands to core.
+// What core does with it is held by cases that run it.
+describe("the History's screen: its wiring", () => {
+  const screen = readText("src/ui/history/HistoryScreen.tsx"), shell = readText("src/ui/App.tsx");
+
+  it("theScreenShowsTheModelWhileItStandsAndHidesItWhenItGoes", () => {
+    expect(screen).toMatch(/useEffect\(\(\) => \{\n\s+void history\.show\(\);\n\s+return \(\) => history\.hide\(\);\n\s+\}, \[history\]\);/);
+    expect(screen.match(/history\.show\(\)/g)).toHaveLength(1);
+  });
+
+  it("everyRecordIsKeyedOnTheSessionAndTheQuestionIsLetGoWithTheScreen", () => {
+    expect(screen).toContain("const writes = useMemo(() => new HistoryWrites(now), [session, now]);");
+    expect(screen).toContain("const selection = useMemo(() => new HistorySelection(), [session]);");
+    expect(screen).toContain("const undo = useMemo(() => new UndoAsked<HTMLElement>(session.purges, now, (error) => session.fault(error)), [session, now]);");
+    expect(screen).toContain("useEffect(() => () => undo.gone(), [undo]);");
+  });
+
+  it("theRowsAreToldOfTheDrawingInTheDrawingAndTheQuestionIsAskedOfCoreUnderTheCover", () => {
+    expect(screen).toContain("writes.drew(view);");
+    expect(screen).toContain("void signalOf(undo.changes).value;\n  const asked = undo.drawn(hidden);");
+    expect(screen.indexOf("writes.drew(view);")).toBeLessThan(screen.indexOf("const asked = undo.drawn(hidden);"));
+  });
+
+  it("theSearchFieldsWordsGoToTheModelAndNowhereElse", () => {
+    expect(screen).toContain("onTyped={(text) => history.typed(text)}");
+    expect(screen.match(/history\.typed\(/g)).toHaveLength(2);                    // the field's input, and Escape's emptying of it
+    // No push, no title and no state takes the field's value: the screen pushes an item's tag and id alone.
+    expect(screen.match(/push\(/g)).toHaveLength(1);
+    expect(screen).toContain('push({ name: "item", tag: item.tag }, { v: 1, item_id: item.id });');
+    expect(screen).not.toMatch(/document\.title|location\.|history\.state|setAttribute/);
+    // The field's value is read in one place, its own input's handler, and written in one, from the model's text.
+    expect(screen.match(/currentTarget\.value/g)).toHaveLength(1);
+    expect(screen.match(/screen\.typed/g)).toHaveLength(1);
+  });
+
+  it("aRowsWritesGoThroughCoresRecordAndTheUndoOnlyThroughItsQuestion", () => {
+    expect(screen).toContain("writes.run(id, press, (item) => history.markUnread(item));");
+    expect(screen).toContain("writes.run(id, press, (item) => openHistoryChat(session, item, inFront, push));");
+    expect(screen).toContain("const item = writes.taken(id, press);\n        if (item !== null) undo.ask(item, opener instanceof HTMLElement ? opener : null);");
+    expect(screen).toContain("const item = undo.confirm();\n    if (item !== null) writes.during(item.id, () => history.undoDecision(item));");
+    for (const once of [/history\.markUnread\(/g, /history\.undoDecision\(/g, /openHistoryChat\(/g]) expect(screen.match(once), String(once)).toHaveLength(1);
+    expect(screen).not.toMatch(/flow\.write|flow\.answer|flow\.openChat/);
+  });
+
+  it("theScreenPutsItselfWhereTheListenerLooksAndCoreSaysWhatAKeyComesTo", () => {
+    expect(screen).toContain("const taker = takerOf(undo, { armed: () => false, act: (action) => taking.current.onKey(action) });");
+    expect(screen).toContain("keys.current = taker;");
+    expect(screen).toContain("if (keys.current === taker) keys.current = null;");
+    expect(screen).toContain('const effect = historyKeyEffect(action, { holder: keyHolder("history", detailTopOf("history", null, null), layout), rows: screen.ids,');
+    expect(screen).toContain("return historyKey(effect, {");
+    expect(screen).not.toContain("keydown");
+    // The root hands the listener the History's taker beside the others, and the frame its screen.
+    expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value }, { history: historyKeys.current });");
+    expect(shell).toContain("keys={historyKeys}");
+    expect(shell.match(/<HistoryScreen /g)).toHaveLength(1);
+    expect(shell).toContain('const historyList = framed && session !== null && shown === "history" && (');
+    expect(shell).toContain("history={historyList}");
+  });
+
+  it("thePointerOverTheListIsToldToCoreWithItsKindAndWhetherItComesDown", () => {
+    expect(screen).toContain('writes.pointer(id, { x: event.clientX, y: event.clientY, type: event.pointerType, down: event.type === "pointerdown" });');
+    expect(screen).toContain("onPointer={pointer} onFocusIn={focusTaken} />");
+    expect(screen).not.toContain("still.pointer(");
+  });
+
+  it("moreIsAskedForByItsButtonAndWhenItComesIntoView", () => {
+    expect(screen.match(/history\.more\(\)/g)).toHaveLength(2);
+    expect(screen).toContain("new IntersectionObserver(");
+    expect(screen).toContain('if (typeof IntersectionObserver === "undefined") return undefined;');
+  });
+});

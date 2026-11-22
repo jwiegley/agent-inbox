@@ -28,8 +28,8 @@ import type { FleetShown } from "./shown";
 // The kind of an item that is a chat, the wire's own string (wire/enums.ts): its screen is the chat's.
 const CHAT_KIND = "chat";
 
-// The screen the list's place shows, as the keys take it: the stream and the
-// Fleet's table are lists the keys move over; the history takes none.
+// The screen the list's place shows, as the keys take it: the stream, the
+// Fleet's table and the history are lists the keys move over.
 export type ListScreen = "stream" | "fleet" | "history";
 
 // The screen on top of the detail, as the keys take it: none while nothing
@@ -79,11 +79,13 @@ export interface KeyHolder {
 // Under any other screen there, a session's detail, a steward's, a topic,
 // the pane, and with nothing there, the list beside it holds them: J, K,
 // Return and O act on the list, and C and P go to the session or the steward
-// whose detail is on top, beside the stream as beside the Fleet. Beside the
-// history, which takes no keys, the screen on top holds its own.
+// whose detail is on top, beside the stream as beside the Fleet. The
+// history's list holds J, K, Return and O at every width while nothing lies
+// over it; a screen on top of the history holds its own, and there is no
+// target: no row of the history is a session's.
 export function keyHolder(list: ListScreen, top: DetailTop, layout: Layout): KeyHolder {
-  if (layout === "one") return { listHolds: top.type === "none", target: null };
-  if (list === "history" || top.type === "item" || top.type === "chat") return { listHolds: false, target: null };
+  if (layout === "one" || list === "history") return { listHolds: top.type === "none", target: null };
+  if (top.type === "item" || top.type === "chat") return { listHolds: false, target: null };
   if (top.type === "session") return { listHolds: true, target: { type: "session", id: top.id } };
   if (top.type === "steward") return { listHolds: true, target: { type: "steward", name: top.name } };
   return { listHolds: true, target: null };
@@ -163,7 +165,7 @@ export function fleetSearch(focused: boolean, query: string): FleetSearch {
 // The session or the steward John reads on a detail, which C and P act on
 // whatever row is selected: the holder's target, the detail beside the list
 // that holds the keys; else the session or the steward on top, which holds
-// its own keys, as in the one column and beside the history. Null with
+// its own keys, as in the one column and over the history. Null with
 // neither.
 function detailRead(p: { holder: KeyHolder; top: DetailTop }): FleetShown | null {
   if (p.holder.target !== null) return p.holder.target;

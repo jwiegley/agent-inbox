@@ -41,8 +41,10 @@
 // detail, a steward's, a topic or the pane, is given the detail whole as an
 // item's screen is, and in one column the one pane in the list's place. So
 // is one that stands on top of the stream. On an item's route the item's
-// screen has the detail, and draws a side screen over itself. The other
-// screens are the later plans'.
+// screen has the detail, and draws a side screen over itself. On the
+// History's route the list's scroller holds the History, which the app
+// draws; in one column it is the one pane, and from 700 the detail beside
+// it holds nothing. The other screens are the later plans'.
 //
 // From 1,100 the inspector (S11) is a fourth pane, after the detail, while
 // the app draws it: the frame places it and draws nothing of it. And the
@@ -100,6 +102,10 @@ export interface FrameProps {
   // The Fleet's list, which the app draws and the frame places in the list's
   // scroller on the Fleet's route; nothing while no pairing's session stands.
   fleet?: ComponentChildren;
+  // The History's list, which the app draws and the frame places in the
+  // list's scroller on the History's route; nothing while no pairing's
+  // session stands.
+  history?: ComponentChildren;
   // The side screen on top of the Fleet or of the stream, on the Fleet's
   // route and the stream's: the app draws it, around what the frame pins
   // under a bar, and the frame gives it the detail's pane whole, as it gives
@@ -138,7 +144,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
+export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -175,7 +181,7 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
   // The detail as a screen of its own fills it: the pane, and in it the
   // screen whole. An item's screen on the item's route; on the Fleet's and
   // the stream's, the side screen on top of the list.
-  const onFleet = route.name === "fleet";
+  const onFleet = route.name === "fleet", onHistory = route.name === "history";
   const whole = route.name === "item" && typeof item === "function" ? item
     : (onFleet || route.name === "stream") && typeof side === "function" ? side : null;
   const wholePane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
@@ -195,12 +201,12 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
     const inDetail = IN_DETAIL.includes(route.name);
     return (
       <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all}>
-        {inDetail ? detail : route.name === "stream" ? stream : onFleet ? fleet : null}
+        {inDetail ? detail : route.name === "stream" ? stream : onFleet ? fleet : onHistory ? history : null}
       </Pane>
     );
   }
-  // Beside the detail the list keeps the stream while an item is open in it, and the Fleet's list on the Fleet's route.
-  const listed = route.name === "stream" || route.name === "item" ? stream : onFleet ? fleet : null;
+  // Beside the detail the list keeps the stream while an item is open in it, the Fleet's list on the Fleet's route, and the History on its own.
+  const listed = route.name === "stream" || route.name === "item" ? stream : onFleet ? fleet : onHistory ? history : null;
   // The bar of the frame's own detail pane holds the inspector's button, at its end, where the app handed one.
   const toggles = inspectorToggle !== undefined && inspectorToggle !== null && inspectorToggle !== false;
   return (

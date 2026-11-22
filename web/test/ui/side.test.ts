@@ -1022,7 +1022,7 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
   it("theRootKeepsWhatTheScreenKeepsAndHandsTheFrameTheFleet", () => {
     expect(shell).toContain("const fleetKept = useMemo(() => new FleetKept(), [session]);");
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,");
-    expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });");
+    expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value }, { history: historyKeys.current });");
     expect(shell).toContain("keys={fleetKeys}");
     expect(shell).toContain("fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}");
   });

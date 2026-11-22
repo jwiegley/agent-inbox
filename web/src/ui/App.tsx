@@ -28,7 +28,9 @@
 // the room for it beside the detail; while it is on there it draws the
 // inspector, of the item the detail shows or else of the stream's selected
 // row, for the frame to place as a fourth pane, and says so on the root, by
-// which the sheet gives that pane its column.
+// which the sheet gives that pane its column. On the History's route it
+// draws the History's list, for the frame to place, and hands the key
+// listener that list's taker.
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
@@ -55,6 +57,7 @@ import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
 import { Nav } from "./Nav";
 import { signalOf } from "./cells";
+import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
 import { frontOf, keyDown, pressOf, undoTaker } from "./keys";
@@ -228,7 +231,8 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // each where it puts itself while it stands; the Fleet's list takes those
   // of the Fleet's route, and a side screen on top, a session's detail, a
   // steward's, a topic or the pane, puts itself where the listener looks for
-  // the screen on top; on every other route a key is the browser's, but for
+  // the screen on top; the History's list takes those of the History's
+  // route; on every other route a key is the browser's, but for
   // that repeat. The inspector's key is no screen's: the listener is handed
   // the inspector's switch, and turns it where the inspector is offered
   // (inspectorKey of ui/keys.ts).
@@ -236,10 +240,11 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const itemKeys = useRef<KeyTaker | null>(null);
   const fleetKeys = useRef<KeyTaker | null>(null);
   const sideKeys = useRef<KeyTaker | null>(null);
+  const historyKeys = useRef<KeyTaker | null>(null);
   // The screen in front, which takes the keys, under the key map's name for
   // it; null where none does (frontOf).
   const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,
-    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });
+    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value }, { history: historyKeys.current });
   // The inspector's switch (S11; section 8): off at first, and a tab's own,
   // which no store, URL or entry of the history keeps. The key I and the
   // button in the detail's bar turn it, wherever the inspector is offered:
@@ -445,6 +450,12 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     <FleetScreen app={app} session={session} kept={fleetKept} state={entry.value} front={fleetListInFront(layout.value, sideScreenOf(entry.value))} layout={layout.value} now={now} timeZone={timeZone} push={push} onBack={back} keys={fleetKeys} />
   );
   const fleetNav = fleet !== false && layout.value === "three" && <FleetNav />;
+  // The History's list, which the frame places in the list on the History's
+  // route. A row's screen is pushed as the stream's is, and Escape on the
+  // list is the way back.
+  const historyList = framed && session !== null && shown === "history" && (
+    <HistoryScreen session={session} layout={layout.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} onBack={back} keys={historyKeys} />
+  );
   // The inspector, while its switch is on where it is offered (inspectorDrawn
   // of core). The inspected item is the one the detail shows, else the
   // stream's selected row's, by the rule that marks one row of the stream as
@@ -457,7 +468,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}

@@ -1,0 +1,540 @@
+// What the History's screen draws and does that is no component's to decide
+// (S5.4; the design, section 8; the pre-flight's F8, F12, F13 and F14): a
+// row's words and what it offers, the screen as one value in the order the
+// rows' places are counted in, the selected row and what a key comes to, the
+// rows' writes with their wait, the question asked before `D-n undo`, and
+// the chat a row opens. The components draw these and decide none of it.
+//
+// The samples are the wire's own: `answered` (a poll John answered, its Chat
+// not carried), `history-decision` (a steward's question that led to D-3),
+// `history-read` (a notice marked read) and `history-noise` (a notice of the
+// day before). Time is the test's clock, at T0, which is 14:20:05 on
+// Saturday 7 November 2026 in Los Angeles.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7".
+import { describe, expect, it } from "vitest";
+import type { KeyAction } from "../../../src/core/app/keyMap";
+import type { Route } from "../../../src/core/app/routes";
+import type { TagFound } from "../../../src/core/app/session";
+import { historyDays } from "../../../src/core/history/days";
+import { historyPlaces } from "../../../src/core/history/model";
+import type { HistoryView } from "../../../src/core/history/model";
+import { HistorySelection, HistoryWrites, UndoAsked, historyKeyEffect, historyRow, historyScreen, openHistoryChat } from "../../../src/core/history/screen";
+import type { OpenedChat } from "../../../src/core/item/answerFlow";
+import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
+import { Cell } from "../../../src/core/observe";
+import { SETTLE_MS } from "../../../src/core/settle";
+import { keyHolder } from "../../../src/core/side/keys";
+import { LIST_SETTLE_MS } from "../../../src/core/stream/stillness";
+import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import type { Item } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import type { JsonValue } from "../../../src/core/wire/json";
+import { T0 } from "../../support/keys";
+import { fixture } from "../../support/node";
+
+const LA = "America/Los_Angeles";
+
+// The page's clock as these records read it: a time that a case moves on by hand, with nothing run in between.
+class Hands {
+  #at = T0;
+  readonly now = (): number => this.#at;
+  advance(ms: number): void {
+    this.#at += ms;
+  }
+}
+const ANSWERED = "qna:e1e2e3e4e5e6", DECISION = "stq:nix-steward:nix-3", READ = "page:8899aabbccddeeff0011223344556677", NOISE = "page:ccddeeff00112233445566778899aabb";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function sample(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The four samples, newest first.
+const FOUR = (): Item[] => [sample("answered"), sample("history-decision"), sample("history-read"), sample("history-noise")];
+
+// A view of `items` as the model composes it at T0, with `more` in place of what it would say.
+function viewOf(items: Item[], more: Partial<HistoryView> = {}): HistoryView {
+  return { days: historyDays(items, T0, LA), today: null, footer: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
+}
+
+// A search's results as the model holds them, with `more` in place of what they would say.
+function found(items: Item[], more: Partial<{ unreadable: number; next: string | null; paging: boolean; pageLine: string | null }> = {}): NonNullable<HistoryView["search"]> {
+  return { type: "found", results: { items, unreadable: 0, next: null, paging: false, pageLine: null, ...more } };
+}
+
+describe("a row of the history: the plan's own cases", () => {
+  it("aRowReadsItsKindItsAskerItsHostAndHerasReasonAsSent", () => {
+    expect(historyRow(sample("answered"), T0, LA)).toEqual({
+      id: ANSWERED, tag: "67c00ae649a44b04", kind: "poll", positron: false, kindLabel: "POLL", title: "mail-dev", host: "\u00B7 hera", reason: "Answered 2 \u00B7 9 s",
+      actions: [],
+    });
+    const read = historyRow(sample("history-read"), T0, LA);
+    expect([read.kind, read.kindLabel, read.title, read.host, read.reason]).toEqual(["notice", "NOTICE", "director", "\u00B7 hera", "Marked read"]);
+    // A notice of the gateway's own has no asker's title, and a kind this build does not know reads uppercased, as in the stream.
+    const own = sample("history-read", { kind: "digest" });
+    own.asker = { ...own.asker, title: null };
+    expect([historyRow(own, T0, LA).kindLabel, historyRow(own, T0, LA).title]).toEqual(["DIGEST", "gateway"]);
+    // An item with no reason has no reason's line.
+    expect(historyRow(sample("answered", { reason: null }), T0, LA).reason).toBeNull();
+  });
+
+  it("aWithheldPositronSnapshotReadsPositronItemAndKeepsItsReason", () => {
+    const positron = withheldForm(sample("answered", { positron: true }));
+    const row = historyRow(positron, T0, LA);
+    expect([row.positron, row.title, row.reason, row.kindLabel]).toEqual([true, "Positron item", "Answered 2 \u00B7 9 s", "POLL"]);
+    expect(JSON.stringify(row)).not.toContain("mail-dev");
+  });
+
+  it("aRowOffersWhatTheHistoryOffersEachUnderItsCodeAndItsName", () => {
+    expect(historyRow(sample("history-read"), T0, LA).actions).toEqual([{ code: "unread", name: "Mark unread", action: { type: "markUnread" } }]);
+    expect(historyRow(sample("history-noise"), T0, LA).actions.map((one) => [one.code, one.name])).toEqual([["unread", "Mark unread"]]);
+    expect(historyRow(sample("history-decision"), T0, LA).actions).toEqual([
+      { code: "chat", name: "Chat", action: { type: "chat" } },
+      { code: "undo", name: "Undo D-3", action: { type: "undoDecision", steward: "nix-steward", decision: "D-3" } },
+    ]);
+    // An answered question whose Chat hera does not carry offers nothing.
+    expect(historyRow(sample("answered"), T0, LA).actions).toEqual([]);
+  });
+});
+
+describe("the History's screen as one value: the plan's own cases", () => {
+  it("theDaysAreDrawnNewestFirstEachWithItsStartItsTitleAndItsRows", () => {
+    const screen = historyScreen(viewOf(FOUR()), T0, LA);
+    expect(screen.days.map((day) => [day.title, day.at, day.rows.map((row) => row.id)])).toEqual([
+      ["Today", "2026-11-07T08:00:00.000Z", [ANSWERED, DECISION, READ]],
+      ["Yesterday", "2026-11-06T08:00:00.000Z", [NOISE]],
+    ]);
+    expect(screen.days.map((day) => day.startMs)).toEqual([Date.UTC(2026, 10, 7, 8), Date.UTC(2026, 10, 6, 8)]);
+    expect(screen.ids).toEqual([ANSWERED, DECISION, READ, NOISE]);
+    expect([screen.searching, screen.typed, screen.recent, screen.more, screen.loading]).toEqual([false, "", false, false, false]);
+    expect([screen.today, screen.line, screen.footer, screen.progress, screen.searchLine, screen.unreadable, screen.nothing, screen.pageLine]).toEqual([null, null, null, null, null, null, null, null]);
+  });
+
+  it("theDaysLineTheModelsLineAndTheFooterAreTheViewsAsTheyStand", () => {
+    const today = "Today: 3 handled \u00B7 2 answered (median 9.0 s) \u00B7 0 elsewhere \u00B7 1 read";
+    const footer = "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1";
+    const screen = historyScreen(viewOf(FOUR(), { today, footer, line: "Offline \u00B7 last synced 14:20", hasMore: true, loading: true, recent: true }), T0, LA);
+    expect([screen.today, screen.footer, screen.line, screen.more, screen.loading, screen.recent]).toEqual([today, footer, "Offline \u00B7 last synced 14:20", true, true, true]);
+  });
+
+  it("itemsOfThePagesThatCouldNotBeReadAreCounted", () => {
+    expect(historyScreen(viewOf(FOUR(), { unreadable: 1 }), T0, LA).unreadable).toBe("1 item could not be read");
+    expect(historyScreen(viewOf(FOUR(), { unreadable: 3 }), T0, LA).unreadable).toBe("3 items could not be read");
+  });
+
+  it("everyEndOfASearchIsDrawn", () => {
+    // Asked for: the words of what loads, in the rows' place, and no row.
+    const asking = historyScreen(viewOf([], { search: { type: "asking" }, typed: "nix", unreadable: 2 }), T0, LA);
+    expect([asking.searching, asking.typed, asking.progress, asking.searchLine, asking.unreadable, asking.nothing, asking.days]).toEqual([true, "nix", "Search", null, null, null, []]);
+    // The first page did not come: hera's line as it stands.
+    const failed = historyScreen(viewOf([], { search: { type: "failed", line: "Too many requests: wait 4 s." }, typed: "nix" }), T0, LA);
+    expect([failed.progress, failed.searchLine, failed.unreadable, failed.nothing]).toEqual([null, "Too many requests: wait 4 s.", null, null]);
+    // hera has no hit.
+    const none = historyScreen(viewOf([], { search: found([]), typed: "nix" }), T0, LA);
+    expect([none.progress, none.searchLine, none.unreadable, none.nothing]).toEqual([null, null, null, "Nothing found."]);
+    // Hits, of which some could not be read: the count is the search's own, not the pages'.
+    const some = historyScreen(viewOf([sample("history-decision")], { search: found([sample("history-decision")], { unreadable: 2 }), typed: "nix", unreadable: 5 }), T0, LA);
+    expect([some.unreadable, some.nothing, some.ids]).toEqual(["2 items could not be read", null, [DECISION]]);
+    // A later page that did not come says why after the rows, and the page after them can be asked for again.
+    const later = historyScreen(viewOf([sample("history-decision")], { search: found([sample("history-decision")], { next: "c2", pageLine: "Offline \u00B7 last synced 14:20" }),
+      typed: "nix", hasMore: true }), T0, LA);
+    expect([later.pageLine, later.more]).toEqual(["Offline \u00B7 last synced 14:20", true]);
+  });
+
+  // The stillness counts the places down the list as the model's file does
+  // (historyPlaces): what the screen draws before its first row is as many
+  // lines as that count says, for every view.
+  it("whatStandsBeforeTheRowsIsWhatTheRowsPlacesCount", () => {
+    const items = [sample("history-decision")];
+    const views: HistoryView[] = [
+      viewOf(items), viewOf(items, { today: "Today: 1 handled" }), viewOf(items, { line: "Offline" }), viewOf(items, { today: "Today: 1 handled", line: "Offline", unreadable: 4 }),
+      viewOf(items, { search: found(items), typed: "nix" }), viewOf(items, { search: found(items, { unreadable: 1 }), typed: "nix", line: "Offline" }),
+      viewOf(items, { search: found(items, { unreadable: 1 }), typed: "nix", unreadable: 9, today: "Today: 1 handled" }),
+    ];
+    for (const view of views) {
+      const screen = historyScreen(view, T0, LA);
+      const before = [screen.today, screen.line, screen.progress, screen.searchLine, screen.unreadable, screen.nothing].filter((line) => line !== null).length;
+      // The first row stands after those lines and its day's title.
+      expect(historyPlaces(view).rows[0]?.place, JSON.stringify(view.search) + " " + String(view.unreadable)).toBe(before + 1);
+    }
+    for (const view of [viewOf([], { search: { type: "asking" }, typed: "nix" }), viewOf([], { search: { type: "failed", line: "Offline" }, typed: "nix" }),
+      viewOf([], { search: found([]), typed: "nix" })]) {
+      const screen = historyScreen(view, T0, LA);
+      expect([screen.progress, screen.searchLine, screen.unreadable, screen.nothing].filter((line) => line !== null).length).toBe(historyPlaces(view).places);
+    }
+  });
+});
+
+describe("the selected row and the History's keys: the plan's own cases", () => {
+  const ROWS = [ANSWERED, DECISION, READ];
+  const HOLDS = keyHolder("history", { type: "none" }, "three");
+  const act = (type: KeyAction["type"]): KeyAction => ({ type } as KeyAction);
+  const on = (type: KeyAction["type"], selected: string | null, more: Partial<Parameters<typeof historyKeyEffect>[1]> = {}) =>
+    historyKeyEffect(act(type), { holder: HOLDS, rows: ROWS, selected, asked: false, searchFocused: false, ...more });
+
+  it("theSelectionIsOneRowsIdAndFollowsTheRowsDrawn", () => {
+    const selection = new HistorySelection();
+    const told: (string | null)[] = [];
+    selection.selected.subscribe((id) => told.push(id));
+    expect(selection.selected.get()).toBeNull();
+    selection.select(DECISION);
+    selection.select(DECISION);
+    selection.follow(ROWS);
+    expect([selection.selected.get(), told]).toEqual([DECISION, [DECISION]]);
+    // A row that is drawn no more takes the selection with it: no key acts on a row John cannot see.
+    selection.follow([ANSWERED, READ]);
+    expect([selection.selected.get(), told]).toEqual([null, [DECISION, null]]);
+    selection.follow([]);
+    expect(told).toHaveLength(2);
+  });
+
+  it("nextAndPreviousMoveTheSelectionOverTheRowsDrawn", () => {
+    expect(on("next", ANSWERED)).toEqual({ type: "select", id: DECISION });
+    expect(on("next", DECISION)).toEqual({ type: "select", id: READ });
+    expect(on("previous", READ)).toEqual({ type: "select", id: DECISION });
+    // Past either end, nothing.
+    expect([on("next", READ), on("previous", ANSWERED)]).toEqual([null, null]);
+    // With none selected, or one that is drawn no more, each goes to the first row; with no row, nothing.
+    expect([on("next", null), on("previous", null), on("next", NOISE)]).toEqual([{ type: "select", id: ANSWERED }, { type: "select", id: ANSWERED }, { type: "select", id: ANSWERED }]);
+    expect([on("next", null, { rows: [] }), on("open", null, { rows: [] })]).toEqual([null, null]);
+  });
+
+  it("openOpensTheSelectedRowOrSelectsTheFirst", () => {
+    expect(on("open", DECISION)).toEqual({ type: "open", id: DECISION });
+    expect([on("open", null), on("open", NOISE)]).toEqual([{ type: "select", id: ANSWERED }, { type: "select", id: ANSWERED }]);
+  });
+
+  // The pre-flight's F8: the History's list holds J, K, Return and O in every layout while nothing lies over it.
+  it("theListHoldsItsKeysInEveryLayoutWhileNothingLiesOverIt", () => {
+    for (const layout of ["one", "two", "three"] as const) {
+      const holder = keyHolder("history", { type: "none" }, layout);
+      expect(holder, layout).toEqual({ listHolds: true, target: null });
+      expect(historyKeyEffect(act("next"), { holder, rows: ROWS, selected: ANSWERED, asked: false, searchFocused: false }), layout).toEqual({ type: "select", id: DECISION });
+      const under = keyHolder("history", { type: "item" }, layout);
+      for (const type of ["next", "previous", "open"] as const)
+        expect(historyKeyEffect(act(type), { holder: under, rows: ROWS, selected: ANSWERED, asked: false, searchFocused: false }), layout + " " + type).toBeNull();
+    }
+  });
+
+  it("undoIsTheStripsUndoAndSearchPutsTheFocusInTheField", () => {
+    expect([on("undo", null), on("search", null)]).toEqual([{ type: "undo" }, { type: "search" }]);
+  });
+
+  it("escapeClearsAndLeavesTheSearchFieldWhenItHasTheFocusAndElseGoesBack", () => {
+    expect(on("escape", DECISION, { searchFocused: true })).toEqual({ type: "leaveSearch" });
+    expect(on("escape", DECISION)).toEqual({ type: "back" });
+  });
+
+  it("underTheQuestionOnlyEscapeIsTheScreensAndItCancels", () => {
+    expect(on("escape", DECISION, { asked: true, searchFocused: true })).toEqual({ type: "cancel" });
+    for (const type of ["next", "previous", "open", "undo", "search", "send"] as const) expect(on(type, DECISION, { asked: true }), type).toBeNull();
+  });
+
+  it("noOtherKeyIsTheHistorys", () => {
+    for (const type of ["yes", "no", "confirm", "reply", "chat", "pane", "markReadOrDone", "pageDown", "pageUp", "send", "sendAndNext", "inspector", "palette", "keyMap",
+      "showInbox", "showRead", "showFleet"] as const) expect(on(type, DECISION), type).toBeNull();
+    expect(historyKeyEffect({ type: "choose", index: 0 }, { holder: HOLDS, rows: ROWS, selected: DECISION, asked: false, searchFocused: false })).toBeNull();
+  });
+});
+
+describe("the rows' writes: the plan's own cases (the pre-flight's F12)", () => {
+  // The writes of a screen that drew `items` at T0, and the clock to move.
+  function drew(items: Item[]): { writes: HistoryWrites; clock: Hands; view: HistoryView } {
+    const clock = new Hands(), writes = new HistoryWrites(clock.now), view = viewOf(items);
+    writes.drew(view);
+    return { writes, clock, view };
+  }
+
+  it("aRowsWriteTakesNothingUntilTheRowHasStoodAtItsPlace", () => {
+    const { writes, clock } = drew(FOUR());
+    const made: string[] = [];
+    const press = (): boolean => writes.run(READ, { by: "button", clicks: 0 }, (item) => {
+      made.push(item.id);
+      return Promise.resolve();
+    });
+    expect([writes.waits(READ), press(), made]).toEqual([true, false, []]);
+    clock.advance(LIST_SETTLE_MS - 1);
+    expect([writes.waits(READ), press()]).toEqual([true, false]);
+    clock.advance(1);
+    expect([writes.waits(READ), press(), made]).toEqual([false, true, [READ]]);
+  });
+
+  it("aPointersClickIsTakenOnlyOnceThePointerHasMovedOverTheRowAndNeverAsASecondClick", () => {
+    const { writes, clock } = drew(FOUR());
+    clock.advance(LIST_SETTLE_MS);
+    const noted: string[] = [];
+    const write = (item: Item): Promise<void> => {
+      noted.push(item.id);
+      return Promise.resolve();
+    };
+    // A row that came under a pointer at rest takes no click.
+    expect(writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(false);
+    writes.pointer(READ, { x: 10, y: 10, type: "mouse", down: false });
+    // The first sight of a mouse is no move, and neither is its press where it was last seen.
+    writes.pointer(READ, { x: 10, y: 10, type: "mouse", down: true });
+    expect(writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(false);
+    writes.pointer(READ, { x: 12, y: 11, type: "mouse", down: false });
+    // The second click of a double click is refused by its count.
+    expect(writes.run(READ, { by: "button", clicks: 2 }, write)).toBe(false);
+    expect([writes.run(READ, { by: "button", clicks: 1 }, write), noted]).toEqual([true, [READ]]);
+  });
+
+  // The rows' buttons are always shown, since a phone has no pointer that
+  // hovers: a finger that comes down was nowhere over the list before, and
+  // has come to the row it is on, though it is the first pointer the list
+  // sees and though it comes down where the last one was seen. The settle
+  // time and the click's count still hold a hurried second tap.
+  it("aFingerThatComesDownHasComeToItsRowWhereverTheLastPointerWasSeen", () => {
+    const write = (): Promise<void> => Promise.resolve();
+    const first = drew(FOUR());
+    first.clock.advance(LIST_SETTLE_MS);
+    first.writes.pointer(READ, { x: 40, y: 300, type: "touch", down: true });
+    expect(first.writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(true);
+    // A second tap at the very point of the first, on the row that came up under it: taken only once that row has stood for its time.
+    const again = drew(FOUR());
+    again.clock.advance(LIST_SETTLE_MS);
+    again.writes.pointer(DECISION, { x: 40, y: 300, type: "touch", down: true });
+    again.writes.drew(viewOf([sample("answered"), sample("history-read"), sample("history-noise")]));
+    again.writes.pointer(READ, { x: 40, y: 300, type: "touch", down: true });
+    expect(again.writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(false);
+    again.clock.advance(LIST_SETTLE_MS);
+    expect(again.writes.run(READ, { by: "button", clicks: 2 }, write)).toBe(false);
+    again.writes.pointer(READ, { x: 40, y: 300, type: "touch", down: true });
+    expect(again.writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(true);
+    // A finger's move, a pen and a mouse are judged by where they were last seen, as on the stream.
+    for (const [type, down] of [["touch", false], ["pen", true], ["mouse", true]] as const) {
+      const other = drew(FOUR());
+      other.clock.advance(LIST_SETTLE_MS);
+      other.writes.pointer(READ, { x: 40, y: 300, type, down });
+      expect(other.writes.run(READ, { by: "button", clicks: 1 }, write), type).toBe(false);
+    }
+    // A finger that comes down on no row moves over none.
+    const none = drew(FOUR());
+    none.clock.advance(LIST_SETTLE_MS);
+    none.writes.pointer(null, { x: 40, y: 20, type: "touch", down: true });
+    expect(none.writes.run(READ, { by: "button", clicks: 1 }, write)).toBe(false);
+  });
+
+  it("aRowWaitsWhileAWriteOfItsOwnIsUnderWayAndTakesNoSecond", async () => {
+    const { writes, clock } = drew(FOUR());
+    clock.advance(LIST_SETTLE_MS);
+    let end: () => void = () => undefined;
+    const out = new Promise<void>((resolve) => { end = resolve; });
+    const busy: string[][] = [];
+    writes.busy.subscribe((ids) => busy.push([...ids]));
+    expect(writes.run(DECISION, { by: "button", clicks: 0 }, () => out)).toBe(true);
+    // Busy from the press itself, before anything is waited for.
+    expect([writes.waits(DECISION), writes.waits(READ), busy]).toEqual([true, false, [[DECISION]]]);
+    expect(writes.run(DECISION, { by: "button", clicks: 0 }, () => Promise.reject(new Error("a second write")))).toBe(false);
+    expect(writes.taken(DECISION, { by: "button", clicks: 0 })).toBeNull();
+    expect(writes.during(DECISION, () => Promise.reject(new Error("a second write")))).toBe(false);
+    // Another row's write is its own.
+    expect(writes.taken(READ, { by: "button", clicks: 0 })?.id).toBe(READ);
+    end();
+    await out;
+    await Promise.resolve();
+    expect([writes.waits(DECISION), busy]).toEqual([false, [[DECISION], []]]);
+  });
+
+  it("aWriteIsMadeOnTheItemAsItsRowWasDrawnAndOnNoRowThatIsNotDrawn", () => {
+    const { writes, clock } = drew([sample("history-read")]);
+    clock.advance(LIST_SETTLE_MS);
+    expect(writes.taken(READ, { by: "button", clicks: 0 })).toEqual(sample("history-read"));
+    expect(writes.taken(NOISE, { by: "button", clicks: 0 })).toBeNull();
+    // After a purge the screen draws the model's empty view: the items go, and no press is taken.
+    writes.drew(viewOf([]));
+    clock.advance(LIST_SETTLE_MS);
+    expect([writes.taken(READ, { by: "button", clicks: 0 }), writes.waits(READ)]).toEqual([null, true]);
+  });
+
+  it("aRowThatMovedUpWaitsAgain", () => {
+    const { writes, clock } = drew(FOUR());
+    clock.advance(LIST_SETTLE_MS);
+    expect(writes.waits(READ)).toBe(false);
+    // The row above left: every row that stays is held as one that has just come to its place.
+    writes.drew(viewOf([sample("answered"), sample("history-read"), sample("history-noise")]));
+    expect([writes.waits(READ), writes.waitsFor()]).toEqual([true, LIST_SETTLE_MS]);
+    clock.advance(LIST_SETTLE_MS);
+    expect([writes.waits(READ), writes.waitsFor()]).toEqual([false, null]);
+  });
+});
+
+describe("the question before `D-n undo`: the plan's own cases (the pre-flight's F12 and F13)", () => {
+  // A record over a count of purges, with the clock to move and what its faults were handed.
+  function asked(): { undo: UndoAsked<string>; purges: Cell<number>; clock: Hands; faults: unknown[] } {
+    const clock = new Hands(), purges = new Cell(0), faults: unknown[] = [];
+    return { undo: new UndoAsked<string>(purges, clock.now, (error) => faults.push(error)), purges, clock, faults };
+  }
+  const decision = (): Item => sample("history-decision");
+
+  it("theQuestionAsksInTheConfirmationsWordsAndNamesItsUndo", () => {
+    const { undo, clock } = asked();
+    expect([undo.covers(), undo.drawn(false)]).toEqual([false, null]);
+    expect(undo.ask(decision(), "opener")).toBe(true);
+    expect(undo.covers()).toBe(true);
+    expect(undo.drawn(false)).toEqual({ itemId: DECISION, question: "Confirm: undo decision D-3.", action: "Undo D-3", waits: true, opener: "opener" });
+    clock.advance(SETTLE_MS);
+    expect(undo.drawn(false)?.waits).toBe(false);
+  });
+
+  it("anItemThatOffersNoUndoIsAskedNothing", () => {
+    const { undo } = asked();
+    for (const item of [sample("answered"), sample("history-read")]) expect([undo.ask(item, null), undo.covers()], item.id).toEqual([false, false]);
+  });
+
+  // The pre-flight's F12, N9: the action takes nothing inside SETTLE_MS of the opening.
+  it("theUndoTakesNothingInsideTheSettleTimeOfItsOpening", () => {
+    const { undo, clock } = asked();
+    undo.ask(decision(), null);
+    expect([undo.waits(), undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([true, SETTLE_MS, null, true]);
+    clock.advance(SETTLE_MS - 1);
+    expect([undo.waits(), undo.waitsFor(), undo.confirm(), undo.covers()]).toEqual([true, 1, null, true]);
+    clock.advance(1);
+    expect([undo.waits(), undo.waitsFor()]).toEqual([false, null]);
+    // Taken once: the item as the row was drawn, and the question has gone.
+    expect(undo.confirm()).toEqual(decision());
+    expect([undo.covers(), undo.confirm(), undo.drawn(false)]).toEqual([false, null, null]);
+  });
+
+  it("cancelSendsNothingAndSaysWhetherAQuestionStood", () => {
+    const { undo, clock } = asked();
+    expect(undo.cancel()).toBe(false);
+    undo.ask(decision(), null);
+    clock.advance(SETTLE_MS);
+    expect([undo.cancel(), undo.covers(), undo.confirm()]).toEqual([true, false, null]);
+  });
+
+  it("eachOpenAndEachCloseDrawsTheScreenAgain", () => {
+    const { undo, clock } = asked();
+    const counted: number[] = [];
+    undo.changes.subscribe((count) => counted.push(count));
+    undo.ask(decision(), null);
+    undo.cancel();
+    undo.cancel();
+    undo.ask(decision(), null);
+    clock.advance(SETTLE_MS);
+    undo.confirm();
+    expect(counted).toEqual([1, 2, 3, 4]);
+  });
+
+  // A sheet is a modal dialog, which the browser draws above the cover: the drawing that covers the root draws none, and lets go of it for good.
+  it("underTheCoverTheQuestionIsLetGoOf", () => {
+    const { undo, clock } = asked();
+    undo.ask(decision(), null);
+    clock.advance(SETTLE_MS);
+    expect(undo.drawn(true)).toBeNull();
+    expect([undo.covers(), undo.drawn(false), undo.confirm()]).toEqual([false, null, null]);
+  });
+
+  // Nothing hera served outlives a purge in a screen's record: the item the question holds goes with it.
+  it("aPurgeTakesTheQuestionAndItsItemAway", () => {
+    const { undo, purges, clock, faults } = asked();
+    undo.ask(decision(), null);
+    clock.advance(SETTLE_MS);
+    purges.set(1);
+    expect([undo.covers(), undo.drawn(false), undo.confirm(), faults]).toEqual([false, null, null, []]);
+  });
+
+  it("aListenerThatThrowsStopsNoPurge", () => {
+    const { undo, purges, faults } = asked();
+    undo.ask(decision(), null);
+    const thrown = new Error("a listener's own");
+    undo.changes.subscribe(() => {
+      throw thrown;
+    });
+    expect(() => purges.set(1)).not.toThrow();
+    expect([undo.covers(), faults]).toEqual([false, [thrown]]);
+  });
+
+  it("aRecordThatHasGoneHearsNoPurgeAndAsksNothing", () => {
+    const { undo, purges } = asked();
+    undo.ask(decision(), null);
+    undo.gone();
+    expect(undo.covers()).toBe(false);
+    expect(undo.ask(decision(), null)).toBe(false);
+    const counted: number[] = [];
+    undo.changes.subscribe((count) => counted.push(count));
+    purges.set(1);
+    expect(counted).toEqual([]);
+  });
+});
+
+// The pre-flight's F14: the History's Chat is one function. hera opens the
+// chat through the flow; a refusal's line goes to the session's passing
+// line; Chat opened on the item is a correction, which the session is told;
+// the path is had of the session; and the chat is pushed only while the
+// History is still in front and the page may show text.
+describe("the chat a row of the history opens: the plan's own cases (the pre-flight's F14)", () => {
+  const CHAT = "chat:3c4d5e6f-1793950500", TAG = "0123456789abcdef";
+
+  // A session as the function reads it, with what was asked of it noted.
+  function fixtureOf(given: { opened?: OpenedChat; tag?: () => Promise<TagFound>; shows?: boolean } = {}) {
+    const pushed: [Route, JsonValue][] = [], asked: string[] = [];
+    const session = {
+      flow: { openChat: (item: Item): Promise<OpenedChat> => {
+        asked.push("open:" + item.id);
+        return Promise.resolve(given.opened ?? { type: "opened", chatId: CHAT });
+      } },
+      line: new Cell<string | null>(null), shows: new Cell<boolean>(given.shows ?? true),
+      heldChatPushed: new Cell<HeldChatReturn | null>({ itemId: "qna:2b3b5c56de32", chatId: "chat:1" }),
+      chatOpenedOn: (itemId: string): Promise<void> => {
+        asked.push("corrected:" + itemId);
+        return Promise.resolve();
+      },
+      tagOf: (id: string): Promise<TagFound> => {
+        asked.push("tag:" + id);
+        return given.tag === undefined ? Promise.resolve({ tag: TAG, line: null }) : given.tag();
+      },
+    };
+    const push = (to: Route, state: JsonValue): void => void pushed.push([to, state]);
+    return { session, push, pushed, asked };
+  }
+
+  it("aChatHeraOpensIsPushedAtItsTagWithItsIdAndCountsAsACorrection", async () => {
+    const s = fixtureOf();
+    await openHistoryChat(s.session, sample("history-decision"), () => true, s.push);
+    expect(s.pushed).toStrictEqual([[{ name: "item", tag: TAG }, { v: 1, item_id: CHAT }]]);
+    expect(s.asked).toEqual(["open:" + DECISION, "corrected:" + DECISION, "tag:" + CHAT]);
+    // The chat was opened unheld: no held Chat's return stands over it.
+    expect([s.session.heldChatPushed.get(), s.session.line.get()]).toEqual([null, null]);
+  });
+
+  it("aRefusalsLineGoesToTheSessionsLineAndNothingElseIsAsked", async () => {
+    const s = fixtureOf({ opened: { type: "refused", line: "hera is restarting." } });
+    await openHistoryChat(s.session, sample("history-decision"), () => true, s.push);
+    expect([s.session.line.get(), s.pushed, s.asked]).toEqual(["hera is restarting.", [], ["open:" + DECISION]]);
+    expect(s.session.heldChatPushed.get()).not.toBeNull();
+  });
+
+  it("aChatWhosePathCannotBeHadSaysTheLineItIsGivenAndPushesNothing", async () => {
+    for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
+      const s = fixtureOf({ tag: () => Promise.resolve({ tag: null, line }) });
+      await openHistoryChat(s.session, sample("history-decision"), () => true, s.push);
+      expect([s.session.line.get(), s.pushed]).toEqual([line, []]);
+    }
+  });
+
+  it("theChatIsPushedOnlyWhileTheHistoryIsStillInFront", async () => {
+    let front = true;
+    const s = fixtureOf({ tag: () => {
+      front = false;
+      return Promise.resolve({ tag: TAG, line: null });
+    } });
+    await openHistoryChat(s.session, sample("history-decision"), () => front, s.push);
+    expect([s.pushed, s.session.line.get()]).toEqual([[], null]);
+    expect(s.session.heldChatPushed.get()).not.toBeNull();
+  });
+
+  it("theChatIsPushedOnlyWhileThePageMayShowText", async () => {
+    const s = fixtureOf();
+    const shown = s.session.tagOf;
+    s.session.tagOf = (id) => {
+      s.session.shows.set(false);
+      return shown(id);
+    };
+    await openHistoryChat(s.session, sample("history-decision"), () => true, s.push);
+    expect(s.pushed).toEqual([]);
+  });
+});

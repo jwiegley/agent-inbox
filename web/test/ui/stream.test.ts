@@ -1490,9 +1490,10 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // what it says. Which screen is in front is plain code too (frontOf): the root reads the route and the two screens' takers for it, and judges no key itself.
     // The inspector's switch goes with them (the fleet plan's ruling E31): its key is the page's, which the same function takes before any screen is handed it (inspectorKey).
     expect(shell).toContain("if (keyDown(document.activeElement, pressOf(event), inFrontNow(), inspectorSwitch)) event.preventDefault();");
-    // The Fleet's list and the side screen on top are handed to the same function beside the two, with the screen the entry names and the layout (the fleet plan's ruling E12).
+    // The Fleet's list and the side screen on top are handed to the same function beside the two, with the screen the entry names and the layout (the fleet plan's ruling E12);
+    // and the History's list after them (W5's ruling F8).
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,\n"
-      + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });");
+      + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value }, { history: historyKeys.current });");
     expect(shell).not.toMatch(/pressesControl|keyAction|keyStep\(|fieldHasFocus|sheetOpen/);
     expect(shell.match(/preventDefault\(\)/g)).toHaveLength(2);                  // the key taken or stopped, and the navigation's own click
     expect(shell).toContain("layout={layout.value} keys={streamKeys}");

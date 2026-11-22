@@ -1,0 +1,108 @@
+/* The History's own sheet (S5.4; the look-and-feel addendum, 4.3, 4.5, 4.7
+   and 12.2): where the parts of the History's list stand. How a row, a tag,
+   a field, a segmented control, a quote, a quiet line, an empty line and a
+   day's heading look is base.css's, on the tokens: nothing here names a
+   colour, a size of type or a corner, and nothing is fetched. A row's least
+   height, the two lines a reason is cut to (.row-line), a control's least
+   size (.btn, .field) and a day's heading's keeping to the top of its
+   scroller (.run-head) are base.css's too.
+
+   The list stands in the list's pane, which is one column at every width,
+   so it is one layout: nothing here stands under a condition. */
+
+/* The search and Recently Answered, over the days: side by side where the
+   list has the room, and the filter under the search where it has not. */
+.history-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-5);
+}
+
+/* The search takes what the filter leaves. It is drawn as the look's field
+   and not as the engine's own search box, which keeps its own frame and
+   corners. */
+.history-tools > .field {
+  flex: 1;
+  width: auto;
+  min-width: 12rem;
+  appearance: none;
+}
+
+.history-tools > .seg {
+  flex: none;
+}
+
+/* The day's line, the count of what could not be read and the footer: a
+   quiet line each, clear of the list's edges, which wraps and is never cut. */
+.history-line {
+  display: block;
+  padding: var(--s-3) var(--s-5);
+  overflow-wrap: anywhere;
+}
+
+/* A line that says why something did not come, the look's quote: clear of
+   the list's edges, among the lines and after the rows. */
+.history-status > .quote,
+.history > .quote {
+  margin: var(--s-3) var(--s-5);
+}
+
+/* The label of a row's control: the kind's column, of one width on every
+   row, and beside it the row's lines, one under another. */
+.history-row {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  column-gap: var(--s-4);
+  row-gap: var(--s-2);
+  align-items: baseline;
+}
+
+/* The kind's tag keeps its own width at the start of its column. */
+.history-row > .tag {
+  grid-column: 1;
+  justify-self: start;
+}
+
+/* Line one: the title, and the host after it. */
+.history-row-head {
+  grid-column: 2;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+/* The host keeps to its line and gives way with the title, each cut with an
+   ellipsis, so that a narrow row never grows wider than its list. */
+.history-row-head > .row-host {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Line two: hera's reason, under the title. */
+.history-row > .row-line {
+  grid-column: 2;
+}
+
+/* What a row offers: under its control, from the row's end, and always
+   shown. Where the buttons are more than the row's width holds, they go on
+   under one another. */
+.history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-2);
+}
+
+/* The control for the page after: at the list's end, in its middle. */
+.history-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--s-4) var(--s-5);
+}

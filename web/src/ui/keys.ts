@@ -17,10 +17,14 @@
 // screen pushed over another, a session's detail, a steward's, a topic or
 // the pane, holds its own in one column and shares them with the list beside
 // it from 700 (frontOf's fourth argument, sideKey). The inspector's key is
-// no screen's: the listener takes it itself (inspectorKey).
+// no screen's: the listener takes it itself (inspectorKey). The History's
+// list takes the keys of the History's route (frontOf's fifth argument),
+// each effect of a key going to the hand of what the list already does
+// (historyKey).
 import { SCROLL_REGION, keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyPress } from "../core/app/keyMap";
 import type { Layout } from "../core/app/layout";
+import type { HistoryKeyEffect } from "../core/history/screen";
 import type { FleetKeyEffect } from "../core/side/keys";
 import type { SideScreen } from "../core/side/screens";
 import type { FleetRowTarget } from "../core/side/sections";
@@ -83,7 +87,7 @@ export function pressesControl(active: { tagName: string } | null, press: KeyPre
 // key map, whether a sheet or a menu of its own is open over it, whether an
 // answer is armed on it, and, on a chat, whether its list of messages has
 // the focus, which then scrolls by the down arrow.
-export interface KeyFront { screen: "stream" | "item" | "chat" | "fleet"; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
+export interface KeyFront { screen: "stream" | "item" | "chat" | "fleet" | "history"; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
 
 // What the page's listener does with a press.
 //
@@ -176,13 +180,18 @@ export function detailTaker(item: KeyTaker, chat: () => ChatTaker | null): KeyTa
 }
 
 // A screen that takes the keys, under the key map's name for it.
-export interface KeyFronted { screen: "stream" | "item" | "chat" | "fleet"; taker: KeyTaker }
+export interface KeyFronted { screen: "stream" | "item" | "chat" | "fleet" | "history"; taker: KeyTaker }
 
 // What the root hands frontOf of the Fleet and of the screens pushed over
 // another (S11): the taker of the Fleet's list and that of the side screen
 // on top, each null while its screen does not stand; the side screen the
 // entry in front names, null for none; and the layout.
 export interface SideTakers { fleet: KeyTaker | null; top: KeyTaker | null; screen: SideScreen | null; layout: Layout }
+
+// What the root hands frontOf of the roots that have a screen of their own
+// beside the stream's and the Fleet's: the taker of the History's list,
+// null while its screen does not stand.
+export interface RootTakers { history: KeyTaker | null }
 
 // The actions that are a list's own beside a side screen: J, K, Return and O.
 const OF_THE_LIST: readonly KeyAction["type"][] = ["next", "previous", "open"];
@@ -231,15 +240,23 @@ function besideASideScreen(list: KeyTaker | null, top: KeyTaker): KeyTaker {
 //    whose taker does not stand, as in the moment before it is drawn, so
 //    that Escape still goes back from it.
 // 4. Else as above, which under such a side screen is the screen it covers.
-export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null, side?: SideTakers): KeyFronted | null {
+//
+// With `roots`, the History joins (section 8's History row): on its own
+// route its list is in front, under the key map's name for it, at every
+// width, since nothing of the page stands beside it that takes a key; its
+// own question, the one thing that stands over it, is its own open sheet,
+// under which only Escape reaches it. On every other route it changes
+// nothing, and handed nothing of it the History's route takes no key.
+export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null, side?: SideTakers, roots?: RootTakers): KeyFronted | null {
+  const historyList = route === "history" ? roots?.history ?? null : null;
   if (side !== undefined) {
     const ofTheFleet = (taker: KeyTaker | null): KeyFronted | null => (taker === null ? null : { screen: "fleet", taker });
     if (side.top !== null && side.top.sheetOpen()) return ofTheFleet(side.top);
     // An item's or a chat's own open sheet is in front as it was: the rule below answers for it.
     const itemsOwn = route === "item" && detail !== null && detail.sheetOpen();
     if (!itemsOwn) {
-      const beside = route === "fleet" ? side.fleet : route === "stream" || route === "item" ? list : null;
-      if (beside !== null && beside.sheetOpen()) return { screen: route === "fleet" ? "fleet" : "stream", taker: beside };
+      const beside = route === "fleet" ? side.fleet : route === "stream" || route === "item" ? list : historyList;
+      if (beside !== null && beside.sheetOpen()) return { screen: route === "fleet" ? "fleet" : route === "history" ? "history" : "stream", taker: beside };
       if (side.screen !== null && side.top !== null) {
         if (side.layout === "one") return ofTheFleet(side.top);
         return ofTheFleet(route === "fleet" ? side.fleet : besideASideScreen(beside, side.top));
@@ -248,6 +265,7 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
     }
   }
   if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
+  if (route === "history") return historyList === null ? null : { screen: "history", taker: historyList };
   if (route !== "item") return null;
   if (list !== null && list.sheetOpen() && (detail === null || !detail.sheetOpen())) return { screen: "stream", taker: list };
   return detail === null ? null : { screen: detail.chat?.() === true ? "chat" : "item", taker: detail };
@@ -664,5 +682,64 @@ export function sideKey(action: KeyAction, hands: SideHands): boolean {
       return hands.send?.() === true;
     default:
       return false;
+  }
+}
+
+// What the History's list does for its keys, each hand one thing the list
+// already does.
+export interface HistoryHands {
+  // Selects the row of the item, gives it the focus and brings it into view.
+  select: (id: string) => void;
+  // Opens the row of the item, as its control does.
+  open: (id: string) => void;
+  // The strip's Undo.
+  undo: () => void;
+  // Closes the question asked before `D-n undo`, as its Cancel does.
+  cancel: () => void;
+  // Empties the search field and takes the focus out of it.
+  leaveSearch: () => void;
+  // The way back from the History.
+  back: () => void;
+  // Puts the focus in the search field, and says whether it did: false where no field is drawn.
+  search: () => boolean;
+}
+
+// What a key came to on the History (core's historyKeyEffect), done by the
+// list's `hands`; it says whether the key was taken.
+//
+// - select, open: the row is selected, or opened.
+// - undo: the strip's Undo.
+// - cancel: the question asked before `D-n undo` is closed.
+// - leaveSearch: the search field is emptied and left. The list does both
+//   itself, so that a browser's own clearing of a search field is not
+//   relied on.
+// - back: the way back.
+// - search: the focus goes to the search field, and the key is the
+//   browser's where there is none.
+//
+// A key that came to nothing is not taken.
+export function historyKey(effect: HistoryKeyEffect, hands: HistoryHands): boolean {
+  if (effect === null) return false;
+  switch (effect.type) {
+    case "select":
+      hands.select(effect.id);
+      return true;
+    case "open":
+      hands.open(effect.id);
+      return true;
+    case "undo":
+      hands.undo();
+      return true;
+    case "cancel":
+      hands.cancel();
+      return true;
+    case "leaveSearch":
+      hands.leaveSearch();
+      return true;
+    case "back":
+      hands.back();
+      return true;
+    case "search":
+      return hands.search();
   }
 }

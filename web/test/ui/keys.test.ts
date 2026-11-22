@@ -13,10 +13,12 @@ import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
 import { fleetKeyEffect, fleetSearch, keyHolder } from "../../src/core/side/keys";
 import type { DetailTop, FleetKeyEffect } from "../../src/core/side/keys";
+import { historyKeyEffect } from "../../src/core/history/screen";
+import type { HistoryKeyEffect } from "../../src/core/history/screen";
 import type { SideScreen } from "../../src/core/side/screens";
-import { chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, inspectorKey, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, scrollHasFocus, sideKey, takerOf,
-  takesItsKeys, undoTaker } from "../../src/ui/keys";
-import type { ChatHands, ChatScreenState, ChatTaker, FleetHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyTaker, SideHands, SideTakers } from "../../src/ui/keys";
+import { chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, historyKey, inspectorKey, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, scrollHasFocus, sideKey,
+  takerOf, takesItsKeys, undoTaker } from "../../src/ui/keys";
+import type { ChatHands, ChatScreenState, ChatTaker, FleetHands, HistoryHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyTaker, SideHands, SideTakers } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
@@ -1024,6 +1026,100 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
 // Fleet row). What a key comes to is core's (fleetKeyEffect, held by
 // test/core/side/keys.test.ts); here each effect goes to the hand of the
 // thing the list already does, and the key is taken where that hand acted.
+// The History (section 8's History row; W5's ruling F8). The root hands
+// frontOf the History's list's taker beside the others, and on the
+// History's route that list is in front under the key map's name for it, at
+// every width: nothing of the page lies over it but its own question, under
+// which only Escape reaches it. And what a key comes to there is core's
+// (historyKeyEffect), each effect going to the hand of what the list
+// already does (historyKey).
+describe("what the History's list takes of its keys (section 8)", () => {
+  const BODY = { tagName: "BODY" }, INPUT = { tagName: "INPUT" };
+  const A = "qna:e1e2e3e4e5e6", B = "stq:nix-steward:nix-3";
+  function noting(name: string, done: string[], state: { open?: boolean } = {}): KeyTaker {
+    return takerOf({ covers: () => state.open === true }, { armed: () => false, act: (action) => {
+      done.push(name + ":" + action.type);
+      return true;
+    } });
+  }
+  function noted(can: { search?: boolean } = {}): { done: string[]; hands: HistoryHands } {
+    const done: string[] = [];
+    return { done, hands: {
+      select: (id) => void done.push("select:" + id), open: (id) => void done.push("open:" + id), undo: () => void done.push("undo"), cancel: () => void done.push("cancel"),
+      leaveSearch: () => void done.push("leaveSearch"), back: () => void done.push("back"),
+      search: () => {
+        done.push("search");
+        return can.search !== false;
+      },
+    } };
+  }
+
+  it("onTheHistorysRouteItsListIsInFrontUnderItsOwnNameAtEveryWidth", () => {
+    const done: string[] = [];
+    const list = noting("list", done), detail = noting("item", done), history = noting("history", done), asking = noting("history", done, { open: true });
+    const sides: (SideTakers | undefined)[] = [undefined, ...(["one", "two", "three"] as const).map((layout) => ({ fleet: noting("fleet", done), top: null, screen: null, layout }))];
+    for (const side of sides) {
+      expect(frontOf("history", list, detail, side, { history })).toEqual({ screen: "history", taker: history });
+      expect(frontOf("history", list, detail, side, { history: asking })).toEqual({ screen: "history", taker: asking });
+      // Before the History's screen stands, and handed nothing of it, no screen takes a key on its route.
+      expect(frontOf("history", list, detail, side, { history: null })).toBeNull();
+      expect(frontOf("history", list, detail, side)).toBeNull();
+      // On every other route the History's taker changes nothing.
+      for (const route of ["stream", "item", "fleet", "health", "settings", "pair"])
+        expect(frontOf(route, list, detail, side, { history: asking }), route).toEqual(frontOf(route, list, detail, side));
+    }
+    expect(done).toEqual([]);
+  });
+
+  it("theListenerHandsTheHistoryItsOwnKeysAndUnderItsQuestionEscapeAlone", () => {
+    const done: string[] = [];
+    const front = frontOf("history", null, null, undefined, { history: noting("history", done) });
+    for (const key of ["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "z", "/", "Escape"]) expect(keyDown(BODY, pressOf(event(key)), front), key).toBe(true);
+    expect(done).toEqual(["history:next", "history:next", "history:previous", "history:previous", "history:open", "history:open", "history:undo", "history:search", "history:escape"]);
+    // No key of an item's answers, its Reply, its Chat or its Pane is made on the History, nor the inspector's.
+    done.length = 0;
+    for (const key of ["1", "y", "n", "r", "c", "p", "e", " ", "i"]) expect(keyDown(BODY, pressOf(event(key)), front), key).toBe(false);
+    // With the focus in the search field a letter is the field's, and Escape reaches the screen.
+    expect([keyDown(INPUT, pressOf(event("j")), front), keyDown(INPUT, pressOf(event("Escape")), front), done]).toEqual([false, true, ["history:escape"]]);
+    // Under the question only Escape reaches the list.
+    done.length = 0;
+    const under = frontOf("history", null, null, undefined, { history: noting("history", done, { open: true }) });
+    for (const key of ["j", "Enter", "z", "/"]) expect(keyDown(BODY, pressOf(event(key)), under), key).toBe(false);
+    expect([keyDown(BODY, pressOf(event("Escape")), under), done]).toEqual([true, ["history:escape"]]);
+  });
+
+  it("eachEffectGoesToItsHandAndTheKeyIsTaken", () => {
+    const effects: HistoryKeyEffect[] = [{ type: "select", id: A }, { type: "open", id: B }, { type: "undo" }, { type: "cancel" }, { type: "leaveSearch" }, { type: "back" }, { type: "search" }];
+    const { done, hands } = noted();
+    expect(effects.map((effect) => historyKey(effect, hands))).toEqual(effects.map(() => true));
+    expect(done).toEqual(["select:" + A, "open:" + B, "undo", "cancel", "leaveSearch", "back", "search"]);
+  });
+
+  it("aKeyThatComesToNothingAndASearchWithNoFieldAreNotTaken", () => {
+    const { done, hands } = noted({ search: false });
+    expect([historyKey(null, hands), historyKey({ type: "search" }, hands), done]).toEqual([false, false, ["search"]]);
+  });
+
+  // Through the real listener's step and core's effect: Escape typed in the
+  // search field empties and leaves it, and goes back only with the focus
+  // outside the field; under the question it cancels and nothing else.
+  it("escapeIsTheSearchFieldsThenTheWayBackAndUnderTheQuestionItCancels", () => {
+    const state = { asked: false, focus: INPUT };
+    const { done, hands } = noted();
+    const taker = takerOf({ covers: () => state.asked }, { armed: () => false, act: (action) => historyKey(historyKeyEffect(action, {
+      holder: keyHolder("history", { type: "none" }, "two"), rows: [A, B], selected: A, asked: state.asked, searchFocused: state.focus === INPUT }), hands) });
+    const front = frontOf("history", null, null, undefined, { history: taker });
+    const escape = (): boolean => keyDown(state.focus, pressOf(event("Escape")), front);
+    expect([escape(), done.splice(0)]).toEqual([true, ["leaveSearch"]]);
+    state.focus = BODY;
+    expect([escape(), done.splice(0)]).toEqual([true, ["back"]]);
+    state.asked = true;
+    expect([escape(), done.splice(0)]).toEqual([true, ["cancel"]]);
+    // The send key confirms no undo: under the question it is nothing.
+    expect([keyDown(BODY, pressOf(event("Enter", { metaKey: true })), front), done]).toEqual([false, []]);
+  });
+});
+
 describe("what the Fleet's list takes of its keys (S11)", () => {
   const ROW = { type: "session", id: "0a1b2c3d-1794000000" } as const, STEWARD = { type: "steward", name: "nix-steward" } as const;
   function noted(can: { chat?: boolean; pane?: boolean } = {}): { done: string[]; hands: FleetHands } {
