@@ -5,6 +5,14 @@
 // `id` names what it is about, so one finding raises one alarm however many
 // syncs find it again; it stands until John acknowledges it, and is kept
 // after that as the record (security/state.ts).
+//
+// A break and a prune past the checkpoint share the id `chain:<seq>`, as the
+// native app has them. An audit that ends before the checkpoint has an id of
+// its own, `rewind:<seq>`, where the native app's is `chain:<seq>` too: its
+// acknowledgement alone resets the checkpoint, so a kept break of the same
+// record must not pass it over, and its own record, once acknowledged, must
+// not silence a later break there. No reader takes an id apart: what an
+// alarm is, is its `kind`.
 import * as L from "../lines";
 import type { Device } from "../wire/device";
 import { parseWireTime } from "../wire/time";
@@ -13,8 +21,8 @@ import { parseWireTime } from "../wire/time";
 // - `chainBroken`: a record does not follow the last one verified, or the
 //   audit was pruned past the checkpoint.
 // - `chainRewound`: the audit ends before the checkpoint. Its kind is its
-//   own, since John's acknowledgement of it, and of no other alarm, resets
-//   the checkpoint (C2.4).
+//   own, and so is its id, since John's acknowledgement of it, and of no
+//   other alarm, resets the checkpoint (C2.4).
 // - `strangerAnswer`: an answer or a message in this device's name that its
 //   journal lacks.
 // - `newDevice`: a device that reads active and that this browser has not
@@ -22,7 +30,7 @@ import { parseWireTime } from "../wire/time";
 export type AlarmKind = "chainBroken" | "chainRewound" | "strangerAnswer" | "newDevice";
 
 export interface DeviceAlarm {
-  // `chain:<seq>`, `stranger:<id>` or `device:<device_id>`.
+  // `chain:<seq>`, `rewind:<seq>`, `stranger:<id>` or `device:<device_id>`.
   id: string;
   kind: AlarmKind;
   // The line shown, composed once, when the alarm is raised, and kept.
@@ -35,27 +43,30 @@ export interface DeviceAlarm {
   device_id: string | null;
 }
 
-function chain(seq: number, kind: AlarmKind, text: string, at: string): DeviceAlarm {
-  return { id: "chain:" + seq, kind, text, raised_at: at, acknowledged_at: null, device_id: null };
+// An alarm of the audit chain at record `seq`, under `id`.
+function chain(id: string, kind: AlarmKind, text: string, at: string): DeviceAlarm {
+  return { id, kind, text, raised_at: at, acknowledged_at: null, device_id: null };
 }
 
 // The audit record at `seq` does not follow the last one verified, or does
 // not link to it (C4.5).
 export function chainBroken(seq: number, at: string): DeviceAlarm {
-  return chain(seq, "chainBroken", L.auditChainBroke(seq), at);
+  return chain("chain:" + seq, "chainBroken", L.auditChainBroke(seq), at);
 }
 
 // The audit was pruned past `seq`, this device's checkpoint, so the records
 // the prune removed after it were never checked here (C2.4). Its id and its
 // kind are a break's.
 export function chainPruned(seq: number, at: string): DeviceAlarm {
-  return chain(seq, "chainBroken", L.auditPrunedPastCheckpoint(seq), at);
+  return chain("chain:" + seq, "chainBroken", L.auditPrunedPastCheckpoint(seq), at);
 }
 
 // The audit's head is below `seq`, this device's checkpoint, so the chain
-// was rewound or replaced on hera (C2.4). Its id is the chain's.
+// was rewound or replaced on hera (C2.4). Its id is its own, `rewind:<seq>`,
+// so that it is raised whatever break of record `seq` is kept (the head of
+// this file).
 export function chainRewound(seq: number, at: string): DeviceAlarm {
-  return chain(seq, "chainRewound", L.auditEndsBeforeCheckpoint(seq), at);
+  return chain("rewind:" + seq, "chainRewound", L.auditEndsBeforeCheckpoint(seq), at);
 }
 
 // The audit attributes `id`, an answer's or a message's, to this device, and

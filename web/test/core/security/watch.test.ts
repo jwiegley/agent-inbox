@@ -153,7 +153,8 @@ describe("SyncEngineContractTests.swift", () => {
     const kept = { seq: 905, hash: A1.h2 };
     await state.commit({ checkpoint: kept, raise: [] });
     await take({ audit: auditPage([], { head: 3 }), serverTime: SERVED });
-    expect(standing()).toEqual([["chain:905", "The audit ends before this device's checkpoint at record 905."]]);
+    // The rewind's id is its own here, where the Swift's is `chain:905` (the port ledger).
+    expect(standing()).toEqual([["rewind:905", "The audit ends before this device's checkpoint at record 905."]]);
     expect(L.auditEndsBeforeCheckpoint(905)).toBe("The audit ends before this device's checkpoint at record 905.");
     expect(watch.alarms.get()[0]!.kind).toBe("chainRewound");
     expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([kept, null]);
@@ -314,6 +315,34 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect([standing(), await watch.auditAfter()]).toEqual([[], { seq: 0, verified: true }]);
   });
 
+  // The case the id of its own is for (the mid-stream ruling M2): a prune
+  // past checkpoint 10 whose remainder breaks keeps the checkpoint at 10
+  // under `chain:10`, a break by its kind. An audit that then ends below 10
+  // is a rewind at the same record: it is raised and shown beside the break,
+  // and John's acknowledgement of it, which the break's is not, resets the
+  // checkpoint, so that the next page is verified from the start.
+  it("aRewindAtARecordWhoseBreakIsKeptIsRaisedAndItsAcknowledgementResetsTheCheckpoint", async () => {
+    await state.commit({ checkpoint: { seq: 10, hash: "a".repeat(64) }, raise: [] });
+    const base = { seq: 500, hash: "b".repeat(64) };
+    const remainder = (await chain(501, 502, base)).map((r) => (r.seq === 502 ? { ...r, hash: "cd".repeat(32) } : r));
+    await take({ audit: auditPage(remainder, { head: 502, base }) });
+    expect([watch.alarms.get().map((a) => [a.id, a.kind]), await seqOf()]).toEqual([[["chain:10", "chainBroken"], ["chain:502", "chainBroken"]], 10]);
+    await take({ audit: auditPage([], { head: 3 }) });
+    expect(watch.alarms.get().map((a) => [a.id, a.kind])).toEqual([["chain:10", "chainBroken"], ["chain:502", "chainBroken"], ["rewind:10", "chainRewound"]]);
+    await watch.acknowledge("chain:10");
+    expect(await seqOf()).toBe(10);
+    await watch.acknowledge("rewind:10");
+    expect([standing().map(([id]) => id), await seqOf()]).toEqual([["chain:502"], 0]);
+    // And for the 30 days an acknowledged rewind is kept, a break at its record is still raised.
+    await state.commit({ checkpoint: { seq: 20, hash: "a".repeat(64) }, raise: [] });
+    await take({ audit: auditPage([], { head: 3 }) });
+    await watch.acknowledge("rewind:20");
+    expect([standing().map(([id]) => id), await seqOf()]).toEqual([["chain:502"], 0]);
+    await state.commit({ checkpoint: { seq: 19, hash: (await chain(19, 19))[0]!.hash }, raise: [] });
+    await take({ audit: auditPage((await chain(20, 20)).map((r) => ({ ...r, hash: "ef".repeat(32) }))) });
+    expect(standing().map(([id]) => id)).toEqual(["chain:20", "chain:502"]);     // raised at one moment: by id
+  });
+
   // Fail closed: the engine is told that a check verified none only once the
   // alarm of the break is kept. Until then it reads a checkpoint that did not
   // move, ends the sync in its delay, and asks the same records again.
@@ -419,8 +448,8 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
   it("afterTheRewindIsAcknowledgedTheNextPageIsVerifiedFromTheStart", async () => {
     await state.commit({ checkpoint: { seq: 905, hash: A1.h2 }, raise: [] });
     await take({ audit: auditPage([], { head: 3 }) });
-    expect([standing().map(([id]) => id), await seqOf()]).toEqual([["chain:905"], 905]);
-    await watch.acknowledge("chain:905");
+    expect([standing().map(([id]) => id), await seqOf()]).toEqual([["rewind:905"], 905]);
+    await watch.acknowledge("rewind:905");
     expect([standing(), await seqOf()]).toEqual([[], 0]);
     const first = await chain(1, 1);
     await take({ audit: auditPage(first), serverTime: SERVED });

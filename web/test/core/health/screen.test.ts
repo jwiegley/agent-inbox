@@ -187,7 +187,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     const s = screen(HEALTH, { alarms });
     expect(s.alarms).toEqual([
       { id: "stranger:aaaaaaaa-3c1d-4b8e-9a77-5d2c8e1f6b10", text: "An answer was recorded in your Safari on hera's name that it did not send", since: "since 14:19" },
-      { id: "chain:906", text: "The audit ends before this device's checkpoint at record 906.", since: "since 6 Nov 14:02" },
+      { id: "rewind:906", text: "The audit ends before this device's checkpoint at record 906.", since: "since 6 Nov 14:02" },
       { id: "chain:7", text: "The audit chain broke at record 7.", since: "since 00:00" },
     ]);
     expect(s.freshness).toBe("Live \u00B7 synced 0 s ago \u00B7 3 alarms \u00B7 clio unreachable 1h");

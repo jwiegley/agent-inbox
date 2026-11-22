@@ -124,13 +124,19 @@ describe("AuditContractTests.swift", () => {
 });
 
 describe("the alarms (S12.9; the design's 5.5)", () => {
-  it("theThreeChainAlarmsShareTheirIdAndDifferInKindAndLine", () => {
+  // A break and a prune share `chain:<seq>`, as the Swift has them. The
+  // rewind's id is its own here (the mid-stream ruling M2; the port ledger):
+  // only its acknowledgement resets the checkpoint, so a kept break of the
+  // same record must not pass it over, nor it a later break.
+  it("theBreakAndThePruneShareTheirIdAndTheRewindHasItsOwn", () => {
     expect(chainBroken(905, AT)).toStrictEqual({ id: "chain:905", kind: "chainBroken", text: "The audit chain broke at record 905.",
       raised_at: AT, acknowledged_at: null, device_id: null });
     expect(chainPruned(905, AT)).toStrictEqual({ id: "chain:905", kind: "chainBroken", text: "The audit was pruned past this device's checkpoint at record 905.",
       raised_at: AT, acknowledged_at: null, device_id: null });
-    expect(chainRewound(905, AT)).toStrictEqual({ id: "chain:905", kind: "chainRewound", text: "The audit ends before this device's checkpoint at record 905.",
+    expect(chainRewound(905, AT)).toStrictEqual({ id: "rewind:905", kind: "chainRewound", text: "The audit ends before this device's checkpoint at record 905.",
       raised_at: AT, acknowledged_at: null, device_id: null });
+    // A seq is plain digits in it too.
+    expect(chainRewound(1_000_000, AT).id).toBe("rewind:1000000");
   });
 
   it("aNewDevicesAlarmNamesItByTheDesignsLine", () => {      // 5.5
