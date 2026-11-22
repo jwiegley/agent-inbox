@@ -9,12 +9,13 @@
 // fleet's fourth, no wire field of a session's read in a component, is tried
 // on planted text in ui.test.ts, beside its own run over the fleet's
 // components, and is run on the project here with the rest. And W5's: the
-// worker's files and what they may ask for, the one door a signed request
-// passes, and no parser before a diff.
+// worker's files and what they may ask for, who may ask for the push
+// payload's check, the one door a signed request passes, and no parser
+// before a diff.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
 import { scanAscii, scanChatScroll, scanCore, scanDetailWire, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOneDoor, scanOutsideImport, scanPaneParser,
-  scanServedWords, scanShownCast, scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTextOnly, scanTitleAndHistory, scanWorker } from "./scan";
+  scanPushCheck, scanServedWords, scanShownCast, scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTextOnly, scanTitleAndHistory, scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -258,6 +259,44 @@ describe("the scans, on planted text", () => {
     // The page's own files may do all of it: the rule is the worker's.
     for (const file of ["src/main.tsx", "src/swipe.ts", "src/sweep/rules.ts", "src/core/sw/rules.ts", "src/ui/sw.ts"])
       expect(scanWorker(file, 'import { openDb } from "./core/store/db";\nindexedDB.open("inbox");\nfetch("/v1/sync");\nself.clients.claim();\n'), file).toEqual([]);
+  });
+
+  // 10.2 and P8 (W5's Task 20): the push payload's check is the worker's
+  // alone. The build has the page's script and the worker's, which loads no
+  // other, so a module both asked for would be a third file the worker could
+  // not load: no file under src but the worker's entry and the files under
+  // src/sw/ asks for a module whose specifier ends `pushPayload`, by any way
+  // of asking and for its types alone too; and the check's own file asks for
+  // no module at all, since what it took would be the worker's as well.
+  // (Proved on the project by a planted src/ui/planted.ts holding
+  // `import type { PushPayload } from "../core/pushPayload";`, and by an
+  // import of "./wire/ids" planted in src/core/pushPayload.ts, each of which
+  // failed `the sources are clean` under the rule `push-check` and was taken
+  // out again.)
+  it("onlyTheWorkerImportsThePushPayloadsCheck", () => {
+    const found = (file: string): Finding[] => [{ file, line: 2, rule: "push-check" }];
+    // By every way a module is asked for, however the path to it is spelt, in a file of the page and in one of core.
+    for (const file of ["src/main.tsx", "src/ports.ts", "src/core/push.ts", "src/core/app/routes.ts", "src/ui/App.tsx", "src/core/sw/rules.ts", "src/swipe.ts"])
+      for (const line of ['import { checkPush } from "./core/pushPayload";', 'import type { PushPayload } from "../pushPayload";', 'export { isOpenPath } from "./pushPayload";',
+        'export * from "../../core/pushPayload";', 'import * as P from "./core/pushPayload.ts";', 'import "./core/pushPayload.js";', 'const m = await import("./core/pushPayload");',
+        'type P = import("../core/pushPayload").PushPayload;', 'const m = require("./core/pushPayload");', 'import { checkPush } from "pushPayload";'])
+        expect(scanPushCheck(file, "ok();\n" + line + "\n"), file + ": " + line).toEqual(found(file));
+    // The worker's own files ask for it as scanWorker lets them.
+    expect(scanPushCheck("src/sw.ts", 'ok();\nimport type { PushPayload } from "./core/pushPayload";\n')).toEqual([]);
+    expect(scanPushCheck("src/sw/push.ts", 'ok();\nimport { checkPush, isOpenPath } from "../core/pushPayload";\n')).toEqual([]);
+    // Another module, a longer name, the subscription's state, a comment and a string are none.
+    for (const line of ['import { PushModel } from "./core/push";', 'import { x } from "./core/pushPayloads";', 'import { x } from "./core/myPushPayload";', 'import { x } from "./pushPayload/check";',
+      'import { x } from "./core/xpushPayload";', '// import { checkPush } from "./core/pushPayload";', 'const name = "./core/pushPayload";', "const pushPayload = 1;"])
+      expect(scanPushCheck("src/main.tsx", "ok();\n" + line + "\n"), line).toEqual([]);
+    // The check's own file asks for nothing: any module there is a finding, its types alone too.
+    const check = "src/core/pushPayload.ts";
+    for (const line of ['import { isTag } from "./wire/ids";', 'import type { Route } from "./app/routes";', 'export * from "./push";', 'type T = import("./wire/json").JsonValue;',
+      'import { h } from "preact";'])
+      expect(scanPushCheck(check, "ok();\n" + line + "\n"), line).toEqual(found(check));
+    expect(scanPushCheck(check, "export const PUSH_MAX_CHARS = 4_096;\n// it asks for no other module\nexport function checkPush(): null { return null; }\n")).toEqual([]);
+    // Files of a kind the rule does not read, and files outside src, are none of its.
+    for (const file of ["src/styles/base.css", "test/core/pushPayload.test.ts", "test/sw/push.test.ts", "e2e/push.spec.ts"])
+      expect(scanPushCheck(file, 'import { checkPush } from "../../src/core/pushPayload";'), file).toEqual([]);
   });
 
   // P3 (W5's row N6): an address is set in two files, the link rule's and the
@@ -582,7 +621,7 @@ describe("the project's own sources", () => {
         ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text),
         ...scanShownCast(file, text), ...scanJsxHref(file, text), ...scanTap(file, text), ...scanChatScroll(file, text),
         ...scanSideStore(file, text), ...scanServedWords(file, text), ...scanPaneParser(file, text), ...scanDetailWire(file, text),
-        ...scanOneDoor(file, text), ...scanTextOnly(file, text));
+        ...scanOneDoor(file, text), ...scanTextOnly(file, text), ...scanPushCheck(file, text));
     }
     expect(findings).toEqual([]);
   });
@@ -651,7 +690,7 @@ describe("the project's own sources", () => {
     expect(libraries.filter((f) => f.includes("/lib.dom."))).toEqual([]);
     const own = files.filter((f) => !f.includes("/node_modules/") && (f.includes("/src/core/") || f.endsWith("/src/sw.ts") || f.includes("/src/sw/")));
     expect(own.some((f) => f.endsWith("/src/core/observe.ts"))).toBe(true);
-    expect(own.filter((f) => !f.includes("/src/core/")).map((f) => f.slice(f.lastIndexOf("/src/"))).sort()).toEqual(["/src/sw.ts", "/src/sw/handlers.ts", "/src/sw/rules.ts"]);
+    expect(own.filter((f) => !f.includes("/src/core/")).map((f) => f.slice(f.lastIndexOf("/src/"))).sort()).toEqual(["/src/sw.ts", "/src/sw/handlers.ts", "/src/sw/push.ts", "/src/sw/rules.ts"]);
     expect(files.filter((f) => !libraries.includes(f) && !own.includes(f))).toEqual([]);
   }, 120000);
 });

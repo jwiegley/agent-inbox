@@ -121,9 +121,11 @@ started it registers
 its worker, through the policy: under the gateway's header the worker's URL
 is a guarded sink, which takes the policy's own value and no string.
 
-The worker is the design's 9.2 and 9.3. `src/sw.ts` holds its listeners,
-each of which only hands its event to a handler of `src/sw/handlers.ts`;
-which request is answered, and how, is `classify` of `src/sw/rules.ts`.
+The worker is the design's 9.2 and 9.3, and 10.2's part "In the service
+worker". `src/sw.ts` holds its listeners, each of which only hands its event
+to a handler of `src/sw/handlers.ts`, or, for a push and a click on its
+card, of `src/sw/push.ts`; which request is answered, and how, is `classify`
+of `src/sw/rules.ts`.
 
 - **Install.** It asks hera for `/build.json`, for the index (at `/`) and
   for each file the list names, each past the browser's own store
@@ -147,6 +149,24 @@ which request is answered, and how, is `classify` of `src/sw/rules.ts`.
 - **A message.** `{"t":"skipWaiting"}` from a page makes a waiting worker
   take over (9.3). The worker does not skip its wait by itself and takes no
   page that it did not load.
+- **A push.** Its data is a payload only when `checkPush` of
+  `src/core/pushPayload.ts` took all of it: a text of at most 4,096
+  characters that is an object of the nine keys of C7.10, each in its form,
+  whose `path` is exactly `/stream` or `/item/` and its own tag, as its kind
+  has it. The card is then the payload's title (`Agent inbox` where that is
+  empty, a Positron item's), its body and its tag, silent for the level
+  `passive` and held on screen for `time-sensitive`, with the path as its
+  data; and the app's badge is set from its count where the browser has one,
+  cleared for 0. Every push shows a card, since a browser ends a subscription
+  that pushes silently: a push that carries nothing, or anything else, shows
+  `Agent inbox` and `Open it in the app to read it whole.` under the tag
+  `inbox-unread`, opens the stream, and leaves the badge as it stood. Nothing
+  of a payload that failed its check reaches a card.
+- **A click on a card.** The card is closed. Its path is read again, and is
+  the stream's unless it is one of the two forms. A window of the worker's
+  origin, the focused one, else a visible one, else the first, is told
+  `{"t":"open","path":<path>}` and focused; with no such window the path is
+  opened in a new one. No address of a payload's making is ever opened.
 
 ## Unit tests
 
@@ -3582,8 +3602,12 @@ These bind every later change. The plan's Global Constraints
   `src/sw.ts` and the files under `src/sw/`. They import nothing but each
   other, each by its bare name (`./sw/<name>` in `src/sw.ts`, `./<name>` under
   `src/sw/`), and `src/core/pushPayload.ts`, the push payload's type and
-  check. None of them names `indexedDB`, `IDBDatabase`, `importScripts`,
-  `subtle` or `claim`, in code, in a comment or in a string, and none but
+  check, which is the worker's alone: no other file under `src` asks for it,
+  for its types either, and it asks for no module itself, so that the build
+  shares nothing between the page's script and the worker's (the scan's rule
+  `push-check`). No file of the worker names `indexedDB`, `IDBDatabase`,
+  `importScripts`, `subtle` or `claim`, in code, in a comment or in a string,
+  and none but
   `src/sw/rules.ts`, whose rule leaves every such request alone, names a path
   under `/v1/`. The worker's cache holds the files `build.json` lists and
   the index, put at install and at no other time: no handler of a request
@@ -3597,7 +3621,13 @@ These bind every later change. The plan's Global Constraints
   of the screenshot matrix, `e2e/screenshots/*.png`, which are never
   committed.
 - **Every line John reads** is a member of `src/core/lines.ts`. No task
-  invents a line, and lines the gateway composed are shown as they stand. In
+  invents a line, and lines the gateway composed are shown as they stand. The
+  one exception is the worker's, which takes nothing of the client's lines:
+  the two lines of the card of a push that could not be read, `Agent inbox`
+  and `Open it in the app to read it whole.`, are constants of
+  `src/sw/push.ts`, both the contracts' own (C11.11), held letter for letter
+  by `theFixedCardsWordsAreTheContractsOwnLetterForLetter` of
+  `test/sw/push.test.ts`. In
   `src/ui` no text with a letter stands among an element's children, and no
   string literal is a child in braces, behind a condition or not. No literal
   stands anywhere in the value of `aria-label`, `title`, `placeholder`, `alt`

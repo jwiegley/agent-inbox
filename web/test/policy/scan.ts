@@ -387,6 +387,33 @@ export function scanWorker(file: string, text: string): Finding[] {
   return [...imports, ...findAll(file, text, file === WORKER_RULES ? [WORKER_REACH] : [WORKER_REACH, WORKER_API])].sort((a, b) => a.line - b.line);
 }
 
+// The design, 10.2, and 6.1's P8 (W5's Task 20): the push payload's check
+// is the worker's alone, and it brings nothing with it. The build has two
+// scripts, the page's and the worker's, and the worker's loads no other: a
+// module that both asked for would be a third file, which a worker could not
+// load. So in a .ts or .tsx file under src:
+//
+// - a module asked for, by any of the ways there are and for its types
+//   alone too, whose specifier's last part is `pushPayload`, with a script's
+//   extension after it or none, is a finding (rule `push-check`) in every
+//   file but the worker's own, its entry and the files under `src/sw/`;
+// - every module that `src/core/pushPayload.ts` itself asks for is a finding
+//   under the same rule: whatever the check took would be the worker's too.
+//
+// The finding is on the specifier's line. A test may ask for both sides.
+// Not seen: the check handed on by a file of the worker that a file of the
+// page asks for, which the built worker's own test finds (bundle.test.ts: a
+// third script, or a word that loads one in sw.js); and a specifier that is
+// no plain string, which is scanImports' finding.
+const PUSH_CHECK_FILE = "src/core/pushPayload.ts";
+const PUSH_CHECK_MODULE = /(?:^|\/)pushPayload(?:\.[cm]?[jt]sx?)?$/;
+
+export function scanPushCheck(file: string, text: string): Finding[] {
+  if (!file.startsWith("src/") || !(file.endsWith(".ts") || file.endsWith(".tsx")) || ofTheWorker(file)) return [];
+  if (file === PUSH_CHECK_FILE) return modulesAsked(file, text).map(({ line }) => ({ file, line, rule: "push-check" }));
+  return modulesAsked(file, text).filter(({ name }) => name !== null && PUSH_CHECK_MODULE.test(name)).map(({ line }) => ({ file, line, rule: "push-check" }));
+}
+
 // P3: an href is assigned in two files, as a member or by setAttribute: where
 // the link rule is, and where the time log is handed to John as a file, by an
 // address the page made itself (W5's row N6).
