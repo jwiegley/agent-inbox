@@ -9,12 +9,13 @@
 // address, the waits, and the trial of a markup sink with the report that the
 // guard keeps of it. And two things that keep one test's pairings out of the
 // next: a profile of a test's own has its devices revoked when it is closed,
-// and the alarms that stand on the worker's profile are acknowledged before
-// each test's page runs the client.
+// and the alarm of a new device that stands on the worker's profile, and no
+// other alarm, is acknowledged before each test's page runs the client.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import type { BrowserContext, BrowserType, ConsoleMessage, Page, ViewportSize } from "@playwright/test";
+import { ALARM_STORE, acknowledgeNewDevices } from "./support/alarms";
 import { readEnv } from "./support/env";
 import { revoke, startPair, uniqueName } from "./support/gateway";
 
@@ -374,73 +375,31 @@ export function assignMarkup(): string {
 const BARE_PATH = "/build.json";
 // What one request earns back of the gateway's limit by address, 300 a minute.
 const ONE_REQUEST_MS = 200;
-// The database and its store of the device's alarms, and the keys of that
-// store that this file reads (src/core/security/state.ts).
-const DATABASE = "inbox", AUDIT = "audit", ALARM = "alarm:", ACKNOWLEDGED = "acknowledged";
-
-// In the page, at a path of the origin that runs nothing of the client:
-// every alarm of the store `audit` that stands is acknowledged at `at`, and
-// the device of each alarm for a new device joins the list of the devices
-// that this browser has acknowledged, all in one transaction, as the page's
-// own Acknowledge writes them. A profile that keeps no database, or whose
-// database has no such store, is left as it is: none is made here.
-async function acknowledgeStanding(names: { database: string; store: string; alarm: string; acknowledged: string; at: string }): Promise<number> {
-  if (!(await indexedDB.databases()).some((one) => one.name === names.database)) return 0;
-  const db = await new Promise<IDBDatabase>((opened, failed) => {
-    const request = indexedDB.open(names.database);
-    request.addEventListener("success", () => { opened(request.result); });
-    request.addEventListener("error", () => { failed(request.error ?? new Error("the database could not be opened")); });
-  });
-  try {
-    if (!db.objectStoreNames.contains(names.store)) return 0;
-    const tx = db.transaction(names.store, "readwrite"), store = tx.objectStore(names.store);
-    const done = new Promise<void>((committed, failed) => {
-      tx.addEventListener("complete", () => { committed(); });
-      tx.addEventListener("abort", () => { failed(tx.error ?? new Error("the alarms could not be written")); });
-    });
-    let stood = 0;
-    const keys = store.getAllKeys(), values = store.getAll();
-    values.addEventListener("success", () => {
-      const records: readonly unknown[] = values.result;
-      const kept = new Map(keys.result.map((key, at) => [key, records[at]]));
-      const listed: unknown = kept.get(names.acknowledged);
-      const devices = new Set<unknown>(Array.isArray(listed) ? listed : []);
-      for (const [key, record] of kept) {
-        if (typeof key !== "string" || !key.startsWith(names.alarm) || typeof record !== "object" || record === null) continue;
-        if (Reflect.get(record, "acknowledged_at") !== null) continue;
-        store.put({ ...record, acknowledged_at: names.at }, key);
-        stood += 1;
-        const device: unknown = Reflect.get(record, "device_id");
-        if (Reflect.get(record, "kind") === "newDevice" && typeof device === "string") devices.add(device);
-      }
-      if (stood > 0 && devices.size > 0) store.put([...devices], names.acknowledged);
-    });
-    await done;
-    return stood;
-  } finally {
-    db.close();
-  }
-}
 
 // WebKit's report of its own viewer: it shows a file that is no page as text,
 // in an element that it styles by an attribute of its own making, and the
 // policy that the gateway sends with every answer refuses that attribute.
 const VIEWER_REPORT = "style-src-attr inline";
 
-// Before a test's page runs the client: the alarms that stand on the
-// worker's profile are acknowledged (acknowledgeStanding), through the page
-// itself, loaded at BARE_PATH. So every test begins with a freshness line
-// that counts no alarm, whatever device the tests before it paired beside
-// this profile. The page is left at that path. Its load is one request of
-// the address's limit and no load of the client, so the clock of `paced`
-// is moved by one request's worth and no further. In WebKit (`engine`) the
-// load leaves the viewer's one report and the engine's one line for it in
-// the guard, which are the fixture's own doing and no page's of the
-// client: they are awaited and taken out again, exactly those.
+// Before a test's page runs the client: the alarms of new devices that
+// stand on the worker's profile are acknowledged (acknowledgeNewDevices of
+// support/alarms.ts), through the page itself, loaded at BARE_PATH. So
+// every test begins with a freshness line that counts no device's alarm,
+// whatever device the tests before it paired beside this profile. An alarm
+// of any other kind is left exactly as it is: a broken or rewound chain or
+// a stranger's answer that the product raised on this profile, by a fault
+// or by a test, stands in the next test's page, and a spec that raises one
+// clears it itself through the page's own Acknowledge. The page is left at
+// that path. Its load is one request of the address's limit and no load of
+// the client, so the clock of `paced` is moved by one request's worth and
+// no further. In WebKit (`engine`) the load leaves the viewer's one report
+// and the engine's one line for it in the guard, which are the fixture's
+// own doing and no page's of the client: they are awaited and taken out
+// again, exactly those.
 async function quiet(page: Page, engine: string, guard: Guard): Promise<void> {
   const before = lastLoadAt, violations = guard.violations.length, lines = guard.console.length;
   await page.goto(BARE_PATH);
-  await page.evaluate(acknowledgeStanding, { database: DATABASE, store: AUDIT, alarm: ALARM, acknowledged: ACKNOWLEDGED, at: new Date().toISOString() });
+  await page.evaluate(acknowledgeNewDevices, { ...ALARM_STORE, at: new Date().toISOString() });
   if (engine === "webkit") {
     await expect.poll(() => [guard.violations.length - violations, guard.console.length - lines], "what WebKit's viewer of " + BARE_PATH + " left in the guard").toEqual([2, 1]);
     const [line] = guard.console.splice(lines, 1);
@@ -481,7 +440,7 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profi
       .toEqual({ violations: [], foreign: [], errors: [], console: [] });
   }, { auto: true }],
 
-  // A new page of the worker's profile, on which no alarm stands (quiet). The guard is named so that it is torn down after the page.
+  // A new page of the worker's profile, on which no alarm of a new device stands (quiet). The guard is named so that it is torn down after the page.
   page: async ({ profile, guard, browserName }, use) => {
     const page = await profile.context.newPage();
     try {

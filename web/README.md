@@ -394,17 +394,25 @@ once the profile is closed, so that none of its pages hears of it. A device
 that reads active raises an alarm on every other browser that has not
 acknowledged it (the design, 5.5), which would stand in the freshness line
 of a later test's page. And **every test's page begins with no standing
-alarm**: before `page` hands its page to a test, it loads the page at
-`/build.json`, a path of the origin that runs nothing of the client, and
-there acknowledges every alarm that stands in the profile's store `audit`,
-each new device's id joining the list of the acknowledged, in one
-transaction, as the page's own Acknowledge writes them. The page is left at
-that path, and a test loads what it needs as before. In WebKit that load
+alarm of a new device**: before `page` hands its page to a test, it loads
+the page at `/build.json`, a path of the origin that runs nothing of the
+client, and there acknowledges each alarm of the kind `newDevice` that
+stands in the profile's store `audit`, its device's id joining the list of
+the acknowledged, in one transaction, as the page's own Acknowledge writes
+them (`acknowledgeNewDevices` of `e2e/support/alarms.ts`, plain code with a
+unit test, `test/policy/alarms.test.ts`). **An alarm of any other kind is
+left exactly as it is**, told by its kind and never by its id: a broken or
+rewound chain or a stranger's answer that the product raises on the
+worker's profile, by a fault or by a test, stands in the next test's page,
+and a spec that raises one clears it itself through the page's own
+Acknowledge, which alone resets the checkpoint for a rewound chain. The
+page is left at that path, and a test loads what it needs as before. In WebKit that load
 leaves one report in the guard, the engine's own viewer of a text file
 styling its text by an attribute, which the fixture awaits and takes out
 again. A test that uses `fresh` alone pairs nothing and acknowledges
 nothing. `aSecondProfileIsADeviceOfItsOwn` and
-`everyTestBeginsWithNoStandingAlarm` of `e2e/harness-app.spec.ts` hold both.
+`everyTestBeginsWithNoStandingAlarmOfANewDevice` of `e2e/harness-app.spec.ts`
+hold both.
 `e2e/support/gateway.ts` holds what a spec needs of the gateway's processes:
 the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
 `revoke`, a tripped breaker reset at the terminal (`resetBreaker`), the

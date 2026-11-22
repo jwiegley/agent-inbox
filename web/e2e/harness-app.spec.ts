@@ -5,8 +5,9 @@
 // second bundle of the same sources and puts back (support/bundle.ts); a
 // page comes under the real worker, whose state and cache a test reads
 // (support/worker.ts); a second profile is a device of its own, which its
-// test's end revokes, and the alarm it raised on the worker's profile is
-// acknowledged before the next test begins (fixtures.ts, support/appPage.ts);
+// test's end revokes, and the alarm it raised on the worker's profile, a
+// new device's, is acknowledged before the next test begins (fixtures.ts,
+// support/alarms.ts, support/appPage.ts);
 // and the fleet's fake push service issues a subscription, takes what hera
 // sends to it and says what it took, while a stubbed browser subscribes
 // there and a push handed to the worker shows its card (support/push.ts).
@@ -204,7 +205,7 @@ test.describe.serial("a second profile, and the test after it", () => {
     left = second.deviceId;
   });
 
-  test("everyTestBeginsWithNoStandingAlarm", async ({ page }) => {
+  test("everyTestBeginsWithNoStandingAlarmOfANewDevice", async ({ page }) => {
     if (left === null) throw new Error("the test before this one left no device: the two run together, in their order");
     // The profile of the test before was closed and its device revoked at that test's end.
     expect(rosterStates().get(left)).toBe("revoked");
