@@ -12,8 +12,10 @@
 //   aborted, the stream included; `hidden`.
 // - `syncing`, on a page short of head: the next page is asked.
 // - `syncing`, on a page that reaches head: `connecting`; unless its audit
-//   page has more, when the device's checkpoint decides (C2.4; #catchUp):
-//   moved, the next page is asked from the same place; not moved, `backoff`.
+//   page has more, when the device's own check of it decides (C2.4;
+//   #catchUp): it verified none, `connecting` all the same, under the
+//   device's alarm; the checkpoint moved, the next page is asked from the
+//   same place; it did not move, `backoff`.
 // - `syncing` or `connecting`, on the round's first 410 `resync`: `resyncing`.
 // - `resyncing`, once the open items have replaced the cache: `syncing`.
 // - `connecting`, when the stream opens, which is hera's 200 with the content
@@ -241,28 +243,41 @@ export interface SyncDeps {
   // error that set it: for the page's console, through faultReport. Nothing
   // is told when left out.
   onFault?: (kind: FaultKind, error: unknown) => void;
-  // The last audit seq the device verified, which each page is asked from; 0
-  // when left out. Where it is given, it is asked again after a page that
-  // reached head whose audit page says it has more (C2.4 serves at most 1,000
-  // summaries a page): a seq above the one that page was asked with asks
-  // another page, and one that is not ends the sync in the delay. So what
-  // verifies a change's records moves it before onChange returns. Left out,
-  // the audit's `more` is not read.
-  auditAfter?: () => Promise<number>;
+  // Where the device's check of the audit stands (AuditStand): its `seq` is
+  // what each page is asked from, 0 when this is left out. Where it is given,
+  // it is asked again after a page that reached head whose audit page says it
+  // has more (C2.4 serves at most 1,000 summaries a page). A check that
+  // verified none ends the sync as synced, and the stream opens; else a seq
+  // above the one that page was asked with asks another page, and one that
+  // is not ends the sync in the delay. So what verifies a change's records
+  // has checked them before onChange returns, or answers only once it has.
+  // Left out, the audit's `more` is not read.
+  auditAfter?: () => Promise<AuditStand>;
   // Whether C5.1's check of the served digests is on (7.6 item 5): asked before each item; off when left out.
   checkDigests?: () => boolean;
   // Told the id of each item whose served digest is not the one the page computes.
   onDigestMismatch?: (itemId: string) => void;
 }
 
+// Where the device's own check of the audit stands, as the engine is told it
+// (SyncDeps.auditAfter).
+// - seq: the last audit record the device verified.
+// - verified: whether the check of the last audit page the device took came
+//   to a checkpoint. It is false only where that check verified none of the
+//   page, the chain having broken or the audit ending before the checkpoint
+//   (C2.4): the device's alarm stands then, the checkpoint stays, and another
+//   page asked from it would bring the same records.
+export interface AuditStand { seq: number; verified: boolean }
+
 // A sync page whose `next` neither reached `head` nor moved past the cursor: asking again from the same cursor would loop.
 class SyncStalled extends Error {}
 
-// A page that reached head whose audit page has more, while the device's
-// checkpoint has not moved past the seq the page was asked with: asking again
-// with the same seq would loop. It is no fault, and sets none: the sync ends
-// in the delay, the line reads offline, and where a chain that broke keeps
-// the checkpoint in its place, the device's own alarm says so (security/).
+// A page that reached head whose audit page has more and whose check came to
+// a checkpoint, while that checkpoint has not moved past the seq the page was
+// asked with: asking again with the same seq would loop. It is no fault, and
+// sets none: the sync ends in the delay, and the line reads offline. A check
+// that came to no checkpoint, the chain having broken, is not this: the sync
+// ends as it did, live, under the device's own alarm (security/).
 class AuditStalled extends Error {}
 
 // The cache failed: `cause` is what it rejected with.
@@ -279,7 +294,7 @@ function causeOf(error: unknown): unknown {
 
 // The fault that `error` is, when a round or its stream failed with it; null
 // for a failure that is none: hera's refusal, no answer, no pairing, the
-// caller's abort, an audit that does not move.
+// caller's abort, an audit whose verified checkpoint does not move.
 function faultOf(error: unknown): FaultKind | null {
   if (error instanceof StoreFailure || error instanceof CacheUnreadable) return "store";
   if (error instanceof SyncStalled) return "decode";
@@ -395,7 +410,7 @@ function detached(deps: SyncDeps): Functions {
     onChange: (change) => onChange(change),
     onRevoked: () => onRevoked(),
     onFault: (kind, error) => onFault?.(kind, error),
-    auditAfter: async () => (auditAfter === undefined ? 0 : auditAfter()),
+    auditAfter: async () => (auditAfter === undefined ? { seq: 0, verified: true } : auditAfter()),
     checkDigests: () => checkDigests !== undefined && checkDigests(),
     onDigestMismatch: (itemId) => onDigestMismatch?.(itemId),
   };
@@ -704,9 +719,13 @@ export class SyncEngine {
   //
   // A page that reached head is the last unless its audit page has more and
   // the engine was given the device's checkpoint (SyncDeps.auditAfter). Then,
-  // once the page is kept and reported, the checkpoint is asked for again:
-  // above the seq the page was asked with, another page is asked from the
-  // same place, in the same state; not above it, the sync ends in the delay
+  // once the page is kept and reported, the device is asked again where its
+  // check stands, as the native engine reads what its own check verified.
+  // The check verified none, since the chain broke or the audit ends before
+  // the checkpoint: the sync ends as it did, with the device's alarm, and
+  // the stream opens. It came to a checkpoint above the seq the page was
+  // asked with: another page is asked from the same place, in the same
+  // state. It came to one that is not above it: the sync ends in the delay
   // (AuditStalled), with no fault, the page it reached head with kept.
   //
   // A page is written by #keep, as far as the cache has not taken it already,
@@ -719,7 +738,7 @@ export class SyncEngine {
   async #catchUp(signal: AbortSignal): Promise<void> {
     for (;;) {
       const at = await this.#place();
-      const auditAfter = await this.#fn.auditAfter();
+      const auditAfter = (await this.#fn.auditAfter()).seq;
       const page = await this.#client.call(sync({ after: at.cursor, auditAfter, build: this.#build }), signal);
       const atHead = page.next === page.head;
       if (!atHead && page.next <= at.cursor) throw new SyncStalled();
@@ -743,7 +762,9 @@ export class SyncEngine {
       signal.throwIfAborted();
       if (!atHead) continue;
       if (!this.#readsAuditMore || !page.audit.more) return;
-      if ((await this.#fn.auditAfter()) <= auditAfter) throw new AuditStalled();
+      const stands = await this.#fn.auditAfter();
+      if (!stands.verified) return;
+      if (stands.seq <= auditAfter) throw new AuditStalled();
       signal.throwIfAborted();
     }
   }

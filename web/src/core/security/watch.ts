@@ -10,7 +10,8 @@
 // The changes are checked one after another, in the order they were taken,
 // and the engine's question of where the audit stands (`auditAfter`) waits
 // for every change taken before it. So the page the engine asks next begins
-// after the last record this one verified.
+// after the last record this one verified, and the engine asks for none
+// where this one's check verified nothing, the chain having broken.
 //
 // The store is every tab's of the browser (7.8), and no tab tells another of
 // a check. Each tab reads the store at its own next change: what another tab
@@ -21,7 +22,7 @@
 // written, writes nothing: the checkpoint stays, the same records are asked
 // for again by the next sync, and the alarms are as they were.
 import * as L from "../lines";
-import type { SyncChange } from "../net/sync";
+import type { AuditStand, SyncChange } from "../net/sync";
 import { Cell } from "../observe";
 import type { AuditPage } from "../wire/sync";
 import { formatWireTime, parseWireTime } from "../wire/time";
@@ -90,6 +91,11 @@ export class SecurityWatch {
   // The checkpoint's seq as the store last gave it, or as this watch last
   // wrote it: what the engine is told while the store cannot be read.
   #seq = 0;
+  // Whether the check of the last audit page taken came to a checkpoint. It
+  // is false only once such a check came to none, the chain having broken or
+  // the audit ending before the checkpoint, and what it raised was written.
+  // So it is true before any page, and stays true where a check failed.
+  #verified = true;
 
   constructor(deps: WatchDeps) {
     this.#deps = deps;
@@ -122,19 +128,23 @@ export class SecurityWatch {
     void this.#queued(() => this.#check(change));
   }
 
-  // The seq of the last audit record the device verified, once every change
-  // taken before the call has been checked: what the engine asks its next
-  // page from. It never rejects: while the store cannot be read it gives the
-  // seq it last read or wrote, 0 before any. A seq below the store's own
-  // costs nothing but records served again, which the check passes over.
-  async auditAfter(): Promise<number> {
+  // Where the device's check of the audit stands, once every change taken
+  // before the call has been checked. Its `seq` is that of the last audit
+  // record the device verified: what the engine asks its next page from. Its
+  // `verified` is whether the check of the last audit page taken came to a
+  // checkpoint: where it did not, the engine asks no further page of that
+  // sync, and the alarm of the break stands. It never rejects: while the
+  // store cannot be read it gives the seq it last read or wrote, 0 before
+  // any. A seq below the store's own costs nothing but records served again,
+  // which the check passes over.
+  async auditAfter(): Promise<AuditStand> {
     await this.#tail;
     try {
       this.#seq = (await this.#deps.state.checkpoint()).seq;
     } catch {
       // The seq last known stands.
     }
-    return this.#seq;
+    return { seq: this.#seq, verified: this.#verified };
   }
 
   // John acknowledged the alarm `id`: the store notes when, with what
@@ -190,10 +200,16 @@ export class SecurityWatch {
     const write: StateWrite = { raise };
     const named = change.roster?.find((device) => device.device_id === deviceId);
     if (named !== undefined) this.#name = named.name;
+    // Whether this change's audit page was checked and came to no checkpoint.
+    let verifiedNone = false;
     if (change.audit !== null) {
-      const { checkpoint, verified } = await this.#chain(change.audit, raise, at);
+      // Until this page's check is written the engine is told nothing broke:
+      // where the check fails, it asks the same records again after its delay.
+      this.#verified = true;
+      const { checkpoint, toHead } = await this.#chain(change.audit, raise, at);
       if (checkpoint !== null) write.checkpoint = checkpoint;
-      const verifiedAtMs = verified && change.serverTime !== null ? parseWireTime(change.serverTime) : null;
+      else verifiedNone = true;
+      const verifiedAtMs = toHead && change.serverTime !== null ? parseWireTime(change.serverTime) : null;
       if (verifiedAtMs !== null) write.verifiedAtMs = verifiedAtMs;
       // The floor: before the first page this browser checked, it kept no
       // journal that the audit could be held to, so the page's head becomes
@@ -214,6 +230,8 @@ export class SecurityWatch {
     const writes = write.checkpoint !== undefined || write.verifiedAtMs !== undefined || write.floor !== undefined || write.seedAcknowledged !== undefined;
     if (writes || raise.length > 0) await state.commit(write);
     if (write.checkpoint !== undefined) this.#seq = write.checkpoint.seq;
+    // Told only now, with the alarm of the break kept.
+    if (verifiedNone) this.#verified = false;
     // Whatever this change raised: what another tab raised or John
     // acknowledged in it shows here too.
     this.#show(await state.standing());
@@ -231,12 +249,12 @@ export class SecurityWatch {
   // So a record at or below the checkpoint is passed over, as one this
   // browser has verified, and the others must link on from the checkpoint,
   // one by one, as in any page.
-  async #chain(page: AuditPage, raise: DeviceAlarm[], at: string): Promise<{ checkpoint: AuditCheckpoint | null; verified: boolean }> {
+  async #chain(page: AuditPage, raise: DeviceAlarm[], at: string): Promise<{ checkpoint: AuditCheckpoint | null; toHead: boolean }> {
     const from = await this.#deps.state.checkpoint();
     const records = page.records.filter((record) => record.seq > from.seq);
     const { alarms, checkpoint } = applied(await verify(records, from, page.base, page.head), at);
     raise.push(...alarms);
-    return { checkpoint, verified: checkpoint !== null && checkpoint.seq >= page.head };
+    return { checkpoint, toHead: checkpoint !== null && checkpoint.seq >= page.head };
   }
 
   // One alarm for each record of the page, above the floor, that the audit

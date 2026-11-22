@@ -57,7 +57,7 @@ import type { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import type { Answer, ScriptedFetch, SentRequest, StreamScript } from "../../support/scriptedFetch";
-import { auditPage, chain, dev } from "../../support/security";
+import { A1, auditPage, chain, dev } from "../../support/security";
 
 // The one-time code of vector P1.
 const CODE = "day6-mTEWr8OgGabwfPAjg";
@@ -1431,26 +1431,29 @@ describe("the watch of the pairing in force (5.5)", () => {
     expect(syncs()).toEqual([FIRST_SYNC, SECOND_SYNC, SECOND_SYNC]);
   });
 
-  // The sum of the engine's rule and the watch's (the pre-flight ruling F6):
-  // a break keeps the checkpoint, so an audit that has more than a page past
-  // it never moves, and every sync ends in the delay under the alarm, which
-  // is the native rule carried, fail closed.
-  it("aBrokenChainWithMoreStallsEverySyncUnderItsAlarm", async () => {
+  // The sum of the engine's rule and the watch's, as the Swift's `catchUp`
+  // has it (SyncEngineContractTests' aBreakWhileTheAuditHasMoreEndsTheSync,
+  // with its values: record 1 with the hash of record 2, an audit head of 2
+  // and `more`). A break keeps the checkpoint, so asking again would bring the
+  // same records: the check of the page verified none, the sync ends as it
+  // did after its one request, and the page is live under its standing alarm.
+  it("aBrokenChainWithMoreIsLiveUnderItsStandingAlarm", async () => {
     await pairedAs(DEVICE, await testKey());
-    const records = await chain(1, 3);
-    records[1] = { ...records[1]!, hash: "ab".repeat(32) };
-    f.on("GET", "/v1/sync", auditedPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }, auditPage(records, { head: 1500, more: true })));
+    const wrong = [{ ...(await chain(1, 1))[0]!, hash: A1.h2 }];
+    f.on("GET", "/v1/sync", auditedPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }, auditPage(wrong, { head: 2, more: true })));
     const app = makeApp();
     await app.start(true);
     await settle();
-    expect([app.syncState.get(), alarmsOf(app), syncs()]).toEqual([{ name: "backoff", untilMs: T0 + 1_000 }, [["chain:2", "The audit chain broke at record 2."]], [FIRST_SYNC]]);
-    // No fault: the line reads offline, and the alarm says why.
-    expect([faults, app.connection.get().fault, streams.length]).toEqual([[], null, 0]);
-    expect(connectionSegment(app.syncState.get().name, app.connection.get(), clock.now(), "America/Los_Angeles")).toBe("Offline \u00B7 last synced 14:20");
-    // The next sync asks the same records, finds the same break, raises nothing new, and stalls again.
+    expect([app.syncState.get(), alarmsOf(app), syncs()]).toEqual([{ name: "live" }, [["chain:1", "The audit chain broke at record 1."]], [FIRST_SYNC]]);
+    // No fault, and no line of the connection's: the alarm says what stands.
+    expect([faults, app.connection.get().fault, streams.length]).toEqual([[], null, 1]);
+    expect(connectionSegment(app.syncState.get().name, app.connection.get(), clock.now(), "America/Los_Angeles")).toBe("Live \u00B7 synced 0 s ago");
+    expect([await new SecurityState(db).checkpoint(), await new SecurityState(db).verifiedAtMs()]).toEqual([START, null]);
+    // The sync after the stream asks the same records, finds the same break, raises nothing new, and is live again.
+    closeStream(streams[0]!);
     await clock.advance(1_000);
     expect(syncs()).toEqual([FIRST_SYNC, "/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE]);
-    expect([app.syncState.get(), alarmsOf(app).length, streams.length, faults]).toEqual([{ name: "backoff", untilMs: clock.now() + 2_000 }, 1, 0, []]);
+    expect([app.syncState.get(), alarmsOf(app).length, streams.length, faults]).toEqual([{ name: "live" }, 1, 2, []]);
     expect(await new SecurityState(db).checkpoint()).toEqual(START);
   });
 

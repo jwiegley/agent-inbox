@@ -11,9 +11,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
 import type { SyncChange } from "../../../src/core/net/sync";
 import { chainBroken, chainPruned, newDevice } from "../../../src/core/security/alarms";
+import type { DeviceAlarm } from "../../../src/core/security/alarms";
 import { START } from "../../../src/core/security/audit";
 import { Journal } from "../../../src/core/security/journal";
 import { SecurityState } from "../../../src/core/security/state";
+import type { StateWrite } from "../../../src/core/security/state";
 import { SecurityWatch } from "../../../src/core/security/watch";
 import { openDb, requested } from "../../../src/core/store/db";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
@@ -40,10 +42,22 @@ let clock: TestClock;
 let faults: unknown[];
 let watch: SecurityWatch;
 
-// A watch of this device over `over`, a connection to the browser's one database: a tab's.
-function watchOver(over: IDBDatabase): SecurityWatch {
-  return new SecurityWatch({ state: new SecurityState(over), journal: new Journal(over), deviceId: OWN, now: clock.now, timeZone: LA,
+// A watch of this device over `over`, a connection to the browser's one
+// database: a tab's. Its state is `kept` where one is given.
+function watchOver(over: IDBDatabase, kept: SecurityState = new SecurityState(over)): SecurityWatch {
+  return new SecurityWatch({ state: kept, journal: new Journal(over), deviceId: OWN, now: clock.now, timeZone: LA,
     onFault: (error) => { faults.push(error); } });
+}
+
+// A state whose store refuses every write of a check while `refusing` is
+// set, as a full disk does, and reads as ever.
+class RefusingState extends SecurityState {
+  refusing: Error | null = null;
+
+  override async commit(write: StateWrite): Promise<DeviceAlarm[]> {
+    if (this.refusing !== null) throw this.refusing;
+    return super.commit(write);
+  }
 }
 
 beforeEach(async () => {
@@ -69,6 +83,11 @@ async function take(p: Partial<SyncChange>, by: SecurityWatch = watch): Promise<
   await by.idle();
 }
 
+// The seq the watch gives the engine to ask its next page from, once every change taken has been checked.
+async function seqOf(of: SecurityWatch = watch): Promise<number> {
+  return (await of.auditAfter()).seq;
+}
+
 // The standing alarms as the cell holds them: each one's id and its line.
 function standing(of: SecurityWatch = watch): [string, string][] {
   return of.alarms.get().map((alarm) => [alarm.id, alarm.text]);
@@ -84,7 +103,7 @@ describe("SyncEngineContractTests.swift", () => {
     const records = await chain(1, 3); records[1] = { ...records[1]!, hash: "ab".repeat(32) };
     watch.took(change({ audit: auditPage(records) })); await watch.idle();
     expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["chain:2", "The audit chain broke at record 2."]]);
-    expect(await watch.auditAfter()).toBe(0);
+    expect(await seqOf()).toBe(0);
     watch.took(change({ audit: auditPage(records) })); await watch.idle();
     expect(watch.alarms.get()).toHaveLength(1);
     // The Swift's last line: no checkpoint is kept, and no time of a verified audit.
@@ -98,7 +117,7 @@ describe("SyncEngineContractTests.swift", () => {
     await take({ audit: auditPage(await chain(1, 1), { head: 2, more: true }), serverTime: "2026-11-07T22:19:05.000Z" });
     expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 1, hash: (await chain(1, 1))[0]!.hash }, null]);
     // The next page is asked from record 1.
-    expect(await watch.auditAfter()).toBe(1);
+    expect(await seqOf()).toBe(1);
     // A page that reached the audit's head without the events' head carries no `server_time`, and writes none.
     await take({ audit: auditPage(await chain(2, 2)) });
     expect([(await state.checkpoint()).seq, await state.verifiedAtMs()]).toEqual([2, null]);
@@ -107,13 +126,27 @@ describe("SyncEngineContractTests.swift", () => {
     expect(standing()).toEqual([]);
   });
 
-  // The watch's half: the checkpoint does not move, so the engine, which asks
-  // it again after a page whose audit has more, ends the sync in its delay.
+  // The watch's half, with the Swift's values: the check of the page came to
+  // no checkpoint, which the watch tells the engine as `verified` false. The
+  // engine, which asks after a page whose audit has more, then ends the sync
+  // as it did and opens the stream, without asking for more (its half is
+  // sync.test.ts's; the whole, on the app, is
+  // aBrokenChainWithMoreIsLiveUnderItsStandingAlarm of inboxApp.test.ts).
   it("aBreakWhileTheAuditHasMoreEndsTheSync", async () => {
+    // Before any page was checked, nothing says the chain broke.
+    expect(await watch.auditAfter()).toEqual({ seq: 0, verified: true });
     const wrong = [{ ...(await chain(1, 1))[0]!, hash: A1.h2 }];
     await take({ audit: auditPage(wrong, { head: 2, more: true }), serverTime: SERVED });
     expect(standing().map(([id]) => id)).toEqual(["chain:1"]);
-    expect([await watch.auditAfter(), await state.verifiedAtMs()]).toEqual([0, null]);
+    expect([await watch.auditAfter(), await state.verifiedAtMs()]).toEqual([{ seq: 0, verified: false }, null]);
+    // The same break found again raises nothing new, and is told the same way.
+    await take({ audit: auditPage(wrong, { head: 2, more: true }), serverTime: SERVED });
+    expect([standing().map(([id]) => id), await watch.auditAfter()]).toEqual([["chain:1"], { seq: 0, verified: false }]);
+    // A change that carries no audit page says nothing of the chain, and a page whose records link on is verified again.
+    await take({ roster: [dev(OWN)] });
+    expect(await watch.auditAfter()).toEqual({ seq: 0, verified: false });
+    await take({ audit: auditPage(await chain(1, 1), { head: 2, more: true }) });
+    expect(await watch.auditAfter()).toEqual({ seq: 1, verified: true });
   });
 
   it("anAuditThatEndsBeforeTheCheckpointRaisesItsAlarmAndMovesNothing", async () => {
@@ -190,7 +223,7 @@ describe("AuditPrunedVerdictTests.swift", () => {
 
   it("aPrunePastTheCheckpointRaisesItsAlarmAndStoresTheCheckpointOfTheBase", async () => {
     await state.commit({ checkpoint, raise: [] });
-    expect(await watch.auditAfter()).toBe(10);
+    expect(await seqOf()).toBe(10);
     await take({ audit: auditPage([], { head: 500, base }), serverTime: SERVED });
     const pruned = chainPruned(10, formatWireTime(clock.now()));
     expect(watch.alarms.get()).toEqual([pruned]);
@@ -236,13 +269,13 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     const other = await openDb(factory);
     await new Journal(other).record(SIGNED, "answer", T0);
     await take({ audit: auditPage((await chain(3, 3)).map((r) => ({ ...r, device_id: OWN, answer_id: SIGNED }))) });
-    expect([standing(), await watch.auditAfter()]).toEqual([[], 3]);
+    expect([standing(), await seqOf()]).toEqual([[], 3]);
   });
 
   it("answersFromBeforeTheJournalExistedRaiseNothing", async () => {
     const records = (await chain(1, 3)).map((r) => ({ ...r, device_id: OWN, answer_id: STRANGE }));
     await take({ audit: auditPage(records, { head: 5, more: true }) });
-    expect([standing(), await state.floor(), await watch.auditAfter()]).toEqual([[], 5, 3]);
+    expect([standing(), await state.floor(), await seqOf()]).toEqual([[], 5, 3]);
     // Nor does the rest of what the audit held then, on a later page; a record above the floor does.
     const later = (await chain(4, 6)).map((r) => ({ ...r, device_id: OWN, message_id: "cccccccc-0000-4000-8000-00000000000" + String(r.seq) }));
     await take({ audit: auditPage(later) });
@@ -273,9 +306,33 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect(watch.alarms.get()).toEqual([newDevice(dev("bbbbbbbbbbbb"), formatWireTime(T0), T0, LA)]);
   });
 
+  // The other half of the engine's rule, anAuditWithMoreThatDoesNotMoveStallsTheSync
+  // of sync.test.ts: a page with no record past the checkpoint breaks nothing,
+  // so its check comes to the checkpoint it began from, `verified` and not moved.
+  it("aPageWithNoRecordIsVerifiedWhereItStood", async () => {
+    await take({ audit: auditPage([], { head: 2, more: true }) });
+    expect([standing(), await watch.auditAfter()]).toEqual([[], { seq: 0, verified: true }]);
+  });
+
+  // Fail closed: the engine is told that a check verified none only once the
+  // alarm of the break is kept. Until then it reads a checkpoint that did not
+  // move, ends the sync in its delay, and asks the same records again.
+  it("aBreakWhoseAlarmCouldNotBeKeptIsNotToldAsVerifiedNone", async () => {
+    const kept = new RefusingState(db);
+    const refused = watchOver(db, kept);
+    await refused.start();
+    const wrong = [{ ...(await chain(1, 1))[0]!, hash: A1.h2 }];
+    kept.refusing = new Error("the store refused the write");
+    await take({ audit: auditPage(wrong, { head: 2, more: true }) }, refused);
+    expect([standing(refused), await refused.auditAfter()]).toEqual([[], { seq: 0, verified: true }]);
+    kept.refusing = null;
+    await take({ audit: auditPage(wrong, { head: 2, more: true }) }, refused);
+    expect([standing(refused).map(([id]) => id), await refused.auditAfter()]).toEqual([["chain:1"], { seq: 0, verified: false }]);
+  });
+
   it("auditAfterWaitsForTheChangesItWasGiven", async () => {
     watch.took(change({ audit: auditPage(await chain(1, 1000), { head: 1500, more: true }) }));
-    expect(await watch.auditAfter()).toBe(1000);              // not 0: the answer waits for the check that was queued
+    expect(await seqOf()).toBe(1000);              // not 0: the answer waits for the check that was queued
   });
 
   it("aStoreThatThrowsWritesNothingAndTheSameRecordsAreAskedAgain", async () => {
@@ -287,13 +344,13 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await take({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN), dev("eeeeeeeeeeee")], serverTime: SERVED });
     expect(watch.alarms.get()).toBe(before);
     // The watch still answers the engine, with the last seq it read, and an acknowledgement it cannot keep leaves the alarm standing.
-    expect(await watch.auditAfter()).toBe(0);
+    expect(await seqOf()).toBe(0);
     await watch.acknowledge("device:dddddddddddd");
     expect(watch.alarms.get()).toBe(before);
     expect(faults).toEqual([]);
     const fresh = watchOver(await openDb(factory));
     await fresh.start();
-    expect([await fresh.auditAfter(), standing(fresh).map(([id]) => id)]).toEqual([0, ["device:dddddddddddd"]]);
+    expect([await seqOf(fresh), standing(fresh).map(([id]) => id)]).toEqual([0, ["device:dddddddddddd"]]);
   });
 
   // Two tabs that sync at once ask from the same checkpoint and are served
@@ -302,7 +359,7 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
   it("aPageAnotherTabVerifiedFirstRaisesNoBreak", async () => {
     const other = watchOver(await openDb(factory));
     await other.start();
-    expect([await watch.auditAfter(), await other.auditAfter()]).toEqual([0, 0]);
+    expect([await seqOf(), await seqOf(other)]).toEqual([0, 0]);
     const first = auditPage(await chain(1, 3));
     await take({ audit: first, serverTime: SERVED }, other);
     await take({ audit: first, serverTime: SERVED });
@@ -311,11 +368,11 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await take({ audit: auditPage(await chain(4, 5)) }, other);
     const overlap = await chain(4, 7);
     await take({ audit: auditPage(overlap) });
-    expect([standing(), await watch.auditAfter()]).toEqual([[], 7]);
+    expect([standing(), await seqOf()]).toEqual([[], 7]);
     // And a record past the checkpoint that does not link to it is still a break.
     const forked = await chain(6, 9, { seq: 5, hash: "cd".repeat(32) });
     await take({ audit: auditPage(forked) }, other);
-    expect([standing(other).map(([id]) => id), await other.auditAfter()]).toEqual([["chain:8"], 7]);
+    expect([standing(other).map(([id]) => id), await seqOf(other)]).toEqual([["chain:8"], 7]);
   });
 
   it("whatAnotherTabRaisedOrAcknowledgedShowsAtTheNextChange", async () => {
@@ -362,9 +419,9 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
   it("afterTheRewindIsAcknowledgedTheNextPageIsVerifiedFromTheStart", async () => {
     await state.commit({ checkpoint: { seq: 905, hash: A1.h2 }, raise: [] });
     await take({ audit: auditPage([], { head: 3 }) });
-    expect([standing().map(([id]) => id), await watch.auditAfter()]).toEqual([["chain:905"], 905]);
+    expect([standing().map(([id]) => id), await seqOf()]).toEqual([["chain:905"], 905]);
     await watch.acknowledge("chain:905");
-    expect([standing(), await watch.auditAfter()]).toEqual([[], 0]);
+    expect([standing(), await seqOf()]).toEqual([[], 0]);
     const first = await chain(1, 1);
     await take({ audit: auditPage(first), serverTime: SERVED });
     expect([await state.checkpoint(), await state.verifiedAtMs(), standing()]).toEqual([{ seq: 1, hash: first[0]!.hash }, SERVED_MS, []]);
@@ -420,7 +477,7 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await take({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN), dev("dddddddddddd")], serverTime: SERVED });
     expect([faults, seen, standing().map(([id]) => id)]).toEqual([[thrown], [1], ["device:dddddddddddd"]]);
     // What follows the cell is done all the same: the journal's prune, and the next check.
-    expect([await journal.contains("signed long before"), await watch.auditAfter()]).toEqual([false, 2]);
+    expect([await journal.contains("signed long before"), await seqOf()]).toEqual([false, 2]);
     await watch.acknowledge("device:dddddddddddd");
     expect([faults, seen, watch.alarms.get()]).toEqual([[thrown, thrown], [1, 0], []]);
     watch.alarms.subscribe(() => { throw thrown; });
