@@ -19,6 +19,7 @@ import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { decodeRefusal, unreadableRefusal } from "../../../src/core/wire/refusal";
 import type { Refusal } from "../../../src/core/wire/refusal";
 import { decodeOpenItems, decodePairAccepted } from "../../../src/core/wire/responses";
+import { decodeRouterApproved, decodeRouterReview } from "../../../src/core/wire/review";
 import { decodeCounts, decodeSyncResponse } from "../../../src/core/wire/sync";
 import type { AuditPage, Counts } from "../../../src/core/wire/sync";
 import { parseWireTime } from "../../../src/core/wire/time";
@@ -532,6 +533,60 @@ describe("WireModelsContractTests.swift", () => {
     const refused = decodeRefusal(parseJson(JSON.stringify({ error: { code: "x", reason: text, args: {} } })));
     expect(refused.error.reason).toBe(text);
   });
+
+  // The router's review, of the Swift test's two: the builds review is not
+  // carried over (the web design, section 8). Where the Swift ignores the
+  // approval's time, who approved and the drift, the web keeps each as sent:
+  // no value of the review is ignored here. Then the sample `router`.
+  it("theReviewsKeepCommitsAndDiffsAndIgnoreTheRest", () => {
+    const router = decodeRouterReview(parseJson(`
+      {"approved": {"commit": "${hex("a", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "terminal"},
+       "head": "${hex("b", 40)}",
+       "commits": [{"commit": "${hex("b", 40)}", "subject": "fix(discord): route contextual prose questions into source discussions",
+                    "at": "2026-11-07T21:00:00.000Z"}],
+       "files": [{"path": "director/direct_threads.py", "approved_sha256": "${hex("c", 64)}",
+                  "head_sha256": "${hex("d", 64)}", "diff": "@@ -1 +1 @@\\n-a\\n+b\\n", "diff_truncated": true, "diff_altered": true}],
+       "drift": {"files": false, "stores": false}}
+      `));
+    expect(router).toEqual({
+      approved: { commit: hex("a", 40), approved_at: "2026-11-06T12:00:00.000Z", approved_by: "terminal" }, head: hex("b", 40),
+      commits: [{ commit: hex("b", 40), subject: "fix(discord): route contextual prose questions into source discussions", at: "2026-11-07T21:00:00.000Z" }],
+      files: [{ path: "director/direct_threads.py", approved_sha256: hex("c", 64), head_sha256: hex("d", 64), diff: "@@ -1 +1 @@\n-a\n+b\n",
+        diff_truncated: true, diff_altered: true }],
+      drift: { files: false, stores: false },
+    });
+    // A file one side lacks, an optional copy file HEAD adds or drops, has `null` for that side's hash (C3.2).
+    const sides = decodeRouterReview(parseJson(`
+      {"approved": {"commit": "${hex("a", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "terminal"},
+       "head": "${hex("b", 40)}", "commits": [],
+       "files": [{"path": "director/command_judge.py", "approved_sha256": null, "head_sha256": "${hex("d", 64)}",
+                  "diff": "+x\\n", "diff_truncated": false, "diff_altered": false},
+                 {"path": "director/turn_reader.py", "approved_sha256": "${hex("c", 64)}", "head_sha256": null,
+                  "diff": "-x\\n", "diff_truncated": false, "diff_altered": true}],
+       "drift": {"files": false, "stores": false}}
+      `));
+    expect(sides.files).toEqual([
+      { path: "director/command_judge.py", approved_sha256: null, head_sha256: hex("d", 64), diff: "+x\n", diff_truncated: false, diff_altered: false },
+      { path: "director/turn_reader.py", approved_sha256: hex("c", 64), head_sha256: null, diff: "-x\n", diff_truncated: false, diff_altered: true },
+    ]);
+    // The sample: one commit, a head it does not list, and the two files one side lacks, each with its diff as sent.
+    const served = decodeRouterReview(parseJson(fixture("router")));
+    expect([served.approved, served.head]).toEqual([{ commit: "5c7dd70579944159c140abf02bf4e6a3dbaa33d7", approved_at: "2026-11-07T20:00:00.000Z",
+      approved_by: "terminal" }, "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"]);
+    expect(served.commits).toEqual([{ commit: "2f9b1d6e4a8c0357e1b9d4f6a2c8e0b5d7f3a1c9",
+      subject: "fix(discord): route contextual prose questions into source discussions", at: "2026-11-07T21:00:00.000Z" }]);
+    expect(served.files).toEqual([
+      { path: "director/command_judge.py", approved_sha256: null, head_sha256: "3f7a1c9e5b2d8064a1c3e5f7092b4d6e8f0a2c4e6b8d0f1a3c5e7b9d1f305a7c",
+        diff: "diff --git a/director/command_judge.py b/director/command_judge.py\nnew file mode 100644\nindex 0000000..7d2c1e9\n--- /dev/null\n"
+          + '+++ b/director/command_judge.py\n@@ -0,0 +1,3 @@\n+"""Judges the command a session asks to run."""\n+\n+JUDGMENT_LOG = "command-judgments.jsonl"\n',
+        diff_truncated: false, diff_altered: false },
+      { path: "director/turn_reader.py", approved_sha256: "b6e0d4a8c2f1957e3b5d7f9a1c3e5072946b8d0f2a4c6e8b0d1f3a5c7e9b2d4f", head_sha256: null,
+        diff: "diff --git a/director/turn_reader.py b/director/turn_reader.py\ndeleted file mode 100644\nindex 4b8f0a2..0000000\n"
+          + '--- a/director/turn_reader.py\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-"""Reads the newest message of an idle pane."""\n-\n-READER_TIMEOUT_S = 30\n',
+        diff_truncated: false, diff_altered: false },
+    ]);
+    expect(served.drift).toEqual({ files: false, stores: false });
+  });
 });
 
 // The samples of WireModelsDamageTests.swift.
@@ -940,6 +995,64 @@ describe("the models' own rules", () => {
     expect(refusal(() => decodeRefusal(parseJson('{"error": {"code": 409, "reason": "x"}}'))).message).toBe("typeMismatch at error.code");
     expect(refusal(() => decodeRefusal(parseJson('{"error": {"code": "x", "reason": null}}'))).message).toBe("valueNotFound at error.reason");
     expect(unreadableRefusal(409).error.reason).toBe("Not sent: hera refused (409)");
+  });
+
+  // The router review (C3.2, C3.5). What decides the approval is read
+  // strictly: a flag that is missing never reads as false, and a commit or a
+  // hash out of its form is refused at its place, since the head goes into
+  // the approval's body. What hera may leave null reads null.
+  it("a review is read whole or not at all, and its diff is the string it came as", () => {
+    const file = { path: "a.py", approved_sha256: null, head_sha256: hex("d", 64), diff: "+x\n", diff_truncated: false, diff_altered: false };
+    const whole = { approved: { commit: hex("a", 40), approved_at: "2026-11-06T12:00:00.000Z", approved_by: "device:7c1e2b9a40d3" }, head: hex("b", 40),
+      commits: [{ commit: hex("b", 40), subject: "s", at: "2026-11-07T21:00:00.000Z" }], files: [file], drift: { files: true, stores: false } };
+    const read = (changed: object) => decodeRouterReview(parseJson(JSON.stringify({ ...whole, ...changed })));
+    expect(read({})).toEqual(whole);
+    // Before the first approval, which is the terminal's, and for a repository with no head; a review that names no drift has none to show.
+    expect(read({ approved: null, head: null, commits: [], files: [], drift: null }))
+      .toEqual({ approved: null, head: null, commits: [], files: [], drift: null });
+    const bare = decodeRouterReview(parseJson('{"commits": [], "files": []}'));
+    expect(bare).toEqual({ approved: null, head: null, commits: [], files: [], drift: null });
+    const cases: [object, string][] = [
+      [{ files: [{ ...file, diff_altered: undefined }] }, "keyNotFound at files[0].diff_altered"],
+      [{ files: [{ ...file, diff_altered: null }] }, "valueNotFound at files[0].diff_altered"],
+      [{ files: [{ ...file, diff_altered: "false" }] }, "typeMismatch at files[0].diff_altered"],
+      [{ files: [{ ...file, diff_truncated: undefined }] }, "keyNotFound at files[0].diff_truncated"],
+      [{ files: [{ ...file, diff: null }] }, "valueNotFound at files[0].diff"],
+      [{ files: [{ ...file, diff: ["+x"] }] }, "typeMismatch at files[0].diff"],
+      [{ files: [file, { ...file, head_sha256: hex("D", 64) }] }, "dataCorrupted at files[1].head_sha256"],
+      [{ files: [{ ...file, approved_sha256: hex("c", 63) }] }, "dataCorrupted at files[0].approved_sha256"],
+      [{ files: [{ ...file, path: 7 }] }, "typeMismatch at files[0].path"],
+      [{ files: null }, "valueNotFound at files"],
+      [{ commits: undefined }, "keyNotFound at commits"],
+      [{ commits: [{ commit: hex("b", 39), subject: "s", at: "2026-11-07T21:00:00.000Z" }] }, "dataCorrupted at commits[0].commit"],
+      [{ commits: [{ commit: hex("b", 40), subject: "s", at: "yesterday" }] }, "dataCorrupted at commits[0].at"],
+      [{ commits: [{ commit: hex("b", 40), at: "2026-11-07T21:00:00.000Z" }] }, "keyNotFound at commits[0].subject"],
+      [{ head: hex("B", 40) }, "dataCorrupted at head"],
+      [{ head: hex("b", 40) + "\n" }, "dataCorrupted at head"],
+      [{ head: 7 }, "typeMismatch at head"],
+      [{ approved: { ...whole.approved, commit: "HEAD" } }, "dataCorrupted at approved.commit"],
+      [{ approved: { commit: hex("a", 40), approved_by: "terminal" } }, "keyNotFound at approved.approved_at"],
+      [{ approved: "terminal" }, "typeMismatch at approved"],
+      [{ drift: { files: false } }, "keyNotFound at drift.stores"],
+      [{ drift: true }, "typeMismatch at drift"],
+    ];
+    for (const [changed, expected] of cases) expect(refusal(() => read(changed)).message, expected).toBe(expected);
+    expect(refusal(() => decodeRouterReview(parseJson("[]"))).message).toBe("typeMismatch");
+    expect(refusal(() => decodeRouterReview(null, "review")).message).toBe("valueNotFound at review");
+    // A diff is kept exactly as JSON.parse gave it: nothing trims, normalizes or escapes it.
+    const diff = " +e\u0301 \u{1F600}\u2028<b>&amp;</b>\r\n\t[a](b)  \n\n";
+    expect(read({ files: [{ ...file, diff }] }).files[0]?.diff).toBe(diff);
+    // The approval's answer (C3.5), with the Swift's values (`theApprovalPairingAndRosterAnswersKeepEveryField`, its first lines).
+    expect(decodeRouterApproved(parseJson('{"commit": "' + hex("a", 40) + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 905}')))
+      .toEqual({ commit: hex("a", 40), approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 905 });
+    const approvals: [string, string][] = [
+      ['{"commit": 7}', "typeMismatch at commit"],
+      ['{"commit": "' + hex("a", 40) + '", "audit_seq": 905}', "keyNotFound at approved_at"],
+      ['{"commit": "' + hex("a", 40) + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": -1}', "dataCorrupted at audit_seq"],
+      ['{"commit": "main", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 905}', "dataCorrupted at commit"],
+    ];
+    for (const [text, expected] of approvals) expect(refusal(() => decodeRouterApproved(parseJson(text))).message, expected).toBe(expected);
+    expect(refusal(() => decodeRouterApproved(null)).message).toBe("valueNotFound");
   });
 });
 

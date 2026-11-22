@@ -14,8 +14,9 @@
 // chat calls, below); and so are a session's id and a steward's name in the
 // path or the query of a call of the fleet (the fleet's calls), and a
 // steward's name and a decision in the path of the decision's undo (the
-// history's calls, last). The client proves each target again before it
-// sends it (client.ts).
+// history's calls), and the commit that an approval names in its body (the
+// router review's calls, last). The client proves each target again before
+// it sends it (client.ts).
 //
 // The digest that a body carries is the one the page computed from what it
 // showed (the design, 7.6). Its key on the wire is spelt in this file alone,
@@ -29,11 +30,13 @@ import { decodeFleetSnapshot, decodePane, decodeSessionDetail, decodeSessionsRea
 import type { FleetSnapshot, PaneResponse, SessionDetail, SessionsRead, StewardDetail } from "../wire/fleet";
 import { decodeHistory } from "../wire/history";
 import type { HistoryResponse } from "../wire/history";
-import { isAgentMessageId, isDecision, isItemId, isSessionId, isStewardName, isTag, isUuid } from "../wire/ids";
+import { isAgentMessageId, isCommit, isDecision, isItemId, isSessionId, isStewardName, isTag, isUuid } from "../wire/ids";
 import { isChatId } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
 import type { OpenItemsResponse, PairAccepted } from "../wire/responses";
+import { decodeRouterApproved, decodeRouterReview } from "../wire/review";
+import type { RouterApproved, RouterReview } from "../wire/review";
 import { decodeSyncResponse } from "../wire/sync";
 import type { SyncResponse } from "../wire/sync";
 import { decodeChatOpened, decodeHoldAccepted, decodeHoldCancelled, decodeItemResponse, decodeItemsResponse } from "../wire/writes";
@@ -688,5 +691,41 @@ export function undoDecision(steward: string, decision: string, holdMs: number):
     signWith: "sig",
     journal: null,
     decode: (answer) => decodeHoldAccepted(answer),
+  };
+}
+
+// The router review's calls (C3.2's review, C3.5's approval; S12.1).
+
+// `GET /v1/router` (C3.2): what changed in the conductor's repository since
+// the copy of the router that John approved, the commits and the copy's
+// files with their diffs. A review decides what may be approved, so it is
+// one answer, and its whole document is checked.
+export function routerReview(): Endpoint<RouterReview> {
+  return {
+    method: "GET",
+    path: "/v1/router",
+    query: [],
+    body: null,
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeRouterReview(answer),
+  };
+}
+
+// `POST /v1/router/approve` (C3.5): the approval of `commit`, the head of
+// the review that hera served, which John has confirmed. It is not held:
+// hera answers 200 once the copy is taken. It names no answer and no
+// message, so it signs under no id of its own. The commit is C0.5's, 40
+// lowercase hex digits, or the call is refused.
+export function approveRouter(commit: string): Endpoint<RouterApproved> {
+  if (!isCommit(commit)) throw new RangeError("a commit out of form");
+  return {
+    method: "POST",
+    path: "/v1/router/approve",
+    query: [],
+    body: { commit },
+    signWith: "sig",
+    journal: null,
+    decode: (answer) => decodeRouterApproved(answer),
   };
 }

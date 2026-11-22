@@ -6,17 +6,18 @@
 // others are this client's own. The fleet's six calls have their own cases in
 // fleetEndpoints.test.ts and, here, their rows in the Swift's table of every
 // call. The history's read and the decision's undo (C3.2, C3.4) have a block
-// of their own and their rows in that table. No test reaches a network:
-// where a call is made, fetch is the scripted stand-in.
+// of their own and their rows in that table, and so have the router review's
+// read and its approval (C3.2, C3.5). No test reaches a network: where a call
+// is made, fetch is the scripted stand-in.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import * as endpoints from "../../../src/core/net/endpoints";
 import {
-  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, cancelHold, chatDone, chatMessages, drop, fleet, heldChat, heldChatBody, history, markRead, markReadBatch,
-  more, openChat, openItems, pair, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, sessionDetail,
-  sessionsRead, startChat, stewardDetail, stream, sync, typeDigest, undoDecision,
+  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, approveRouter, cancelHold, chatDone, chatMessages, drop, fleet, heldChat, heldChatBody, history, markRead,
+  markReadBatch, more, openChat, openItems, pair, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage,
+  routerReview, sessionDetail, sessionsRead, startChat, stewardDetail, stream, sync, typeDigest, undoDecision,
 } from "../../../src/core/net/endpoints";
 import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src/core/net/endpoints";
 import { DecodeError } from "../../../src/core/wire/decode";
@@ -430,6 +431,57 @@ describe("the history's read and the decision's undo (C3.2, C3.4)", () => {
   });
 });
 
+describe("the router review's read and its approval (C3.2, C3.5)", () => {
+  const HEAD = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d";
+
+  it("theReviewIsReadWithNoQueryAndNoBody", () => {
+    const e = routerReview();
+    expect([e.method, e.path, e.query, e.body, e.signWith, e.journal]).toEqual(["GET", "/v1/router", [], null, "sig", null]);
+    // The review is one object, checked whole: a diff that the wire does not carry costs the review.
+    expect(e.byParts).toBeUndefined();
+    const review = e.decode(parseJson(fixture("router")));
+    expect([review.head, review.approved?.commit, review.commits.length, review.files.map((file) => file.path)])
+      .toEqual([HEAD, "5c7dd70579944159c140abf02bf4e6a3dbaa33d7", 1, ["director/command_judge.py", "director/turn_reader.py"]]);
+    expect(() => e.decode(null)).toThrow(DecodeError);
+  });
+
+  it("anApprovalNamesTheCommitAndNothingElse", () => {
+    const e = approveRouter(HEAD);
+    expect([e.method, e.path, e.query, e.body, e.signWith, e.journal]).toEqual(["POST", "/v1/router/approve", [], { commit: HEAD }, "sig", null]);
+    expect(text(e)).toBe('{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"}');
+    expect(e.byParts).toBeUndefined();
+    expect(e.decode(parseJson('{"commit": "' + HEAD + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 906}')))
+      .toEqual({ commit: HEAD, approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 906 });
+    expect(() => e.decode(parseJson('{"commit": 7}'))).toThrow(DecodeError);
+  });
+
+  it("nothingOutOfFormReachesTheApprovalsBody", () => {
+    for (const bad of ["", "9e8d7c6", HEAD.slice(1), HEAD + "0", HEAD.toUpperCase(), HEAD + "\n", " " + HEAD, "HEAD", "main", "g".repeat(40)]) {
+      const error = outOfForm(() => approveRouter(bad));
+      // The error says what was out of form and holds nothing of it.
+      expect(error.message, JSON.stringify(bad)).toBe("a commit out of form");
+    }
+  });
+
+  it("anApprovalIsSignedWithSigAndJournalsNothing", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const journalled: string[] = [];
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout, journal: { record: async (id, kind) => { journalled.push(kind + " " + id); } } });
+    f.on("POST", "/v1/router/approve", { status: 200, text: '{"commit": "' + HEAD + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 906}' });
+    f.on("GET", "/v1/router", { status: 200, text: fixture("router") });
+    const approved = await client.call(approveRouter(HEAD));
+    const review = await client.call(routerReview());
+    expect([approved.commit, approved.audit_seq, review.head]).toEqual([HEAD, 906, HEAD]);
+    expect(f.requests.map((request) => request.method + " " + request.path + " " + new TextDecoder().decode(request.body)))
+      .toEqual(['POST /v1/router/approve {"commit":"' + HEAD + '"}', "GET /v1/router "]);
+    expect(f.requests.every((request) => (request.headers["signature-input"] ?? "").includes('keyid="7c1e2b9a40d3.sig"'))).toBe(true);
+    // An approval names no answer and no message: it signs under no id of its own.
+    expect(journalled).toEqual([]);
+  });
+});
+
 describe("WireModelsTests.swift", () => {
   it("answerBodyIsS1", () => {
     const bytes = canonicalBytes(answer(POLL, s1, ANSWER_ID).body);
@@ -475,8 +527,10 @@ describe("WireModelsContractTests.swift", () => {
   // The bodies of W2's calls and, since W3 builds them, of a message, a Send
   // again and a chat opened by its session, each read off the call that sends
   // it, the message shown written as the null the Swift's initializer leaves
-  // it; the Swift test's other bodies (a decision's undo, the approvals, the
-  // refresh and the revocation) are owed by the plans that build their calls.
+  // it; since W5's Task 12 the body of the router copy's approval, a commit
+  // and nothing else, is read off its call as well. The Swift test's other
+  // bodies (a decision's undo, the build's approval, the refresh and the
+  // revocation) are owed by the plans that build their calls.
   it("everyBodyWritesEveryKeyItsCallNames", () => {
     const digest = "d".repeat(64);
     const uuid = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
@@ -514,6 +568,7 @@ describe("WireModelsContractTests.swift", () => {
     expect(text(openChat(STQ))).toBe("{}");
     expect(text(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }))).toBe('{"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"}');
     expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
+    expect(text(approveRouter("a".repeat(40)))).toBe('{"commit":"' + "a".repeat(40) + '"}');
   });
 });
 
@@ -566,10 +621,12 @@ describe("GatewayClientContractTests.swift", () => {
   // Swift's table has the Digest, the snapshot and the pane; the rows of the
   // on-screen read, a session's detail and a steward's are this client's own.
   // Since W5's Task 9 the Swift's two rows of the history and its row of the
-  // decision's undo are here as well.
+  // decision's undo are here as well, and since its Task 12 the rows of the
+  // router's review and of its approval, with the Swift's commit.
   it("everyCallOfC31", () => {
     const digest = "a".repeat(64);
     const MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", RESEND_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
+    const COMMIT = "4f1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5";
     const calls: [string, string][] = [
       [shape(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" })),
         'POST /v1/presence {"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"} sig'],
@@ -613,6 +670,8 @@ describe("GatewayClientContractTests.swift", () => {
         "GET /v1/history?since=2026-10-08T22:20:05.123Z&q=retry%20gpu-7&limit=200&cursor=c%2F1 sig"],
       [shape(history({ since: "2026-10-08T22:20:05.123Z" })), "GET /v1/history?since=2026-10-08T22:20:05.123Z sig"],
       [shape(undoDecision("nix-steward", "D-3", 3000)), 'POST /v1/decisions/nix-steward/D-3/undo {"confirmed":true,"hold_ms":3000} sig'],
+      [shape(routerReview()), "GET /v1/router sig"],
+      [shape(approveRouter(COMMIT)), 'POST /v1/router/approve {"commit":"' + COMMIT + '"} sig'],
     ];
     for (const [made, expected] of calls) expect(made).toBe(expected);
   });
@@ -656,6 +715,8 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     typeDigest: () => typeDigest("nix-steward", 3000),
     history: () => history({ since: "2026-10-08T22:20:05.123Z", q: "retry gpu-7", limit: 200, cursor: "c/1" }),
     undoDecision: () => undoDecision("nix-steward", "D-3", 3000),
+    routerReview: () => routerReview(),
+    approveRouter: () => approveRouter("9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"),
   };
 
   // The id of its own a body names, and what it is journalled as (C0.5): an

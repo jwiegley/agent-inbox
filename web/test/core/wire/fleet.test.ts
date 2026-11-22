@@ -462,8 +462,9 @@ describe("WireModelsContractTests.swift", () => {
 
 describe("SideModelsTests.swift", () => {
   // The Swift test's first half, on the snapshot it reads: the director is
-  // among its Conductors. Its second half is the router review's, which the
-  // plan that builds the reviews owes.
+  // among its Conductors. Its second half is the router review's, held by
+  // `theSamplesReviewOffersItsHeadAndTheApprovalIsTaken` of
+  // test/core/side/review.test.ts, the name standing once in the suite.
   it("conductorsAndReviews", () => {
     expect(fleetFull().conductors.map((c) => c.name)).toContain("director");
   });
