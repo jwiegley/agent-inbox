@@ -141,8 +141,9 @@
 // What a reload would lose (the design, 9.3). The page reloads by itself for
 // an update only when nothing is to lose (app/update.ts), and the session
 // says its part of that (`loses`): whether a write is in its hold or on its
-// way, whether a composer or a sheet holds text, and whether the outbox is
-// empty. And it says whether a draft of a Positron chat or item is held
+// way, whether a composer or a sheet holds text or a letter sheet's words
+// are kept, and whether the outbox is empty. And it says whether a draft of
+// a Positron chat or item, or a Positron item's letter sheet, is held
 // (`positronDraftHeld`), which no store keeps and John's own Reload would
 // drop.
 //
@@ -1147,7 +1148,9 @@ export class InboxSession {
   //   from its write's tap until a sync shows what hera made of it, so past
   //   the hold too.
   // - composerHasText: the composer of a chat this tab holds a model of, or
-  //   the sheet of an item, holds text.
+  //   the sheet of an item, holds text; or a steward's letter sheet is kept
+  //   (`letters`), with the letter John chose or the condition he typed,
+  //   whether the sheet is open or away.
   // - outboxEmpty: this device's outbox holds no entry, of this tab or of
   //   another (7.8).
   // The outbox is read first, and what is in memory after it, so that what
@@ -1157,18 +1160,21 @@ export class InboxSession {
     const outboxEmpty = (await this.#outbox.all()).length === 0;
     const holdRunning = this.flow.strip.get()?.undoable === true || this.flow.marks.get().sending.size > 0;
     const composerHasText = [...this.#chats.values()].some((open) => open.model.view.get().draft !== "")
-      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.text !== "");
+      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.text !== "") || this.letters.held().any;
     return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning, composerHasText, outboxEmpty };
   }
 
   // Whether a draft is held that lives in memory alone (the design, 7.3;
   // C1.6), and that a reload would therefore drop: the text in the composer
   // of a Positron chat this tab holds a model of, or in the sheet of a
-  // Positron item. A personal chat's and a personal item's are in the store
-  // of drafts, and come back after a reload.
+  // Positron item, or the letter or the condition kept of a Positron item's
+  // letter sheet. A personal chat's and a personal item's drafts are in the
+  // store of drafts, and come back after a reload; a personal item's letter
+  // sheet is in memory alone too, and is counted by `loses`, which keeps the
+  // page from reloading by itself.
   positronDraftHeld(): boolean {
     return [...this.#chats.values()].some((open) => open.model.chat.positron && open.model.view.get().draft !== "")
-      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.positron && draft.text !== "");
+      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.positron && draft.text !== "") || this.letters.held().positron;
   }
 
   // A fault of a screen's own model that stands on this session, a detail's

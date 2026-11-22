@@ -64,7 +64,7 @@ export interface WorkerPort {
 // - overRoot: something stands over the route's root, an item or a side screen.
 // - sheetOpen: a sheet is open.
 // - holdRunning: an answer's undo hold is running.
-// - composerHasText: a composer holds text.
+// - composerHasText: a composer or a sheet holds text, or a letter sheet's words are kept.
 // - outboxEmpty: the outbox holds no entry.
 export interface LoseInputs {
   route: Route["name"];

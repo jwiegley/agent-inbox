@@ -563,4 +563,30 @@ describe("a letter sheet's words are kept while the sheet is away", () => {
     alone.choose("A");
     expect(alone.state.get().letter).toBe("A");
   });
+
+  // What a reload would lose of the letter sheets (the mid-stream ruling M5):
+  // whether anything is kept, a chosen letter or a typed condition, and
+  // whether anything of a Positron item is.
+  it("theStoreSaysWhetherAnythingIsKeptAndWhetherAnythingOfAPositronItemIs", async () => {
+    const { f, flow } = await world();
+    const kept = new KeptLetters();
+    expect(kept.held()).toEqual({ any: false, positron: false });
+    const work = show(item("steward-nix-ready", { positron: true }));
+    const mine = new ConditionSheet(flow, () => steward, kept), works = new ConditionSheet(flow, () => work, kept);
+    // A letter alone is kept, and so is a condition alone.
+    mine.choose("A");
+    expect(kept.held()).toEqual({ any: true, positron: false });
+    works.type("after the cache is warm");
+    expect(kept.held()).toEqual({ any: true, positron: true });
+    // The purge takes the Positron item's, and the personal item's stays.
+    kept.forgetPositron();
+    expect(kept.held()).toEqual({ any: true, positron: false });
+    works.type("after the cache is warm");
+    works.type("");
+    expect(kept.held()).toEqual({ any: true, positron: false });
+    // Sent, nothing of the sheet is kept.
+    f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, target: STEWARD } });
+    await mine.send();
+    expect([mine.state.get().closed, kept.held()]).toEqual([true, { any: false, positron: false }]);
+  });
 });

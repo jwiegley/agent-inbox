@@ -31,8 +31,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv, InboxApp } from "../../../src/core/app/inboxApp";
 import { POLL_MS } from "../../../src/core/app/pairingFlow";
 import type { ScreenNow } from "../../../src/core/app/session";
+import { nothingToLose } from "../../../src/core/app/update";
 import type { WorkerPort } from "../../../src/core/app/update";
 import type { NewKey } from "../../../src/core/crypto/key";
+import { ConditionSheet } from "../../../src/core/item/sheets";
 import * as L from "../../../src/core/lines";
 import type { BrowserSubscription, PushPort } from "../../../src/core/push";
 import { openDb, requested } from "../../../src/core/store/db";
@@ -538,6 +540,35 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
     b.session.flow.keepTyping("Skip gpu-7", fetchedPositron(), "reply");
     expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([{ ...nothing, composerHasText: true }, true]);
     // The purge takes a Positron item's draft, and with it what a reload would have dropped.
+    b.session.purge();
+    expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([nothing, false]);
+  });
+
+  // The mid-stream ruling M5. A steward's letter sheet keeps the letter John
+  // chose and the condition he typed in memory alone while the sheet is
+  // away, for a personal item and a Positron one alike: a tab that holds
+  // one does not reload by itself, and John's own Reload asks first for a
+  // Positron item's.
+  it("aKeptLetterSheetIsSomethingToLoseAndAPositronItemsIsHeldInMemoryAlone", async () => {
+    const b = await following();
+    const nothing = { ...clean, holdRunning: false, composerHasText: false, outboxEmpty: true };
+    const steward = item("steward-ready"), work = item("steward-nix-ready", { positron: true });
+    expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([nothing, false]);
+    // A condition typed, and the sheet closed: the screen is gone, the words are the session's.
+    const typed = new ConditionSheet(b.session.flow, () => show(steward), b.session.letters);
+    typed.type("only on the staging lock");
+    expect([await b.session.loses(clean), b.session.positronDraftHeld(), nothingToLose(await b.session.loses(clean))])
+      .toEqual([{ ...nothing, composerHasText: true }, false, false]);
+    typed.type("");
+    expect([await b.session.loses(clean), nothingToLose(await b.session.loses(clean))]).toEqual([nothing, true]);
+    // A letter chosen and no condition is kept too.
+    typed.choose("B");
+    expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([{ ...nothing, composerHasText: true }, false]);
+    b.session.letters.forget(steward.id);
+    expect(await b.session.loses(clean)).toEqual(nothing);
+    // A Positron item's is what John's own Reload would drop, until the purge takes it.
+    new ConditionSheet(b.session.flow, () => show(work), b.session.letters).type("after the cache is warm");
+    expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([{ ...nothing, composerHasText: true }, true]);
     b.session.purge();
     expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([nothing, false]);
   });
