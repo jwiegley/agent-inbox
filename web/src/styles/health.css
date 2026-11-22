@@ -7,7 +7,13 @@
 
    The screen stands in the detail's pane, which is the one pane under 700
    CSS pixels: so it is written for one column first, a row's label over its
-   value, and from 700 the label stands beside the value. */
+   value, and from 700 the label stands beside the value.
+
+   After Health's rules stand those of the router review (S12.1), which is
+   pushed over Health: where a commit's and a file's parts stand. Its frame,
+   the bar, what is pinned, the scroller and the foot, is the pushed screen's
+   (side.css), and a diff's box is the look's pane (base.css, 4.14). It is
+   one layout at every width. */
 
 /* The screen: its parts one under another, clear of the pane's edges and no
    wider than a column of reading; a long word breaks where it must. */
@@ -64,6 +70,34 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-3);
+}
+
+/* The router review. A commit: its subject over its short form and its age. */
+.review-commit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--s-2);
+}
+
+/* The files: one under another, further apart than the parts of one. */
+.review-files > li + li {
+  margin-block-start: var(--s-6);
+}
+
+/* A file: its path, its diff's box and the line of a cut, one under another,
+   in a column that is never wider than the screen's, whatever the diff's
+   longest line. */
+.review-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--s-3);
+}
+
+/* A diff's box: the look's pane, as tall as its text, which scrolls sideways
+   in itself. Up and down it scrolls nothing, so a scroll that way over a diff
+   is handed on to the screen's own scroller. */
+.review-diff {
+  overscroll-behavior-y: auto;
 }
 
 /* From 700 the label stands beside its value, in a column of one width

@@ -47,7 +47,10 @@
 // it holds nothing. On Health's route the detail's scroller holds Health,
 // which the app draws; in one column it is the one pane, and from 700 the
 // list beside it holds nothing under its heading and the freshness line.
-// The other screens are the later plans'.
+// The router review, which is pushed over Health, is given the detail whole
+// on Health's route, as a side screen is on the Fleet's, and in one column
+// the one pane; Health is not drawn under it. The other screens are the
+// later plans'.
 //
 // From 1,100 the inspector (S11) is a fourth pane, after the detail, while
 // the app draws it: the frame places it and draws nothing of it. And the
@@ -112,6 +115,11 @@ export interface FrameProps {
   // Health's screen, which the app draws and the frame places in the
   // detail's scroller on Health's route; nothing while none is handed.
   health?: ComponentChildren;
+  // The router review, on Health's route while it is pushed over Health: the
+  // app draws it, around what the frame pins under a bar, and the frame
+  // gives it the detail's pane whole, in Health's place; under 700 it takes
+  // the one pane. Nothing while it is not in front.
+  review?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
   // The side screen on top of the Fleet or of the stream, on the Fleet's
   // route and the stream's: the app draws it, around what the frame pins
   // under a bar, and the frame gives it the detail's pane whole, as it gives
@@ -150,7 +158,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
+export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, review, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -187,10 +195,12 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
   );
   // The detail as a screen of its own fills it: the pane, and in it the
   // screen whole. An item's screen on the item's route; on the Fleet's and
-  // the stream's, the side screen on top of the list.
+  // the stream's, the side screen on top of the list; on Health's, the
+  // router review pushed over Health.
   const onFleet = route.name === "fleet", onHistory = route.name === "history";
   const whole = route.name === "item" && typeof item === "function" ? item
-    : (onFleet || route.name === "stream") && typeof side === "function" ? side : null;
+    : (onFleet || route.name === "stream") && typeof side === "function" ? side
+    : route.name === "health" && typeof review === "function" ? review : null;
   const wholePane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
     <section class="col col--detail" data-testid="detail">
       {screen(under)}

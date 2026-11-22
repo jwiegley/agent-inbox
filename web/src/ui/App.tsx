@@ -33,7 +33,9 @@
 // listener that list's taker. On Health's route it draws Health's screen,
 // for the frame to place; it hands the navigation the count of the device's
 // alarms that stand, which the Health entry's badge carries; and on a paired
-// page it follows a click on the freshness line to Health.
+// page it follows a click on the freshness line to Health. And it draws the
+// router review while the entry in front names it over Health, for the
+// frame to give the detail to.
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
@@ -45,6 +47,7 @@ import type { Root } from "../core/app/nav";
 import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../core/app/routes";
 import type { HistoryState, Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
+import { reviewInFront } from "../core/health/reviewScreen";
 import { typeSizeFor } from "../core/item/answerBar";
 import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
@@ -61,6 +64,7 @@ import { Icon } from "./Icon";
 import { Nav } from "./Nav";
 import { signalOf } from "./cells";
 import { HealthScreen } from "./health/HealthScreen";
+import { ReviewScreen } from "./health/ReviewScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
@@ -476,6 +480,13 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const healthDetail = framed && shown === "health" && (
     <HealthScreen app={app} session={session} hidden={covered.value} now={now} timeZone={timeZone} push={push} />
   );
+  // The router review (S12.1), while the entry in front names it over Health
+  // (reviewInFront of core): the frame gives it the detail, in Health's
+  // place, around what is pinned under its bar. Its Back is the way back to
+  // Health, the entry it was pushed over.
+  const reviewOver = framed && session !== null && reviewInFront(shown, entry.value) && ((pinned: ComponentChildren) => (
+    <ReviewScreen session={session} hidden={covered.value} now={now} timeZone={timeZone} onBack={back} pinned={pinned} />
+  ));
   // The inspector, while its switch is on where it is offered (inspectorDrawn
   // of core). The inspected item is the one the detail shows, else the
   // stream's selected row's, by the rule that marks one row of the stream as
@@ -488,7 +499,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, signalOf(app.alarms).value.length)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}
