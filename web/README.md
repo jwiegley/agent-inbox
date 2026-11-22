@@ -1332,6 +1332,132 @@ What the handover's two files found, and what they leave:
   before them, those two run first: Playwright runs the files of one
   worker's options together, in the order of each group's first file.
 
+**Phase 2D's run, in the browser** (`e2e/phase2d.spec.ts`; `app/README.md`,
+"Phase 2D's run"; the design, section 13's W5 row). The native app's fifteen
+rows were run by hand in the Simulator; here each is a test named for its
+row, against the fixture fleet, in the four projects, and skipped where the
+run has no fleet. Each test declares its own question, so no row needs
+another: `dev-prose`'s poll of rows 1 to 6 is the native run's, Ship and
+Hold, each with its consequence, A recommended, blocking, protected, with a
+deadline two hours on and B its default. A row that ends in the History
+reads it through the History's own screen and holds the row's reason to the
+bytes that `GET /v1/history` served the page (`watch`), and then to the
+words the native run read. Where the plan's table and the native run's
+Result column differ, the Result column stands (the pre-flight ruling for
+the task). `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e --
+e2e/phase2d.spec.ts --project=<name>` runs it for one project, fourteen
+tests in some five minutes on a quiet machine and seven on a loaded one.
+
+The run of 2026-11-22, at the director's `01a6eb0`, on a gateway and a fleet
+of each run's own: `chromium-desktop` whole, in the file's order (14 passed
+in 7.0 minutes, at a load of 50 to 57), and each of the other three projects
+in two runs, rows 1 to 7 and rows 8 to 15 (7 passed each time; together 6.1
+minutes for `webkit-desktop`, 6.6 for `webkit-phone` and 6.5 for
+`chromium-phone`, at loads of 27 to 67). Each of those three had passed
+whole and in the file's order the same day, in 4.9 to 5.5 minutes, with the
+rows as they are but for one assertion added to row 13 since, that its row
+has no `!`, and a wait of row 9 given more room. `passed` below is that
+day's result.
+
+| Row | Test | What it holds | webkit-phone | chromium-phone | webkit-desktop | chromium-desktop |
+|---|---|---|---|---|---|---|
+| 1 | `row1ADeclaredProtectedPollWithADeadlineAndADefault` | the row `POLL !`, `dev-prose`, `\u00B7 hera` in the blocking run with its deadline's mark, a clock time in the attention's colour; on its screen the header `POLL ! \u00B7 dev-prose \u00B7 hera`, the status `Waiting at a prompt for {n} min \u00B7 Claude \u00B7 dev-fleet`, the response as Markdown with the ask in it, `Default by {the mark's time}: Hold \u00B7 in 1 h {n} min`, the star on A and none on B, each option's label and consequence in the Options block, Chat enabled and no Reply | passed | passed | passed | passed |
+| 2 | `row2AnAnswerIsRecordedAndReadsInTheHistory` | under a hold of 5 s, B: `Answered B \u00B7 dev-prose` with Undo, then `\u2713 Recorded` and no Undo; the pane was typed `> Hold` and no other line; one answer, B, by the path `screen`; the History's row reads `Answered B \u00B7 {n} s`, as served | passed | passed | passed | passed |
+| 3 | `row3UndoInsideTheHoldSendsNothing` | B, then Undo inside the hold: back on the poll with its options enabled, hera's hold `cancelled` for that item, and the lines typed into the pane as they were, 8 s on and again once the poll has left | passed | passed | passed | passed |
+| 4 | `row4ThePollAnsweredFromTheChatsBar` | Chat on the poll's bar opens the session's chat with the poll pinned over the composer; A on that bar: `Answered A \u00B7 dev-prose` with Undo, then `\u2713 Recorded`; the pane was typed `> Ship` and no other line, and a message of the agent's joins the chat | passed | passed | passed | passed |
+| 5 | `row5AMessageOfHisOwnAnswersThePollAsText` | a message sent in that chat: `Message to dev-prose` with Undo; after its hold the pinned poll is resolved, reads `Answered (text)`, offers no option, and Next stands; the pane was typed the message and no other line, and no answer was sent; the History's row reads `Answered (text)`, as served | passed | passed | passed | passed |
+| 6 | `row6ThePollLeavesWhenTheSessionMovesOn` | `dev-fleet later --unposted dev-prose "Never mind."`: the poll, open on screen, stays the item shown, reads `Resolved in the session` with Next and no option; nothing was written and nothing typed; the History's row reads the same, as served | passed | passed | passed | passed |
+| 7 | `row7ADeclaredChatIsBlockingUntilHeReplies` | a question with no options, declared blocking: `CHAT`, `dev-prose` in the blocking run, the `counts.badge` of a sync one more than before, and the Inbox's badge that number; the question is the chat's newest message; his message is typed into the pane, once; the chat's row is then in the rest, and a sync's `counts.badge` what it was | passed | passed | passed | passed |
+| 8 | `row8ADeclarationBesideAMenuIsOneCard` | a record declared with `--menu` and then `dev-fleet menu dev-menu`: one row for `dev-menu` among the questions, the menu's own card (`qna:`) and no `ask:` item, `POLL !` with its deadline's mark and `time-sensitive`; on its screen `Default by {the mark's time}: Permissive \u00B7 in {n} min`, the star on option 1, which the fixture menu marks itself (C8.12), and none on 2, Reply and Chat enabled; 2: `Answered 2 \u00B7 dev-menu` with Undo, then `\u2713 Recorded`, the pane reading `Using Permissive for the evaluation.`, and the one write the answer to that card | passed | passed | passed | passed |
+| 9 | `row9AMenuAnsweredInThePaneLeavesByThatLine` | `1` and Enter in the pane, the card left alone and open on screen: it stays the item shown and reads `Answered in the pane` with Next and no option; nothing was written; the History's row reads `Answered in the pane`, as served; and the row has left the stream | passed | passed | passed | passed |
+| 10 | `row10ATapInsideItsHoldAfterThePaneAnswered` | under a hold of 5 s, 2 is tapped, `Answered 2 \u00B7 dev-menu`, and once hera holds it `1` and Enter go into the pane: the strip then reads `Not sent: already answered in the pane` or the router's refusal (below); the pane reads `Using Strict (Recommended) for the evaluation.` and was typed nothing more, 8 s on | passed, the router's refusal | passed, the router's refusal | passed, the router's refusal | passed, the router's refusal |
+| 11 | `row11AHoldIsANoticeAndItsEndReadsInTheHistory` | `dev-fleet set dev-limited hold=usage limit reached`: `NOTICE`, `dev-limited`, `\u00B7 hera` in the rest, its line `usage limit reached; answer or recover it in the session.`, and a sync's `counts.badge` unchanged; its screen reads `since {time}` with Next; Chat opens `dev-limited`'s chat, and its way back returns to the notice; `hold=none` and a pass: the notice is resolved, and the History's row reads `Hold ended {time}`, as served | passed | passed | passed | passed |
+| 12 | `row12TheStewardsQuestion` | `stq:dev-steward:dev-1` reads `Q dev-1 \u00B7 blocks 1 item`; the star on A and on no other; each option's label on the bar and in the Options block, and its consequence whole in the Options block, as hera served them in the item read whole; nothing is written | passed | passed | passed | passed |
+| 13 | `row13APositronPollIsFetchedAndFetchedAgain` | the row's own read held back: `POLL`, `Positron item`, `\u00B7 hera`, with no line; the read let go: `dev-positron` and the ask; its screen under the page's title `Positron item`, with the ask and the asker; hidden, the cover and no question; shown, `GET /v1/items/{id}` is made again and the ask is back, under the same title | passed | passed | passed | passed |
+| 14 | (the iPad's row) | rows 1 and 8 assert the layout they stand in, `one` in the phone projects and `three` in the desktop ones, where the row stays in the list beside its item | `one` | `one` | `three` | `three` |
+| 15 | `row15NothingOfThePositronPollIsInAnyStore` | after row 13's flow on a poll of its own, with the text on screen: what the page keeps (`dump`) holds none of the ask, the two labels, the two consequences and `dev-positron`, and every record it keeps of the item is `withheld` | passed | passed | passed | passed |
+
+What the rows found of hera, of the fleet and of the page, and what they
+leave:
+
+- **Row 10's line is hera's race, and the run read the router's refusal
+  every time.** The native row says "as timing allows". hera drops a hold
+  when its item resolves on other evidence, and for a menu answered in its
+  pane that evidence is hera's read of the session, which it makes at the
+  first tick after a listing shows the session out of its menu. hera lists
+  its own sessions every 10 s and judges its cards every 5 s
+  (`LOCAL_PERIOD_S` of `gateway/agent_inbox/readers/catalog.py`, `TICK_S` of
+  `engine.py`), and the page holds an answer for 5 s at the most: so the
+  hold more often runs out first, and the router then refuses the tap for
+  the question that the pane has answered, `That question changed or was
+  answered locally. No input sent.`, the line the native run read for a tap
+  that races the pane (its row 9, and the coordinator's ruling there). Nine
+  runs of the row on 2026-11-22, in the four projects, read that line nine
+  times and `Not sent: already answered in the pane` never. The test takes
+  either line, notes which it read as an annotation of the test, and holds
+  what does not turn on the race: nothing of the tap reaches the pane. The
+  dropped hold's line on the strip is held by
+  `test/core/item/answerFlow.test.ts`, as the native row has its own unit
+  test stand for it.
+- **hera reads a card's session at once only after a listing showed the
+  session at its menu.** The rule that finds a menu answered in its pane
+  (C1.8's rule 7, `_transcript_watch` of `gateway/agent_inbox/withdrawal.py`)
+  reads the session when a listing shows it out of its menu after one that
+  showed it there, and otherwise once a minute. A menu answered within
+  seconds of its card's coming, before any listing showed it, was found
+  answered the better part of a minute later, in the one run that tried
+  it; answered 15 s after its card came (`LISTED_WAIT_MS`), within some
+  15 s, in every run since. Rows 9 and 10 wait that long before the pane's
+  keys.
+- **Row 9 holds the fleet's loop still while the pane is answered.** A
+  question answered in its pane leaves by whichever of hera's rules sees the
+  pane first (above, "The W2 runbook rows"), and a pass of the scanner that
+  finds no question closes the card `Question gone`. The native run's card
+  was left alone with no pass between, and read `Answered in the pane`; the
+  row asserts that line, so it stops the loop (`pauseLoop`) from the keys
+  until the card is resolved, and lets it go on in a `finally`.
+- **Chat on a question's bar is a write to the item.** For a declared poll
+  and for a notice of `dev-limited`'s, Chat is `POST /v1/items/{id}/chat`
+  in the form that types nothing and is held for nothing (C3.3; `openChat`
+  of `src/core/net/endpoints.ts`); rows 5 and 11 hold that it is the one
+  write to their item.
+- **A pinned question's Next is the one under the composer while John
+  writes.** After a message sent from the composer the pinned panel is
+  collapsed to its line, and the bottom's own Next (`chat-next`) stands for
+  it (`offersNext` of `src/core/chat/questions.ts`); row 5 takes the panel's
+  Next or that one.
+- **A declared ask that ends with a question mark is paged into the chat
+  too.** `dev-prose`'s chat lists each poll's ask as a message of the
+  agent's beside the pinned poll, and the session's scripted replies join
+  after an answer or a message, one of the three ending with a question.
+- **What the rows do not assert of the native run's Result column.** Row
+  1: how soon the row comes, and that the response is drawn by the Markdown
+  parser beyond its format and its words. Row 6: that the line comes within
+  3 s. Rows 7 and 11: the counts in the runs' headings; the badge is read
+  from a sync and, in row 7, from the navigation. Row 9: the line of a tap
+  on a stale card, since a card that reads `Answered in the pane` has no
+  option left to tap, which the row asserts; and `Question gone` for a card
+  whose tap raced its pane, which no row stages. Row 10: what the item and
+  its History row read after the tap. Row 12: that a button of the bar
+  carries no consequence. Row 13: the header's words while the page is
+  hidden. Row 14: the keys of John's own iPad, which no headless engine has.
+  Row 15: the files of the browser's profile on disk; `dump` reads the
+  database through the page.
+- **What the file types and leaves, in a project.** Nine typed operations,
+  each on a device of its own (`ownDevice`, or `pairIn` in rows 13 and 15):
+  an answer in rows 2, 3, 4, 8, 10, 13 and 15, of which row 3's is undone
+  and row 10's is never typed, and a message in rows 5 and 7. Rows 1, 6, 9,
+  11 and 12 write nothing but row 11's Chat, on the worker's own page. Four
+  lines are typed into `dev-prose`'s pane (`> Hold`, `> Ship` and the two
+  messages) and two into `dev-positron`'s (`> Retry it`, twice), each
+  awaited by `typedOnce`; `dev-menu`'s menu is answered once by hera and
+  twice in its pane. Rows 1, 3 and 6 end their poll by having the session
+  say `Never mind.`, with nothing typed. The file leaves `dev-menu` at its
+  prompt with no card, no hold on `dev-limited`, `dev-1` open and
+  unanswered, no declared question standing, `dev-prose`'s chat in the
+  stream with the session's reply to row 7's message its newest, and the
+  served bundle as it was.
+
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
 `e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
 an item as it stands and refuses an answer that carries another, so these
