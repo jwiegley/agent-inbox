@@ -37,11 +37,14 @@
 //
 // The search. The text in the field is the model's. A blank text ends the
 // search; any other is being asked for from the moment it is typed, and
-// 400 ms after the last change of its words hera is asked for them. A call
-// is given no signal, so a search John has typed past is let end, and its
-// answer changes nothing: it is another query's (search.ts). While a search
-// is on, the days are those of its results, each item once, and none while
-// it is asked for or did not come.
+// 400 ms after the last text typed hera is asked for its words. Words typed
+// again, with other blanks around them, are asked for again in the same
+// way, and what their search came to stands until hera answers. A call is
+// given no signal, so a search John has typed past is let end, and its
+// answer changes nothing: it is another query's (search.ts), or, of the
+// same words, an earlier ask's, once a later one is out. While a search is
+// on, the days are those of its results, each item once, and none while it
+// is asked for or did not come.
 //
 // What a failed call means is read in one place, the answer flow's `call`,
 // which this model is handed: it takes no client and catches no error of
@@ -55,7 +58,9 @@
 // - unsent, or dropped because the pairing ended: nothing is kept, no line
 //   is shown, and no read follows it.
 // A search's page is read the same way, by `searchLine` (search.ts), into
-// the search's own state, and is not asked again.
+// the search's own state. None is asked again by itself: a first page that
+// did not come is asked for when John types its words again, and a later
+// one at the next `more()`.
 //
 // While hera cannot be heard (`offline()`), no page is asked for: with
 // nothing held the line says so, and with rows the rows stay under the
@@ -214,6 +219,11 @@ export class HistoryModel {
   #search: HistorySearch | null = null;
   // Ends the pause before the search of the words in the field is asked for; null when none runs.
   #pause: AbortController | null = null;
+  // Counts the asks for a search's first page. Its reply is taken only while no later one is out.
+  #firstAsks = 0;
+  // The search whose later page did not come and is on its way again; null
+  // when none is. It is never a search other than the one in `#search`.
+  #again: HistorySearch | null = null;
   // Recently Answered is on.
   #recent = false;
   // What today's answers took, as the device's log last gave it.
@@ -274,18 +284,21 @@ export class HistoryModel {
 
   // The text in the search field is `text`, which is kept here and nowhere
   // else. A blank text ends the search. Any other is being asked for at
-  // once, and hera is asked for its words 400 ms after they last changed;
-  // the same words typed again, with other blanks around them, are the same
-  // search, which stands.
+  // once, and hera is asked for its words 400 ms after the last text typed,
+  // whatever it changed. The same words typed again, with other blanks
+  // around them, are therefore asked for again, and their search stands
+  // with what it has, a failure's line too, until hera answers
+  // (`searchAsking`).
   typed(text: string): void {
     const query = trimmedQuery(text);
     this.#typed = text;
     if (query === "") this.#endSearch();
-    else if (this.#search?.query !== query) {
+    else {
       this.#pause?.abort();
       const pause = new AbortController();
       this.#pause = pause;
       this.#search = searchAsking(query, this.#search);
+      if (this.#again !== this.#search) this.#again = null;
       void this.#askAfterPause(query, pause.signal);
     }
     this.#publish();
@@ -298,14 +311,19 @@ export class HistoryModel {
   }
 
   // Asks for the page after those shown: while a search is on, its next
-  // page, when it has one and none is on its way or failed; else the next
-  // page of the history, while hera is heard and no read is on its way.
+  // page, when it has one and none is on its way, and the page that did not
+  // come once more when one failed, so that `hasMore` is never a page that
+  // nothing asks for; else the next page of the history, while hera is
+  // heard and no read is on its way.
   async more(): Promise<void> {
     if (trimmedQuery(this.#typed) !== "") {
-      const search = this.#search, cursor = search?.askForNextPage() ?? null;
-      if (search === null || cursor === null) return;
+      const search = this.#search;
+      if (search === null) return;
+      const next = search.askForNextPage(), cursor = next ?? this.#failedPage(search);
+      if (cursor === null) return;
+      if (next === null) this.#again = search;
       this.#publish();
-      await this.#askSearch(search.query, cursor);
+      await this.#askSearch(search.query, cursor, next === null ? search : null);
       return;
     }
     if (this.#reading !== null || this.#next === null || this.#deps.offline()) return;
@@ -407,7 +425,7 @@ export class HistoryModel {
       today: whole ? todayLine(held, this.#durations, nowMs, zone) : null,
       footer: told === null ? null : L.reconciliation(told.discord_pages, told.app_items, told.missed_menus),
       line: unheard ?? this.#readLine,
-      loading: this.#onTheirWay > 0 || (search?.type === "found" && search.results.paging),
+      loading: this.#onTheirWay > 0 || (search?.type === "found" && search.results.paging) || this.#again !== null,
       hasMore: search === null ? this.#next !== null : search.type === "found" && search.results.next !== null,
       recent: this.#recent,
       search,
@@ -575,6 +593,17 @@ export class HistoryModel {
     this.#pause?.abort();
     this.#pause = null;
     this.#search = null;
+    this.#again = null;
+  }
+
+  // The cursor of the page of `search` that did not come, when its line
+  // stands and the page is not on its way again; null otherwise. The
+  // search's own state asks for no page after one that failed until one
+  // comes at that cursor (search.ts): this is the ask that lets one come.
+  #failedPage(search: HistorySearch): string | null {
+    const phase = search.phase;
+    if (phase.type !== "found" || phase.results.pageLine === null || this.#again === search) return null;
+    return phase.results.next;
   }
 
   // Waits out the search's pause, and then asks hera for the first page of
@@ -592,27 +621,36 @@ export class HistoryModel {
   }
 
   // One page of `query` from hera, the one after `cursor`, null for the
-  // first. It ends in the search's state, which takes it only as the page
-  // its own query waits for (search.ts): the page, or the line that says
-  // why there is none. A reply is kept only in the epoch its call began in,
-  // and of a call that was never sent, or whose pairing has ended, nothing
-  // is shown. It never rejects: a fault is handed on.
-  async #askSearch(query: string, cursor: string | null): Promise<void> {
-    const epoch = this.#epoch;
+  // first; `again` is the search whose page that did not come this asks for
+  // once more, null for any other ask. It ends in the search's state, which
+  // takes it only as the page its own query waits for (search.ts): the
+  // page, or the line that says why there is none. A reply is kept only in
+  // the epoch its call began in; a first page's only while no later ask for
+  // a first page is out, so that an ask that is lost late takes nothing
+  // away that the same words, asked again, have found since; and of a call
+  // that was never sent, or whose pairing has ended, nothing is shown.
+  // Whatever came, the page asked for again is on its way no longer. It
+  // never rejects: a fault is handed on.
+  async #askSearch(query: string, cursor: string | null, again: HistorySearch | null = null): Promise<void> {
+    const epoch = this.#epoch, firstAsk = cursor === null ? (this.#firstAsks += 1) : null;
+    let changed = false;
     try {
       const reply = await this.#deps.call(() => history(cursor === null ? { q: query, limit: SEARCH_LIMIT } : { q: query, limit: SEARCH_LIMIT, cursor }));
       const search = this.#search;
-      if (this.#epoch !== epoch || search === null) return;
-      if (reply.type === "accepted") search.took(reply.value, query, cursor);
-      else {
-        const line = searchLine(reply, () => this.#deps.offlineLine());
-        if (line === null) return;
-        search.missed(line, query, cursor);
+      if (this.#epoch === epoch && search !== null && (firstAsk === null || firstAsk === this.#firstAsks)) {
+        const line = reply.type === "accepted" ? null : searchLine(reply, () => this.#deps.offlineLine());
+        if (reply.type === "accepted") search.took(reply.value, query, cursor);
+        else if (line !== null) search.missed(line, query, cursor);
+        changed = reply.type === "accepted" || line !== null;
       }
-      this.#publish();
     } catch (error) {
       this.#fault(error);
     }
+    if (again !== null && this.#again === again) {
+      this.#again = null;
+      changed = true;
+    }
+    if (changed) this.#publish();
   }
 }
 

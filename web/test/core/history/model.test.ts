@@ -474,10 +474,12 @@ describe("the history's model, this client's own cases", () => {
     b.model.typed("zebr");
     await b.clock.advance(400);
     expect(view(b).search).toEqual({ type: "failed", line: OFFLINE_LINE });
-    // The same words typed again, with blanks around them, are the same search: nothing is asked.
+    // The same words typed again, with other blanks around them, are asked for again: what the search came to stands until hera answers.
+    b.f.on("GET", HISTORY, page([raw("history-decision")], null));
     b.model.typed("zebr ");
+    expect([view(b).search, view(b).typed, searches(b).length]).toEqual([{ type: "failed", line: OFFLINE_LINE }, "zebr ", 2]);
     await b.clock.advance(400);
-    expect([searches(b).length, view(b).search?.type, view(b).typed]).toEqual([2, "failed", "zebr "]);
+    expect([searches(b), view(b).search?.type, ids(b)]).toEqual([["q=zeb&limit=200", "q=zebr&limit=200", "q=zebr&limit=200"], "found", [DECISION]]);
     // A blank text ends the search, and the pages show again.
     b.model.typed("  ");
     expect([view(b).search, ids(b)]).toEqual([null, [ANSWERED, DECISION, READ]]);
@@ -513,6 +515,102 @@ describe("the history's model, this client's own cases", () => {
     held.open();
     await more;
     expect([view(b).loading, ids(b).length]).toEqual([false, 2]);
+  });
+
+  it("every text typed begins the pause anew, one that changes only blanks too, and what was found stands while its words are asked again", async () => {
+    const b = await shown();
+    b.f.on("GET", HISTORY, page([raw("history-decision")], null));
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    expect([searches(b).length, ids(b)]).toEqual([1, [DECISION]]);
+    b.f.on("GET", HISTORY, page([raw("history-noise")], null));
+    b.model.typed("zeb "); await b.clock.advance(399); b.model.typed(" zeb "); await b.clock.advance(399);
+    expect([searches(b).length, view(b).search?.type, ids(b), view(b).typed]).toEqual([1, "found", [DECISION], " zeb "]);
+    await b.clock.advance(1);
+    expect([searches(b), view(b).search?.type, ids(b)]).toEqual([["q=zeb&limit=200", "q=zeb&limit=200"], "found", ["page:ccddeeff00112233445566778899aabb"]]);
+  });
+
+  it("of two asks for the same words, the reply of the earlier one changes nothing once the later one is out", async () => {
+    const b = await shown(), replies: ((answer: Scripted) => void)[] = [];
+    b.f.on("GET", HISTORY, () => new Promise<Scripted>((resolve) => {
+      replies.push(resolve);
+    }));
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    b.model.typed("zeb ");
+    await b.clock.advance(400);
+    expect(searches(b)).toEqual(["q=zeb&limit=200", "q=zeb&limit=200"]);
+    replies[1]!(page([raw("history-decision")], null));
+    await settle();
+    expect([view(b).search?.type, ids(b)]).toEqual(["found", [DECISION]]);
+    // The first ask is lost only now: what the second found is not taken away for it.
+    replies[0]!({ fail: true });
+    await settle();
+    expect([view(b).search?.type, ids(b)]).toEqual(["found", [DECISION]]);
+  });
+
+  it("a search's later page that did not come is asked for again by more(), one ask at a time, and the page that comes ends its line", async () => {
+    const b = await shown();
+    const pageLine = (): string | null | undefined => {
+      const search = view(b).search;
+      return search?.type === "found" ? search.results.pageLine : undefined;
+    };
+    script(b.f, { "q=zeb&limit=200": page([raw("history-decision")], "s1"), "q=zeb&limit=200&cursor=s1": { fail: true } });
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    await b.model.more();
+    expect([pageLine(), view(b).hasMore, view(b).loading, ids(b)]).toEqual([OFFLINE_LINE, true, false, [DECISION]]);
+    // Asked again, hera refuses it: her line stands in the other's place, and the page can still be asked for.
+    script(b.f, { "q=zeb&limit=200&cursor=s1": { status: 403, json: refusal("forbidden", "Not allowed.") } });
+    await b.model.more();
+    expect([pageLine(), view(b).hasMore, view(b).loading, ids(b)]).toEqual(["Not allowed.", true, false, [DECISION]]);
+    expect(searches(b)).toEqual(["q=zeb&limit=200", "q=zeb&limit=200&cursor=s1", "q=zeb&limit=200&cursor=s1"]);
+    // While the page is on its way again, it is not asked for a second time.
+    const held = gate(b.f, page([raw("history-noise")], null));
+    const again = b.model.more();
+    await settle();
+    expect([view(b).loading, view(b).hasMore, pageLine(), searches(b).length]).toEqual([true, true, "Not allowed.", 4]);
+    await b.model.more();
+    expect(searches(b)).toHaveLength(4);
+    held.open();
+    await again;
+    expect([pageLine(), view(b).hasMore, view(b).loading, ids(b)]).toEqual([null, false, false, [DECISION, "page:ccddeeff00112233445566778899aabb"]]);
+    expect(searches(b).at(-1)).toBe("q=zeb&limit=200&cursor=s1");
+  });
+
+  it("a later page asked for again is on its way no longer once the search ends, the words change or a purge comes", async () => {
+    const lostPage = async (): Promise<{ b: Bench; open: () => void; again: Promise<void> }> => {
+      const b = await shown();
+      script(b.f, { "q=zeb&limit=200": page([raw("history-decision")], "s1"), "q=zeb&limit=200&cursor=s1": { fail: true } });
+      b.model.typed("zeb");
+      await b.clock.advance(400);
+      await b.model.more();
+      const held = gate(b.f, page([raw("history-noise")], null)), again = b.model.more();
+      await settle();
+      expect(view(b).loading).toBe(true);
+      return { b, open: held.open, again };
+    };
+    // A blank text ends the search: the page that comes after it is kept of nothing.
+    const ended = await lostPage();
+    ended.b.model.typed("");
+    expect([view(ended.b).loading, view(ended.b).search]).toEqual([false, null]);
+    ended.open();
+    await ended.again;
+    expect([view(ended.b).loading, view(ended.b).search, ids(ended.b)]).toEqual([false, null, [ANSWERED, DECISION, READ]]);
+    // Other words: theirs is the search now, and the old page is no page of it.
+    const changed = await lostPage();
+    changed.b.model.typed("zebr");
+    expect([view(changed.b).loading, view(changed.b).search]).toEqual([false, { type: "asking" }]);
+    changed.open();
+    await changed.again;
+    expect([view(changed.b).loading, view(changed.b).search, ids(changed.b)]).toEqual([false, { type: "asking" }, []]);
+    // A purge: nothing is on its way, and nothing is kept.
+    const purged = await lostPage();
+    purged.b.model.forget();
+    expect([view(purged.b).loading, view(purged.b).search]).toEqual([false, null]);
+    purged.open();
+    await purged.again;
+    expect([view(purged.b).loading, view(purged.b).search, view(purged.b).days]).toEqual([false, null, []]);
   });
 
   it("the screen that goes takes the search that waited with it", async () => {
