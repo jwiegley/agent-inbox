@@ -6,9 +6,14 @@
 // the worker's registration, over a stand-in for the browser's container;
 // and what the page hears as John's input, over a stand-in for the document;
 // and whether the window is an installed app's, over stand-ins for the
-// window and the browser.
+// window and the browser. And the browser's side of updates, of web push and
+// of the app badge (the design, 9.3 and 10.2): the page's service worker
+// over stand-ins for its registration, its workers and its container, with
+// the test's clock for the one wait; push over a stand-in for the window;
+// the badge over one for the browser; and what the page hears of its worker.
 import { describe, expect, it } from "vitest";
-import { browserChannel, browserLocks, copyText, installedWindow, registerWorker, watchInput } from "../src/ports";
+import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, hearWorker, installedWindow, keepRegistration, registerWorker, watchInput } from "../src/ports";
+import { TestClock, settle } from "./support/clock";
 import { readText } from "./support/node";
 
 // What the adapter asked of the manager, in order.
@@ -233,5 +238,572 @@ describe("an installed app's window (9.1)", () => {
     for (const other of [false, "yes", 1, null, undefined]) expect(installedWindow(win(false), { standalone: other }), String(other)).toBe(false);
     // A window that answers no media query is a tab.
     expect(installedWindow({}, {})).toBe(false);
+  });
+});
+
+// A worker of a registration: its state, what it was posted, and its
+// listeners for a change of state, which `become` tells.
+function swWorker(state: string): { state: string; posted: unknown[]; listening: () => number; become: (next: string) => void;
+  postMessage: (message: unknown) => void; addEventListener: (type: string, listener: () => void) => void; removeEventListener: (type: string, listener: () => void) => void } {
+  const listeners = new Set<() => void>();
+  const worker = {
+    state, posted: [] as unknown[], listening: () => listeners.size,
+    become: (next: string): void => { worker.state = next; for (const listener of [...listeners]) listener(); },
+    postMessage: (message: unknown): void => { worker.posted.push(message); },
+    addEventListener: (type: string, listener: () => void): void => { if (type === "statechange") listeners.add(listener); },
+    removeEventListener: (type: string, listener: () => void): void => { if (type === "statechange") listeners.delete(listener); },
+  };
+  return worker;
+}
+type SwWorker = ReturnType<typeof swWorker>;
+
+// A registration: its three workers, how often it was asked to look for an
+// update, and `find`, which makes `worker` the installing one, or leaves
+// none installing, and says so as the browser does, by `updatefound`.
+function swRegistration(parts: { waiting?: SwWorker; installing?: SwWorker; active?: SwWorker } = {}): { waiting: SwWorker | null; installing: SwWorker | null; active: SwWorker | null; updates: number;
+  update: () => Promise<void>; find: (worker: SwWorker | null) => void; addEventListener: (type: string, listener: () => void) => void; removeEventListener: (type: string, listener: () => void) => void } {
+  const listeners = new Set<() => void>();
+  const registration = {
+    waiting: parts.waiting ?? null, installing: parts.installing ?? null, active: parts.active ?? null, updates: 0,
+    update: async (): Promise<void> => { registration.updates += 1; },
+    find: (worker: SwWorker | null): void => { registration.installing = worker; for (const listener of [...listeners]) listener(); },
+    addEventListener: (type: string, listener: () => void): void => { if (type === "updatefound") listeners.add(listener); },
+    removeEventListener: (type: string, listener: () => void): void => { if (type === "updatefound") listeners.delete(listener); },
+  };
+  return registration;
+}
+
+// The browser's container of service workers: its listeners by the event's
+// type, and `fire`, which tells those of one type. `events` is the container
+// as the ports take it.
+function swContainer(): { listening: (type: string) => number; fire: (type: string, event?: { data: unknown }) => void; events: Parameters<typeof hearWorker>[1] } {
+  const listeners = new Map<string, Set<(event: { data: unknown }) => void>>();
+  const events = {
+    addEventListener: (type: string, listener: (event: { data: unknown }) => void): void => { listeners.set(type, new Set([...(listeners.get(type) ?? []), listener])); },
+    removeEventListener: (type: string, listener: (event: { data: unknown }) => void): void => { listeners.get(type)?.delete(listener); },
+  };
+  return {
+    listening: (type) => listeners.get(type)?.size ?? 0,
+    fire: (type, event = { data: undefined }) => { for (const listener of [...(listeners.get(type) ?? [])]) listener(event); },
+    events: events as unknown as Parameters<typeof hearWorker>[1],
+  };
+}
+
+describe("the page's service worker as a port (9.3)", () => {
+  // A port over `registration`, resolved, with the clock and the container it was made over.
+  async function ported(registration: ReturnType<typeof swRegistration> | null): Promise<{ port: NonNullable<ReturnType<typeof browserWorker>>; clock: TestClock; container: ReturnType<typeof swContainer> }> {
+    const clock = new TestClock(), container = swContainer();
+    const port = browserWorker(Promise.resolve(registration), clock, container.events);
+    if (port === null) throw new Error("a container was handed in");
+    await settle();
+    return { port, clock, container };
+  }
+
+  it("aBrowserWithoutAServiceWorkerHasNoPort", () => {
+    expect(browserWorker(Promise.resolve(swRegistration()), new TestClock(), undefined)).toBeNull();
+  });
+
+  it("updateIsTheRegistrationsOwnAndNothingWhereNoneWasMade", async () => {
+    const registration = swRegistration({ active: swWorker("activated") });
+    const { port } = await ported(registration);
+    expect(await port.update()).toBeUndefined();
+    await port.update();
+    expect(registration.updates).toBe(2);
+    // A registration that failed is null: there is nothing to ask, and nothing rejects.
+    expect(await (await ported(null)).port.update()).toBeUndefined();
+    // What the browser rejects a look with is the caller's to drop.
+    const failing = swRegistration();
+    failing.update = () => Promise.reject(new TypeError("offline"));
+    await expect((await ported(failing)).port.update()).rejects.toThrow("offline");
+  });
+
+  it("aWorkerWaitsWhereTheRegistrationHoldsOneAsItReadsNow", async () => {
+    const registration = swRegistration({ active: swWorker("activated") });
+    const clock = new TestClock();
+    const port = browserWorker(Promise.resolve(registration), clock, swContainer().events);
+    registration.waiting = swWorker("installed");
+    // Until the registration is known, none waits.
+    expect(port?.waiting()).toBe(false);
+    await settle();
+    expect(port?.waiting()).toBe(true);
+    registration.waiting = null;
+    expect(port?.waiting()).toBe(false);
+    expect((await ported(null)).port.waiting()).toBe(false);
+  });
+
+  it("theWaitingWorkerIsToldToTakeOverAndTheWaitEndsOnceItIsActive", async () => {
+    const waiting = swWorker("installed");
+    const { port, clock } = await ported(swRegistration({ waiting, active: swWorker("activated") }));
+    let over = false;
+    const taken = port.activateWaiting().then(() => { over = true; });
+    expect(waiting.posted).toEqual([{ t: "skipWaiting" }]);
+    expect([clock.pending, waiting.listening()]).toEqual([1, 1]);
+    waiting.become("activating");
+    await settle();
+    expect(over).toBe(false);
+    waiting.become("activated");
+    await taken;
+    // Nothing is left behind: neither the timer nor the listener.
+    expect([over, clock.pending, waiting.listening()]).toEqual([true, 0, 0]);
+  });
+
+  it("theWaitForATakeoverEndsAfterFiveSecondsAtTheLatest", async () => {
+    const waiting = swWorker("installed");
+    const { port, clock } = await ported(swRegistration({ waiting, active: swWorker("activated") }));
+    let over = false;
+    const taken = port.activateWaiting().then(() => { over = true; });
+    // A worker that became redundant never takes over: the wait is the timer's.
+    waiting.become("redundant");
+    await clock.advance(4_999);
+    expect([over, clock.pending]).toEqual([false, 1]);
+    await clock.advance(1);
+    await taken;
+    expect([over, clock.pending, waiting.listening()]).toEqual([true, 0, 0]);
+    expect(waiting.posted).toEqual([{ t: "skipWaiting" }]);
+  });
+
+  it("withNoWorkerWaitingATakeoverIsOverAtOnceAndNothingIsPosted", async () => {
+    const active = swWorker("activated"), installing = swWorker("installing");
+    const { port, clock } = await ported(swRegistration({ active, installing }));
+    await port.activateWaiting();
+    expect([active.posted, installing.posted, clock.pending]).toEqual([[], [], 0]);
+    const none = await ported(null);
+    await none.port.activateWaiting();
+    expect(none.clock.pending).toBe(0);
+    // Nor before the registration is known.
+    const waiting = swWorker("installed"), clockToo = new TestClock();
+    await browserWorker(Promise.resolve(swRegistration({ waiting })), clockToo, swContainer().events)?.activateWaiting();
+    expect([waiting.posted, clockToo.pending]).toEqual([[], 0]);
+  });
+
+  it("aWorkerTheRegistrationFoundIsToldOnceItHasInstalledWhileAnotherIsActive", async () => {
+    const registration = swRegistration({ active: swWorker("activated") });
+    const { port } = await ported(registration);
+    let told = 0;
+    const end = port.onWaiting(() => { told += 1; });
+    await settle();
+    // None waited at the start.
+    expect(told).toBe(0);
+    const found = swWorker("installing");
+    registration.find(found);
+    expect(told).toBe(0);
+    found.become("installed");
+    expect(told).toBe(1);
+    // Its later states are no second moment.
+    found.become("activating");
+    found.become("activated");
+    expect(told).toBe(1);
+    // A second worker found is told in its turn, and to every listener.
+    let also = 0;
+    const endAlso = port.onWaiting(() => { also += 1; });
+    await settle();
+    const next = swWorker("installing");
+    registration.find(next);
+    next.become("installed");
+    expect([told, also]).toEqual([2, 1]);
+    // A worker whose install failed never waits.
+    const failed = swWorker("installing");
+    registration.find(failed);
+    failed.become("redundant");
+    expect([told, also]).toEqual([2, 1]);
+    // No worker is listened to once its install is over, either way.
+    expect([found.listening(), next.listening(), failed.listening()]).toEqual([0, 0, 0]);
+    // An ended subscription hears nothing more, and ends by itself.
+    end();
+    const last = swWorker("installing");
+    registration.find(last);
+    last.become("installed");
+    expect([told, also]).toEqual([2, 2]);
+    endAlso();
+  });
+
+  it("thePagesFirstWorkerInstallsWithNoneActiveAndIsNoMoment", async () => {
+    const first = swWorker("installing");
+    const registration = swRegistration({ installing: first });
+    const { port } = await ported(registration);
+    let told = 0;
+    port.onWaiting(() => { told += 1; });
+    await settle();
+    first.become("installed");
+    first.become("activating");
+    expect(told).toBe(0);
+  });
+
+  // The registration may be known only after the browser said `updatefound`:
+  // the worker that installs then is followed all the same, and once.
+  it("aWorkerAlreadyInstallingWhenTheRegistrationIsKnownIsFollowedOnce", async () => {
+    const installing = swWorker("installing");
+    const registration = swRegistration({ installing, active: swWorker("activated") });
+    const { port } = await ported(registration);
+    let told = 0;
+    port.onWaiting(() => { told += 1; });
+    await settle();
+    registration.find(installing);
+    expect(installing.listening()).toBe(1);
+    installing.become("installed");
+    expect(told).toBe(1);
+    // An `updatefound` with no worker installing changes nothing.
+    registration.find(null);
+    expect(told).toBe(1);
+  });
+
+  it("aWorkerThatAlreadyWaitsIsToldOnceAtTheStart", async () => {
+    const registration = swRegistration({ waiting: swWorker("installed"), active: swWorker("activated") });
+    const clock = new TestClock();
+    const port = browserWorker(Promise.resolve(registration), clock, swContainer().events);
+    if (port === null) throw new Error("a container was handed in");
+    let told = 0, never = 0;
+    port.onWaiting(() => { told += 1; });
+    // A subscription ended before the registration is known hears nothing.
+    port.onWaiting(() => { never += 1; })();
+    expect(told).toBe(0);
+    await settle();
+    expect([told, never]).toEqual([1, 0]);
+    await settle();
+    expect(told).toBe(1);
+    // A listener that comes later is told of the worker that waits, once, and the first is not told again.
+    let late = 0;
+    port.onWaiting(() => { late += 1; });
+    await settle();
+    expect([told, late]).toEqual([1, 1]);
+    // With none waiting, and with no registration, the start tells nothing.
+    for (const other of [swRegistration({ active: swWorker("activated") }), null]) {
+      const quiet = await ported(other);
+      quiet.port.onWaiting(() => { never += 1; });
+      await settle();
+    }
+    expect(never).toBe(0);
+  });
+
+  it("aChangeOfControllerIsTheContainersOwnEvent", async () => {
+    const { port, container } = await ported(swRegistration());
+    let changed = 0;
+    const end = port.onControllerChange(() => { changed += 1; });
+    expect(container.listening("controllerchange")).toBe(1);
+    container.fire("controllerchange");
+    container.fire("message", { data: { t: "open", path: "/stream" } });
+    expect(changed).toBe(1);
+    end();
+    container.fire("controllerchange");
+    expect([changed, container.listening("controllerchange")]).toEqual([1, 0]);
+  });
+
+  it("aRegistrationThatRejectsIsNoRegistration", async () => {
+    const clock = new TestClock();
+    const port = browserWorker(Promise.reject(new DOMException("refused", "SecurityError")), clock, swContainer().events);
+    if (port === null) throw new Error("a container was handed in");
+    let told = 0;
+    port.onWaiting(() => { told += 1; });
+    await settle();
+    expect([port.waiting(), told]).toEqual([false, 0]);
+    await port.update();
+    await port.activateWaiting();
+  });
+});
+
+describe("the worker's registration, kept (9.3)", () => {
+  it("theRegistrationTheBrowserMadeIsKeptAndTheContainerRegistersAsBefore", async () => {
+    const made = swRegistration(), asked: unknown[] = [];
+    const kept = keepRegistration({ register: async (url, options) => { asked.push([url, options]); return made; } });
+    let known: unknown = "pending";
+    void kept.registration.then((registration) => { known = registration; });
+    await settle();
+    // Nothing is registered by keeping: the page's start registers, through the container handed back.
+    expect([asked, known]).toEqual([[], "pending"]);
+    const reported: string[] = [];
+    expect(await registerWorker(kept.container, "/sw.js", (line) => { reported.push(line); })).toBeUndefined();
+    expect(asked).toEqual([["/sw.js", { scope: "/" }]]);
+    expect(await kept.registration).toBe(made);
+    expect(reported).toEqual([]);
+  });
+
+  it("aRegistrationThatFailsIsKeptAsNoneAndStillReportedOnce", async () => {
+    const failures: readonly (() => Promise<never>)[] = [
+      () => Promise.reject(new DOMException("The script at http://127.0.0.1:8443/sw.js could not be read.", "SecurityError")),
+      // A container that throws where it should reject.
+      () => { throw new DOMException("no worker here", "SecurityError"); },
+    ];
+    for (const register of failures) {
+      const kept = keepRegistration({ register });
+      const reported: string[] = [];
+      await registerWorker(kept.container, "/sw.js", (line) => { reported.push(line); });
+      expect(await kept.registration).toBeNull();
+      expect(reported).toEqual(["worker not registered: SecurityError"]);
+    }
+  });
+});
+
+describe("what the page hears of its worker (10.2)", () => {
+  it("eachMessageOfTheWorkerIsHandedOnAsItCameUntilTheListeningEnds", () => {
+    const container = swContainer();
+    const heard: unknown[] = [];
+    const end = hearWorker((data) => { heard.push(data); }, container.events);
+    expect(container.listening("message")).toBe(1);
+    const open = { t: "open", path: "/item/0123456789abcdef" };
+    container.fire("message", { data: open });
+    container.fire("message", { data: "anything at all" });
+    // No other event of the container is a message.
+    container.fire("controllerchange");
+    expect(heard).toEqual([open, "anything at all"]);
+    expect(heard[0]).toBe(open);
+    end();
+    container.fire("message", { data: open });
+    expect([heard.length, container.listening("message")]).toEqual([2, 0]);
+  });
+
+  it("aBrowserWithoutAServiceWorkerHearsNothing", () => {
+    hearWorker(() => { throw new Error("nothing is heard"); }, undefined)();
+  });
+});
+
+// 65 bytes, as a point has, whose base64url is `-_` 43 times and `8`: the two letters that base64url has of its own.
+const POINT = Uint8Array.from({ length: 65 }, (_, at) => [0xfb, 0xff, 0xbf][at % 3]!);
+const POINT_B64URL = "-_".repeat(43) + "8";
+// The 16 bytes of a secret, all ones, and their base64url.
+const SECRET = new Uint8Array(16).fill(0xff), SECRET_B64URL = "_".repeat(21) + "w";
+
+// A subscription of the browser's: its address, its two keys and the key it
+// was made under, as bytes, and how often it was ended.
+interface PushSubscriptionFake { endpoint: string; ended: number; options?: { applicationServerKey: ArrayBuffer | null } | undefined;
+  getKey: (name: "p256dh" | "auth") => ArrayBuffer | null; unsubscribe: () => Promise<boolean> }
+function pushSubscription(endpoint: string, serverKey: Uint8Array<ArrayBuffer> | null): PushSubscriptionFake {
+  const subscription: PushSubscriptionFake = {
+    endpoint, ended: 0, options: { applicationServerKey: serverKey === null ? null : serverKey.buffer },
+    getKey: (name) => (name === "p256dh" ? POINT : SECRET).buffer,
+    unsubscribe: async () => { subscription.ended += 1; return true; },
+  };
+  return subscription;
+}
+
+// A window as push reads it: the browser's own words for what it is, a
+// registration that is ready, whose push manager holds `held` and records
+// each subscription asked for, and the notifications' permission.
+function pushWindow(over: { userAgent?: string; platform?: string; maxTouchPoints?: number; standalone?: boolean; displayStandalone?: boolean; permission?: "default" | "granted" | "denied";
+  answer?: "default" | "granted" | "denied"; held?: PushSubscriptionFake | null } = {}) {
+  const state = { held: over.held ?? null, asked: [] as { userVisibleOnly: boolean; applicationServerKey: Uint8Array<ArrayBuffer> }[], prompts: 0, readies: 0 };
+  const manager = {
+    getSubscription: async (): Promise<PushSubscriptionFake | null> => state.held,
+    subscribe: async (options: { userVisibleOnly: boolean; applicationServerKey: Uint8Array<ArrayBuffer> }): Promise<PushSubscriptionFake> => {
+      state.asked.push(options);
+      state.held = pushSubscription("https://web.push.apple.com/QOb4nHHPe7w", options.applicationServerKey);
+      return state.held;
+    },
+  };
+  const serviceWorker = { get ready(): Promise<{ pushManager: typeof manager }> { state.readies += 1; return Promise.resolve({ pushManager: manager }); } };
+  const win = {
+    navigator: { userAgent: over.userAgent ?? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", platform: over.platform ?? "MacIntel",
+      maxTouchPoints: over.maxTouchPoints ?? 0, standalone: over.standalone, serviceWorker },
+    matchMedia: (query: string): { matches: boolean } => ({ matches: query === "(display-mode: standalone)" && over.displayStandalone === true }),
+    PushManager: function PushManager(): void {},
+    Notification: { permission: over.permission ?? "default", requestPermission: async (): Promise<"default" | "granted" | "denied"> => { state.prompts += 1; return over.answer ?? "granted"; } },
+  };
+  return { win, state };
+}
+
+// hera's VAPID key as C7.10 serves it: 87 characters, the 65 bytes of a point in base64url.
+const SERVER_KEY = "BA" + "-_".repeat(42) + "8";
+
+describe("web push as a port (10.2)", () => {
+  // The port over `win`, which a test hands whole or with parts taken out.
+  function pushOf(win: Parameters<typeof browserPush>[0]): NonNullable<ReturnType<typeof browserPush>> {
+    const port = browserPush(win);
+    if (port === null) throw new Error("a window with a navigator was handed in");
+    return port;
+  }
+
+  it("whereThereIsNoNavigatorThereIsNoPort", () => {
+    // Node has no window: the port's own default is none.
+    expect(browserPush()).toBeNull();
+    expect(browserPush(undefined)).toBeNull();
+    expect(browserPush({})).toBeNull();
+  });
+
+  it("pushIsSupportedWhereAServiceWorkerAPushManagerAndNotificationsAllExist", () => {
+    const { win } = pushWindow();
+    expect(pushOf(win).supported).toBe(true);
+    expect(pushOf({ ...win, PushManager: undefined }).supported).toBe(false);
+    expect(pushOf({ ...win, Notification: undefined }).supported).toBe(false);
+    expect(pushOf({ ...win, navigator: { ...win.navigator, serviceWorker: undefined } }).supported).toBe(false);
+  });
+
+  it("iosIsAnIPhonesAnIPodsOrAnIPadsAgentOrAMacWithMoreThanOneTouchPoint", () => {
+    const agents: readonly (readonly [string, string, number, boolean])[] = [
+      ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPhone", 5, true],
+      ["Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1", "iPod", 5, true],
+      ["Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPad", 5, true],
+      // An iPad that says it is a Mac: its platform is the Mac's, and it has touch points.
+      ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 5, true],
+      ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 2, true],
+      // A Mac: no touch point, or the one a trackpad may report.
+      ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 0, false],
+      ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 1, false],
+      // A touch screen that is no Apple device.
+      ["Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36", "Linux armv81", 5, false],
+      ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36", "Win32", 10, false],
+    ];
+    for (const [userAgent, platform, maxTouchPoints, ios] of agents) expect(pushOf(pushWindow({ userAgent, platform, maxTouchPoints }).win).ios, platform + " " + maxTouchPoints).toBe(ios);
+  });
+
+  it("standaloneIsTheInstalledWindowsWordByItsDisplayModeOrIosOwn", () => {
+    expect(pushOf(pushWindow().win).standalone).toBe(false);
+    expect(pushOf(pushWindow({ displayStandalone: true }).win).standalone).toBe(true);
+    expect(pushOf(pushWindow({ standalone: true }).win).standalone).toBe(true);
+    // A window that answers no media query is a tab.
+    expect(pushOf({ ...pushWindow().win, matchMedia: undefined }).standalone).toBe(false);
+  });
+
+  it("thePermissionAndItsAskingAreTheNotificationsOwn", async () => {
+    for (const permission of ["default", "granted", "denied"] as const) expect(pushOf(pushWindow({ permission }).win).permission()).toBe(permission);
+    const { win, state } = pushWindow({ answer: "denied" });
+    const port = pushOf(win);
+    // The permission is read at each asking, as it then stands.
+    win.Notification.permission = "granted";
+    expect(port.permission()).toBe("granted");
+    // The prompt is the browser's, asked in the call itself, with nothing awaited before it: the tap's own (10.2).
+    const asked = port.requestPermission();
+    expect(state.prompts).toBe(1);
+    expect(await asked).toBe("denied");
+    // A browser without notifications was asked nothing, and can be asked nothing.
+    const none = pushOf({ ...win, Notification: undefined });
+    expect([none.permission(), await none.requestPermission()]).toEqual(["default", "default"]);
+  });
+
+  it("aSubscriptionIsReadAsItsAddressItsTwoKeysAndTheKeyItWasMadeUnderInBase64Url", async () => {
+    const { win } = pushWindow({ held: pushSubscription("https://web.push.apple.com/QOb4nHHPe7w", POINT) });
+    expect(await pushOf(win).current()).toEqual({ endpoint: "https://web.push.apple.com/QOb4nHHPe7w", p256dh: POINT_B64URL, auth: SECRET_B64URL, serverKey: POINT_B64URL });
+    // A browser that does not say which key a subscription was made under: null, by either way of not saying.
+    const unnamed = pushSubscription("https://fcm.googleapis.com/fcm/send/c1", null);
+    expect((await pushOf(pushWindow({ held: unnamed }).win).current())?.serverKey).toBeNull();
+    expect((await pushOf(pushWindow({ held: { ...unnamed, options: undefined } }).win).current())?.serverKey).toBeNull();
+    // A key the browser does not give reads as no bytes, which hera refuses as it refuses any key out of form.
+    expect(await pushOf(pushWindow({ held: { ...unnamed, getKey: () => null } }).win).current()).toEqual({ endpoint: "https://fcm.googleapis.com/fcm/send/c1", p256dh: "", auth: "", serverKey: null });
+    // No subscription is null.
+    expect(await pushOf(pushWindow().win).current()).toBeNull();
+  });
+
+  it("subscribingAsksTheReadyRegistrationsPushManagerUnderTheKeys65Bytes", async () => {
+    const { win, state } = pushWindow();
+    const made = await pushOf(win).subscribe(SERVER_KEY);
+    expect(state.asked).toHaveLength(1);
+    expect(Object.keys(state.asked[0]!).sort()).toEqual(["applicationServerKey", "userVisibleOnly"]);
+    expect(state.asked[0]!.userVisibleOnly).toBe(true);
+    const bytes = state.asked[0]!.applicationServerKey;
+    expect([bytes.length, bytes[0], bytes[1], bytes[2], bytes[64]]).toEqual([65, 0x04, 0x0f, 0xbf, 0xff]);
+    // What comes back is the new subscription, read as any is: made under the very key that was handed in.
+    expect(made).toEqual({ endpoint: "https://web.push.apple.com/QOb4nHHPe7w", p256dh: POINT_B64URL, auth: SECRET_B64URL, serverKey: SERVER_KEY });
+    expect(await pushOf(win).current()).toEqual(made);
+    // A key that is no base64url is asked of no browser.
+    await expect(pushOf(win).subscribe("not a key!")).rejects.toThrow(RangeError);
+    expect(state.asked).toHaveLength(1);
+  });
+
+  it("unsubscribingEndsTheSubscriptionTheBrowserHoldsAndIsNothingWhereItHoldsNone", async () => {
+    const held = pushSubscription("https://web.push.apple.com/QOb4nHHPe7w", null);
+    expect(await pushOf(pushWindow({ held }).win).unsubscribe()).toBeUndefined();
+    expect(held.ended).toBe(1);
+    expect(await pushOf(pushWindow().win).unsubscribe()).toBeUndefined();
+  });
+
+  // A browser where push is not supported holds no subscription, and its
+  // registration is never waited for: the app ends "the browser's
+  // subscription" at a pairing's commit whatever the browser is.
+  it("aBrowserWithoutPushHoldsNoSubscriptionAndItsRegistrationIsNeverAskedFor", async () => {
+    const { win, state } = pushWindow({ held: pushSubscription("https://web.push.apple.com/QOb4nHHPe7w", null) });
+    for (const without of [{ ...win, PushManager: undefined }, { ...win, Notification: undefined }, { ...win, navigator: { ...win.navigator, serviceWorker: undefined } }]) {
+      const port = pushOf(without);
+      expect(await port.current()).toBeNull();
+      expect(await port.unsubscribe()).toBeUndefined();
+      await expect(port.subscribe(SERVER_KEY)).rejects.toThrow("push is not supported");
+    }
+    expect([state.readies, state.asked, state.held?.ended]).toEqual([0, [], 0]);
+  });
+});
+
+describe("the app badge as a port (section 8)", () => {
+  // A browser that records each call of the two, and answers each with what `answer` gives.
+  function badged(answer: () => Promise<void> = () => Promise.resolve()): { calls: string[]; setAppBadge: (count?: number) => Promise<void>; clearAppBadge: () => Promise<void> } {
+    const calls: string[] = [];
+    return { calls, setAppBadge: (count) => { calls.push("set " + String(count)); return answer(); }, clearAppBadge: () => { calls.push("clear"); return answer(); } };
+  }
+
+  it("aCountAboveNoneIsSetAndNoneClearsTheBadge", () => {
+    const browser = badged();
+    const badge = browserBadge(browser);
+    badge?.set(9);
+    badge?.set(0);
+    badge?.set(1);
+    expect(browser.calls).toEqual(["set 9", "clear", "set 1"]);
+  });
+
+  // The two are the browser's own members, and are called as such: a browser refuses them as members of anything else.
+  it("eachIsCalledAsTheBrowsersOwnMember", () => {
+    const receivers: unknown[] = [];
+    const browser = { setAppBadge(this: unknown): Promise<void> { receivers.push(this); return Promise.resolve(); }, clearAppBadge(this: unknown): Promise<void> { receivers.push(this); return Promise.resolve(); } };
+    const badge = browserBadge(browser);
+    badge?.set(3);
+    badge?.set(0);
+    expect(receivers).toEqual([browser, browser]);
+  });
+
+  it("whatTheBrowserRejectsABadgeWithIsDropped", async () => {
+    const browser = badged(() => Promise.reject(new DOMException("not allowed here", "NotAllowedError")));
+    const badge = browserBadge(browser);
+    badge?.set(9);
+    badge?.set(0);
+    // Nothing is left unhandled: a rejection that nobody took would fail the run.
+    await settle();
+    expect(browser.calls).toEqual(["set 9", "clear"]);
+  });
+
+  it("aBrowserWithoutAnAppBadgeHasNoPortAndTheTitleCarriesTheCount", () => {
+    expect(browserBadge({})).toBeNull();
+    expect(browserBadge({ setAppBadge: () => Promise.resolve() })).toBeNull();
+    // Node's own navigator has none.
+    expect(browserBadge()).toBeNull();
+  });
+});
+
+// The wiring, read from the text of the page's start and of its root: what
+// each hands to the ports above. What a port does with it is held by the
+// cases that run it.
+describe("the browser's side of updates, push and the badge: its wiring", () => {
+  const main = readText("src/main.tsx"), shell = readText("src/ui/App.tsx");
+
+  it("thePagesStartHandsTheAppTheThreePortsAndTheBrowsersOwnReload", () => {
+    // The registration is kept from before the app is made, and the page registers through what keeps it, after the app's start.
+    expect(main).toContain('const registering = "serviceWorker" in navigator ? keepRegistration(navigator.serviceWorker) : null;');
+    expect(main).toContain("worker: registering === null ? null : browserWorker(registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),");
+    expect(main).toContain("pushPort: browserPush(),");
+    expect(main).toContain("badge: browserBadge(),");
+    expect(main).toContain("reload: () => location.reload(),");
+    expect(main).toContain("void registerWorker(registering.container, policy.scriptUrl() as unknown as string, (line) => console.error(line));");
+    expect(main.match(/registerWorker\(/g)).toHaveLength(1);
+    const kept = main.indexOf("keepRegistration("), made = main.indexOf("new InboxApp("), started = main.indexOf("await app.start("), registered = main.indexOf("void registerWorker(");
+    expect(kept).toBeGreaterThan(-1);
+    expect(made).toBeGreaterThan(kept);
+    expect(started).toBeGreaterThan(made);
+    expect(registered).toBeGreaterThan(started);
+    // No port is left as a value that does nothing.
+    expect(main).not.toMatch(/(?:worker|pushPort|badge): null,|reload: \(\) => \{\}/);
+  });
+
+  // The pre-flight's F2: the page's start writes no history and hears no
+  // worker. The root hears it, through the one function of ports.ts, and
+  // pushes only what core's check of the message gives.
+  it("theRootHearsTheWorkerAndPushesOnlyTheRouteCoreMakesOfAMessage", () => {
+    expect(shell).toMatch(/useEffect\(\(\) => hearWorker\(\(data\) => \{\n\s+const told = routeToldByWorker\(data\);\n\s+if \(told !== null\) push\(told, \{ v: 1 \}\);\n\s+\}\), \[\]\);/);
+    expect(shell.match(/hearWorker\(/g)).toHaveLength(1);
+    expect(shell.match(/routeToldByWorker\(/g)).toHaveLength(1);
+    for (const [name, text] of [["main.tsx", main], ["App.tsx", shell]] as const) expect(text, name).not.toMatch(/navigator\.serviceWorker\.(?:addEventListener|onmessage)|"message"/);
+    expect(main).not.toMatch(/routeToldByWorker|hearWorker|pushScreen|pushRoute|\.back\(\)/);
+  });
+
+  // The look's addendum, 2.2: a theme chosen in another tab is this tab's at
+  // once. The session counts each word of another tab that the settings were
+  // written (`settingsHeard`); the root has the theme read them again at each.
+  it("theThemeIsReadAgainAtEachWordOfAnotherTabThatTheSettingsWereWritten", () => {
+    expect(shell).toMatch(/useEffect\(\(\) => session\?\.settingsHeard\.subscribe\(\(\) => void theme\.reload\(\)\.catch\(\(error: unknown\) => session\.fault\(error\)\)\), \[session, theme\]\);/);
+    expect(shell.match(/theme\.reload\(\)/g)).toHaveLength(1);
+    expect(shell.match(/settingsHeard/g)).toHaveLength(1);
   });
 });

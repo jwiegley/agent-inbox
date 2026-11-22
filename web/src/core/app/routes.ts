@@ -47,6 +47,25 @@ export function routePath(route: Route): string {
   return ITEM_PREFIX + route.tag;
 }
 
+// The route a message of the page's service worker tells the page to open
+// (the design, 10.2), or null: the worker posts `{ t: "open", path }` to an
+// open page when a card of a push is clicked. `data` is the message as it
+// came, of any shape. It names a route only when it is an object whose own
+// `t` is `open` and whose own `path` is a string that is, letter for letter,
+// the path of the stream or of an item (routePath of what parseRoute read):
+// so `/` is none, no other root is, and neither is an address, a query or
+// anything out of form. The worker checked the path before it told it; this
+// is the page's own check, by the page's own rule, of a message that it
+// trusts for nothing. It writes nothing: the root pushes what this gives.
+export function routeToldByWorker(data: unknown): Route | null {
+  if (typeof data !== "object" || data === null || own(data, "t") !== "open") return null;
+  const path = own(data, "path");
+  if (typeof path !== "string") return null;
+  const route = parseRoute(path);
+  if (route === null || (route.name !== "stream" && route.name !== "item")) return null;
+  return routePath(route) === path ? route : null;
+}
+
 // What history.state holds for an entry. Its only strings are the four
 // identifiers of D17, an item's id, a session's id, a steward's name and a
 // topic's name, and `view`: the client's own word for the screen that is

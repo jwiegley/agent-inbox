@@ -8,7 +8,7 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath, wayBack } from "../../../src/core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath, routeToldByWorker, wayBack } from "../../../src/core/app/routes";
 import type { HistoryPort } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -314,6 +314,57 @@ describe("the way back from an item's screen", () => {
     pushScreen(history, { name: "item", tag: "4eb450bb3e22b520" }, { v: 1, steward: "nix-steward" });
     expect(calls.map((call) => wayBack(cleanHistoryState(call[1])))).toEqual(["back", "back", "back", "back"]);
     expect([wayBack({ v: 1, steward: "nix-steward" }), wayBack({ v: 1, topic: "nix" })]).toEqual(["back", "back"]);
+  });
+});
+
+// Web push (the design, 10.2; W5's Review Focus 4): the worker tells an open
+// page which path a card's click is for, as `{ t: "open", path }`, after its
+// own check of the path. The page checks again what it is told, by its own
+// rule, and opens the stream or an item and nothing else.
+describe("a path the worker tells the page (10.2)", () => {
+  it("thePageOpensOnlyAPathOfTheTwoFormsItIsTold", () => {       // Review Focus 4: the page checks again what the worker checked
+    expect(routeToldByWorker({ t: "open", path: "/stream" })).toEqual({ name: "stream" });
+    expect(routeToldByWorker({ t: "open", path: "/item/0123456789abcdef" })).toEqual({ name: "item", tag: "0123456789abcdef" });
+    for (const data of [{ t: "open", path: "/settings" }, { t: "open", path: "/pair" }, { t: "open", path: "/" }, { t: "open", path: 7 }, { t: "open", path: "https://evil.example/" }, { t: "open", path: "//evil.example/x" },
+      { t: "open", path: "/item/0123456789abcdef?x" }, { t: "open" }, { t: "go", path: "/stream" }, { path: "/stream" }, "/stream", null, 3, ["/stream"]])
+      expect(routeToldByWorker(data), JSON.stringify(data)).toBeNull();
+  });
+
+  it("everyOtherRootAndEveryPathOutOfFormIsNoRouteToOpen", () => {
+    // Each root but the stream is a route of the page, and none of them is opened for a worker.
+    for (const name of ["history", "fleet", "health", "settings", "pair"]) expect(routeToldByWorker({ t: "open", path: "/" + name }), name).toBeNull();
+    // A tag out of form, a path with something after it, and an address that only ends in one of the two forms.
+    for (const path of ["/item/0123456789ABCDEF", "/item/0123456789abcde", "/item/0123456789abcdef/", "/item/", "/stream/", "/stream#x", "/stream?x", " /stream", "/stream\n", "stream",
+      "https://inbox.vulcan.lan/stream", "//inbox.vulcan.lan/item/0123456789abcdef", "javascript:alert(1)", ""])
+      expect(routeToldByWorker({ t: "open", path }), JSON.stringify(path)).toBeNull();
+    // The two keys are read from the message's own, and each alone: a word that only looks like the one, and what is inherited, are none.
+    for (const data of [{ t: "OPEN", path: "/stream" }, { t: ["open"], path: "/stream" }, { t: "open", path: ["/stream"] }, { t: "open", path: { name: "stream" } }, { t: "open", path: null },
+      Object.create({ t: "open", path: "/stream" }) as unknown, Object.assign(Object.create({ path: "/stream" }) as object, { t: "open" }), undefined, true, () => "/stream"])
+      expect(routeToldByWorker(data), JSON.stringify(data)).toBeNull();
+    // What else the message holds changes nothing of what its path is.
+    expect(routeToldByWorker({ t: "open", path: "/stream", to: "https://evil.example/" })).toEqual({ name: "stream" });
+  });
+
+  // The launch ruling on the pre-flight's F2, stated and not mended (parked
+  // for the parity pass): the root pushes what the worker told with a state
+  // that holds nothing, and such a push to the path already shown writes no
+  // entry. So a card tapped for the item, or for the stream, that already
+  // stands under a side screen, a pane or a detail, leaves that screen in
+  // front, with the item one Back away; for any other path it is an entry.
+  it("aPathToldForWhatAlreadyStandsUnderASideScreenWritesNoEntry", () => {
+    const tag = "0123456789abcdef", other = "4eb450bb3e22b520";
+    const item = routeToldByWorker({ t: "open", path: "/item/" + tag }), stream = routeToldByWorker({ t: "open", path: "/stream" });
+    if (item === null || stream === null) throw new Error("the two forms are routes");
+    const PANED = cleanHistoryState({ v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" });
+    const DETAILED = cleanHistoryState({ v: 1, session_id: "48d63b54-1793914207", view: "session" }), STEWARD = cleanHistoryState({ v: 1, steward: "nix-steward" });
+    for (const entry of [PANED, DETAILED, STEWARD]) {
+      expect(pushStep(item, item, { v: 1 }, { tag }, entry)).toEqual({ entry: false, newPass: false });
+      expect(pushStep(stream, stream, { v: 1 }, null, entry)).toEqual({ entry: false, newPass: false });
+      // From anywhere else the card's path is a new entry, whatever stands in front there.
+      expect(pushStep({ name: "item", tag: other }, item, { v: 1 }, { tag: other }, entry)).toEqual({ entry: true, newPass: false });
+      expect(pushStep({ name: "fleet" }, stream, { v: 1 }, null, entry)).toEqual({ entry: true, newPass: false });
+      expect(pushStep(item, stream, { v: 1 }, { tag }, entry)).toEqual({ entry: true, newPass: false });
+    }
   });
 });
 

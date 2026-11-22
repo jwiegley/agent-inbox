@@ -44,7 +44,11 @@
 // sheet or the command palette while core's record says one stands over the
 // app, does what an entry of the palette comes to once the palette has gone
 // from the page, and tells the app what the page shows now, which the watch
-// of updates asks before a tab reloads by itself (9.3).
+// of updates asks before a tab reloads by itself (9.3). It hears the page's
+// service worker (10.2): a card of a push that was clicked names a path, and
+// the root pushes the route core makes of that message, the stream or an
+// item and no other. And it has the theme read the settings again whenever
+// another tab says it wrote them (the look's addendum, 2.2).
 import { useComputed, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
@@ -58,7 +62,7 @@ import type { Root } from "../core/app/nav";
 import { AppOver, screenNow, standsAt } from "../core/app/over";
 import type { ScreenHolder } from "../core/app/over";
 import type { PaletteTarget } from "../core/app/palette";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, wayBack } from "../core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, wayBack } from "../core/app/routes";
 import type { HistoryState, Route } from "../core/app/routes";
 import { takeEntry } from "../core/app/sheets";
 import type { ThemeController } from "../core/app/theme";
@@ -73,6 +77,7 @@ import { itemUnder, sideScreenOf, topKey } from "../core/side/screens";
 import { LinkArrival, ReturnPlace } from "../core/stream/screen";
 import { selectedRow } from "../core/stream/selection";
 import type { JsonValue } from "../core/wire/json";
+import { hearWorker } from "../ports";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
@@ -216,6 +221,20 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
     entry.value = cleanHistoryState(history.state);
   };
 
+  // A card of a push that John clicked (the design, 10.2): the page's
+  // service worker tells an open page which path the card is for, and the
+  // page checks again what it is told, by its own rule (routeToldByWorker of
+  // routes.ts): only the stream or an item is pushed, as a screen is pushed
+  // over the one shown, with a state that holds nothing, and an item's route
+  // then finds its item by its tag as any link's does (D14), and its way
+  // back is the stream, as a link's is (wayBack). A path that is the one
+  // already shown writes no entry (pushStep), so a card for the item that
+  // stands under a pane or a detail leaves that screen in front.
+  useEffect(() => hearWorker((data) => {
+    const told = routeToldByWorker(data);
+    if (told !== null) push(told, { v: 1 });
+  }), []);
+
   // A screen pushed over the item shown, the pane of the session that asks
   // it or that session itself: a new entry at the same path, since the item
   // lies under it, whose state names the screen by the client's own word.
@@ -312,6 +331,11 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   const reader = useMemo(() => new KeyReader(now), [now]);
   const over = useMemo(() => (session === null ? null : new AppOver<HTMLElement, PaletteTarget>(session.purges, (error) => session.fault(error))), [session]);
   useEffect(() => () => over?.gone(), [over]);
+  // A theme chosen in another tab is this tab's at once (the look's
+  // addendum, 2.2): the session counts each word of another tab that the
+  // settings' record was written, and at each the theme reads it again. What
+  // the page then refuses of the theme is the session's fault to tell.
+  useEffect(() => session?.settingsHeard.subscribe(() => void theme.reload().catch((error: unknown) => session.fault(error))), [session, theme]);
   const paletteKeys = useRef<PaletteTaker | null>(null);
   // The search field that is owed the focus once the list it stands in is
   // drawn: the History's, where search was asked for from another route.
