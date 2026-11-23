@@ -5,7 +5,8 @@
 // choice, kept; the storage line; the quick replies' editor, whose list is
 // the store's; a theme chosen in one tab and taken by the other at once; the
 // Home Assistant path, shown as hera serves it and offered nowhere; the
-// install hint; and the time log's file, made in the page.
+// install hint; the time log's file, made in the page; and the undo strip,
+// no step of which moves a control of Settings under the finger.
 //
 // A test that changes a setting pairs a device of its own: the settings
 // are a profile's, and the worker's one profile is every later spec's, whose
@@ -19,14 +20,16 @@
 // What the file types and leaves, in a project. Typed operations: one, the
 // hold's third answer, to a poll declared for dev-prose, with `> Keep` typed
 // into dev-prose's pane once; two answers before it are undone inside their
-// holds, and type nothing. One notice of dev-limited's is raised and ended.
+// holds, and type nothing. One notice of dev-limited's is raised and ended,
+// and in the two projects of the strip's test one more, marked read and
+// undone inside its hold.
 // It leaves no declared question standing, no hold on dev-limited, no device
 // of its own active, and the worker's profile with the settings it had.
 import { readFileSync } from "node:fs";
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import {
-  declaredPoll, HEX64, keepRecorded, markWindow, noNotice, noticeRow, openSettings, PROSE, raiseNotice, sameWindow, STORAGE_LINES, SYNCS, takeSettingsReports,
+  declaredPoll, HEX64, keepRecorded, LIMITED, markWindow, noNotice, noticeRow, openSettings, PROSE, raiseNotice, sameWindow, STORAGE_LINES, SYNCS, takeSettingsReports,
   toTheStream,
 } from "./support/appPage";
 import { objectOf } from "./support/digest";
@@ -40,6 +43,7 @@ import type { Watched } from "./support/page";
 const INSTALL_HINT = "Install: Add to Home Screen, Add to Dock, or the browser's Install";
 const THIS_DEVICE = "this device";
 const TOO_LONG = "Not added: at most 40 characters, this one has 41.";
+const MARKED_READ = "Marked read \u00B7 " + LIMITED;
 // The count of the quick replies against the 12 the list holds (C11.12).
 function countOf(n: number): string {
   return String(n) + " of 12";
@@ -69,6 +73,15 @@ const NOTHING_WRITTEN_MS = 1_500;
 const SHOWN_QUIET_MS = 1_500;
 // A test that pairs a browser, waits for the fleet and ends once a pane holds its answer.
 const SETTINGS_TEST_MS = 300_000;
+// The hold of the strip's test, as its mark carries it: 5 s, doubled.
+const HELD_MS = 10_000;
+// The two projects of the strip's test, one engine in each layout: Settings in the detail beside a list, and in the one pane.
+const STRIP_PROJECTS: readonly string[] = ["chromium-desktop", "webkit-phone"];
+// The two controls of Settings whose place the strip's test reads, each by its test id: Key map, of the foot, and
+// the Remove of the first quick reply, which writes at once and has no undo.
+const STOOD: readonly string[] = ["open-key-map", "reply-remove"];
+// How far a control may stand from where it stood and still count as not moved, in CSS pixels.
+const STILL_PX = 0.5;
 
 // The record of John's settings as the page's store keeps it now; undefined where it keeps none.
 async function keptSettings(page: Page): Promise<unknown> {
@@ -115,6 +128,23 @@ async function keptTimes(page: Page): Promise<unknown[]> {
   const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), "timing");
   if (!Array.isArray(records)) throw new Error("the dump names no store timing");
   return records;
+}
+
+// Where each control of STOOD stands in the window now, by its top, in CSS pixels: the first of each test id that Settings draws.
+function topsOf(page: Page): Promise<number[]> {
+  return page.evaluate((testids) => testids.map((testid) => {
+    const control = document.querySelector('[data-testid="' + testid + '"]');
+    if (control === null) throw new Error("Settings draws no " + testid);
+    return control.getBoundingClientRect().top;
+  }), [...STOOD]);
+}
+
+// The controls of STOOD that stand further than STILL_PX from where they stood, each as `<test id>: <before> -> <now>`.
+function moved(before: readonly number[], now: readonly number[]): string[] {
+  return STOOD.flatMap((testid, at) => {
+    const was = before[at] ?? Number.NaN, is = now[at] ?? Number.NaN;
+    return Math.abs(is - was) <= STILL_PX ? [] : [testid + ": " + String(was) + " -> " + String(is)];
+  });
 }
 
 test.beforeEach(() => {
@@ -397,4 +427,66 @@ test("theTimeLogIsAFileMadeInThePage", async ({ page, guard, browserName }, info
     noNotice();
   }
   await takeSettingsReports(guard, browserName, 1);
+});
+
+// The undo strip stands on every paired screen, Settings among them, where it is drawn in a room of one height that
+// the frame keeps for it, with a strip or without (W5's fix wave, X13): before that the strip took its own room
+// above Settings' scroller as it came, and gave it back as it went, and each of those steps moved every control
+// of Settings under the finger, a quick reply's Remove among them, which writes at once and cannot be undone. A
+// notice is marked read under a hold of 10 s, a write that types nothing, and Settings is opened within the hold:
+// the two controls are read with the strip's Undo standing, and again once Undo was pressed, at which the strip
+// holds nothing. Those are the strip's two steps here: an Undo that hera takes leaves no outcome in the strip, and
+// neither does a mark whose hold has ended; an outcome's line is an answer's, which would type into a session.
+test("theStripsStepsMoveNoControlOfSettings", async ({ fresh, guard, browserName }, info) => {
+  test.skip(!STRIP_PROJECTS.includes(info.project.name), "one engine in each layout: " + STRIP_PROJECTS.join(" and "));
+  test.setTimeout(SETTINGS_TEST_MS);
+  const reason = "e2e settings strip " + info.project.name + " " + String(Date.now());
+  raiseNotice(reason);
+  try {
+    const { page, seen } = await ownDevice(fresh, "strip");
+    const line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+
+    // The hold at 5 s and doubled, the most hera takes, so that Settings is reached well inside it; and one quick reply, whose Remove is read.
+    await openSettings(page);
+    await page.getByTestId("hold").fill("5");
+    await page.getByTestId("double-hold").check();
+    await page.getByTestId("reply-new").fill(FIRST_REPLY);
+    await page.getByTestId("reply-add").click();
+    await expect.poll(() => keptSettings(page), { message: "the record of the settings", timeout: WRITE_WAIT_MS })
+      .toMatchObject({ hold_seconds: 5, double_hold: true, quick_replies: [FIRST_REPLY] });
+
+    // The notice marked read, by Mark read of its item's menu, which every layout has: hera holds the mark, and the strip offers Undo.
+    await toTheStream(page);
+    await expect(noticeRow(page, reason)).toBeVisible({ timeout: ROW_WAIT_MS });
+    const id = await open(page, noticeRow(page, reason), "notice"), marks = "/v1/items/" + id + "/read";
+    await page.getByTestId("item-menu").click();
+    await page.getByTestId("menu-read").click();
+    await expect(line).toHaveText(MARKED_READ);
+    await expect.poll(() => seen.responses("POST", marks).map((answer) => answer.status), { message: "hera took the mark, and holds it", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(member(seen.bodies("POST", marks)[0], "hold_ms"), "the hold that the mark carries").toBe(HELD_MS);
+    const hold = String(member(seen.responses("POST", marks)[0]?.json, "hold_id"));
+
+    // Settings within the hold, the strip standing over it with its Undo.
+    await openSettings(page);
+    await expect(undo).toBeVisible();
+    await expect(line).toHaveText(MARKED_READ);
+    const withUndo = await topsOf(page);
+
+    // Undo, which hera takes: the strip holds nothing, and neither control has moved.
+    await undo.click();
+    await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "hera cancelled the hold", timeout: WRITE_WAIT_MS })
+      .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: id }) }]);
+    await expect(undo).toHaveCount(0);
+    await expect(line).toHaveCount(0);
+    expect(moved(withUndo, await topsOf(page)), "the controls that moved as Undo emptied the strip, from " + JSON.stringify(withUndo)).toEqual([]);
+
+    // Nothing is left changed: the one mark was undone, and the notice stands in the stream as it stood.
+    await toTheStream(page);
+    await expect(rowOf(page, id)).toBeVisible({ timeout: ROW_WAIT_MS });
+    expect(seen.responses("POST", marks).map((answer) => answer.status), "the one mark, which was undone").toEqual([202]);
+  } finally {
+    noNotice();
+  }
+  // Settings was drawn twice, once to set the hold and once under the strip.
+  await takeSettingsReports(guard, browserName, 2);
 });
