@@ -66,6 +66,7 @@ import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
+import { MOST_IN_A_BATCH, canBatch } from "../../core/history/noticeActions";
 import { paneSession } from "../../core/item/canAct";
 import * as L from "../../core/lines";
 import { filterChoices } from "../../core/stream/choices";
@@ -80,6 +81,7 @@ import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, still
 import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
 import { clearOfItsFoot, rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
 import type { RowPress } from "../../core/stream/stillness";
+import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
@@ -106,9 +108,6 @@ const AGE_TICK_MS = 10_000;
 const FADE_MS = 300;
 
 const RUNS: readonly Run[] = ["blocking", "rest"];
-
-// The most notices one batch marks read (C3.3).
-const BATCH_MOST = 200;
 
 export interface StreamScreenProps {
   // The app, of which the screen reads the connection alone: when a sync last ended.
@@ -520,15 +519,18 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     else next.delete(itemId);
     picking.value = next;
   };
-  // The notices picked that the stream still holds, in its order: a batch's 200 at most.
-  const pickedIds = (): string[] => {
+  // The notices picked that the stream still holds, in its order: a batch's
+  // most at most. Whether they make a batch is core's to say (`canBatch`),
+  // for the button and for the write.
+  const pickedNotices = (): Item[] => {
     const picked = picking.value;
     if (picked === null) return [];
-    return stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).map((item) => item.id).slice(0, BATCH_MOST);
+    return stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).slice(0, MOST_IN_A_BATCH);
   };
   const readPicked = (): void => {
-    const ids = pickedIds();
-    if (ids.length === 0) return;
+    const notices = pickedNotices();
+    if (!canBatch(notices)) return;
+    const ids = notices.map((item) => item.id);
     picking.value = null;
     void session.flow.write({ type: "readBatch", ids }, null);
   };
@@ -751,7 +753,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       <div class="stream-tools">
         <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>
         <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>
-        {picked !== null && <Button variants={["primary"]} testid="select-read" disabled={pickedIds().length === 0} onClick={readPicked}>{L.markReadAction}</Button>}
+        {picked !== null && <Button variants={["primary"]} testid="select-read" disabled={!canBatch(pickedNotices())} onClick={readPicked}>{L.markReadAction}</Button>}
         {filtering && <FilterSheet layout={layout} choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)} onDone={shut} />}
       </div>
       {screen.filterBar !== null && <FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />}

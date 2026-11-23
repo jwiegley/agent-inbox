@@ -1445,9 +1445,15 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("<FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />");
     expect(text).toContain("{reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}");
     expect(text).toContain("<ReviewRow key={row.key} row={row} onReview={review} />");
-    // Select: the notices picked, in the stream's order, at most a batch's 200, under one write.
-    expect(text).toContain("const BATCH_MOST = 200;");
-    expect(text).toContain('stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).map((item) => item.id).slice(0, BATCH_MOST);');
+    // Select: the notices picked, in the stream's order, at most a batch's most, under one write. The batch's rule is
+    // core's (history/noticeActions.ts, held by test/core/history/days.test.ts): the screen reads its limit and its test,
+    // for the button and for the write, and holds neither.
+    expect(text).toContain('import { MOST_IN_A_BATCH, canBatch } from "../../core/history/noticeActions";');
+    expect(text).not.toContain("BATCH_MOST");
+    expect(text).not.toMatch(/\b200\b/);
+    expect(text).toContain('stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).slice(0, MOST_IN_A_BATCH);');
+    expect(text).toContain("disabled={!canBatch(pickedNotices())}");
+    expect(text).toMatch(/const notices = pickedNotices\(\);\n\s+if \(!canBatch\(notices\)\) return;\n\s+const ids = notices\.map\(\(item\) => item\.id\);/);
     expect(text).toContain('void session.flow.write({ type: "readBatch", ids }, null);');
     // A touch of the list, by a pointer or by a key, is one for the filter's idle clock.
     expect(text.match(/stream\.touched\(now\(\)\);/g)).toHaveLength(2);
@@ -1480,15 +1486,18 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell.match(/addEventListener\("keydown"/g)).toHaveLength(1);
     expect(shell).toContain('document.addEventListener("keydown", down);');
     expect(shell).toContain('return () => document.removeEventListener("keydown", down);');
-    // What a press comes to, whole, is plain code (keyDown of ui/keys.ts, held by keys.test.ts): the listener reads the event and the focus for it, and keeps from the browser
+    // What an event comes to, whole, is plain code (keyEvent of ui/keys.ts, held by keys.test.ts): the listener hands it the event and the focus, and keeps from the browser
     // what it says. Which screen is in front is plain code too (frontOf): the root reads the route and the two screens' takers for it, and judges no key itself.
     // The inspector's switch goes with them (the fleet plan's ruling E31): its key is the page's, which the same function takes before any screen is handed it (inspectorKey).
-    expect(shell).toContain("if (keyDown(document.activeElement, pressOf(event), inFrontNow(), inspectorSwitch)) event.preventDefault();");
-    // The Fleet's list and the side screen on top are handed to the same function beside the two, with the screen the entry names and the layout (the fleet plan's ruling E12).
+    // And what the page itself takes of the keys goes with them (W5's ruling F8): the one reader, what stands over the app, and the page's own hands (test/ui/keySheets.test.ts).
+    expect(shell).toContain("if (keyEvent(event, document.activeElement, inFrontNow(), inspectorSwitch, pageNow(null))) event.preventDefault();");
+    // The Fleet's list and the side screen on top are handed to the same function beside the two, with the screen the entry names and the layout (the fleet plan's ruling E12);
+    // and the History's list after them, with the one taker of Health and of Settings (W5's ruling F8).
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,\n"
-      + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });");
+      + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },\n"
+      + "    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });");
     expect(shell).not.toMatch(/pressesControl|keyAction|keyStep\(|fieldHasFocus|sheetOpen/);
-    expect(shell.match(/preventDefault\(\)/g)).toHaveLength(2);                  // the key taken or stopped, and the navigation's own click
+    expect(shell.match(/preventDefault\(\)/g)).toHaveLength(3);                  // the key taken or stopped, the navigation's own click, and the freshness line's
     expect(shell).toContain("layout={layout.value} keys={streamKeys}");
     // No other file under src/ui listens for a key going down.
     expect(text).not.toContain("keydown");

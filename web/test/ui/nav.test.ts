@@ -3,8 +3,6 @@
 // count beside the entry it describes, read with its unit and gone at zero.
 // How it is laid out at each width is the sheet's, and test/policy/sheets.test.ts's.
 import { describe, expect, it } from "vitest";
-import type { InboxApp } from "../../src/core/app/inboxApp";
-import type { ThemeController } from "../../src/core/app/theme";
 import { NoticeBoard } from "../../src/core/notice";
 import { Frame } from "../../src/ui/Frame";
 import { Nav } from "../../src/ui/Nav";
@@ -64,24 +62,21 @@ describe("the navigation", () => {
   // The coordinator's ruling 1: the frame draws no entry any more, in any
   // layout, and the app draws the one navigation before everything else.
   it("theFrameDrawsNoEntryAndTheAppDrawsTheNavFirst", () => {
-    // The frame reads nothing of the app, and nothing of the theme, but on Settings, which is not drawn here.
-    const app = {} as unknown as InboxApp;
-    const theme = {} as unknown as ThemeController;
     // The notice board shows nothing here: its line is in the list all the same, with nothing in it.
     const clock = new TestClock();
     const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     // The freshness line is the app's to hand over, and none is handed here.
     for (const layout of ["one", "two", "three"] as const) {
-      const frame = expand(Frame({ app, theme, notices, layout, route: { name: "fleet" }, freshness: null }));
+      const frame = expand(Frame({ notices, layout, route: { name: "fleet" }, freshness: null }));
       expect(all(frame, (e) => e.tag === "a" || e.tag === "nav"), layout).toEqual([]);
       expect(all(frame, (e) => String(e.props["data-testid"]).startsWith("nav-")), layout).toEqual([]);
     }
     // A pane is its bar and its scroller, and the list has the notice line
     // between them (test/ui/look.test.ts): the sidebar's hold nothing, and
     // the list's nothing but the root's heading in its bar.
-    const three = expand(Frame({ app, theme, notices, layout: "three", route: { name: "fleet" }, freshness: null }));
+    const three = expand(Frame({ notices, layout: "three", route: { name: "fleet" }, freshness: null }));
     expect((byTestId(three, "sidebar").children as El[]).map((part) => [part.props.class, part.children])).toEqual([["bar", []], ["scroll scroll--last", []]]);
-    const list = byTestId(expand(Frame({ app, theme, notices, layout: "two", route: { name: "fleet" }, freshness: null })), "list");
+    const list = byTestId(expand(Frame({ notices, layout: "two", route: { name: "fleet" }, freshness: null })), "list");
     expect((list.children as El[]).map((part) => [part.props.class, textOf(part)])).toEqual([["bar", "Fleet"], ["notice", ""], ["scroll scroll--last", ""]]);
     for (const part of list.children.slice(1) as El[]) expect(part.children, String(part.props.class)).toEqual([]);
     expect(readText("src/ui/Frame.tsx")).not.toContain("nav-");

@@ -1,0 +1,158 @@
+// Health's screen (S5.3, C10.1, C10.2; the design, section 8): the
+// freshness line with every segment whole, where the list's pane cuts it;
+// when hera's snapshot was made; Reload, while an update is ready; the
+// device's own alarms, first, each with its Acknowledge; one section for
+// each block of the snapshot, the router copy's with `Review router`; and
+// this device at the foot. It stands in the detail's pane, under the root's
+// heading, which is the frame's. What is drawn is core's, as one value
+// (core/health/screen.ts) of the app's cells at a `now` that a second
+// moves; the screen asks hera nothing. Hera's own values, an environment, a
+// source's state, a cause, a mode, are text nodes as they were served.
+//
+// This file keeps what only a screen has:
+//
+// - the clock, moved once a second, so that the line's seconds count up;
+// - the record of the acknowledgements (AlarmAcks of core/health/controls.ts),
+//   which it tells of each drawing, in the drawing: an alarm that is
+//   acknowledged leaves at once, the next moves up under the pointer, and no
+//   Acknowledge takes a press until the list has stood still. The record is
+//   keyed on the session, whose pairing the alarms are of. An
+//   acknowledgement is the app's, and sends hera nothing;
+// - one more drawing when that wait has had its time;
+// - the push of the router review over Health, a new entry at Health's own
+//   path whose state names the review by the client's word.
+//
+// The view is drawn by a function of its props that calls no hook
+// (HealthView), and the hooks are the screen's alone.
+import { useSignal } from "@preact/signals";
+import type { ComponentChildren, VNode } from "preact";
+import { useEffect, useMemo } from "preact/hooks";
+import type { InboxApp } from "../../core/app/inboxApp";
+import type { Route } from "../../core/app/routes";
+import type { InboxSession } from "../../core/app/session";
+import { AlarmAcks, isCommit, reviewPlace, updateIsReady } from "../../core/health/controls";
+import { healthScreen } from "../../core/health/screen";
+import type { HealthScreen as HealthScreenModel } from "../../core/health/screen";
+import * as L from "../../core/lines";
+import type { JsonValue } from "../../core/wire/json";
+import { signalOf } from "../cells";
+import { Button } from "../look/Button";
+import { ThisDevice } from "../settings/ThisDevice";
+import { Alarms } from "./Alarms";
+import { ReloadButton } from "./Reload";
+
+// How often the screen's `now` moves, so that the seconds of the line count up.
+const TICK_MS = 1_000;
+
+export interface HealthViewProps {
+  // The screen, as core made it.
+  screen: HealthScreenModel;
+  // Whether the Acknowledge of the alarm of an id waits, as core says.
+  waits: (alarmId: string) => boolean;
+  // Reload, which the screen draws and the view places under the line; nothing while none is handed.
+  reload?: ComponentChildren;
+  // This device, which the screen draws and the view places at the foot; nothing while none is handed.
+  device?: ComponentChildren;
+  // Acknowledge was pressed on the alarm of that id, by a click of that count.
+  onAck: (alarmId: string, clicks: number) => void;
+  // `Review router` was pressed.
+  onReview: () => void;
+}
+
+// Health, drawn of core's one value, in its order: the line whole, the time
+// of the snapshot and Reload; the alarms; `Review router` alone, where the
+// snapshot has no router copy to stand it in; each section as a card under
+// its title, a row its label over or beside its value, with its note under
+// it, a commit in the mono face; and this device. A function of its props,
+// which calls no hook.
+export function HealthView({ screen, waits, reload, device, onAck, onReview }: HealthViewProps): VNode {
+  const place = reviewPlace(screen.sections);
+  const review = (
+    <div class="health-acts">
+      <Button testid="review-open" onClick={onReview}>{L.reviewRouter}</Button>
+    </div>
+  );
+  return (
+    <div class="health" data-testid="health">
+      <div class="health-head">
+        <p data-testid="health-freshness">{screen.freshness}</p>
+        {screen.asOf !== null && <p class="row-mark" data-testid="health-as-of">{screen.asOf}</p>}
+        {reload}
+      </div>
+      <Alarms alarms={screen.alarms} waits={waits} onAck={onAck} />
+      {place === null && review}
+      {screen.sections.map((section) => (
+        <section class="card" key={section.key} data-testid="health-section" data-section={section.key}>
+          <h2 class="label" data-testid="health-section-title">{section.title}</h2>
+          {section.rows.map((row) => (
+            <div class="health-row" key={row.key} data-testid="health-row" data-row={row.key}>
+              {row.label !== null && <span class="field-label" data-testid="health-label">{row.label}</span>}
+              <span class={isCommit(row) ? "health-value mono" : "health-value"} data-testid="health-value">{row.value}</span>
+              {row.note !== null && <p class="quote health-note" data-tone="attention" data-testid="health-note">{row.note}</p>}
+            </div>
+          ))}
+          {section.key === place && review}
+        </section>
+      ))}
+      {device}
+    </div>
+  );
+}
+
+export interface HealthScreenProps {
+  app: InboxApp;
+  // The session of the pairing in force, whose pairing the alarms are of; null while none stands.
+  session: InboxSession | null;
+  // Whether the page is hidden, and the root covered (the addendum, 4.15): no sheet stands over the screen meanwhile.
+  hidden: boolean;
+  // The page's clock, in milliseconds since 1970.
+  now: () => number;
+  // The zone the screen shows its times in.
+  timeZone: string;
+  // Pushes a screen over the one shown: a new entry at the route's path, whose state is what may be kept of `state`.
+  push: (route: Route, state: JsonValue) => void;
+}
+
+export function HealthScreen({ app, session, hidden, now, timeZone, push }: HealthScreenProps): VNode {
+  const at = useSignal(now());
+  useEffect(() => {
+    const tick = window.setInterval(() => {
+      at.value = now();
+    }, TICK_MS);
+    return () => window.clearInterval(tick);
+  }, [at, now]);
+
+  // The acknowledgements of this pairing's alarms, with their wait.
+  const acks = useMemo(() => new AlarmAcks(now, (error) => session?.fault(error)), [session, now]);
+
+  // Every change of a cell and every second draws the screen again, of core's
+  // one value. The acknowledgements are told of the drawing in the drawing
+  // itself, before anything is drawn of them: an Acknowledge that has just
+  // come to its place is never drawn live.
+  const view = healthScreen({
+    state: signalOf(app.syncState).value.name, connection: signalOf(app.connection).value, health: signalOf(app.health).value, counts: signalOf(app.counts).value,
+    alarms: signalOf(app.alarms).value, updateReady: updateIsReady(signalOf(app.update.state).value), nowMs: at.value, timeZone,
+  });
+  acks.drew(view.alarms.map((alarm) => alarm.id));
+  // An acknowledgement that begins or ends draws the screen again.
+  void signalOf(acks.busy).value;
+
+  // The screen is drawn again once the list's wait has had its time: each drawing sets the timer anew.
+  const settled = useSignal(0);
+  void settled.value;
+  useEffect(() => {
+    const left = acks.waitsFor();
+    if (left === null) return undefined;
+    const timer = window.setTimeout(() => {
+      settled.value += 1;
+    }, left);
+    return () => window.clearTimeout(timer);
+  });
+
+  return (
+    <HealthView screen={view} waits={(id) => acks.waits(id)} onAck={(id, clicks) => void acks.run(id, clicks, (alarm) => app.acknowledge(alarm))}
+      onReview={() => push({ name: "health" }, { v: 1, view: "review" })}
+      reload={<ReloadButton app={app} hidden={hidden} now={now} testid="health-reload" />}
+      device={<ThisDevice app={app} />} />
+  );
+}

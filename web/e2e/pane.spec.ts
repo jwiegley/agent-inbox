@@ -5,7 +5,8 @@
 // here moves the reading to it, and a view that took the pane keeps it until
 // another asks (the plan's Review Focus 3). A hidden tab reads no pane. Copy
 // gives the command that attaches a terminal to the session, on hera and
-// through ssh on another host, and is offered again once a page that was
+// through ssh on another host, says `Copied` in the button's place for the
+// time core gives the word, and is offered again once a page that was
 // hidden has read the fleet anew. The pane's text stands in a box that
 // scrolls by itself and opens at its foot, with no field anywhere; and that
 // box, while it has the focus, keeps the arrow keys from the list beside it.
@@ -35,12 +36,13 @@
 // read are dev-menu's, one of the fleet's five, and dev-remote-shell's, a
 // session with no pane of its own, which is opened for Copy's text alone.
 import type { Locator, Page } from "@playwright/test";
+import { COPY_SAID_MS } from "../src/core/side/copySaid";
 import { PANE_EVERY_MS } from "../src/core/side/pane";
 import { PANE_HANDOVER_MS } from "../src/core/side/paneLease";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
 import { openFleet, openSession, paneRequests, sessionRow, TOO_MANY_LINE } from "./support/fleetPage";
-import { member, setVisibility } from "./support/page";
+import { ACT_WAIT_MS, member, setVisibility } from "./support/page";
 
 // The browser's second tab: a new page of the worker's profile, beside
 // `page`. The guard is named so that it is torn down after the page.
@@ -60,6 +62,8 @@ const MENU = "dev-menu", REMOTE_SHELL = "dev-remote-shell", REMOTE = "dev-remote
 // The two lines of 7.8, as the design writes them.
 const OPEN_ELSEWHERE = "The pane is open in another window.";
 const SHOW_IT_HERE = "Show it here";
+// Copy's own word, and the word it says in its place once the browser took a copy (C11.7; John's decision J46).
+const COPY = "Copy", COPIED_SAID = "Copied";
 // What hera answers a read it serves, and one beyond a device's pace.
 const SERVED = 200, TOO_MANY = 429;
 
@@ -82,7 +86,7 @@ const SHORT_WINDOW_PX = 480;
 // How near its foot a pane's box counts as at it, in CSS pixels (staysAtFoot of src/core/side/pane.ts).
 const FOOT_SLACK_PX = 2;
 // The name, on a page's `window`, of what the recorder of copies keeps, and of what the recorder of keys keeps.
-const COPIED = "e2ePaneCopied", KEYS = "e2ePaneKeys";
+const COPIED = "e2ePaneCopied", KEYS = "e2ePaneKeys", SAID = "e2ePaneSaid";
 // The two arrow keys the last test presses in the pane's box.
 const ARROWS: readonly string[] = ["ArrowUp", "ArrowDown"];
 
@@ -139,6 +143,25 @@ function recordCopies(name: string): void {
   const clipboard: Clipboard | undefined = navigator.clipboard;
   if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
+}
+
+// In the page: from now on each text that the control `testid` reads is kept, in order, the text it reads now
+// first: a word that stands for 2 s is then read whatever the machine's load, and not looked for inside its time.
+function recordTexts(p: { testid: string; name: string }): void {
+  const control = document.querySelector('[data-testid="' + p.testid + '"]');
+  if (control === null) throw new Error("the page draws no control " + p.testid);
+  const read: string[] = [(control.textContent ?? "").trim()];
+  Reflect.set(window, p.name, read);
+  new MutationObserver(() => {
+    const text = (control.textContent ?? "").trim();
+    if (text !== read.at(-1)) read.push(text);
+  }).observe(control, { subtree: true, childList: true, characterData: true });
+}
+
+// The texts that Copy has read since they were recorded, in order.
+async function saidByCopy(page: Page): Promise<string[]> {
+  const kept: unknown = await page.evaluate((name): unknown => Reflect.get(window, name), SAID);
+  return Array.isArray(kept) ? kept.map(String) : [];
 }
 
 // What the page has copied so far, in order.
@@ -275,8 +298,11 @@ test("copyGivesTheAttachCommand", async ({ page }, info) => {
   // A session on hera: the command as John's own terminal runs it.
   const id = await openPane(page, MENU);
   await page.evaluate(recordCopies, COPIED);
+  await page.evaluate(recordTexts, { testid: "pane-copy", name: SAID });
   await page.getByTestId("pane-copy").click();
   await expect.poll(() => copies(page), "what Copy put on the clipboard").toEqual(["agent-deck session attach " + id]);
+  // The button says that the copy was taken, in its own place, and reads Copy again once the word has had its time.
+  await expect.poll(() => saidByCopy(page), { message: "what the button read, from before the tap", timeout: COPY_SAID_MS + ACT_WAIT_MS }).toEqual([COPY, COPIED_SAID, COPY]);
   await page.getByTestId("pane-back").click();
   await page.getByTestId("detail-back").click();
   await expect(page.getByTestId("session-detail")).toHaveCount(0);

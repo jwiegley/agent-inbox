@@ -1,0 +1,86 @@
+/* Settings' own sheet (the design, section 8; the look-and-feel addendum,
+   2.2, 4.5, 4.7, section 8 and 12.2): where the parts of Settings' screen
+   stand. How a setting, its label, a field, a row of the quick replies'
+   editor, a status line, a quote, a button and the mono face look is
+   base.css's, on the tokens: nothing here names a colour, a size of type or
+   a corner, and nothing is fetched. A button's and a field's least size
+   (.btn, .field) are base.css's too.
+
+   The browser's own controls, the range, the two checkboxes and the select,
+   have no class of the look: each is given here the box a control must have,
+   2.75rem at the least each way, as layout, and nothing of how it is drawn.
+
+   The screen stands in the detail's pane, which is the one pane under 700
+   CSS pixels. It is one column at every width, so it is one layout: nothing
+   here stands under a condition. */
+
+/* The screen: its settings one under another, no wider than a column of
+   reading; a long word, a fingerprint among them, breaks where it must. */
+.settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: var(--w-read);
+  overflow-wrap: anywhere;
+}
+
+/* What takes the setting's whole width, where a setting's parts otherwise
+   keep to their own: the replies and each row of the editor, its status,
+   and the device list. */
+.settings-replies,
+.settings-status,
+.settings-devices,
+.setting > .edit-row {
+  align-self: stretch;
+}
+
+/* The replies, and the devices: one under another. */
+.settings-replies,
+.settings-devices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--s-3);
+}
+
+.settings-devices {
+  row-gap: var(--s-5);
+}
+
+/* A device: its name, its line, and its key's fingerprint under its label. */
+.settings-device {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  row-gap: var(--s-2);
+}
+
+/* A checkbox with its words beside it, which are its label: one line of a
+   control's height, and the words take what the box leaves. */
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 2.75rem;
+}
+
+.settings-check > input {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0;
+}
+
+/* The hold's range: as wide as its setting, up to a width a thumb crosses
+   in one move, and a control's height. */
+.settings input[type="range"] {
+  width: 100%;
+  max-width: 20rem;
+  min-height: 2.75rem;
+  margin: 0;
+}
+
+/* The full swipe's choice: a control's height, and never wider than its setting. */
+.settings select {
+  min-width: 2.75rem;
+  max-width: 100%;
+  min-height: 2.75rem;
+}

@@ -7,7 +7,9 @@
 // the session tells the flow, the stream and the time log; and the third the
 // coordinator's rulings on the session. After them come the chats of a
 // pairing (the chat plan's Task 13): that plan's own cases, then this
-// client's own on what its pre-flight ruled. The last three are a Swift
+// client's own on what its pre-flight ruled; and Settings' rules as the
+// session keeps them, with a change of the settings told to the browser's
+// other tabs (W5's Task 13). The last three are a Swift
 // file's tests translated, each under its Swift name, on a session where the
 // Swift has its app:
 // - The Swift's gateway is its fake, which syncs, holds and serves what
@@ -46,12 +48,14 @@ import type { ChatModel, ChatView } from "../../../src/core/chat/model";
 import { answerBar } from "../../../src/core/item/answerBar";
 import { hm } from "../../../src/core/lines";
 import { mergeDisplay } from "../../../src/core/positron/merge";
+import { DAY_MS, fullSwipeTripLine } from "../../../src/core/settings/rules";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { STORES, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { seenKey } from "../../../src/core/store/marks";
 import { OUTBOX_WINDOW_MS, Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
+import type { Settings } from "../../../src/core/store/settings";
 import { navigationTitle, presentRow } from "../../../src/core/stream/row";
 import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
 import { decodeChatMessage } from "../../../src/core/wire/events";
@@ -60,6 +64,7 @@ import { newUuid } from "../../../src/core/wire/ids";
 import { withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import type { JsonValue } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { messagesOf, rawMessagesOf, tapOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
@@ -1616,6 +1621,200 @@ describe("the chats of a pairing: this client's own", () => {
   });
 });
 
+// A second tab of `first`'s browser: a session of its own over the same
+// database, with a port of its own on the same channel and the same locks.
+const secondTab = (first: Bench): Promise<Bench> => bench({ db: first.db, clock: first.clock, locks: first.locks, channel: first.channel });
+
+describe("one session for a pairing: Settings' rules, and a change told to the other tabs (W5, Task 13)", () => {
+  // The plan's case (the design, 7.8; the look's addendum, 2.2 and section 8).
+  it("aChangeOfTheSettingsIsToldToTheOtherTabs", async () => {
+    const first = await bench();
+    const second = await secondTab(first);
+    const told: unknown[] = [];
+    first.channel.port().subscribe((message) => told.push(message));
+    expect([first.session.settingsHeard.get(), second.session.settingsHeard.get()]).toEqual([0, 0]);
+    await first.session.saveSettings({ ...first.session.settings.get(), quick_replies: ["On it"] });
+    await settle();
+    expect(told).toEqual([{ t: "settings" }]);
+    expect(second.session.settings.get()).toEqual({ ...DEFAULT_SETTINGS, quick_replies: ["On it"] });
+    expect(second.session.settingsHeard.get()).toBe(1);
+    // A save that changes nothing posts nothing: the same settings again, and the same in another object.
+    await first.session.saveSettings(first.session.settings.get());
+    await first.session.saveSettings({ ...first.session.settings.get(), quick_replies: ["On it"] });
+    await settle();
+    expect(told).toHaveLength(1);
+    expect(second.session.settingsHeard.get()).toBe(1);
+    // The first never hears itself.
+    expect(first.session.settingsHeard.get()).toBe(0);
+    // And the second's own change is told to the first.
+    await second.session.saveSettings({ ...second.session.settings.get(), hold_seconds: 1 });
+    await settle();
+    expect(told).toHaveLength(2);
+    expect([first.session.settings.get(), first.session.settingsHeard.get()]).toEqual([{ ...DEFAULT_SETTINGS, quick_replies: ["On it"], hold_seconds: 1 }, 1]);
+    expect(second.session.settingsHeard.get()).toBe(1);
+  });
+
+  it("theSessionKeepsTheHoldInItsRangeAndEveryWriteCarriesIt", async () => {
+    const b = await following();
+    await b.session.saveSettings({ ...b.session.settings.get(), hold_seconds: 9 });
+    expect([b.session.settings.get().hold_seconds, (await b.settings.read()).hold_seconds]).toEqual([5, 5]);
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    await b.session.swipeAnswer(show(sample(POLL)), "1", false);
+    expect(bodiesTo(b.f, answerOf(POLL)).map((body) => body.hold_ms)).toEqual([5000]);
+    await b.session.saveSettings({ ...b.session.settings.get(), hold_seconds: -2 });
+    await b.session.saveSettings({ ...b.session.settings.get(), hold_seconds: 2.6 });
+    expect([b.session.settings.get().hold_seconds, (await b.settings.read()).hold_seconds]).toEqual([3, 3]);
+  });
+
+  // The ruling F18: every write of the record the session makes is told, a trip among them.
+  it("aTripIsToldToTheOtherTabsAndTurnsTheirFullSwipeOff", async () => {
+    const first = await following();
+    const second = await secondTab(first);
+    const told: unknown[] = [];
+    first.channel.port().subscribe((message) => told.push(message));
+    const ids = Array.from({ length: 60 }, (_, n) => "qna:" + (n + 1).toString(16).padStart(12, "0"));
+    for (const id of ids) await first.session.timing.swipeAnswered(sample(POLL, { id }), "1", true);
+    expect(await first.session.timing.corrected(ids[0]!)).toBe(true);
+    expect([first.session.fullSwipe.get(), second.session.fullSwipe.get()]).toEqual([true, true]);
+    // The second correction is the session's own, which judges after it.
+    await first.session.chatOpenedOn(ids[1]!);
+    await settle();
+    const tripped = { ...DEFAULT_SETTINGS, quick_replies: [], full_swipe_tripped_at: "2026-11-07T22:20:05.000Z", full_swipe_trip_corrected: 2, full_swipe_trip_answers: 60 };
+    expect(told).toEqual([{ t: "settings" }]);
+    expect([first.session.fullSwipe.get(), first.session.settings.get()]).toEqual([false, tripped]);
+    expect([second.session.fullSwipe.get(), second.session.settings.get(), second.session.settingsHeard.get()]).toEqual([false, tripped, 1]);
+    // The second tab recorded no trip of its own: the one record is the first's, and nothing more was told.
+    expect(await first.settings.read()).toEqual(tripped);
+    // A change of the switch in the second tab clears the trip in both.
+    await second.session.saveSettings({ ...second.session.settings.get(), full_swipe: "on" });
+    await settle();
+    expect(told).toHaveLength(2);
+    expect([first.session.fullSwipe.get(), first.session.settings.get(), first.session.settingsHeard.get()])
+      .toEqual([true, { ...DEFAULT_SETTINGS, quick_replies: [], full_swipe: "on" }, 1]);
+  });
+
+  // The ruling F18: the theme's controller writes its key of the record by
+  // itself (app/theme.ts), so the screen that changes the theme tells the
+  // other tabs through the session once that write has ended.
+  it("theThemesWriteIsToldByTheSameMessage", async () => {
+    const first = await bench();
+    const second = await secondTab(first);
+    const told: unknown[] = [];
+    first.channel.port().subscribe((message) => told.push(message));
+    await first.settings.write({ ...(await first.settings.read()), theme: "dark" });
+    first.session.settingsWritten();
+    await settle();
+    expect(told).toEqual([{ t: "settings" }]);
+    expect([second.session.settings.get().theme, second.session.settingsHeard.get(), first.session.settingsHeard.get()]).toEqual(["dark", 1, 0]);
+    // A message that finds the record as this tab holds it still counts: the theme follows the count, and reads the store itself.
+    first.session.settingsWritten();
+    await settle();
+    expect(second.session.settingsHeard.get()).toBe(2);
+  });
+
+  it("aMessageOfAnotherShapeIsLeftToItsOwnListener", async () => {
+    const first = await bench();
+    const second = await secondTab(first);
+    await first.settings.write({ ...(await first.settings.read()), hold_seconds: 1 });
+    const port = first.channel.port();
+    const others: JsonValue[] = [{ t: "touch", at: T0 }, { t: "pane", op: "take" }, { t: "setting" }, { T: "settings" }, { settings: true }, "settings", ["settings"],
+      null, 7];
+    for (const message of others) port.post(message);
+    await settle();
+    expect([second.session.settingsHeard.get(), second.session.settings.get().hold_seconds]).toEqual([0, 3]);
+    port.post({ t: "settings" });
+    await settle();
+    expect([second.session.settingsHeard.get(), second.session.settings.get().hold_seconds]).toEqual([1, 1]);
+  });
+
+  // A message that arrives while this tab's own save is on its way reads the
+  // record as it was before that save: it is not put over what John just set.
+  it("aMessageHeardWhileASaveIsOnItsWayLeavesTheSaveStanding", async () => {
+    const first = await bench();
+    const second = await secondTab(first);
+    const saving = second.session.saveSettings({ ...second.session.settings.get(), hold_seconds: 5 });
+    first.session.settingsWritten();
+    await saving;
+    await settle();
+    expect([second.session.settings.get().hold_seconds, (await second.settings.read()).hold_seconds, second.session.settingsHeard.get()]).toEqual([5, 5, 1]);
+    // The save was told in its turn, and the first tab holds it.
+    expect(first.session.settings.get().hold_seconds).toBe(5);
+  });
+
+  it("aRecordThatCannotBeReadLeavesTheSettingsAndStillCounts", async () => {
+    const first = await bench();
+    const second = await secondTab(first);
+    await second.session.saveSettings({ ...second.session.settings.get(), hold_seconds: 4 });
+    await settle();
+    const tx = first.db.transaction("settings", "readwrite");
+    tx.objectStore("settings").put({ hold_seconds: "four" }, "settings");
+    await new Promise<void>((resolve) => {
+      tx.oncomplete = () => resolve();
+    });
+    first.session.settingsWritten();
+    await settle();
+    expect([second.session.settings.get().hold_seconds, second.session.settingsHeard.get(), second.faults]).toEqual([4, 1, []]);
+    // A save over a record that cannot be read is written as given, and told: whether it changed the record cannot be known.
+    const told: unknown[] = [];
+    first.channel.port().subscribe((message) => told.push(message));
+    await second.session.saveSettings(second.session.settings.get());
+    await settle();
+    expect(told).toEqual([{ t: "settings" }]);
+    expect([(await first.settings.read()).hold_seconds, first.session.settings.get().hold_seconds, first.session.settingsHeard.get()]).toEqual([4, 4, 2]);
+  });
+
+  it("aClosedSessionNeitherTellsNorHears", async () => {
+    const first = await bench();
+    const second = await secondTab(first);
+    const told: unknown[] = [];
+    first.channel.port().subscribe((message) => told.push(message));
+    await second.session.close();
+    await first.session.saveSettings({ ...first.session.settings.get(), hold_seconds: 1 });
+    await settle();
+    expect(told).toHaveLength(1);
+    expect([second.session.settingsHeard.get(), second.session.settings.get().hold_seconds]).toEqual([0, 3]);
+    second.session.settingsWritten();
+    await second.session.saveSettings({ ...DEFAULT_SETTINGS, hold_seconds: 2 });
+    await settle();
+    expect(told).toHaveLength(1);
+    expect(first.session.settingsHeard.get()).toBe(0);
+    // A session that closes while the record it was told of is being read takes nothing of it.
+    const third = await secondTab(first);
+    expect(third.session.settings.get().hold_seconds).toBe(1);
+    let give: (kept: Settings) => void = () => {};
+    const read = vi.spyOn(third.settings, "read").mockImplementation(() => new Promise<Settings>((resolve) => {
+      give = resolve;
+    }));
+    first.session.settingsWritten();
+    await until(() => read.mock.calls.length === 1);
+    await third.session.close();
+    give({ ...DEFAULT_SETTINGS, quick_replies: [], hold_seconds: 4 });
+    await settle();
+    expect([third.session.settingsHeard.get(), third.session.settings.get().hold_seconds]).toEqual([0, 1]);
+    read.mockRestore();
+  });
+
+  // A listener of the page's own that throws as it is told of the settings, of the count or of the full swipe keeps the session from nothing.
+  it("aListenerThatThrowsAsTheSettingsAreHeardIsHandedToTheFaultPath", async () => {
+    const first = await bench();
+    const second = await secondTab(first);
+    const thrown = [new Error("a listener of the settings"), new Error("a listener of the count"), new Error("a listener of the full swipe")];
+    second.session.settings.subscribe(() => {
+      throw thrown[0];
+    });
+    second.session.settingsHeard.subscribe(() => {
+      throw thrown[1];
+    });
+    second.session.fullSwipe.subscribe(() => {
+      throw thrown[2];
+    });
+    await first.session.saveSettings({ ...first.session.settings.get(), full_swipe: "off" });
+    await settle();
+    expect(second.faults).toEqual(thrown);
+    expect([second.session.settings.get().full_swipe, second.session.settingsHeard.get(), second.session.fullSwipe.get()]).toEqual(["off", 1, false]);
+  });
+});
+
 describe("InboxAppTests.swift", () => {
   it("foregroundSyncsAndLinksFindTheirItems", async () => {
     const b = await following();
@@ -1687,6 +1886,14 @@ describe("InboxAppContractTests.swift", () => {
     expect(bodiesTo(b.f, answerOf(POLL)).map((body) => body.hold_ms)).toEqual([4000]);
     const reopened = await bench({ db: b.db });
     expect(reopened.session.settings.get()).toEqual(chosen);
+    // W5's plan, for the two ends of the hold's range (S6.6): 5 s doubled is 10,000 ms, and no hold doubled is none.
+    for (const [seconds, carried] of [[5, 10_000], [0, 0]] as const) {
+      const other = await following();
+      await other.session.saveSettings({ ...DEFAULT_SETTINGS, quick_replies: [], hold_seconds: seconds, double_hold: true });
+      other.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+      await other.session.swipeAnswer(show(sample(POLL)), "1", false);
+      expect(bodiesTo(other.f, answerOf(POLL)).map((body) => body.hold_ms), String(seconds) + " s doubled").toEqual([carried]);
+    }
   });
 
   it("aChangeTheLiveLoopReportsSendsTheOutboxsDueAnswers", async () => {
@@ -1934,6 +2141,7 @@ describe("InboxAppContractTests.swift", () => {
     const reopened = await bench({ db: b.db, clock });
     expect(await logged(reopened), "the records have aged out").toEqual([]);
     expect([reopened.session.fullSwipe.get(), reopened.session.settings.get()]).toEqual([false, tripped]);
+    expect(fullSwipeTripLine(reopened.session.settings.get()), "the counts kept with the trip").toBe("Full swipe turned off: 2 of 60 corrected");
     await reopened.session.saveSettings({ ...reopened.session.settings.get(), full_swipe: "on" });
     expect([reopened.session.fullSwipe.get(), reopened.session.settings.get().full_swipe_tripped_at]).toEqual([true, null]);
     await reopened.session.saveSettings({ ...reopened.session.settings.get(), full_swipe: "automatic" });
@@ -1941,6 +2149,42 @@ describe("InboxAppContractTests.swift", () => {
     expect(await reopened.settings.read()).toEqual({ ...DEFAULT_SETTINGS, quick_replies: [] });
     await reopened.session.saveSettings({ ...reopened.session.settings.get(), full_swipe: "off" });
     expect([reopened.session.fullSwipe.get(), reopened.session.settings.get().full_swipe_tripped_at]).toEqual([false, null]);
+  });
+
+  // The Swift's `fullSwipeTripLine()` of its app is the rule `fullSwipeTripLine`
+  // over the session's settings (settings/rules.ts). The second correction is
+  // Chat opened on the item, a correction through the session, which judges
+  // after it, where the Swift judges at the next update of its stream.
+  it("theSettingsSayWhyTheFullSwipeTurnedOff", async () => {
+    const clock = new TestClock(T0);
+    const b = await following({ clock });
+    const line = (): string | null => fullSwipeTripLine(b.session.settings.get());
+    // `n` swipe answers, to the items numbered from `first`, full swipes or not; their ids.
+    const answered = async (n: number, first: number, full: boolean): Promise<string[]> => {
+      const ids = Array.from({ length: n }, (_, at) => "qna:" + (first + at).toString(16).padStart(12, "0"));
+      for (const id of ids) await b.session.timing.swipeAnswered(sample(POLL, { id }), "1", full);
+      return ids;
+    };
+    const early = await answered(1, 1, true);
+    expect(await b.session.timing.corrected(early[0]!)).toBe(true);
+    await clock.advance(31 * DAY_MS);
+    const ids = await answered(60, 100, true);
+    await answered(3, 200, false);
+    expect(line()).toBeNull();
+    expect(await b.session.timing.corrected(ids[0]!)).toBe(true);
+    await b.session.chatOpenedOn(ids[1]!);
+    expect([b.session.fullSwipe.get(), b.session.settings.get().full_swipe_tripped_at]).toEqual([false, formatWireTime(T0 + 31 * DAY_MS)]);
+    expect(line()).toBe("Full swipe turned off: 2 of 60 corrected");
+    await b.session.saveSettings({ ...b.session.settings.get(), full_swipe: "on" });
+    expect([b.session.fullSwipe.get(), line()]).toEqual([true, null]);
+    // A trip kept beside On, as settings saved whole keep it when the setting stays On, turns nothing off.
+    await b.session.saveSettings({ ...DEFAULT_SETTINGS, quick_replies: [], full_swipe: "on", full_swipe_tripped_at: formatWireTime(clock.now()) });
+    expect([b.session.settings.get().full_swipe_tripped_at, b.session.fullSwipe.get(), line()]).toEqual([formatWireTime(T0 + 31 * DAY_MS), true, null]);
+    await b.session.saveSettings({ ...b.session.settings.get(), full_swipe: "off" });
+    expect(line()).toBeNull();
+    // The records still hold more than 2% corrected, so Automatic trips again at once, and the line says so.
+    await b.session.saveSettings({ ...b.session.settings.get(), full_swipe: "automatic" });
+    expect([b.session.fullSwipe.get(), line()]).toEqual([false, "Full swipe turned off: 2 of 60 corrected"]);
   });
 
   it("johnsOwnAnswerLeavesTheStreamAsHis", async () => {
@@ -2285,17 +2529,27 @@ describe("InboxAppContractTests.swift", () => {
     expect(await nothingStoredOrSent(purged)).toBe(true);
   });
 
-  // The chat's half. The Swift's second answer, the steward's question, is
-  // corrected by `D-n undo` of its decision, which is the history plan's.
+  // The Swift's three answers. The first is corrected by Chat opened on its
+  // item. The second, the steward's question, is corrected by `D-n undo` of
+  // the decision it led to, which goes through the session's history: the
+  // history's model is handed the session's own way of noting a correction
+  // (W5's Task 22). The third is past its ten minutes.
   it("chatOpenedAndADecisionUndoneCorrectAFullSwipeWithinTenMinutes", async () => {
     const b = await following();
+    const H3 = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
     b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    b.f.on("POST", answerOf(STQ), accepted(H3, "answer", STQ));
     b.f.on("POST", answerOf(MENU), accepted(H2, "answer", MENU));
-    for (const id of [POLL, MENU]) expect((await b.session.swipeAnswer(show(sample(id)), "1", true)).type).toBe("held");
+    for (const [id, key] of [[POLL, "1"], [STQ, "A"], [MENU, "1"]] as const) expect((await b.session.swipeAnswer(show(sample(id)), key, true)).type).toBe("held");
     await b.session.chatOpenedOn(POLL);
+    // The steward's question as it left the stream: answered A, which led to the decision D-3 (the sample history-decision's answer and reason).
+    const decided = item("history-decision");
+    const left = sample(STQ, { stream: null, state: "answered", seq: 1013, rev: 2, reason: decided.reason, answer: decided.answer });
+    b.f.on("POST", "/v1/decisions/ingest-steward/D-3/undo", accepted(H3, "undo-decision", STQ));
+    expect((await b.session.history.undoDecision(left)).type).toBe("held");
     await b.clock.advance(601_000);
     await b.session.chatOpenedOn(MENU);
-    expect(Object.fromEntries((await logged(b)).map((record) => [record.item_id, record.corrected]))).toEqual({ [POLL]: true, [MENU]: false });
+    expect(Object.fromEntries((await logged(b)).map((record) => [record.item_id, record.corrected]))).toEqual({ [POLL]: true, [STQ]: true, [MENU]: false });
   });
 
   // The web has no read of a chat that gives its line: a chat's screen is

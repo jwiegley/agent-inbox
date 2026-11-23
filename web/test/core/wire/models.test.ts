@@ -13,12 +13,14 @@ import { decodeChatMessage, decodeEvent, decodeFleetFrame, decodeHold, unreadIte
 import type { ChatMessage, Delivery, EventPayload, Hold, UnreadItemEvent, WireEvent } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
+import { decodeHistory } from "../../../src/core/wire/history";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson, parseJsonByParts } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { decodeRefusal, unreadableRefusal } from "../../../src/core/wire/refusal";
 import type { Refusal } from "../../../src/core/wire/refusal";
 import { decodeOpenItems, decodePairAccepted } from "../../../src/core/wire/responses";
+import { decodeRouterApproved, decodeRouterReview } from "../../../src/core/wire/review";
 import { decodeCounts, decodeSyncResponse } from "../../../src/core/wire/sync";
 import type { AuditPage, Counts } from "../../../src/core/wire/sync";
 import { parseWireTime } from "../../../src/core/wire/time";
@@ -167,7 +169,7 @@ function health(): Health {
       paused: [{ path: "router", cause: "router_drift", since: "2026-11-07T21:50:00.000Z" }] },
     router_copy: { commit: hex("2", 40), approved_at: "2026-11-06T12:00:00.000Z", commits_since: 3, files_changed: 2, drift: true,
       capabilities: null },
-    notifier: { state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 301, limit: 500, mode: "summaries" },
+    notifier: { state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 301, limit: 500, mode: "summaries", device: null, push: null },
     executors: { router: 1, discussion: 2, conductor: 3 },
     builds: [{ device_id: "7c1e2b9a40d3", name: "iPhone", commit: hex("3", 40), profile_expires_at: "2026-11-12T22:00:00.000Z",
       approved: true, last_refresh: { at: "2026-11-07T03:00:00.000Z", status: "partial", cause: "not_on_wifi" } }],
@@ -222,8 +224,9 @@ describe("WireModelsTests.swift", () => {
 });
 
 describe("WireModelsContractTests.swift", () => {
-  // The Swift test goes on to the lists of the items by id, of the history
-  // and of a chat's messages, which the plans that build those calls owe.
+  // The Swift test goes on to the lists of the items by id and of a chat's
+  // messages, which stand under this name in writes.test.ts and
+  // chat.test.ts, and to the history's page, which is here since W5's Task 37.
   it("oneSpoiledElementLosesOnlyItself", () => {
     const elements: JsonValue[] = [sample("c17-poll"), { id: 7 }, null, 42, "text", sample("c17-positron")];
     const r = decodeOpenItems({ items: elements, head: 1042 });
@@ -231,6 +234,11 @@ describe("WireModelsContractTests.swift", () => {
     expect(r.items.map((item) => (item === null ? null : item.id))).toEqual(["qna:2b3b5c56de32", null, null, null, null, "qna:7d0e4b1c9a2f"]);
     // Read one by one with nothing to catch them, the spoiled elements fail.
     for (const index of [1, 2, 3, 4]) refusal(() => decodeItem(elements[index] ?? null), "element " + index);
+    // The history's page (C3.2): the same elements, its cursor and its head.
+    const history = decodeHistory({ items: elements, next_cursor: "abc", head: 7 });
+    expect(history.items.filter((item) => item !== null)).toHaveLength(2);
+    expect(history).toEqual({ items: r.items, next_cursor: "abc", head: 7 });
+    expect(decodeHistory({ items: [], next_cursor: null, head: 7 })).toEqual({ items: [], next_cursor: null, head: 7 });
   });
 
   it("aSyncPageKeepsEveryReadableEvent", () => {
@@ -531,6 +539,60 @@ describe("WireModelsContractTests.swift", () => {
     expect(Array.from(again.text ?? "")).toEqual(Array.from(text));
     const refused = decodeRefusal(parseJson(JSON.stringify({ error: { code: "x", reason: text, args: {} } })));
     expect(refused.error.reason).toBe(text);
+  });
+
+  // The router's review, of the Swift test's two: the builds review is not
+  // carried over (the web design, section 8). Where the Swift ignores the
+  // approval's time, who approved and the drift, the web keeps each as sent:
+  // no value of the review is ignored here. Then the sample `router`.
+  it("theReviewsKeepCommitsAndDiffsAndIgnoreTheRest", () => {
+    const router = decodeRouterReview(parseJson(`
+      {"approved": {"commit": "${hex("a", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "terminal"},
+       "head": "${hex("b", 40)}",
+       "commits": [{"commit": "${hex("b", 40)}", "subject": "fix(discord): route contextual prose questions into source discussions",
+                    "at": "2026-11-07T21:00:00.000Z"}],
+       "files": [{"path": "director/direct_threads.py", "approved_sha256": "${hex("c", 64)}",
+                  "head_sha256": "${hex("d", 64)}", "diff": "@@ -1 +1 @@\\n-a\\n+b\\n", "diff_truncated": true, "diff_altered": true}],
+       "drift": {"files": false, "stores": false}}
+      `));
+    expect(router).toEqual({
+      approved: { commit: hex("a", 40), approved_at: "2026-11-06T12:00:00.000Z", approved_by: "terminal" }, head: hex("b", 40),
+      commits: [{ commit: hex("b", 40), subject: "fix(discord): route contextual prose questions into source discussions", at: "2026-11-07T21:00:00.000Z" }],
+      files: [{ path: "director/direct_threads.py", approved_sha256: hex("c", 64), head_sha256: hex("d", 64), diff: "@@ -1 +1 @@\n-a\n+b\n",
+        diff_truncated: true, diff_altered: true }],
+      drift: { files: false, stores: false },
+    });
+    // A file one side lacks, an optional copy file HEAD adds or drops, has `null` for that side's hash (C3.2).
+    const sides = decodeRouterReview(parseJson(`
+      {"approved": {"commit": "${hex("a", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "terminal"},
+       "head": "${hex("b", 40)}", "commits": [],
+       "files": [{"path": "director/command_judge.py", "approved_sha256": null, "head_sha256": "${hex("d", 64)}",
+                  "diff": "+x\\n", "diff_truncated": false, "diff_altered": false},
+                 {"path": "director/turn_reader.py", "approved_sha256": "${hex("c", 64)}", "head_sha256": null,
+                  "diff": "-x\\n", "diff_truncated": false, "diff_altered": true}],
+       "drift": {"files": false, "stores": false}}
+      `));
+    expect(sides.files).toEqual([
+      { path: "director/command_judge.py", approved_sha256: null, head_sha256: hex("d", 64), diff: "+x\n", diff_truncated: false, diff_altered: false },
+      { path: "director/turn_reader.py", approved_sha256: hex("c", 64), head_sha256: null, diff: "-x\n", diff_truncated: false, diff_altered: true },
+    ]);
+    // The sample: one commit, a head it does not list, and the two files one side lacks, each with its diff as sent.
+    const served = decodeRouterReview(parseJson(fixture("router")));
+    expect([served.approved, served.head]).toEqual([{ commit: "5c7dd70579944159c140abf02bf4e6a3dbaa33d7", approved_at: "2026-11-07T20:00:00.000Z",
+      approved_by: "terminal" }, "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"]);
+    expect(served.commits).toEqual([{ commit: "2f9b1d6e4a8c0357e1b9d4f6a2c8e0b5d7f3a1c9",
+      subject: "fix(discord): route contextual prose questions into source discussions", at: "2026-11-07T21:00:00.000Z" }]);
+    expect(served.files).toEqual([
+      { path: "director/command_judge.py", approved_sha256: null, head_sha256: "3f7a1c9e5b2d8064a1c3e5f7092b4d6e8f0a2c4e6b8d0f1a3c5e7b9d1f305a7c",
+        diff: "diff --git a/director/command_judge.py b/director/command_judge.py\nnew file mode 100644\nindex 0000000..7d2c1e9\n--- /dev/null\n"
+          + '+++ b/director/command_judge.py\n@@ -0,0 +1,3 @@\n+"""Judges the command a session asks to run."""\n+\n+JUDGMENT_LOG = "command-judgments.jsonl"\n',
+        diff_truncated: false, diff_altered: false },
+      { path: "director/turn_reader.py", approved_sha256: "b6e0d4a8c2f1957e3b5d7f9a1c3e5072946b8d0f2a4c6e8b0d1f3a5c7e9b2d4f", head_sha256: null,
+        diff: "diff --git a/director/turn_reader.py b/director/turn_reader.py\ndeleted file mode 100644\nindex 4b8f0a2..0000000\n"
+          + '--- a/director/turn_reader.py\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-"""Reads the newest message of an idle pane."""\n-\n-READER_TIMEOUT_S = 30\n',
+        diff_truncated: false, diff_altered: false },
+    ]);
+    expect(served.drift).toEqual({ files: false, stores: false });
   });
 });
 
@@ -941,6 +1003,64 @@ describe("the models' own rules", () => {
     expect(refusal(() => decodeRefusal(parseJson('{"error": {"code": "x", "reason": null}}'))).message).toBe("valueNotFound at error.reason");
     expect(unreadableRefusal(409).error.reason).toBe("Not sent: hera refused (409)");
   });
+
+  // The router review (C3.2, C3.5). What decides the approval is read
+  // strictly: a flag that is missing never reads as false, and a commit or a
+  // hash out of its form is refused at its place, since the head goes into
+  // the approval's body. What hera may leave null reads null.
+  it("a review is read whole or not at all, and its diff is the string it came as", () => {
+    const file = { path: "a.py", approved_sha256: null, head_sha256: hex("d", 64), diff: "+x\n", diff_truncated: false, diff_altered: false };
+    const whole = { approved: { commit: hex("a", 40), approved_at: "2026-11-06T12:00:00.000Z", approved_by: "device:7c1e2b9a40d3" }, head: hex("b", 40),
+      commits: [{ commit: hex("b", 40), subject: "s", at: "2026-11-07T21:00:00.000Z" }], files: [file], drift: { files: true, stores: false } };
+    const read = (changed: object) => decodeRouterReview(parseJson(JSON.stringify({ ...whole, ...changed })));
+    expect(read({})).toEqual(whole);
+    // Before the first approval, which is the terminal's, and for a repository with no head; a review that names no drift has none to show.
+    expect(read({ approved: null, head: null, commits: [], files: [], drift: null }))
+      .toEqual({ approved: null, head: null, commits: [], files: [], drift: null });
+    const bare = decodeRouterReview(parseJson('{"commits": [], "files": []}'));
+    expect(bare).toEqual({ approved: null, head: null, commits: [], files: [], drift: null });
+    const cases: [object, string][] = [
+      [{ files: [{ ...file, diff_altered: undefined }] }, "keyNotFound at files[0].diff_altered"],
+      [{ files: [{ ...file, diff_altered: null }] }, "valueNotFound at files[0].diff_altered"],
+      [{ files: [{ ...file, diff_altered: "false" }] }, "typeMismatch at files[0].diff_altered"],
+      [{ files: [{ ...file, diff_truncated: undefined }] }, "keyNotFound at files[0].diff_truncated"],
+      [{ files: [{ ...file, diff: null }] }, "valueNotFound at files[0].diff"],
+      [{ files: [{ ...file, diff: ["+x"] }] }, "typeMismatch at files[0].diff"],
+      [{ files: [file, { ...file, head_sha256: hex("D", 64) }] }, "dataCorrupted at files[1].head_sha256"],
+      [{ files: [{ ...file, approved_sha256: hex("c", 63) }] }, "dataCorrupted at files[0].approved_sha256"],
+      [{ files: [{ ...file, path: 7 }] }, "typeMismatch at files[0].path"],
+      [{ files: null }, "valueNotFound at files"],
+      [{ commits: undefined }, "keyNotFound at commits"],
+      [{ commits: [{ commit: hex("b", 39), subject: "s", at: "2026-11-07T21:00:00.000Z" }] }, "dataCorrupted at commits[0].commit"],
+      [{ commits: [{ commit: hex("b", 40), subject: "s", at: "yesterday" }] }, "dataCorrupted at commits[0].at"],
+      [{ commits: [{ commit: hex("b", 40), at: "2026-11-07T21:00:00.000Z" }] }, "keyNotFound at commits[0].subject"],
+      [{ head: hex("B", 40) }, "dataCorrupted at head"],
+      [{ head: hex("b", 40) + "\n" }, "dataCorrupted at head"],
+      [{ head: 7 }, "typeMismatch at head"],
+      [{ approved: { ...whole.approved, commit: "HEAD" } }, "dataCorrupted at approved.commit"],
+      [{ approved: { commit: hex("a", 40), approved_by: "terminal" } }, "keyNotFound at approved.approved_at"],
+      [{ approved: "terminal" }, "typeMismatch at approved"],
+      [{ drift: { files: false } }, "keyNotFound at drift.stores"],
+      [{ drift: true }, "typeMismatch at drift"],
+    ];
+    for (const [changed, expected] of cases) expect(refusal(() => read(changed)).message, expected).toBe(expected);
+    expect(refusal(() => decodeRouterReview(parseJson("[]"))).message).toBe("typeMismatch");
+    expect(refusal(() => decodeRouterReview(null, "review")).message).toBe("valueNotFound at review");
+    // A diff is kept exactly as JSON.parse gave it: nothing trims, normalizes or escapes it.
+    const diff = " +e\u0301 \u{1F600}\u2028<b>&amp;</b>\r\n\t[a](b)  \n\n";
+    expect(read({ files: [{ ...file, diff }] }).files[0]?.diff).toBe(diff);
+    // The approval's answer (C3.5), with the Swift's values (`theApprovalPairingAndRosterAnswersKeepEveryField`, its first lines).
+    expect(decodeRouterApproved(parseJson('{"commit": "' + hex("a", 40) + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 905}')))
+      .toEqual({ commit: hex("a", 40), approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 905 });
+    const approvals: [string, string][] = [
+      ['{"commit": 7}', "typeMismatch at commit"],
+      ['{"commit": "' + hex("a", 40) + '", "audit_seq": 905}', "keyNotFound at approved_at"],
+      ['{"commit": "' + hex("a", 40) + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": -1}', "dataCorrupted at audit_seq"],
+      ['{"commit": "main", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 905}', "dataCorrupted at commit"],
+    ];
+    for (const [text, expected] of approvals) expect(refusal(() => decodeRouterApproved(parseJson(text))).message, expected).toBe(expected);
+    expect(refusal(() => decodeRouterApproved(null)).message).toBe("valueNotFound");
+  });
 });
 
 // The closing wave's S8: a seq and a rev are whole numbers from 0 up wherever
@@ -980,7 +1100,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
       "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
       "router_copy": {"commit": "${hex("2", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "commits_since": 3, "files_changed": 2, "drift": false,
                       "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true, "handover": true}},
-      "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
+      "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal", "device": null, "push": {"state": "off", "devices": 0}},
       "executors": {"router": 0, "discussion": 0, "conductor": 0},
       "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "${hex("3", 40)}", "profile_expires_at": "2026-11-12T22:00:00.000Z", "approved": true,
                   "last_refresh": {"at": "2026-11-07T03:00:00.000Z", "status": "ok", "cause": null}}],
@@ -1032,6 +1152,61 @@ describe("health in the web mode (C10.1, CC-81)", () => {
     expect(decodeHealth(parseJson('{"proxy": "zz-unknown"}')).proxy).toBe("zz-unknown");
     expect(refusal(() => decodeHealth(parseJson('{"proxy": true}'))).message).toBe("typeMismatch at proxy");
     expect([...KNOWN.proxyState]).toEqual(["ok", "no_forwarded_address"]);
+  });
+
+  // W5's row N5 (C10.1 `notifier.push`, CC-90): web push as a carrier of its
+  // own, beside Home Assistant's `notifier.state`. A gateway that does not
+  // send it yet, and whatever is no object of its shape, reads as none, and
+  // costs the snapshot nothing.
+  it("healthReadsTheProxyAndThePushCarrier", () => {
+    const basic = sample("stream-basic")["health"] as JsonObject;
+    const notifier = object('{"state":"off","since":null,"sent_today":1,"limit":500,"mode":"normal","push":{"state":"ok","devices":1}}');
+    const h = decodeHealth({ ...basic, proxy: "no_forwarded_address", notifier });
+    expect(h.proxy).toBe("no_forwarded_address");
+    expect(h.notifier?.push).toEqual({ state: "ok", devices: 1 });
+    expect(h.notifier).toEqual({ state: "off", since: null, sent_today: 1, limit: 500, mode: "normal", device: null, push: { state: "ok", devices: 1 } });
+    // The sample as it stands, from a gateway that sends neither.
+    const asServed = decodeHealth(basic);
+    expect([asServed.proxy, asServed.notifier?.push]).toEqual([null, null]);
+    // A value a later gateway adds is kept as the string it is (C0.2).
+    expect(decodeHealth({ ...basic, notifier: { ...notifier, push: { state: "zz-unknown", devices: 0 } } }).notifier?.push).toEqual({ state: "zz-unknown", devices: 0 });
+    // What is no object of that shape reads as none, and nothing else of the snapshot is lost with it.
+    const spoiled: JsonValue[] = ["on", null, 7, true, [], {}, { state: "ok" }, { devices: 1 }, { state: 1, devices: 1 }, { state: "ok", devices: "1" },
+      { state: "ok", devices: 1.5 }, { state: null, devices: 1 }];
+    for (const push of spoiled) {
+      const read = decodeHealth({ ...basic, proxy: "no_forwarded_address", notifier: { ...notifier, push } });
+      expect(read.notifier?.push, JSON.stringify(push)).toBeNull();
+      expect(read, JSON.stringify(push)).toEqual({ ...h, notifier: { ...h.notifier, push: null } });
+    }
+  });
+
+  // C10.1 `notifier.device` (CC-95): the roster name of the device that
+  // `ha_iphone` names, null while the path is off or that device is not
+  // active. It is shown as served, and read as leniently as `push` is.
+  it("healthReadsTheNotifiersDeviceWhereHeraSendsIt", () => {
+    const basic = sample("stream-basic")["health"] as JsonObject;
+    const notifier = basic["notifier"] as JsonObject;
+    const asServed = decodeHealth(basic);
+    expect(Object.hasOwn(notifier, "device")).toBe(false);
+    expect(asServed.notifier?.device).toBeNull();
+    const named = decodeHealth({ ...basic, notifier: { ...notifier, device: "Phone Safari" } });
+    expect(named.notifier?.device).toBe("Phone Safari");
+    expect(named).toEqual({ ...asServed, notifier: { ...asServed.notifier, device: "Phone Safari" } });
+    // A name is kept as served, to the character.
+    expect(decodeHealth({ ...basic, notifier: { ...notifier, device: " iPhone  (web) " } }).notifier?.device).toBe(" iPhone  (web) ");
+    for (const device of [null, 7, true, ["Phone Safari"], { name: "Phone Safari" }] as JsonValue[]) {
+      const read = decodeHealth({ ...basic, notifier: { ...notifier, device } });
+      expect(read.notifier?.device, JSON.stringify(device)).toBeNull();
+      expect(read, JSON.stringify(device)).toEqual(asServed);
+    }
+  });
+
+  // The notifier's own five keys are held as every other block's are: one that cannot be read costs the snapshot.
+  it("theNotifiersOwnKeysAreStillReadStrictly", () => {
+    expect(refusal(() => decodeHealth(parseJson('{"notifier": {"state": "off", "since": null, "sent_today": "1", "limit": 500, "mode": "normal", "device": 7, "push": "on"}}'))).message)
+      .toBe("typeMismatch at notifier.sent_today");
+    expect(decodeHealth(parseJson('{"notifier": {"state": "off", "since": null, "sent_today": 1, "limit": 500, "mode": "normal", "device": 7, "push": "on"}}')).notifier)
+      .toEqual({ state: "off", since: null, sent_today: 1, limit: 500, mode: "normal", device: null, push: null });
   });
 });
 

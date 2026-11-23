@@ -1,7 +1,8 @@
 // The navigation's rules (the look-and-feel addendum, 3.1 and 14): the five
 // roots in their order, which root a route belongs to, the count each entry
 // carries, when a change of root moves the focus to the screen's heading, and
-// the count the page's title carries. Nothing here names the browser: Nav.tsx
+// the count the page's title carries; and which click on an anchor of the
+// page's own the page follows itself. Nothing here names the browser: Nav.tsx
 // draws the entries and App.tsx moves the focus and writes the title.
 import { fleet, health, inbox, read, settings } from "../lines";
 import type { Counts } from "../wire/sync";
@@ -57,4 +58,12 @@ export function focusesHeading(layout: Layout, from: Root | null, to: Root): boo
 // the Inbox entry's, so that the two agree; null before hera has sent any counts.
 export function titleCount(counts: Counts | null): number | null {
   return counts === null ? null : counts.badge;
+}
+
+// Whether a click on an anchor of the page's own, an entry of the navigation
+// or the freshness line, is the page's to follow, with no load: the main
+// button's, with no key held. Any other is the browser's own: a new tab or a
+// new window (the design, 7.8). `click` is as much of the event as is read.
+export function plainClick(click: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean {
+  return click.button === 0 && !click.metaKey && !click.ctrlKey && !click.shiftKey && !click.altKey;
 }

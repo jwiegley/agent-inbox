@@ -2,9 +2,19 @@
 // argument because it names nothing of the DOM (the design, 7.1). main.tsx
 // hands these to the app, and a screen copies a text through copyText. And
 // the worker's registration and the listening for John's input, which
-// main.tsx starts, here so that a test can run them without a browser.
+// main.tsx starts, here so that a test can run them without a browser; and
+// whether the window is an installed app's, which Settings asks. And the
+// browser's side of updates, of web push and of the app badge (the design,
+// 9.3 and 10.2): the page's service worker as the watch of updates takes it,
+// over the registration the page's start made and kept; the browser's push
+// as the model of push takes it; the badge; and what the page hears of its
+// worker, which the root listens for. This is the one file outside src/ui
+// that asks the browser's navigator for a port.
+import type { WorkerPort } from "./core/app/update";
 import { CHANNEL_NAME } from "./core/ports";
 import type { ChannelPort, LockPort } from "./core/ports";
+import type { BrowserSubscription, PushPort } from "./core/push";
+import { fromBase64Url, toBase64Url } from "./core/wire/hex";
 import type { JsonValue } from "./core/wire/json";
 
 // The Web Locks of the page's origin, which every tab and window of the
@@ -140,4 +150,336 @@ const INPUT_EVENTS: readonly string[] = ["keydown", "pointerdown", "input"];
 // starts it, here so that a test can run it without a browser.
 export function watchInput(target: { addEventListener: (type: string, listener: () => void, options: { capture: boolean; passive: boolean }) => void }, noted: () => void): void {
   for (const type of INPUT_EVENTS) target.addEventListener(type, noted, { capture: true, passive: true });
+}
+
+// The media query that holds in a window of the display mode the manifest asks for.
+const STANDALONE = "(display-mode: standalone)";
+
+// Whether the page runs in an installed app's window (the design, 9.1): its
+// display mode is `standalone`, or the browser says so in iOS's own word,
+// `standalone` of the navigator, which a Home Screen app has had since
+// before the display modes. A window that answers no media query is a tab.
+export function installedWindow(win: { matchMedia?: (query: string) => { matches: boolean } } = window, browser: object = navigator): boolean {
+  return win.matchMedia?.(STANDALONE).matches === true || Reflect.get(browser, "standalone") === true;
+}
+
+// A service worker of a registration, as much as the port reads of it: its
+// state, a message to it, and its changes of state.
+interface RegisteredWorker {
+  readonly state: string;
+  postMessage(message: unknown): void;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+// A subscription of the browser's push manager, as much as the port reads of it.
+interface ManagedSubscription {
+  readonly endpoint: string;
+  // Absent in a browser that does not say what a subscription was made with.
+  readonly options?: { readonly applicationServerKey: ArrayBuffer | null } | undefined;
+  getKey(name: "p256dh" | "auth"): ArrayBuffer | null;
+  unsubscribe(): Promise<boolean>;
+}
+
+// The push manager of a registration, as much as the port asks of it.
+interface SubscriptionManager {
+  getSubscription(): Promise<ManagedSubscription | null>;
+  subscribe(options: { userVisibleOnly: boolean; applicationServerKey: Uint8Array<ArrayBuffer> }): Promise<ManagedSubscription>;
+}
+
+// The page's registration, as much as the ports read of it: the worker that
+// installs, the one that waits and the one that is active, each null for
+// none; the browser's look for a new worker; `updatefound`, the browser's
+// word that it found one, which is then the one installing; and, for web
+// push (browserPush), its push manager and the notifications it shows, each
+// absent in a browser that has none.
+export interface WorkerRegistration {
+  readonly installing: RegisteredWorker | null;
+  readonly waiting: RegisteredWorker | null;
+  readonly active: RegisteredWorker | null;
+  readonly pushManager?: SubscriptionManager | undefined;
+  getNotifications?(): Promise<readonly { close(): void }[]>;
+  update(): Promise<unknown>;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+// The registration the page's start makes, kept as a promise (9.3):
+// `container` is the browser's, which registerWorker is handed in the form
+// that comes back here, so that it registers as before and its report of a
+// failure stands; `registration` resolves with what the browser made of that
+// one registration, and with null for one that failed, by a rejection or by
+// a throw, and for one that the browser answered with nothing: a browser in
+// which registration is blocked may resolve where it should reject, and the
+// page then has no registration. Keeping registers nothing, and the promise
+// is pending until the page registers.
+export function keepRegistration(container: { register(url: string, options: { scope: string }): Promise<WorkerRegistration | null | undefined> }): { container: WorkerContainer; registration: Promise<WorkerRegistration | null> } {
+  let keep: (registration: WorkerRegistration | null) => void = () => undefined;
+  const registration = new Promise<WorkerRegistration | null>((resolve) => {
+    keep = resolve;
+  });
+  return {
+    registration,
+    container: {
+      register: async (url, options) => {
+        try {
+          const made = await container.register(url, options);
+          keep(made ?? null);
+          return made;
+        } catch (error) {
+          keep(null);
+          throw error;
+        }
+      },
+    },
+  };
+}
+
+// What the ports ask of the browser's container of service workers: its events.
+type WorkerEvents = Pick<ServiceWorkerContainer, "addEventListener" | "removeEventListener">;
+
+// The timers the worker's port waits by, as the page's start hands them to core too.
+interface Timers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(id: unknown): void;
+}
+
+// How long a takeover is waited for at the most (9.3; the pre-flight's
+// F15): a worker that was told to take over and has not, as one the old
+// worker's open requests keep waiting, holds John's own Reload back no
+// longer. A worker that was replaced meanwhile never becomes active, and
+// says so itself by its state `redundant`, which ends the wait at once.
+const TAKEOVER_MS = 5_000;
+
+// The page's service worker, as the watch of updates takes it (WorkerPort
+// of core/app/update.ts; the design, 9.3), over `registration`, the one the
+// page's start made (keepRegistration), and the browser's container; null
+// in a browser without service workers. Until the registration is known,
+// and where it is null or rejects, no worker waits and none is found.
+//
+// - update: the registration's own look for a new worker; what the browser
+//   rejects it with is the caller's.
+// - waiting: whether the registration holds a waiting worker now.
+// - activateWaiting: posts `{ t: "skipWaiting" }` to the waiting worker, the
+//   message the worker takes over at (sw/handlers.ts), and resolves once
+//   that worker's state is `activated`, or `redundant`, as it is for a
+//   worker that was replaced and will never take over, or after
+//   TAKEOVER_MS at the latest; at once where none waits. It leaves no timer
+//   and no listener behind. Whether the worker took over is not said by the
+//   promise: `waiting` says whether one still waits.
+// - onWaiting: `listener` is told when a worker the registration found
+//   reaches `installed` while another is active, which is when it comes to
+//   wait; and once at the start, where one already waits when the
+//   registration is known, or when the listener comes after that. The
+//   page's first worker installs with none active, and is no such moment.
+// - onControllerChange: the container's `controllerchange`.
+export function browserWorker(registration: Promise<WorkerRegistration | null>, timers: Timers, container: WorkerEvents | undefined = navigator.serviceWorker): WorkerPort | null {
+  if (container === undefined) return null;
+  // The registration once it is known; null before, and for none.
+  let known: WorkerRegistration | null = null;
+  const told = new Set<() => void>();
+  // The workers whose install is followed, each once.
+  const followed = new WeakSet<RegisteredWorker>();
+  const settled = registration.catch(() => null).then((made) => {
+    known = made;
+    if (made === null) return null;
+    const follow = (): void => {
+      const found = made.installing;
+      if (found === null || followed.has(found)) return;
+      followed.add(found);
+      // Its first change of state ends the following: it has installed, and waits where another is active, or its install failed.
+      const changed = (): void => {
+        found.removeEventListener("statechange", changed);
+        if (found.state === "installed" && made.active !== null) for (const listener of [...told]) listener();
+      };
+      found.addEventListener("statechange", changed);
+    };
+    made.addEventListener("updatefound", follow);
+    // The browser may have found a worker before the registration was known here.
+    follow();
+    return made;
+  });
+  return {
+    update: async () => {
+      await (await settled)?.update();
+    },
+    waiting: () => known !== null && known.waiting !== null,
+    activateWaiting: () => {
+      const waiting = known === null ? null : known.waiting;
+      if (waiting === null) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const over = (): void => {
+          timers.clearTimeout(timer);
+          waiting.removeEventListener("statechange", changed);
+          resolve();
+        };
+        const changed = (): void => {
+          if (waiting.state === "activated" || waiting.state === "redundant") over();
+        };
+        const timer = timers.setTimeout(over, TAKEOVER_MS);
+        waiting.addEventListener("statechange", changed);
+        waiting.postMessage({ t: "skipWaiting" });
+      });
+    },
+    onWaiting: (listener) => {
+      // A listener of its own for each subscription, so that the same function may subscribe twice and end once.
+      const mine = (): void => listener();
+      told.add(mine);
+      void settled.then((made) => {
+        if (told.has(mine) && made !== null && made.waiting !== null) listener();
+      });
+      return () => {
+        told.delete(mine);
+      };
+    },
+    onControllerChange: (listener) => {
+      const changed = (): void => listener();
+      container.addEventListener("controllerchange", changed);
+      return () => container.removeEventListener("controllerchange", changed);
+    },
+  };
+}
+
+// Hands `heard` the data of each message the page's service worker posts
+// to the page (the design, 10.2), as it came: what it means is core's to
+// say (routeToldByWorker of core/app/routes.ts). The function returned ends
+// the listening. A browser without service workers posts nothing.
+export function hearWorker(heard: (data: unknown) => void, container: WorkerEvents | undefined = navigator.serviceWorker): () => void {
+  if (container === undefined) return () => undefined;
+  const told = (event: MessageEvent<unknown>): void => heard(event.data);
+  container.addEventListener("message", told);
+  return () => container.removeEventListener("message", told);
+}
+
+// The browser's permission for notifications.
+type Permission = "default" | "granted" | "denied";
+
+// The window, as much as web push reads of it: the browser's own words for
+// what it is, the registration once a worker of it is active, whether the
+// browser has a push manager at all, the notifications' permission, and the
+// display mode (installedWindow).
+interface PushWindow {
+  readonly navigator?: {
+    readonly userAgent: string;
+    readonly platform: string;
+    readonly maxTouchPoints: number;
+    readonly serviceWorker?: { readonly ready: Promise<{ readonly pushManager: SubscriptionManager }> } | undefined;
+  } | undefined;
+  readonly matchMedia?: ((query: string) => { matches: boolean }) | undefined;
+  readonly PushManager?: unknown;
+  readonly Notification?: { readonly permission: Permission; requestPermission(): Promise<Permission> } | undefined;
+}
+
+// The bytes in base64url; none for a key the browser does not give.
+function keyText(key: ArrayBuffer | null): string {
+  return toBase64Url(new Uint8Array(key ?? new ArrayBuffer(0)));
+}
+
+// A subscription as the model of push takes it: its address, its two keys
+// in base64url, and the key it was made under, in base64url too, null where
+// the browser does not say.
+function subscriptionOf(made: ManagedSubscription): BrowserSubscription {
+  const serverKey = made.options?.applicationServerKey ?? null;
+  return { endpoint: made.endpoint, p256dh: keyText(made.getKey("p256dh")), auth: keyText(made.getKey("auth")), serverKey: serverKey === null ? null : keyText(serverKey) };
+}
+
+// Whether the browser says it is an iPhone, an iPod or an iPad.
+const IOS_AGENT = /iPhone|iPod|iPad/;
+
+// The browser's side of web push, as the model of push takes it (PushPort
+// of core/push.ts; the design, 10.2); null where there is no navigator.
+//
+// - supported: a service worker, a push manager and notifications all exist.
+// - ios: an iPhone's, an iPod's or an iPad's user agent, or the platform
+//   `MacIntel` with more than one touch point, which is an iPad that says it
+//   is a Mac. On iOS only the Home Screen app may subscribe.
+// - standalone: the window is an installed app's (installedWindow).
+// - permission, requestPermission: the notifications' own. The prompt is
+//   asked in the call itself, with nothing awaited before it, since a
+//   browser shows it only for a tap (10.2). Without notifications the
+//   permission reads `default`, and nothing is asked.
+// - current, unsubscribe: the push manager's of `registration`, the one
+//   the page's start made and keeps (keepRegistration), whether or not a
+//   worker of it is active yet: a subscription is the registration's. Where
+//   the page has no registration, because the browser refused it or
+//   answered with nothing, the browser holds no subscription of this page:
+//   `current` is null and `unsubscribe` does nothing, at once. Neither
+//   waits for an active worker (`ready`), which never comes where the
+//   registration was refused or its first install failed.
+// - subscribe: a subscription is made under the bytes `serverKey` spells in
+//   base64url, hera's key, and for notifications the browser shows, the
+//   only kind a browser allows. A key out of form rejects first, with
+//   nothing asked of the browser; so does a page with no registration.
+//   Else an active worker is waited for (`ready`), which a subscription
+//   needs, no longer than TAKEOVER_MS on `timers`, the wait of a takeover:
+//   at that bound it rejects, and leaves no timer behind. The subscription
+//   is the ready registration's push manager's.
+// - closeCards: closes every notification the page's registration shows,
+//   the cards the worker drew for pushes; nothing where there is no
+//   registration, or none that lists them.
+//
+// Where push is not supported the browser holds no subscription: `current`
+// is null, `unsubscribe` and `closeCards` do nothing and `subscribe`
+// rejects, and neither the registration nor an active worker is waited for.
+export function browserPush(registration: Promise<WorkerRegistration | null> | null, timers: Timers,
+  win: PushWindow | undefined = typeof window === "undefined" ? undefined : window): PushPort | null {
+  const browser = win?.navigator;
+  if (win === undefined || browser === undefined) return null;
+  const worker = browser.serviceWorker, notifications = win.Notification;
+  const supported = worker !== undefined && win.PushManager !== undefined && notifications !== undefined;
+  // The page's registration once it is known; null for none, for one that failed, and where push is not supported.
+  const made: Promise<WorkerRegistration | null> = !supported || registration === null ? Promise.resolve(null) : registration.catch(() => null);
+  // The ready registration, waited for no longer than a takeover is.
+  const ready = (from: { readonly ready: Promise<{ readonly pushManager: SubscriptionManager }> }): Promise<{ readonly pushManager: SubscriptionManager }> =>
+    new Promise((resolve, reject) => {
+      const timer = timers.setTimeout(() => reject(new Error("no service worker became active")), TAKEOVER_MS);
+      from.ready.then((active) => {
+        timers.clearTimeout(timer);
+        resolve(active);
+      }, (error: unknown) => {
+        timers.clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error("no service worker became active"));
+      });
+    });
+  return {
+    supported,
+    ios: IOS_AGENT.test(browser.userAgent) || (browser.platform === "MacIntel" && browser.maxTouchPoints > 1),
+    standalone: installedWindow(win, browser),
+    permission: () => (notifications === undefined ? "default" : notifications.permission),
+    requestPermission: () => (notifications === undefined ? Promise.resolve("default") : notifications.requestPermission()),
+    current: async () => {
+      const held = await (await made)?.pushManager?.getSubscription() ?? null;
+      return held === null ? null : subscriptionOf(held);
+    },
+    subscribe: async (serverKey) => {
+      if (!supported || worker === undefined) throw new Error("push is not supported");
+      const key = fromBase64Url(serverKey);
+      if (key === null) throw new RangeError("a server key out of form");
+      if ((await made) === null) throw new Error("no service worker is registered");
+      const push = (await ready(worker)).pushManager;
+      return subscriptionOf(await push.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+    },
+    unsubscribe: async () => {
+      await (await (await made)?.pushManager?.getSubscription())?.unsubscribe();
+    },
+    closeCards: async () => {
+      for (const card of await (await made)?.getNotifications?.() ?? []) card.close();
+    },
+  };
+}
+
+// The app badge (S5.3; the design, section 8), where the browser has one:
+// a count above 0 is set, and 0 clears the badge. Each is called as the
+// browser's own member, and what the browser rejects it with is dropped: a
+// badge that could not be set is no fault of the page. Null in a browser
+// without one, where the count John sees is the title's (pageTitle of
+// core/app/routes.ts), which every browser has.
+export function browserBadge(browser: { setAppBadge?(count?: number): Promise<void>; clearAppBadge?(): Promise<void> } = navigator): { set(count: number): void } | null {
+  if (typeof browser.setAppBadge !== "function" || typeof browser.clearAppBadge !== "function") return null;
+  return {
+    set: (count) => {
+      const asked = count > 0 ? browser.setAppBadge?.(count) : browser.clearAppBadge?.();
+      asked?.catch(() => undefined);
+    },
+  };
 }

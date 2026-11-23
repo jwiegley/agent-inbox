@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { DecodeError, arr, bool, hex64, int, intOrNull, json, obj, objOrNull, str, strArr, strOrNull, time, timeOrNull } from "../../../src/core/wire/decode";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";
 import { fromBase64, fromBase64Url, fromHex, toBase64, toBase64Url, toHex, utf8 } from "../../../src/core/wire/hex";
-import { isAgentMessageId, isBundleId, isChannel, isCommit, isDeviceId, isItemId, isPairCode, isSessionId, isStewardName, isTag, isUuid,
+import { isAgentMessageId, isBundleId, isChannel, isCommit, isDecision, isDeviceId, isItemId, isPairCode, isSessionId, isStewardName, isTag, isUuid,
   newUuid, shortId } from "../../../src/core/wire/ids";
 import { isWellFormed, parseJson } from "../../../src/core/wire/json";
 import type { JsonValue } from "../../../src/core/wire/json";
@@ -424,6 +424,13 @@ describe("the wire's primitives, what the cases above leave open", () => {
     for (const bad of ["7c1e2b9a40d", "7c1e2b9a40d3a", "ha", ""]) expect(isDeviceId(bad), JSON.stringify(bad)).toBe(false);
     for (const bad of ["day6-mTEWr8OgGabwfPAjg\n", "day6-mTEWr8OgGabwfPAjgA", "day6-mTEWr8OgGabwfPAj=", ""]) expect(isPairCode(bad), JSON.stringify(bad)).toBe(false);
     expect(isBundleId("0123456789abcdef".repeat(4)) && !isBundleId("a".repeat(64) + "\n") && !isBundleId("a".repeat(65)) && !isBundleId("g".repeat(64))).toBe(true);
+  });
+
+  // C0.5's decision: D- and a number of one to six digits with no leading zero, the whole string.
+  it("a decision is D- and its number, whole", () => {
+    for (const good of ["D-1", "D-3", "D-999999"]) expect(isDecision(good), good).toBe(true);
+    for (const bad of ["D-0", "D-03", "d-3", "D-", "D-1234567", "D-3 ", "D-3\n", " D-3", "D-3/../x", "D3", "D--3", "D-3a", ""])
+      expect(isDecision(bad), JSON.stringify(bad)).toBe(false);
   });
 
   it("a short id is cut between characters, never inside one", () => {

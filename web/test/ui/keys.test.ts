@@ -5,7 +5,9 @@
 // map goes to. And what the stream's items offer a filter (S5.5), over the
 // five samples of the stream screen's test.
 import { describe, expect, it } from "vitest";
-import { SCROLL_REGION, keyAction } from "../../src/core/app/keyMap";
+import { G_PREFIX_MS, KeyReader, SCROLL_REGION, keyAction } from "../../src/core/app/keyMap";
+import { AppOver } from "../../src/core/app/over";
+import { Cell } from "../../src/core/observe";
 import { filterChoices } from "../../src/core/stream/choices";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
@@ -13,11 +15,14 @@ import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
 import { fleetKeyEffect, fleetSearch, keyHolder } from "../../src/core/side/keys";
 import type { DetailTop, FleetKeyEffect } from "../../src/core/side/keys";
+import { historyKeyEffect } from "../../src/core/history/screen";
+import type { HistoryKeyEffect } from "../../src/core/history/screen";
 import type { SideScreen } from "../../src/core/side/screens";
-import { chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, inspectorKey, itemKey, itemScreenKey, keyDown, keyStep, pressOf, pressesControl, scrollHasFocus, sideKey, takerOf,
-  takesItsKeys, undoTaker } from "../../src/ui/keys";
-import type { ChatHands, ChatScreenState, ChatTaker, FleetHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyTaker, SideHands, SideTakers } from "../../src/ui/keys";
-import { fixture } from "../support/node";
+import { FLEET_SEARCH, HISTORY_SEARCH, actOn, appKey, chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, historyKey, inspectorKey, itemKey, itemScreenKey, keyDown, keyEvent, keyStep,
+  paletteArrow, pressOf, pressesControl, reviewTaker, rootTaker, scrollHasFocus, sheetStands, sideKey, takerOf, takesItsKeys, undoTaker } from "../../src/ui/keys";
+import type { AppHands, ChatHands, ChatScreenState, ChatTaker, FleetHands, HistoryHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyFronted, KeyTaker, PageKeys, SideHands,
+  SideTakers } from "../../src/ui/keys";
+import { fixture, readText } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
@@ -329,6 +334,19 @@ describe("the item's keys (section 8)", () => {
     const { done, inputs, hands: given } = hands({ sheet: true, open: true, armed: true });
     expect(itemKey({ type: "inspector" }, given)).toBe(false);
     expect([done, inputs]).toEqual([[], [[]]]);
+  });
+
+  // The palette's key, search's, the key map's and the three lists' (section
+  // 8; W5's row N10) are the page's and no screen's: an item's screen takes
+  // none of them, and no hand of it acts on one. Like every key each is
+  // John's input first.
+  it("thePagesOwnActionsAreNotTheItemsScreensToTake", () => {
+    const pages: KeyAction[] = [{ type: "palette" }, { type: "search" }, { type: "keyMap" }, { type: "showInbox" }, { type: "showRead" }, { type: "showFleet" }];
+    for (const action of pages) {
+      const { done, inputs, hands: given } = hands({ sheet: true, open: true, armed: true });
+      expect(itemKey(action, given), action.type).toBe(false);
+      expect([done, inputs], action.type).toEqual([[], [[]]]);
+    }
   });
 
   // Every key of an item's row of section 8's table, from the press to the hand: 1 to 9, Y, N, Return while an answer is armed, R, C, P, E, J, K, Space, Shift-Space, Z, Escape.
@@ -1011,6 +1029,120 @@ describe("who takes a key, and whether the browser keeps it (section 8)", () => 
 // Fleet row). What a key comes to is core's (fleetKeyEffect, held by
 // test/core/side/keys.test.ts); here each effect goes to the hand of the
 // thing the list already does, and the key is taken where that hand acted.
+// The History (section 8's History row; W5's ruling F8). The root hands
+// frontOf the History's list's taker beside the others, and on the
+// History's route that list is in front under the key map's name for it, at
+// every width: nothing of the page lies over it but its own question, under
+// which only Escape reaches it. And what a key comes to there is core's
+// (historyKeyEffect), each effect going to the hand of what the list
+// already does (historyKey).
+describe("what the History's list takes of its keys (section 8)", () => {
+  const BODY = { tagName: "BODY" }, INPUT = { tagName: "INPUT" };
+  const A = "qna:e1e2e3e4e5e6", B = "stq:nix-steward:nix-3";
+  function noting(name: string, done: string[], state: { open?: boolean } = {}): KeyTaker {
+    return takerOf({ covers: () => state.open === true }, { armed: () => false, act: (action) => {
+      done.push(name + ":" + action.type);
+      return true;
+    } });
+  }
+  function noted(can: { search?: boolean } = {}): { done: string[]; hands: HistoryHands } {
+    const done: string[] = [];
+    return { done, hands: {
+      select: (id) => void done.push("select:" + id), open: (id) => void done.push("open:" + id), undo: () => void done.push("undo"), cancel: () => void done.push("cancel"),
+      leaveSearch: () => void done.push("leaveSearch"),
+      search: () => {
+        done.push("search");
+        return can.search !== false;
+      },
+    } };
+  }
+
+  it("onTheHistorysRouteItsListIsInFrontUnderItsOwnNameAtEveryWidth", () => {
+    const done: string[] = [];
+    const list = noting("list", done), detail = noting("item", done), history = noting("history", done), asking = noting("history", done, { open: true });
+    const sides: (SideTakers | undefined)[] = [undefined, ...(["one", "two", "three"] as const).map((layout) => ({ fleet: noting("fleet", done), top: null, screen: null, layout }))];
+    for (const side of sides) {
+      expect(frontOf("history", list, detail, side, { history })).toEqual({ screen: "history", taker: history });
+      expect(frontOf("history", list, detail, side, { history: asking })).toEqual({ screen: "history", taker: asking });
+      // Before the History's screen stands, and handed nothing of it, no screen takes a key on its route.
+      expect(frontOf("history", list, detail, side, { history: null })).toBeNull();
+      expect(frontOf("history", list, detail, side)).toBeNull();
+      // On every other route the History's taker changes nothing.
+      for (const route of ["stream", "item", "fleet", "health", "settings", "pair"])
+        expect(frontOf(route, list, detail, side, { history: asking }), route).toEqual(frontOf(route, list, detail, side));
+    }
+    expect(done).toEqual([]);
+  });
+
+  it("theListenerHandsTheHistoryItsOwnKeysAndUnderItsQuestionEscapeAlone", () => {
+    const done: string[] = [];
+    const front = frontOf("history", null, null, undefined, { history: noting("history", done) });
+    for (const key of ["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "z", "/", "Escape"]) expect(keyDown(BODY, pressOf(event(key)), front), key).toBe(true);
+    expect(done).toEqual(["history:next", "history:next", "history:previous", "history:previous", "history:open", "history:open", "history:undo", "history:search", "history:escape"]);
+    // No key of an item's answers, its Reply, its Chat or its Pane is made on the History, nor the inspector's.
+    done.length = 0;
+    for (const key of ["1", "y", "n", "r", "c", "p", "e", " ", "i"]) expect(keyDown(BODY, pressOf(event(key)), front), key).toBe(false);
+    // With the focus in the search field a letter is the field's, and Escape reaches the screen.
+    expect([keyDown(INPUT, pressOf(event("j")), front), keyDown(INPUT, pressOf(event("Escape")), front), done]).toEqual([false, true, ["history:escape"]]);
+    // Under the question only Escape reaches the list.
+    done.length = 0;
+    const under = frontOf("history", null, null, undefined, { history: noting("history", done, { open: true }) });
+    for (const key of ["j", "Enter", "z", "/"]) expect(keyDown(BODY, pressOf(event(key)), under), key).toBe(false);
+    expect([keyDown(BODY, pressOf(event("Escape")), under), done]).toEqual([true, ["history:escape"]]);
+  });
+
+  it("eachEffectGoesToItsHandAndTheKeyIsTaken", () => {
+    const effects: HistoryKeyEffect[] = [{ type: "select", id: A }, { type: "open", id: B }, { type: "undo" }, { type: "cancel" }, { type: "leaveSearch" }, { type: "search" }];
+    const { done, hands } = noted();
+    expect(effects.map((effect) => historyKey(effect, hands))).toEqual(effects.map(() => true));
+    expect(done).toEqual(["select:" + A, "open:" + B, "undo", "cancel", "leaveSearch", "search"]);
+  });
+
+  // The History has no way back of its own (W5's fix wave, X15): no effect
+  // of a key is one, its hands hold none, its screen is handed none, and the
+  // root hands it none. What was built rewrote the History's entry to the
+  // stream at Escape.
+  it("theHistoryHasNoWayBackOfItsOwn", () => {
+    const keysText = readText("src/ui/keys.ts"), core = readText("src/core/history/screen.ts");
+    const hands = /export interface HistoryHands \{([^]*?)\n\}/.exec(keysText)![1]!;
+    expect([...hands.matchAll(/^  (\w+): /gm)].map((match) => match[1])).toEqual(["select", "open", "undo", "cancel", "leaveSearch", "search"]);
+    const effect = /export type HistoryKeyEffect = ([^]*?) \| null;/.exec(core)![1]!;
+    expect([...effect.matchAll(/type: "(\w+)"/g)].map((match) => match[1])).toEqual(["select", "open", "undo", "cancel", "leaveSearch", "search"]);
+    // A value that named one would be no effect the hands know: it is taken by none of them.
+    const { done, hands: noting } = noted();
+    expect([historyKey({ type: "back" } as unknown as HistoryKeyEffect, noting) === true, done]).toEqual([false, []]);
+    expect(readText("src/ui/history/HistoryScreen.tsx")).not.toMatch(/onBack|\bback\b/);
+    expect(readText("src/ui/App.tsx")).toContain("<HistoryScreen session={session} layout={layout.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} keys={historyKeys} />");
+  });
+
+  it("aKeyThatComesToNothingAndASearchWithNoFieldAreNotTaken", () => {
+    const { done, hands } = noted({ search: false });
+    expect([historyKey(null, hands), historyKey({ type: "search" }, hands), done]).toEqual([false, false, ["search"]]);
+  });
+
+  // Through the real listener's step and core's effect: Escape typed in the
+  // search field empties and leaves it; with the focus outside the field it
+  // is not taken, no hand is asked and the press stays the browser's, as on
+  // every other root; under the question it cancels and nothing else.
+  it("escapeIsTheSearchFieldsAndElseTheBrowsersAndUnderTheQuestionItCancels", () => {
+    const state = { asked: false, focus: INPUT };
+    const { done, hands } = noted();
+    const taker = takerOf({ covers: () => state.asked }, { armed: () => false, act: (action) => historyKey(historyKeyEffect(action, {
+      holder: keyHolder("history", { type: "none" }, "two"), rows: [A, B], selected: A, asked: state.asked, searchFocused: state.focus === INPUT }), hands) });
+    const front = frontOf("history", null, null, undefined, { history: taker });
+    const escape = (): boolean => keyDown(state.focus, pressOf(event("Escape")), front);
+    expect([escape(), done.splice(0)]).toEqual([true, ["leaveSearch"]]);
+    state.focus = BODY;
+    expect([escape(), done.splice(0)]).toEqual([false, []]);
+    // With Shift held too, and from a row's own button, which has the focus after J.
+    expect([keyDown(BODY, pressOf(event("Escape", { shiftKey: true })), front), keyDown({ tagName: "BUTTON" }, pressOf(event("Escape")), front), done.splice(0)]).toEqual([false, false, []]);
+    state.asked = true;
+    expect([escape(), done.splice(0)]).toEqual([true, ["cancel"]]);
+    // The send key confirms no undo: under the question it is nothing.
+    expect([keyDown(BODY, pressOf(event("Enter", { metaKey: true })), front), done]).toEqual([false, []]);
+  });
+});
+
 describe("what the Fleet's list takes of its keys (S11)", () => {
   const ROW = { type: "session", id: "0a1b2c3d-1794000000" } as const, STEWARD = { type: "steward", name: "nix-steward" } as const;
   function noted(can: { chat?: boolean; pane?: boolean } = {}): { done: string[]; hands: FleetHands } {
@@ -1201,5 +1333,391 @@ describe("what the stream's items offer a filter (S5.5)", () => {
     ]);
     expect(choices).toEqual({ kinds: ["poll", "yesno", "chat", "notice", "audit", "survey"], hosts: ["clio", "hera", "vulcan"], groups: ["alpha", "my-sessions", "zeta"],
       stewards: ["ingest-steward", "nix-steward"], topics: ["ingest", "nix"] });
+  });
+});
+
+// The keys that work on every screen (section 8; S11; W5's rulings F8 and
+// F13). The page itself takes six actions, whatever screen is in front: the
+// palette, the key map, search and the three lists. Its one listener reads
+// every press through one reader, which holds `G` then a letter; under the
+// key map's sheet or the palette only Escape, and the palette's own arrows,
+// reach the page, and nothing reaches the screen behind; and under a modal
+// dialog that no taker speaks for every key is that dialog's.
+describe("the keys that work on every screen (section 8; ruling F8)", () => {
+  const BODY = { tagName: "BODY" }, BUTTON = { tagName: "BUTTON" }, INPUT = { tagName: "INPUT" };
+  const SCREENS = ["stream", "item", "chat", "fleet", "history", "health", "settings"] as const;
+
+  // A screen's taker that notes what it is handed; `state` says whether a sheet of its own is open over it.
+  function noting(name: string, done: string[], state: { open?: boolean } = {}): KeyTaker {
+    return takerOf({ covers: () => state.open === true }, { armed: () => false, act: (action) => {
+      done.push(name + ":" + action.type);
+      return true;
+    } });
+  }
+
+  // The page's hands, each noting what it was handed.
+  function handsOf(done: string[]): AppHands {
+    return { open: (sheet) => void done.push("open:" + sheet), show: (root, focus) => void done.push("show:" + root + (focus === null ? "" : ">" + focus)),
+      focus: (field) => void done.push("focus:" + field) };
+  }
+
+  // What the listener is handed of the page: a reader over a clock the test
+  // moves, the record of what stands over the app, the palette's taker, and
+  // the page's hands; `done` notes what each was asked, in order.
+  function pageOf(route: string = "stream") {
+    const done: string[] = [], clock = { t: 1_000 };
+    const over = new AppOver<string, string>(new Cell(0));
+    const page: PageKeys = { reader: new KeyReader(() => clock.t), over, palette: { move: (down) => void done.push(down ? "down" : "up") }, modal: false, route, hands: handsOf(done) };
+    const front = (screen: KeyFronted["screen"], state: { open?: boolean } = {}): KeyFronted => ({ screen, taker: noting(screen, done, state) });
+    return { done, clock, over, page, front };
+  }
+
+  it("healthAndSettingsAreInFrontOnTheirRoutesEachUnderItsOwnName", () => {
+    const done: string[] = [];
+    const list = noting("list", done), detail = noting("item", done), history = noting("history", done), health = noting("health", done), settings = noting("settings", done);
+    const sides: (SideTakers | undefined)[] = [undefined, ...(["one", "two", "three"] as const).map((layout) => ({ fleet: noting("fleet", done), top: null, screen: null, layout }))];
+    for (const side of sides) {
+      expect(frontOf("health", list, detail, side, { history, health, settings })).toEqual({ screen: "health", taker: health });
+      expect(frontOf("settings", list, detail, side, { history, health, settings })).toEqual({ screen: "settings", taker: settings });
+      // Handed none of them, neither route has a screen that takes a key, as before.
+      expect([frontOf("health", list, detail, side, { history }), frontOf("settings", list, detail, side, { history, health: null, settings: null })]).toEqual([null, null]);
+      // On every other route the two change nothing.
+      for (const route of ["stream", "item", "fleet", "history", "pair"])
+        expect(frontOf(route, list, detail, side, { history, health, settings }), route).toEqual(frontOf(route, list, detail, side, { history }));
+    }
+    expect(done).toEqual([]);
+  });
+
+  // Health and Settings have no key of their own but Z, which undoes (the key map's two columns for them): their taker takes that and nothing else, and says of no sheet that it is open.
+  it("aRootWithNoKeysOfItsOwnTakesZAlone", () => {
+    let undone = 0;
+    const taker = rootTaker(() => void (undone += 1));
+    expect([taker.sheetOpen(), taker.armed()]).toEqual([false, false]);
+    expect([taker.act({ type: "undo" }), undone]).toEqual([true, 1]);
+    const others: KeyAction[] = [{ type: "escape" }, { type: "next" }, { type: "open" }, { type: "send" }, { type: "inspector" }, { type: "search" }, { type: "choose", index: 0 }];
+    for (const action of others) expect(taker.act(action), action.type).toBe(false);
+    expect(undone).toBe(1);
+    // Through the listener: Z is taken on both routes, and Escape is the browser's.
+    for (const route of ["health", "settings"] as const) {
+      const front = frontOf(route, null, null, undefined, { history: null, health: taker, settings: taker });
+      expect([keyDown(BODY, pressOf(event("z")), front), keyDown(BODY, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("j")), front)], route).toEqual([true, false, false]);
+    }
+    expect(undone).toBe(3);
+  });
+
+  // The router review is pushed over Health and has a Back, so Escape goes
+  // back from it, as from every other pushed screen (section 8; W5's fix
+  // wave, X15), and Z is the strip's Undo. It takes no other action, says
+  // of no sheet that it is open and of no answer that it is armed.
+  it("theReviewTakesEscapeAsBackAndZAsUndo", () => {
+    const done: string[] = [];
+    const taker = reviewTaker(() => void done.push("undo"), () => void done.push("back"));
+    expect([taker.sheetOpen(), taker.armed(), taker.chat, taker.listFocused]).toEqual([false, false, undefined, undefined]);
+    expect([taker.act({ type: "escape" }), taker.act({ type: "undo" }), done.splice(0)]).toEqual([true, true, ["back", "undo"]]);
+    const others: KeyAction[] = [{ type: "next" }, { type: "previous" }, { type: "open" }, { type: "send" }, { type: "sendAndNext" }, { type: "confirm" }, { type: "yes" }, { type: "no" },
+      { type: "reply" }, { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "inspector" }, { type: "search" },
+      { type: "palette" }, { type: "keyMap" }, { type: "showInbox" }, { type: "choose", index: 0 }];
+    for (const action of others) expect(taker.act(action), action.type).toBe(false);
+    expect(done).toEqual([]);
+    // Through the listener, on Health's route: Escape, with Shift or without it, and Z are kept from the browser; J and Return are not.
+    const front = frontOf("health", null, null, undefined, { history: null, health: rootTaker(() => void done.push("health:undo")), review: taker });
+    expect([keyDown(BODY, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("Escape", { shiftKey: true })), front), keyDown(BODY, pressOf(event("z")), front),
+      keyDown(BODY, pressOf(event("j")), front), keyDown(BODY, pressOf(event("Enter")), front)]).toEqual([true, true, true, false, false]);
+    expect(done.splice(0)).toEqual(["back", "back", "undo"]);
+    // From a button of the review, which has the focus after a press, Escape still goes back; a repeat of it does not.
+    expect([keyDown(BUTTON, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("Escape", { repeat: true })), front), done.splice(0)]).toEqual([true, false, ["back"]]);
+  });
+
+  it("onHealthsRouteTheReviewsTakerIsInFrontWhileTheReviewIs", () => {
+    const done: string[] = [];
+    const list = noting("list", done), detail = noting("item", done), history = noting("history", done), health = noting("health", done), settings = noting("settings", done);
+    const review = noting("review", done);
+    const sides: (SideTakers | undefined)[] = [undefined, ...(["one", "two", "three"] as const).map((layout) => ({ fleet: noting("fleet", done), top: null, screen: null, layout }))];
+    for (const side of sides) {
+      // While the review is in front its taker is, under the key map's name for Health, on whose route it stands.
+      expect(frontOf("health", list, detail, side, { history, health, settings, review })).toEqual({ screen: "health", taker: review });
+      // Without it, handed null or nothing, Health's plain taker is.
+      for (const none of [null, undefined]) expect(frontOf("health", list, detail, side, { history, health, settings, review: none })).toEqual({ screen: "health", taker: health });
+      // It is in front though Health's own taker is not handed: the review stands on its own.
+      expect(frontOf("health", list, detail, side, { history, review })).toEqual({ screen: "health", taker: review });
+      // On every other route it changes nothing, Settings' among them.
+      for (const route of ["stream", "item", "fleet", "history", "settings", "pair"])
+        expect(frontOf(route, list, detail, side, { history, health, settings, review }), route).toEqual(frontOf(route, list, detail, side, { history, health, settings }));
+    }
+    expect(done).toEqual([]);
+    // Health's own taker and Settings' still refuse Escape: such a root has no way back.
+    const plain = rootTaker(() => undefined);
+    for (const route of ["health", "settings"] as const)
+      expect(keyDown(BODY, pressOf(event("Escape")), frontOf(route, null, null, undefined, { history: null, health: plain, settings: plain, review: null })), route).toBe(false);
+  });
+
+  // The approval's question is a modal dialog of the page that no taker
+  // speaks for: the listener reads it off the page (PageKeys' `modal`), and
+  // under it Escape is the question's own cancel and the browser's, so the
+  // review is handed nothing and does not go back.
+  it("escapeUnderTheReviewsQuestionIsTheQuestionsOwn", () => {
+    const done: string[] = [];
+    const taker = reviewTaker(() => void done.push("undo"), () => void done.push("back"));
+    const front = frontOf("health", null, null, undefined, { history: null, health: null, review: taker });
+    const { page } = pageOf("health");
+    for (const key of ["Escape", "z", "j"]) expect(keyDown(BODY, pressOf(event(key)), front, undefined, { ...page, modal: true }), key).toBe(false);
+    expect(keyDown(BUTTON, pressOf(event("Escape")), front, undefined, { ...page, modal: true })).toBe(false);
+    expect(done).toEqual([]);
+    // With no question standing the same presses reach the review.
+    expect([keyDown(BODY, pressOf(event("Escape")), front, undefined, page), keyDown(BODY, pressOf(event("z")), front, undefined, page), done]).toEqual([true, true, ["back", "undo"]]);
+  });
+
+  // The six actions that are the page's own, and what each does (the plan's table for Task 27).
+  it("eachOfTheSixActionsOfThePageGoesToItsHand", () => {
+    for (const route of ["stream", "item", "fleet", "history", "health", "settings"]) {
+      const done: string[] = [];
+      const hands = handsOf(done);
+      expect([appKey({ type: "palette" }, route, hands), appKey({ type: "keyMap" }, route, hands), appKey({ type: "showInbox" }, route, hands), appKey({ type: "showRead" }, route, hands),
+        appKey({ type: "showFleet" }, route, hands)], route).toEqual([true, true, true, true, true]);
+      expect(done, route).toEqual(["open:palette", "open:keys", "show:stream", "show:history", "show:fleet"]);
+    }
+  });
+
+  // Search: on the Fleet's route the focus goes to the Fleet's own search;
+  // on the History's to the History's; and from anywhere else the History
+  // is shown, and its search takes the focus once it is drawn.
+  it("searchIsTheFleetsOnItsRouteAndTheHistorysEverywhereElse", () => {
+    const tried = (route: string): string[] => {
+      const done: string[] = [];
+      expect(appKey({ type: "search" }, route, handsOf(done)), route).toBe(true);
+      return done;
+    };
+    expect([FLEET_SEARCH, HISTORY_SEARCH]).toEqual(["fleet-search", "history-search"]);
+    expect(tried("fleet")).toEqual(["focus:fleet-search"]);
+    expect(tried("history")).toEqual(["focus:history-search"]);
+    for (const route of ["stream", "item", "health", "settings"]) expect(tried(route), route).toEqual(["show:history>history-search"]);
+  });
+
+  it("everyOtherActionIsNotThePagesAndNoHandOfItActs", () => {
+    const done: string[] = [];
+    const others: KeyAction[] = [{ type: "next" }, { type: "previous" }, { type: "open" }, { type: "choose", index: 0 }, { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "reply" },
+      { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }, { type: "send" }, { type: "sendAndNext" }, { type: "escape" },
+      { type: "inspector" }];
+    for (const action of others) expect(appKey(action, "stream", handsOf(done)), action.type).toBe(false);
+    expect(done).toEqual([]);
+  });
+
+  // `?`, `/`, Cmd-K and Cmd-1 to Cmd-3 act on every screen, are kept from the browser, and are handed to no screen.
+  it("thePagesKeysActOnEveryScreenAndAreHandedToNoScreen", () => {
+    for (const screen of SCREENS) {
+      const { done, page, front } = pageOf("stream");
+      const kept = ["?", "/"].map((key) => keyDown(BODY, pressOf(event(key)), front(screen), undefined, page));
+      kept.push(keyDown(BODY, pressOf(event("?", { shiftKey: true })), front(screen), undefined, page));
+      for (const [key, more] of [["k", { metaKey: true }], ["k", { ctrlKey: true }], ["K", { metaKey: true }], ["1", { metaKey: true }], ["2", { metaKey: true }], ["3", { metaKey: true }]] as const)
+        kept.push(keyDown(BODY, pressOf(event(key, more)), front(screen), undefined, page));
+      expect(kept, screen).toEqual(Array<boolean>(9).fill(true));
+      expect(done, screen).toEqual(["open:keys", "show:history>history-search", "open:keys", "open:palette", "open:palette", "open:palette", "show:stream", "show:history", "show:fleet"]);
+    }
+  });
+
+  // The palette's key and Cmd-1 to Cmd-3 act while a field has the focus too, and are kept from it; a bare key there is the field's.
+  it("thePalettesKeyActsInsideAFieldAndABareKeyThereIsTheFields", () => {
+    const { done, page, front } = pageOf();
+    expect([keyDown(INPUT, pressOf(event("k", { metaKey: true })), front("chat"), undefined, page), keyDown({ tagName: "TEXTAREA" }, pressOf(event("2", { metaKey: true })), front("item"), undefined, page)])
+      .toEqual([true, true]);
+    expect(done.splice(0)).toEqual(["open:palette", "show:history"]);
+    for (const key of ["?", "/", "g", "i", "z"]) expect(keyDown(INPUT, pressOf(event(key)), front("stream"), undefined, page), key).toBe(false);
+    expect(done).toEqual([]);
+    // Ctrl-K in a field is the field's own, which deletes to the end of the line: nothing opens, and the press is not kept from the browser.
+    for (const screen of SCREENS)
+      for (const field of [INPUT, { tagName: "TEXTAREA" }])
+        for (const key of ["k", "K"]) expect(keyDown(field, pressOf(event(key, { ctrlKey: true })), front(screen), undefined, page), screen).toBe(false);
+    expect(done).toEqual([]);
+    // With the focus on no field it opens the palette, as Cmd-K does.
+    expect([keyDown(BODY, pressOf(event("k", { ctrlKey: true })), front("chat"), undefined, page), done]).toEqual([true, ["open:palette"]]);
+  });
+
+  // `G` then a letter is two presses, which the one reader holds between them (KeyReader of core).
+  it("gThenALetterGoesToItsListThroughTheOneReader", () => {
+    for (const screen of SCREENS) {
+      const { done, page, front } = pageOf();
+      const kept = [["g", "i"], ["g", "r"], ["G", "F"]].map(([first, second]) => [keyDown(BODY, pressOf(event(first ?? "")), front(screen), undefined, page),
+        keyDown(BODY, pressOf(event(second ?? "")), front(screen), undefined, page)]);
+      // `g` itself is no action, and is the browser's; the letter after it is the page's.
+      expect(kept, screen).toEqual([[false, true], [false, true], [false, true]]);
+      expect(done, screen).toEqual(["show:stream", "show:history", "show:fleet"]);
+    }
+  });
+
+  it("gThenAnyOtherKeyIsThatKeyAndTheLetterAloneIsTheScreens", () => {
+    const { done, clock, page, front } = pageOf();
+    expect([keyDown(BODY, pressOf(event("g")), front("stream"), undefined, page), keyDown(BODY, pressOf(event("j")), front("stream"), undefined, page)]).toEqual([false, true]);
+    // With no `g` before it, `i` is the inspector's and `r` an item's Reply: each goes to the screen in front.
+    expect([keyDown(BODY, pressOf(event("i")), front("stream"), undefined, page), keyDown(BODY, pressOf(event("r")), front("item"), undefined, page)]).toEqual([true, true]);
+    expect(done.splice(0)).toEqual(["stream:next", "stream:inspector", "item:reply"]);
+    // The prefix has its time, and no more.
+    keyDown(BODY, pressOf(event("g")), front("stream"), undefined, page);
+    clock.t += G_PREFIX_MS + 1;
+    expect([keyDown(BODY, pressOf(event("i")), front("stream"), undefined, page), done.splice(0)]).toEqual([true, ["stream:inspector"]]);
+    // A repeat of `g` neither ends the prefix nor acts.
+    keyDown(BODY, pressOf(event("g")), front("stream"), undefined, page);
+    expect(keyDown(BODY, pressOf(event("g", { repeat: true })), front("stream"), undefined, page)).toBe(false);
+    expect([keyDown(BODY, pressOf(event("f")), front("stream"), undefined, page), done.splice(0)]).toEqual([true, ["show:fleet"]]);
+  });
+
+  it("everyOtherKeyGoesToTheScreenInFrontAsItDidBefore", () => {
+    const { done, page, front } = pageOf();
+    expect([keyDown(BODY, pressOf(event("j")), front("stream"), undefined, page), keyDown(BODY, pressOf(event("Escape")), front("item"), undefined, page),
+      keyDown(BODY, pressOf(event("z")), front("health"), undefined, page), keyDown(BUTTON, pressOf(event("Enter")), front("stream"), undefined, page),
+      keyDown(BODY, pressOf(event("q")), front("stream"), undefined, page)]).toEqual([true, true, true, false, false]);
+    expect(done).toEqual(["stream:next", "item:escape", "health:undo"]);
+    // The inspector's key is still the switch's, with the page handed in.
+    let turned = 0;
+    const offered: InspectorSwitch = { offered: () => true, toggle: () => void (turned += 1) };
+    expect([keyDown(BODY, pressOf(event("i")), front("stream"), offered, page), turned]).toEqual([true, 1]);
+  });
+
+  // The listener's guards (the addendum, section 7): a repeat is no action, a bare key is a focused field's, and under a screen's own sheet only Escape passes.
+  it("thePagesKeysKeepTheListenersGuards", () => {
+    const { done, page, front } = pageOf();
+    for (const [key, more] of [["?", { repeat: true }], ["/", { repeat: true }], ["k", { metaKey: true, repeat: true }], ["1", { metaKey: true, repeat: true }], ["k", { metaKey: true, altKey: true }],
+      ["k", { metaKey: true, shiftKey: true }], ["k", { metaKey: true, ctrlKey: true }], ["1", { ctrlKey: true }], ["/", { altKey: true }]] as const)
+      expect(keyDown(BODY, pressOf(event(key, more)), front("stream"), undefined, page), key + JSON.stringify(more)).toBe(false);
+    // Under a screen's own sheet neither `?`, `/`, the palette's key, Cmd-1 nor `G` then a letter does anything.
+    const under = front("item", { open: true });
+    for (const [key, more] of [["?", {}], ["/", {}], ["k", { metaKey: true }], ["1", { metaKey: true }], ["g", {}], ["i", {}]] as const)
+      expect(keyDown(BODY, pressOf(event(key, more)), under, undefined, page), key).toBe(false);
+    expect(done).toEqual([]);
+    // Escape reaches that screen, which closes its sheet.
+    expect([keyDown(BODY, pressOf(event("Escape")), under, undefined, page), done]).toEqual([true, ["item:escape"]]);
+    // With no screen in front no key is the page's either.
+    expect([keyDown(BODY, pressOf(event("?")), null, undefined, page), keyDown(BODY, pressOf(event("k", { metaKey: true })), null, undefined, page)]).toEqual([false, false]);
+  });
+
+  // A `keydown` of a text being composed is not read at all: not by the reader, whose prefix it would end, and by no screen.
+  it("aKeyOfATextBeingComposedIsNotReadAtAll", () => {
+    const { done, page, front } = pageOf();
+    const read: string[] = [];
+    const watched: PageKeys = { ...page, reader: { read: (press, context) => {
+      read.push(press.key);
+      return page.reader.read(press, context);
+    } } };
+    expect(keyEvent(event("g"), BODY, front("stream"), undefined, watched)).toBe(false);
+    for (const key of ["i", "Escape", "Enter", "?", "j"]) expect(keyEvent(event(key, { isComposing: true }), BODY, front("stream"), undefined, watched), key).toBe(false);
+    expect([read, done]).toEqual([["g"], []]);
+    // The prefix still stands: the letter that comes once the composition has ended is the list's.
+    expect([keyEvent(event("i"), BODY, front("stream"), undefined, watched), done]).toEqual([true, ["show:stream"]]);
+    // Any other event is read as keyDown reads its press.
+    expect([keyEvent(event("j"), BODY, front("stream"), undefined, watched), keyEvent(event("Enter", { repeat: true }), BUTTON, null), done.at(-1)]).toEqual([true, true, "stream:next"]);
+  });
+
+  // Under the key map's sheet and under the palette only Escape reaches the page, and closes the sheet; nothing reaches the screen behind it.
+  it("underThePagesOwnSheetOnlyEscapeActsAndItClosesTheSheet", () => {
+    for (const sheet of ["keys", "palette"] as const) {
+      const { done, over, page, front } = pageOf();
+      over.open(sheet, null);
+      for (const active of [BODY, BUTTON, INPUT, null])
+        for (const [key, more] of [["j", {}], ["1", {}], ["y", {}], ["z", {}], ["?", {}], ["/", {}], ["g", {}], ["i", {}], ["Enter", {}], [" ", {}], ["k", { metaKey: true }], ["1", { metaKey: true }],
+          ["Enter", { metaKey: true }]] as const)
+          expect(keyDown(active, pressOf(event(key, more)), front("item"), undefined, page), sheet + " " + key + " " + (active?.tagName ?? "null")).toBe(false);
+      expect([done, over.covers()], sheet).toEqual([[], true]);
+      expect([keyDown(BUTTON, pressOf(event("Escape")), front("item"), undefined, page), over.covers(), done], sheet).toEqual([true, false, []]);
+    }
+  });
+
+  it("escapeClosesThePagesSheetWhateverIsHeldAndWithNoScreenInFront", () => {
+    const { done, over, page } = pageOf();
+    over.open("palette", null);
+    expect([keyDown(INPUT, pressOf(event("Escape", { shiftKey: true })), null, undefined, page), over.covers()]).toEqual([true, false]);
+    over.open("keys", null);
+    // A repeat closes nothing; a repeat of Return on a control is stopped there as everywhere.
+    expect([keyDown(BODY, pressOf(event("Escape", { repeat: true })), null, undefined, page), keyDown(BUTTON, pressOf(event("Enter", { repeat: true })), null, undefined, page), over.covers()])
+      .toEqual([false, true, true]);
+    expect(done).toEqual([]);
+  });
+
+  // The page's sheet stands in front of a screen's own: Escape closes it first, and the screen is handed nothing.
+  it("thePagesSheetStandsInFrontOfAScreensOwn", () => {
+    const { done, over, page, front } = pageOf();
+    over.open("keys", null);
+    const under = front("stream", { open: true });
+    expect([keyDown(BODY, pressOf(event("Escape")), under, undefined, page), done, over.covers()]).toEqual([true, [], false]);
+    expect([keyDown(BODY, pressOf(event("Escape")), under, undefined, page), done]).toEqual([true, ["stream:escape"]]);
+  });
+
+  // The palette's arrows (section 8): with the focus in its field, the down arrow and the up arrow move its highlight and are kept from the field.
+  it("thePalettesArrowsMoveItsHighlightFromItsField", () => {
+    expect([paletteArrow(INPUT, pressOf(event("ArrowDown"))), paletteArrow(INPUT, pressOf(event("ArrowUp")))]).toEqual(["down", "up"]);
+    // Not from a button or the page, not with a key held, not on a repeat, and no other key.
+    for (const active of [BODY, BUTTON, null]) expect(paletteArrow(active, pressOf(event("ArrowDown"))), active?.tagName ?? "null").toBeNull();
+    for (const more of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }, { repeat: true }, { isComposing: true }])
+      expect(paletteArrow(INPUT, pressOf(event("ArrowDown", more))), JSON.stringify(more)).toBeNull();
+    for (const key of ["ArrowLeft", "ArrowRight", "j", "k", "Enter", "Tab", "PageDown"]) expect(paletteArrow(INPUT, pressOf(event(key))), key).toBeNull();
+
+    const { done, over, page, front } = pageOf();
+    over.open("palette", null);
+    expect([keyDown(INPUT, pressOf(event("ArrowDown")), front("stream"), undefined, page), keyDown(INPUT, pressOf(event("ArrowUp")), front("stream"), undefined, page)]).toEqual([true, true]);
+    expect(done.splice(0)).toEqual(["down", "up"]);
+    // From a button of the palette the arrow is the browser's.
+    expect([keyDown(BUTTON, pressOf(event("ArrowDown")), front("stream"), undefined, page), done]).toEqual([false, []]);
+    // Return in the field is the field's own: its form takes it.
+    expect([keyDown(INPUT, pressOf(event("Enter")), front("stream"), undefined, page), done]).toEqual([false, []]);
+    // Before the palette has told the listener of itself the arrow moves nothing.
+    expect(keyDown(INPUT, pressOf(event("ArrowDown")), front("stream"), undefined, { ...page, palette: null })).toBe(false);
+    // The key map's sheet has no arrows of its own, and with neither open an arrow is the screen's.
+    over.open("keys", null);
+    expect([keyDown(INPUT, pressOf(event("ArrowDown")), front("stream"), undefined, page), done]).toEqual([false, []]);
+    over.shut();
+    expect([keyDown(BODY, pressOf(event("ArrowDown")), front("stream"), undefined, page), done]).toEqual([true, ["stream:next"]]);
+  });
+
+  // A press under the page's sheet ends `G`'s wait, as any press under a sheet does.
+  it("aPressUnderThePagesSheetEndsTheWaitOfG", () => {
+    const { done, over, page, front } = pageOf();
+    keyDown(BODY, pressOf(event("g")), front("stream"), undefined, page);
+    over.open("keys", null);
+    keyDown(BODY, pressOf(event("Escape")), front("stream"), undefined, page);
+    expect([keyDown(BODY, pressOf(event("i")), front("stream"), undefined, page), done]).toEqual([true, ["stream:inspector"]]);
+  });
+
+  // A modal dialog that no taker speaks for (the reload's question on
+  // Health and Settings, the approval's on the review): every key is that
+  // dialog's and the browser's, Escape among them, which is its cancel.
+  it("underAModalDialogNoTakerSpeaksForNoKeyIsTheScreensOrThePages", () => {
+    const { done, page, front } = pageOf("health");
+    const modal: PageKeys = { ...page, modal: true };
+    for (const screen of ["health", "settings", "history", "stream"] as const)
+      for (const [key, more] of [["z", {}], ["?", {}], ["/", {}], ["j", {}], ["Escape", {}], ["k", { metaKey: true }], ["1", { metaKey: true }], ["Enter", { metaKey: true }], ["g", {}], ["i", {}]] as const)
+        expect(keyDown(BODY, pressOf(event(key, more)), front(screen), undefined, modal), screen + " " + key).toBe(false);
+    expect(done).toEqual([]);
+    // A repeat of Return on a control of the dialog is stopped, as everywhere.
+    expect(keyDown(BUTTON, pressOf(event("Enter", { repeat: true })), front("health"), undefined, modal)).toBe(true);
+    // A sheet the screen in front speaks for is that screen's: Escape and the send key reach it, as they did.
+    const own = front("item", { open: true });
+    expect([keyDown(BODY, pressOf(event("Escape")), own, undefined, modal), keyDown(BODY, pressOf(event("Enter", { metaKey: true })), own, undefined, modal), done])
+      .toEqual([true, true, ["item:escape", "item:send"]]);
+  });
+
+  // Where an action takes effect, for a key and for the palette alike: the six are the page's, the inspector's the switch's, and every other the screen's in front.
+  it("anActionTakesEffectInOnePlaceForAKeyAndForThePalette", () => {
+    const { done, page, front } = pageOf("item");
+    let turned = 0;
+    const offered: InspectorSwitch = { offered: () => true, toggle: () => void (turned += 1) };
+    expect([actOn({ type: "keyMap" }, front("item"), offered, page), actOn({ type: "search" }, front("item"), offered, page), actOn({ type: "showFleet" }, null, offered, page)]).toEqual([true, true, true]);
+    expect(done.splice(0)).toEqual(["open:keys", "show:history>history-search", "show:fleet"]);
+    expect([actOn({ type: "reply" }, front("item"), offered, page), actOn({ type: "escape" }, front("item"), offered, page), actOn({ type: "choose", index: 1 }, front("item"), offered, page)])
+      .toEqual([true, true, true]);
+    expect(done.splice(0)).toEqual(["item:reply", "item:escape", "item:choose"]);
+    expect([actOn({ type: "inspector" }, front("stream"), offered, page), turned, done.splice(0)]).toEqual([true, 1, ["stream:inspector"]]);
+    // With no screen in front an action that is not the page's does nothing.
+    expect([actOn({ type: "next" }, null, offered, page), done]).toEqual([false, []]);
+    // Without the page handed in, each of the six goes to the screen in front as any action does.
+    expect([actOn({ type: "search" }, front("history")), done]).toEqual([true, ["history:search"]]);
+  });
+
+  // Whether any sheet is open, for the watch of updates (9.3): the screen's own in front, the page's two, or a modal dialog of the page that no taker speaks for.
+  it("aSheetStandsWhereTheScreenInFrontThePageOrTheDocumentSaysSo", () => {
+    const { over, front } = pageOf();
+    expect([sheetStands(null, null, false), sheetStands(front("stream"), over, false)]).toEqual([false, false]);
+    expect([sheetStands(front("stream", { open: true }), over, false), sheetStands(null, null, true), sheetStands(front("stream"), null, true)]).toEqual([true, true, true]);
+    over.open("keys", null);
+    expect([sheetStands(null, over, false), sheetStands(front("stream"), over, false)]).toEqual([true, true]);
+    over.shut();
+    expect(sheetStands(front("stream"), over, false)).toBe(false);
   });
 });

@@ -17,6 +17,14 @@
 // (core/chat/writing.ts). The field says that it is the composer
 // (`data-part`, read by part.ts).
 //
+// The field can hold a Positron chat's typed words, which are never
+// written to a store (J40): it says `autocomplete="off"`, so that the
+// browser keeps nothing of it either with the entry it saves for a tab's
+// restore (W5's fix wave, X16). Its spell checking and its capitals stay the
+// browser's, since John writes sentences here. NOT MEASURED: this rests on
+// the engines' rule that a control whose autocomplete is off is left out of
+// the saved form state; the measurement is parked for W7.
+//
 // Send takes a press only while the bottom offers it, and is drawn waiting
 // while a send of the bottom's is under way, and while core says that Send
 // itself waits: the model has just joined a text to one the composer held
@@ -61,7 +69,7 @@ export function Composer(props: ComposerProps): VNode {
   };
   return (
     <div class="chat-compose">
-      <textarea class="field" data-testid="composer" data-part="composer" rows={composerRows(props.draft)} value={props.draft} aria-label={name}
+      <textarea class="field" data-testid="composer" data-part="composer" autocomplete="off" rows={composerRows(props.draft)} value={props.draft} aria-label={name}
         ref={props.fieldRef} onInput={typed} onFocus={props.onFocus} onBlur={props.onBlur} />
       <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable} busy={props.sending || props.sendWaits} onClick={props.onSend}>{L.send}</Button>
     </div>

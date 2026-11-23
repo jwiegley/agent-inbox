@@ -128,17 +128,24 @@ describe("the built bundle (P1, 6.1)", () => {
     for (const path of build.files) expect(path).toMatch(/\.(html|js|css|json|webmanifest|png)$/);
     expect(readText(out + "/index.html")).toContain('<meta name="inbox-bundle" content="' + build.bundle + '">');
   });
-  // The worker of this plan only installs: it carries the bundle's id, which
-  // names its cache (9.2), and listens for nothing else, so it answers no
-  // request, takes no push and no message. W5 replaces it.
-  it("theWorkerCarriesTheBundlesIdAndOnlyInstalls", () => {
+  // The worker of 9.2 and 9.3: it carries the bundle's id, which names its
+  // cache, and it is one script that loads no other, its own files under
+  // src/sw/ built into it. Nothing of the client was drawn into it (P8): not
+  // the key's database, not the signature's header or its interface, not the
+  // page's drawing; so it is small, and a file of the page that came to be
+  // shared with it would show here by its size or by an import.
+  it("theWorkerCarriesTheBundlesIdAndNothingOfTheClient", () => {
     const build = JSON.parse(readText(out + "/build.json"));
     const worker = readText(out + "/sw.js");
     expect(count(worker, build.bundle)).toBeGreaterThanOrEqual(1);
     expect(worker).not.toContain("__INBOX_BUNDLE_ID__");
-    expect(count(worker, "addEventListener")).toBe(1);
     expect(worker).toMatch(/addEventListener\(["'`]install["'`]/);
     expect(worker).not.toMatch(/\b(?:import|export)\b/);                              // a classic script: it loads nothing
+    for (const word of ["indexedDB", "Signature-Input", "subtle", "createElement"]) expect(count(worker, word), word).toBe(0);
+    expect(readBytes(out + "/sw.js").length).toBeLessThan(20_000);
+    // And it is the worker of 9.2, not the one that only installed: it answers requests, and the built text holds the cache's own word for the index.
+    expect(worker).toMatch(/addEventListener\(["'`]fetch["'`]/);
+    expect(worker).toContain("/index.html");
   });
 
   // P6 of the closing wave: stamp refuses what the gateway's production start

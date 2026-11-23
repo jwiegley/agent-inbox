@@ -5,19 +5,26 @@
 // test's name is that test translated, from the file its block names; the
 // others are this client's own. The fleet's six calls have their own cases in
 // fleetEndpoints.test.ts and, here, their rows in the Swift's table of every
-// call. No test reaches a network: where a call is made, fetch is the
-// scripted stand-in.
+// call. The history's read and the decision's undo (C3.2, C3.4) have a block
+// of their own and their rows in that table, and so have the router review's
+// read and its approval (C3.2, C3.5), and web push's four calls (C7.10). No
+// test reaches a network: where a call is made, fetch is the scripted
+// stand-in.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../../src/core/canonical";
 import { encodeQuery } from "../../../src/core/crypto/query";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
+import * as endpoints from "../../../src/core/net/endpoints";
 import {
-  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, cancelHold, chatDone, chatMessages, drop, fleet, heldChat, heldChatBody, markRead, markReadBatch, more,
-  openChat, pane, postMessage, presence, readItem, readItemByTag, readItems, reply, replyBody, resendMessage, sessionDetail, sessionsRead, startChat,
-  stewardDetail, typeDigest,
+  IDS_LIMIT, MESSAGES_LIMIT, answer, answerBody, approveRouter, cancelHold, chatDone, chatMessages, deletePushSubscription, drop, fleet, heldChat,
+  heldChatBody, history, markRead, markReadBatch, more, openChat, openItems, pair, pane, postMessage, presence, pushState, pushTest, putPushSubscription,
+  readItem, readItemByTag, readItems, reply, replyBody, resendMessage, routerReview, sessionDetail, sessionsRead, startChat, stewardDetail, stream, sync,
+  typeDigest, undoDecision,
 } from "../../../src/core/net/endpoints";
 import type { AnswerBody, Endpoint, MessageBody, ResendBody } from "../../../src/core/net/endpoints";
+import { DecodeError } from "../../../src/core/wire/decode";
 import { utf8 } from "../../../src/core/wire/hex";
+import { decodeHistory } from "../../../src/core/wire/history";
 import { isAgentMessageId } from "../../../src/core/wire/ids";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -329,6 +336,252 @@ describe("the five chat calls (C3.2, C3.4)", () => {
   });
 });
 
+describe("the history's read and the decision's undo (C3.2, C3.4)", () => {
+  it("theHistorysCallCarriesOnlyWhatItIsGiven", () => {
+    expect([history({}).method, history({}).path, history({}).query, history({}).journal]).toEqual(["GET", "/v1/history", [], null]);
+    expect(history({ q: 'fix: 50% of "tests" & more', limit: 200, cursor: "c1" }).query).toEqual([["q", 'fix: 50% of "tests" & more'], ["limit", "200"], ["cursor", "c1"]]);
+    expect(() => history({ limit: 201 })).toThrow(RangeError);
+  });
+
+  it("aDecisionsUndoIsConfirmedAndHeld", () => {
+    const e = undoDecision("nix-steward", "D-3", 3000);
+    expect([e.method, e.path, e.body, e.signWith, e.journal]).toEqual(["POST", "/v1/decisions/nix-steward/D-3/undo", { confirmed: true, hold_ms: 3000 }, "sig", null]);
+    for (const bad of ["D-0", "D-03", "d-3", "D-3/../x", "D-1234567"]) expect(() => undoDecision("nix-steward", bad, 0), bad).toThrow(RangeError);
+    expect(() => undoDecision("nix", "D-3", 0)).toThrow(RangeError);
+  });
+
+  it("theHistorysQueryGoesInTheOrderSinceQLimitCursorWhateverTheOrderGiven", () => {
+    const all = history({ cursor: "c/1", limit: 1, q: "retry gpu-7", since: "2026-10-08T22:20:05.123Z" });
+    expect(all.query).toEqual([["since", "2026-10-08T22:20:05.123Z"], ["q", "retry gpu-7"], ["limit", "1"], ["cursor", "c/1"]]);
+    expect([all.body, all.signWith, all.journal]).toEqual([null, "sig", null]);
+    // What John typed is signed and sent as its bytes, each one outside C4.2's set encoded: nothing of it can end the value or add a pair.
+    expect(encodeQuery(history({ q: 'fix: 50% of "tests" & more', limit: 200, cursor: "c1" }).query))
+      .toBe("q=fix:%2050%25%20of%20%22tests%22%20%26%20more&limit=200&cursor=c1");
+    // A part that is not given is not named, alone or beside the others.
+    expect(history({ since: "2026-10-08T22:20:05.123Z" }).query).toEqual([["since", "2026-10-08T22:20:05.123Z"]]);
+    expect(history({ cursor: "c1" }).query).toEqual([["cursor", "c1"]]);
+  });
+
+  it("aHistoryPageIsOfOneToTwoHundredItems", () => {
+    expect([history({ limit: 1 }).query, history({ limit: 200 }).query]).toEqual([[["limit", "1"]], [["limit", "200"]]]);
+    for (const bad of [0, 201, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(outOfForm(() => history({ limit: bad })).message, String(bad)).toBe("1 to 200 items are read at once");
+  });
+
+  it("nothingOutOfFormReachesTheUndosPath", () => {
+    for (const bad of ["D-0", "D-03", "d-3", "D-3/../x", "D-1234567", "", "D-", "D-3 ", "D-3\n", "3", "D-3?x=1", "%44-3"]) {
+      const error = outOfForm(() => undoDecision("nix-steward", bad, 0));
+      // The error says what was out of form and holds nothing of it.
+      expect(error.message, JSON.stringify(bad)).toBe("a decision out of form");
+    }
+    for (const bad of ["nix", "", "Nix-steward", "nix-steward/..", "nix-steward\n", "../nix-steward", "nix-steward?x=1"])
+      expect(outOfForm(() => undoDecision(bad, "D-3", 0)).message, JSON.stringify(bad)).toBe("a steward name out of form");
+    // Each decision of C0.5's form, and each steward's name, goes into the path as it is.
+    expect([undoDecision("conductor-nix-steward", "D-1", 0).path, undoDecision("a-steward", "D-999999", 10000).path])
+      .toEqual(["/v1/decisions/conductor-nix-steward/D-1/undo", "/v1/decisions/a-steward/D-999999/undo"]);
+    expect(text(undoDecision("nix-steward", "D-3", 0))).toBe('{"confirmed":true,"hold_ms":0}');
+  });
+
+  it("eachOfTheTwoReadsItsOwnAnswer", () => {
+    const decision = decodeItem(parseJson(fixture("history-decision"))), read = decodeItem(parseJson(fixture("history-read")));
+    const pageOf = (next: string) => parseJson('{"items": [' + fixture("history-decision") + ', {"id": 7}, ' + fixture("history-read") + '], "next_cursor": '
+      + next + ', "head": 1043}');
+    // An item of a page that cannot be read is null in its place, and costs the others nothing.
+    expect(history({}).decode(pageOf('"c1"'))).toEqual({ items: [decision, null, read], next_cursor: "c1", head: 1043 });
+    expect(history({}).decode(pageOf("null"))).toEqual({ items: [decision, null, read], next_cursor: null, head: 1043 });
+    expect(history({}).decode({ items: [], next_cursor: null, head: 0 })).toEqual({ items: [], next_cursor: null, head: 0 });
+    // A page is read part by part; the undo's 202 is one object, checked whole.
+    expect([history({}).byParts, undoDecision("nix-steward", "D-3", 0).byParts]).toEqual([true, undefined]);
+    const accepted = parseJson('{"hold_id": "' + HOLD + '", "due_at": "2026-11-07T22:20:08.123Z", "op": "undo_decision", "target": "stq:nix-steward:nix-3", '
+      + '"answer_id": null, "message_id": null, "replayed": false}');
+    expect(undoDecision("nix-steward", "D-3", 3000).decode(accepted)).toEqual({ hold_id: HOLD, due_at: "2026-11-07T22:20:08.123Z", op: "undo_decision",
+      target: "stq:nix-steward:nix-3", answer_id: null, message_id: null, replayed: false, receipt: null, chat_id: null });
+  });
+
+  it("aPageThatIsNoPageIsRefusedByItsPlaceAndNeverByItsValue", () => {
+    const refused = (raw: JsonValue): string => {
+      try {
+        decodeHistory(raw);
+      } catch (error) {
+        if (error instanceof DecodeError) return error.message;
+        throw error;
+      }
+      throw new Error("it was read");
+    };
+    expect(refused({ next_cursor: null, head: 1 })).toBe("keyNotFound at items");
+    expect(refused({ items: "SECRET", next_cursor: null, head: 1 })).toBe("typeMismatch at items");
+    expect(refused({ items: [], next_cursor: 7, head: 1 })).toBe("typeMismatch at next_cursor");
+    expect(refused({ items: [], next_cursor: null })).toBe("keyNotFound at head");
+    expect(refused({ items: [], next_cursor: null, head: -1 })).toBe("dataCorrupted at head");
+    // The top of the document has no place to name: the kind stands alone.
+    expect(refused(["SECRET"])).toBe("typeMismatch");
+    // A page that names no next cursor is the last one, as one whose cursor is null.
+    expect(decodeHistory({ items: [], head: 4 })).toEqual({ items: [], next_cursor: null, head: 4 });
+  });
+
+  it("aTornItemOfAHistoryPageCostsTheCallNothingElse", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout });
+    const torn = JSON.stringify({ ...(parseJson(fixture("history-read")) as object), ask: "cut \ud83d" });
+    f.on("GET", "/v1/history", { status: 200, text: '{"items": [' + torn + ", " + fixture("history-decision") + '], "next_cursor": "c2", "head": 1043}' });
+    const page = await client.call(history({ q: 'fix: 50% of "tests" & more', limit: 200, cursor: "c1" }));
+    expect([page.items.map((item) => item?.id ?? null), page.next_cursor, page.head]).toEqual([[null, "stq:nix-steward:nix-3"], "c2", 1043]);
+    // The query as it was signed and sent.
+    expect(f.requests[0]?.query).toBe("q=fix:%2050%25%20of%20%22tests%22%20%26%20more&limit=200&cursor=c1");
+  });
+});
+
+describe("the router review's read and its approval (C3.2, C3.5)", () => {
+  const HEAD = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d";
+
+  it("theReviewIsReadWithNoQueryAndNoBody", () => {
+    const e = routerReview();
+    expect([e.method, e.path, e.query, e.body, e.signWith, e.journal]).toEqual(["GET", "/v1/router", [], null, "sig", null]);
+    // The review is one object, checked whole: a diff that the wire does not carry costs the review.
+    expect(e.byParts).toBeUndefined();
+    const review = e.decode(parseJson(fixture("router")));
+    expect([review.head, review.approved?.commit, review.commits.length, review.files.map((file) => file.path)])
+      .toEqual([HEAD, "5c7dd70579944159c140abf02bf4e6a3dbaa33d7", 1, ["director/command_judge.py", "director/turn_reader.py"]]);
+    expect(() => e.decode(null)).toThrow(DecodeError);
+  });
+
+  it("anApprovalNamesTheCommitAndNothingElse", () => {
+    const e = approveRouter(HEAD);
+    expect([e.method, e.path, e.query, e.body, e.signWith, e.journal]).toEqual(["POST", "/v1/router/approve", [], { commit: HEAD }, "sig", null]);
+    expect(text(e)).toBe('{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"}');
+    expect(e.byParts).toBeUndefined();
+    expect(e.decode(parseJson('{"commit": "' + HEAD + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 906}')))
+      .toEqual({ commit: HEAD, approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 906 });
+    expect(() => e.decode(parseJson('{"commit": 7}'))).toThrow(DecodeError);
+  });
+
+  it("nothingOutOfFormReachesTheApprovalsBody", () => {
+    for (const bad of ["", "9e8d7c6", HEAD.slice(1), HEAD + "0", HEAD.toUpperCase(), HEAD + "\n", " " + HEAD, "HEAD", "main", "g".repeat(40)]) {
+      const error = outOfForm(() => approveRouter(bad));
+      // The error says what was out of form and holds nothing of it.
+      expect(error.message, JSON.stringify(bad)).toBe("a commit out of form");
+    }
+  });
+
+  it("anApprovalIsSignedWithSigAndJournalsNothing", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const journalled: string[] = [];
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout, journal: { record: async (id, kind) => { journalled.push(kind + " " + id); } } });
+    f.on("POST", "/v1/router/approve", { status: 200, text: '{"commit": "' + HEAD + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 906}' });
+    f.on("GET", "/v1/router", { status: 200, text: fixture("router") });
+    const approved = await client.call(approveRouter(HEAD));
+    const review = await client.call(routerReview());
+    expect([approved.commit, approved.audit_seq, review.head]).toEqual([HEAD, 906, HEAD]);
+    expect(f.requests.map((request) => request.method + " " + request.path + " " + new TextDecoder().decode(request.body)))
+      .toEqual(['POST /v1/router/approve {"commit":"' + HEAD + '"}', "GET /v1/router "]);
+    expect(f.requests.every((request) => (request.headers["signature-input"] ?? "").includes('keyid="7c1e2b9a40d3.sig"'))).toBe(true);
+    // An approval names no answer and no message: it signs under no id of its own.
+    expect(journalled).toEqual([]);
+  });
+});
+
+describe("web push's four calls (C7.10)", () => {
+  // hera's key, 87 characters of base64url, and what a browser's subscription gives, at the fleet's fake push service.
+  const KEY = "B" + "A".repeat(86);
+  const SUB = { endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) };
+  // The device's row as hera serves it.
+  const ROW = { host: "127.0.0.1", endpoint_sha256: "c0ffee".repeat(10) + "0123", created_at: "2026-11-07T22:20:10.000Z", last_ok_at: null, state: "ok" };
+  const served = (subscription: unknown, key: unknown = KEY): JsonValue => parseJson(JSON.stringify({ vapid_public_key: key, subscription }));
+
+  it("theFourCallsAreC710s", () => {
+    const read = pushState(), put = putPushSubscription(SUB), remove = deletePushSubscription(), test = pushTest();
+    expect([read.method, read.path, read.query, read.body, read.signWith, read.journal]).toEqual(["GET", "/v1/push", [], null, "sig", null]);
+    expect([put.method, put.path, put.query, put.body, put.signWith, put.journal]).toEqual(["PUT", "/v1/push/subscription", [], SUB, "sig", null]);
+    expect([remove.method, remove.path, remove.query, remove.body, remove.signWith, remove.journal])
+      .toEqual(["DELETE", "/v1/push/subscription", [], null, "sig", null]);
+    expect([test.method, test.path, test.query, test.body, test.signWith, test.journal]).toEqual(["POST", "/v1/push/test", [], {}, "sig", null]);
+    // As sent: the subscription's body flat, the test's an empty object.
+    expect(text(put)).toBe('{"auth":"' + SUB.auth + '","endpoint":"http://127.0.0.1:7446/push/tok","p256dh":"' + SUB.p256dh + '"}');
+    expect(text(test)).toBe("{}");
+    // Each answer is one object, checked whole.
+    expect([read.byParts, put.byParts, remove.byParts, test.byParts]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("theSubscriptionsBodyHoldsTheThreeKeysAndNoOther", () => {
+    // What the browser's side hands on also names the key it was made under: that stays in the page.
+    const wider = { ...SUB, serverKey: KEY, expirationTime: null };
+    expect(putPushSubscription(wider).body).toEqual(SUB);
+  });
+
+  it("eachOfTheFourReadsItsOwnAnswer", () => {
+    for (const e of [pushState(), putPushSubscription(SUB)]) {
+      expect(e.decode(served(null)), e.method).toEqual({ vapid_public_key: KEY, subscription: null });
+      expect(e.decode(served(ROW)), e.method).toEqual({ vapid_public_key: KEY, subscription: ROW });
+      // A row hera's push service has answered for, in each of the three states, kept as sent, and a state this build does not know.
+      for (const state of ["ok", "failing", "expired", "paused"])
+        expect(e.decode(served({ ...ROW, last_ok_at: "2026-11-07T22:21:00.000Z", state })).subscription, state)
+          .toEqual({ ...ROW, last_ok_at: "2026-11-07T22:21:00.000Z", state });
+      // A key the row leaves out reads null where it may be null, and a subscription left out reads none.
+      expect(e.decode(served({ host: ROW.host, endpoint_sha256: ROW.endpoint_sha256, created_at: ROW.created_at, state: ROW.state })).subscription?.last_ok_at)
+        .toBeNull();
+      expect(e.decode(parseJson(JSON.stringify({ vapid_public_key: KEY }))).subscription).toBeNull();
+      // What is no answer of the call is refused by its place.
+      const refusedAt = (raw: JsonValue | null): string => {
+        try {
+          e.decode(raw);
+        } catch (error) {
+          if (error instanceof DecodeError) return error.message;
+          throw error;
+        }
+        throw new Error("it was read");
+      };
+      expect(refusedAt(null)).toBe("valueNotFound");
+      expect(refusedAt(parseJson("[]"))).toBe("typeMismatch");
+      expect(refusedAt(parseJson('{"subscription": null}'))).toBe("keyNotFound at vapid_public_key");
+      // The key is what the browser subscribes under: 87 characters of base64url, or the answer is none.
+      for (const key of ["", KEY.slice(1), KEY + "A", "+" + KEY.slice(1), KEY.slice(0, 86) + "=", KEY.slice(0, 86) + "\n"])
+        expect(refusedAt(served(null, key)), JSON.stringify(key)).toBe("dataCorrupted at vapid_public_key");
+      expect(refusedAt(served(null, 7))).toBe("typeMismatch at vapid_public_key");
+      expect(refusedAt(served("ok"))).toBe("typeMismatch at subscription");
+      expect(refusedAt(served({ ...ROW, endpoint_sha256: ROW.endpoint_sha256.toUpperCase() }))).toBe("dataCorrupted at subscription.endpoint_sha256");
+      expect(refusedAt(served({ ...ROW, endpoint_sha256: ROW.endpoint_sha256.slice(1) }))).toBe("dataCorrupted at subscription.endpoint_sha256");
+      expect(refusedAt(served({ ...ROW, created_at: "yesterday" }))).toBe("dataCorrupted at subscription.created_at");
+      expect(refusedAt(served({ ...ROW, created_at: null }))).toBe("valueNotFound at subscription.created_at");
+      expect(refusedAt(served({ ...ROW, last_ok_at: "soon" }))).toBe("dataCorrupted at subscription.last_ok_at");
+      expect(refusedAt(served({ ...ROW, state: 1 }))).toBe("typeMismatch at subscription.state");
+      expect(refusedAt(served({ ...ROW, host: null }))).toBe("valueNotFound at subscription.host");
+    }
+    // A removal's answer and a test's are not read: each call is known by its status.
+    for (const e of [deletePushSubscription(), pushTest()])
+      for (const body of [null, parseJson('{"subscription": null}'), parseJson('{"queued": true}'), parseJson("[]")])
+        expect(e.decode(body), e.path).toBeNull();
+  });
+
+  it("theFourAreSignedWithSigAndJournalNothing", async () => {
+    const f = new ScriptedFetch(), clock = new TestClock();
+    const identity = { deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    const journalled: string[] = [];
+    const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout, journal: { record: async (id, kind) => { journalled.push(kind + " " + id); } } });
+    f.on("GET", "/v1/push", { status: 200, json: { vapid_public_key: KEY, subscription: null } });
+    f.on("PUT", "/v1/push/subscription", { status: 200, json: { vapid_public_key: KEY, subscription: ROW } });
+    f.on("DELETE", "/v1/push/subscription", { status: 200, json: { subscription: null } });
+    f.on("POST", "/v1/push/test", { status: 202, json: { queued: true } });
+    const read = await client.call(pushState());
+    const put = await client.call(putPushSubscription(SUB));
+    expect([read.subscription, put.subscription?.state, await client.call(pushTest()), await client.call(deletePushSubscription())])
+      .toEqual([null, "ok", null, null]);
+    expect(f.requests.map((request) => request.method + " " + request.path + " " + new TextDecoder().decode(request.body))).toEqual([
+      "GET /v1/push ",
+      'PUT /v1/push/subscription {"auth":"' + SUB.auth + '","endpoint":"http://127.0.0.1:7446/push/tok","p256dh":"' + SUB.p256dh + '"}',
+      "POST /v1/push/test {}",
+      "DELETE /v1/push/subscription ",
+    ]);
+    expect(f.requests.every((request) => (request.headers["signature-input"] ?? "").includes('keyid="7c1e2b9a40d3.sig"'))).toBe(true);
+    // None names an answer or a message: each signs under no id of its own.
+    expect(journalled).toEqual([]);
+  });
+});
+
 describe("WireModelsTests.swift", () => {
   it("answerBodyIsS1", () => {
     const bytes = canonicalBytes(answer(POLL, s1, ANSWER_ID).body);
@@ -374,8 +627,12 @@ describe("WireModelsContractTests.swift", () => {
   // The bodies of W2's calls and, since W3 builds them, of a message, a Send
   // again and a chat opened by its session, each read off the call that sends
   // it, the message shown written as the null the Swift's initializer leaves
-  // it; the Swift test's other bodies (a decision's undo, the approvals, the
-  // refresh and the revocation) are owed by the plans that build their calls.
+  // it; since W5's Task 12 the body of the router copy's approval, a commit
+  // and nothing else, is read off its call as well, and since its Task 37
+  // the body of a decision's undo, with the Swift's hold. The Swift test's
+  // other bodies (the build's approval, the refresh and the revocation) have
+  // no counterpart: the web makes none of those calls (the design, 5.5 and
+  // section 8, "Not carried over").
   it("everyBodyWritesEveryKeyItsCallNames", () => {
     const digest = "d".repeat(64);
     const uuid = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
@@ -413,6 +670,8 @@ describe("WireModelsContractTests.swift", () => {
     expect(text(openChat(STQ))).toBe("{}");
     expect(text(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }))).toBe('{"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"}');
     expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
+    expect(text(approveRouter("a".repeat(40)))).toBe('{"commit":"' + "a".repeat(40) + '"}');
+    expect(text(undoDecision("nix-steward", "D-3", 10000))).toBe('{"confirmed":true,"hold_ms":10000}');
   });
 });
 
@@ -464,9 +723,13 @@ describe("GatewayClientContractTests.swift", () => {
   // id is of, where the Swift has a kind `resend`. Of the fleet's calls the
   // Swift's table has the Digest, the snapshot and the pane; the rows of the
   // on-screen read, a session's detail and a steward's are this client's own.
+  // Since W5's Task 9 the Swift's two rows of the history and its row of the
+  // decision's undo are here as well, and since its Task 12 the rows of the
+  // router's review and of its approval, with the Swift's commit.
   it("everyCallOfC31", () => {
     const digest = "a".repeat(64);
     const MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", RESEND_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
+    const COMMIT = "4f1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5";
     const calls: [string, string][] = [
       [shape(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" })),
         'POST /v1/presence {"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"} sig'],
@@ -506,7 +769,115 @@ describe("GatewayClientContractTests.swift", () => {
       [shape(sessionsRead(["7f6e5d4c-1794002400", "48d63b54-1793914207"])), "GET /v1/sessions?ids=7f6e5d4c-1794002400,48d63b54-1793914207 sig"],
       [shape(sessionDetail("48d63b54-1793914207")), "GET /v1/sessions/48d63b54-1793914207 sig"],
       [shape(stewardDetail("nix-steward", true)), "GET /v1/stewards/nix-steward?digest=1 sig"],
+      [shape(history({ since: "2026-10-08T22:20:05.123Z", q: "retry gpu-7", limit: 200, cursor: "c/1" })),
+        "GET /v1/history?since=2026-10-08T22:20:05.123Z&q=retry%20gpu-7&limit=200&cursor=c%2F1 sig"],
+      [shape(history({ since: "2026-10-08T22:20:05.123Z" })), "GET /v1/history?since=2026-10-08T22:20:05.123Z sig"],
+      [shape(undoDecision("nix-steward", "D-3", 3000)), 'POST /v1/decisions/nix-steward/D-3/undo {"confirmed":true,"hold_ms":3000} sig'],
+      [shape(routerReview()), "GET /v1/router sig"],
+      [shape(approveRouter(COMMIT)), 'POST /v1/router/approve {"commit":"' + COMMIT + '"} sig'],
     ];
     for (const [made, expected] of calls) expect(made).toBe(expected);
+  });
+});
+
+describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () => {
+  // The exports of endpoints.ts that build no call: the four limits, and the three builders of a body.
+  const NO_CALL = ["IDS_LIMIT", "MESSAGES_LIMIT", "PAGE_LIMIT", "SESSIONS_LIMIT", "answerBody", "heldChatBody", "replyBody"];
+
+  // One call of every other export, built from sample arguments. A call a
+  // later plan adds to endpoints.ts joins this table in that plan's commit:
+  // the test fails for an export that has no row here.
+  const SAMPLES: Record<string, () => Endpoint<unknown>> = {
+    sync: () => sync({ after: 0, auditAfter: 0, build: "a".repeat(64) }),
+    stream: () => stream(0),
+    openItems: () => openItems(),
+    pair: () => pair({ code: "day6-mTEWr8OgGabwfPAjg", sigKey: GENERATOR_B64URL, origin: ORIGIN, bundle: "a".repeat(64) }),
+    readItem: () => readItem(STQ),
+    readItems: () => readItems([POLL, CHAT]),
+    readItemByTag: () => readItemByTag("4eb450bb3e22b520"),
+    answer: () => answer(POLL, s1, ANSWER_ID),
+    reply: () => reply(POLL, { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 3000 }, REPLY_ID),
+    heldChat: () => heldChat(POLL, { message_id: CHAT_ID, display_digest: D, text: null, as_command: false, hold_ms: 3000 }, CHAT_ID),
+    openChat: () => openChat(STQ),
+    more: () => more(STQ, 3000),
+    drop: () => drop(STQ, D, 3000),
+    markRead: () => markRead(POLL, true, "read", 3000),
+    markReadBatch: () => markReadBatch(["page:0123456789abcdef0123456789abcdef"], 3000),
+    cancelHold: () => cancelHold(HOLD),
+    presence: () => presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }),
+    startChat: () => startChat("6f7a8b9c-1794003700"),
+    chatMessages: () => chatMessages(CHAT, null),
+    postMessage: () => postMessage(CHAT, { message_id: REPLY_ID, text: "x", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: null }, REPLY_ID),
+    resendMessage: () => resendMessage(CHAT, REPLY_ID, { resend_id: CHAT_ID, hold_ms: 3000, shown_message_id: null }, CHAT_ID),
+    chatDone: () => chatDone(CHAT, 3000),
+    fleet: () => fleet(),
+    sessionsRead: () => sessionsRead(["7f6e5d4c-1794002400"]),
+    sessionDetail: () => sessionDetail("48d63b54-1793914207"),
+    stewardDetail: () => stewardDetail("nix-steward", false),
+    pane: () => pane("48d63b54-1793914207"),
+    typeDigest: () => typeDigest("nix-steward", 3000),
+    history: () => history({ since: "2026-10-08T22:20:05.123Z", q: "retry gpu-7", limit: 200, cursor: "c/1" }),
+    undoDecision: () => undoDecision("nix-steward", "D-3", 3000),
+    routerReview: () => routerReview(),
+    approveRouter: () => approveRouter("9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"),
+    pushState: () => pushState(),
+    putPushSubscription: () => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }),
+    deletePushSubscription: () => deletePushSubscription(),
+    pushTest: () => pushTest(),
+  };
+
+  // The id of its own a body names, and what it is journalled as (C0.5): an
+  // answer's `answer_id`; a message's `message_id`; and a Send again's
+  // `resend_id`, which becomes the new message's id (C3.4). A key that holds
+  // no string names none.
+  function idOf(body: JsonValue | null): { id: string; kind: "answer" | "message" } | null {
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+    const { answer_id: answerId, message_id: messageId, resend_id: resendId } = body;
+    if (typeof answerId === "string") return { id: answerId, kind: "answer" };
+    if (typeof messageId === "string") return { id: messageId, kind: "message" };
+    return typeof resendId === "string" ? { id: resendId, kind: "message" } : null;
+  }
+
+  it("everyWriteThatCarriesAnIdNamesItForTheJournal", () => {
+    const exported = Object.keys(endpoints).sort();
+    // Every export is a call with its row, or one of the seven named: none goes unlisted, and no row outlives its export.
+    expect([...Object.keys(SAMPLES), ...NO_CALL].sort()).toEqual(exported);
+    for (const name of NO_CALL) expect(SAMPLES[name], name).toBeUndefined();
+    const journalled: string[] = [];
+    for (const [name, build] of Object.entries(SAMPLES)) {
+      const call = build();
+      expect(call.journal, name).toEqual(idOf(call.body));
+      if (call.journal !== null) journalled.push(name + " " + call.journal.kind + " " + call.journal.id);
+    }
+    // The five that sign under an id of their own, each under the id its body carries.
+    expect(journalled).toEqual(["answer answer " + ANSWER_ID, "reply message " + REPLY_ID, "heldChat message " + CHAT_ID, "postMessage message " + REPLY_ID,
+      "resendMessage message " + CHAT_ID]);
+  });
+
+  // One door for a signed request, and the journal stands in it (the plan's
+  // Global Constraint; the fix wave's X5): the id the journal records is the
+  // id the request carries, or no call is built. A caller that hands in
+  // another would journal an id hera never hears, and John's own answer,
+  // recorded under the body's, would then read as a stranger's.
+  it("theJournalsIdIsTheBodysOwnOrNothingIsBuilt", () => {
+    const OTHER = "cccccccc-0000-4000-8000-000000000003";
+    const replyOf = { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 3000 };
+    const chatOf = { message_id: CHAT_ID, display_digest: D, text: null, as_command: false, hold_ms: 3000 };
+    const messageOf = { message_id: REPLY_ID, text: "x", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: null };
+    const resendOf = { resend_id: CHAT_ID, hold_ms: 3000, shown_message_id: null };
+    // Each constructor by the id it is handed beside its body, and the id that body carries.
+    const built: [string, (journalId: string) => Endpoint<unknown>, string][] = [
+      ["answer", (id) => answer(POLL, s1, id), ANSWER_ID],
+      ["reply", (id) => reply(POLL, replyOf, id), REPLY_ID],
+      ["heldChat", (id) => heldChat(POLL, chatOf, id), CHAT_ID],
+      ["postMessage", (id) => postMessage(CHAT, messageOf, id), REPLY_ID],
+      ["resendMessage", (id) => resendMessage(CHAT, REPLY_ID, resendOf, id), CHAT_ID],
+    ];
+    for (const [name, build, own] of built) {
+      expect(build(own).journal?.id, name).toBe(own);
+      // Another id, another's own id (the message a Send again names is not what it signs under), and none.
+      for (const other of [OTHER, own.toUpperCase(), own + " ", ""]) expect(outOfForm(() => build(other)).message, name + " " + other).toBe("a journal id that is not the body's");
+    }
+    expect(outOfForm(() => resendMessage(CHAT, REPLY_ID, resendOf, REPLY_ID)).message).toBe("a journal id that is not the body's");
   });
 });

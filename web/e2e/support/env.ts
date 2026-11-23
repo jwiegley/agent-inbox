@@ -10,12 +10,15 @@ export interface E2eEnv {
   stateDir: string;   // the gateway's state directory, the run's own
   repoRoot: string;
   bundle: string;     // the id of dist/build.json as the run began
+  webRoot: string;    // the run's own copy of the bundle, `<stateDir>/web`, which the gateway serves (`web_root`) and a test may replace (support/bundle.ts)
   galleryDir: string; // the gallery, built by the setup into the state directory (support/gallery.ts)
   servePid: number;
   fleet: boolean;     // whether the fixture fleet is up
   fleetDir: string;   // the state directory's `fleet`, where the fixture fleet keeps its files; there while the fleet is up
   tmuxDir: string;    // the state directory's `tmux`, the directory of the fleet's own tmux server; there while the fleet is up
   loopPid: number;    // the process of the fleet's loop, `dev-fleet run`, as it runs now: the setup's, or the one a test started the fleet again with; 0 without a fleet
+  push: boolean;      // whether web push is set up on the run's gateway, with the fleet's fake push service behind it: true in every run the setup starts
+  pushPid: number;    // the process of the fake push service, `dev-fleet push`; 0 for none
 }
 
 export const ENV_VARIABLE = "INBOX_E2E_ENV";
@@ -48,8 +51,8 @@ export function envPath(): string {
 function isEnv(value: unknown): value is E2eEnv {
   if (typeof value !== "object" || value === null) return false;
   const kinds: Record<keyof E2eEnv, string> = {
-    origin: "string", port: "number", stateDir: "string", repoRoot: "string", bundle: "string", galleryDir: "string", servePid: "number", fleet: "boolean",
-    fleetDir: "string", tmuxDir: "string", loopPid: "number",
+    origin: "string", port: "number", stateDir: "string", repoRoot: "string", bundle: "string", webRoot: "string", galleryDir: "string", servePid: "number",
+    fleet: "boolean", fleetDir: "string", tmuxDir: "string", loopPid: "number", push: "boolean", pushPid: "number",
   };
   return Object.entries(kinds).every(([key, kind]) => typeof Reflect.get(value, key) === kind);
 }

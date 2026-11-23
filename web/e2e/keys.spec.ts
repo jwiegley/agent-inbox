@@ -1,0 +1,622 @@
+// The key map and the command palette across the screens (the design,
+// section 8's key rows; S11; the look-and-feel addendum, section 7), against
+// the fixture fleet, in both engines: `G` then a letter, from each screen that
+// takes keys, and the letter that comes too late; `/`, which reaches the
+// search of the list in front; `?`, whose sheet is the map's own help, and
+// under which the page behind takes no key; a key of a text being composed,
+// which is not read; the palette, which finds an action, a session by its id
+// and an item by its id, and keeps no word typed into it; the palette's key
+// inside a field, where a bare key is the field's text; a composer, whose
+// keys with Control are the field's own and are kept from it by no listener
+// of the page; Escape, which the History's list leaves to the browser and
+// which goes back from the router review; Z on another screen than the one
+// the write was made on; Cmd-1 to Cmd-3 where the page receives them; and a
+// key held down, which acts once. In the phone projects, with no keyboard,
+// the two sheets open from Settings' foot.
+//
+// A test that shows the History pairs a device of its own. hera gives a
+// device ten pages of the history at once and one more every six seconds
+// (gateway/agent_inbox/limits.py), a showing reads up to five of them while
+// a day is long, as a whole run's is by the time it comes to this file, and
+// every test's page is a new one, which reads them again: five such tests in
+// a row on the worker's one device would spend one another's. The tests that
+// never show the History use the worker's page.
+//
+// What the file types and leaves, in a project. Typed operations: one, in
+// the desktop projects, the Reply that the send key sends once while it is
+// held down, which is undone inside its hold, so that no pane is typed.
+// One notice of dev-limited's is raised, marked read, undone and ended, and
+// dev-menu's chat is opened, which types nothing. It leaves dev-menu's menu
+// and dev-permission's dialog open, as it asked for them, no hold on
+// dev-limited, no declared question standing, no device of its own active,
+// and the worker's profile under the hold of 5 s that its one test which
+// undoes there sets.
+import type { Locator, Page, TestInfo } from "@playwright/test";
+import { G_PREFIX_MS, keyHelp } from "../src/core/app/keyMap";
+import { expect, LIVE_WAIT_MS, test } from "./fixtures";
+import { LIMITED, noNotice, noticeRow, openHealth, openHistory, openSettings, PROSE, raiseNotice, takeSettingsReports, toTheStream } from "./support/appPage";
+import { openSessionChat, ownDevice } from "./support/chat";
+import { readEnv } from "./support/env";
+import { openForm } from "./support/fleet";
+import { lastFleet, noteFleet } from "./support/fleetPage";
+import { HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, rowButton, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
+
+// The sessions of the fleet whose questions the tests select, open and reply to, by their titles.
+const MENU = "dev-menu";
+const PERMISSION = "dev-permission";
+
+// The client's own lines (C11; the design, section 8), each as it is composed.
+const KEYS = "Keys";
+const ANYWHERE = "Anywhere";
+const OF_THE_STREAM = "Stream";
+const KEY_MAP = "Key map";
+const INBOX = "Inbox";
+const NEXT_ITEM = "Next item";
+const MARKED_READ = "Marked read \u00B7 " + LIMITED;
+const REPLIED = "Replied \u00B7 " + MENU;
+// The page's title is the app's own (E16): the Inbox with its count, or `Positron item`, and no word of anything else.
+const OWN_TITLE = /^(Inbox( \(\d+\))?|Positron item)$/;
+
+// The three lists, each by its route's name, which is its screen's test id and its path's one word.
+type List = "stream" | "history" | "fleet";
+// The letter after `G` and the list it goes to (section 8), in the order the brief walks them.
+const AFTER_G: readonly (readonly [string, List])[] = [["r", "history"], ["f", "fleet"], ["i", "stream"]];
+// Cmd and a digit, and the list it shows.
+const COMMAND_DIGITS: readonly (readonly [string, List])[] = [["2", "history"], ["1", "stream"], ["3", "fleet"]];
+
+// The two sheets that stand over the app, each by the word its dialog carries.
+const KEYS_SHEET = '[data-testid="sheet"][data-sheet="keys"]';
+const PALETTE_SHEET = '[data-testid="sheet"][data-sheet="palette"]';
+// The palette's entries for the Fleet and for the Inbox, by their ids: an action's is `action-` and its name.
+const FLEET_ENTRY = "action-Fleet";
+const INBOX_ENTRY = "action-Inbox";
+// The word that finds the Fleet's action, and how much of a session's id finds the session.
+const FLEET_WORD = "fleet";
+const ID_PREFIX = 8;
+
+// A device with no hold: nothing a test writes on it waits.
+const NO_HOLD = 0;
+// A test that pairs a device of its own, waits for the fleet's rows and walks the screens.
+const KEYS_TEST_MS = 240_000;
+// How long after `G` a letter comes too late (section 8): 2 s, which is past the time `G` waits for its letter (G_PREFIX_MS of core).
+const LATE_LETTER_MS = 2_000;
+// How long the test looks for a request that must not have gone.
+const NOTHING_SENT_MS = 2_000;
+// How many times a held key repeats before it is let go.
+const HELD_REPEATS = 4;
+// The Reply that the send key is asked to send.
+const REPLY = "Keys, held and composed";
+// What is typed into dev-menu's composer before its keys with Control are pressed, and those keys' letters: the
+// line's start, the next line, and the rest of the line, as John's fields have them (the fix slice's M4).
+const COMPOSED = "jk";
+const FIELDS_OWN: readonly string[] = ["a", "n", "k"];
+// The name, on a page's window, of the list of the keydowns it has heard (`recordKeydowns`).
+const HEARD = "inboxE2eKeydowns";
+
+function onAPhone(info: TestInfo): boolean {
+  return info.project.name.endsWith("-phone");
+}
+
+// A hand's time before a key: a screen takes its keys once the frame that drew it is painted (support/page.ts, HAND_MS).
+async function atHand(page: Page): Promise<void> {
+  await page.waitForTimeout(HAND_MS);
+}
+
+// The page shows the list `list`: the root says so, the list's screen stands, and the path is the list's own.
+async function shows(page: Page, list: List, when: string): Promise<void> {
+  await expect(page.getByTestId("app"), when).toHaveAttribute("data-route", list);
+  await expect(page.getByTestId(list), when).toBeVisible();
+  await expect(page, when).toHaveURL((url) => url.pathname === "/" + list);
+}
+
+// The Fleet from whatever stands in front, by its entry of the navigation, once its first snapshot is drawn.
+async function toTheFleet(page: Page): Promise<void> {
+  await page.getByTestId("nav-fleet").click();
+  await expect(page.getByTestId("fleet-header")).toContainText("hera ", { timeout: LIVE_WAIT_MS });
+}
+
+// The stream of `page`, live, with dev-menu's menu and dev-permission's dialog among its rows: two rows at the least,
+// for a key to move a selection between. With `hold`, the page's writes are held for that many seconds.
+async function twoQuestions(page: Page, hold?: number): Promise<void> {
+  openForm(MENU);
+  openForm(PERMISSION);
+  await openStream(page, hold);
+  await expect(question(page, MENU)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, PERMISSION)).toBeVisible({ timeout: ROW_WAIT_MS });
+}
+
+// Where the stream's selection stands: the place of the selected row among the rows drawn, from 0, and -1 while none is selected.
+function selectedAt(page: Page): Promise<number> {
+  return page.getByTestId("row").evaluateAll((rows) => rows.findIndex((row) => row.getAttribute("data-selected") === "true"));
+}
+
+// A `keydown` made in the page and handed to what has the focus, as the browser hands the page one: for the presses
+// that a test's keyboard cannot make, a key of a text being composed, and Cmd with a digit, which a tab's browser
+// keeps. What the event itself says once every listener has heard it: whether it was kept from the browser, and
+// whether its key is of a text being composed, as it was made.
+function keydown(page: Page, made: { key: string; metaKey?: boolean; isComposing?: boolean }): Promise<{ prevented: boolean; composing: boolean }> {
+  return page.evaluate((given) => {
+    const event = new KeyboardEvent("keydown", { ...given, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+    return { prevented: event.defaultPrevented, composing: event.isComposing };
+  }, made);
+}
+
+interface Heard { key: string; control: boolean; meta: boolean; prevented: boolean }
+
+// In the page: from now on each keydown that the window hears is kept, in order: its key, whether Control and
+// whether Cmd was held, and whether any listener kept it from the browser, which is read a task later, once
+// every listener has heard it.
+function recordKeydowns(name: string): void {
+  const heard: Heard[] = [];
+  Reflect.set(window, name, heard);
+  window.addEventListener("keydown", (event) => {
+    setTimeout(() => { heard.push({ key: event.key, control: event.ctrlKey, meta: event.metaKey, prevented: event.defaultPrevented }); }, 0);
+  }, true);
+}
+
+// The keydowns that the page has heard since they were recorded, but those of a modifier's own key.
+async function heardBy(page: Page): Promise<Heard[]> {
+  const kept: Heard[] = await page.evaluate((name): Heard[] => {
+    const heard: unknown = Reflect.get(window, name);
+    return Array.isArray(heard) ? heard : [];
+  }, HEARD);
+  return kept.filter((one) => one.key !== "Control" && one.key !== "Meta");
+}
+
+// The entry of the history in front, as the page reads it: its path, how many entries the history holds, and its state.
+function entryOf(page: Page): Promise<{ path: string; entries: number; state: string }> {
+  return page.evaluate(() => ({ path: location.pathname, entries: history.length, state: JSON.stringify(history.state) }));
+}
+
+// The key help as the sheet draws it: each group by its name under the map, with how many rows it holds.
+function groupsDrawn(page: Page): Promise<(string | number | null)[][]> {
+  return page.getByTestId("key-group").evaluateAll((groups) => groups.map((group) => [group.getAttribute("data-group"), group.querySelectorAll('[data-testid="key-row"]').length]));
+}
+
+// The rows of the group titled `title`, each as its keys' caps and what they do.
+function rowsUnder(page: Page, title: string): Promise<[string[], string][]> {
+  const group = page.getByTestId("key-group").filter({ has: page.getByTestId("key-group-title").getByText(title, { exact: true }) });
+  return group.getByTestId("key-row").evaluateAll((rows) => rows.map((row): [string[], string] => [
+    Array.from(row.querySelectorAll("kbd"), (cap) => cap.textContent ?? ""), row.querySelector('[data-testid="key-action"]')?.textContent ?? "",
+  ]));
+}
+
+// What the page says of itself outside its screen: its path, with what follows it, its title, and the state of the entry in front.
+function said(page: Page): Promise<{ path: string; query: string; fragment: string; title: string; state: unknown }> {
+  return page.evaluate(() => {
+    const state: unknown = history.state;
+    return { path: location.pathname, query: location.search, fragment: location.hash, title: document.title, state };
+  });
+}
+
+// While `word` stands in the palette's field it is in none of the three: the address, the title and the entry's state (P9).
+async function keepsNoWord(page: Page, word: string): Promise<void> {
+  const kept = await page.evaluate(() => ({ href: location.href, title: document.title, state: JSON.stringify(history.state) }));
+  for (const [where, text] of Object.entries(kept)) expect(text.toLowerCase(), where + " while the palette's field holds " + word).not.toContain(word.toLowerCase());
+}
+
+// The entry of the palette that Return takes.
+function highlighted(page: Page): Locator {
+  return page.locator('[data-testid="palette-entry"][data-highlighted="true"]');
+}
+
+test.beforeEach(() => {
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
+});
+
+test("gThenALetterGoesToEachList", async ({ fresh, guard, browserName }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  openForm(MENU);
+  const { page } = await ownDevice(fresh, NO_HOLD);
+  // The screens the keys are pressed on, each reached from whatever stands in front.
+  const origins: readonly (readonly [string, () => Promise<unknown>])[] = [
+    ["the stream", () => toTheStream(page)],
+    ["an item", async () => {
+      await toTheStream(page);
+      await open(page, question(page, MENU));
+    }],
+    ["the Fleet", () => toTheFleet(page)],
+    ["Health", () => openHealth(page)],
+    ["Settings", () => openSettings(page)],
+  ];
+
+  // `G` waits for its letter no longer than G_PREFIX_MS: past it F is the stream's own key, which is none, and nothing is pushed.
+  expect(G_PREFIX_MS, "the time `G` waits for its letter").toBeLessThan(LATE_LETTER_MS);
+  await atHand(page);
+  const entries = await page.evaluate(() => history.length);
+  await page.keyboard.press("g");
+  await page.waitForTimeout(LATE_LETTER_MS);
+  await page.keyboard.press("f");
+  await shows(page, "stream", "G, a wait past its time, then F");
+  expect(await page.evaluate(() => history.length), "the entries of the history after a letter that came too late").toBe(entries);
+
+  // From each screen, `G` then R is the History, `G` then F the Fleet and `G` then I the stream.
+  for (const [origin, reach] of origins) {
+    for (const [letter, list] of AFTER_G) {
+      await reach();
+      await atHand(page);
+      await page.keyboard.type("g" + letter);
+      await shows(page, list, "G then " + letter.toUpperCase() + " on " + origin);
+    }
+  }
+  // The first of those, from the stream, pushed the entry that the late letter did not.
+  expect(await page.evaluate(() => history.length), "the entries of the history after the lists were gone to").toBeGreaterThan(entries);
+  // Settings was drawn once for each letter.
+  await takeSettingsReports(guard, browserName, AFTER_G.length);
+});
+
+test("slashReachesTheSearchOfTheListInFront", async ({ fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  openForm(MENU);
+  const { page } = await ownDevice(fresh, NO_HOLD);
+  const ofTheHistory = page.getByTestId("history-search"), ofTheFleet = page.getByTestId("fleet-search");
+
+  // On the stream: the History, with the focus in its search, which the key itself wrote nothing into.
+  await atHand(page);
+  await page.keyboard.press("/");
+  await shows(page, "history", "/ on the stream");
+  await expect(ofTheHistory).toBeFocused();
+  await expect(ofTheHistory).toHaveValue("");
+
+  // On an item: the same.
+  await toTheStream(page);
+  await open(page, question(page, MENU));
+  await atHand(page);
+  await page.keyboard.press("/");
+  await shows(page, "history", "/ on an item");
+  await expect(ofTheHistory).toBeFocused();
+  await expect(ofTheHistory).toHaveValue("");
+
+  // On the Fleet the focus goes to the Fleet's own search, and the Fleet stays.
+  await toTheFleet(page);
+  await atHand(page);
+  await page.keyboard.press("/");
+  await expect(ofTheFleet).toBeFocused();
+  await expect(ofTheFleet).toHaveValue("");
+  await shows(page, "fleet", "/ on the Fleet");
+
+  // Typed into a field, `/` is a character.
+  await page.keyboard.press("/");
+  await expect(ofTheFleet).toHaveValue("/");
+  await expect(ofTheFleet).toBeFocused();
+  await shows(page, "fleet", "/ in the Fleet's search");
+});
+
+test("aQuestionMarkShowsTheHelpTheMapGenerates", async ({ page }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  await twoQuestions(page);
+  const sheet = page.locator(KEYS_SHEET);
+  await atHand(page);
+  await page.keyboard.press("j");
+  await expect.poll(() => selectedAt(page), "J selects the first row").toBe(0);
+
+  // `?`: the sheet titled Keys, whose groups and rows are the map's own help.
+  await page.keyboard.press("?");
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("heading", { level: 2 })).toHaveText(KEYS);
+  await expect(page.getByTestId("key-map")).toBeVisible();
+  expect(await groupsDrawn(page), "each group of the map's help, with as many rows").toEqual(keyHelp().map((group) => [group.group, group.rows.length]));
+  const anywhere = await rowsUnder(page, ANYWHERE);
+  expect(anywhere).toContainEqual([["?"], KEY_MAP]);
+  expect(anywhere).toContainEqual([["G", "I"], INBOX]);
+  expect(await rowsUnder(page, OF_THE_STREAM)).toContainEqual([["J"], NEXT_ITEM]);
+
+  // With the sheet open J moves no selection, and Escape closes the sheet; then J moves on from where it stood.
+  await page.keyboard.press("j");
+  await expect(sheet).toBeVisible();
+  expect(await selectedAt(page), "the selection under the open sheet").toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await page.keyboard.press("j");
+  await expect.poll(() => selectedAt(page), "J, the sheet closed, goes on from the first row").toBe(1);
+});
+
+test("aKeyPressedWhileComposingIsNotRead", async ({ page, profile }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  const seen = watch(profile.context);
+  await twoQuestions(page);
+  const sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text");
+  await atHand(page);
+  await page.keyboard.press("j");
+  await expect.poll(() => selectedAt(page), "J selects the first row").toBe(0);
+
+  // J as a key of a text being composed: the page does not read it, and the selection stands. The same event with
+  // no composition is read as J.
+  expect(await keydown(page, { key: "j", isComposing: true })).toEqual({ prevented: false, composing: true });
+  expect(await selectedAt(page), "the selection after a composed J").toBe(0);
+  expect(await keydown(page, { key: "j" })).toEqual({ prevented: true, composing: false });
+  await expect.poll(() => selectedAt(page), "J with no composition goes on from the first row").toBe(1);
+
+  // The send key and Escape are the composition's too (the pre-flight ruling on this task): under a Reply that holds
+  // text, neither is read, nothing is sent and the sheet stands with its text.
+  await openItem(page, MENU);
+  await atHand(page);
+  await page.keyboard.press("r");
+  await expect(sheet).toHaveAttribute("data-sheet", "reply");
+  await expect(field).toBeFocused();
+  // The sheet opens on the item's draft, where an earlier test left one.
+  await field.fill(REPLY);
+  expect(await keydown(page, { key: "Enter", metaKey: true, isComposing: true })).toEqual({ prevented: false, composing: true });
+  expect(await keydown(page, { key: "Escape", isComposing: true })).toEqual({ prevented: false, composing: true });
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  await expect(sheet).toHaveAttribute("data-sheet", "reply");
+  await expect(field).toHaveValue(REPLY);
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+  // Escape with no composition, made the same way, is read: the sheet closes, with no draft left behind it.
+  await field.fill("");
+  expect(await keydown(page, { key: "Escape" })).toEqual({ prevented: true, composing: false });
+  await expect(sheet).toHaveCount(0);
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+});
+
+test("thePaletteFindsAnActionASessionAndAnItemById", async ({ page }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  openForm(MENU);
+  noteFleet(page);
+  await openStream(page);
+  const menu = question(page, MENU);
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  const item = (await menu.getAttribute("data-item")) ?? "";
+  const sheet = page.locator(PALETTE_SHEET), field = page.getByTestId("palette-field");
+
+  // Cmd-K: the palette, with the focus in its field. The first entry is the one Return takes, and the down arrow moves that by one.
+  await atHand(page);
+  await page.keyboard.press("Meta+k");
+  await expect(sheet).toBeVisible();
+  await expect(field).toBeFocused();
+  const [first = "", second = ""] = await page.getByTestId("palette-entry").evaluateAll((all) => all.map((one) => one.getAttribute("data-entry") ?? ""));
+  expect([first, second], "the palette lists two entries at the least").not.toContain("");
+  await expect(highlighted(page)).toHaveAttribute("data-entry", first);
+  await page.keyboard.press("ArrowDown");
+  await expect(highlighted(page)).toHaveAttribute("data-entry", second);
+
+  // An action by its name: the Fleet. The word is in the field alone; the page then stands at the Fleet's own path,
+  // under an entry that holds nothing.
+  await page.keyboard.type(FLEET_WORD);
+  await expect(highlighted(page)).toHaveAttribute("data-entry", FLEET_ENTRY);
+  await keepsNoWord(page, FLEET_WORD);
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await shows(page, "fleet", "the Fleet's action taken");
+  expect(await said(page)).toEqual({ path: "/fleet", query: "", fragment: "", title: expect.stringMatching(OWN_TITLE), state: { v: 1 } });
+
+  // A session by the first characters of its id, as hera's snapshot serves it. Outside a field Ctrl-K opens the
+  // palette as Cmd-K does. The page then shows that session's detail, whose entry holds the session's id and the
+  // client's word for the screen, and nothing else.
+  await expect(page.getByTestId("fleet-header")).toContainText("hera ", { timeout: LIVE_WAIT_MS });
+  const sessions = (await lastFleet(page)).sessions, session = sessions.find((one) => one.title === PROSE)?.id ?? "";
+  const prefix = session.slice(0, ID_PREFIX);
+  expect(sessions.filter((one) => one.id.includes(prefix)).map((one) => one.id), "the sessions whose id holds " + prefix).toEqual([session]);
+  await atHand(page);
+  await page.keyboard.press("Control+k");
+  await expect(field).toBeFocused();
+  await page.keyboard.type(prefix);
+  await expect(highlighted(page)).toHaveAttribute("data-entry", "session-" + session);
+  await keepsNoWord(page, prefix);
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId("session-detail")).toHaveAttribute("data-session", session);
+  expect(await said(page)).toEqual({ path: "/fleet", query: "", fragment: "", title: expect.stringMatching(OWN_TITLE), state: { v: 1, session_id: session, view: "session" } });
+
+  // An item by its id: its screen, at its tag's path, under an entry that holds the item's id and nothing else.
+  await atHand(page);
+  await page.keyboard.press("Meta+k");
+  await expect(field).toBeFocused();
+  await page.keyboard.type(item);
+  await expect(highlighted(page)).toHaveAttribute("data-entry", "item-" + item);
+  await keepsNoWord(page, item);
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", item);
+  expect(await said(page)).toEqual({ path: expect.stringMatching(/^\/item\/[0-9a-f]{16}$/), query: "", fragment: "", title: expect.stringMatching(OWN_TITLE), state: { v: 1, item_id: item } });
+});
+
+test("commandKWorksInsideAFieldAndABareKeyDoesNot", async ({ fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  const { page } = await ownDevice(fresh, NO_HOLD);
+  await openHistory(page);
+  const search = page.getByTestId("history-search"), palette = page.locator(PALETTE_SHEET);
+
+  // In the History's search a bare key is the field's text, and selects no row. The field is given the focus a hand's
+  // time after the History was gone to: until its screen is painted the focus is owed to the root's heading, which takes it then.
+  await atHand(page);
+  await search.focus();
+  await expect(search).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(search).toHaveValue("j");
+  await expect(page.locator('[data-testid="history-row"][data-selected="true"]')).toHaveCount(0);
+  // Ctrl-K there is the field's own key, which deletes to the end of the line: the page opens nothing for it.
+  await page.keyboard.press("Control+k");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("j");
+  await expect(palette).toHaveCount(0);
+  // Cmd-K opens the palette from inside the field, whose text stands as it was typed.
+  await page.keyboard.press("Meta+k");
+  await expect(palette).toBeVisible();
+  await expect(page.getByTestId("palette-field")).toBeFocused();
+  await expect(search).toHaveValue("j");
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+});
+
+test("aComposerKeepsItsKeysWithControl", async ({ fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  openForm(MENU);
+  const { page } = await ownDevice(fresh, NO_HOLD);
+  // dev-menu's chat, opened from its question's menu, which types nothing: its composer, with two letters in it.
+  await expect(question(page, MENU)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await openSessionChat(page, MENU);
+  const composer = page.getByTestId("composer"), palette = page.locator(PALETTE_SHEET);
+  await atHand(page);
+  await composer.focus();
+  await expect(composer).toBeFocused();
+  await page.keyboard.type(COMPOSED);
+  await expect(composer).toHaveValue(COMPOSED);
+
+  // Ctrl-A, Ctrl-N and Ctrl-K there are the field's own keys: no listener of the page keeps one from the browser,
+  // which does with each what its field does, and the page opens nothing for Ctrl-K.
+  const listed = page.locator('[data-testid="chat"][data-listed="true"]'), stood = await entryOf(page);
+  await page.evaluate(recordKeydowns, HEARD);
+  for (const letter of FIELDS_OWN) await page.keyboard.press("Control+" + letter);
+  await expect.poll(() => heardBy(page), "the keydowns of the three keys, as the browser was left them")
+    .toEqual(FIELDS_OWN.map((key) => ({ key, control: true, meta: false, prevented: false })));
+  await expect(composer).toBeFocused();
+  await expect(palette).toHaveCount(0);
+  await expect(listed, "the chat stands as it stood").toBeVisible();
+  expect(await entryOf(page), "the entry in front after the three keys").toEqual(stood);
+
+  // Cmd-K from the same field is the page's: the palette opens, and that keydown is kept from the browser, which
+  // the same record reads.
+  await page.keyboard.press("Meta+k");
+  await expect(palette).toBeVisible();
+  await expect.poll(async () => (await heardBy(page)).at(-1), "the keydown of Cmd-K").toEqual({ key: "k", control: false, meta: true, prevented: true });
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  // The composer is left empty: its draft is the device's own, and goes with the test's profile.
+  await composer.fill("");
+});
+
+test("escapeIsTheBrowsersOnTheHistorysListAndGoesBackFromTheReview", async ({ fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  const { page } = await ownDevice(fresh, NO_HOLD);
+
+  // The History's list, the focus outside its search: Escape is not the History's. The page keeps the key from
+  // no one, and the entry in front is the entry it was, at the same path, of as many entries, with the same state.
+  await openHistory(page);
+  await atHand(page);
+  await expect(page.getByTestId("history-search")).not.toBeFocused();
+  const before = await entryOf(page);
+  await page.evaluate(recordKeydowns, HEARD);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => heardBy(page), "the keydown of Escape on the History's list").toEqual([{ key: "Escape", control: false, meta: false, prevented: false }]);
+  await page.waitForTimeout(HAND_MS);
+  expect(await entryOf(page), "the entry in front after Escape on the History's list").toEqual(before);
+  await shows(page, "history", "Escape on the History's list");
+
+  // The router review, pushed over Health by Health's own button: Escape goes back, and Health stands again.
+  await openHealth(page);
+  await page.getByTestId("review-open").click();
+  await expect(page.getByTestId("review")).toBeVisible();
+  await atHand(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("review")).toHaveCount(0);
+  await expect(page.getByTestId("health")).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === "/health");
+});
+
+test("zUndoesOnEveryScreen", async ({ fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  const reason = "e2e keys " + info.project.name + " " + String(Date.now());
+  raiseNotice(reason);
+  try {
+    const { page, seen } = await ownDevice(fresh, HOLD_S);
+    const notice = noticeRow(page, reason);
+    await expect(notice).toBeVisible({ timeout: ROW_WAIT_MS });
+    const id = (await notice.getAttribute("data-item")) ?? "", marks = "/v1/items/" + id + "/read";
+
+    // The notice is marked read on the stream, by its row's own button under a pointer that hovers: it leaves, and hera holds the mark.
+    await notice.hover();
+    await rowButton(notice, "read").click();
+    await expect(page.getByTestId("strip-line")).toHaveText(MARKED_READ);
+    await expect(rowOf(page, id)).toHaveCount(0);
+    await expect.poll(() => seen.responses("POST", marks).map((answer) => answer.status), { message: "hera took the mark", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    const hold = String(member(seen.responses("POST", marks)[0]?.json, "hold_id"));
+
+    // `G` then R, and Z on the History, within the hold: hera cancels it.
+    await page.keyboard.type("gr");
+    await shows(page, "history", "G then R after the mark");
+    await atHand(page);
+    await page.keyboard.press("z");
+    await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "Z on the History undoes the mark", timeout: WRITE_WAIT_MS })
+      .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled", target: id }) }]);
+
+    // The notice is back in the stream.
+    await page.keyboard.type("gi");
+    await shows(page, "stream", "G then I after the undo");
+    await expect(rowOf(page, id)).toBeVisible();
+  } finally {
+    noNotice();
+  }
+});
+
+test("commandOneToThreeActWhereThePageReceivesThem", async ({ fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  const { page } = await ownDevice(fresh, NO_HOLD);
+  // A tab's browser keeps the real press for its own tabs: the event is made in the page, as an installed window hands it one.
+  for (const [digit, list] of COMMAND_DIGITS) {
+    await atHand(page);
+    expect(await keydown(page, { key: digit, metaKey: true }), "Cmd-" + digit + " is kept from the browser").toEqual({ prevented: true, composing: false });
+    await shows(page, list, "Cmd-" + digit);
+  }
+});
+
+test("aKeyHeldDownActsOnce", async ({ page, profile }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  const seen = watch(profile.context);
+  await twoQuestions(page, HOLD_S);
+  const sheet = page.getByTestId("sheet"), undo = page.getByTestId("strip-undo");
+
+  // J held down: the first row, however often the key repeats; pressed again, the second.
+  await atHand(page);
+  await page.keyboard.down("j");
+  for (let repeat = 0; repeat < HELD_REPEATS; repeat += 1) await page.keyboard.down("j");
+  await page.keyboard.up("j");
+  await expect.poll(() => selectedAt(page), "J held down selects the first row").toBe(0);
+  await page.keyboard.press("j");
+  await expect.poll(() => selectedAt(page), "J pressed again goes on from the first row").toBe(1);
+
+  // The send key held down under a Reply (the pre-flight ruling on this task): one Reply is sent, by Cmd-Return in
+  // WebKit and by Ctrl-Return in Chromium, and its repeats send nothing more and open no sheet again.
+  const menu = await openItem(page, MENU);
+  await atHand(page);
+  await page.keyboard.press("r");
+  await expect(sheet).toHaveAttribute("data-sheet", "reply");
+  await expect(page.getByTestId("sheet-text")).toBeFocused();
+  // The sheet opens on the item's draft, where an earlier test left one.
+  await page.getByTestId("sheet-text").fill(REPLY);
+  const held = info.project.name.startsWith("chromium") ? "Control" : "Meta";
+  await page.keyboard.down(held);
+  await page.keyboard.down("Enter");
+  for (let repeat = 0; repeat < HELD_REPEATS; repeat += 1) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await page.keyboard.up(held);
+  await expect(page.getByTestId("strip-line")).toHaveText(REPLIED);
+  await expect.poll(() => seen.bodies("POST", "/reply").map((body) => member(body, "text"))).toEqual([REPLY]);
+  await expect(sheet).toHaveCount(0);
+  // The Reply is undone inside its hold, and nothing else was written.
+  await undo.click();
+  await expect(undo).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("item")).toHaveAttribute("data-item", menu);
+  expect(itemWrites(seen), "the one Reply, and nothing else").toEqual(["/v1/items/" + menu + "/reply"]);
+});
+
+test("theTwoSheetsOpenFromSettings", async ({ page, guard, browserName }, info) => {
+  test.skip(!onAPhone(info), "the phone projects: no keyboard");
+  await openStream(page);
+  await openSettings(page);
+  const keys = page.locator(KEYS_SHEET), palette = page.locator(PALETTE_SHEET);
+
+  // `Key map` at Settings' foot: the key map's sheet, which its own close button closes.
+  await page.getByTestId("open-key-map").tap();
+  await expect(keys).toBeVisible();
+  await expect(page.getByTestId("key-map")).toBeVisible();
+  await keys.getByTestId("sheet-close").tap();
+  await expect(keys).toHaveCount(0);
+
+  // `Command palette`: the palette, and a tap on an entry chooses it, here the Inbox.
+  await page.getByTestId("open-palette").tap();
+  await expect(palette).toBeVisible();
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await page.locator('[data-testid="palette-entry"][data-entry="' + INBOX_ENTRY + '"]').tap();
+  await expect(palette).toHaveCount(0);
+  await shows(page, "stream", "the Inbox's entry tapped");
+  await takeSettingsReports(guard, browserName, 1);
+});

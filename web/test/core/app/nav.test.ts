@@ -3,7 +3,7 @@
 // the count each entry carries, when the focus goes to a root's heading, and
 // the one count that the title and the Inbox entry both carry.
 import { describe, expect, it } from "vitest";
-import { badges, focusesHeading, NAV, rootOf, titleCount } from "../../../src/core/app/nav";
+import { badges, focusesHeading, NAV, plainClick, rootOf, titleCount } from "../../../src/core/app/nav";
 import { readText } from "../../support/node";
 
 describe("the navigation's rules", () => {
@@ -32,5 +32,20 @@ describe("the navigation's rules", () => {
   it("focusGoesToTheHeadingOnlyAtSevenHundredOrWiderAndOnlyOnAChange", () => {
     expect([focusesHeading("one", "stream", "fleet"), focusesHeading("two", "stream", "fleet"), focusesHeading("three", "fleet", "fleet"), focusesHeading("two", null, "stream")])
       .toEqual([false, true, false, true]);
+  });
+
+  // A click on an anchor of the page's own, an entry of the navigation or
+  // the freshness line: the page follows it, with no load, only where it is
+  // the main button's with no key held; any other is the browser's own, a
+  // new tab or a new window (the design, 7.8).
+  it("aClickIsThePagesToFollowOnlyAsTheMainButtonsWithNoKeyHeld", () => {
+    const plain = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+    expect(plainClick(plain)).toBe(true);
+    for (const other of [{ button: 1 }, { button: 2 }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }])
+      expect(plainClick({ ...plain, ...other }), JSON.stringify(other)).toBe(false);
+    // The root asks it for each of its two anchors, and writes the rule out nowhere.
+    const shell = readText("src/ui/App.tsx");
+    expect(shell.match(/plainClick\(event\)/g)).toHaveLength(2);
+    expect(shell).not.toMatch(/event\.button|event\.metaKey/);
   });
 });

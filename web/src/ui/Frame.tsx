@@ -15,6 +15,17 @@
 // top of the item; from 700 it stands at the top of the detail column, under
 // that column's bar, and the list has none.
 //
+// In the frame's own detail pane, where Health and Settings stand, the strip
+// is handed inside a room (`strip-room`), a part that is drawn always, with
+// a strip or without, which the sheet keeps one height (base.css): those
+// screens' controls write, a quick reply's Remove and Move at once and with
+// no undo, and a strip that took its own room above their scroller would
+// move each of them under the finger as it came, stepped and went, with no
+// drawing of the screen's own (W5's fix wave, X13). Under 700 the room is
+// the last of what is pinned there. A whole pane, an item's screen, a side
+// screen or the review, is handed the strip as it is and keeps a room in its
+// own sheet; the list's pane keeps the strip as its own child (below).
+//
 // In the list's pane neither of the two takes room from the list, with
 // words or without, and neither does a failed pairing's line: the sheet lays
 // the notice and that line over the top of the list's scroller and the strip
@@ -31,8 +42,7 @@
 // beside the frame, so the sidebar holds only what a root puts there, which
 // is nothing yet. The list's scroller holds the stream on the routes
 // `stream` and `item`; in one column the stream is the route `stream`'s
-// pane. The detail's holds Settings' own: the theme's setting, and under it
-// this device. An item's screen is the detail's whole: it draws its own bar
+// pane. An item's screen is the detail's whole: it draws its own bar
 // and has its own scroller over its pinned panel, so the frame gives it the
 // pane and what it pins there, the strip among it, and draws no bar of its
 // own over it. On the Fleet's route the list's scroller holds the Fleet's
@@ -41,8 +51,17 @@
 // detail, a steward's, a topic or the pane, is given the detail whole as an
 // item's screen is, and in one column the one pane in the list's place. So
 // is one that stands on top of the stream. On an item's route the item's
-// screen has the detail, and draws a side screen over itself. The other
-// screens are the later plans'.
+// screen has the detail, and draws a side screen over itself. On the
+// History's route the list's scroller holds the History, which the app
+// draws; in one column it is the one pane, and from 700 the detail beside
+// it holds nothing. On Health's route the detail's scroller holds Health,
+// which the app draws; in one column it is the one pane, and from 700 the
+// list beside it holds nothing under its heading and the freshness line.
+// The router review, which is pushed over Health, is given the detail whole
+// on Health's route, as a side screen is on the Fleet's, and in one column
+// the one pane; Health is not drawn under it. On Settings' route the
+// detail's scroller holds Settings, which the app draws, as it holds Health
+// on Health's, with nothing in the list beside it from 700.
 //
 // From 1,100 the inspector (S11) is a fourth pane, after the detail, while
 // the app draws it: the frame places it and draws nothing of it. And the
@@ -51,24 +70,16 @@
 // the bar of its own detail pane, which on the stream's route is otherwise
 // empty.
 import type { ComponentChildren, VNode } from "preact";
-import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
 import { NAV, rootOf } from "../core/app/nav";
 import type { Route } from "../core/app/routes";
-import type { ThemeController } from "../core/app/theme";
 import type { NoticeBoard } from "../core/notice";
-import type { Theme } from "../core/store/settings";
 import { titleRest } from "../core/stream/screen";
 import { signalOf } from "./cells";
 import { Notice } from "./look/Notice";
 import { RootHeading } from "./look/RootHeading";
-import { ThemeSetting } from "./settings/ThemeSetting";
-import { ThisDevice } from "./settings/ThisDevice";
 
 export interface FrameProps {
-  app: InboxApp;
-  // The theme on the page, whose choice Settings shows and changes.
-  theme: ThemeController;
   // The page's one notice board, whose notice the frame draws under the freshness line.
   notices: NoticeBoard;
   layout: Layout;
@@ -100,6 +111,21 @@ export interface FrameProps {
   // The Fleet's list, which the app draws and the frame places in the list's
   // scroller on the Fleet's route; nothing while no pairing's session stands.
   fleet?: ComponentChildren;
+  // The History's list, which the app draws and the frame places in the
+  // list's scroller on the History's route; nothing while no pairing's
+  // session stands.
+  history?: ComponentChildren;
+  // Health's screen, which the app draws and the frame places in the
+  // detail's scroller on Health's route; nothing while none is handed.
+  health?: ComponentChildren;
+  // The router review, on Health's route while it is pushed over Health: the
+  // app draws it, around what the frame pins under a bar, and the frame
+  // gives it the detail's pane whole, in Health's place; under 700 it takes
+  // the one pane. Nothing while it is not in front.
+  review?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
+  // Settings' screen, which the app draws and the frame places in the
+  // detail's scroller on Settings' route; nothing while none is handed.
+  settings?: ComponentChildren;
   // The side screen on top of the Fleet or of the stream, on the Fleet's
   // route and the stream's: the app draws it, around what the frame pins
   // under a bar, and the frame gives it the detail's pane whole, as it gives
@@ -127,7 +153,10 @@ const IN_DETAIL: readonly Route["name"][] = ["item", "health", "settings"];
 // part at its foot yet, so the scroller is the pane's last and takes the
 // bottom inset. The list's pane is the sheet's grid, in which the notice and
 // the strip among what is pinned are laid over the scroller, and each other
-// pinned part says its row.
+// pinned part says its row. The detail's pane is the base's plain column,
+// in which each pinned part takes its own height: so the strip is handed to
+// it inside its room (`roomed`, below), whose height no step of the strip
+// changes, and never as the pane's own child.
 function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?: ComponentChildren; pinned?: ComponentChildren; children?: ComponentChildren }): VNode {
   return (
     <section class={"col col--" + props.which} data-testid={props.testid}>
@@ -138,7 +167,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
+export function Frame({ notices, layout, route, freshness, failed, strip, stream, streamTitle, item, fleet, history, health, review, settings, side, fleetNav, inspector, inspectorToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -149,20 +178,8 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
   const heading = label === undefined ? null
     : root === "stream" ? <RootHeading name={label} rest={rest} testid="stream-title" />
     : <RootHeading name={label} />;
-  // A choice of theme. The controller puts it on the page at once and then
-  // keeps it; where the settings cannot be read or written it rejects, and
-  // the rejection is dropped: the page stays as chosen, and the next load
-  // reads the store.
-  const choose = (choice: Theme): void => {
-    theme.choose(choice).catch(() => undefined);
-  };
-  // What the detail holds for now, on Settings: the theme's setting, and under it this device.
-  const detail = route.name === "settings" ? (
-    <>
-      <ThemeSetting theme={signalOf(theme.theme).value} onChoose={choose} />
-      <ThisDevice app={app} />
-    </>
-  ) : null;
+  // What the detail holds: on Settings, Settings' screen; on Health, Health's.
+  const detail = route.name === "settings" ? settings : route.name === "health" ? health : null;
   // What is pinned under the bar of the list, and of the one pane under 700:
   // the freshness line, directly under it the notice line, and then a failed pairing's.
   const pinned = (
@@ -174,33 +191,40 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
   );
   // The detail as a screen of its own fills it: the pane, and in it the
   // screen whole. An item's screen on the item's route; on the Fleet's and
-  // the stream's, the side screen on top of the list.
-  const onFleet = route.name === "fleet";
+  // the stream's, the side screen on top of the list; on Health's, the
+  // router review pushed over Health.
+  const onFleet = route.name === "fleet", onHistory = route.name === "history";
   const whole = route.name === "item" && typeof item === "function" ? item
-    : (onFleet || route.name === "stream") && typeof side === "function" ? side : null;
+    : (onFleet || route.name === "stream") && typeof side === "function" ? side
+    : route.name === "health" && typeof review === "function" ? review : null;
   const wholePane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
     <section class="col col--detail" data-testid="detail">
       {screen(under)}
     </section>
   );
+  // The strip in its room, for the frame's own detail pane: the room is drawn
+  // always, with a strip or without, and holds the strip and nothing else.
+  const roomed = <div class="strip-room">{strip}</div>;
   if (layout === "one") {
-    // The one pane has all that is pinned, and the strip the last of it.
-    const all = (
+    // The one pane has all that is pinned, and the strip the last of it: as
+    // it is in the list's pane and in a whole pane, in its room in the
+    // frame's own detail pane.
+    const all = (room: boolean): ComponentChildren => (
       <>
         {pinned}
-        {strip}
+        {room ? roomed : strip}
       </>
     );
-    if (whole !== null) return wholePane(whole, all);
+    if (whole !== null) return wholePane(whole, all(false));
     const inDetail = IN_DETAIL.includes(route.name);
     return (
-      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all}>
-        {inDetail ? detail : route.name === "stream" ? stream : onFleet ? fleet : null}
+      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all(inDetail)}>
+        {inDetail ? detail : route.name === "stream" ? stream : onFleet ? fleet : onHistory ? history : null}
       </Pane>
     );
   }
-  // Beside the detail the list keeps the stream while an item is open in it, and the Fleet's list on the Fleet's route.
-  const listed = route.name === "stream" || route.name === "item" ? stream : onFleet ? fleet : null;
+  // Beside the detail the list keeps the stream while an item is open in it, the Fleet's list on the Fleet's route, and the History on its own.
+  const listed = route.name === "stream" || route.name === "item" ? stream : onFleet ? fleet : onHistory ? history : null;
   // The bar of the frame's own detail pane holds the inspector's button, at its end, where the app handed one.
   const toggles = inspectorToggle !== undefined && inspectorToggle !== null && inspectorToggle !== false;
   return (
@@ -210,7 +234,7 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
         {listed}
       </Pane>
       {whole !== null ? wholePane(whole, strip ?? null) : (
-        <Pane which="detail" testid="detail" head={toggles ? <div class="bar-actions">{inspectorToggle}</div> : undefined} pinned={strip}>
+        <Pane which="detail" testid="detail" head={toggles ? <div class="bar-actions">{inspectorToggle}</div> : undefined} pinned={roomed}>
           {detail}
         </Pane>
       )}

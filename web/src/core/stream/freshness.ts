@@ -3,14 +3,15 @@
 // segment is what the page hears of hera; then the device's own alarms that
 // stand; then what the gateway's health and counts report amiss.
 // Freshness.swift, carried, less its build's segment: a web client has no
-// build expiry (the design, 9.3).
+// build expiry, and where that segment stood the line says that an update is
+// ready (the design, 9.3).
 //
 // Every word is a member of lines.ts and every number comes from the
 // gateway's `health` and `counts` or from the page's own connection; nothing
 // here is counted from rows (C1.1).
 import {
   answersPaused, clockDiffers, herasAnswerCouldNotBeRead, hm, hostUnreachable, live, notPaired, notificationsDown, notificationsLimited, offline,
-  pageStoppedOnAnError, scannerSilent, standingAlarms, storeCouldNotBeRead, toCheck,
+  pageStoppedOnAnError, scannerSilent, standingAlarms, storeCouldNotBeRead, toCheck, updateReady,
 } from "../lines";
 import type { Connection, FaultKind, SyncState } from "../net/sync";
 import type { Health } from "../wire/health";
@@ -77,7 +78,7 @@ const SCANNER_SILENT_S = 300;
 // What a segment says, so that a caller finds a segment by what it is, never
 // by its text.
 export type SegmentKind = "connection" | "alarms" | "answersPaused" | "scannerSilent" | "hostUnreachable" | "notificationsDown" | "notificationsLimited"
-  | "toCheck";
+  | "updateReady" | "toCheck";
 
 // A segment of the line and what it says.
 export interface Segment { kind: SegmentKind; text: string }
@@ -103,13 +104,16 @@ function momentOf(wireTime: string | null): number | null {
 // gives no `since`; `Notifications down since {HH:MM}` when `notifier.state`
 // is `down`; `Notifications limited to summaries: {n} of {limit} today`, or
 // `to health notices`, when `notifier.state` is `ok` and `notifier.mode` is
-// `summaries` or `health_only` (CC-66); and `{n} to check` when
+// `summaries` or `health_only` (CC-66); `Update ready` while `updateReady`,
+// which the page's own watch of the served bundle decides (the design, 9.3),
+// where C10.2 had the build's segment; and `{n} to check` when
 // `counts.check` is above 0.
 //
 // A `health` or `counts` the page has not received yet adds nothing, and
 // neither does a section the gateway left out: it says nothing about itself.
 export function freshnessSegments(p: {
-  state: SyncState["name"]; connection: Connection; alarms: number; health: Health | null; counts: Counts | null; nowMs: number; timeZone: string;
+  state: SyncState["name"]; connection: Connection; alarms: number; health: Health | null; counts: Counts | null; updateReady: boolean; nowMs: number;
+  timeZone: string;
 }): Segment[] {
   const segments: Segment[] = [{ kind: "connection", text: connectionSegment(p.state, p.connection, p.nowMs, p.timeZone) }];
   if (p.alarms > 0) segments.push({ kind: "alarms", text: standingAlarms(p.alarms) });
@@ -130,6 +134,7 @@ export function freshnessSegments(p: {
     const text = notificationsLimited(notifier.mode, notifier.sent_today, notifier.limit);
     if (text !== null) segments.push({ kind: "notificationsLimited", text });
   }
+  if (p.updateReady) segments.push({ kind: "updateReady", text: updateReady });
   if (p.counts !== null && p.counts.check > 0) segments.push({ kind: "toCheck", text: toCheck(p.counts.check) });
   return segments;
 }

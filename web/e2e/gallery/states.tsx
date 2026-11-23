@@ -12,6 +12,7 @@ import type { ComponentChildren, RefObject, VNode } from "preact";
 import type { Root } from "../../src/core/app/nav";
 import * as L from "../../src/core/lines";
 import type { Tone } from "../../src/core/notice";
+import { freshnessParts } from "../../src/core/stream/freshness";
 import { Freshness } from "../../src/ui/FreshnessLine";
 import { Icon } from "../../src/ui/Icon";
 import { Nav } from "../../src/ui/Nav";
@@ -63,6 +64,11 @@ function stay(_root: Root, event: MouseEvent): void {
   event.preventDefault();
 }
 
+// Nor does a click on the freshness line of a paired page, which in the app opens Health.
+function stayOnLine(event: MouseEvent): void {
+  event.preventDefault();
+}
+
 // Every icon at its three sizes, beside its name.
 function allIcons(): VNode {
   return (
@@ -101,7 +107,7 @@ function onePane(covered: boolean): VNode {
         <header class="bar">
           <RootHeading name={L.inbox} />
         </header>
-        <Freshness state="live" line={LIVE_LINE} />
+        <Freshness state="live" line={LIVE_LINE} onOpen={stayOnLine} />
         <div class="scroll scroll--last">
           {SIXTY_LINES.map((line) => (
             <p key={line}>{line}</p>
@@ -137,15 +143,11 @@ function withField(): VNode {
   );
 }
 
-// The freshness line with the alarms' segment after its first.
+// The freshness line of a paired page with the alarms' segment after its
+// first, as the app draws it: the control that opens Health, with its count.
 function freshnessWithAlarms(): VNode {
-  return (
-    <div class="freshness" data-testid="freshness" data-state="live">
-      <span class="freshness-dot" aria-hidden="true" />
-      <span class="freshness-seg">{LIVE_LINE}</span>
-      <span class="freshness-seg" data-kind="alarm">2 alarms</span>
-    </div>
-  );
+  const parts = freshnessParts([{ kind: "connection", text: LIVE_LINE }, { kind: "alarms", text: L.standingAlarms(2) }]);
+  return <Freshness state="live" line={LIVE_LINE} rest={parts.slice(1)} alarms={2} update="current" onOpen={stayOnLine} />;
 }
 
 // The id of the line that says why the disabled button is disabled.
@@ -635,8 +637,9 @@ export const STATES: readonly GalleryState[] = [
   { id: "frame-one-pane", component: "frame", page: true, render: () => onePane(false) },
   { id: "frame-with-field", component: "frame", page: true, render: withField },
 
-  { id: "freshness-live", component: "freshness", render: () => <Freshness state="live" line={LIVE_LINE} /> },
-  { id: "freshness-offline", component: "freshness", render: () => <Freshness state="backoff" line={OFFLINE_LINE} /> },
+  // On a paired page the line is the control that opens Health, an anchor; on a pairing screen it opens nothing.
+  { id: "freshness-live", component: "freshness", render: () => <Freshness state="live" line={LIVE_LINE} onOpen={stayOnLine} /> },
+  { id: "freshness-offline", component: "freshness", render: () => <Freshness state="backoff" line={OFFLINE_LINE} onOpen={stayOnLine} /> },
   { id: "freshness-unpaired", component: "freshness", render: () => <Freshness state="unpaired" line={L.notPaired} /> },
   { id: "freshness-alarm", component: "freshness", render: freshnessWithAlarms },
 

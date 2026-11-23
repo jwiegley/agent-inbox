@@ -57,6 +57,9 @@ export const isSessionId = whole(SESSION);
 // A steward conductor's name, as in nix-steward.
 export const isStewardName = whole(STEWARD);
 
+// A steward's decision, as in D-3: D- and its number, one to six digits, the first of them no zero.
+export const isDecision = whole("D-[1-9][0-9]{0,5}");
+
 const CHANNEL = whole("[a-z0-9](?:[a-z0-9.]|-(?!-))*");
 
 // agent-mail's channel without its +: C0.5's pattern, at most 64 characters, never ending in -.

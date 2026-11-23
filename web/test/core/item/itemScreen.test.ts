@@ -25,6 +25,7 @@
 // "\u00B7".
 import { describe, expect, it } from "vitest";
 import { digestOfItem } from "../../../src/core/digest";
+import { historyActions } from "../../../src/core/history/days";
 import { answerBar, offersContext, offlineLine, optionButtons, standsUnderTheScroll, typeSizeFor } from "../../../src/core/item/answerBar";
 import type { AnswerBar, EscapeButton, OptionButton, TypeSize } from "../../../src/core/item/answerBar";
 import { chatAction, replyAction } from "../../../src/core/item/escapeAction";
@@ -1129,6 +1130,8 @@ describe("DeclaredShapesContractTests.swift", () => {
     // Its hold ends.
     const ended = declared(HELD_PAGE, { state: "cleared", stream: null, reason: { code: "cleared", text: "Hold ended 14:20", at: "2026-11-07T22:20:05.000Z" } });
     expect(shown(ended, { version: h }).bar).toEqual({ type: "resolved", line: "Hold ended 14:20" });
+    // In the history it offers nothing: a notice that cleared itself has no way back (C1.4).
+    expect(historyActions(ended)).toEqual([]);
   });
 });
 

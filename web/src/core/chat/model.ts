@@ -133,7 +133,7 @@
 // disabled and the text goes under its kept id, holds nothing of it.
 //
 // The view is one value, set whole, once for each change.
-import { bindsNothing, stripTitle } from "../item/answerFlow";
+import { bindsNothing, stripTitle, unsentLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import { withoutLoneSurrogates } from "../item/sheets";
 import * as L from "../lines";
@@ -804,7 +804,9 @@ export class ChatModel {
   // 202 is a hold the flow tracks as a message's, whose Undo puts nothing in
   // the composer: the text never left the chat. A refusal shows its
   // `error.reason`, as the send's line; a call that got no answer shows the
-  // connection's line, and nothing is sent again by itself.
+  // connection's line, and nothing is sent again by itself. One whose new id
+  // the journal could not keep was never signed: `Store could not be read.`,
+  // as the send's line, and the message stands in the list as it did.
   async resend(messageId: string, tap: ShownAtTap | null): Promise<void> {
     if (this.#closed) return;
     const flow = this.#deps.flow;
@@ -826,7 +828,7 @@ export class ChatModel {
       if (reply.type === "accepted") flow.track(reply.value, this.#chat, () => undefined);
       if (this.#closed) return;
       if (reply.type === "refused") this.#setSendLine(reply.refusal.error.reason);
-      else if (reply.type !== "accepted") this.#noAnswer(reply.type);
+      else if (reply.type !== "accepted") this.#noAnswer(reply);
     }
     this.#set();
   }
@@ -917,6 +919,9 @@ export class ChatModel {
   //   does not know. The text leaves the composer, as on a 202, and the line
   //   reads `Uncertain: check the session`; hera's list will show it.
   // - Never sent: `Answer in the pane.`, the text kept with its id.
+  // - Never signed, the journal not having kept its id (the design, 5.5):
+  //   `Store could not be read.`, the text in the composer, kept with its
+  //   id, a chip's word too (`stays`).
   // - The pairing ended meanwhile: `This device was revoked.`, nothing kept.
   //
   // A model closed while the call was out shows nothing more; a hold hera
@@ -960,11 +965,15 @@ export class ChatModel {
           this.#setSendLine(L.uncertain);
           break;
         case "unsent":
-          this.#kept.set(message.id, message.text);
-          this.#noAnswer(reply.type);
+          if (reply.cause === "journal") {
+            this.#stays(message, L.storeCouldNotBeRead);
+          } else {
+            this.#kept.set(message.id, message.text);
+            this.#noAnswer(reply);
+          }
           break;
         case "dropped":
-          this.#noAnswer(reply.type);
+          this.#noAnswer(reply);
           break;
       }
       return false;
@@ -975,14 +984,15 @@ export class ChatModel {
   }
 
   // The line of a call that brought neither hera's 202 nor a refusal: of
-  // one that was never sent, `Answer in the pane.`; once the pairing has
-  // ended, `This device was revoked.`; of a Send again hera took by a 2xx
-  // that could not be read, `Uncertain: check the session`; and of one that
-  // got no answer, the connection's line.
-  #noAnswer(what: "unreadable" | "lost" | "unsent" | "dropped"): void {
-    if (what === "unsent") this.#setSendLine(L.answerInThePane);
-    else if (what === "dropped") this.#setSendLine(L.deviceRevoked);
-    else if (what === "unreadable") this.#setSendLine(L.uncertain);
+  // one that was never sent, `Answer in the pane.`, or `Store could not be
+  // read.` where the journal could not keep its id (`unsentLine`); once the
+  // pairing has ended, `This device was revoked.`; of a Send again hera took
+  // by a 2xx that could not be read, `Uncertain: check the session`; and of
+  // one that got no answer, the connection's line.
+  #noAnswer(reply: Exclude<CallResult<unknown>, { type: "accepted" | "refused" }>): void {
+    if (reply.type === "unsent") this.#setSendLine(unsentLine(reply, L.answerInThePane));
+    else if (reply.type === "dropped") this.#setSendLine(L.deviceRevoked);
+    else if (reply.type === "unreadable") this.#setSendLine(L.uncertain);
     else this.#setConnectionLine(this.#deps.offlineLine());
   }
 
@@ -1130,13 +1140,20 @@ export class ChatModel {
       return true;
     }
     if (this.#closed) return false;
+    this.#stays(message, L.notSentSend);
+    return false;
+  }
+
+  // `message` stays with John, under `line`: its text is in the composer,
+  // kept with its id, so that the same text goes again under it. A word that
+  // did not come from the composer comes back as any text does, before what
+  // the composer holds; the composer's own text is in it still, and is put
+  // back only into a composer John emptied meanwhile.
+  #stays(message: Outgoing, line: string): void {
     this.#kept.set(message.id, message.text);
-    // A word that did not come from the composer comes back as any text does, before what the composer holds; the composer's
-    // own text is in it still, and is put back only into a composer John emptied meanwhile.
     if (!message.fromComposer) this.#comesBack(message.text);
     else if (this.#draft === "") this.#setDraft(message.text);
-    this.#setSendLine(L.notSentSend);
-    return false;
+    this.#setSendLine(line);
   }
 
   // Puts `message` into the outbox as a message to `chat`, marked as tried where `tried`, and says whether the outbox took it.

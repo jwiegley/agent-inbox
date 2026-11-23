@@ -48,6 +48,7 @@ import { chatAction } from "../../../src/core/item/escapeAction";
 import { looksLikeCommand } from "../../../src/core/item/replyText";
 import type { SheetDraft } from "../../../src/core/item/sheetDraft";
 import type { Strip, StripTone } from "../../../src/core/item/strip";
+import * as L from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
@@ -392,6 +393,27 @@ describe("Reply, the held Chat and the other writes: the plan's own cases", () =
     expect(await flow.write({ type: "digest", steward: "nix-steward" }, null)).toEqual({ type: "refused", line: "No such steward." });
     expect(flow.strip.get()).toMatchObject({ text: "No such steward.", undoable: false });
     // Nothing of a Digest reaches a store.
+    for (const name of STORES) expect(await requested(db.transaction(name).objectStore(name).getAll()), name).toEqual([]);
+  });
+
+  // The history plan's Task 10 (S5.4, C3.3): Mark unread of an item that has
+  // changed since the history showed it. hera's line shows for 2 s, and
+  // nothing is held.
+  it("anUnreadHeraRefusesShowsHerLine", async () => {
+    const read = item("history-read"), READ = "/v1/items/" + read.id + "/read";
+    f.on("POST", READ, refuses(409, "item_changed", "Item changed: look again."));
+    expect(await flow.write({ type: "unread", item: read }, null)).toEqual({ type: "refused", line: "Item changed: look again." });
+    expect(f.requests.map((request) => [request.method, request.path, textOf(request)])).toEqual([["POST", READ, "{\"hold_ms\":3000,\"read\":false,\"reason\":null}"]]);
+    expect(flow.strip.get()).toEqual({ text: "Item changed: look again.", undoable: false, tone: "neutral", target: read.id, untilMs: T0 + 2000, holdId: null });
+    expect([[...flow.marks.get().sending], await flow.undo()]).toEqual([[], { type: "nothing" }]);
+    // The undo of a decision hera does not know, and of one whose session is a chat that Done for now closes.
+    const UNDO = "/v1/decisions/nix-steward/D-3/undo", undo: WriteOp = { type: "undoDecision", itemId: "stq:nix-steward:nix-3", steward: "nix-steward", decision: "D-3" };
+    for (const [status, code, line] of [[404, "not_found", "No such decision."], [409, "use_done", "A chat leaves with Done for now."]] as const) {
+      f.on("POST", UNDO, refuses(status, code, line));
+      expect(await flow.write(undo, null), code).toEqual({ type: "refused", line });
+      expect(flow.strip.get(), code).toEqual({ text: line, undoable: false, tone: "neutral", target: "stq:nix-steward:nix-3", untilMs: T0 + 2000, holdId: null });
+    }
+    // Nothing of either write reaches a store.
     for (const name of STORES) expect(await requested(db.transaction(name).objectStore(name).getAll()), name).toEqual([]);
   });
 });
@@ -1501,23 +1523,28 @@ describe("AnswerFlowContractTests.swift", () => {
 
   // Each write (C3.3; Appendix A)
 
-  // Six ops of `WriteOp`, a steward's Digest among them, whose hold names
-  // the chat of the steward's session, as hera's does. The Swift's rows on
-  // Mark unread and `D-n undo` are the plan's that makes those writes (W5),
-  // and its row on a chat's Done for now is flowMessages.test.ts's.
+  // Eight ops of `WriteOp`: a steward's Digest and, since the history plan's
+  // Task 10, `D-n undo` among them, whose holds name the chat of the
+  // steward's session, as hera's do, and Mark unread, which carries its item
+  // and is handed none beside it, as `D-n undo` names what it acts on. The
+  // Swift marks the poll read first, since its fake takes an unread only of
+  // an item marked read; hera's answer is scripted here. The Swift's row on
+  // a chat's Done for now is flowMessages.test.ts's.
   it("eachWriteCallsItsEndpointWithItsLine", async () => {
     const notices = [NOTICE, NOTICE2];
     const digest = await digestOfItem(sample(STQ));
     const cases: [WriteOp, Item | null, string, string, string, string, string[]][] = [
       [{ type: "read" }, sample(POSITRON), readOf(POSITRON), "{\"hold_ms\":3000,\"read\":true,\"reason\":\"read\"}", "Marked read \u00B7 Positron item \u00B7 Undo", POSITRON, [POSITRON]],
       [{ type: "noise" }, sample(NOTICE), readOf(NOTICE), "{\"hold_ms\":3000,\"read\":true,\"reason\":\"noise\"}", "Noise \u00B7 director \u00B7 Undo", NOTICE, [NOTICE]],
+      [{ type: "unread", item: sample(POLL) }, null, readOf(POLL), "{\"hold_ms\":3000,\"read\":false,\"reason\":null}", "Marked unread \u00B7 ares-pipeline \u00B7 Undo", POLL, []],
       [{ type: "more" }, sample(STQ), "/v1/items/" + STQ + "/more", "{\"hold_ms\":3000}", "More \u00B7 ingest-2 \u00B7 Undo", STQ, []],
       [{ type: "drop" }, sample(STQ), "/v1/items/" + STQ + "/drop", "{\"confirmed\":true,\"display_digest\":\"" + digest + "\",\"hold_ms\":3000}", "Drop \u00B7 ingest-2 \u00B7 Undo", STQ, []],
+      [{ type: "undoDecision", itemId: "stq:nix-steward:nix-4", steward: "nix-steward", decision: "D-3" }, null, "/v1/decisions/nix-steward/D-3/undo", "{\"confirmed\":true,\"hold_ms\":3000}", "D-3 undo \u00B7 nix-steward \u00B7 Undo", NIX_CHAT, []],
       [{ type: "digest", steward: "nix-steward" }, null, "/v1/stewards/nix-steward/digest", "{\"hold_ms\":3000}", "Digest \u00B7 nix-steward \u00B7 Undo", NIX_CHAT, []],
       [{ type: "readBatch", ids: notices }, null, "/v1/items/read", "{\"hold_ms\":3000,\"ids\":[\"" + NOTICE + "\",\"" + NOTICE2 + "\"]}", "Marked read: 2 notices \u00B7 Undo", NOTICE, notices],
     ];
     for (const [op, target, path, sent, line, heldTarget, marks] of cases) {
-      const w = await world(), holdOp = op.type === "noise" ? "read" : op.type === "readBatch" ? "read-batch" : op.type;
+      const w = await world(), holdOp = op.type === "noise" ? "read" : op.type === "readBatch" ? "read-batch" : op.type === "undoDecision" ? "undo-decision" : op.type;
       w.f.on("POST", path, accepted(H, holdOp, heldTarget, op.type === "readBatch" ? { targets: notices } : {}));
       expect(await w.flow.write(op, target === null ? null : show(target)), op.type).toEqual({ type: "held", holdId: H });
       const request = w.f.requests[0]!;
@@ -1925,9 +1952,118 @@ describe("AnswerFlowContractTests.swift", () => {
     expect(w.flow.strip.get()).toMatchObject({ undoable: false, untilMs: w.clock.now() + 2000 });
     expect([w.flow.strip.get()?.text.startsWith("Marked read"), sending(w)]).toEqual([true, []]);
   });
+
+  // The Swift's lines on the two lines of the history's held writes.
+  it("theHoldAndTheStripsLines", () => {
+    expect([L.markedUnread("t"), L.decisionUndo("D-3", "nix-steward")]).toEqual(["Marked unread \u00B7 t \u00B7 Undo", "D-3 undo \u00B7 nix-steward \u00B7 Undo"]);
+  });
 });
 
 describe("Reply, the held Chat and the other writes: this client's own", () => {
+  // The history plan's Task 10 (S5.4, C3.3, C3.4): Mark unread and `D-n undo`
+  // are held, undone and settled as the flow's other writes are. Each is
+  // refused while hera cannot be reached and once the pairing has ended, with
+  // nothing sent; neither marks an item `sending`, since the item stays where
+  // it is until its hold is applied; before hera's 202 the strip names the
+  // item, and after it what the 202 named, the chat of the steward's session
+  // for an undo; an Undo cancels the hold; and the hold's end settles the
+  // write, a Mark unread's by this device's hold of `unread` on its item, a
+  // `D-n undo`'s by its own hold alone, whose target the device is not told
+  // at the tap. A decision or a steward out of form is never sent.
+  it("markUnreadAndTheDecisionsUndoAreHeldUndoneAndSettledAsTheOtherWritesAre", async () => {
+    const read = item("history-read"), READ = readOf(read.id), UNREAD = "Marked unread \u00B7 director \u00B7 Undo";
+    const UNDO = "/v1/decisions/nix-steward/D-3/undo", DECISION = "stq:nix-steward:nix-3", UNDONE = "D-3 undo \u00B7 nix-steward \u00B7 Undo";
+    const unread: WriteOp = { type: "unread", item: read }, undo: WriteOp = { type: "undoDecision", itemId: DECISION, steward: "nix-steward", decision: "D-3" };
+    for (const [op, target] of [[unread, read.id], [undo, DECISION]] as const) {
+      const off = await world();
+      off.knobs.offline = true;
+      expect(await off.flow.write(op, null), op.type).toEqual(refusedWith(OFFLINE));
+      expect([off.flow.strip.get(), off.f.requests], op.type).toEqual([outcome(off, OFFLINE, target), []]);
+      const shut = await world();
+      shut.flow.close();
+      expect(await shut.flow.write(op, null), op.type).toEqual(refusedWith("This device was revoked."));
+      expect([shut.flow.strip.get(), shut.f.requests], op.type).toEqual([null, []]);
+    }
+    const odd = await world();
+    expect(await odd.flow.write({ ...undo, decision: "D-3/../.." }, null)).toEqual(refusedWith(PANE));
+    expect(await odd.flow.write({ ...undo, steward: "../holds" }, null)).toEqual(refusedWith(PANE));
+    expect(odd.f.requests).toEqual([]);
+
+    // Mark unread: on its way, held, and undone.
+    const w = await world();
+    const posted = gate(w.f, "POST", READ, accepted(H, "unread", read.id));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "unread", read.id));
+    const writing = w.flow.write(unread, null);
+    await arrived(w.f, 1);
+    expect(w.flow.strip.get()).toEqual({ text: UNREAD, undoable: true, tone: "neutral", target: read.id, untilMs: null, holdId: null });
+    posted.open();
+    expect(await writing).toEqual({ type: "held", holdId: H });
+    expect(w.flow.strip.get()).toEqual({ text: UNREAD, undoable: true, tone: "neutral", target: read.id, untilMs: w.clock.now() + 3000, holdId: H });
+    expect([sending(w), queued(w)]).toEqual([[], []]);
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(w.f), w.flow.strip.get()]).toEqual([[holdOf(H)], null]);
+
+    // Its hold's end settles it: one still held and one of another device settle nothing, and the applied one takes the Undo with it.
+    const s = await world();
+    s.f.on("POST", READ, accepted(H, "unread", read.id));
+    await s.flow.write(unread, null);
+    s.flow.holdsChanged([hold(s, H, "unread", read.id, "held"), hold(s, H3, "unread", read.id, "applied", { device_id: "0a1b2c3d4e5f" })], null);
+    expect(s.flow.strip.get()).toMatchObject({ text: UNREAD, undoable: true, holdId: H });
+    s.flow.holdsChanged([hold(s, H, "unread", read.id, "applied")], null);
+    expect([s.flow.strip.get(), await s.flow.undo()]).toEqual([null, { type: "nothing" }]);
+    // hera drops it, and says why.
+    const d = await world();
+    d.f.on("POST", READ, accepted(H, "unread", read.id));
+    await d.flow.write(unread, null);
+    d.flow.holdsChanged([hold(d, H, "unread", read.id, "dropped", because(d, "Not sent: gateway restarted"))], null);
+    expect(d.flow.strip.get()).toEqual(outcome(d, "Not sent: gateway restarted", read.id));
+
+    // `D-n undo`: the strip names the item until the 202 names the chat of the steward's session.
+    const u = await world();
+    const asked = gate(u.f, "POST", UNDO, accepted(H2, "undo-decision", NIX_CHAT));
+    u.f.on("DELETE", holdOf(H2), cancelled(H2, "undo-decision", NIX_CHAT));
+    const undoing = u.flow.write(undo, null);
+    await arrived(u.f, 1);
+    expect(u.flow.strip.get()).toEqual({ text: UNDONE, undoable: true, tone: "neutral", target: DECISION, untilMs: null, holdId: null });
+    asked.open();
+    expect(await undoing).toEqual({ type: "held", holdId: H2 });
+    expect(u.flow.strip.get()).toEqual({ text: UNDONE, undoable: true, tone: "neutral", target: NIX_CHAT, untilMs: u.clock.now() + 3000, holdId: H2 });
+    expect([sending(u), queued(u), [...u.flow.digests.get()]]).toEqual([[], [], []]);
+    expect(await u.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(u.f), u.flow.strip.get()]).toEqual([[holdOf(H2)], null]);
+    // Its hold applies: the strip's Undo goes with it.
+    const a = await world();
+    a.f.on("POST", UNDO, accepted(H2, "undo-decision", NIX_CHAT));
+    await a.flow.write(undo, null);
+    a.flow.holdsChanged([hold(a, H2, "undo-decision", NIX_CHAT, "applied")], null);
+    expect([a.flow.strip.get(), await a.flow.undo()]).toEqual([null, { type: "nothing" }]);
+    // A 202 that cannot be read: uncertain, for 2 s, with no Undo.
+    const g = await world();
+    g.f.on("POST", UNDO, { status: 202, text: "" });
+    expect(await g.flow.write(undo, null)).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([g.flow.strip.get(), await g.flow.undo()]).toEqual([outcome(g, UNCERTAIN, DECISION, "warning"), { type: "nothing" }]);
+    for (const one of [odd, w, s, d, u, a, g])
+      for (const name of STORES) expect(await requested(one.db.transaction(name).objectStore(name).getAll()), name).toEqual([]);
+  });
+
+  // C1.6: Mark unread of a Positron item whose text the device holds names
+  // its title as a Reply's line does, and reads without it once the text is
+  // purged; of an item withheld already the line names none from the first.
+  it("anUnreadsLineLosesAPositronTitleAtThePurge", async () => {
+    const w = await world(), fetched = fetchedPositron();
+    w.f.on("POST", readOf(POSITRON), { hang: true });
+    void w.flow.write({ type: "unread", item: fetched }, null);
+    await arrived(w.f, 1);
+    expect(w.flow.strip.get()?.text).toBe("Marked unread \u00B7 pos-train \u00B7 Undo");
+    w.flow.withholdPositronTitles();
+    expect(w.flow.strip.get()?.text).toBe("Marked unread \u00B7 Undo");
+    const g = await world();
+    g.f.on("POST", readOf(POSITRON), { hang: true });
+    void g.flow.write({ type: "unread", item: sample(POSITRON) }, null);
+    await arrived(g.f, 1);
+    expect(g.flow.strip.get()?.text).toBe("Marked unread \u00B7 Undo");
+  });
+
   // The dashboard plan's pre-flight (E16): a Digest is refused while hera
   // cannot be reached and once the pairing has ended, each with its line and
   // nothing sent; before hera's 202 its strip names the steward, and after it
@@ -2036,6 +2172,117 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     // The pairing ended: nothing is out.
     w.flow.close();
     expect(out(w)).toEqual([]);
+  });
+
+  // The fix wave's X11 (m47), as the Digest's rule above and beside it. A
+  // History row's wait ends at hera's 202, and the row then stays with a
+  // live Mark unread until the hold falls due: hera places a hold at every
+  // POST, so two taps gave two holds, and one Undo took back only the
+  // second. A second Mark unread of one item while this flow's first is on
+  // its way or in its hold is refused with the first one's line.
+  it("aSecondMarkUnreadOfAnItemWhileOneIsOutIsRefusedWithItsLine", async () => {
+    const op: WriteOp = { type: "unread", item: sample(POLL) }, LINE = "Marked unread \u00B7 ares-pipeline \u00B7 Undo";
+    const unreadPosts = (w: World): number => sentTo(w.f, readOf(POLL)).length;
+    const w = await world();
+    const posted = gate(w.f, "POST", readOf(POLL), accepted(H, "unread", POLL));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "unread", POLL));
+    const first = w.flow.write(op, null);
+    await arrived(w.f, 1);
+    // On its way, with no 202 yet.
+    const onItsWay = w.flow.strip.get();
+    expect([onItsWay?.text, onItsWay?.undoable, onItsWay?.holdId]).toEqual([LINE, true, null]);
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    expect([w.flow.strip.get(), unreadPosts(w)]).toEqual([onItsWay, 1]);
+    posted.open();
+    expect(await first).toEqual({ type: "held", holdId: H });
+    // In its hold, to its last millisecond: the strip is the first one's Undo still.
+    const held = w.flow.strip.get();
+    expect(held).toEqual({ text: LINE, undoable: true, tone: "neutral", target: POLL, untilMs: w.clock.now() + 3000, holdId: H });
+    await w.clock.advance(2999);
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    // The same item as another snapshot of it is the same item.
+    expect(await w.flow.write({ type: "unread", item: { ...sample(POLL), rev: 9 } }, null)).toEqual(refusedWith(LINE));
+    // While hera cannot be heard the repeat is refused the same way, and leaves the strip as it is.
+    w.knobs.offline = true;
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    w.knobs.offline = false;
+    expect([w.flow.strip.get(), unreadPosts(w), sending(w)]).toEqual([held, 1, []]);
+    // Another item's Mark unread is its own, and is held beside it.
+    w.f.on("POST", readOf(NOTICE), accepted(H2, "unread", NOTICE, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    w.f.on("DELETE", holdOf(H2), cancelled(H2, "unread", NOTICE));
+    expect(await w.flow.write({ type: "unread", item: sample(NOTICE) }, null)).toEqual({ type: "held", holdId: H2 });
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect(deletes(w.f)).toEqual([holdOf(H2)]);
+    // ONE Undo is the whole of the first: its one hold is cancelled, the strip is empty, and there is nothing more to undo.
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(w.f), w.flow.strip.get(), await w.flow.undo()]).toEqual([[holdOf(H2), holdOf(H)], null, { type: "nothing" }]);
+    // After each end of the hold a Mark unread posts again. Undone:
+    w.f.on("POST", readOf(POLL), accepted(H3, "unread", POLL, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H3 });
+    expect(unreadPosts(w)).toBe(2);
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    // Applied, as the stream's frame says before its `due_at`:
+    w.flow.holdsChanged([hold(w, H3, "unread", POLL, "applied")], null);
+    const H4 = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e", H5 = "7e4f1c3a-0d5f-4b8c-9e3a-4f5b6c7d8e9f";
+    w.f.on("POST", readOf(POLL), accepted(H4, "unread", POLL, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H4 });
+    expect(unreadPosts(w)).toBe(3);
+    // Its `due_at` passed, with one tick and no frame from the stream:
+    await w.clock.advance(2999);
+    w.flow.tick(w.clock.now());
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    await w.clock.advance(1);
+    w.flow.tick(w.clock.now());
+    w.f.on("POST", readOf(POLL), accepted(H5, "unread", POLL, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H5 });
+    expect(unreadPosts(w)).toBe(4);
+  });
+
+  // The same for a decision's undo (the security seat's line): a second
+  // `D-n undo` of one steward's one decision while the first is out would
+  // have hera type `> D-n undo` twice, with one Undo for the two.
+  it("aSecondUndoOfOneDecisionWhileOneIsOutIsRefused", async () => {
+    const UNDO = "/v1/decisions/nix-steward/D-3/undo", OTHER = "/v1/decisions/nix-steward/D-4/undo", MAILS = "/v1/decisions/mail-steward/D-3/undo";
+    const MAIL_CHAT = "chat:6f7a8b9c-1794003700";
+    const op: WriteOp = { type: "undoDecision", itemId: "stq:nix-steward:nix-3", steward: "nix-steward", decision: "D-3" };
+    const LINE = "D-3 undo \u00B7 nix-steward \u00B7 Undo";
+    const undoPosts = (w: World): number => sentTo(w.f, UNDO).length;
+    const w = await world();
+    const posted = gate(w.f, "POST", UNDO, accepted(H, "undo-decision", NIX_CHAT));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "undo-decision", NIX_CHAT));
+    const first = w.flow.write(op, null);
+    await arrived(w.f, 1);
+    const onItsWay = w.flow.strip.get();
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    expect([w.flow.strip.get(), undoPosts(w)]).toEqual([onItsWay, 1]);
+    posted.open();
+    expect(await first).toEqual({ type: "held", holdId: H });
+    const held = w.flow.strip.get();
+    expect(held).toEqual({ text: LINE, undoable: true, tone: "neutral", target: NIX_CHAT, untilMs: w.clock.now() + 3000, holdId: H });
+    await w.clock.advance(2999);
+    // The decision is the steward's and its number, whichever item's answer led to it.
+    expect(await w.flow.write({ ...op, itemId: "stq:nix-steward:nix-9" }, null)).toEqual(refusedWith(LINE));
+    w.knobs.offline = true;
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    w.knobs.offline = false;
+    expect([w.flow.strip.get(), undoPosts(w)]).toEqual([held, 1]);
+    // Another decision of that steward, and another steward's decision of that number, are each their own.
+    w.f.on("POST", OTHER, accepted(H2, "undo-decision", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    w.f.on("POST", MAILS, accepted(H3, "undo-decision", MAIL_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    for (const id of [H2, H3]) w.f.on("DELETE", holdOf(id), cancelled(id, "undo-decision", id === H2 ? NIX_CHAT : MAIL_CHAT));
+    expect(await w.flow.write({ ...op, decision: "D-4" }, null)).toEqual({ type: "held", holdId: H2 });
+    expect(await w.flow.write({ ...op, steward: "mail-steward" }, null)).toEqual({ type: "held", holdId: H3 });
+    expect([await w.flow.undo(), await w.flow.undo()]).toEqual([{ type: "undone" }, { type: "undone" }]);
+    // One Undo is the whole of the first, and the decision takes an undo again.
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(w.f), w.flow.strip.get(), await w.flow.undo()]).toEqual([[holdOf(H3), holdOf(H2), holdOf(H)], null, { type: "nothing" }]);
+    const H4 = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e";
+    w.f.on("POST", UNDO, accepted(H4, "undo-decision", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H4 });
+    expect(undoPosts(w)).toBe(2);
+    // A Digest for the same steward is another write, and is not held back by the undo that is out.
+    w.f.on("POST", "/v1/stewards/nix-steward/digest", accepted(H2, "digest", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write({ type: "digest", steward: "nix-steward" }, null)).toEqual({ type: "held", holdId: H2 });
   });
 
   // The condition of a steward's letter is judged at the tap as hera judges
