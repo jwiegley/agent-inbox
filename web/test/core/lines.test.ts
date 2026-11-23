@@ -799,6 +799,35 @@ describe("SideScreenLinesTests.swift", () => {
     expect([L.exportTimeLog, L.stewardDigest]).toEqual(["Export time log", "Digest"]);
     expect(L.diffTruncated).toBe("Diff truncated at 256 KiB");
   });
+
+  // The rows', the menus' and the bar's own words, each a member of the
+  // lines, which the row, the filter bar, the header, the swipes, a screen
+  // reader and the escapes read. A kind is the wire's own word here.
+  it("theRowsMenusAndEscapesWordsAreLinesMembers", () => {
+    expect([L.deadlineMark("17:00Z"), L.rereadMark("14:02")]).toEqual(["\u23F2 17:00Z", "re-read 14:02"]);
+    expect([L.timeSensitiveMark, L.checkMark, L.notAppliedMark, L.stillOpenMark, L.queuedMark, L.needsPaneMark])
+      .toEqual(["time-sensitive", "Check", "Not applied", "still open 4h", "queued", "needs the pane"]);
+    expect(["poll", "yesno", "chat", "notice"].map(L.kindTag)).toEqual(["POLL", "YES/NO", "CHAT", "NOTICE"]);
+    expect(["poll", "yesno", "chat", "notice"].map(L.kindSpoken)).toEqual(["Poll", "Yes or no", "Chat", "Notice"]);
+    expect(L.headerFirstLine("YES/NO", true, "w", "h", "6m", "q-4a5b6c")).toBe("YES/NO ! \u00B7 w \u00B7 h \u00B7 6m \u00B7 q-4a5b6c");
+    expect(L.answerAction("1", "File (2) only", true)).toBe("Answer 1: File (2) only, recommended");
+    expect(L.answerAction("2", "Both", false)).toBe("Answer 2: Both");
+    expect(L.fullSwipeTitle("1", "File (2) only")).toBe("1 \u00B7 File (2) only \u2605");
+    expect([L.openAction, L.markReadAction, L.doneForNowAction, L.chatAction, L.openPaneAction, L.notAQuestionAction, L.copyIdAction])
+      .toEqual(["Open", "Mark read", "Done for now", "Chat", "Open pane", "Not a question", "Copy id"]);
+    expect([L.replyWithCondition, L.chatAfterNo]).toEqual(["Reply (letter, condition)", "Chat (No, then chat)"]);
+    expect([L.riskyFilterWord, L.topicFilterWord("nix-config")]).toEqual(["risky", "+nix-config"]);
+  });
+
+  // The gateway notice's title, the chat row's dimmed line and the words of
+  // a row's spoken label. A risk is the wire's own word here.
+  it("theRowsTitleDimmedLineAndSpokenWordsAreLinesMembers", () => {
+    expect([L.gatewayTitle, L.waitingOnAgent]).toEqual(["gateway", "waiting on agent"]);
+    expect(["routine", "risky", "protected"].map(L.riskSpoken)).toEqual([null, "risky", "protected"]);
+    expect(L.rowSpoken("Poll", true, "risky", "w", "hera", "6 minutes ago", ["Ask?", "queued"]))
+      .toBe("Poll, blocking, risky, w, on hera, 6 minutes ago. Ask?. queued");
+    expect(L.rowSpoken("Notice", false, null, "gateway", "hera", "now", [])).toBe("Notice, gateway, on hera, now");
+  });
 });
 
 describe("FreshnessAndBuildContractTests.swift", () => {

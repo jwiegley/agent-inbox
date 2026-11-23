@@ -13,6 +13,7 @@ import { decodeChatMessage, decodeEvent, decodeFleetFrame, decodeHold, unreadIte
 import type { ChatMessage, Delivery, EventPayload, Hold, UnreadItemEvent, WireEvent } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
+import { decodeHistory } from "../../../src/core/wire/history";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson, parseJsonByParts } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
@@ -223,8 +224,9 @@ describe("WireModelsTests.swift", () => {
 });
 
 describe("WireModelsContractTests.swift", () => {
-  // The Swift test goes on to the lists of the items by id, of the history
-  // and of a chat's messages, which the plans that build those calls owe.
+  // The Swift test goes on to the lists of the items by id and of a chat's
+  // messages, which stand under this name in writes.test.ts and
+  // chat.test.ts, and to the history's page, which is here since W5's Task 37.
   it("oneSpoiledElementLosesOnlyItself", () => {
     const elements: JsonValue[] = [sample("c17-poll"), { id: 7 }, null, 42, "text", sample("c17-positron")];
     const r = decodeOpenItems({ items: elements, head: 1042 });
@@ -232,6 +234,11 @@ describe("WireModelsContractTests.swift", () => {
     expect(r.items.map((item) => (item === null ? null : item.id))).toEqual(["qna:2b3b5c56de32", null, null, null, null, "qna:7d0e4b1c9a2f"]);
     // Read one by one with nothing to catch them, the spoiled elements fail.
     for (const index of [1, 2, 3, 4]) refusal(() => decodeItem(elements[index] ?? null), "element " + index);
+    // The history's page (C3.2): the same elements, its cursor and its head.
+    const history = decodeHistory({ items: elements, next_cursor: "abc", head: 7 });
+    expect(history.items.filter((item) => item !== null)).toHaveLength(2);
+    expect(history).toEqual({ items: r.items, next_cursor: "abc", head: 7 });
+    expect(decodeHistory({ items: [], next_cursor: null, head: 7 })).toEqual({ items: [], next_cursor: null, head: 7 });
   });
 
   it("aSyncPageKeepsEveryReadableEvent", () => {

@@ -243,6 +243,25 @@ describe("InboxStoreContractTests.swift", () => {
   });
 });
 
+// The one test of the native store's first file that is the journal's: the
+// prune is handed the verified audit's time, where the Swift's store reads
+// its own, and with none verified it is handed none.
+describe("InboxStoreTests.swift", () => {
+  it("journalKeepsTheFirstRowUntilALaterSync", async () => {
+    const now = T0;
+    await journal.record(ANSWERED, "answer", now - 31 * DAY);
+    await journal.record(ANSWERED, "answer", now);
+    await journal.prune(now, null);
+    expect(await journal.contains(ANSWERED)).toBe(true);
+    // The floor is the verified audit's time less 600 s, never the clock's; and the second record moved the row's time to `now`, so the row waits for a sync 31 days on.
+    await journal.prune(now, now);
+    expect(await journal.contains(ANSWERED)).toBe(true);
+    const later = now + 31 * DAY;
+    await journal.prune(later, later);
+    expect(await journal.contains(ANSWERED)).toBe(false);
+  });
+});
+
 describe("the journal and the strangers, this client's own cases (5.5, S12.9)", () => {
   it("nothingAtOrBelowTheFloorIsAStranger", () => {
     const records = [rec(3, { device: OWN, answer: A, message: B }), rec(7, { op: "message", device: OWN, message: B })];

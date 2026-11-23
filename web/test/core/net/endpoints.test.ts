@@ -628,9 +628,11 @@ describe("WireModelsContractTests.swift", () => {
   // again and a chat opened by its session, each read off the call that sends
   // it, the message shown written as the null the Swift's initializer leaves
   // it; since W5's Task 12 the body of the router copy's approval, a commit
-  // and nothing else, is read off its call as well. The Swift test's other
-  // bodies (a decision's undo, the build's approval, the refresh and the
-  // revocation) are owed by the plans that build their calls.
+  // and nothing else, is read off its call as well, and since its Task 37
+  // the body of a decision's undo, with the Swift's hold. The Swift test's
+  // other bodies (the build's approval, the refresh and the revocation) have
+  // no counterpart: the web makes none of those calls (the design, 5.5 and
+  // section 8, "Not carried over").
   it("everyBodyWritesEveryKeyItsCallNames", () => {
     const digest = "d".repeat(64);
     const uuid = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
@@ -669,6 +671,7 @@ describe("WireModelsContractTests.swift", () => {
     expect(text(presence({ foreground: true, touched_at: "2026-11-07T22:20:05.123Z" }))).toBe('{"foreground":true,"touched_at":"2026-11-07T22:20:05.123Z"}');
     expect(text(presence({ foreground: false, touched_at: null }))).toBe('{"foreground":false,"touched_at":null}');
     expect(text(approveRouter("a".repeat(40)))).toBe('{"commit":"' + "a".repeat(40) + '"}');
+    expect(text(undoDecision("nix-steward", "D-3", 10000))).toBe('{"confirmed":true,"hold_ms":10000}');
   });
 });
 

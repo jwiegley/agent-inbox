@@ -118,7 +118,8 @@ describe("WireModelsContractTests.swift", () => {
   });
 
   // The Swift test's lines on the items read by id; its lines on the open
-  // items are in models.test.ts, and the others are owed by their calls' plans.
+  // items and on the history's page are in models.test.ts, and those on a
+  // chat's messages in chat.test.ts.
   it("oneSpoiledElementLosesOnlyItself", () => {
     const elements: JsonValue[] = [sample("c17-poll"), { id: 7 }, null, 42, "text", sample("c17-positron")];
     const items = decodeItemsResponse({ items: elements });

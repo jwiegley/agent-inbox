@@ -444,6 +444,16 @@ describe("HistoryContractTests.swift", () => {
     expect(L.next).toBe("Next");
   });
 
+  // The words of the history's and the batch's screens, each a member of the lines.
+  it("theHistoryAndBatchScreensOwnWordsReadAsWritten", () => {
+    expect(L.select).toBe("Select");
+    expect(L.recentlyAnswered).toBe("Recently Answered");
+    expect(L.markUnread).toBe("Mark unread");
+    expect(L.undoDecision("D-3")).toBe("Undo D-3");
+    // The confirmation that comes before it is the history's.
+    expect(undoConfirmation("D-3")).toBe("Confirm: undo decision D-3.");
+  });
+
   // `history-actions`, the sample the history's tests of the screen run on: the answered poll of `stream-basic`, a steward's
   // question answered with its decision `D-3`, a notice marked read, and a notice reported as noise the day before. Each
   // offers what the history gives its state, and the day's line counts those of today.

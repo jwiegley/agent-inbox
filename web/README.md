@@ -122,7 +122,9 @@ that stand in `data-alarms` and `ready` or `current` in `data-update`; on a
 pairing screen it is a plain line and opens nothing. The
 frame has its three layouts by the window's width and its five entries. Since
 W2 the stream fills its list and an item's screen its detail (below, "W2: what
-is built"); the other roots' panes are empty until their plans. Once it has
+is built"); the other roots' panes were empty until their plans, and none is
+now: the Fleet is W4's, and the History, Health and Settings are W5's (below,
+"W4: what is built" and "W5 and W6: what is built"). Once it has
 started it registers
 its worker, through the policy: under the gateway's header the worker's URL
 is a guarded sink, which takes the policy's own value and no string.
@@ -576,7 +578,9 @@ item under the bar named, an open question's `options` unless another is
 given, and gives the item's id; `openItem(page, title)` is that for a
 session's question. `setHold(page, seconds)` writes the
 hold into the page's own `settings` record, John's other settings kept, and
-loads the page again, since Settings' control for it is a later plan's.
+loads the page again: it was written when Settings' control for the hold was
+a later plan's, and the specs still set the hold by it now that W5 has built
+that control, whose own tests are `e2e/settings.spec.ts`'s.
 `takeSelectReports(guard, engine, drawings)` takes WebKit's reports for the
 filter's four selects out of the guard, for each time a test drew the
 filter, and expects none in Chromium (below, "WebKit reports each `select`");
@@ -2629,7 +2633,9 @@ reading was taken at neither run's end. What this section says of how many
 lines a pane is typed in a whole run is still read from the specs, and was
 counted in no run. W3's own whole run is the coordinator's again, after
 that phase's last task (below, "A whole run with W3 in it"). So is W4's,
-after its last task (below, "A whole run with W4 in it").
+after its last task (below, "A whole run with W4 in it"), and W5's, of which
+one was made between that phase's two halves (below, "A whole run with W5 in
+it").
 
 | No. | The case | Where it went |
 |---|---|---|
@@ -4525,13 +4531,486 @@ the staging name, and what he finds wrong is fixed in the next phase.
 | 4 | In the Mac's browser at full width, open the Fleet, press the Status head of the table, then open the Inbox and press I | The three columns, the sidebar's four entries under Fleet, the sessions under the hosts as one run sorted by status, the most urgent word first and Stopped last, and on the Inbox the inspector as a fourth pane | | |
 | 5 | Open `dev-menu`'s pane in the Mac's browser, and the same pane in a second window; press `Show it here` in the second | The second window reads `The pane is open in another window.` and shows no text until `Show it here`, after which it shows the pane and the first window reads the line | | |
 
+## W5 and W6: what is built
+
+W5 is the plan
+`docs/superpowers/plans/2026-11-17-web-client-history-health-app.md`, which
+builds phase W5 of the design's section 13 and the client's part of W6: the
+History, Health with the device's own alarms and the router review, Settings,
+the three checks a device still makes, the whole key map and the command
+palette, the installable app with its service worker, updates, the app with no
+network, and web push in the browser. This is the phase as its tasks left it,
+under the rulings that its pre-flight made of the plan against the code as W2
+to W4 had built it (F1 to F24) and the six of its mid-stream fix slice (M1 to
+M6). The other part of W6, hera's side of web push and the Home Assistant
+link, is the gateway's. What a screen draws, what a key does and when hera is
+asked are core's (`src/core/history`, `health`, `settings`, `security`,
+`side/review.ts`, `app/keyMap.ts`, `app/palette.ts`, `app/update.ts` and
+`push.ts`), which compiles without the DOM; the components (`src/ui/history`,
+`health`, `settings` and `keys`) draw what core gives them and keep no rule;
+and the worker (`src/sw.ts` over `src/sw/`) is a build entry of its own, which
+takes nothing of the client but the push payload's check.
+
+**The History** (`history/model.ts`, `days.ts`, `search.ts`, `screen.ts`;
+`HistoryScreen.tsx` and its row; the system design's S5.4; the design's 7.3;
+C3.2 to C3.4). The root `/history`, whose heading reads `Read`. It is read
+from hera and kept in memory: the model takes no database, so the items, a
+search's results and the words John typed live in it and nowhere else, the
+words besides in the signed request's query alone, and every purge and the
+session's close drop all of it. A showing reads hera's first page of 100 when
+nothing is held or the last read began 60 s ago or more, and goes on by the
+cursor while a page's last item still left the stream today, five pages at the
+most; `More` reads the page after. An item that leaves the stream while the
+page is open joins its day from the change that carried it, with no read of
+hera. The days are the local days on which the items left the stream, `Today`,
+`Yesterday` and then the weekday, the day and the month, two items of one
+moment by id, the greater first, as hera pages them. The day's line (`Today:
+{n} handled`, and its counts) stands once the pages read reach before today's
+start, with the median of what the device's own log says today's answers took.
+The search asks hera 400 ms after the last character typed, shows only what
+hera answered to the words now in the field, and is not cancelled on the wire:
+an answer to words John has typed past is dropped. Recently Answered keeps
+John's own answers. A row offers what its item's state gives it: Mark unread
+on an item marked read; Chat where the item's Chat opens a chat; and `Undo
+D-n` on an answer that led to a steward's decision, which goes only after the
+page's one confirmation, `Confirm: undo decision D-n.` Mark unread and the
+undo are held, undone and settled through the answer flow, as every other
+write is, and their buttons take nothing for the list's settle time after the
+rows moved. The list takes J, K, Return and O at every width.
+
+**Health, and the alarms** (`health/screen.ts`, `controls.ts`;
+`HealthScreen.tsx`, `Alarms.tsx`, `Reload.tsx`; C10.1, C10.2, S12.10; the
+design's section 8). The root `/health`, which the freshness line opens: on a
+paired page the whole line is one anchor to it (above, "The manifest and the
+icons"). The screen is the freshness line whole and the time of hera's
+snapshot; then the device's alarms that stand, before every section of hera's,
+each with its line, since when, and Acknowledge; then one section for each
+block of C10.1 that the snapshot holds, in C10.1's order, every value of
+hera's shown as it was served and a value the snapshot gives as null as the
+dash of an absent value, its row standing; `Review router` in the router
+copy's section; Reload while an update is ready; and at the foot this device:
+its id, its key's fingerprint whole, the storage line and the build. A tripped
+breaker carries the note that it is reset at hera's terminal, since no browser
+clears it. Not carried from the native Health, by the design: the builds, the
+listener, and the roster's acts.
+
+**The router review** (`side/review.ts`, `health/reviewScreen.ts`;
+`ReviewScreen.tsx`; S12.1; C3.2, C3.5). A state of `/health` pushed over it
+(the client's word `review` in the entry's state), and no route. It lists what
+changed in the conductor's repository since the copy of the router that John
+approved, the commits and the files with their diffs, in memory only. A diff
+reaches the page as one text node of a `pre`, through no parser: never
+Markdown, never a link, never an attribute (`scanTextOnly`). Approve is
+offered for the review's head and no other commit, while a commit was approved
+before, the head is not that commit and no file's diff is altered; it asks
+`Approve {c}?` first, and after every approval that was sent the review is
+read again. An approval that hera accepts is proved in the unit tests alone:
+the fixture fleet stages no change of the router, so end to end it is shown as
+hera's refusal.
+
+**Settings** (`settings/rules.ts`, `quickReplies.ts`, `screen.ts`;
+`SettingsScreen.tsx` and its parts; S5.6, S6.6; the design's 5.3, 5.4, 10.2
+and section 8; the addendum's 2.2 and section 8). The root `/settings` holds
+the theme; the hold, 0 to 5 s, and `Double the hold`; the full swipe, On, Off
+or Automatic, with the line that says why it turned off (`Full swipe turned
+off: {n} of {m} corrected`), a trip lasting until the setting changes; the
+editor of John's own quick replies; the devices of the roster, read only, each
+its platform, its state, since when it is paired and `this device`; the
+storage line; web push; the Home Assistant path as hera serves it, read only;
+the hint of how the app is installed; Reload, while an update is ready;
+`Export time log`, which hands John the last 30 days of the log as a file of
+the page's own making (`saveFile.ts`), ids and numbers and no text of any
+item; and, at its foot, two buttons that open the key map and the palette
+where there is no keyboard to open them by. A change of the settings is told
+to the browser's other tabs by the one message this phase adds to the channel,
+`{"t":"settings"}`, which carries nothing: the tab that hears it reads the
+store, and takes the theme and the quick replies at once.
+
+**The three checks** (`src/core/security`; C2.4, C4.5, S12.9; the design's
+5.5) are the audit chain, the answer journal and the roster watch, made at
+every change of the sync engine. What raises each alarm, what Acknowledge
+does, and where each check writes: below, "The security checks".
+
+**The key map and the palette** (`app/keyMap.ts`, `app/palette.ts`;
+`KeyMapSheet.tsx`, `Palette.tsx`; S11; the design's section 8; the addendum's
+section 7). Every key of section 8 is one map, `keyAction`, with `KeyReader`
+for `G` then a letter, which is two presses. Beside the keys of W2 to W4: `/`
+opens the History's search from every screen but the Fleet, whose own search
+field it reaches; `?` shows the key map's sheet, whose rows are asked of the
+map itself (`keyHelp`), so that there is no second list to drift; `G` then
+`I`, `R` or `F` goes to the Inbox, the History or the Fleet, `G` waiting 1.5 s
+for its letter, and Cmd-1 to Cmd-3 do the same where the page receives them,
+as in an installed window; and the command palette finds any action the keys
+take on the screen in front, any conductor that has a session, any session of
+the fleet and any item by its id. **Cmd-K opens the palette everywhere, in a
+text field too; Ctrl-K opens it only while no text field has the focus** (the
+mid-stream ruling M4): in a field Ctrl-K is the system's and the browser's own
+editing key, which deletes to the end of the line, and the map gives nothing
+for it there, so that the field keeps the press. A bare key acts only while no
+field has the focus, never on an automatic repeat and never as part of a text
+being composed, and under an open sheet the map lets only Escape and the send
+key through. What is typed into the palette is matched in memory and goes
+nowhere; a chat that hera refuses to open from it shows its line as the page's
+notice, and the palette closes.
+
+**The installable app** (`public/manifest.webmanifest`, `public/icons/`; the
+design's 9.1) is above, "The manifest and the icons": the manifest, the four
+icons, and `node scripts/make-icons.mjs`, which draws them again and is run
+only when the mark, its stroke or the two page colours change. **The service
+worker** (`src/sw.ts`, `src/sw/rules.ts`, `handlers.ts`, `push.ts`; 9.2 and
+P8) has its rules below, "The service worker".
+
+**Updates** (`app/update.ts`; `Reload.tsx`; the design's 9.3 and 7.8). Every
+sync and every health frame names the bundle hera serves; one that is not the
+page's own makes the freshness line read `Update ready`, and has the worker
+look for its successor. A tab reloads by itself only while it has nothing to
+lose: the stream's root in front with nothing over it, no sheet open and none
+kept with a letter, no hold running, no composer holding text and an empty
+outbox. It does so at two moments alone, when a new worker comes to wait and
+when the controller changes, and at most once for a bundle, by the record
+`reloaded` of the store `marks`. Every other tab reads `Update ready` and
+waits for John's own Reload, in Health and in Settings, which goes whatever
+the tab has to lose and asks first, `Reload and lose the Positron draft?`,
+while one is held. Either reload tells the waiting worker to take over and
+waits for that, 5 s at the most (`TAKEOVER_MS` of `src/ports.ts`), before the
+page is loaded again. Nothing is posted between the tabs for an update: each
+applies the test for itself.
+
+**Web push in the page** (`core/push.ts`, `src/ports.ts`; `PushControl.tsx`;
+the design's 10.2; C7.10). Settings' block is the switch, the subscription as
+hera served its host and its state, and `Send a test`. The browser's own
+subscription says whether push is on for this browser, and hera's row follows
+it: the page puts its subscription at each open, ends hera's row where the
+browser holds none, and subscribes again where the served key changed or
+hera's row for it reads `expired`. On an iPhone or an iPad only the Home
+Screen app may subscribe, so a tab there reads `Install the app to the Home
+Screen to turn web push on`; a refused permission reads `Web push is blocked
+for this site in the browser's settings`; and a browser without a service
+worker, a push manager or notifications draws no block. What the worker does
+with a push and with a tap on its card is above ("The manifest and the icons":
+"A push", "A click on a card"); the page that is told a path by the worker
+checks it again, and opens only `/stream` or `/item/` with 16 hex digits. The
+app's badge is set through the Badging API where the browser has one, and is
+otherwise the count in the page's title.
+
+**What the pre-flight and the fix slice ruled on John's behalf**, each his to
+reverse, and three that he has since confirmed. Nine lines are this plan's own
+words (the breaker's hint of the terminal, the question before a Reload, the
+blocked push's line, the install hint, the labels `Web push`, `Home Assistant`
+and `Proxy`, push's value in Health, and `this browser`): John accepted all
+nine as written on 2026-11-22, and the plan's last task enters them in the
+contracts. The freshness line is a link that opens Health, and so stands as
+tall as a control on every paired screen. From 700 the list column beside
+Health and beside Settings is empty. The block of this device stands in
+Health, and the storage line in both. Where the browser's storage refuses the
+journal's write, the answer is not sent, the line reads `Store could not be
+read.`, the queue stops, and that queued answer is treated as one that may
+have been sent. A broken audit chain with more records behind the break leaves
+the page live under its alarm, as the native app does (M1; confirmed by John).
+In a text field Ctrl-K is the browser's (M4, above). Acknowledge, Mark unread
+and Undo take no tap for the settle time after their list moved. A page that
+reloads by itself first waits, 5 s at the most, for the new worker. A chat
+refused from the palette shows its line as the page's notice. The History's
+list takes J, K, Return and O at every width, and the key help has no group
+for the pane. The worker's two fixed lines of a card are constants of the
+worker's own file. A search typed over is not cancelled on the wire, and still
+counts against hera's ten history reads a minute. A notification tapped for
+the item that already stands under a pane or a detail leaves that screen in
+front. The page sends its push subscription to hera at every open. For every
+message John sends, to a Positron session too, the browser keeps the message's
+random id and the time, and nothing else of it, for 30 days or more, since the
+journal needs it to tell an answer made with a copied key from his own
+(confirmed by John): so `a Positron chat keeps nothing on the device` now
+reads `no text, and nothing that names the chat`. And an end-to-end run needs
+port 7446 free for the fake push service.
+
+**How it is held.** `npm test` runs 4,257 tests in 170 files as this
+phase's ledger task leaves it (4,253 in 170 as the fix slice left it; 3,366 in
+136 at the phase's base), the Swift cases that have a web counterpart among
+them, each under its Swift name, and the contracts' vector A1 for the audit
+chain. `test/PORT-LEDGER.md` has a row for every Swift test file that holds a
+test, 124 of them: 96 read `done`, 14 `none`, and 8 `part`, each of which
+names the parity pass (W7) and the tests it owes; the paragraph that ends the
+ledger says what that task closed, paid and made. Two scans hold the phase's
+rules of the source, beside the widened scan of the worker: `scanOneDoor`
+(only `src/core/net/client.ts` signs, and only it calls `fetch` for the page,
+so that the journal's write stands before every signature) and `scanTextOnly`
+(the review's model and its screen reach no parser and draw no link). The
+end-to-end specs run against the fixture fleet, twelve files of this phase's
+own and one more test in each of two earlier files: the harness's own proof
+(`harness-app`), phase 2D's run (`phase2d`), the History (`history`, and the
+last test of `zz-steward`), Health, the review and Settings (`health`,
+`review`, `settings`), the keys and the palette (`keys`), the installed app,
+the worker and the app offline (`install`, `worker`, `offline`), updates
+(`update`) and web push (`push`), each with its table above, under "End-to-end
+tests".
+
+**A whole run with W5 in it.** The one whole `npm run e2e`, in the four
+projects on one carried gateway and fleet, is the coordinator's to make, after
+this phase's last task and its fix wave (above, "The whole runs"). One was
+made between the phase's two halves, on 2026-11-22 at `work/web-app` 88a97c8
+with the director's `01a6eb0`, when the harness's task had changed the
+fixtures every spec stands on and before the phase's own specs were written:
+of 960 tests 794 passed, 12 failed and 154 were skipped, in two hours and
+three quarters. The 12 are accounted for, with no source of the product
+changed: eight were two tests of `chat-positron` in the four projects, which
+forbade any id of a drawn message in what the page keeps, where the journal
+now keeps the id of each message John signs (the tests were adapted to the
+ruling that John confirmed, above); two of `look` in `webkit-desktop` were
+WebKit's own line for a request that a load cut, which the guard now leaves
+out, with a test of its own in `harness`; one of `stream` was the test's own
+race; and one of `chat-scroll` ran while the machine's load passed 100 and did
+not repeat alone.
+
+Read from the specs as this task finds them (`playwright test --list`, which
+starts nothing), a whole run lists 1,260 tests in 43 files, 315 in each
+project. W5 adds 336 of them, 84 in each project: nine of `harness-app`,
+fourteen of `phase2d`, nine of `history`, six of `health`, four of `review`,
+nine of `settings`, ten of `keys`, one of `install`, four of `worker`, three
+of `offline`, six of `update`, seven of `push`, and one more each of `harness`
+and of `zz-steward`. Of the 336, 53 are skipped: a phone project skips the
+nine of `harness-app`, the one more of `harness`, nine of `keys` and one of
+`update`; a desktop project one of `keys`; a WebKit project the one of
+`install` and three of `push`; and the one more of `zz-steward` runs in
+`chromium-desktop` alone. That is 25 in `webkit-phone`, 21 in
+`chromium-phone`, 6 in `webkit-desktop` and 1 in `chromium-desktop`.
+
+By the times their own runs took, one project at a time, each on a gateway and
+a fleet of its own with other work on the machine: `phase2d` some five and a
+half minutes; `history` some two; `health`, `review` and `settings` a little
+over two together; `keys` under two in a desktop project and seconds in a
+phone project; `install`, `worker` and `offline` about one together; `update`
+about three in a desktop project and two in a phone project; and `push` about
+one in a WebKit project and three and a half in a Chromium project. That is
+some fourteen to nineteen minutes a project, and a little over an hour over
+the four, on top of the phases before it. The four projects of this phase's
+files were never run one after another on one fleet, which is how a whole run
+meets them.
+
+Of hera's typed operations, W5's files make 19 in `webkit-phone`, 21 in
+`chromium-phone`, 21 in `webkit-desktop` and 24 in `chromium-desktop`, 85 in a
+whole run, each on a device of the test's own but the one of `keys`, which is
+the worker's device's and is undone inside its hold: nine of `phase2d` in each
+project; three of `history`, and one more in `chromium-desktop`, the real `D-n
+undo` at the end of `zz-steward`; four of `health`, `review` and `settings`;
+one of `keys` in a desktop project; two of `install`, `worker` and `offline`;
+one of `update` in a phone project and two in a desktop project; and two of
+`push` in a Chromium project. `harness-app` types nothing. What each file
+leaves standing in the fleet, in the served bundle and in the worker's profile
+is said under its own table ("What the file types and leaves, in a project");
+every test that serves the second bundle serves the first again in a
+`finally`, and `push` leaves no subscription, hera's notifier off and the fake
+answering 201.
+
+### The service worker
+
+The design's 9.2, as `classify` of `src/sw/rules.ts` and the handlers of
+`src/sw/handlers.ts` build it. The first row that holds decides, and a query
+and a fragment change no row.
+
+| Request | What the worker does |
+|---|---|
+| Install | Asks hera for `/build.json`, for the index at `/` and for each file the list names, each past the browser's own store. Only when all of them came with 200 and are this bundle's does it make the cache `inbox-<bundle id>` and fill it, each file under its own path and the index under `/index.html`; an install that did not come whole puts nothing |
+| Any method but GET; another origin; a URL that does not parse | Not answered: the request goes as if no worker stood there |
+| `/v1`, and every path under `/v1/` | Not answered, whatever its mode or its spelling: the network, never a cache, the stream included |
+| `/sw.js`, `/build.json` | Not answered: the network only, so that each is the newest there is |
+| A navigation to a client route: `/`, `/stream`, `/history`, `/fleet`, `/health`, `/settings`, `/pair`, or `/item/` and 16 hex digits | The network's index when it comes with 200 within 3 s (`NAVIGATE_TIMEOUT_MS`), the slow request aborted; else the cached index; with none cached, whatever the network gives |
+| `/manifest.webmanifest`, and a file directly under `/assets/` or `/icons/` | The cache, and the network where the cache lacks it; nothing is added to the cache at run time |
+| Everything else, the path `/index.html` itself among it | Not answered |
+| Activate | Deletes every cache whose name is not this bundle's |
+
+Where this differs from 9.2's words: the gateway serves no route
+`/index.html`, so the install asks `/` and keeps the answer under that key,
+which is the cache's own word; and the last row is the rule for everything the
+table does not name, so that a path nobody thought of is never served from a
+cache.
+
+The worker holds no key, no response of the API and no item. No file of it
+names `indexedDB`, none signs, and it imports nothing of the client but
+`src/core/pushPayload.ts`, which is the worker's alone (below, "Rules"). Its
+cache holds the files `build.json` lists and the index, put at install and at
+no other time (`nothingIsPutIntoTheCacheAfterInstall`). It never claims a
+page: a page loaded before the first worker stays uncontrolled until its next
+load. And a worker that waits takes over only when a page tells it to
+(`{"t":"skipWaiting"}`), which a page does when it already runs the bundle
+hera serves, and before a reload.
+
+To remove the worker from a browser, clear the site's data for the inbox's
+origin, in the browser's own settings. That removes the worker and its cache,
+and with them the database `inbox`: the key and the pairing go too, the page
+then reads `This browser is not paired.`, and the browser is paired again from
+hera's terminal. There is no way to remove the worker alone that lasts, and
+none is needed: the page registers its worker at each start, so one
+unregistered by a developer's tools is back at the next load, and a worker of
+an older bundle gives way to the next by itself (above, "Updates").
+
+### The security checks
+
+A device makes three checks at every change of the sync engine
+(`SecurityWatch` of `src/core/security/watch.ts`), on the audit page and the
+roster that the change carries: the audit chain, link by link from the
+checkpoint it keeps (`audit.ts`; C4.5 and the vector A1); the answers and
+messages that the audit attributes to this device, against the journal of what
+it signed (`journal.ts`); and the roster, against the devices this browser has
+acknowledged (`rosterWatch.ts`). What one change's checks come to is written
+in one transaction of the store `audit` (`state.ts`), so that the checkpoint
+never moves without the alarm its page raised. An alarm's line is composed
+once, when it is raised; it stands until John acknowledges it in Health, is
+counted in the freshness line (`1 alarm`, `{n} alarms`) and on Health's entry
+of the navigation while it stands, and is kept for 30 days after his
+acknowledgement, as the record. One finding is one alarm, however many syncs
+or tabs find it again, and an alarm whose id is kept is not raised a second
+time: so after an acknowledgement the same finding is shown no more while its
+record is kept.
+
+| Alarm | Its line | What raises it | What Acknowledge does |
+|---|---|---|---|
+| `chain:<seq>`, a break | `The audit chain broke at record {seq}.` | A record of the audit page that does not follow from the last one this browser verified. Verification stops at the record before it; a page that verified nothing ends the sync live, under the alarm (M1) | Notes when, and moves no checkpoint: the same records are checked again at each sync |
+| `chain:<seq>`, a prune | `The audit was pruned past this device's checkpoint at record {seq}.` | An audit whose base is past the checkpoint, so that records were removed that this browser never checked. The checkpoint moves to the base | Notes when |
+| `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera. Nothing moves | Notes when, and deletes the checkpoint, so that the next sync verifies from the audit's base. It is the one acknowledgement that resets the checkpoint, which is why its id is its own (M2) |
+| `stranger:<id>` | `An answer was recorded in your {name}'s name that it did not send` | A record above the floor that the audit attributes to this device, whose `answer_id` or `message_id` the journal does not hold: how the use of a copied key shows. An answer another tab of this browser signed raises none, the journal being the browser's | Notes when |
+| `device:<device id>` | `New device paired: {name} ({platform}), {time}` | A device that reads active in a sync's roster, or after a `roster` event of the stream, that is not this device and that this browser has not acknowledged. The first roster a browser reads is its seed and raises nothing | Notes when, and adds the device to those acknowledged, so that no later roster raises it again |
+
+Where each check writes, all of it in the one database `inbox`, in two stores
+that the earlier phases left empty:
+
+- **The journal**, the store `journal`: under each id the device signs as an
+  answer or a message, the record `{ kind, at }`, the kind `answer` or
+  `message` and the time of its latest signing. The one door for a signed
+  request writes it (`src/core/net/client.ts`), and its transaction has
+  committed before the request is signed: an id whose write fails is never
+  sent, and the flow reads that as a write that never left, under `Store could
+  not be read.` A row goes only when it is more than 30 days old and also
+  older than 600 s before the last audit this browser verified to its head;
+  with no such audit nothing goes.
+- **The audit chain**, the store `audit`: `checkpoint`, the last record
+  verified, and `verified_at`, hera's time at the last sync whose audit was
+  verified to its head, which the journal's prune reads and the freshness line
+  does not.
+- **The journal's floor**, `floor` in the store `audit`, written once: the
+  audit's head at the device's first verified page, which is the first audit
+  page this browser checks. No record at or below it is held to the journal,
+  so answers given before this browser kept one raise nothing.
+- **The roster watch**, `acknowledged` in the store `audit`: the ids of the
+  devices this browser does not raise an alarm for, seeded once from the first
+  roster it reads and joined by each device whose alarm John acknowledges.
+- **The alarms**, one record `alarm:<id>` in the store `audit` for each,
+  standing or acknowledged.
+
+The stores are every tab's of the browser: what one tab verified is not
+verified again, what it raised is raised once, and what John acknowledged in
+it stands no more in another at that tab's next change. A pairing's commit and
+a revocation empty both stores with every other. A check that cannot read or
+write its store writes nothing, so the same records are asked for again, and
+what failed it is handed to the page's fault, so that the page says its checks
+are not being made (M3). The worker makes none of these checks and reads none
+of these stores.
+
+### What W5 leaves
+
+By the plan that takes each (the plan's Appendix B, and what the pre-flight
+and the fix slice parked by name):
+
+- **The plan's own last task.** The device lines that the five client plans
+  composed, entered in the contracts' C11.7 and C11.10, the nine own words
+  among them.
+- **The phase's fix wave,** which follows the review of the whole branch: a
+  word that Copy worked or failed, `Copied` and `Could not copy.`, which John
+  ruled on 2026-11-22; and what that review finds. Named for it already: the
+  push model stays busy for ever where no worker becomes active.
+- **W7, the parity pass.** Every row of the ledger that still reads `part`,
+  eight of them, each named with its tests in the paragraph that ends the
+  ledger; the acceptance run recorded against staging; the two requests for
+  the production name and the packaging brief; and each of these, parked by
+  name:
+  - From 700, the stream or another list in the list pane beside Health and
+    beside Settings, with the heading it stands under: the pane is empty there
+    today.
+  - A group for the pane in the key help, and a screen `pane` in the key map:
+    W4 reads the pane and the details under the name `fleet`, so the map can
+    give that group no row.
+  - A search that is cancelled on the wire once John has typed past it: its
+    late answer is dropped today, and still counts against hera's ten history
+    reads a minute.
+  - The mark of a send that was tried, taken off an outbox entry whose journal
+    write failed: that entry is treated as possibly sent today.
+  - An approval of the router copy that hera accepts, end to end, which needs
+    a command of the fixture fleet that stages a change of the router, and a
+    place of its own, last and in one project.
+  - The row `review` of `SCREENS` and of the screenshot matrix, and rows and
+    gallery states for the key map's sheet and for the palette, with W4's
+    parked rows for the details.
+  - One opener for a chat that is asked for from a list: the stream's, the
+    History's and the Fleet's are three today.
+  - A refused chat's line shown inside the palette, the palette staying open.
+  - A notification's tap for the item or the stream that already stands under
+    a detail or a pane: whether it should bring that item to the front. One
+    unit case states what happens today, which is nothing.
+  - And what this record could not place: the things that the earlier phases'
+    lists left to W5 and that no task of this plan names, which the review of
+    the whole branch is to check against the code. From W4's list, `G` then
+    `F` and the Fleet's entry of the navigation while a detail or a pane
+    stands on `/fleet`. From W3's, the History's rows of a chat (`Done for
+    now` with its time, `Answered 3, then chat`), and the words of the quick
+    replies' strip changing under a button with no wait once the editor
+    exists.
+- **The gateway stream, by the coordinator's request.**
+  `health.notifier.device`, which the page already reads and shows where it is
+  served; a `--port` for the served fake push service, whose one fixed port,
+  7446, an end-to-end run needs free; a command of `dev-fleet` that stages a
+  router change; and a way to ask the steward's question again.
+- **W8.** The native bullets of C11.7 that the plan's last task leaves in
+  place, and the archive.
+- **John's device rows** (the design's section 15), which no task replaces:
+  the Home Screen app paired, opened in airplane mode and showing `Update
+  ready`; a real push on the Mac and, if S3 passed, on the phone, with its tap
+  and its replacement; the badge on an installed app; the cover in the app
+  switcher; and whether a tab left for a week is still paired.
+- **Not built, by the design.** An answer from the buttons of a push card
+  (D8); anything sent while the page is closed (P8); and a roster act of any
+  kind, an approval, a revocation or the breaker's reset (5.5).
+
+And what the phase found and did not settle, each recorded where it was found:
+after John acknowledges a break of the audit chain, a later sync that finds
+the same break goes live with no alarm standing, for the 30 days the
+acknowledged record is kept, as in the native app (above, "The security
+checks"); in Chromium a worker told to take over did so only once the active
+one was idle, some 30 s on where the active worker had been started again, and
+a reload of the one controlled page made in that time never ended, which is
+why the client's Reload waits for the takeover first (above, "The harness of
+the app's later screens"); headless Chromium has no notification service and
+Playwright's WebKit hands a push to no worker, so a real card, its tap,
+`openWindow` and the badge on an icon are John's rows on a device (above, "Web
+push in development"); and WebKit reports Settings' one `select` at every
+drawing, as it reports the filter's four.
+
+### John's rows on staging
+
+The design's section 13 ends each phase with one row that John runs himself,
+against staging. These are W5's and W6's, each in its steps, run once
+`inbox-dev.hera.lan` fronts the build session's development gateway and its
+fixture fleet. No test opens the staging name, and what he finds wrong is
+fixed in the next phase. W6's rows need hera's side of web push on that
+gateway, and its row 4 is run only if spike S3 passed on the phone.
+
+| Phase | Row | Do | Must show | Result | Date |
+|---|---|---|---|---|---|
+| W5 | 1 | On the phone, in Safari, open staging and add it to the Home Screen | The app's icon on the Home Screen, the look's mark, under the name `Inbox` | | |
+| W5 | 2 | Open the Home Screen app. Have the build session run `agent-inbox --env dev pair`, paste the link it prints into the unpaired screen's field, and read the page's code back to it | The app opens unpaired, `This browser is not paired.`; after the code is read back the freshness line reads Live and the stream is drawn | | |
+| W5 | 3 | Turn airplane mode on, close the app and open it again | The app opens with no network: the shell is drawn, the freshness line reads Offline, and the stream shows the items of the last sync | | |
+| W5 | 4 | Turn airplane mode off and open Health from the freshness line; with Health in front, have the build session rebuild the bundle; then tap Reload | The line reads Live again; after the rebuild it gains `Update ready` and Reload stands in Health; after Reload the line reads Live without it, and the build at Health's foot is the new one | | |
+| W6 | 1 | In the Mac's browser, open Settings and turn `Web push on this device` on; allow the browser's prompt; press `Send a test` | The block reads the push service's host and `ok`, and a card of the test arrives, drawn by the system | | |
+| W6 | 2 | Put the Mac's page away; have a session of the fixture fleet ask a question; tap its card | A card for that question, and its tap brings the app's window to the front at its item | | |
+| W6 | 3 | Have a session ask another question and leave its card standing; have that question replaced by a new version of it | One card: the new version's takes the first card's place, and does not stand beside it | | |
+| W6 | 4 | If spike S3 passed: in the phone's Home Screen app, open Settings, turn web push on, and repeat rows 2 and 3 there with the phone locked | The switch is offered in the Home Screen app, where a Safari tab reads `Install the app to the Home Screen to turn web push on`; a card on the lock screen, whose tap opens the app at the item, and its replacement in its place | | |
+
 ## Spikes
 
 | Spike | Must show | Result | Date |
 |---|---|---|---|
 | S1 | In Playwright's WebKit and Chromium on `http://127.0.0.1:<port>`: a non-extractable P-256 key is made, stored in IndexedDB, survives a reload and a relaunch of a persistent context, and signs vector S1's base so that `verify_raw` accepts it; Web Locks and `BroadcastChannel` work between two pages. Also: nixpkgs' browsers run on hera | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine: loopback is a secure context; a P-256 key made with `extractable` false is stored in IndexedDB and read back, still not extractable, after a reload and after a relaunch of the persistent context; hera's `verify_raw` accepts its signature over S1's base after the reload and after the relaunch, and refuses that signature over the base with `PUT` for `POST`; a Web Lock that one page holds is refused to a second page that asks with `ifAvailable`, and given to it once the first lets go; a `BroadcastChannel` message posted in the second page reaches the first within 1 s. The browsers were nixpkgs' (`playwright-driver.browsers` 1.64.1), and they ran on hera. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s1-key.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and its version | 2026-11-17 |
 | S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name | On loopback all of it held in both engines, but for one delay, which is hera's and no engine's (below). WebKit 27.2 and Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine a script of the page's own signed `GET /v1/stream?after=<cursor>` with the key of the database `inbox`, and read the body chunk by chunk. **A frame of the serving gateway's own event**: the `roster` frame of a second browser's `POST /v1/pair` was a chunk of its own, read in the millisecond in which the test saw the response to the POST, in each engine, so within the second. **A frame of the terminal's event**: the `roster` frame of the terminal's confirmation was a separate chunk, 14,310 ms after the terminal printed `paired` in WebKit and 14,306 ms in Chromium, so not within the second. `agent-inbox pair` confirms in a process of its own, whose write wakes no stream, and a stream sends such an event at its next wake, the keepalive's 15 s after its last round at most (`gateway/agent_inbox/api/reads.py`); the test gives that frame 16 s, and the 1 s stands for the POST's. Whether an event written at the terminal should reach the streams sooner is the coordinator's and John's to decide. **The keepalive**: two comments in a row, each a chunk of its own, 15,003 ms apart in each engine. **An abort**: the read in hand rejected with `AbortError` 2 ms after the abort in WebKit and in the abort's own millisecond in Chromium, one more read rejected in the same way, and no chunk followed. **The client's 45 s**, against a gateway stopped where it stood (`SIGSTOP`): the freshness line still read Live 25 s after the stop, left Live 45.4 s after the stop in each engine and read Offline, and read Live again within 45 s of the gateway going on (`SIGCONT`). The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s2-stream.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and each measurement. Through the staging name: the rows of "S2 on staging", not yet run | 2026-11-17 |
-| S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway, under the gateway's own header, over the built bundle (Preact 10.29.1, the build of production) on the worker's paired page. Neither engine refused the `trusted-types` directive. **The page mounts with no violation**, in each engine: at `/stream`, moved to `/settings` by its entry and reloaded, the freshness line read Live, with no `securitypolicyviolation` event, no line of the console that names the policy, no request to another origin and no error. **Trusted Types exist and enforce in both** (`"trustedTypes" in globalThis` is true in WebKit as in Chromium): markup assigned as a string to `innerHTML` of an element that was made and never attached threw `TypeError` in each, with the one report `require-trusted-types-for` of `trusted-types-sink`. **`eval` and an injected script did not run**, in each engine: `eval` of a string, in a task of the page's own, threw `EvalError`; a `script` element's `text` given as a string threw `TypeError`, and the element, appended to the head, set no mark; a `script` element given its code as a text node, which is no sink, was appended and set no mark. Each of the three was reported as a refused sink, so where Trusted Types are enforced they refuse code from a string before `script-src 'self'` is asked. (An `eval` written in the function that `page.evaluate` runs does evaluate, in both engines: that is the inspector's own evaluation, which the policy does not bind, so the test calls `eval` from a timer of the page's.) **The worker registered through the policy**, in each engine: `navigator.serviceWorker.ready` resolved, in a test that took about a second in all, with `active.scriptURL` the origin and `/sw.js` and `scope` the origin and `/`, and `caches.keys()` was `inbox-<bundle id>` alone; `trustedTypes.createPolicy("other", {})` threw `TypeError` (the header allows the one name), `trustedTypes.createPolicy("inbox", {})` threw `TypeError` (the page made it first), and `navigator.serviceWorker.register("/sw.js")`, by a plain string, was refused with `TypeError`: the sink is guarded, so the registration that worked was the policy's. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s4-policy.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and what each test saw. `e2e/policy.spec.ts` holds the shell to the same policy in all four projects: the refusal of `innerHTML`, no request to another origin (P5), every route under the header with no violation (P2), nothing kept but the database `inbox` and the worker's one cache, which is empty (7.3), and the URL, the title and `history.state` (P9) | 2026-11-17 |
+| S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway, under the gateway's own header, over the built bundle (Preact 10.29.1, the build of production) on the worker's paired page. Neither engine refused the `trusted-types` directive. **The page mounts with no violation**, in each engine: at `/stream`, moved to `/settings` by its entry and reloaded, the freshness line read Live, with no `securitypolicyviolation` event, no line of the console that names the policy, no request to another origin and no error. **Trusted Types exist and enforce in both** (`"trustedTypes" in globalThis` is true in WebKit as in Chromium): markup assigned as a string to `innerHTML` of an element that was made and never attached threw `TypeError` in each, with the one report `require-trusted-types-for` of `trusted-types-sink`. **`eval` and an injected script did not run**, in each engine: `eval` of a string, in a task of the page's own, threw `EvalError`; a `script` element's `text` given as a string threw `TypeError`, and the element, appended to the head, set no mark; a `script` element given its code as a text node, which is no sink, was appended and set no mark. Each of the three was reported as a refused sink, so where Trusted Types are enforced they refuse code from a string before `script-src 'self'` is asked. (An `eval` written in the function that `page.evaluate` runs does evaluate, in both engines: that is the inspector's own evaluation, which the policy does not bind, so the test calls `eval` from a timer of the page's.) **The worker registered through the policy**, in each engine: `navigator.serviceWorker.ready` resolved, in a test that took about a second in all, with `active.scriptURL` the origin and `/sw.js` and `scope` the origin and `/`, and `caches.keys()` was `inbox-<bundle id>` alone; `trustedTypes.createPolicy("other", {})` threw `TypeError` (the header allows the one name), `trustedTypes.createPolicy("inbox", {})` threw `TypeError` (the page made it first), and `navigator.serviceWorker.register("/sw.js")`, by a plain string, was refused with `TypeError`: the sink is guarded, so the registration that worked was the policy's. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s4-policy.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and what each test saw. `e2e/policy.spec.ts` holds the shell to the same policy in all four projects: the refusal of `innerHTML`, no request to another origin (P5), every route under the header with no violation (P2), nothing kept but the database `inbox` and the worker's one cache, which was empty when this spike ran and holds the build's files and the index since W5 built the worker (7.3, 9.2), and the URL, the title and `history.state` (P9) | 2026-11-17 |
 | S5 | In Playwright's WebKit and Chromium, on a page the test wrote, with no gateway (`sh scripts/engines.sh`): `light-dark()` follows `color-scheme` under the system's scheme and under `data-theme` on the root; a translucent colour and a `color-mix()` compute; a modal dialog's backdrop inherits a token of the root; `dvh`, `env(safe-area-inset-bottom)` and `overscroll-behavior: contain` are taken | WebKit 27.2: all seven held. Chromium 156.0.8078.4: all seven held. Both are nixpkgs' browsers under `@playwright/test` 1.64.1, headless. The form taken is A: `tokens.css` writes each colour once, as `light-dark(<light>, <dark>)`, and `data-theme` changes `color-scheme` alone. A mixed colour is serialized as `color(srgb r g b)`, its channels from 0 to 1, and never as `rgb()`: `color-mix(in srgb, rgb(255 102 115) 12%, rgb(10 11 14))` computed to `color(srgb 0.15451 0.085961 0.102431)` in WebKit and to `color(srgb 0.15451 0.0859608 0.102431)` in Chromium. A translucent token computed to `rgba(246, 181, 69, 0.22)`. A custom property keeps its text, `light-dark(` included, and a `background-color` made of it computes to a plain `rgb()`: the page's colour is read from a background, never from the property. The backdrop read the root's `--scrim` as `rgba(0, 0, 0, 0.45)`, so the scrim's token stays on the root | 2026-11-16 |
 
 ### S2 on staging
