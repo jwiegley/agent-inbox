@@ -24,29 +24,21 @@
 // profile no alarm but a new device's.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
-import { alarmIds, openHealth, secondProfile, syncNow } from "./support/appPage";
+import {
+  alarmIds, answered, declaredPoll, HEX64, markWindow, openHealth, PROSE, sameWindow, secondProfile, STORAGE_LINES, syncNow, SYNCS, toTheStream,
+} from "./support/appPage";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { declare, scan, typedIn, typedOnce } from "./support/fleet";
+import { typedIn } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { ACT_WAIT_MS, alter, live, member, open, openStream, option, RECORDED_WAIT_MS, rowOf, setVisibility, watch } from "./support/page";
+import { ACT_WAIT_MS, alter, live, member, openStream, setVisibility, watch } from "./support/page";
 import type { Watched } from "./support/page";
 
-// The session of the fleet that the answering tests ask through, the poll each declares for it, and what its pane shows once A is taken.
-const PROSE = "dev-prose";
-const KEEP = "Keep", LET_GO = "Let go";
-const KEEP_TYPED = "> " + KEEP;
-// hera's line for an answer that it recorded (C11).
-const RECORDED = "\u2713 Recorded";
-
-// The two lines of 5.4, one of which this device's block reads.
-const STORAGE_LINES: readonly string[] = ["Storage: persistent", "Storage: the browser may clear it, and this browser would then be paired again"];
 // The router copy's capabilities as Health reads them (C11.7), for a copy that takes No, then chat and for one that does not (web/README.md, "The two router copies").
 const CAPABILITIES = "R1 R2 R6 R8 Handover";
 const CAPABILITIES_ANSWERS_ONLY = "R1 R2 R6 R8 (answers only) Handover";
 // The capabilities that both copies carry, by their wire names.
 const CARRIED_BY_BOTH: readonly string[] = ["r1", "r2", "r6", "r8", "handover"];
-const HEX64 = /^[0-9a-f]{64}$/;
 
 // The alarm of a device paired elsewhere (the design, 5.5): the second profile's name, its platform and the time of its pairing.
 const NEW_DEVICE = /^New device paired: pw2-.+ \(web\), \d\d:\d\d$/;
@@ -55,8 +47,6 @@ const ONE_ALARM = "1 alarm";
 const STRANGER = "5d1f0c9a-7b3e-4a86-9c12-0e4f6a8b2d70";
 // The hash that the altered audit gives one record: 64 hex digits that link from nothing.
 const NO_LINK = "a".repeat(64);
-// Every sync of a page, whatever its query.
-const SYNCS = "**/v1/sync*";
 
 // A device with no hold: what it writes takes effect at hera's next tick.
 const NO_HOLD = 0;
@@ -70,8 +60,6 @@ const ALARM_WAIT_MS = HERAS_WAKE_MS + 10_000;
 const NOTHING_SENT_MS = 2_000;
 // A test that pairs a browser, waits for the fleet and ends once a pane holds its answer.
 const HEALTH_TEST_MS = 300_000;
-// The name, on a page's window, of the mark that a load of the page would take away.
-const MARK = "inboxE2eNotLoaded";
 
 // The value of the row `row` of Health's section `section`, by the keys the screen gives them.
 function valueOf(page: Page, section: string, row: string): Locator {
@@ -101,34 +89,12 @@ function askOf(what: string, project: string): string {
   return "Keep the fixture audit " + what + " for " + project + "?";
 }
 
-// A routine poll declared for dev-prose under `ask`, and paged: its item's id.
-function declaredPoll(ask: string): string {
-  const id = "ask:" + declare(PROSE, ["--ask", ask, "--option", "A|" + KEEP, "--option", "B|" + LET_GO]);
-  scan();
-  return id;
-}
-
 // A device of the test's own, paired under a name of its own, at the stream, live, with no hold: its page, what its context asks and is answered, its id and its name.
 async function ownDevice(fresh: BrowserContext, prefix: string): Promise<{ page: Page; seen: Watched; deviceId: string; name: string }> {
   const seen = watch(fresh), name = uniqueName(prefix);
   const { page, deviceId } = await pairIn(fresh, name);
   await openStream(page, NO_HOLD);
   return { page, seen, deviceId, name };
-}
-
-// The stream's root, by its entry of the navigation, from whatever stands in front.
-async function toTheStream(page: Page): Promise<void> {
-  await page.getByTestId("nav-stream").click();
-  await expect(page.getByTestId("stream")).toBeVisible();
-}
-
-// The poll `id` answered on its own screen, A, by the device of `page`, which stands at the stream: hera records
-// it, and dev-prose's pane, which showed the typed lines `typed`, takes A's label and nothing else.
-async function answered(page: Page, id: string, typed: readonly string[]): Promise<void> {
-  await open(page, rowOf(page, id));
-  await option(page, "A").click();
-  await expect(page.getByTestId("strip-line")).toHaveText(RECORDED, { timeout: RECORDED_WAIT_MS });
-  await typedOnce(PROSE, typed, KEEP_TYPED);
 }
 
 // The audit records of `answer`, a sync's, as a list; none where it names none.
@@ -175,12 +141,12 @@ test("aTapOnTheFreshnessLineOpensHealth", async ({ page }) => {
   page.on("request", (request) => {
     if (request.isNavigationRequest()) loads += 1;
   });
-  await page.evaluate((name) => { Reflect.set(window, name, true); }, MARK);
+  await markWindow(page);
 
   await line.click();
   await expect(page.getByTestId("health")).toBeVisible();
   await expect(page).toHaveURL(readEnv().origin + "/health");
-  expect(await page.evaluate((name) => Reflect.get(window, name) === true, MARK), "the window is the one that was clicked in").toBe(true);
+  expect(await sameWindow(page), "the window is the one that was clicked in").toBe(true);
   expect(loads, "the documents asked for by the click").toBe(0);
 });
 

@@ -23,29 +23,20 @@
 // It leaves no declared question standing, no hold on dev-limited, no device
 // of its own active, and the worker's profile with the settings it had.
 import { readFileSync } from "node:fs";
-import type { BrowserContext, Locator, Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
-import { openSettings, takeSettingsReports } from "./support/appPage";
+import {
+  declaredPoll, HEX64, keepRecorded, markWindow, noNotice, noticeRow, openSettings, PROSE, raiseNotice, sameWindow, STORAGE_LINES, SYNCS, takeSettingsReports,
+  toTheStream,
+} from "./support/appPage";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { declare, fleet, scan, typedIn, typedOnce } from "./support/fleet";
+import { typedIn } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import {
-  ACT_WAIT_MS, alter, backToTheStream, dump, live, member, open, openStream, option, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, watch, WRITE_WAIT_MS,
-} from "./support/page";
+import { ACT_WAIT_MS, alter, backToTheStream, dump, live, member, open, openStream, option, ROW_WAIT_MS, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
-// The sessions of the fleet that the tests ask through, by their titles.
-const PROSE = "dev-prose";
-const LIMITED = "dev-limited";
-// The poll the hold's test declares for dev-prose, and what the pane shows once A is taken.
-const KEEP = "Keep", LET_GO = "Let go";
-const KEEP_TYPED = "> " + KEEP;
-// hera's line for an answer that it recorded (C11).
-const RECORDED = "\u2713 Recorded";
-
-// The lines of the client that the screen reads (C11; the design, 5.4 and 9.1).
-const STORAGE_LINES: readonly string[] = ["Storage: persistent", "Storage: the browser may clear it, and this browser would then be paired again"];
+// The lines of the client that the screen reads (C11; the design, 5.4 and 9.1); the storage's two are support/appPage.ts's.
 const INSTALL_HINT = "Install: Add to Home Screen, Add to Dock, or the browser's Install";
 const THIS_DEVICE = "this device";
 const TOO_LONG = "Not added: at most 40 characters, this one has 41.";
@@ -53,7 +44,6 @@ const TOO_LONG = "Not added: at most 40 characters, this one has 41.";
 function countOf(n: number): string {
   return String(n) + " of 12";
 }
-const HEX64 = /^[0-9a-f]{64}$/;
 
 // The quick replies the editor's test types, and a reply of one character more than a reply may have.
 const FIRST_REPLY = "Looks good", SECOND_REPLY = "Try again", EDITED_REPLY = "Try once more";
@@ -68,8 +58,7 @@ const RECORD_KEYS: readonly string[] = [
 
 // The database of the client's settings: the store and the key of its one record (src/core/store/settings.ts).
 const SETTINGS_STORE = "settings", SETTINGS_KEY = "settings";
-// Every sync of a page, whatever its query, and the page's stream.
-const SYNCS = "**/v1/sync*";
+// The page's stream.
 const STREAM = (url: URL): boolean => url.pathname === "/v1/stream";
 
 // How long the second tab has to take a theme chosen in the first (the design, 7.8: at once, by the channel's message).
@@ -80,8 +69,6 @@ const NOTHING_WRITTEN_MS = 1_500;
 const SHOWN_QUIET_MS = 1_500;
 // A test that pairs a browser, waits for the fleet and ends once a pane holds its answer.
 const SETTINGS_TEST_MS = 300_000;
-// The name, on a page's window, of the mark that a load of the page would take away.
-const MARK = "inboxE2eNotLoaded";
 
 // The record of John's settings as the page's store keeps it now; undefined where it keeps none.
 async function keptSettings(page: Page): Promise<unknown> {
@@ -116,28 +103,11 @@ async function loadedAnew(page: Page): Promise<void> {
   await live(page);
 }
 
-// The stream's root, by its entry of the navigation, from whatever stands in front.
-async function toTheStream(page: Page): Promise<void> {
-  await page.getByTestId("nav-stream").click();
-  await expect(page.getByTestId("stream")).toBeVisible();
-}
-
 // The answer of the newest `GET /v1/sync` that the context was served, once one was.
 async function lastSync(seen: Watched): Promise<unknown> {
   await expect.poll(() => seen.responses("GET", "/v1/sync").filter((answer) => answer.status === 200).length, { message: "the page's sync was answered", timeout: ACT_WAIT_MS })
     .toBeGreaterThan(0);
   return seen.responses("GET", "/v1/sync").filter((answer) => answer.status === 200).at(-1)?.json;
-}
-
-// dev-limited's hold set to `value`, a reason or `none`.
-function setHold(value: string): void {
-  const set = fleet(["set", LIMITED, "hold=" + value]);
-  if (set.status !== 0) throw new Error("dev-fleet set " + LIMITED + " failed: " + set.stderr.trimEnd());
-}
-
-// The notice of `reason`, as the stream of `page` draws it.
-function noticeRow(page: Page, reason: string): Locator {
-  return page.locator('[data-testid="row"][data-kind="notice"]').filter({ hasText: reason });
 }
 
 // The records of the store `timing` of the page's database, each as the page kept it.
@@ -153,8 +123,7 @@ test.beforeEach(() => {
 
 test("theHoldIsWhatTheNextAnswerCarries", async ({ fresh, guard, browserName }, info) => {
   test.setTimeout(SETTINGS_TEST_MS);
-  const poll = "ask:" + declare(PROSE, ["--ask", "Keep the fixture hold for " + info.project.name + "?", "--option", "A|" + KEEP, "--option", "B|" + LET_GO]);
-  scan();
+  const poll = declaredPoll("Keep the fixture hold for " + info.project.name + "?");
   const { page, seen } = await ownDevice(fresh, "hold");
   const typed = typedIn(PROSE), answers = "/v1/items/" + poll + "/answer";
   const hold = page.getByTestId("hold"), double = page.getByTestId("double-hold"), line = page.getByTestId("hold-value");
@@ -211,8 +180,7 @@ test("theHoldIsWhatTheNextAnswerCarries", async ({ fresh, guard, browserName }, 
   await expect(line).toHaveText("Hold 0 s");
   await kept({ hold_seconds: 0, double_hold: true }, "0", true);
   await answer(2, 0);
-  await expect(page.getByTestId("strip-line")).toHaveText(RECORDED, { timeout: RECORDED_WAIT_MS });
-  await typedOnce(PROSE, typed, KEEP_TYPED);
+  await keepRecorded(page, typed);
   await takeSettingsReports(guard, browserName, drawings);
 });
 
@@ -325,7 +293,7 @@ test("aThemeChosenInOneTabIsTheOthersAtOnce", async ({ fresh, guard, browserName
   // A second tab of the browser, at the stream.
   const second = await fresh.newPage();
   await openStream(second);
-  await second.evaluate((name) => { Reflect.set(window, name, true); }, MARK);
+  await markWindow(second);
   const root = page.locator("html"), others = second.locator("html");
   await openSettings(page);
   await expect(root).not.toHaveAttribute("data-theme");
@@ -335,13 +303,13 @@ test("aThemeChosenInOneTabIsTheOthersAtOnce", async ({ fresh, guard, browserName
   await page.getByTestId("theme-dark").click();
   await expect(root).toHaveAttribute("data-theme", "dark");
   await expect(others).toHaveAttribute("data-theme", "dark", { timeout: THEME_TOLD_MS });
-  expect(await second.evaluate((name) => Reflect.get(window, name) === true, MARK), "the second tab is the page it was").toBe(true);
+  expect(await sameWindow(second), "the second tab is the page it was").toBe(true);
 
   // System, chosen again: the attribute is gone from both.
   await page.getByTestId("theme-system").click();
   await expect(root).not.toHaveAttribute("data-theme");
   await expect(others).not.toHaveAttribute("data-theme", { timeout: THEME_TOLD_MS });
-  expect(await second.evaluate((name) => Reflect.get(window, name) === true, MARK), "the second tab is the page it was").toBe(true);
+  expect(await sameWindow(second), "the second tab is the page it was").toBe(true);
   await expect.poll(async () => member(await keptSettings(page), "theme"), { timeout: WRITE_WAIT_MS }).toBe("system");
   await takeSettingsReports(guard, browserName, 1);
 });
@@ -398,10 +366,7 @@ test("theTimeLogIsAFileMadeInThePage", async ({ page, guard, browserName }, info
   test.setTimeout(SETTINGS_TEST_MS);
   // A notice of the test's own, which a test opens and leaves with nothing written: the log's record of an item that was left.
   const reason = "e2e settings " + info.project.name + " " + String(Date.now());
-  setHold("none");
-  scan();
-  setHold(reason);
-  scan();
+  raiseNotice(reason);
   try {
     await openStream(page);
     await expect(noticeRow(page, reason)).toBeVisible({ timeout: ROW_WAIT_MS });
@@ -429,7 +394,7 @@ test("theTimeLogIsAFileMadeInThePage", async ({ page, guard, browserName }, info
     expect(asked, "the requests between the press and the file").toEqual([]);
     await expect(page.getByTestId("export-times")).toBeEnabled();
   } finally {
-    setHold("none");
+    noNotice();
   }
   await takeSettingsReports(guard, browserName, 1);
 });

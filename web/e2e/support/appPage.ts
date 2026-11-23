@@ -1,12 +1,19 @@
 // What the specs of the history, Health and Settings do to a page beyond the
 // earlier helpers: a second browser paired beside the worker's own, the
-// three roots opened by their entries of the navigation, the device's
-// alarms as Health draws them, and a sync asked for now.
-import type { BrowserContext, Page } from "@playwright/test";
+// roots opened by their entries of the navigation, the device's alarms as
+// Health draws them, and a sync asked for now. And what those specs ask of
+// the fixture fleet and read of a page alike, written once: the routine
+// poll that a test declares for dev-prose and answers, a notice of
+// dev-limited's raised and ended, the window marked so that a load of the
+// page would show, and the lines and patterns that more than one of them
+// reads.
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, pairIn } from "../fixtures";
 import type { Guard } from "../fixtures";
+import { declare, scan, typedOnce } from "./fleet";
+import { setFleet } from "./fleetPage";
 import { uniqueName } from "./gateway";
-import { ACT_WAIT_MS, setVisibility, takeSelectReports } from "./page";
+import { ACT_WAIT_MS, open, option, RECORDED_WAIT_MS, rowOf, setVisibility, takeSelectReports } from "./page";
 
 // A second browser, paired in the test's own profile with no one at the
 // terminal: its page, left on Health, and its device. It is a device of its
@@ -35,6 +42,11 @@ export function openSettings(page: Page): Promise<void> {
   return openRoot(page, "nav-settings", "settings");
 }
 
+// The stream's root, from whatever stands in front.
+export function toTheStream(page: Page): Promise<void> {
+  return openRoot(page, "nav-stream", "stream");
+}
+
 // Settings draws one select, the full swipe's, and WebKit reports each
 // select it draws as an inline style of its own making (support/page.ts,
 // takeSelectReports): a test that drew Settings `drawings` times takes
@@ -61,4 +73,75 @@ export async function syncNow(page: Page): Promise<void> {
   await expect(line).toHaveAttribute("data-state", "hidden");
   await setVisibility(page, "visible");
   await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+}
+
+// The sessions of the fleet that these specs ask through, by their titles.
+export const PROSE = "dev-prose";
+export const LIMITED = "dev-limited";
+// The poll an answering test declares for dev-prose: two options, of which A is taken, and what the pane then shows.
+const KEEP = "Keep", LET_GO = "Let go";
+const KEEP_TYPED = "> " + KEEP;
+// hera's line for an answer that it recorded (C11).
+const RECORDED = "\u2713 Recorded";
+
+// The two lines of 5.4, one of which a device's storage reads, in Health and in Settings.
+export const STORAGE_LINES: readonly string[] = ["Storage: persistent", "Storage: the browser may clear it, and this browser would then be paired again"];
+// A key's fingerprint, whole.
+export const HEX64 = /^[0-9a-f]{64}$/;
+// Every sync of a page, whatever its query.
+export const SYNCS = "**/v1/sync*";
+
+// A routine poll declared for dev-prose under `ask`, and paged: its item's id.
+export function declaredPoll(ask: string): string {
+  const id = "ask:" + declare(PROSE, ["--ask", ask, "--option", "A|" + KEEP, "--option", "B|" + LET_GO]);
+  scan();
+  return id;
+}
+
+// A of such a poll, once it is sent: hera records it within `within`, and dev-prose's pane, which showed the typed
+// lines `typed`, takes A's label and nothing else.
+export async function keepRecorded(page: Page, typed: readonly string[], within: number = RECORDED_WAIT_MS): Promise<void> {
+  await expect(page.getByTestId("strip-line")).toHaveText(RECORDED, { timeout: within });
+  await typedOnce(PROSE, typed, KEEP_TYPED);
+}
+
+// The poll `id` answered on its own screen, A, by the device of `page`, which stands at the stream, and that
+// answer recorded.
+export async function answered(page: Page, id: string, typed: readonly string[], within: number = RECORDED_WAIT_MS): Promise<void> {
+  await open(page, rowOf(page, id));
+  await option(page, "A").click();
+  await keepRecorded(page, typed, within);
+}
+
+// dev-limited's hold set to `value`, a reason or `none`.
+function holdLimited(value: string): void {
+  setFleet([LIMITED, "hold=" + value]);
+}
+
+// A notice of the test's own: a key withheld from dev-limited for `reason`, which no other test gave, begun now,
+// whatever hold a test before left, and paged. The test ends it (`noNotice`) in a `finally`.
+export function raiseNotice(reason: string): void {
+  holdLimited("none");
+  scan();
+  holdLimited(reason);
+  scan();
+}
+export function noNotice(): void {
+  holdLimited("none");
+}
+
+// The notice of `reason`, as the stream of `page` draws it.
+export function noticeRow(page: Page, reason: string): Locator {
+  return page.locator('[data-testid="row"][data-kind="notice"]').filter({ hasText: reason });
+}
+
+// The name, on a page's window, of the mark that a load of the page would take away.
+const NOT_LOADED = "inboxE2eNotLoaded";
+
+// The window of `page` marked, and whether it still is: a page that was loaded since has a window without the mark.
+export async function markWindow(page: Page): Promise<void> {
+  await page.evaluate((name) => { Reflect.set(window, name, true); }, NOT_LOADED);
+}
+export function sameWindow(page: Page): Promise<boolean> {
+  return page.evaluate((name) => Reflect.get(window, name) === true, NOT_LOADED);
 }

@@ -35,27 +35,21 @@ import { SEARCH_DEBOUNCE_MS } from "../src/core/history/search";
 import { STREAM_IDLE_MS } from "../src/core/net/stream";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
-import { openHistory } from "./support/appPage";
+import { answered, declaredPoll, LIMITED, noNotice, noticeRow, openHistory, PROSE, raiseNotice, toTheStream } from "./support/appPage";
 import { ownDevice } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, declare, fleet, openForm, scan, typedIn, typedOnce } from "./support/fleet";
+import { answerMenuInThePane, openForm, typedIn } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, dump, goOnline, HOLD_S, letPass, member, open, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, stopClock, takeCutLines,
-  waitedOut, WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, dump, goOnline, HOLD_S, letPass, member, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, stopClock, takeCutLines, waitedOut,
+  WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
-// The sessions of the fleet that the tests ask through, by their titles.
-const PROSE = "dev-prose";
+// The session of the fleet whose menu a test answers in its pane, by its title; dev-prose and dev-limited are support/appPage.ts's.
 const MENU = "dev-menu";
-const LIMITED = "dev-limited";
-// The poll each answering test declares for dev-prose: two options, of which A is taken, and what the pane then shows.
-const KEEP = "Keep", LET_GO = "Let go";
-const KEEP_TYPED = "> " + KEEP;
 
 // hera's lines and the client's (C11), each as it is composed.
-const RECORDED = "\u2713 Recorded";
 const MARKED_UNREAD = "Marked unread \u00B7 " + LIMITED;
 const MARK_UNREAD = "Mark unread";
 const NOTHING_FOUND = "Nothing found.";
@@ -148,46 +142,9 @@ function askOf(what: string, project: string): string {
   return "Keep the fixture history " + what + " for " + project + "?";
 }
 
-// A routine poll declared for dev-prose under `ask`, and paged: its item's id.
-function declaredPoll(ask: string): string {
-  const id = "ask:" + declare(PROSE, ["--ask", ask, "--option", "A|" + KEEP, "--option", "B|" + LET_GO]);
-  scan();
-  return id;
-}
-
-// The poll `id` answered on its own screen, A, by the device of `page`, which stands at the stream: hera records
-// it, and dev-prose's pane, which showed the typed lines `typed`, takes A's label and nothing else.
-async function answered(page: Page, id: string, typed: readonly string[]): Promise<void> {
-  await open(page, rowOf(page, id));
-  await option(page, "A").click();
-  await expect(page.getByTestId("strip-line")).toHaveText(RECORDED, { timeout: RECEIPT_WAIT_MS });
-  await typedOnce(PROSE, typed, KEEP_TYPED);
-}
-
-// dev-limited's hold set to `value`, a reason or `none`.
-function setHold(value: string): void {
-  const set = fleet(["set", LIMITED, "hold=" + value]);
-  if (set.status !== 0) throw new Error("dev-fleet set " + LIMITED + " failed: " + set.stderr.trimEnd());
-}
-
-// A notice of the test's own: a key withheld from dev-limited for `reason`, which no other test gave, begun now,
-// whatever hold a test before left, and paged. The test ends it (`noNotice`) in a `finally`.
-function raiseNotice(reason: string): void {
-  setHold("none");
-  scan();
-  setHold(reason);
-  scan();
-}
-function noNotice(): void {
-  setHold("none");
-}
+// The reason of a notice of the test's own (`raiseNotice` of support/appPage.ts), which no other test gave.
 function reasonOf(info: TestInfo): string {
   return "e2e history " + info.project.name + " " + String(Date.now());
-}
-
-// The notice of `reason`, as the stream of `page` draws it.
-function noticeRow(page: Page, reason: string): Locator {
-  return page.locator('[data-testid="row"][data-kind="notice"]').filter({ hasText: reason });
 }
 
 // The notice of `reason` marked read, by Mark read of its item's menu, which every layout has: hera took the mark.
@@ -199,12 +156,6 @@ async function readNotice(page: Page, seen: Watched, reason: string): Promise<st
   await expect.poll(() => seen.responses("POST", "/v1/items/" + id + "/read").map((answer) => answer.status), { message: "hera took the mark", timeout: WRITE_WAIT_MS })
     .toEqual([202]);
   return id;
-}
-
-// The stream's root, by its entry of the navigation, from whatever stands in front.
-async function toTheStream(page: Page): Promise<void> {
-  await page.getByTestId("nav-stream").click();
-  await expect(page.getByTestId("stream")).toBeVisible();
 }
 
 // The item `id` as hera's pages of the history served it to the context, in the newest page that holds it;
@@ -294,7 +245,7 @@ test("whatLeftTheStreamIsListedByDayWithHerasReason", async ({ fresh }, info) =>
     // the time the poll's answer is recorded, and the page of the history that is read after it holds both.
     const notice = await readNotice(page, seen, reason);
     await toTheStream(page);
-    await answered(page, poll, typed);
+    await answered(page, poll, typed, RECEIPT_WAIT_MS);
 
     // Under Today, each with the reason that hera's page served for it.
     await openHistory(page);
@@ -325,7 +276,7 @@ test("anItemThatLeavesWhileTheHistoryIsOpenJoinsIt", async ({ fresh }, info) => 
   await openStream(second);
   await historyRead(seen);
   const pages = pagesAsked(seen);
-  await answered(second, poll, typed);
+  await answered(second, poll, typed, RECEIPT_WAIT_MS);
 
   // Its row joins the History, under Today, by what the page's own stream brought: no page of the history was asked for.
   const row = today(page).locator(listed(page, poll));
@@ -468,7 +419,7 @@ test("recentlyAnsweredKeepsHisOwnAnswers", async ({ fresh }, info) => {
     await answerMenuInThePane();
     await expect(rowOf(page, menu), "the card of the menu answered in its pane has left").toHaveCount(0, { timeout: ROW_WAIT_MS });
     // And the poll answered by this device.
-    await answered(page, poll, typed);
+    await answered(page, poll, typed, RECEIPT_WAIT_MS);
 
     // The History lists the three.
     await openHistory(page);

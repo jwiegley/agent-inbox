@@ -960,7 +960,18 @@ and shown again and awaits `live`, a sync from the cursor; and
 `takeSettingsReports(guard, engine, drawings)` takes WebKit's report for
 Settings' one select, the full swipe's, once for each time a test drew
 Settings (below, "WebKit reports each `select`": the finding against the
-filter's form holds for Settings' select as it stands).
+filter's form holds for Settings' select as it stands). What the specs of
+the History, Health and Settings ask alike is written there once:
+`declaredPoll(ask)` declares the routine poll of `dev-prose`, A `Keep` and B
+`Let go`, and pages it; `answered(page, id, typed, within)` takes A on the
+item's screen, and `keepRecorded(page, typed, within)` awaits
+`\u2713 Recorded` on the strip and `> Keep` in the pane, by `typedOnce`;
+`raiseNotice(reason)` and `noNotice()` begin and end a notice of
+`dev-limited`'s, by `setFleet`, and `noticeRow(page, reason)` is its row of
+the stream; `toTheStream(page)` is the stream's root by its entry;
+`markWindow(page)` and `sameWindow(page)` say whether a page was loaded
+since; and `PROSE`, `LIMITED`, `STORAGE_LINES`, `HEX64` and `SYNCS` are the
+titles, the lines and the patterns that more than one of them reads.
 
 **The W2 runbook rows** (`e2e/stream.spec.ts`, `e2e/item.spec.ts`,
 `e2e/dialog.spec.ts`). The native app's runbook (`app/README.md`, "Runbook"
