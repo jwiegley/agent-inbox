@@ -250,28 +250,55 @@ describe("learning of an update (9.3)", () => {
     expect([reloads, asked, kept.value]).toEqual([0, 0, null]);
   });
 
-  // The fix wave's X7 (m33; m16, case 3): the page already runs what hera
-  // serves, so a worker of that bundle that comes to wait after the page
-  // heard is told to take over, with no reload, where it used to wait until
-  // hera was heard again.
-  it("aWorkerOfThePagesOwnBundleThatComesToWaitIsToldToTakeOver", async () => {
-    // Before anything is heard the page does not know whose worker waits: none is told.
+  // The residual round's E1 withdrew the fix wave's X7 (4): the page cannot
+  // tell whose bundle a worker that comes to wait is of, whatever it heard
+  // last, so the coming is the tab's own moment and tells no worker
+  // anything. A worker of the page's own bundle is told to take over when
+  // hera next names that bundle, with no reload.
+  it("aWorkerThatComesToWaitIsToldNothingUntilThePagesOwnBundleIsHeardAgain", async () => {
+    // Before anything is heard, and after the page's own bundle was: none is told.
     worker.waits = true; await worker.fireWaiting();
     expect([worker.activations, reloads]).toEqual([0, 0]);
     worker.waits = false;
     await watch.heard(OWN);
     expect(worker.activations).toBe(0);
     worker.waits = true; await worker.fireWaiting();
-    expect([watch.state.get(), worker.activations, worker.waits, reloads, asked, kept.value]).toEqual(["current", 1, false, 0, 0, null]);
-    // Once another bundle is heard the moment is the tab's own test again, and after the watch's stop it is nothing.
-    await watch.heard(NEW); lose = { ...clean, sheetOpen: true };
-    worker.waits = true; await worker.fireWaiting();
-    expect([worker.activations, reloads]).toEqual([1, 0]);
+    expect([watch.state.get(), worker.activations, worker.waits, reloads, asked, kept.value]).toEqual(["current", 0, true, 0, 0, null]);
+    // hera names the page's own bundle again: the worker that waits is its own, and takes over with no reload.
     await watch.heard(OWN);
-    expect(worker.activations).toBe(2);
+    expect([watch.state.get(), worker.activations, worker.waits, reloads, asked, kept.value]).toEqual(["current", 1, false, 0, 0, null]);
+    // After the watch's stop a worker's coming is nothing.
     watch.stop();
     worker.waits = true; await worker.fireWaiting();
-    expect([worker.activations, reloads]).toEqual([2, 0]);
+    expect([worker.activations, reloads, asked]).toEqual([1, 0, 0]);
+  });
+
+  // The re-reviewers' probe (E1). Every page has heard its own bundle after
+  // its first sync. hera then serves another, and that bundle's worker comes
+  // to wait before this page hears of it: another window's look found it, or
+  // the browser's own. Nothing is told to that worker without the tab's test.
+  it("aNewBundlesWorkerThatWaitsBeforeItsBundleIsHeardIsTakenOverOnlyByACleanTabsOwnReload", async () => {
+    await watch.heard(OWN);
+    worker.waits = true; await worker.fireWaiting();
+    // The moment is the tab's own test, which reloads nothing while the state is `current`.
+    expect([watch.state.get(), worker.activations, worker.waits, reloads, kept.value]).toEqual(["current", 0, true, 0, null]);
+    // The new bundle is heard: a tab with nothing to lose takes the worker over and reloads by itself, once.
+    await watch.heard(NEW); await settle();
+    expect([watch.state.get(), worker.activations, worker.waits, reloads, kept.value, kept.sets]).toEqual(["ready", 1, false, 1, NEW, 1]);
+    await watch.heard(NEW); await worker.fireControllerChange();
+    expect([worker.activations, reloads, kept.sets]).toEqual([1, 1, 1]);
+  });
+
+  it("aNewBundlesWorkerThatWaitsBeforeItsBundleIsHeardStaysWaitingUnderATabWithSomethingToLose", async () => {
+    await watch.heard(OWN);
+    lose = { ...clean, composerHasText: true };
+    worker.waits = true; await worker.fireWaiting();
+    expect([worker.activations, worker.waits, reloads]).toEqual([0, true, 0]);
+    await watch.heard(NEW); await settle();
+    // What it has to lose was asked, at the hearing: it reads Update ready, and the worker waits for John's Reload.
+    expect([watch.state.get(), asked, worker.activations, worker.waits, reloads, kept.value]).toEqual(["ready", 1, 0, true, 0, null]);
+    await watch.reloadAsked();
+    expect([worker.activations, worker.waits, reloads, kept.value]).toEqual([1, false, 1, null]);
   });
 
   it("an update the worker could not look for is dropped, and the line still reads ready", async () => {
@@ -505,6 +532,144 @@ describe("a tab that reloads by itself (9.3, 7.8)", () => {
     watch = make(null);
     await watch.heard(OWN);
     expect([watch.state.get(), reloads, asked]).toEqual(["current", 0, 0]);
+  });
+});
+
+// The re-reviewers' probe of two tabs (E1): the registration is the
+// browser's, so a worker that comes to wait is told to every tab of it, and
+// one that takes over changes every tab's controller.
+describe("two tabs over one registration (7.8)", () => {
+  class Registration {
+    waits = false;
+    // The bundle of the worker that waits, and of the one in control.
+    waitingBundle: string | null = null;
+    active = OWN;
+    updates = 0;
+    // Each takeover a tab told: the tab, and the bundle of the worker it told.
+    readonly told: [string, string][] = [];
+    readonly #waiting = new Set<() => void>();
+    readonly #controller = new Set<() => void>();
+
+    port(tab: string): WorkerPort {
+      return {
+        update: () => {
+          this.updates += 1;
+          return Promise.resolve();
+        },
+        waiting: () => this.waits,
+        activateWaiting: () => {
+          if (!this.waits || this.waitingBundle === null) return Promise.resolve();
+          this.told.push([tab, this.waitingBundle]);
+          this.active = this.waitingBundle;
+          this.waits = false;
+          this.waitingBundle = null;
+          for (const listener of [...this.#controller]) listener();
+          return Promise.resolve();
+        },
+        onWaiting: (listener) => {
+          this.#waiting.add(listener);
+          return () => {
+            this.#waiting.delete(listener);
+          };
+        },
+        onControllerChange: (listener) => {
+          this.#controller.add(listener);
+          return () => {
+            this.#controller.delete(listener);
+          };
+        },
+      };
+    }
+
+    // A worker of `bundle` installed and waits; resolves once what the tabs' listeners began has run.
+    async installs(bundle: string): Promise<void> {
+      this.waits = true;
+      this.waitingBundle = bundle;
+      for (const listener of [...this.#waiting]) listener();
+      await settle();
+    }
+  }
+
+  // A tab of the browser: a watch of its own over the one registration and the one record.
+  function tab(registration: Registration, name: string, loses: () => LoseInputs): { watch: UpdateWatch; reloads: () => number } {
+    let count = 0;
+    const one = new UpdateWatch({
+      ownBundle: OWN,
+      worker: registration.port(name),
+      loses: () => Promise.resolve(loses()),
+      drops: () => null,
+      reload: () => {
+        count += 1;
+      },
+      reloadedFor: {
+        get: () => Promise.resolve(kept.value),
+        set: (bundle) => {
+          kept.value = bundle;
+          kept.sets += 1;
+          return Promise.resolve();
+        },
+      },
+      onFault: (error) => {
+        faults.push(error);
+      },
+    });
+    return { watch: one, reloads: () => count };
+  }
+
+  // section 11's two pages: the first on Settings, the second with a sheet
+  // open and a draft in it. The first hears of the new bundle by its sync;
+  // the second has heard only its own when the worker comes to wait.
+  it("aTabThatHasNotHeardOfTheNewBundleLeavesItsWorkerWaiting", async () => {
+    const registration = new Registration();
+    const first = tab(registration, "first", () => ({ ...clean, route: "settings" }));
+    let draft: LoseInputs = { ...clean, sheetOpen: true, composerHasText: true };
+    const second = tab(registration, "second", () => draft);
+    await first.watch.heard(OWN); await second.watch.heard(OWN);
+    await first.watch.heard(NEW); await settle();
+    expect(registration.updates).toBe(1);
+    await registration.installs(NEW);
+    // Neither tab may reload and John pressed nothing: the worker waits behind the active one.
+    expect([registration.told, registration.waits, registration.active]).toEqual([[], true, OWN]);
+    expect([first.reloads(), second.reloads(), first.watch.state.get(), second.watch.state.get()]).toEqual([0, 0, "ready", "current"]);
+    // The second tab hears of the bundle by its stream: it keeps its draft and reads Update ready.
+    await second.watch.heard(NEW); await settle();
+    expect([registration.told, registration.waits, second.watch.state.get(), second.reloads(), kept.value]).toEqual([[], true, "ready", 0, null]);
+    // His Reload in the second tab takes the worker over; the first, on Settings, stays at the controller's change.
+    draft = clean;
+    await second.watch.reloadAsked(); await settle();
+    expect([registration.told, registration.active, first.reloads(), second.reloads(), kept.value]).toEqual([[["second", NEW]], NEW, 0, 1, null]);
+    expect(faults).toEqual([]);
+    first.watch.stop(); second.watch.stop();
+  });
+
+  it("aCleanTabThatHearsOfTheBundleAfterItsWorkerCameToWaitReloadsByItselfOnce", async () => {
+    const registration = new Registration();
+    const first = tab(registration, "first", () => ({ ...clean, route: "settings" }));
+    const second = tab(registration, "second", () => clean);
+    await first.watch.heard(OWN); await second.watch.heard(OWN);
+    await first.watch.heard(NEW); await settle();
+    await registration.installs(NEW);
+    expect([registration.told, registration.waits, second.reloads()]).toEqual([[], true, 0]);
+    await second.watch.heard(NEW); await settle();
+    // The clean tab's own test took the worker over and reloaded it; the first tab has something to lose and stays.
+    expect([registration.told, registration.waits, registration.active]).toEqual([[["second", NEW]], false, NEW]);
+    expect([second.watch.state.get(), second.reloads(), first.watch.state.get(), first.reloads(), kept.value, kept.sets])
+      .toEqual(["ready", 1, "ready", 0, NEW, 1]);
+    expect(faults).toEqual([]);
+    first.watch.stop(); second.watch.stop();
+  });
+
+  // One window alone: the browser's own update check finds the worker before hera's next frame names the bundle.
+  it("oneWindowWhoseBrowserFoundTheWorkerFirstReloadsWhenTheBundleIsHeard", async () => {
+    const registration = new Registration();
+    const only = tab(registration, "only", () => clean);
+    await only.watch.heard(OWN);
+    await registration.installs(NEW);
+    expect([registration.told, registration.waits, only.watch.state.get(), only.reloads()]).toEqual([[], true, "current", 0]);
+    await only.watch.heard(NEW); await settle();
+    expect([registration.told, only.watch.state.get(), only.reloads(), kept.value]).toEqual([[["only", NEW]], "ready", 1, NEW]);
+    expect(faults).toEqual([]);
+    only.watch.stop();
   });
 });
 

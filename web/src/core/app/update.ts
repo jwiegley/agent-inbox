@@ -8,7 +8,9 @@
 // for that bundle. The page's own bundle makes the state `current`, and a
 // worker that waits is told to take over, with no reload: this page already
 // runs what hera serves, and the browser's other tabs learn of it by their
-// controller.
+// controller. That hearing is the one place a worker is told to take over
+// with no test of the tab: a worker that comes to wait while the state is
+// `current` waits until hera next names a bundle.
 //
 // Reloading by itself. A tab has nothing to lose when the stream's root is
 // in front with nothing over it, no sheet is open, no hold is running, no
@@ -43,11 +45,17 @@
 // it, which is what 7.8 asks of each anyway; a second tab that reads it
 // afterwards stays and reads `Update ready`.
 //
-// A worker of the page's own bundle. While the bundle heard last is the
-// page's own, a worker that comes to wait is told to take over at that
-// moment, with no reload, as one that already waits is when the bundle is
-// heard: left waiting, the old worker's shell would answer the next load
-// without a network.
+// A worker that comes to wait is the tab's own moment and nothing more,
+// whatever was heard last. The page cannot tell whose bundle a waiting
+// worker is of: every page has heard its own bundle after its first sync,
+// and the worker of a bundle hera began to serve since may come to wait
+// before this page hears of it, found by another window's look or by the
+// browser's own. Told to take over at its coming it would take every tab of
+// the browser with no test of what any has to lose, and leave no worker
+// waiting, so no moment, for the tab that hears of the bundle afterwards
+// (the residual round's E1, which withdrew X7's takeover at this moment).
+// While the state is `current` the moment's test reloads nothing and tells
+// the worker nothing.
 //
 // John's own Reload goes in any state and whatever the tab has to lose,
 // with one question first for what memory alone holds and a reload would
@@ -153,8 +161,6 @@ export class UpdateWatch {
   readonly #deps: UpdateDeps;
   // The bundle heard last that is not the page's own; null while the state is `current`.
   #heard: string | null = null;
-  // The bundle heard last is the page's own: a worker that comes to wait is told to take over.
-  #ownHeard = false;
   // What the question that stands asks about; null while none stands.
   #drop: ReloadDrop | null = null;
   // The bundle the worker was last asked to look for, or the test of a page without one was last made for.
@@ -173,15 +179,11 @@ export class UpdateWatch {
     this.#deps = deps;
     const { worker } = deps;
     if (worker === null) return;
+    // A worker's coming to wait and the controller's change are each the tab's own moment, and nothing else.
     const moment = (): void => {
       void this.#atAMoment();
     };
-    // A worker came to wait: one of the page's own bundle is told to take over, and nothing reloads.
-    const waits = (): void => {
-      if (this.#ownHeard) void this.#takeOver();
-      else moment();
-    };
-    this.#ends.push(worker.onWaiting(waits), worker.onControllerChange(moment));
+    this.#ends.push(worker.onWaiting(moment), worker.onControllerChange(moment));
   }
 
   // The bundle hera serves, from each sync and each health frame; null, or
@@ -195,13 +197,11 @@ export class UpdateWatch {
     const { ownBundle, worker } = this.#deps;
     if (bundle === ownBundle) {
       this.#heard = null;
-      this.#ownHeard = true;
       this.#set(this.state, "current");
       void this.#takeOver();
       return;
     }
     this.#heard = bundle;
-    this.#ownHeard = false;
     this.#set(this.state, "ready");
     if (this.#lookedFor === bundle) return;
     this.#lookedFor = bundle;
@@ -257,7 +257,6 @@ export class UpdateWatch {
   stop(): void {
     this.#stopped = true;
     this.#heard = null;
-    this.#ownHeard = false;
     for (const end of this.#ends.splice(0)) {
       try {
         end();

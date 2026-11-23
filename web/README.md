@@ -2012,7 +2012,7 @@ proof that the first bundle is served again.
 |---|---|---|
 | `updateReadyShowsAndReloadTakesTheNewBundle` | with Settings in front, the second bundle served and the page's next sync: the freshness line has `data-update="ready"` and reads `Update ready`, Settings offers `Reload` (`settings-reload`), the second bundle's worker waits with its cache beside the first's, each whole, and the page was not loaded again. Health offers the same (`health-reload`); pressed, the button is drawn waiting from the tap, the worker that waited becomes the active one, and only then is the page loaded: the second bundle's, live, `data-update="current"`, no Reload offered, a worker in control and none waiting, and the one cache `inbox-<second>` | all four |
 | `aTabOnTheStreamsRootReloadsByItself` | on `/stream` with no sheet, no Undo on the strip and an empty outbox, with no click: the page is the second bundle's, loaded again at `/stream`, on the second bundle's worker and cache alone, and the record `reloaded` of the store `marks`, which it did not keep before, names the second bundle | all four |
-| `aNewBundleIsWhatTheNextNavigationLoads` | Review Focus 1. With the page put away, so that it hears nothing, and the second bundle served: the first bundle's worker is the active one, its cache stands whole and the index it keeps is the first bundle's, read before the navigation; `goto("/history")` is that worker's to answer, and the page is the second bundle's at once. The second bundle's worker then installs and takes over with no load of the page, as it comes to wait or at the page's next sync: the one cache is the second's | all four |
+| `aNewBundleIsWhatTheNextNavigationLoads` | Review Focus 1. With the page put away, so that it hears nothing, and the second bundle served: `goto("/history")` is the first bundle's worker's to answer, and the page is the second bundle's at once, while that worker's cache stands whole and the index it keeps is the first bundle's, both read after the navigation. The second bundle's worker then installs and, at the page's next sync, takes over with no load of the page: the one cache is the second's | all four |
 | `theOtherTabKeepsItsDraftAndReadsUpdateReady` | section 11's two pages; Review Focus 2. Two pages of one profile: the first on Settings, the second with the Reply's sheet of `dev-menu`'s question open and `keep this draft` in it. The second bundle served, the first hears by its sync and the second by its stream alone, and neither is loaded again as the worker comes to wait. Reload in the first, drawn waiting from the tap: the first is the second bundle's. The second was not loaded again though its controller changed: its sheet is open with the draft, its line reads `Update ready`, and it is the first bundle's page. Then its own: the sheet cancelled, Settings, Reload; it is the second bundle's page, and the same item's Reply opens on `keep this draft` | all four |
 | `anAnswerWithinItsHoldKeepsTheTabFromReloading` | on `/stream` under a hold of 5 s: the digit 1 on the selected row of a poll declared for `dev-prose` answers A, and the strip reads `Answered A \u00B7 dev-prose` with Undo. The second bundle is served and heard inside the hold: its worker comes to wait while the strip still offers Undo, and the page is not loaded again. hera records the answer and the pane takes `> Keep`; the page is the page it was, the first bundle's, and reads `Update ready` | all four |
 | `reloadAsksBeforeItDropsAPositronDraft` | in `dev-positron`'s chat, opened from a declared question's menu, under a doubled hold of 10 s, with the update ready: a message is sent, and while hera holds it half of another is written. Reload in Health then shows `reload-ask` with `Reload and lose the Positron draft?` and `Reload`; Cancel closes it, the page is not loaded again and is the first bundle's, and the chat's composer, gone back to, holds the half-written text; Reload again asks again, and its confirmation loads the second bundle's page. The pane takes the message once its hold is over | desktop |
@@ -2059,53 +2059,50 @@ What the tests found of hera, of the engines and of the page:
   Reload (the fix wave's X7). No test stages either: it would need the old
   worker kept busy for 5 s, and nothing the fixture fleet serves is that
   slow (parked for W7 as `the takeover past its wait, staged in Chromium`).
-- **A worker that waits is told to take over only by a page that has
-  heard.** After the navigation of `aNewBundleIsWhatTheNextNavigationLoads`
-  the page is the second bundle's under the first bundle's worker, and the
-  second's installs a moment after the page's first sync and its stream's
-  first `health` frame, both of which found none waiting. As first built it
-  then waited until the page next heard hera name its bundle, the next sync
-  or the next change of hera's health, and until then a load with no network
-  was answered from the first bundle's cache, with the first bundle's shell.
-  Since the fix wave's X7 a page that has heard hera name its own bundle
-  tells a worker that comes to wait afterwards to take over at that moment,
-  with no load; the test still makes its sync, and takes either order (the
-  worker waits, or has taken over already). In WebKit that takeover came
-  before the test had read anything of the page that was loaded, the first
-  bundle's cache gone with it: the test read the cache after the
-  navigation, and failed there in `webkit-desktop` once X7 was in. It reads
-  the first worker's cache, and the index in it, before the navigation now,
-  and after it holds that the worker answered and the page is the second
-  bundle's (the wave's last slice).
-- **OPEN at the fix wave's end: a tab that has not yet heard of a new
-  bundle takes that bundle's worker over, and
-  `theOtherTabKeepsItsDraftAndReadsUpdateReady` fails by it in both desktop
-  projects.** Since X7 a tab whose last-heard bundle is its own tells a
-  worker that comes to wait to take over at once, taking it for a worker of
-  its own bundle. The watch cannot tell whose bundle a waiting worker is
-  of. In the two tabs' test the first tab hears of the second bundle by its
-  sync and has the registration look; the second tab has heard nothing yet,
-  its stream waking 15 s later at the latest, and the registration is the
-  browser's, so the worker's coming to wait is told to both. The second
-  tab posts `skipWaiting` (seen in `chromium-desktop` with the message
-  recorded in each tab: the second tab's one post 198 ms after the bundle
-  was served, its own line still reading `current`, and none of the first
-  tab's), the second bundle's worker takes over both tabs, the first
-  bundle's cache is deleted, and the test's step `a worker waits behind the
-  active one` times out after 30 s, the page not loaded again. The same in
-  `webkit-desktop`. Nothing of the test was loosened. What it means for
-  John: with two windows open at a deploy, or one window that the browser
-  itself has look for a new worker before hera's next health frame, the
-  new worker takes control at once and without the tab's test; no tab is
-  loaded again by that, so nothing typed is lost, and a tab that hears of
-  the bundle afterwards finds no worker waiting and no moment left, and
-  reads `Update ready` until John's Reload or its next load, where one with
-  nothing to lose would have reloaded by itself. The mend is in
-  `src/core/app/update.ts` and is the coordinator's to rule: the worker
-  asked which bundle it is of before it is told to take over; or the
-  takeover at a worker's coming to wait withdrawn, so that a worker of the
-  page's own bundle is taken over at the page's next `heard`, as before
-  X7; or the behaviour kept and the test's step made to take either order.
+- **A worker that waits is told to take over only by a page that hears.**
+  After the navigation of `aNewBundleIsWhatTheNextNavigationLoads` the page
+  is the second bundle's under the first bundle's worker, and the second's
+  installs a moment after the page's first sync and its stream's first
+  `health` frame, both of which found none waiting. It then waits until the
+  page next hears hera name its bundle, which is the next sync or the next
+  change of hera's health: the test makes that sync. Until then a load with
+  no network would be answered from the first bundle's cache, with the
+  first bundle's shell; with a network every load is the second's. The test
+  reads the first worker's cache, and the index in it, after the navigation,
+  while that worker is still the active one (Review Focus 1: the navigation
+  was answered with the network's index though the worker's own cache keeps
+  the first bundle's).
+- **A worker's coming to wait is a tab's own moment, and tells the worker
+  nothing.** The fix wave's X7 had a page whose last-heard bundle was its
+  own tell a worker that came to wait to take over at once, taking it for a
+  worker of its own bundle, so that the shell of the paragraph above would
+  not answer offline. The watch cannot tell whose bundle a waiting worker is
+  of, and every page has heard its own bundle after its first sync. The
+  wave's last slice met it in `theOtherTabKeepsItsDraftAndReadsUpdateReady`,
+  which failed at `a worker waits behind the active one` in both desktop
+  projects: the first tab hears of the second bundle by its sync and has
+  the registration look; the second tab has heard nothing yet, its stream
+  waking 15 s later at the latest, and the registration is the browser's,
+  so the worker's coming to wait is told to both. The second tab posted
+  `skipWaiting` (seen in `chromium-desktop` with the message recorded in
+  each tab: the second tab's one post 198 ms after the bundle was served,
+  its own line still reading `current`, and none of the first tab's), and
+  the second bundle's worker took over both tabs with no test of what
+  either had to lose; no tab was loaded again by it, but a tab that heard
+  of the bundle afterwards found no worker waiting and no moment left, and
+  read `Update ready` where one with nothing to lose would have reloaded by
+  itself. The residual round withdrew that takeover (its E1): a worker's
+  coming to wait is the tab's own test and nothing else, whatever the page
+  heard last, and a worker of the page's own bundle is told to take over
+  when the page next hears hera name that bundle, as first built. In
+  `test/core/app/update.test.ts` the cases of `two tabs over one
+  registration` hold it, and the two tabs' test passes unchanged. What is
+  left as built by it: a worker of the page's own bundle that comes to wait
+  after the page heard waits until hera is heard again, the paragraph
+  above. The way to close that without the over-reach, a takeover that
+  names the bundle it means and a worker that takes over only if it is of
+  that bundle, is not built (parked for W7 as `the takeover names its
+  bundle`).
 - **A Positron chat's draft is held off its screen only while a message of
   that chat is in its hold.** The plan's test reads: text in
   `dev-positron`'s composer, then Reload. Reload stands in Health and in
@@ -5012,13 +5009,13 @@ stays and spends nothing; and what it has to lose is asked once more as the
 very last step, in every branch, so that nothing but the reload follows the
 answer. A tab makes no load by itself under a takeover that has not come:
 where the worker still waits once the port's wait is over, the tab stays, its
-record unwritten, and the controller's change is its next moment. A worker of
-the page's own bundle that comes to wait is told to take over at once, with no
-reload. (The watch takes a worker for one of the page's own bundle where that
-bundle is the one it heard last: a tab that has not yet heard of a newer
-bundle so takes over the newer bundle's worker, which the wave's last slice
-found in the browser and which is open at the wave's end; above, "Updates with
-two bundles", and below, "What W5 leaves".) Every other tab reads `Update ready` and
+record unwritten, and the controller's change is its next moment. A worker's
+coming to wait is that moment and nothing more: the page cannot tell whose
+bundle a waiting worker is of, so while it has heard no other bundle than its
+own it tells the worker nothing, and a worker of the page's own bundle is told
+to take over, with no reload, when the page next hears hera name that bundle
+(the residual round's E1, which withdrew X7's takeover at the worker's coming;
+above, "Updates with two bundles"). Every other tab reads `Update ready` and
 waits for John's own Reload, in Health and in Settings, which goes whatever
 the tab has to lose and asks first for what memory alone holds and the reload
 would therefore drop: `Reload and lose the Positron draft?` while a Positron
@@ -5392,12 +5389,14 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
   windows over one store (X1). What the wave parked is in the lists below,
   each under the name its ruling gave it, and what it left to John in the
   list after them.
-- **OPEN at the wave's end, for the coordinator's ruling.** A tab that has
-  not yet heard of a new bundle takes that bundle's worker over as it comes
-  to wait, since X7; `theOtherTabKeepsItsDraftAndReadsUpdateReady` of
-  `e2e/update.spec.ts` fails by it in both desktop projects, with nothing of
-  the test loosened. What was seen, what it means for John and the three
-  ways to mend it are above ("Updates with two bundles").
+- **Mended in the residual round (E1).** Under X7 a tab that had not yet
+  heard of a new bundle took that bundle's worker over as it came to wait,
+  and `theOtherTabKeepsItsDraftAndReadsUpdateReady` of `e2e/update.spec.ts`
+  failed by it in both desktop projects. That takeover is withdrawn: a
+  worker's coming to wait is the tab's own moment again, and a worker of the
+  page's own bundle is taken over when the page next hears hera name that
+  bundle. What was seen and what holds now are above ("Updates with two
+  bundles").
 - **W5's first deploy** (the fix wave's X18; entered for John). Every open
   window of each browser is reloaded or closed once W5 is served: a window
   still running the earlier bundle signs without a journal row and has no
