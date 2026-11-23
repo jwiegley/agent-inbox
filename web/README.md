@@ -1552,9 +1552,19 @@ What the tests found of the page, of hera and of the engines:
 - **A hidden page keeps no history.** The page's purge empties the History
   with everything else hera served (the design, 7.3), so after `goOffline`,
   which hides the page and shows it again to end its stream, the History
-  holds no row, and no line of its own either until the minute's tick
-  (seen once, in Chromium: one row before, none and no line after, and the
-  row back within 5 s of `goOnline`). The
+  holds no row. As first built it then had no line of its own either until
+  the minute's tick (seen once, in Chromium: one row before, none and no
+  line after, and the row back within 5 s of `goOnline`). Since the fix
+  wave's X9 the History says so at once: hidden while live and shown again
+  with hera unreachable, it reads `Nothing to show while hera is
+  unreachable` with no rows, by the plan's rule for the model (nothing held
+  while hera is unheard), and not by its sentence that the rows stay under
+  `goOffline`, which cannot hold through a hide's purge. Back online that
+  line stands until the engine is live, and the rows return with the read
+  the showing owed, which is made at the stream's first `health` frame or at
+  the minute's tick (parked for W7 as `the History's owed read follows the
+  engine turning live`). The browser case of it is the fix wave's last
+  slice's (X20 a). The
   offline test loses hera as a phone that stays in front loses its network:
   every call is cut by a route, and the open stream, which a route reaches
   no more, is given up by the page once 45 s with no byte have passed, by
@@ -1563,13 +1573,18 @@ What the tests found of the page, of hera and of the engines:
   now before hera is heard again. Playwright's `context.setOffline(true)`
   ends no stream that is open: in Chromium a page stayed `Live` under it,
   its keepalives still arriving, for the 75 s it was watched.
-- **The History's own line follows the connection at the minute's tick.**
-  The session composes the History anew at the first tick of each minute
-  of the clock and when the health changes, and at no change of the
-  connection (`tick` and `connectionChanged` of `src/core/app/session.ts`):
-  the freshness line reads `Offline` at once, and the History's line, over
-  rows that stay, up to a minute later. The test moves the page's clock a
-  minute on.
+- **The History's own line follows the connection at once.** As first
+  built the session composed the History anew only at the first tick of
+  each minute of the clock and when the health changed, so the freshness
+  line read `Offline` at once and the History's line, over rows that stay,
+  up to a minute later, and the test moved the page's clock a minute on.
+  Since the fix wave's X9 the session tells the History at each change
+  between hera heard and not heard (`connectionChanged` of
+  `src/core/app/session.ts` and of `src/core/history/model.ts`), which
+  publishes its view and reads nothing: the line stands, or goes, at that
+  moment. The test's minute is taken out by the fix wave's last slice (X20
+  a), which stops the page's clock instead, so that no tick can draw the
+  line for it.
 - **Every test pairs a device of its own.** hera gives a device ten pages
   of the history at once and one more every six seconds
   (`gateway/agent_inbox/limits.py`). A showing reads up to five pages while
@@ -4589,6 +4604,25 @@ page's one confirmation, `Confirm: undo decision D-n.` Mark unread and the
 undo are held, undone and settled through the answer flow, as every other
 write is, and their buttons take nothing for the list's settle time after the
 rows moved. The list takes J, K, Return and O at every width.
+
+While hera cannot be heard no page is asked for: rows that are held stay
+under the connection's line, `Offline \u00B7 last synced {time}`, and with
+nothing held the History reads `Nothing to show while hera is unreachable`.
+That line follows the connection at once, at the change itself, by a path that
+publishes and reads nothing (the fix wave's X9). A History hidden while live
+and shown again offline therefore reads the unreachable line with no rows, the
+hide's purge having emptied it. Nor does the History ask hera for anything
+while the page may show no text: after the ten-minute idle purge the screen
+that is still in front stays empty until a key or a pointer, where it used to
+be read again at the next minute's tick with nobody there; John's return makes
+the read then, with no minute waited for. On a return ONLINE after a hide the
+unreachable line stands until the engine is live, and the owed read is made at
+the stream's first `health` frame, which the gateway sends as each stream
+opens, or at the minute's tick: going live reads nothing by itself. That last
+dependence is parked for W7 by name, `the History's owed read follows the
+engine turning live`, and pinned as built by
+`theOwedReadWaitsForTheStreamsHealthAfterLive` of
+`test/core/app/sessionApp.test.ts`.
 
 **Health, and the alarms** (`health/screen.ts`, `controls.ts`;
 `HealthScreen.tsx`, `Alarms.tsx`, `Reload.tsx`; C10.1, C10.2, S12.10; the

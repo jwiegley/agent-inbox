@@ -22,7 +22,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HISTORY_PAGE, HISTORY_PAGES_AT_ONCE, HISTORY_REREAD_MS, HistoryModel, HistoryRows, historyPlaces } from "../../../src/core/history/model";
 import type { HistoryView } from "../../../src/core/history/model";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
@@ -100,8 +100,8 @@ interface Bench {
   flow: AnswerFlow;
   timing: TimingLog;
   model: HistoryModel;
-  // What the model reads at each call: whether hera is heard, and the health.
-  knobs: { offline: boolean; health: Health | null };
+  // What the model reads at each call: whether hera is heard, the health, and whether the page may show text.
+  knobs: { offline: boolean; health: Health | null; mayRead: boolean };
   // What the model handed to `onFault`.
   faults: unknown[];
 }
@@ -111,7 +111,7 @@ interface Bench {
 // Angeles, hera heard and no health. The model's sleep is the clock's.
 async function bench(): Promise<Bench> {
   const f = new ScriptedFetch(), clock = new TestClock(T0), db = await openDb(new IDBFactory());
-  const knobs: Bench["knobs"] = { offline: false, health: null }, faults: unknown[] = [];
+  const knobs: Bench["knobs"] = { offline: false, health: null, mayRead: true }, faults: unknown[] = [];
   const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
@@ -120,7 +120,8 @@ async function bench(): Promise<Bench> {
   await flow.start();
   const timing = new TimingLog(db, clock.now);
   const model = new HistoryModel({ call: (endpoint) => flow.call(endpoint), flow, timing, corrected: async (itemId) => { await timing.corrected(itemId); },
-    health: () => knobs.health, offline: () => knobs.offline, offlineLine: () => OFFLINE_LINE, now: clock.now, sleep: clock.sleep, timeZone: LA,
+    health: () => knobs.health, offline: () => knobs.offline, mayRead: () => knobs.mayRead, offlineLine: () => OFFLINE_LINE, now: clock.now, sleep: clock.sleep,
+    timeZone: LA,
     onFault: (error) => { faults.push(error); } });
   return { f, clock, db, flow, timing, model, knobs, faults };
 }
@@ -273,6 +274,64 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     expect([ids(b), view(b).line, reads(b).length]).toEqual([[ANSWERED, DECISION, READ], OFFLINE_LINE, 1]);
     await b.model.more();
     expect(reads(b)).toHaveLength(1);
+  });
+
+  // The fix wave's X9 (S5): the line follows the connection at the moment
+  // it changes, by a path that publishes and reads nothing, neither a page
+  // nor the day's times: going live reads nothing by itself (Task 22's pin).
+  it("connectionChangedPublishesAndReadsNothing", async () => {
+    const b = await shown();
+    const times = vi.spyOn(b.timing, "todayAnswerDurationsMs");
+    b.knobs.offline = true;
+    expect(view(b).line).toBeNull();
+    b.model.connectionChanged();
+    expect([ids(b), view(b).line, reads(b).length, times.mock.calls.length]).toEqual([[ANSWERED, DECISION, READ], OFFLINE_LINE, 1, 0]);
+    b.knobs.offline = false;
+    b.model.connectionChanged();
+    await settle();
+    expect([ids(b), view(b).line, reads(b).length, times.mock.calls.length]).toEqual([[ANSWERED, DECISION, READ], null, 1, 0]);
+    // With nothing held it says so, and the read such a showing owes is still not made by the connection's change: `refresh()` makes it.
+    const empty = await bench();
+    empty.f.on("GET", HISTORY, THREE());
+    empty.knobs.offline = true;
+    await empty.model.show();
+    empty.knobs.offline = false;
+    expect(view(empty).line).toBe(UNREACHABLE);
+    empty.model.connectionChanged();
+    await settle();
+    expect([view(empty).line, view(empty).days, reads(empty)]).toEqual([null, [], []]);
+    empty.model.refresh();
+    await settle();
+    expect([ids(empty), reads(empty).length]).toEqual([[ANSWERED, DECISION, READ], 1]);
+  });
+
+  // The fix wave's X9 (m41): while the page may show no text, hidden or
+  // idle past its purge, the History asks hera for nothing: the read is
+  // owed, and is made at the first `refresh()` once it may.
+  it("aModelThatMayNotReadLeavesTheReadOwed", async () => {
+    const b = await bench();
+    b.f.on("GET", HISTORY, THREE());
+    b.knobs.mayRead = false;
+    await b.model.show();
+    b.model.refresh();
+    await settle();
+    // No line either: hera is heard, and it is the page that may not read.
+    expect([reads(b), view(b).days, view(b).line, view(b).loading]).toEqual([[], [], null, false]);
+    b.knobs.mayRead = true;
+    b.model.refresh();
+    await settle();
+    expect([ids(b), reads(b).length]).toEqual([[ANSWERED, DECISION, READ], 1]);
+    // A purge with the screen still shown: the read is owed again, and waits in the same way.
+    b.knobs.mayRead = false;
+    b.model.forget();
+    b.model.refresh();
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect([view(b).days, reads(b).length]).toEqual([[], 1]);
+    b.knobs.mayRead = true;
+    b.model.refresh();
+    await settle();
+    expect([ids(b), reads(b).length]).toEqual([[ANSWERED, DECISION, READ], 2]);
   });
 
   it("markUnreadAndTheDecisionsUndoGoThroughTheFlow", async () => {

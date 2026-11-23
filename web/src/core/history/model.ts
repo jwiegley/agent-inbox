@@ -64,9 +64,16 @@
 //
 // While hera cannot be heard (`offline()`), no page is asked for: with
 // nothing held the line says so, and with rows the rows stay under the
-// connection's line. The read such a showing owed, and one that got no
-// answer, is made at the next `refresh()` that finds hera heard and the
-// screen still shown.
+// connection's line. That line follows the connection at the moment it
+// changes: the session tells the model (`connectionChanged`), which
+// publishes its view and reads nothing. Nor is a page asked for by a
+// showing while the page may show no text (`mayRead()` false: it is hidden,
+// or idle past its purge, and nobody is there to read hera's rows). The read
+// such a showing owed, and one that got no answer, is made at the next
+// `refresh()` that finds hera heard, the page allowed to show text and the
+// screen still shown: at John's return, at a change that carries a health,
+// or at the minute's tick. `more()` is John's own act, and asks whatever
+// `mayRead()` says.
 import type { AnswerFlow, CallResult, FlowResult } from "../item/answerFlow";
 import * as L from "../lines";
 import { history } from "../net/endpoints";
@@ -131,6 +138,9 @@ export interface HistoryView {
 //   to an item, which is what a decision undone is (S5.6).
 // - health: the health as last served, null before any.
 // - offline: whether hera cannot be heard now.
+// - mayRead: whether the page may show text now, and so ask hera for rows
+//   by itself: not while it is hidden, nor from an idle purge until John's
+//   next input.
 // - offlineLine: the connection's line (C11.7), for a call that got no
 //   answer that could be read.
 // - now: the device's clock, in milliseconds.
@@ -146,6 +156,7 @@ export interface HistoryDeps {
   corrected: (itemId: string) => Promise<void>;
   health: () => Health | null;
   offline: () => boolean;
+  mayRead: () => boolean;
   offlineLine: () => string;
   now: () => number;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -209,7 +220,9 @@ export class HistoryModel {
   #onTheirWay = 0;
   // The line of the last read of the pages that failed; null after one that was kept.
   #readLine: string | null = null;
-  // A showing's read was not made, hera being unheard, or got no answer: `refresh()` makes it once hera is heard.
+  // A showing's read was not made, hera being unheard or the page allowed
+  // no text, or got no answer: `refresh()` makes it once hera is heard and
+  // the page may show text.
   #owed = false;
   // Ends the wait of a read hera refused with a 429; null when none waits.
   #paced: AbortController | null = null;
@@ -330,13 +343,22 @@ export class HistoryModel {
     await this.#read(this.#next, 1, false);
   }
 
-  // The clock moved a minute on, or the health changed: the days are titled
-  // and the lines composed anew, the day's median is read again, and the
-  // read a showing owed is made, as the head of this file has it.
+  // The clock moved a minute on, the health changed, or the page may show
+  // text again: the days are titled and the lines composed anew, the day's
+  // median is read again, and the read a showing owed is made, as the head
+  // of this file has it: only while hera is heard and the page may show text.
   refresh(): void {
     this.#publish();
     void this.#readDurations();
-    if (this.#shown && this.#owed && this.#reading === null && !this.#deps.offline()) void this.#read(null, HISTORY_PAGES_AT_ONCE, false);
+    if (this.#shown && this.#owed && this.#reading === null && !this.#deps.offline() && this.#deps.mayRead()) void this.#read(null, HISTORY_PAGES_AT_ONCE, false);
+  }
+
+  // hera is heard no longer, or heard anew: the view is published, so that
+  // the connection's line stands, or goes, at that moment. Nothing is read:
+  // no page, and none of the day's times. The read a showing owed stays owed
+  // until the next `refresh()`.
+  connectionChanged(): void {
+    this.#publish();
   }
 
   // Drops everything held, at once and with nothing awaited: the items, the
@@ -344,7 +366,8 @@ export class HistoryModel {
   // times, the pause of a search and the wait of a refused read. The session
   // calls it at every purge and at its close. Recently Answered stays as
   // John set it, and a screen that is still shown is read again at the next
-  // `refresh()`. A read that is on its way keeps nothing when it arrives.
+  // `refresh()` while the page may show text. A read that is on its way
+  // keeps nothing when it arrives.
   //
   // The model's own fields go first and the view is set after them, guarded:
   // a listener that throws stops nothing of it.
@@ -455,9 +478,9 @@ export class HistoryModel {
   // A showing's read, when one is due: nothing has been read since the last
   // purge, nothing is held, a read is owed, 60 s have passed since the last
   // one began, or the clock was set back behind it. While hera cannot be
-  // heard no page is asked for, and the read is owed. A showing that meets a
-  // read on its way waits for it and asks for no other, unless a purge came
-  // meanwhile.
+  // heard, or the page may show no text, no page is asked for, and the read
+  // is owed. A showing that meets a read on its way waits for it and asks
+  // for no other, unless a purge came meanwhile.
   async #readDue(): Promise<void> {
     const reading = this.#reading;
     if (reading !== null) {
@@ -465,7 +488,7 @@ export class HistoryModel {
       await reading;
       if (this.#epoch === epoch || this.#reading !== null) return;
     }
-    if (this.#deps.offline()) {
+    if (this.#deps.offline() || !this.#deps.mayRead()) {
       this.#owed = true;
       this.#publish();
       return;

@@ -859,6 +859,96 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     expect(b.session.history.view.get().footer).toBe(L.reconciliation(143, 142, 1));
   });
 
+  // The fix wave's X9 (S5, m4, m18, m41), on the real session. The S5
+  // refuter's probe cases A and B, and the kept-and-pushed seat's measure.
+  it("theHistorysLineFollowsTheConnectionAtOnce", async () => {
+    const b = await following({ timeZone: LA });
+    b.f.on("GET", "/v1/history", historyPage([answered()]));
+    await b.session.history.show();
+    expect([days(b), b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history").length]).toEqual([[["Today", [POLL, ANSWERED]]], null, 1]);
+    const at = b.clock.now();
+    // hera is lost: the rows stand under the connection's line, with no clock moved and nothing asked.
+    b.session.connectionChanged("backoff", CONNECTION);
+    expect([days(b), b.session.history.view.get().line, b.clock.now() - at, sentTo(b.f, "GET", "/v1/history").length])
+      .toEqual([[["Today", [POLL, ANSWERED]]], b.session.offlineLine(), 0, 1]);
+    expect(b.session.history.view.get().line).toBe("Offline \u00B7 last synced 14:20");
+    // A change between two states that are not live publishes nothing anew; and heard again, the line goes at once, with no read.
+    const drawn = b.session.history.view.get();
+    b.session.connectionChanged("syncing", CONNECTION);
+    expect(b.session.history.view.get()).toBe(drawn);
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect([days(b), b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history").length]).toEqual([[["Today", [POLL, ANSWERED]]], null, 1]);
+  });
+
+  it("aHistoryPurgedWhileLiveSaysNothingToShowOnceHeraIsLost", async () => {
+    const b = await following({ timeZone: LA });
+    b.f.on("GET", "/v1/history", historyPage([answered()]));
+    await b.session.history.show();
+    // The page is hidden while the engine still reads live, as the app tells the session first: the purge empties the History, with no line.
+    b.session.setVisible(false);
+    expect([days(b), b.session.history.view.get().line]).toEqual([[], null]);
+    // The engine follows, and hera is not heard: the History says so at once.
+    b.session.connectionChanged("hidden", CONNECTION);
+    expect([days(b), b.session.history.view.get().line]).toEqual([[], L.nothingToShowWhileUnreachable]);
+    // Shown again with hera unreachable: no rows, the same line, and nothing asked of hera.
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    b.session.connectionChanged("backoff", CONNECTION);
+    await settle();
+    expect([days(b), b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history").length]).toEqual([[], L.nothingToShowWhileUnreachable, 1]);
+  });
+
+  it("afterAnIdlePurgeTheHistoryIsNotReadUntilJohnReturns", async () => {
+    const b = await following({ timeZone: LA });
+    b.f.on("GET", "/v1/history", historyPage([answered()]));
+    await b.session.history.show();
+    const ticks = async (count: number): Promise<void> => {
+      for (let tick = 0; tick < count; tick += 1) {
+        await b.clock.advance(1_000);
+        b.session.tick(b.clock.now());
+      }
+      await settle();
+    };
+    // Ten minutes with no key and no pointer: the idle purge empties the History, which is still in front.
+    await ticks(601);
+    expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length]).toEqual([false, [], 1]);
+    // Two more minutes of nobody there: nothing is read back onto the unattended screen.
+    await ticks(120);
+    expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length]).toEqual([false, [], 1]);
+    // John's first key or pointer: the owed read is made then, with no minute waited for, and hera's page is back.
+    const at = b.clock.now();
+    b.session.inputNoted();
+    await settle();
+    expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length, b.clock.now() - at]).toEqual([true, [["Today", [POLL]]], 2, 0]);
+  });
+
+  // AS BUILT, and parked for W7 by name: `the History's owed read follows
+  // the engine turning live`. In the engine's real order, a sync page's
+  // change with its health comes while the state is still `syncing`, and
+  // `live` follows it: going live publishes the line and reads nothing
+  // (Task 22's pin), so the read a showing owed is made at the stream's first
+  // `health` frame, which the gateway sends as each stream opens and C2.4
+  // does not promise, or at the minute's tick.
+  it("theOwedReadWaitsForTheStreamsHealthAfterLive", async () => {
+    const b = await bench({ timeZone: LA });
+    b.f.on("GET", "/v1/history", historyPage([answered()]));
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    await b.session.history.show();
+    expect([b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history")]).toEqual([L.nothingToShowWhileUnreachable, []]);
+    await b.session.changed(pageOf(STREAM));
+    await settle();
+    expect(sentTo(b.f, "GET", "/v1/history")).toEqual([]);
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    // Live, the unreachable line gone, and the read still owed: what left the stream in that sync is shown, hera's pages are not.
+    expect([b.session.history.view.get().line, days(b), sentTo(b.f, "GET", "/v1/history")]).toEqual([null, [["Today", [ANSWERED]]], []]);
+    await b.session.changed(change({ health: HEALTH }));
+    await settle();
+    expect([sentTo(b.f, "GET", "/v1/history").map((request) => request.query), days(b)]).toEqual([["limit=100"], [["Today", [POLL, ANSWERED]]]]);
+  });
+
   it("theHistoryIsComposedAnewOnceForEachMinuteOfTheClock", async () => {
     const b = await following();
     await b.session.changed(frame(answered()));

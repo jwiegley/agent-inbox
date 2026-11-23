@@ -485,6 +485,8 @@ export class InboxSession {
       health: () => this.#health,
       // Offline is every state of the engine but `live`.
       offline: () => this.#state !== "live",
+      // While the page may show text: not hidden, nor idle past its purge, so that nothing is read onto a screen nobody is at.
+      mayRead: () => this.#mayHoldText(),
       offlineLine: () => this.offlineLine(),
       now: this.#now, sleep: this.sleep, timeZone: deps.timeZone,
       onFault: this.#fault,
@@ -599,13 +601,20 @@ export class InboxSession {
   // either. Hera is heard only while the state is `live`, and each time it
   // becomes so the outbox's due answers go, and the fleet reads its snapshot
   // again while a fleet view is shown (C2.4). The connection is kept for the
-  // line of a call that got no answer (`offlineLine`).
+  // line of a call that got no answer (`offlineLine`). Each time hera is
+  // lost or heard anew the history publishes its view, so that its own
+  // connection line stands or goes at that moment; it reads nothing then
+  // (the read a showing owed waits for a health or the minute, `changed`
+  // and `tick`).
   connectionChanged(state: SyncState["name"], connection: Connection): void {
     const was = this.#state;
     this.#state = state;
     this.#connection = connection;
     // hera is heard no longer, or heard anew: an event may have been missed between, so no copy read before is hera's item for sure.
-    if ((state === "live") !== (was === "live")) this.#reads.forget();
+    if ((state === "live") !== (was === "live")) {
+      this.#reads.forget();
+      this.#guarded(() => this.history.connectionChanged());
+    }
     if (state !== "live" || was === "live") return;
     this.#flush();
     void this.fleet.reconnected().catch(this.#fault);
@@ -1083,7 +1092,8 @@ export class InboxSession {
   // The history and the router review are emptied with it, of everything
   // hera served for them and of the words John typed into the history's
   // search (the design, 7.3): a History that is still shown is read again at
-  // its next refresh. A listener of the fleet's, of a pane's, of the
+  // its next refresh while the page may show text, so at John's return and
+  // not before. A listener of the fleet's, of a pane's, of the
   // history's or of the review's that throws stops nothing of it.
   purge(): void {
     this.#guarded(() => this.fleet.forget());
@@ -1207,14 +1217,18 @@ export class InboxSession {
   // wherever the page's visibility or its idle spell changed, and at the
   // close. Each time it turns true, the fleet reads its snapshot again while
   // a fleet view is shown (C2.4: the page came to the front, or John touched
-  // an idle one), and the Positron chats that a screen shows are read again:
-  // a model kept for its hold alone reads nothing until a screen takes it.
+  // an idle one), the history makes the read its showing owed, as it does
+  // after the purge that emptied it while John was away (while hera is
+  // heard: `refresh`), and the Positron chats that a screen shows are read
+  // again: a model kept for its hold alone reads nothing until a screen
+  // takes it.
   #tellShows(): void {
     const shows = this.#mayHoldText();
     if (shows === this.shows.get()) return;
     this.#guarded(() => this.shows.set(shows));
     if (!shows) return;
     void this.fleet.cameToFront().catch(this.#fault);
+    this.#guarded(() => this.history.refresh());
     for (const open of [...this.#chats.values()]) {
       if (open.screens > 0 && open.model.chat.positron) void open.model.load().catch((error: unknown) => this.#fault(error));
     }
