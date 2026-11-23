@@ -457,7 +457,8 @@ subject is the worker itself asks for a context that allows it, by the
 fixtures' option `pageWorker`, at the top of its file:
 `test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
 `e2e/spikes/s4-policy.spec.ts`, `e2e/look.spec.ts`, one test of which
-counts the worker's cache, and `e2e/harness-app.spec.ts` do. The reason is WebKit's: it hands the requests
+counts the worker's cache, `e2e/harness-app.spec.ts`, `e2e/install.spec.ts`,
+`e2e/offline.spec.ts` and `e2e/worker.spec.ts` do. The reason is WebKit's: it hands the requests
 of a page that a worker controls to no `page.route`, as it did even while
 the worker listened for no fetch, so a refusal staged, a sample served or an
 answer held would silently not happen there. Under `block` Playwright answers the page's
@@ -1727,6 +1728,109 @@ What the tests found of the page and of the engines:
   served bundle as it was, and the worker's profile under the hold of 5 s
   that the held key's test sets, as every spec that undoes there does. A
   phone project types nothing and pairs nothing.
+
+**The installed app, the worker's rules and the app with no network**
+(`e2e/install.spec.ts`, `e2e/worker.spec.ts`, `e2e/offline.spec.ts`; the
+design's 9.1, 9.2, 7.4 and 7.5; Review Focus 1). Eight tests against the
+fixture fleet, each on a page that its service worker controls: seven in the
+four projects, and one in the two Chromium projects. Every test of the
+worker and of the app offline runs in WebKit as in Chromium: WebKit
+registers the worker (below, "Spikes", S4), so nothing of them is left to
+the Chromium projects. `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e --
+e2e/install.spec.ts e2e/worker.spec.ts e2e/offline.spec.ts --project=<name>`
+runs the three files for one project, in about a minute.
+`nothingIsWrittenOutsideTheOneDatabase` of `e2e/policy.spec.ts` holds the
+worker's cache to the same paths as the first test of `e2e/worker.spec.ts`,
+since the harness's task changed it (row N14 of the phase's plan).
+
+| Test | What it holds | Projects |
+|---|---|---|
+| `chromiumFindsNothingAgainstInstalling` (install) | the whole Chromium's own reading of installability (the DevTools' `Page.getInstallabilityErrors`): of `/build.json`, which links no manifest, it says `no-manifest`; of the client's page at `/stream`, in a browser that was never paired, under its worker, it holds nothing. Nothing is thrown in that page, and nothing is refused it but the browser's own request for `/favicon.ico` | the Chromium projects |
+| `theWorkersCacheIsTheBuildsFilesAndTheIndex` (worker) | the origin has one cache, `inbox-<bundle>`, whose paths are the files of the served `build.json` and `/index.html`, and nothing else: the list holds the manifest, the four icons, a script and a sheet, and no path under `/v1`, neither `/sw.js` nor `/build.json` | all four |
+| `anApiCallIsNeverServedFromTheCache` | Review Focus 1. On a device of the test's own, from a reload on: the sync and the stream, the History's page and a search (`GET /v1/history?q=zebra&limit=200`), the review's read, the Fleet's, Settings' `GET /v1/push` where the browser has web push, and the answer to a declared poll, each answered by hera, the reads 200 every time and the answer 202 (`watch`); the search's own answer is the network's by the engine's word; no answer under `/v1/` came from a worker (`apiFromWorker`); and the cache is path for path what it was before, with none under `/v1` | all four |
+| `theBuildsFilesComeFromTheWorker` | after a reload, with each file then asked for by the page itself: the load's own answer is the worker's; no answer for a file of the build came from the network, and the page's own request for each was answered by the worker; in Chromium so was every request of the load. `/sw.js` and `/build.json`, asked for by the page, were answered by the network and by no worker | all four |
+| `nothingOfTheKeyOrTheDatabaseIsInTheCache` | every cached response is read as text: none holds the device's id, its key's public point as the store keeps it, its fingerprint as Health shows it, or the id of an item that the stream draws or the cache store keeps. The same search finds the bundle's id in `/index.html`, and nowhere else | all four |
+| `theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase` (offline) | a page put away and then opened with no network at all: the page is the run's bundle, `data-phase="paired"`, the line begins `Offline \u00B7 last synced`, the rows are the rows it had, id for id and in their order, and no end-of-stream line shows. Option 1 of `dev-menu`'s menu, tapped then: the bar reads `Offline: sends within 10 min of reconnecting`, the strip `Queued: sends when hera answers`, the outbox keeps the answer, the row is marked `queued`, and nothing was sent. The network back: the page is live, hera answers the one `POST` 202, the pane takes the option, and the outbox is empty | all four |
+| `whatEachScreenShowsOffline` | with no network, after a reload: the History, no row and `Nothing to show while hera is unreachable`; Health, `Offline \u00B7 last synced` whole, `as of` the time of the snapshot that the cache store keeps, that snapshot's sections, and this device with its id, its key, its storage line and the bundle; the review, a line that begins `Offline` and no commit; Settings, each of its parts, the device's own row and its storage line, and web push with its switch disabled under a line that begins `Offline` where the browser has web push, and no block elsewhere; the Fleet, `Nothing to show while hera is unreachable`; `/item/<tag>` of an item of the cache, loaded with no network, that item; and `/item/0000000000000000`, the stream at `/stream` with `Offline: that item opens when hera answers.` | all four |
+| `theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt` | with `zebra` in the History's search and hera asked for it once: the page hidden, the cover stands over the History; shown again, the field is empty, no search stands, the History has asked for its page again and for no search, and nothing the page keeps (`dump`) holds the word. The cover stands over Health, over the review and over Settings in the same way | all four |
+
+What the tests found of the engines, of the page and of hera:
+
+- **The verdict on installing is the whole browser's, which the fixtures'
+  Chromium is not.** Playwright runs `headless: true` in its headless shell,
+  whose DevTools answer `Page.getInstallabilityErrors` with an empty list
+  for any page, `/build.json` among them: the check lives in the browser's
+  own layer, which the shell lacks. An empty list there would have held
+  nothing. nixpkgs' browsers hold the whole Chromium beside the shell
+  (`chromium-<revision>` beside `chromium_headless_shell-<revision>`), and
+  Playwright launches it by the channel `chromium`, headless still: seen on
+  hera with Playwright 1.64.1, Chromium 156.0.8078.4, the process registers
+  as `BackgroundOnly` (`lsappinfo`), with no window and no icon in the Dock.
+  The install test launches a context of its own with it, on a profile
+  under the run's state directory, which it removes; no other test does. No
+  error of the reading named the browser's mode, so none is left out.
+- **A whole browser asks for `/favicon.ico`, and hera answers 401.** The
+  index links the manifest and the touch icon and no icon of the tab, so a
+  tab of Chromium asks for `/favicon.ico` at each load, the gateway answers
+  it 401, as it answers every path it does not serve, and the browser
+  writes its line for a 401 to the console. Neither the headless
+  shell nor Playwright's WebKit asks for it, so no other spec meets it. It
+  breaks nothing; whether the gateway should serve an icon there, or the
+  index name one, is the coordinator's to say. Playwright reports no
+  request for a tab's icon, so the install test reads each answer that
+  refuses from the DevTools' own `Network.responseReceived`, and takes
+  exactly that request, and the browser's line for it, out of what it
+  holds its page to.
+- **Playwright reports the requests of a controlled page in both engines.**
+  WebKit hands them to no route (above, "No service worker over a test's
+  page"), but the context's `request` and `response` events come for each,
+  with `fromServiceWorker` as the engine has it: `watch` and
+  `apiFromWorker` read a page under its worker in WebKit as in Chromium.
+- **WebKit gives a load its script and its sheet from its own memory.**
+  On a reload under the worker, WebKit answers `/assets/*.js` and
+  `/assets/*.css` from its memory of the load before: Playwright reports an
+  answer with `fromServiceWorker` false, no server's address and no
+  request sent. Chromium asks its worker each time. So the test of the
+  build's files holds what is the rule's in both: no such answer names a
+  server (`serverAddr()` is null for the worker's and for the engine's own,
+  and the gateway's address for the network's), and the page's own `fetch`
+  of each file is the worker's.
+- **A page is put away before its network goes.** `context.setOffline`
+  ends no stream that is open (above, "The History's run"), so a row could
+  still come between the reading of the rows and the load with no network.
+  The offline test tells the page that it is hidden first, which ends its
+  stream, reads the rows then, and only then takes the network: what the
+  load draws is held to those rows exactly.
+- **Offline, Health is the last sync's.** The `health` frames of the stream
+  are never stored (C2.4), so a page loaded with no network shows the
+  snapshot of its last sync: the test holds `as of` to the `at` of the
+  record `health` of the store `cache`, read in the page's own zone.
+- **Web push in a headless Chromium, offline.** Its permission reads
+  `denied`, and with hera heard Settings says that web push is blocked
+  (above, "Web push with no push service"). With hera not heard the page
+  cannot learn hera's side: the block reads the connection's line, under a
+  switch that is disabled (`data-view="unknown"`). A WebKit profile of the
+  fixtures has no `PushManager` and draws no block, online or off.
+- **Each test of the worker was seen to fail against a worker that breaks
+  its rule**, in `chromium-desktop`, with the change planted in the sources
+  and taken out again: a worker that answers `GET /v1/fleet` itself failed
+  `anApiCallIsNeverServedFromTheCache` (in `webkit-desktop` too), one that
+  leaves `/assets/*` to the network `theBuildsFilesComeFromTheWorker` (in
+  both), and one that keeps the last sync "for speed" failed the cache's
+  test by the path `/v1/sync` and the key's test by the device's id and the
+  fingerprint found in it. A worker with no cached index to fall back on
+  failed the two offline loads, and a History that kept its typed words
+  through a purge the cover's test.
+- **What the files type and leave, in a project.** Two typed operations,
+  on two devices of their own: `> Keep` in `dev-prose`'s pane, the answer
+  to the poll that the worker's test declares, awaited by `typedOnce`; and
+  option 1 of `dev-menu`'s menu, given offline and sent once, which the
+  pane takes (`paneHolds`). Four devices paired and revoked with their
+  profiles, one in the worker's file and three in the offline one; the
+  install test pairs none. They leave `dev-menu` at its prompt with no
+  card, no declared question standing, the served bundle and `web/dist` as
+  they were, and the worker's profile with its worker, its cache and its
+  settings as they found them.
 
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
 `e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
