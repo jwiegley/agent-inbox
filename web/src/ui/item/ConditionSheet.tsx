@@ -12,6 +12,14 @@
 // Ctrl-Return send, from anywhere in the sheet, on a letter as in the field,
 // by the page's one key listener (ui/keys.ts); Escape and Cancel close the
 // sheet.
+//
+// The field can hold a Positron item's typed words, which are never
+// written to a store (J40): it says `autocomplete="off"`, so that the
+// browser keeps nothing of it either with the entry it saves for a tab's
+// restore (W5's fix wave, X16). Its spell checking and its capitals stay the
+// browser's, since John writes sentences here. NOT MEASURED: this rests on
+// the engines' rule that a control whose autocomplete is off is left out of
+// the saved form state; the measurement is parked for W7.
 import type { VNode } from "preact";
 import type { ConditionSheet as Condition } from "../../core/item/sheets";
 import * as L from "../../core/lines";
@@ -70,7 +78,7 @@ export function ConditionSheet({ sheet, question, options, opener, onSend, onCan
         </ul>
         <div class="item-sheet-field">
           <label class="field-label" for="sheet-text-condition">{L.condition}</label>
-          <textarea class="field" id="sheet-text-condition" data-testid="sheet-text" rows={2} value={state.text} readOnly={state.sending}
+          <textarea class="field" id="sheet-text-condition" data-testid="sheet-text" autocomplete="off" rows={2} value={state.text} readOnly={state.sending}
             aria-invalid={state.line !== null ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
           {state.line !== null && <p class="field-status" data-tone="danger" role="status" data-testid="sheet-line">{state.line}</p>}
         </div>

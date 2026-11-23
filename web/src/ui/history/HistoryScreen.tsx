@@ -105,11 +105,19 @@ function flag(on: boolean): "true" | undefined {
 // later page of a search did not come; the control for the page after; and
 // the footer. Its root hears a pointer over the rows and a focus that comes
 // into the list. A function of its props, which calls no hook.
+//
+// The search's field: The browser is told to keep, complete and check nothing of
+// the words (W5's fix wave, X16): they are the model's and the signed
+// request's query and nowhere else, and without `autocomplete="off"` an
+// engine may save a field's value with the entry it keeps for a tab's
+// restore, which no purge of the page reaches. NOT MEASURED: this rests on
+// the engines' rule that a control whose autocomplete is off is left out of
+// the saved form state; the measurement is parked for W7.
 export function HistoryList({ screen, selected, timeZone, waits, root, more, question, onTyped, onRecent, onMore, onOpen, onAct, onPointer, onFocusIn }: HistoryListProps): VNode {
   return (
     <div class="history" data-testid="history" data-searching={flag(screen.searching)} ref={root} onPointerDown={onPointer} onPointerMove={onPointer} onFocusIn={onFocusIn}>
       <div class="history-tools">
-        <input type="search" class="field" data-testid="history-search" aria-label={L.search} placeholder={L.search} value={screen.typed}
+        <input type="search" class="field" data-testid="history-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocapitalize="off" spellcheck={false} value={screen.typed}
           onInput={(event) => onTyped(event.currentTarget.value)} />
         <div class="seg">
           <Button testid="history-recent" pressed={screen.recent} onClick={() => onRecent(!screen.recent)}>{L.recentlyAnswered}</Button>
@@ -178,7 +186,7 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push, ke
 
   // The rows' writes with their stillness, the selected row, and the
   // question asked before `D-n undo`. A session's own, as the history is.
-  const writes = useMemo(() => new HistoryWrites(now), [session, now]);
+  const writes = useMemo(() => new HistoryWrites(now, (error) => session.fault(error)), [session, now]);
   const selection = useMemo(() => new HistorySelection(), [session]);
   const undo = useMemo(() => new UndoAsked<HTMLElement>(session.purges, now, (error) => session.fault(error)), [session, now]);
   useEffect(() => () => undo.gone(), [undo]);

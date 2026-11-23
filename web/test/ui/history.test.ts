@@ -198,6 +198,9 @@ describe("the History's list (S5.4; section 8)", () => {
     const { nodes, noted } = listOf(viewOf([], { typed: " nix", search: { type: "asking" } }));
     const field = byTestId(nodes, "history-search");
     expect([field.tag, field.props.type, field.props.class, field.props["aria-label"], field.props.placeholder, field.props.value]).toEqual(["input", "search", "field", "Search", "Search", " nix"]);
+    // The browser is told to keep, complete and check nothing of the words (W5's fix wave, X16), as the palette's field and the pairing's are:
+    // without it an engine may save the field's value with the entry it keeps for a tab's restore, beyond the page's own stores and every purge.
+    expect([field.props.autocomplete, field.props.autocapitalize, field.props.spellcheck]).toEqual(["off", "off", false]);
     (field.props.onInput as (event: unknown) => void)({ currentTarget: { value: " nix-" } });
     expect(noted.typed).toEqual([" nix-"]);
     // John's words are in the field's value and nowhere else on the page: no other element, and no other attribute, holds them.
@@ -388,7 +391,7 @@ describe("the History's screen: its wiring", () => {
   });
 
   it("everyRecordIsKeyedOnTheSessionAndTheQuestionIsLetGoWithTheScreen", () => {
-    expect(screen).toContain("const writes = useMemo(() => new HistoryWrites(now), [session, now]);");
+    expect(screen).toContain("const writes = useMemo(() => new HistoryWrites(now, (error) => session.fault(error)), [session, now]);");
     expect(screen).toContain("const selection = useMemo(() => new HistorySelection(), [session]);");
     expect(screen).toContain("const undo = useMemo(() => new UndoAsked<HTMLElement>(session.purges, now, (error) => session.fault(error)), [session, now]);");
     expect(screen).toContain("useEffect(() => () => undo.gone(), [undo]);");

@@ -246,7 +246,10 @@ export interface PointerSeen { x: number; y: number; type: string; down: boolean
 // while either holds them (`waits`). The screen tells this record of each
 // drawing (`drew`) and of the pointer over its list (`pointer`), and draws
 // again when `busy` changes and once the first wait that runs has had its
-// time (`waitsFor`).
+// time (`waitsFor`). A write that rejects and a listener of `busy` that
+// throws stop nothing, as with the alarms' acknowledgements (AlarmAcks of
+// health/controls.ts): each is handed to `onFault`, the row's wait ends, and
+// no id is left in `busy` with no write begun.
 export class HistoryWrites {
   // The rows as last drawn, and the list's stillness.
   readonly rows: HistoryRows;
@@ -254,10 +257,14 @@ export class HistoryWrites {
   readonly busy = new Cell<ReadonlySet<string>>(new Set<string>());
 
   readonly #now: () => number;
+  readonly #onFault: ((error: unknown) => void) | undefined;
 
-  // `now` is the page's clock, in milliseconds since the epoch.
-  constructor(now: () => number) {
+  // `now` is the page's clock, in milliseconds since the epoch; `onFault` is
+  // handed what a row's write rejects with, or throws, and what a listener
+  // of `busy` throws.
+  constructor(now: () => number, onFault?: (error: unknown) => void) {
     this.#now = now;
+    this.#onFault = onFault;
     this.rows = new HistoryRows(now);
   }
 
@@ -311,15 +318,18 @@ export class HistoryWrites {
   // `D-n undo` once John has confirmed it: `write` is run, unless a write of
   // the row is under way, and the row's controls wait from here, before
   // anything is waited for, until it has ended. It says whether it was run.
+  // What the write rejects with, or throws, is handed on, and the row's wait
+  // ends all the same.
   during(id: string, write: () => Promise<unknown>): boolean {
     if (this.busy.get().has(id)) return false;
-    this.busy.set(new Set([...this.busy.get(), id]));
-    const ended = (): void => this.busy.set(new Set([...this.busy.get()].filter((one) => one !== id)));
+    this.#setBusy(new Set([...this.busy.get(), id]));
     void (async () => {
       try {
         await write();
+      } catch (error) {
+        this.#fault(error);
       } finally {
-        ended();
+        this.#setBusy(new Set([...this.busy.get()].filter((one) => one !== id)));
       }
     })();
     return true;
@@ -328,6 +338,25 @@ export class HistoryWrites {
   // How long from now until the first of the rows' waits that run has had its time; null while no row waits.
   waitsFor(): number | null {
     return this.rows.still.waitsFor(this.#now());
+  }
+
+  // Sets `busy`. What a listener throws is handed on, and the press goes on:
+  // the id is never left in `busy` with no write begun to end it.
+  #setBusy(next: ReadonlySet<string>): void {
+    try {
+      this.busy.set(next);
+    } catch (error) {
+      this.#fault(error);
+    }
+  }
+
+  // Hands `error` on. What `onFault` throws in turn has nowhere further to go.
+  #fault(error: unknown): void {
+    try {
+      this.#onFault?.(error);
+    } catch {
+      // Nothing is left to tell.
+    }
   }
 }
 

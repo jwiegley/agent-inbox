@@ -31,6 +31,7 @@ import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonValue } from "../../../src/core/wire/json";
+import { settle } from "../../support/clock";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
 
@@ -352,6 +353,59 @@ describe("the rows' writes: the plan's own cases (the pre-flight's F12)", () => 
     await out;
     await Promise.resolve();
     expect([writes.waits(DECISION), busy]).toEqual([false, [[DECISION], []]]);
+  });
+
+  // A row's write that rejects, and a listener of `busy` that throws, stop
+  // nothing (W5's fix wave, X16; the alarms' own case is
+  // anAcknowledgementThatFailsAndAListenerThatThrowsStopNothing): the row's
+  // wait ends, each is handed on once, nothing is thrown to the press, no id
+  // is left in `busy` with no write begun, and a later press is taken.
+  it("aWriteThatRejectsAndAListenerThatThrowsStopNothing", async () => {
+    const clock = new Hands(), faults: unknown[] = [];
+    const writes = new HistoryWrites(clock.now, (error) => void faults.push(error));
+    writes.drew(viewOf(FOUR()));
+    clock.advance(LIST_SETTLE_MS);
+    const thrown = new Error("a listener threw"), failed = new Error("hera could not be asked");
+    writes.busy.subscribe(() => {
+      throw thrown;
+    });
+    let fail: (error: Error) => void = () => undefined;
+    const out = new Promise<void>((_resolve, reject) => { fail = reject; });
+    let ran = 0;
+    // The press is taken though the listener threw: the write was begun, and the row waits for it.
+    expect(writes.run(READ, { by: "button", clicks: 0 }, () => ((ran += 1), out))).toBe(true);
+    expect([ran, faults.splice(0), [...writes.busy.get()], writes.waits(READ)]).toEqual([1, [thrown], [READ], true]);
+    fail(failed);
+    await settle();
+    // The wait has ended, and both the write's failure and the listener's second throw were handed on.
+    expect([writes.waits(READ), [...writes.busy.get()], faults.splice(0)]).toEqual([false, [], [failed, thrown]]);
+    // A later press on the row is taken, and one on a confirmed undo, which goes by `during`.
+    expect(writes.run(READ, { by: "button", clicks: 0 }, () => ((ran += 1), Promise.resolve()))).toBe(true);
+    await settle();
+    expect(writes.during(DECISION, () => Promise.reject(failed))).toBe(true);
+    await settle();
+    expect([ran, [...writes.busy.get()], faults.splice(0)]).toEqual([2, [], [thrown, thrown, thrown, failed, thrown]]);
+    // A write that throws before it gives a promise is a failure too: handed on, and the row let go.
+    const early = new Error("the write threw at once");
+    expect(writes.during(READ, () => {
+      throw early;
+    })).toBe(true);
+    await settle();
+    expect([[...writes.busy.get()], faults.splice(0)]).toEqual([[], [thrown, early, thrown]]);
+    // With no hand to take a fault nothing is thrown to whoever pressed, and none where that hand throws in turn.
+    for (const onFault of [undefined, (): void => {
+      throw new Error("the hand threw");
+    }]) {
+      const quiet = new HistoryWrites(clock.now, onFault);
+      quiet.drew(viewOf(FOUR()));
+      clock.advance(LIST_SETTLE_MS);
+      quiet.busy.subscribe(() => {
+        throw thrown;
+      });
+      expect(quiet.run(READ, { by: "button", clicks: 0 }, () => Promise.reject(failed))).toBe(true);
+      await settle();
+      expect([[...quiet.busy.get()], quiet.waits(READ)]).toEqual([[], false]);
+    }
   });
 
   it("aWriteIsMadeOnTheItemAsItsRowWasDrawnAndOnNoRowThatIsNotDrawn", () => {

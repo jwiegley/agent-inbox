@@ -4651,6 +4651,30 @@ engine turning live`, and pinned as built by
 `theOwedReadWaitsForTheStreamsHealthAfterLive` of
 `test/core/app/sessionApp.test.ts`.
 
+**What the browser itself may keep of a field** (the fix wave's X16). The
+page keeps the search's words in the model and the signed request's query
+and nowhere else, and a Positron chat's or item's typed words in memory alone
+(J40); but an engine may save the value of a text field with the entry it
+keeps for a tab's or a session's restore, in its own profile, which no store
+of the page, no purge and no revocation's wipe reaches. So the fields say
+that nothing of them is to be kept: `history-search` and the Fleet's
+`fleet-search` carry `autocomplete="off"`, `autocapitalize="off"` and no
+spell checking, as the palette's field and the pairing's do; and the three
+fields that can hold a Positron session's words, the chat's composer, the
+Reply sheet's field and the condition's, carry `autocomplete="off"` alone,
+their spell checking and capitals left to the browser, since John writes
+sentences there. This is NOT MEASURED: it rests on the engines' rule that a
+control whose autocomplete is off is left out of the saved form state, and
+the measurement (a marker word typed into each field of a persistent
+Chromium profile, the context closed, the profile's files searched) is
+parked for W7 by name, `the browser's own keeping of a field's words,
+measured`. What it costs: a browser no longer offers a half-typed message
+back after its own tab restore, which the page's draft store already does
+for a personal chat. And a History row's write is guarded as the alarms'
+acknowledgement is (`HistoryWrites`): a write that rejects and a listener
+that throws are handed to the session's fault, the row's wait ends, and no
+row is left waiting for a write that never began.
+
 **Health, and the alarms** (`health/screen.ts`, `controls.ts`;
 `HealthScreen.tsx`, `Alarms.tsx`, `Reload.tsx`; C10.1, C10.2, S12.10; the
 design's section 8). The root `/health`, which the freshness line opens: on a

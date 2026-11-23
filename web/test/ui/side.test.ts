@@ -147,6 +147,8 @@ describe("the Fleet's list (S10.1)", () => {
     expect(withId(drawn, "fleet-line")).toEqual([]);
     const search = byTestId(drawn, "fleet-search");
     expect([search.tag, search.props.type, search.props["aria-label"], search.props.value, search.props.class]).toEqual(["input", "search", "Search", "", "field"]);
+    // The browser is told to keep, complete and check nothing of the words sought (W5's fix wave, X16), as the History's search and the palette's field are.
+    expect([search.props.autocomplete, search.props.autocapitalize, search.props.spellcheck]).toEqual(["off", "off", false]);
     (search.props.onInput as (event: unknown) => void)({ currentTarget: { value: "nix" } });
     // The sections, each under its name, in the list's order; each heading is one a script can give the focus.
     const sections = withId(drawn, "fleet-section");
@@ -1000,7 +1002,7 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain('search: (clear) => {\n        if (clear) kept.query.set("");\n        else field?.blur();\n      },');
     // The list draws one field, a search's, in its head.
     const head = files[1]!;
-    expect([head.match(/<input /g)?.length, head.includes('<input type="search" class="field" data-testid="fleet-search"')]).toEqual([1, true]);
+    expect([head.match(/<input /g)?.length, head.includes('<input type="search" class="field" data-testid="fleet-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocapitalize="off" spellcheck={false}')]).toEqual([1, true]);
     expect(files.filter((text) => /<input |<textarea |<select /.test(text))).toEqual([head]);
   });
 
