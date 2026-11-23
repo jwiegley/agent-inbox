@@ -6,9 +6,9 @@
 //   raised only by the acknowledgement of a rewind;
 // - `rewound_head`: the lowest `audit.head` this browser was served under
 //   one rewind, an audit that ends before the checkpoint, kept as `{ seq,
-//   head }` with the seq of that checkpoint, which names the rewind and its
-//   alarm, and deleted at that alarm's acknowledgement, which raises the
-//   floor to it;
+//   head }` with the seq of the checkpoint it was first seen under, which
+//   names the rewind's alarm, and deleted at the acknowledgement of a rewind
+//   that takes it as its own, which raises the floor to it;
 // - `verified_at`: hera's time on the last sync whose audit the device
 //   verified to its head, in milliseconds since the epoch;
 // - `acknowledged`: the ids of the devices this browser does not alarm on,
@@ -39,9 +39,11 @@ export const ALARM_KEPT_MS = 30 * 86_400_000;
 // one of a lower seq, and `verifiedAtMs` where it holds none or an earlier
 // time; `floor` and `seedAcknowledged` are kept only where the store holds
 // none; `rewoundHead`, the head of an audit that ends before the checkpoint,
-// is kept where the store holds none, one of another rewind (another `seq`)
-// or a higher one of the same rewind; each alarm of `raise` is kept unless
-// one of its id is.
+// is passed over where the alarm of its `seq` is kept acknowledged, and is
+// else kept where the store holds none, where it is lower than the kept head
+// that it is compared with, and in place of a kept head whose own alarm
+// stands no more (`commit`); each alarm of `raise` is kept unless one of its
+// id is.
 export interface StateWrite {
   checkpoint?: AuditCheckpoint;
   floor?: number;
@@ -54,7 +56,8 @@ export interface StateWrite {
 // The head of an audit that ends before the checkpoint, with the rewind it
 // was seen under: `seq`, the seq of the checkpoint the audit ended before,
 // which the alarm `rewind:<seq>` is named for, and `head`, the `audit.head`
-// served.
+// served. The record kept may be of an earlier `seq` than the one a check
+// gives: the one the rewind was first found under (`commit`).
 export interface RewoundHead {
   seq: number;
   head: number;
@@ -109,6 +112,15 @@ function alarmOf(kept: unknown): DeviceAlarm | null {
   if (acknowledged_at !== null && typeof acknowledged_at !== "string") return null;
   if (device_id !== null && typeof device_id !== "string") return null;
   return { id, kind, text, raised_at, acknowledged_at, device_id };
+}
+
+// How the alarm of an audit that ends before the checkpoint at `seq` is kept
+// among `kept`, the store's records: standing, acknowledged, or null for not
+// at all. It is the alarm a head `{ seq, head }` was seen under, its own.
+function rewindKept(kept: Map<IDBValidKey, unknown>, seq: number): "standing" | "acknowledged" | null {
+  const alarm = alarmOf(kept.get(ALARM + rewindId(seq)));
+  if (alarm === null || alarm.kind !== "chainRewound") return null;
+  return alarm.acknowledged_at === null ? "standing" : "acknowledged";
 }
 
 // Earliest raised first, then by id. A time in the wire's form has one
@@ -179,17 +191,29 @@ export class SecurityState {
   // and a checkpoint of the kept one's own seq leaves the kept record, hash
   // and all. `floor` and `seedAcknowledged` are put only where the store
   // holds none, so each is written once by a commit: the floor is raised
-  // only by `acknowledge`. `rewoundHead` is put where the store holds none,
-  // and where it holds one of the same rewind (the same `seq`) only if the
-  // given head is the lower, so the lowest head seen under a rewind is the
-  // one kept, whichever sync or tab saw it. A kept head of another rewind is
-  // replaced, never compared: a tab whose check read the checkpoint before
-  // the rewind's acknowledgement and commits after it writes that rewind's
-  // head back under no standing alarm, and a head so left would else hold a
-  // later rewind's floor down (the residual round's E2). An alarm whose id
-  // is already kept, standing or acknowledged, is passed over: one finding
-  // is one alarm however many syncs, or tabs, find it again. It resolves
-  // with the alarms newly kept, in the order given.
+  // only by `acknowledge`.
+  //
+  // `rewoundHead`, by three rules (the residual round's E2 and E9):
+  // - it is passed over where the alarm of its own `seq` is kept
+  //   acknowledged. A tab whose check read the checkpoint before the
+  //   rewind's acknowledgement and commits after it writes nothing of a
+  //   head: one written back under no standing alarm would hold a later
+  //   rewind's floor down, or take a standing rewind's head away;
+  // - where the store holds a head of the same `seq`, or one of another
+  //   `seq` whose own alarm is kept and stands unacknowledged, the lower of
+  //   the two heads is kept, under the kept record's `seq`. So the lowest
+  //   head seen under a rewind is the one kept, whichever sync or tab saw
+  //   it, and under whichever checkpoint: where another tab's page, served
+  //   before hera's restore, moves the checkpoint on after the restore was
+  //   found, the next sync finds the same restore again and raises a second
+  //   alarm, and the first alarm must still find its head;
+  // - it is put where the store holds none, and in place of a kept head of
+  //   another `seq` whose own alarm is not kept or is acknowledged, which
+  //   is never compared with it.
+  //
+  // An alarm whose id is already kept, standing or acknowledged, is passed
+  // over: one finding is one alarm however many syncs, or tabs, find it
+  // again. It resolves with the alarms newly kept, in the order given.
   async commit(write: StateWrite): Promise<DeviceAlarm[]> {
     const tx = this.#db.transaction(STORE, "readwrite");
     const store = tx.objectStore(STORE);
@@ -208,9 +232,15 @@ export class SecurityState {
         const verifiedAtMs = numberOf(kept.get(VERIFIED_AT));
         if (write.verifiedAtMs !== undefined && (verifiedAtMs === null || write.verifiedAtMs > verifiedAtMs)) store.put(write.verifiedAtMs, VERIFIED_AT);
         if (write.floor !== undefined && numberOf(kept.get(FLOOR)) === null) store.put(write.floor, FLOOR);
-        const rewound = rewoundHeadOf(kept.get(REWOUND_HEAD));
-        if (write.rewoundHead !== undefined && (rewound === null || rewound.seq !== write.rewoundHead.seq || write.rewoundHead.head < rewound.head)) {
-          store.put({ seq: write.rewoundHead.seq, head: write.rewoundHead.head }, REWOUND_HEAD);
+        const given = write.rewoundHead;
+        // An alarm that this very write raises is not kept yet, and its head is not passed over.
+        if (given !== undefined && rewindKept(kept, given.seq) !== "acknowledged") {
+          const rewound = rewoundHeadOf(kept.get(REWOUND_HEAD));
+          if (rewound === null || (rewound.seq !== given.seq && rewindKept(kept, rewound.seq) !== "standing")) {
+            store.put({ seq: given.seq, head: given.head }, REWOUND_HEAD);
+          } else if (given.head < rewound.head) {
+            store.put({ seq: rewound.seq, head: given.head }, REWOUND_HEAD);
+          }
         }
         if (write.seedAcknowledged !== undefined && idsOf(kept.get(ACKNOWLEDGED)) === null) store.put([...new Set(write.seedAcknowledged)], ACKNOWLEDGED);
         const taken = new Set<string>();
@@ -253,10 +283,38 @@ export class SecurityState {
   // checkpoint. Never to the checkpoint's own seq: after a restore to a head
   // below it, hera's next records take the seqs between the two, and those
   // must be held to the journal as any other. Where no head is kept, no
-  // checkpoint or no floor, the floor stays as it is. The head is used, and
-  // deleted, only where its `seq` is the acknowledged alarm's, which is told
-  // by the id a rewind at that seq has: a head another rewind left is not
-  // this alarm's, moves no floor, and stays for the next commit to replace.
+  // checkpoint or no floor, the floor stays as it is.
+  //
+  // Which head is the alarm's own (E2, E9). The kept head is, where its
+  // `seq` is the acknowledged alarm's, which is told by the id a rewind at
+  // that seq has; and where the alarm of the head's own `seq` is kept and
+  // stands unacknowledged: one restore that was found under two checkpoints
+  // has two alarms and one head, kept under the first, and whichever of the
+  // two John acknowledges first must find it, or the checkpoint goes with no
+  // floor raised and every old answer of his is a stranger. A head whose seq
+  // is not this alarm's, and whose own alarm is not kept or is acknowledged,
+  // is no alarm's: it moves no floor, and stays for the next commit to
+  // replace.
+  //
+  // The head an acknowledgement used is always deleted with the checkpoint,
+  // whatever other rewind's alarm still stands. It is not kept for that
+  // alarm because it has nothing left to serve there: the floor now stands
+  // at or above the lower of that head and the checkpoint's seq, it is never
+  // lowered, and no later acknowledgement could raise it further by the same
+  // head. Left under an alarm that stands, it would by `commit`'s second
+  // rule be the lower one beside the head of a later rewind (the checkpoint
+  // deleted here, the audit grown again, hera restored again) and hold that
+  // rewind's floor down, which is false strangers; deleted, the next rewind
+  // found writes its own head into an empty key. Deleting exempts no record:
+  // the floor moves only as said above, so a record above the lowest head
+  // seen under a rewind is held to the journal as ever.
+  //
+  // What these rules do not serve: a tab's check of the second finding of
+  // one restore that read the checkpoint before the first alarm's
+  // acknowledgement and commits after it. The second alarm stands, so that
+  // check's head is written under it; if John then leaves that alarm for the
+  // journal's 30 days and hera is restored again, the later rewind's floor
+  // is held down to that head, as said above.
   //
   // THE RESIDUAL. The browser keeps one hash, the checkpoint's, so after the
   // acknowledgement it cannot tell which records at or below that head it
@@ -282,7 +340,7 @@ export class SecurityState {
         const rewound = rewoundHeadOf(kept.get(REWOUND_HEAD));
         const checkpoint = checkpointOf(kept.get(CHECKPOINT));
         const floor = numberOf(kept.get(FLOOR));
-        const own = rewound !== null && rewindId(rewound.seq) === alarm.id ? rewound : null;
+        const own = rewound !== null && (rewindId(rewound.seq) === alarm.id || rewindKept(kept, rewound.seq) === "standing") ? rewound : null;
         if (own !== null && checkpoint !== null && floor !== null) {
           const to = Math.min(own.head, checkpoint.seq);
           if (to > floor) store.put(to, FLOOR);

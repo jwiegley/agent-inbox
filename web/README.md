@@ -5331,12 +5331,24 @@ that the earlier phases left empty:
   Only the acknowledgement of a rewind raises it afterwards, to
   `rewound_head` in the same store: the lowest audit head this browser was
   served under that rewind, kept as `{ seq, head }` with the seq of the
-  checkpoint the audit ended before, which is the seq the alarm is named
-  for, and used and deleted only at that alarm's acknowledgement. A head
-  kept under another seq is another rewind's: a commit replaces it and never
-  compares the two, so a head that a second window's late commit wrote back
-  after the acknowledgement does not hold a later rewind's floor down (the
-  residual round's E2).
+  checkpoint the audit ended before when the head was first kept, which is
+  the seq its alarm is named for (the residual round's E2 and E9). A commit
+  writes nothing of a head whose own alarm is kept acknowledged, so a second
+  window's late commit after the acknowledgement leaves none behind to hold
+  a later rewind's floor down or to take a standing rewind's head away.
+  While the kept head's own alarm stands, a commit keeps the lower of the
+  two heads under the kept seq, whatever seq the given one has: one restore
+  that two windows find under two checkpoints raises two alarms and keeps
+  one head, the lowest. A kept head whose own alarm is not kept, or is
+  acknowledged, is replaced and never compared. The acknowledgement of a
+  rewind takes the kept head as its own where the head's seq is the
+  alarm's, or where the head's own alarm still stands, so whichever of the
+  two alarms John acknowledges first raises the floor; the head it used is
+  deleted with the checkpoint, though the other alarm stands, since the
+  floor is then where that head could put it and a head left under a
+  standing alarm would hold the floor of the next rewind down. The other
+  alarm's acknowledgement deletes the checkpoint once more and lowers
+  nothing.
 - **The roster watch**, `acknowledged` in the store `audit`: the ids of the
   devices this browser does not raise an alarm for, seeded once from the
   devices that read active on the first roster it reads and joined by each
