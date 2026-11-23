@@ -4,18 +4,20 @@
 // page; the snapshot drawn as hera served it, with this device at its foot;
 // the alarm of a device paired elsewhere, raised while the page is live and
 // while it is hidden, kept through a reload until Acknowledge and never
-// raised again (Review Focus 5); the alarm of an answer that the audit
-// records in this device's name and its journal lacks (Review Focus 3); and
-// the alarm of an audit record that does not link, past which nothing is
-// verified.
+// raised again (Review Focus 5); a double click on Acknowledge with two
+// alarms standing, which acknowledges one; the alarm of an answer that the
+// audit records in this device's name and its journal lacks (Review Focus
+// 3); and the alarm of an audit record that does not link, past which
+// nothing is verified.
 //
-// The two alarms of a pairing are raised on the worker's profile, by a
-// second browser paired in the test's own (`secondProfile`), which the
-// test's end revokes; the alarm that the second test leaves standing is a
-// new device's, which the fixtures acknowledge before the next test's page
-// runs. The stranger's alarm and the chain's are raised on a device of the
-// test's own, so that neither stands on the worker's profile for a later
-// test, whatever became of this one.
+// The alarms of a pairing are raised on the worker's profile, by a second
+// browser paired in the test's own (`secondProfile`), which the test's end
+// revokes; the alarm that the second test leaves standing, and the one that
+// the double click's test leaves, is a new device's, which the fixtures
+// acknowledge before the next test's page runs. The stranger's alarm and
+// the chain's are raised on a device of the test's own, so that neither
+// stands on the worker's profile for a later test, whatever became of this
+// one.
 //
 // What the file types and leaves, in a project. Typed operations: three,
 // each an answer to a poll declared for dev-prose, on two devices, with
@@ -58,6 +60,10 @@ const HERAS_WAKE_MS = 15_000;
 const ALARM_WAIT_MS = HERAS_WAKE_MS + 10_000;
 // How long the test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 2_000;
+// How long a hand holds each press of a double click, and waits between the two: long enough for the list of
+// alarms to be drawn anew after the first click, so that the second comes down where the next alarm's
+// Acknowledge now stands, and well inside the time a second click still counts as the same double click.
+const DOUBLE_CLICK_MS = 150;
 // A test that pairs a browser, waits for the fleet and ends once a pane holds its answer.
 const HEALTH_TEST_MS = 300_000;
 
@@ -257,6 +263,40 @@ test("aDevicePairedWhileThisPageWasHiddenAlarmsWhenItReturns", async ({ page, fr
   await openHealth(page);
   expect(await alarmIds(page)).toEqual(["device:" + second.deviceId]);
   await expect(page.getByTestId("alarm-text")).toHaveText(NEW_DEVICE);
+});
+
+test("aDoubleClickOnAcknowledgeLeavesTheNextAlarmStanding", async ({ page, fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse, whose double click it is");
+  test.setTimeout(HEALTH_TEST_MS);
+  await openStream(page);
+  const line = page.getByTestId("freshness"), alarms = page.getByTestId("alarm");
+  await expect(line).toHaveAttribute("data-alarms", "0");
+
+  // Two browsers are paired elsewhere while this page is live, one after the other in the test's own profile, the
+  // second in the first one's place there: each is a device of its own, active until the test's end revokes it,
+  // and each raises its alarm here.
+  const first = await secondProfile(fresh);
+  await first.page.close();
+  const second = await secondProfile(fresh);
+  await expect(line).toHaveAttribute("data-alarms", "2", { timeout: 2 * ALARM_WAIT_MS });
+  await openHealth(page);
+  await expect(alarms).toHaveCount(2);
+  const [upper = "", lower = ""] = await alarmIds(page);
+  expect([upper, lower].sort(), "the two alarms that stand").toEqual(["device:" + first.deviceId, "device:" + second.deviceId].sort());
+
+  // A double click on the upper alarm's Acknowledge, once it takes a press. The first click acknowledges that
+  // alarm, and the list is drawn anew with the lower alarm in its place, its Acknowledge under the pointer: the
+  // second click acknowledges nothing (the design, section 8; AlarmAcks of src/core/health/controls.ts).
+  const acknowledge = alarms.first().getByTestId("alarm-ack");
+  await expect(acknowledge).toBeEnabled();
+  await acknowledge.dblclick({ delay: DOUBLE_CLICK_MS });
+  await expect(alarms).toHaveCount(1);
+  expect(await alarmIds(page), "the alarm that stands after the double click").toEqual([lower]);
+  await expect(line).toHaveAttribute("data-alarms", "1");
+  // And it goes on standing: nothing that the second click began is still on its way.
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(await alarmIds(page), "the alarm that stands a while after the double click").toEqual([lower]);
+  await expect(line).toHaveAttribute("data-alarms", "1");
 });
 
 test("aStrangersAnswerRaisesTheAlarmInHealth", async ({ fresh }, info) => {
