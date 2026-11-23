@@ -106,7 +106,7 @@ const CUT_BY_A_LOAD = /^Fetch API cannot load ([a-z]+): ?\/{1,2}(\S+) due to acc
 // The URL named by an error of a page that is WebKit's line for a request
 // cut by a load (CUT_BY_A_LOAD); null for any other error, and for such a
 // line whose URL cannot be read.
-function cutByALoad(error: string): URL | null {
+export function cutByALoad(error: string): URL | null {
   const found = CUT_BY_A_LOAD.exec(error);
   if (found === null) return null;
   const url = String(found[1]) + "://" + String(found[2]);
@@ -117,12 +117,59 @@ function cutByALoad(error: string): URL | null {
 // page's own frame until that frame has a document again, or the load failed.
 const loading = new WeakSet<Page>();
 
+// The shapes of URL that the worker's contexts have asked the gateway for,
+// each with the methods it was asked by: a shape is a URL's path and whether
+// it carries a query, and a request is counted as the `request` listener of
+// watch() saw it sent. WebKit's line names a URL and no method, and a page
+// left by a load may have begun a write there as well as a read: the line is
+// the load's own only for a read, which the page makes again once it is
+// loaded, where a write that the engine refused is John's answer lost. The
+// call that the line names is itself never seen: WebKit sends no request for
+// a call that it refuses and Playwright reports none (seen 2026-11-23 with
+// Playwright 1.64.1's WebKit: of a sync and of a POST that one load cut,
+// neither was reported as a request). So its method is taken from the
+// requests of its shape that were sent before it. hera serves one path by
+// more than one method, a chat's messages, which the client reads with a
+// query and writes without one (gateway/agent_inbox/api; `messages` of
+// src/core/net/endpoints.ts): the query's presence tells the two apart.
+//
+// The page is not made to tell of its own calls. That was tried, with
+// `fetch` wrapped by a script of each document, told through a function of
+// the test's and then through a line of the console: with either, a page
+// under its service worker that a load left went on syncing beside the page
+// that was loaded, for as long as the test looked (e2e/look.spec.ts,
+// anIdlePageAsksOnlyForItsStream, three whole runs of three in webkit-phone,
+// and none without the script).
+const askedBy = new Map<string, Set<string>>();
+
+// The shape of `url`: its path, and a question mark where it carries a query.
+function shapeOf(url: URL): string {
+  return url.pathname + (url.search === "" ? "" : "?");
+}
+
+// A request of the gateway's origin, as it was sent: its method joins those of its URL's shape.
+function noteShape(method: string, url: URL): void {
+  const shape = shapeOf(url);
+  askedBy.set(shape, (askedBy.get(shape) ?? new Set<string>()).add(method));
+}
+
+// Whether the call that WebKit's line names by `url` is known for a read:
+// requests of its shape were sent before, and every one of them by GET. A
+// shape that was never asked for is no read, and one that a POST, a PUT or a
+// DELETE was sent for is none either.
+function knownForARead(url: URL): boolean {
+  const methods = askedBy.get(shapeOf(url));
+  return methods !== undefined && methods.size === 1 && methods.has("GET");
+}
+
 // The lines that the guard of the test that runs now did not keep, each
-// WebKit's own for a request of the gateway's origin that a page began while
-// a load of it was under way (CUT_BY_A_LOAD): the URLs they name, in order.
-// No other error of a page is kept from the guard: not this line in
-// Chromium, not one that names another origin, and not one of a page that
-// no load is under way for.
+// WebKit's own for a read of the gateway's origin that a page began while a
+// load of it was under way (CUT_BY_A_LOAD, knownForARead): the URLs they
+// name, in order. No other error of a page is kept from the guard: not this
+// line in Chromium, not one that names another origin, not one of a page
+// that no load is under way for, and not one for a call that is not known
+// for a read, a POST's, a PUT's or a DELETE's among them, which stays in the
+// guard's errors and fails its test.
 let cut: string[] = [];
 export function cutByLoads(): readonly string[] {
   return cut;
@@ -190,7 +237,10 @@ async function watch(context: BrowserContext, origin: string, installs: boolean,
       if (page !== null) loading.add(page);
     }
     if (!URL.canParse(request.url()) || new URL(request.url()).origin !== origin) current?.foreign.push(request.url());
-    else noteAsked(serial, request.method(), new URL(request.url()));
+    else {
+      noteAsked(serial, request.method(), new URL(request.url()));
+      noteShape(request.method(), new URL(request.url()));
+    }
   });
   context.on("response", (response) => {
     if (response.status() !== 429 || current === null || !URL.canParse(response.url())) return;
@@ -214,7 +264,7 @@ async function watch(context: BrowserContext, origin: string, installs: boolean,
   });
   context.on("weberror", (thrown) => {
     const error = String(thrown.error()), page = thrown.page(), url = cutByALoad(error);
-    if (engine === "webkit" && url !== null && url.origin === origin && page !== null && loading.has(page)) cut.push(url.href);
+    if (engine === "webkit" && url !== null && url.origin === origin && page !== null && loading.has(page) && knownForARead(url)) cut.push(url.href);
     else current?.errors.push(error);
   });
 }
