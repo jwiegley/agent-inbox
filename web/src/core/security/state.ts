@@ -2,7 +2,11 @@
 // 5.5 and 7.3), each under a key of its own:
 // - `checkpoint`: the last audit record the device verified (C2.4, C4.5);
 // - `floor`: the audit seq at and below which no record is held to the
-//   journal, written once;
+//   journal, written once by the first audit page this browser checks and
+//   raised only by the acknowledgement of a rewind;
+// - `rewound_head`: the lowest `audit.head` this browser was served while an
+//   audit that ends before the checkpoint stood, kept with that alarm and
+//   deleted at its acknowledgement, which raises the floor to it;
 // - `verified_at`: hera's time on the last sync whose audit the device
 //   verified to its head, in milliseconds since the epoch;
 // - `acknowledged`: the ids of the devices this browser does not alarm on,
@@ -31,11 +35,14 @@ export const ALARM_KEPT_MS = 30 * 86_400_000;
 // What one write keeps. `checkpoint` is kept where the store holds none or
 // one of a lower seq, and `verifiedAtMs` where it holds none or an earlier
 // time; `floor` and `seedAcknowledged` are kept only where the store holds
-// none; each alarm of `raise` is kept unless one of its id is.
+// none; `rewoundHead`, the head of an audit that ends before the checkpoint,
+// is kept where the store holds none or a higher one; each alarm of `raise`
+// is kept unless one of its id is.
 export interface StateWrite {
   checkpoint?: AuditCheckpoint;
   floor?: number;
   verifiedAtMs?: number;
+  rewoundHead?: number;
   seedAcknowledged?: readonly string[];
   raise: readonly DeviceAlarm[];
 }
@@ -44,6 +51,7 @@ const STORE = "audit";
 const CHECKPOINT = "checkpoint";
 const FLOOR = "floor";
 const VERIFIED_AT = "verified_at";
+const REWOUND_HEAD = "rewound_head";
 const ACKNOWLEDGED = "acknowledged";
 const ALARM = "alarm:";
 
@@ -146,7 +154,10 @@ export class SecurityState {
   // before another tab's commit and ends after it (7.8) moves neither back,
   // and a checkpoint of the kept one's own seq leaves the kept record, hash
   // and all. `floor` and `seedAcknowledged` are put only where the store
-  // holds none, so each is written once. An alarm whose id is already kept,
+  // holds none, so each is written once by a commit: the floor is raised
+  // only by `acknowledge`. `rewoundHead` is put only where the store holds
+  // none or a higher one, so the lowest head seen is the one kept, whichever
+  // sync or tab saw it. An alarm whose id is already kept,
   // standing or acknowledged, is passed over: one finding is one alarm
   // however many syncs, or tabs, find it again. It resolves with the alarms
   // newly kept, in the order given.
@@ -168,6 +179,8 @@ export class SecurityState {
         const verifiedAtMs = numberOf(kept.get(VERIFIED_AT));
         if (write.verifiedAtMs !== undefined && (verifiedAtMs === null || write.verifiedAtMs > verifiedAtMs)) store.put(write.verifiedAtMs, VERIFIED_AT);
         if (write.floor !== undefined && numberOf(kept.get(FLOOR)) === null) store.put(write.floor, FLOOR);
+        const rewoundHead = numberOf(kept.get(REWOUND_HEAD));
+        if (write.rewoundHead !== undefined && (rewoundHead === null || write.rewoundHead < rewoundHead)) store.put(write.rewoundHead, REWOUND_HEAD);
         if (write.seedAcknowledged !== undefined && idsOf(kept.get(ACKNOWLEDGED)) === null) store.put([...new Set(write.seedAcknowledged)], ACKNOWLEDGED);
         const taken = new Set<string>();
         for (const alarm of write.raise) {
@@ -193,9 +206,33 @@ export class SecurityState {
   // Marks the alarm `id` acknowledged at `at`, in one transaction, and
   // resolves true. With it, for an audit that ends before the checkpoint
   // (`chainRewound`), the checkpoint is deleted, so that the next sync
-  // verifies from the audit's base (C2.4); and for a new device, its id joins
-  // the acknowledged devices, so that no later roster raises it again. The
-  // alarm stays, as the record.
+  // verifies from the audit's base (C2.4), and the floor is raised (below);
+  // and for a new device, its id joins the acknowledged devices, so that no
+  // later roster raises it again. The alarm stays, as the record. A break's
+  // or a prune's acknowledgement moves neither the checkpoint nor the floor.
+  //
+  // The floor at a rewind's acknowledgement. The verification from the base
+  // serves again every record this browser verified before, and the journal
+  // has let go of the rows of answers older than 30 days that lay before a
+  // verified audit (journal.ts): held to it again, each such answer of
+  // John's own would raise a stranger's alarm. So the floor is raised to the
+  // lowest audit head this browser was served under the alarm
+  // (`rewound_head`), never above the seq of the checkpoint being deleted and
+  // never below the floor kept, and that head's record goes with the
+  // checkpoint. Never to the checkpoint's own seq: after a restore to a head
+  // below it, hera's next records take the seqs between the two, and those
+  // must be held to the journal as any other. Where no head is kept, no
+  // checkpoint or no floor, the floor stays as it is.
+  //
+  // THE RESIDUAL. The browser keeps one hash, the checkpoint's, so after the
+  // acknowledgement it cannot tell which records at or below that head it
+  // verified before. A record in this device's name at or below the lowest
+  // head seen is not held to the journal again: neither one forged at or
+  // below it on a chain that was replaced on hera and not merely restored,
+  // nor one written between hera's restore and this browser's first sync
+  // after it. Both lie under the alarm John has just read. Keeping the
+  // journal's rows for the audit's year would leave no residual; it changes
+  // the journal's retention (S12.9), which is John's to decide.
   //
   // An alarm that is not kept, or is acknowledged already, resolves false
   // and changes nothing.
@@ -207,7 +244,17 @@ export class SecurityState {
       const alarm = alarmOf(kept.get(ALARM + id));
       if (alarm === null || alarm.acknowledged_at !== null) return;
       store.put({ ...alarm, acknowledged_at: at }, ALARM + id);
-      if (alarm.kind === "chainRewound") store.delete(CHECKPOINT);
+      if (alarm.kind === "chainRewound") {
+        const head = numberOf(kept.get(REWOUND_HEAD));
+        const checkpoint = checkpointOf(kept.get(CHECKPOINT));
+        const floor = numberOf(kept.get(FLOOR));
+        if (head !== null && checkpoint !== null && floor !== null) {
+          const to = Math.min(head, checkpoint.seq);
+          if (to > floor) store.put(to, FLOOR);
+        }
+        store.delete(CHECKPOINT);
+        store.delete(REWOUND_HEAD);
+      }
       if (alarm.kind === "newDevice" && alarm.device_id !== null) {
         // Where no roster seeded the set it begins with this device alone,
         // and every other device still raises its alarm.

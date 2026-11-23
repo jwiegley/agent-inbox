@@ -141,6 +141,13 @@ async function take(p: Partial<SyncChange>, by: SecurityWatch = watch): Promise<
   await by.idle();
 }
 
+// As the engine does it: asks the watch where the audit stands, and then
+// hands it `p`, the page hera served for that seq, and waits for its check.
+async function sync(p: Partial<SyncChange>, by: SecurityWatch = watch): Promise<void> {
+  await by.auditAfter();
+  await take(p, by);
+}
+
 // The seq the watch gives the engine to ask its next page from, once every change taken has been checked.
 async function seqOf(of: SecurityWatch = watch): Promise<number> {
   return (await of.auditAfter()).seq;
@@ -685,6 +692,94 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     const first = await chain(1, 1);
     await take({ audit: auditPage(first), serverTime: SERVED });
     expect([await state.checkpoint(), await state.verifiedAtMs(), standing()]).toEqual([{ seq: 1, hash: first[0]!.hash }, SERVED_MS, []]);
+  });
+
+  // The fix wave's X2 (S2), the refuter's probes as tests. The rewind's
+  // acknowledgement sends the next sync back to the audit's base, where every
+  // record this browser verified before is served again, and the journal let
+  // go of the rows of the answers older than 30 days. So the acknowledgement
+  // raises the floor to the lowest audit head served under the alarm, and
+  // John's own old answers raise nothing.
+  it("afterARewindsAcknowledgementAnOldAnswerOfThisBrowsersIsNoStranger", async () => {
+    // The first page ever: an empty audit, so the floor is 0.
+    await sync({ audit: auditPage([]), roster: [dev(OWN)], serverTime: formatWireTime(clock.now()) });
+    expect(await state.floor()).toBe(0);
+    // John answers from this browser; hera records it as record 1, and the page verifies.
+    await journal.record(SIGNED, "answer", clock.now());
+    const records = (await chain(1, 2)).map((r) => (r.seq === 1 ? { ...r, device_id: OWN, answer_id: SIGNED } : r));
+    await sync({ audit: auditPage(records), serverTime: formatWireTime(clock.now()) });
+    expect([standing(), (await state.checkpoint()).seq]).toEqual([[], 2]);
+    // 40 days on, a sync verifies the audit to its head and the journal's prune takes the row.
+    await clock.advance(40 * DAY);
+    await sync({ audit: auditPage([], { head: 2 }), serverTime: formatWireTime(clock.now()) });
+    expect(await journal.contains(SIGNED)).toBe(false);
+    // hera's store is restored from a backup one record short.
+    await sync({ audit: auditPage([], { head: 1 }), serverTime: formatWireTime(clock.now()) });
+    expect(standing().map(([id]) => id)).toEqual(["rewind:2"]);
+    await watch.acknowledge("rewind:2");
+    expect([standing(), await seqOf(), await state.floor()]).toEqual([[], 0, 1]);
+    // The next sync asks from 0 and is served the same record 1 again.
+    await sync({ audit: auditPage(records.slice(0, 1)), serverTime: formatWireTime(clock.now()) });
+    expect([standing(), await state.standing(), await watch.auditAfter(), await state.floor(), faults]).toEqual([[], [], { seq: 1, verified: true }, 1, []]);
+  });
+
+  it("manyOldAnswersRaiseNoneAfterTheRewindIsAcknowledged", async () => {
+    await sync({ audit: auditPage([]), roster: [dev(OWN)], serverTime: formatWireTime(clock.now()) });
+    const records = (await chain(1, 300)).map((r) => ({ ...r, device_id: OWN, answer_id: "aaaaaaaa-0000-4000-8000-" + String(r.seq).padStart(12, "0") }));
+    for (const record of records) await journal.record(record.answer_id, "answer", clock.now());
+    await sync({ audit: auditPage(records), serverTime: formatWireTime(clock.now()) });
+    expect([standing(), (await state.checkpoint()).seq]).toEqual([[], 300]);
+    await clock.advance(40 * DAY);
+    await sync({ audit: auditPage([], { head: 300 }), serverTime: formatWireTime(clock.now()) });
+    expect(await journal.holding(records.map((record) => record.answer_id))).toEqual(new Set());
+    await sync({ audit: auditPage([], { head: 299 }), serverTime: formatWireTime(clock.now()) });
+    expect(standing().map(([id]) => id)).toEqual(["rewind:300"]);
+    await watch.acknowledge("rewind:300");
+    await sync({ audit: auditPage(records.slice(0, 299)), serverTime: formatWireTime(clock.now()) });
+    expect([standing(), (await state.standing()).filter((alarm) => alarm.kind === "strangerAnswer"), (await state.checkpoint()).seq]).toEqual([[], [], 299]);
+  });
+
+  // The other half (the refuter's PROBE-4): the floor rises to the audit's
+  // head as it was served under the alarm, the lowest one seen, and not to
+  // the seq of the checkpoint. After a restore to record 6 under checkpoint
+  // 10, hera's next records take the seqs 7 and on, and an answer among them
+  // in this device's name that it never signed is the stranger the journal
+  // exists for.
+  it("aRecordWrittenAfterTheRewindIsStillHeldToTheJournal", async () => {
+    await sync({ audit: auditPage([]), roster: [dev(OWN)], serverTime: formatWireTime(clock.now()) });
+    await sync({ audit: auditPage(await chain(1, 10)), serverTime: formatWireTime(clock.now()) });
+    await sync({ audit: auditPage([], { head: 6 }), serverTime: formatWireTime(clock.now()) });
+    expect(standing().map(([id]) => id)).toEqual(["rewind:10"]);
+    // The audit grows under the standing alarm: the head kept is the lowest seen.
+    await sync({ audit: auditPage([], { head: 8 }), serverTime: formatWireTime(clock.now()) });
+    expect(standing().map(([id]) => id)).toEqual(["rewind:10"]);
+    await watch.acknowledge("rewind:10");
+    expect([await state.floor(), await state.checkpoint()]).toEqual([6, START]);
+    const after = (await chain(1, 9)).map((r) => (r.seq === 8 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
+    await sync({ audit: auditPage(after), serverTime: formatWireTime(clock.now()) });
+    expect([standing().map(([id]) => id), (await state.checkpoint()).seq]).toEqual([["stranger:" + STRANGE], 9]);
+  });
+
+  // AS BUILT, the residual of X2, stated beside `acknowledge` in state.ts: a
+  // record in this device's name at or below the lowest head served under
+  // the alarm is not held to the journal again, so one forged there, on a
+  // chain that was replaced on hera and not merely restored, raises nothing.
+  // The browser keeps one hash, the checkpoint's, and cannot tell which of
+  // those records it verified before. John's alternative, journal rows kept
+  // for the audit's year in place of 30 days, would turn this test's last
+  // expectation: every record would then be held to the journal again.
+  it("aRecordAtOrBelowTheRewoundHeadIsNotHeldAgain", async () => {
+    await sync({ audit: auditPage([]), roster: [dev(OWN)], serverTime: formatWireTime(clock.now()) });
+    await sync({ audit: auditPage(await chain(1, 10)), serverTime: formatWireTime(clock.now()) });
+    // The head is seen at 8 and then at 6, by a sync that raises no new alarm: its head is kept all the same.
+    await sync({ audit: auditPage([], { head: 8 }), serverTime: formatWireTime(clock.now()) });
+    await sync({ audit: auditPage([], { head: 6 }), serverTime: formatWireTime(clock.now()) });
+    expect(standing().map(([id]) => id)).toEqual(["rewind:10"]);
+    await watch.acknowledge("rewind:10");
+    expect(await state.floor()).toBe(6);
+    const replaced = (await chain(1, 9)).map((r) => (r.seq === 6 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
+    await sync({ audit: auditPage(replaced), serverTime: formatWireTime(clock.now()) });
+    expect([standing(), (await state.checkpoint()).seq]).toEqual([[], 9]);
   });
 
   it("aRevokedChangeStopsTheWatchAndNothingMoreIsCheckedOrWritten", async () => {

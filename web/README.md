@@ -4867,9 +4867,21 @@ record is kept.
 |---|---|---|---|
 | `chain:<seq>`, a break | `The audit chain broke at record {seq}.` | A record of the audit page that does not follow from the last one this browser verified. Verification stops at the record before it; a page that verified nothing ends the sync live, under the alarm (M1) | Notes when, and moves no checkpoint: the same records are checked again at each sync |
 | `chain:<seq>`, a prune | `The audit was pruned past this device's checkpoint at record {seq}.` | An audit whose base is past the checkpoint, so that records were removed that this browser never checked. The checkpoint moves to the base | Notes when |
-| `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera. Nothing moves | Notes when, and deletes the checkpoint, so that the next sync verifies from the audit's base. It is the one acknowledgement that resets the checkpoint, which is why its id is its own (M2) |
+| `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera. Nothing moves | Notes when, deletes the checkpoint so that the next sync verifies every link from the audit's base, and raises the floor to the lowest audit head seen under the alarm: records at or below it are not held to the journal again, every later one is. It is the one acknowledgement that resets the checkpoint, which is why its id is its own (M2) |
 | `stranger:<id>` | `An answer was recorded in your {name}'s name that it did not send` | A record above the floor that the audit attributes to this device, whose `answer_id` or `message_id` the journal does not hold: how the use of a copied key shows. An answer another tab of this browser signed raises none, the journal being the browser's | Notes when |
 | `device:<device id>` | `New device paired: {name} ({platform}), {time}` | A device that reads active in a sync's roster, or after a `roster` event of the stream, that is not this device and that this browser has not acknowledged. The first roster a browser reads is its seed and raises nothing | Notes when, and adds the device to those acknowledged, so that no later roster raises it again |
+
+What the rewind's acknowledgement leaves unchecked: the browser keeps one
+hash, the checkpoint's, so it cannot tell afterwards which records at or below
+that head it had verified before, and a record in this device's name at or
+below the lowest head seen under the alarm is not held to the journal again,
+whether it was forged there on a chain that was replaced on hera and not
+merely restored, or written between hera's restore and this browser's first
+sync after it. The floor has to rise at all because the journal lets go of a
+row after 30 days, and the verification from the base would else raise a
+stranger's alarm for every older answer John gave from this browser; it rises
+to the head served under the alarm and not to the checkpoint's seq, so that
+what hera records after a restore is held to the journal as ever.
 
 Where each check writes, all of it in the one database `inbox`, in two stores
 that the earlier phases left empty:
@@ -4887,10 +4899,14 @@ that the earlier phases left empty:
   verified, and `verified_at`, hera's time at the last sync whose audit was
   verified to its head, which the journal's prune reads and the freshness line
   does not.
-- **The journal's floor**, `floor` in the store `audit`, written once: the
-  audit's head at the device's first verified page, which is the first audit
-  page this browser checks. No record at or below it is held to the journal,
-  so answers given before this browser kept one raise nothing.
+- **The journal's floor**, `floor` in the store `audit`, written once by a
+  check: the audit's head at the device's first verified page, which is the
+  first audit page this browser checks. No record at or below it is held to
+  the journal, so answers given before this browser kept one raise nothing.
+  Only the acknowledgement of a rewind raises it afterwards, to
+  `rewound_head` in the same store: the lowest audit head this browser was
+  served while that alarm stood, kept with the alarm and deleted at its
+  acknowledgement.
 - **The roster watch**, `acknowledged` in the store `audit`: the ids of the
   devices this browser does not raise an alarm for, seeded once from the first
   roster it reads and joined by each device whose alarm John acknowledges.

@@ -208,6 +208,50 @@ describe("the store audit (the design's 7.3)", () => {
     expect(await raw("alarm:rewind:905")).toMatchObject({ acknowledged_at: "2026-11-07T22:22:00.000Z" });
   });
 
+  // The fix wave's X2. The rewind's acknowledgement sends the next sync back
+  // to the audit's base, and the journal has let go of the rows of answers
+  // older than 30 days: so the floor rises with it, to the lowest audit head
+  // this browser was served under the alarm and never to the checkpoint's own
+  // seq, which would exempt what hera wrote after a restore.
+  it("theRewindsAcknowledgementRaisesTheFloorToTheLowestHeadKept", async () => {
+    const checkpoint = { seq: 10, hash: "ab".repeat(32) };
+    const rewound = chainRewound(10, "2026-11-07T22:20:05.000Z");
+    await state.commit({ checkpoint, floor: 0, rewoundHead: 6, raise: [rewound] });
+    expect(await raw("rewound_head")).toBe(6);
+    // The lowest head seen is the one kept, whichever sync saw it.
+    await state.commit({ rewoundHead: 8, raise: [rewound] });
+    expect(await raw("rewound_head")).toBe(6);
+    await state.commit({ rewoundHead: 4, raise: [] });
+    expect(await raw("rewound_head")).toBe(4);
+    // A break's acknowledgement moves none of it.
+    await state.commit({ raise: [chainBroken(7, "2026-11-07T22:20:05.000Z")] });
+    await state.acknowledge("chain:7", "2026-11-07T22:21:00.000Z");
+    expect([await state.floor(), await state.checkpoint(), await raw("rewound_head")]).toEqual([0, checkpoint, 4]);
+    expect(await state.acknowledge("rewind:10", "2026-11-07T22:22:00.000Z")).toBe(true);
+    expect([await state.floor(), await state.checkpoint()]).toEqual([4, START]);
+    expect(await keys()).toEqual(["alarm:chain:7", "alarm:rewind:10", "floor"]);
+
+    // Each case below in a store of its own: the floor, the checkpoint and the head kept, then the floor after the acknowledgement.
+    const after = async (floor: number | null, kept: number | null, head: number | null): Promise<number | null> => {
+      const one = await openDb(new IDBFactory());
+      const other = new SecurityState(one);
+      await other.commit({ ...(floor === null ? {} : { floor }), ...(kept === null ? {} : { checkpoint: { seq: kept, hash: "ab".repeat(32) } }),
+        ...(head === null ? {} : { rewoundHead: head }), raise: [rewound] });
+      expect(await other.acknowledge("rewind:10", "2026-11-07T22:22:00.000Z")).toBe(true);
+      expect([await other.checkpoint(), await requested(one.transaction("audit").objectStore("audit").getAllKeys())])
+        .toEqual([START, floor === null ? ["alarm:rewind:10"] : ["alarm:rewind:10", "floor"]]);
+      return other.floor();
+    };
+    // A floor at or above the head stays: the floor is only ever raised.
+    expect([await after(7, 10, 4), await after(4, 10, 4)]).toEqual([7, 4]);
+    // No head kept (an alarm raised before this rule, or by no check of the watch's): the floor stays.
+    expect(await after(0, 10, null)).toBe(0);
+    // No floor kept: none is written, and the next page's head becomes it.
+    expect(await after(null, 10, 4)).toBeNull();
+    // Never above the checkpoint's seq: a head above it, or no checkpoint to hold it to, exempts nothing more.
+    expect([await after(0, 10, 12), await after(0, null, 4)]).toEqual([10, 0]);
+  });
+
   it("aNewDevicesAcknowledgementIsKeptWhereNoRosterSeededTheSet", async () => {
     await state.commit({ raise: [newDevice(dev("bbbbbbbbbbbb"), "2026-11-07T22:20:05.000Z", T0, LA)] });
     expect(await state.acknowledged()).toBeNull();
