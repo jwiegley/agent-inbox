@@ -175,6 +175,10 @@ describe("SyncEngineContractTests.swift", () => {
     expect(watch.alarms.get()).toHaveLength(1);
     // The Swift's last line: no checkpoint is kept, and no time of a verified audit.
     expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([START, null]);
+    // Nor a rewound head (the fix wave's X2, the residual round's E3): a break
+    // is no audit that ends before the checkpoint, by its verdict's type, and
+    // a head kept from one would hold a later rewind's floor down.
+    expect(await auditKeys()).toEqual(["alarm:chain:2", "floor"]);
   });
 
   // The half that survives (the port ledger): the time of the verified audit
