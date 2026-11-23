@@ -339,6 +339,9 @@ test("theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt", async ({ fresh, gua
   // As many commits and files as hera served are drawn, as e2e/review.spec.ts holds: what the cover is to take.
   const review: unknown = await served.json(), commits: unknown = member(review, "commits"), files: unknown = member(review, "files");
   if (!Array.isArray(commits) || !Array.isArray(files)) throw new Error("hera's review lists no commits or no files");
+  // The count has a floor: with no file served the cover would have nothing of the review to take, and the check
+  // under it nothing to find.
+  expect(files.length, "the files of hera's review, which the cover is to take").toBeGreaterThan(0);
   await expect(page.getByTestId("review-commit")).toHaveCount(commits.length, { timeout: ACT_WAIT_MS });
   await expect(page.getByTestId("review-file")).toHaveCount(files.length);
   await expect(page.getByTestId("review-line")).toHaveCount(0);
