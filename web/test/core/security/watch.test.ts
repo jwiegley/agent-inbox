@@ -250,13 +250,17 @@ describe("SyncEngineContractTests.swift", () => {
 
   // The plan's case for theFirstSyncSeedsTheKnownDevicesAndLaterOnesAlarm: the
   // first roster is the seed, and of the Swift's second roster only the device
-  // that reads active and was in no seed raises an alarm.
+  // that reads active and was in no seed raises an alarm. The seed is the
+  // devices that read active on it (the fix wave's X4), where the Swift's is
+  // every id of the roster: a revoked device on the first roster is not
+  // seeded, and raises nothing while it reads revoked.
   it("theFirstRosterSeedsAndRaisesNothing", async () => {
-    watch.took(change({ roster: [dev("aaaaaaaaaaaa"), dev("cccccccccccc"), dev(OWN)] })); await watch.idle();
+    watch.took(change({ roster: [dev("aaaaaaaaaaaa"), dev("cccccccccccc"), dev(OWN), dev("999999999999", { name: "Old Mac", state: "revoked" })] })); await watch.idle();
     expect(watch.alarms.get()).toEqual([]);
     expect([...(await state.acknowledged())!].sort()).toEqual(["aaaaaaaaaaaa", "cccccccccccc", OWN].sort());
     await take({ roster: [dev(OWN), dev("aaaaaaaaaaaa"), dev("cccccccccccc"), dev("dddddddddddd", { name: "Mallory's iPad" }),
-      dev("eeeeeeeeeeee", { name: "Old iPad", state: "revoked" }), dev("ffffffffffff", { name: "New", state: "pending" })] });
+      dev("eeeeeeeeeeee", { name: "Old iPad", state: "revoked" }), dev("ffffffffffff", { name: "New", state: "pending" }),
+      dev("999999999999", { name: "Old Mac", state: "revoked" })] });
     expect(standing()).toEqual([["device:dddddddddddd", "New device paired: Mallory's iPad (web), 14:02"]]);
     expect([...(await state.acknowledged())!].sort()).toEqual(["aaaaaaaaaaaa", "cccccccccccc", OWN].sort());
   });
@@ -362,6 +366,24 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await watch.acknowledge("device:dddddddddddd");
     watch.took(change({ roster })); await watch.idle();
     expect(watch.alarms.get()).toEqual([]);
+  });
+
+  // The fix wave's X4 (the design's 5.5: any device that becomes active and
+  // that this browser has not acknowledged). A pairing that was waiting at
+  // hera's terminal while this browser read its first roster, as when John
+  // pairs two browsers back to back, or one he did not start, was never
+  // shown here: so it is no part of the seed, and raises its alarm when the
+  // terminal confirms it. A state this build does not know is not seeded
+  // either.
+  it("aDevicePendingAtTheSeedRaisesItsAlarmWhenItTurnsActive", async () => {
+    await take({ roster: [dev(OWN), dev("bbbbbbbbbbbb", { state: "pending", awaiting: ["terminal"] }), dev("cccccccccccc", { state: "suspended" })] });
+    expect([standing(), await state.acknowledged()]).toEqual([[], new Set([OWN])]);
+    // Still pending at the next roster: nothing yet.
+    await take({ roster: [dev(OWN), dev("bbbbbbbbbbbb", { state: "pending", awaiting: ["terminal"] })] });
+    expect(standing()).toEqual([]);
+    await take({ roster: [dev(OWN), dev("bbbbbbbbbbbb")] });
+    expect(watch.alarms.get()).toEqual([newDevice(dev("bbbbbbbbbbbb"), formatWireTime(T0), T0, LA)]);
+    expect(standing().map(([id]) => id)).toEqual(["device:bbbbbbbbbbbb"]);
   });
 
   it("aDeviceSeenPendingAfterTheSeedRaisesItsAlarmWhenItTurnsActive", async () => {

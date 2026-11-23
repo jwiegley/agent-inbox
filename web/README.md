@@ -4869,7 +4869,7 @@ record is kept.
 | `chain:<seq>`, a prune | `The audit was pruned past this device's checkpoint at record {seq}.` | An audit whose base is past the checkpoint, so that records were removed that this browser never checked. The checkpoint moves to the base | Notes when |
 | `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera. Nothing moves | Notes when, deletes the checkpoint so that the next sync verifies every link from the audit's base, and raises the floor to the lowest audit head seen under the alarm: records at or below it are not held to the journal again, every later one is. It is the one acknowledgement that resets the checkpoint, which is why its id is its own (M2) |
 | `stranger:<id>` | `An answer was recorded in your {name}'s name that it did not send` | A record above the floor that the audit attributes to this device, whose `answer_id` or `message_id` the journal does not hold: how the use of a copied key shows. An answer another tab of this browser signed raises none, the journal being the browser's | Notes when |
-| `device:<device id>` | `New device paired: {name} ({platform}), {time}` | A device that reads active in a sync's roster, or after a `roster` event of the stream, that is not this device and that this browser has not acknowledged. The first roster a browser reads is its seed and raises nothing | Notes when, and adds the device to those acknowledged, so that no later roster raises it again |
+| `device:<device id>` | `New device paired: {name} ({platform}), {time}` | A device that reads active in a sync's roster, or after a `roster` event of the stream, that is not this device and that this browser has not acknowledged. The first roster a browser reads is its seed: every device that reads active on it is taken as acknowledged, and nothing is raised | Notes when, and adds the device to those acknowledged, so that no later roster raises it again |
 
 A new pairing does not recover a break that is in hera's own chain: it
 verifies from the audit's base into the same record. A break ends when hera's
@@ -4915,8 +4915,11 @@ that the earlier phases left empty:
   served while that alarm stood, kept with the alarm and deleted at its
   acknowledgement.
 - **The roster watch**, `acknowledged` in the store `audit`: the ids of the
-  devices this browser does not raise an alarm for, seeded once from the first
-  roster it reads and joined by each device whose alarm John acknowledges.
+  devices this browser does not raise an alarm for, seeded once from the
+  devices that read active on the first roster it reads and joined by each
+  device whose alarm John acknowledges. A device that was still pending on
+  that first roster, a pairing waiting at hera's terminal, is not in the seed
+  and raises its alarm when it turns active.
 - **The alarms**, one record `alarm:<id>` in the store `audit` for each,
   standing or acknowledged.
 

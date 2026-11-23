@@ -10,8 +10,8 @@
 // - `verified_at`: hera's time on the last sync whose audit the device
 //   verified to its head, in milliseconds since the epoch;
 // - `acknowledged`: the ids of the devices this browser does not alarm on,
-//   seeded once from the first roster it reads and joined by each device
-//   whose alarm John acknowledges;
+//   seeded once from the devices that read active on the first roster it
+//   reads and joined by each device whose alarm John acknowledges;
 // - `alarm:<id>`: one device alarm, standing or acknowledged.
 //
 // What one sync's checks come to is written in one transaction (`commit`),

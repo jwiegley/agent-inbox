@@ -288,11 +288,15 @@ export class SecurityWatch {
       }
     }
     if (change.roster !== null) {
-      // The first roster this browser reads is the seed: every device on it
-      // is taken as acknowledged, an empty roster's none too, and nothing is
-      // raised.
+      // The first roster this browser reads is the seed: every device that
+      // reads active on it is taken as acknowledged, this device among them
+      // and an empty roster's none too, and nothing is raised. A device that
+      // reads pending there, revoked, or in a state this build does not
+      // know, is not seeded: John was never shown it on this browser, so a
+      // pairing that was waiting at the terminal then raises its alarm when
+      // it turns active (the design's 5.5).
       const acknowledged = await state.acknowledged();
-      if (acknowledged === null) write.seedAcknowledged = change.roster.map((device) => device.device_id);
+      if (acknowledged === null) write.seedAcknowledged = change.roster.filter((device) => device.state === "active").map((device) => device.device_id);
       else raise.push(...unacknowledged(change.roster, acknowledged, deviceId).map((device) => newDevice(device, at, nowMs, timeZone)));
     }
     if (this.#stopped) return;

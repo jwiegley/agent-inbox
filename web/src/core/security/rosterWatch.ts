@@ -2,7 +2,9 @@
 // another device approved: the terminal confirms every one. So the watch's
 // rule is not what this device saw approved but what John acknowledged on
 // it: a pairing he made costs one tap on each other browser, and one he did
-// not make is seen on all of them.
+// not make is seen on all of them. What a browser takes as acknowledged
+// without a tap is its seed alone (watch.ts): the devices that read active
+// on the first roster it reads, and none that was still pending there.
 import type { Device } from "../wire/device";
 
 // The devices of `roster` that read active, that are not this device, and
