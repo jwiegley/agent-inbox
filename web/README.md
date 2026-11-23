@@ -1657,6 +1657,77 @@ What the tests found of the page, of hera and of the engines:
   were, and the worker's profile with its settings unchanged and no alarm
   but a new device's, which the next test's page acknowledges.
 
+**The keys and the palette, across the screens** (`e2e/keys.spec.ts`; the
+design's section 8, its key rows; S11; the addendum's section 7). Ten tests
+against the fixture fleet: nine in the two desktop projects, by the
+keyboard, and one in the two phone projects, which have none.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/keys.spec.ts
+--project=<name>` runs the file for one project, a desktop's nine tests in
+under two minutes and a phone's one in seconds.
+
+| Test | What it holds | Projects |
+|---|---|---|
+| `gThenALetterGoesToEachList` | on the stream `G`, 2 s, then `F`: the stream stays and the history has no entry more, `G` waiting 1.5 s for its letter (`G_PREFIX_MS`). Then from the stream, an item's screen, the Fleet, Health and Settings, each reached anew: `G` then `R` shows the History, `G` then `F` the Fleet and `G` then `I` the stream, each at its own path | the desktops |
+| `slashReachesTheSearchOfTheListInFront` | on the stream and on an item's screen `/` shows the History with the focus in `history-search`, into which the key wrote nothing; on the Fleet the focus goes to `fleet-search` and the Fleet stays; typed there, `/` is the field's character | the desktops |
+| `aQuestionMarkShowsTheHelpTheMapGenerates` | `?`: the sheet titled `Keys`, whose groups are those of `keyHelp()`, which the spec imports from `src/core/app/keyMap.ts`, each with as many rows; under `Anywhere` a row `?` beside `Key map` and a row `G`, `I` beside `Inbox`, and under `Stream` a row `J` beside `Next item`. Under the sheet `J` moves no selection; Escape closes it, and `J` then goes on from the row that was selected | the desktops |
+| `aKeyPressedWhileComposingIsNotRead` | a `keydown` of `J` made in the page with `isComposing` is left to the browser and moves no selection, and the same event without it selects the next row. Under a Reply that holds text, the send key and Escape made with `isComposing` are not read either: nothing is written to any item and the sheet stands with its text; Escape with no composition, made the same way, closes it | the desktops |
+| `thePaletteFindsAnActionASessionAndAnItemById` | Cmd-K: the palette, the focus in its field, its first entry the one Return takes, and the down arrow moves that by one. `fleet` and Return: the Fleet. Ctrl-K, which opens it outside a field, the first eight characters of `dev-prose`'s id as hera's snapshot served it, and Return: that session's detail. Cmd-K, the id of `dev-menu`'s question and Return: its screen. What is held of the words typed is said below | the desktops |
+| `commandKWorksInsideAFieldAndABareKeyDoesNot` | with the focus in `history-search`: `J` is the field's text and selects no row; Ctrl-K opens nothing, and the field keeps its focus and its text; Cmd-K opens the palette, the field's text as it was typed | the desktops |
+| `zUndoesOnEveryScreen` | under a hold of 5 s a notice of `dev-limited`'s is marked read on the stream, by its row's own button, and leaves; `G` then `R`, and `Z` on the History: hera's hold `cancelled`; `G` then `I`: the notice is in the stream | the desktops |
+| `commandOneToThreeActWhereThePageReceivesThem` | a `keydown` made in the page with `metaKey`, since a tab's browser keeps the real press: `2` shows the History, `1` the stream and `3` the Fleet, each kept from the browser | the desktops |
+| `aKeyHeldDownActsOnce` | `J` held through four repeats selects the first row and no other; pressed again, the second. The send key held through four repeats under a Reply that holds text, Cmd-Return in WebKit and Ctrl-Return in Chromium: one `POST /v1/items/{id}/reply`, no sheet again, and the Reply undone inside its hold | the desktops |
+| `theTwoSheetsOpenFromSettings` | `open-key-map` at Settings' foot shows `key-map`, which the sheet's close button closes; `open-palette` shows `palette`, and a tap on its entry `Inbox` closes it and shows the stream | the phones |
+
+What the tests found of the page and of the engines:
+
+- **The words typed into the palette, and the identifiers a screen keeps.**
+  The plan held that after each choice no word typed is in
+  `location.href`, `document.title` or `history.state`. That cannot be
+  held as it is written: the Fleet's own path spells `fleet`, a session's
+  detail keeps its session's id in its entry's state and an item's screen
+  its item's id, the identifiers of C0.5 that a state may hold (P9). So
+  the test holds two things. While a word stands in the palette's field,
+  before Return, none of the three holds it, whatever its case. And after
+  each choice the path is the chosen screen's own, with no query and no
+  fragment; the title is the app's own, `Inbox` with its count or
+  `Positron item`; and the entry's state is exactly the screen's:
+  `{"v":1}` for the Fleet, the session's id with the client's word
+  `session` for a detail, and the item's id for an item.
+- **The heading takes the focus it is owed a frame after the click.** From
+  700, a click on an entry of the navigation owes the focus to the root's
+  heading, and the root gives it in an effect once the screen is drawn:
+  Preact runs an effect after the next frame, or 35 ms on where no frame
+  comes. A field that took the focus inside that time loses it to the
+  heading. Seen in WebKit: the test's `J`, typed at once after the History
+  was shown, was the field's text, and the Ctrl-K after it, made with the
+  focus on the heading by then, opened the palette, as it does outside a
+  field. No hand is that fast, and nothing was changed for it: the spec
+  gives a screen a hand's time (`HAND_MS`) before it gives a field the
+  focus, as it does before every key.
+- **Every test that shows the History pairs a device of its own.** hera
+  gives a device ten pages of the history at once (above, "The History's
+  run"), a showing reads up to five while the day is long, and each test's
+  page is a new one, which reads them again: the five such tests of this
+  file, one after another on the worker's one device, would spend one
+  another's in a whole run, though a run of the file alone, where a
+  showing is one page, would not show it. The tests that show no History
+  use the worker's page.
+- **The pre-flight ruling on the two guards.** Under a sheet the key map
+  lets Escape and the send key through, and no repeat acts. So the
+  composing test and the held one each include the send key: made as a
+  key of a text being composed it sends nothing, and held down it sends
+  once.
+- **What the file types and leaves, in a project.** One typed operation,
+  in a desktop project: the Reply to `dev-menu`'s menu that the held send
+  key sends, on the worker's device, undone inside its hold, so that no
+  pane is typed. Five devices paired and revoked with their profiles. One
+  notice of `dev-limited`'s raised, marked read, undone and ended. It
+  leaves `dev-menu`'s menu and `dev-permission`'s dialog open, as it asked
+  for them, no hold on `dev-limited`, no declared question standing, the
+  served bundle as it was, and the worker's profile under the hold of 5 s
+  that the held key's test sets, as every spec that undoes there does. A
+  phone project types nothing and pairs nothing.
+
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
 `e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
 an item as it stands and refuses an answer that carries another, so these
