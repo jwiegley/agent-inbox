@@ -6,10 +6,13 @@
 // under which the page behind takes no key; a key of a text being composed,
 // which is not read; the palette, which finds an action, a session by its id
 // and an item by its id, and keeps no word typed into it; the palette's key
-// inside a field, where a bare key is the field's text; Z on another screen
-// than the one the write was made on; Cmd-1 to Cmd-3 where the page receives
-// them; and a key held down, which acts once. In the phone projects, with no
-// keyboard, the two sheets open from Settings' foot.
+// inside a field, where a bare key is the field's text; a composer, whose
+// keys with Control are the field's own and are kept from it by no listener
+// of the page; Escape, which the History's list leaves to the browser and
+// which goes back from the router review; Z on another screen than the one
+// the write was made on; Cmd-1 to Cmd-3 where the page receives them; and a
+// key held down, which acts once. In the phone projects, with no keyboard,
+// the two sheets open from Settings' foot.
 //
 // A test that shows the History pairs a device of its own. hera gives a
 // device ten pages of the history at once and one more every six seconds
@@ -22,16 +25,17 @@
 // What the file types and leaves, in a project. Typed operations: one, in
 // the desktop projects, the Reply that the send key sends once while it is
 // held down, which is undone inside its hold, so that no pane is typed.
-// One notice of dev-limited's is raised, marked read, undone and ended. It
-// leaves dev-menu's menu and dev-permission's dialog open, as it asked for
-// them, no hold on dev-limited, no declared question standing, no device of
-// its own active, and the worker's profile under the hold of 5 s that its
-// one test which undoes there sets.
+// One notice of dev-limited's is raised, marked read, undone and ended, and
+// dev-menu's chat is opened, which types nothing. It leaves dev-menu's menu
+// and dev-permission's dialog open, as it asked for them, no hold on
+// dev-limited, no declared question standing, no device of its own active,
+// and the worker's profile under the hold of 5 s that its one test which
+// undoes there sets.
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { G_PREFIX_MS, keyHelp } from "../src/core/app/keyMap";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { LIMITED, noNotice, noticeRow, openHealth, openHistory, openSettings, PROSE, raiseNotice, takeSettingsReports, toTheStream } from "./support/appPage";
-import { ownDevice } from "./support/chat";
+import { openSessionChat, ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
 import { lastFleet, noteFleet } from "./support/fleetPage";
@@ -82,6 +86,12 @@ const NOTHING_SENT_MS = 2_000;
 const HELD_REPEATS = 4;
 // The Reply that the send key is asked to send.
 const REPLY = "Keys, held and composed";
+// What is typed into dev-menu's composer before its keys with Control are pressed, and those keys' letters: the
+// line's start, the next line, and the rest of the line, as John's fields have them (the fix slice's M4).
+const COMPOSED = "jk";
+const FIELDS_OWN: readonly string[] = ["a", "n", "k"];
+// The name, on a page's window, of the list of the keydowns it has heard (`recordKeydowns`).
+const HEARD = "inboxE2eKeydowns";
 
 function onAPhone(info: TestInfo): boolean {
   return info.project.name.endsWith("-phone");
@@ -130,6 +140,33 @@ function keydown(page: Page, made: { key: string; metaKey?: boolean; isComposing
     (document.activeElement ?? document.body).dispatchEvent(event);
     return { prevented: event.defaultPrevented, composing: event.isComposing };
   }, made);
+}
+
+interface Heard { key: string; control: boolean; meta: boolean; prevented: boolean }
+
+// In the page: from now on each keydown that the window hears is kept, in order: its key, whether Control and
+// whether Cmd was held, and whether any listener kept it from the browser, which is read a task later, once
+// every listener has heard it.
+function recordKeydowns(name: string): void {
+  const heard: Heard[] = [];
+  Reflect.set(window, name, heard);
+  window.addEventListener("keydown", (event) => {
+    setTimeout(() => { heard.push({ key: event.key, control: event.ctrlKey, meta: event.metaKey, prevented: event.defaultPrevented }); }, 0);
+  }, true);
+}
+
+// The keydowns that the page has heard since they were recorded, but those of a modifier's own key.
+async function heardBy(page: Page): Promise<Heard[]> {
+  const kept: Heard[] = await page.evaluate((name): Heard[] => {
+    const heard: unknown = Reflect.get(window, name);
+    return Array.isArray(heard) ? heard : [];
+  }, HEARD);
+  return kept.filter((one) => one.key !== "Control" && one.key !== "Meta");
+}
+
+// The entry of the history in front, as the page reads it: its path, how many entries the history holds, and its state.
+function entryOf(page: Page): Promise<{ path: string; entries: number; state: string }> {
+  return page.evaluate(() => ({ path: location.pathname, entries: history.length, state: JSON.stringify(history.state) }));
 }
 
 // The key help as the sheet draws it: each group by its name under the map, with how many rows it holds.
@@ -404,6 +441,73 @@ test("commandKWorksInsideAFieldAndABareKeyDoesNot", async ({ fresh }, info) => {
   await expect(search).toHaveValue("j");
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
+});
+
+test("aComposerKeepsItsKeysWithControl", async ({ fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  openForm(MENU);
+  const { page } = await ownDevice(fresh, NO_HOLD);
+  // dev-menu's chat, opened from its question's menu, which types nothing: its composer, with two letters in it.
+  await expect(question(page, MENU)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await openSessionChat(page, MENU);
+  const composer = page.getByTestId("composer"), palette = page.locator(PALETTE_SHEET);
+  await atHand(page);
+  await composer.focus();
+  await expect(composer).toBeFocused();
+  await page.keyboard.type(COMPOSED);
+  await expect(composer).toHaveValue(COMPOSED);
+
+  // Ctrl-A, Ctrl-N and Ctrl-K there are the field's own keys: no listener of the page keeps one from the browser,
+  // which does with each what its field does, and the page opens nothing for Ctrl-K.
+  const listed = page.locator('[data-testid="chat"][data-listed="true"]'), stood = await entryOf(page);
+  await page.evaluate(recordKeydowns, HEARD);
+  for (const letter of FIELDS_OWN) await page.keyboard.press("Control+" + letter);
+  await expect.poll(() => heardBy(page), "the keydowns of the three keys, as the browser was left them")
+    .toEqual(FIELDS_OWN.map((key) => ({ key, control: true, meta: false, prevented: false })));
+  await expect(composer).toBeFocused();
+  await expect(palette).toHaveCount(0);
+  await expect(listed, "the chat stands as it stood").toBeVisible();
+  expect(await entryOf(page), "the entry in front after the three keys").toEqual(stood);
+
+  // Cmd-K from the same field is the page's: the palette opens, and that keydown is kept from the browser, which
+  // the same record reads.
+  await page.keyboard.press("Meta+k");
+  await expect(palette).toBeVisible();
+  await expect.poll(async () => (await heardBy(page)).at(-1), "the keydown of Cmd-K").toEqual({ key: "k", control: false, meta: true, prevented: true });
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  // The composer is left empty: its draft is the device's own, and goes with the test's profile.
+  await composer.fill("");
+});
+
+test("escapeIsTheBrowsersOnTheHistorysListAndGoesBackFromTheReview", async ({ fresh }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  test.setTimeout(KEYS_TEST_MS);
+  const { page } = await ownDevice(fresh, NO_HOLD);
+
+  // The History's list, the focus outside its search: Escape is not the History's. The page keeps the key from
+  // no one, and the entry in front is the entry it was, at the same path, of as many entries, with the same state.
+  await openHistory(page);
+  await atHand(page);
+  await expect(page.getByTestId("history-search")).not.toBeFocused();
+  const before = await entryOf(page);
+  await page.evaluate(recordKeydowns, HEARD);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => heardBy(page), "the keydown of Escape on the History's list").toEqual([{ key: "Escape", control: false, meta: false, prevented: false }]);
+  await page.waitForTimeout(HAND_MS);
+  expect(await entryOf(page), "the entry in front after Escape on the History's list").toEqual(before);
+  await shows(page, "history", "Escape on the History's list");
+
+  // The router review, pushed over Health by Health's own button: Escape goes back, and Health stands again.
+  await openHealth(page);
+  await page.getByTestId("review-open").click();
+  await expect(page.getByTestId("review")).toBeVisible();
+  await atHand(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("review")).toHaveCount(0);
+  await expect(page.getByTestId("health")).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === "/health");
 });
 
 test("zUndoesOnEveryScreen", async ({ fresh }, info) => {
