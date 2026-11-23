@@ -607,7 +607,7 @@ describe("the frame's place for the item (3.2)", () => {
     expect(withId(frame("two", "stream"), "item")).toEqual([]);
     for (const none of [false, null, undefined] as const) {
       const plain = expand(Frame({ notices, layout: "two", route: { name: "item", tag: "0123456789abcdef" }, freshness: line, item: none })) as El[];
-      expect((byTestId(plain, "detail").children as El[]).map((el) => el.props.class), String(none)).toEqual(["bar", "scroll scroll--last"]);
+      expect((byTestId(plain, "detail").children as El[]).map((el) => el.props.class), String(none)).toEqual(["bar", "strip-room", "scroll scroll--last"]);
     }
   });
 
@@ -798,6 +798,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   });
 
   // The frame's place for it (3.2): under what is pinned in the one pane under 700, on every route; from 700 at the top of the detail column, and nowhere in the list.
+  // In the frame's own detail pane, Settings' here, it stands inside its room, which is the pane's part (W5's fix wave, X13; test/ui/look.test.ts).
   it("theFramePlacesTheStripInTheOnePaneUnder700AndAtTheTopOfTheDetailFromThere", () => {
     const clock = new TestClock();
     const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
@@ -810,12 +811,14 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // Under 700: one pane, the strip the last of what is pinned, over the scroller; in an item's screen, the last of what it is handed.
     expect(parts(byTestId(frame("one", "stream"), "list"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
     expect(parts(byTestId(frame("one", "fleet"), "list"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
-    expect(parts(byTestId(frame("one", "settings"), "detail"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
+    expect(parts(byTestId(frame("one", "settings"), "detail"))).toEqual(["bar", "freshness", "notice", "strip-room", "scroll scroll--last"]);
+    expect(parts(all([byTestId(frame("one", "settings"), "detail")], (el) => el.props.class === "strip-room")[0]!)).toEqual(["strip"]);
     expect(parts(byTestId(frame("one", "item"), "item"))).toEqual(["freshness", "notice", "strip"]);
     for (const layout of ["two", "three"] as const) {
       // From 700: the detail's, under its bar; an item's screen is handed the strip alone. The list has none.
       for (const name of ["stream", "settings", "fleet"] as const) {
-        expect(parts(byTestId(frame(layout, name), "detail")), layout + " " + name).toEqual(["bar", "strip", "scroll scroll--last"]);
+        expect(parts(byTestId(frame(layout, name), "detail")), layout + " " + name).toEqual(["bar", "strip-room", "scroll scroll--last"]);
+        expect(parts(all([byTestId(frame(layout, name), "detail")], (el) => el.props.class === "strip-room")[0]!), layout + " " + name).toEqual(["strip"]);
         expect(parts(byTestId(frame(layout, name), "list")), layout + " " + name).toEqual(["bar", "freshness", "notice", "scroll scroll--last"]);
       }
       expect(parts(byTestId(frame(layout, "item"), "item")), layout).toEqual(["strip"]);

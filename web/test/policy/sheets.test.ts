@@ -763,6 +763,42 @@ describe("base.css", () => {
         expect(/^(?:color|background|border|font|box-shadow|outline)/.test(property), rule.selector + " { " + property + " }").toBe(false);
   });
 
+  // The frame's own detail pane, where Health and Settings stand (W5's fix
+  // wave, X13): their controls write, Remove and Move of a quick reply at
+  // once and with no undo, so no step of the undo strip may move them. The
+  // pane is the base's plain column, and the frame hands it the strip inside
+  // a room: one height always, with a strip or without, the measure a side
+  // screen, a chat and the list's scroller keep for it; the strip is laid at
+  // the room's top and takes its width. The room is two rules of the base's,
+  // layout alone, the same at every width. The list's pane and a whole pane
+  // are not touched: no rule selects the strip as the detail pane's own child.
+  it("theFramesOwnDetailPaneKeepsTheStripsRoom", () => {
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    const all = rules(base);
+    // The room's rules are these two and no more, declaration for declaration, and neither stands under a condition.
+    expect(all.filter((one) => /\.strip-room(?![\w-])/.test(one.selector)).map((one) => [one.selector, one.media, one.decls])).toEqual([
+      [".strip-room", null, { "flex": "none", "display": "flex", "align-items": "flex-start", "height": "calc(" + room + ")" }],
+      [".strip-room > .strip", null, { "flex": "1", "min-width": "0", "z-index": "var(--z-bar)" }],
+    ]);
+    // The height is the very measure the other panes keep, compared as text: a side screen's row, the chat's, the item's with the context behind, and the room at the foot of the list's scroller.
+    const height = decl(base, ".strip-room", "height")!;
+    expect(decl(readText("src/styles/side.css"), ".side", "grid-template-rows")).toContain(" " + height + " ");
+    expect(decl(chat, ".chat", "grid-template-rows")).toContain(" " + height + " ");
+    expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toContain(" " + height + " ");
+    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + height.slice("calc(".length));
+    // And it is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold.
+    expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
+      .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
+    // Layout alone: neither rule names a colour, a size of type, a frame or a corner.
+    for (const rule of all.filter((one) => /\.strip-room(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls))
+        expect(/^(?:color|background|border|font|box-shadow|outline)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // An empty strip in the room has no box, as everywhere: the room stands empty and takes no pointer of a control's.
+    expectDecls(base, ".strip:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
+    // No whole pane and no list is touched by it: the strip is selected inside the room alone, never as the detail pane's own child.
+    expect(all.filter((one) => /\.col--detail\b.*\.strip(?![\w-])/.test(one.selector)).map((one) => one.selector)).toEqual([]);
+  });
+
   // The inspector's pane (S11; the fleet plan's ruling E31). Its column is
   // one rule of the base's, under the base's own 1,100 condition and on the
   // root's attribute: that rule changes the grid's columns and nothing else,

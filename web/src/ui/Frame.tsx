@@ -15,6 +15,17 @@
 // top of the item; from 700 it stands at the top of the detail column, under
 // that column's bar, and the list has none.
 //
+// In the frame's own detail pane, where Health and Settings stand, the strip
+// is handed inside a room (`strip-room`), a part that is drawn always, with
+// a strip or without, which the sheet keeps one height (base.css): those
+// screens' controls write, a quick reply's Remove and Move at once and with
+// no undo, and a strip that took its own room above their scroller would
+// move each of them under the finger as it came, stepped and went, with no
+// drawing of the screen's own (W5's fix wave, X13). Under 700 the room is
+// the last of what is pinned there. A whole pane, an item's screen, a side
+// screen or the review, is handed the strip as it is and keeps a room in its
+// own sheet; the list's pane keeps the strip as its own child (below).
+//
 // In the list's pane neither of the two takes room from the list, with
 // words or without, and neither does a failed pairing's line: the sheet lays
 // the notice and that line over the top of the list's scroller and the strip
@@ -142,7 +153,10 @@ const IN_DETAIL: readonly Route["name"][] = ["item", "health", "settings"];
 // part at its foot yet, so the scroller is the pane's last and takes the
 // bottom inset. The list's pane is the sheet's grid, in which the notice and
 // the strip among what is pinned are laid over the scroller, and each other
-// pinned part says its row.
+// pinned part says its row. The detail's pane is the base's plain column,
+// in which each pinned part takes its own height: so the strip is handed to
+// it inside its room (`roomed`, below), whose height no step of the strip
+// changes, and never as the pane's own child.
 function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?: ComponentChildren; pinned?: ComponentChildren; children?: ComponentChildren }): VNode {
   return (
     <section class={"col col--" + props.which} data-testid={props.testid}>
@@ -188,18 +202,23 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
       {screen(under)}
     </section>
   );
+  // The strip in its room, for the frame's own detail pane: the room is drawn
+  // always, with a strip or without, and holds the strip and nothing else.
+  const roomed = <div class="strip-room">{strip}</div>;
   if (layout === "one") {
-    // The one pane has all that is pinned, and the strip the last of it.
-    const all = (
+    // The one pane has all that is pinned, and the strip the last of it: as
+    // it is in the list's pane and in a whole pane, in its room in the
+    // frame's own detail pane.
+    const all = (room: boolean): ComponentChildren => (
       <>
         {pinned}
-        {strip}
+        {room ? roomed : strip}
       </>
     );
-    if (whole !== null) return wholePane(whole, all);
+    if (whole !== null) return wholePane(whole, all(false));
     const inDetail = IN_DETAIL.includes(route.name);
     return (
-      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all}>
+      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all(inDetail)}>
         {inDetail ? detail : route.name === "stream" ? stream : onFleet ? fleet : onHistory ? history : null}
       </Pane>
     );
@@ -215,7 +234,7 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
         {listed}
       </Pane>
       {whole !== null ? wholePane(whole, strip ?? null) : (
-        <Pane which="detail" testid="detail" head={toggles ? <div class="bar-actions">{inspectorToggle}</div> : undefined} pinned={strip}>
+        <Pane which="detail" testid="detail" head={toggles ? <div class="bar-actions">{inspectorToggle}</div> : undefined} pinned={roomed}>
           {detail}
         </Pane>
       )}

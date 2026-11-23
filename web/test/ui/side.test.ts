@@ -473,7 +473,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     expect(withId(one, "fleet")).toEqual([]);
     // With none handed over, the detail is the frame's own empty pane and the one pane the list.
     for (const none of [false, null, undefined] as const) {
-      expect((byTestId(frame("two", { name: "fleet" }, { side: none }), "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), String(none)).toEqual(["bar", "strip", "scroll scroll--last"]);
+      expect((byTestId(frame("two", { name: "fleet" }, { side: none }), "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), String(none)).toEqual(["bar", "strip-room", "scroll scroll--last"]);
       expect(scrolled(byTestId(frame("one", { name: "fleet" }, { side: none }), "list")), String(none)).toEqual(["fleet"]);
     }
   });
@@ -493,7 +493,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     const wide = frame("three", { name: "stream" }, { stream, inspector, inspectorToggle });
     expect(panes(wide)).toEqual(["sidebar", "list", "detail", "inspector"]);
     expect([(byTestId(wide, "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), detailBar(wide)])
-      .toEqual([["bar", "strip", "scroll scroll--last"], [["bar-actions", ["inspector-toggle"]]]]);
+      .toEqual([["bar", "strip-room", "scroll scroll--last"], [["bar-actions", ["inspector-toggle"]]]]);
     // The button alone, while the switch is off: the pane is not drawn, and the detail's bar still offers it.
     const off = frame("three", { name: "stream" }, { stream, inspector: false, inspectorToggle });
     expect([panes(off), detailBar(off)]).toEqual([["sidebar", "list", "detail"], [["bar-actions", ["inspector-toggle"]]]]);

@@ -1253,6 +1253,30 @@ time {
   border-inline-start-color: var(--attention);
 }
 
+/* The strip's room in the frame's own detail pane, where Health and
+   Settings stand (Frame.tsx): their controls start a write, so nothing that
+   stands above the pane's scroller may change the scroller's box while the
+   strip comes, steps or goes. The room is one height always, with a strip
+   or without, the strip at its tallest, which is the measure a side screen,
+   a chat and the list's scroller keep for it: the strip is laid at the
+   room's top, and none of its steps moves a control. A strip whose line
+   wraps is taller than the room, and then lies over the scroller's head and
+   takes nothing from it. The freshness line, the notice and a failed
+   pairing's line, which the frame pins here in the one pane, keep their
+   rows above it. */
+.strip-room {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+}
+
+.strip-room > .strip {
+  flex: 1;
+  min-width: 0;
+  z-index: var(--z-bar);
+}
+
 /* The line names what was sent: up to two lines of it, beside the button. */
 .strip-line {
   flex: 1;

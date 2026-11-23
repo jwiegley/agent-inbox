@@ -4678,14 +4678,48 @@ off: {n} of {m} corrected`), a trip lasting until the setting changes; the
 editor of John's own quick replies; the devices of the roster, read only, each
 its platform, its state, since when it is paired and `this device`; the
 storage line; web push; the Home Assistant path as hera serves it, read only;
-the hint of how the app is installed; Reload, while an update is ready;
-`Export time log`, which hands John the last 30 days of the log as a file of
-the page's own making (`saveFile.ts`), ids and numbers and no text of any
-item; and, at its foot, two buttons that open the key map and the palette
-where there is no keyboard to open them by. A change of the settings is told
+the hint of how the app is installed; and, at its foot, `Export time log`,
+which hands John the last 30 days of the log as a file of the page's own
+making (`saveFile.ts`), ids and numbers and no text of any item; two buttons
+that open the key map and the palette where there is no keyboard to open them
+by; and, after those three, Reload, while an update is ready. A change of the settings is told
 to the browser's other tabs by the one message this phase adds to the channel,
 `{"t":"settings"}`, which carries nothing: the tab that hears it reads the
 store, and takes the theme and the quick replies at once.
+
+**No step of the undo strip moves a control of Health or of Settings** (the
+fix wave's X13; `Frame.tsx`, `base.css`). Both screens stand in the frame's
+own detail pane, the base's plain column, and their controls write: Remove
+and Move of a quick reply at once and with no undo, the export, Acknowledge.
+The strip is on every paired screen, and in that pane it took its own height
+above the scroller, some 66 px with Undo, about half that for the outcome and
+then nothing, so that each of its steps moved every control of the screen
+with no drawing of the screen's own and no wait begun. The frame now hands
+the strip there inside a room, a part with the class `strip-room` that is
+drawn always, with a strip or without, and the sheet keeps that room one
+height, the strip at its tallest, the measure a side screen, a chat and the
+list's scroller keep for it (two rules of `base.css`, layout alone, the same
+at every width): the strip is laid at the room's top, and one whose line
+wraps lies over the scroller's head and takes nothing from it. Under 700 the
+room is the last of what is pinned, after the freshness line, the notice and
+a failed pairing's line. So Health and Settings keep an empty band of that
+height under the bar, as a chat and a detail do. The list's pane and a whole
+pane (an item, a side screen, the review) are as they were. And Settings'
+Reload, which is drawn only while an update is ready and takes a press at
+once, is the last of the foot, where it used to be the first and moved the
+export and the two buttons by one place when it came. Held by
+`theFramesOwnDetailPaneKeepsTheStripsRoom` of `test/policy/sheets.test.ts`,
+`theFramesOwnDetailPaneHoldsTheStripInARoomAndNoOtherPaneDoes` of
+`test/ui/look.test.ts` and
+`reloadIsTheFootsLastChildAndItsComingMovesNoButtonOfTheFoot` of
+`test/ui/settings.test.ts`; no sheet is laid out in a unit test, so the
+geometry itself is the browser case's
+(`theStripsStepsMoveNoControlOfSettings` of `e2e/settings.spec.ts`). Left as
+built and parked for W7 by name, `the stillness of the frame's own detail
+pane beyond the strip`: under 700 the notice, a failed pairing's line and a
+freshness line that wraps still take their rows there, as they do in a chat,
+a detail and an item, and on Health Reload and the snapshot's time stand
+above the alarms, whose buttons wait only after the list of alarms changed.
 
 **The three checks** (`src/core/security`; C2.4, C4.5, S12.9; the design's
 5.5) are the audit chain, the answer journal and the roster watch, made at

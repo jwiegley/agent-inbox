@@ -3,9 +3,10 @@
 // editor; the hold, with `Double the hold`; the full swipe, with why it
 // turned off; the device list, read-only; what the browser says of its
 // storage; web push for this browser; the Home Assistant path, read-only;
-// how the app is installed; Reload, while an update is ready; the time
-// log's export; and, at its foot, the two buttons that open the key map and
-// the command palette where there is no keyboard to open them by. It stands
+// how the app is installed; the time log's export; the two buttons that
+// open the key map and the command palette where there is no keyboard to
+// open them by; and, the last of its foot, Reload, while an update is
+// ready. It stands
 // in the detail's pane, under the root's heading,
 // which is the frame's. What is drawn is core's, as one value
 // (core/settings/screen.ts) of John's settings and the app's cells; hera's
@@ -95,9 +96,12 @@ const SWIPE_FOOTER_ID = "settings-full-swipe-footer";
 // in the label style, over its control. The hold's line is its range's
 // label; the full swipe is the browser's own select, under its label and
 // over its footer, with why it turned off as a note; the storage line, the
-// path and the hint are text; and the foot holds Reload, the export and the
-// two buttons of the key map and the palette. A function of its props, which
-// calls no hook.
+// path and the hint are text; and the foot holds the export, the two
+// buttons of the key map and the palette and, after them, Reload. Reload is
+// the foot's last: it is drawn only while an update is offered and takes a
+// press at once, and standing before the three it moved each of them by one
+// place under the finger when it came (W5's fix wave, X13). A function of
+// its props, which calls no hook.
 export function SettingsView({ screen, theme, replies, push, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
   const { hold, swipe, homeAssistant } = screen;
   return (
@@ -147,10 +151,10 @@ export function SettingsView({ screen, theme, replies, push, reload, exporting, 
         </section>
       )}
       <section class="setting">
-        {reload}
         {exporting !== null && <Button testid="export-times" busy={exporting} onClick={onExport}>{L.exportTimeLog}</Button>}
         {onSheet !== undefined && <Button testid="open-key-map" onClick={(event) => onSheet({ type: "keyMap" }, event.currentTarget)}>{L.keyMap}</Button>}
         {onSheet !== undefined && <Button testid="open-palette" onClick={(event) => onSheet({ type: "palette" }, event.currentTarget)}>{L.commandPalette}</Button>}
+        {reload}
       </section>
     </div>
   );

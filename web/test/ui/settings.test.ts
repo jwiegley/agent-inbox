@@ -84,7 +84,7 @@ describe("Settings' view (section 8)", () => {
     expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"]]).toEqual([1, "div", "settings", "settings"]);
     expect(ids(nodes)).toEqual(["settings", "theme-setting", "theme-system", "theme-light", "theme-dark", "the-replies", "hold-value", "hold", "double-hold", "full-swipe",
       "full-swipe-footer", "full-swipe-trip", "roster", "device-row", "device-name", "device-line", "device-key", "device-row", "device-name", "device-line", "device-key",
-      "settings-storage", "the-push", "ha-path", "ha-device", "ha-state", "install-hint", "the-reload", "export-times"]);
+      "settings-storage", "the-push", "ha-path", "ha-device", "ha-state", "install-hint", "export-times", "the-reload"]);
     // Each setting is the look's setting: a section of that class, or what a slot hands.
     expect((root!.children as El[]).map((part) => [part.tag, part.props.class ?? part.props["data-testid"]])).toEqual([["section", "setting"], ["div", "the-replies"],
       ["section", "setting"], ["section", "setting"], ["section", "setting"], ["section", "setting"], ["div", "the-push"], ["section", "setting"], ["section", "setting"],
@@ -201,6 +201,22 @@ describe("Settings' view (section 8)", () => {
     // Handed no hand, as while no session stands, the view draws neither.
     const bare = viewOf(model()).nodes;
     expect([withId(bare, "open-key-map"), withId(bare, "open-palette")]).toEqual([[], []]);
+  });
+
+  // Reload is drawn only while an update is offered, and takes a press at
+  // once. As the foot's first child its coming moved the export and the two
+  // buttons down by one place under the finger (W5's fix wave, X13): it is
+  // the foot's last, so that with it or without it the three stand where
+  // they stood.
+  it("reloadIsTheFootsLastChildAndItsComingMovesNoButtonOfTheFoot", () => {
+    const reload = h("div", { "data-testid": "the-reload" });
+    const hand = (): void => undefined;
+    const foot = (nodes: El[]): unknown[] => ((byTestId(nodes, "settings").children as El[]).at(-1)!.children as El[]).map((el) => el.props["data-testid"]);
+    expect(foot(viewOf(model(), { reload, onSheet: hand }).nodes)).toEqual(["export-times", "open-key-map", "open-palette", "the-reload"]);
+    for (const nothing of [false, null, undefined])
+      expect(foot(viewOf(model(), { reload: nothing, onSheet: hand }).nodes), String(nothing)).toEqual(["export-times", "open-key-map", "open-palette"]);
+    // With no session's export and no hand for the sheets it is the foot's one child.
+    expect(foot(viewOf(model(), { reload, exporting: null }).nodes)).toEqual(["the-reload"]);
   });
 
   it("theSlotsDrawNothingWhereTheScreenHandsNone", () => {
