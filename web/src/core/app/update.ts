@@ -8,9 +8,9 @@
 // for that bundle. The page's own bundle makes the state `current`, and a
 // worker that waits is told to take over, with no reload: this page already
 // runs what hera serves, and the browser's other tabs learn of it by their
-// controller. That hearing is the one place a worker is told to take over
-// with no test of the tab: a worker that comes to wait while the state is
-// `current` waits until hera next names a bundle.
+// controller. A worker is told to take over there, by a tab's own reload
+// and by John's Reload, and nowhere else: one that comes to wait while the
+// state is `current` waits until hera next names a bundle.
 //
 // Reloading by itself. A tab has nothing to lose when the stream's root is
 // in front with nothing over it, no sheet is open, no hold is running, no
