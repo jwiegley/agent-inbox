@@ -432,6 +432,11 @@ class TrackedWrite {
   // until the 202 names the chat of the steward's session in its place; null
   // for any other write.
   steward: string | null = null;
+  // For a write that marks no item and is sent once while it is out, the
+  // word it is known by: `unread:<item id>` for a Mark unread, and
+  // `undo:<steward>:<decision>` for a `D-n undo`; null for every other
+  // write. A Digest keeps its own `steward`.
+  again: string | null = null;
   // hera's hold and its end, once the 202 is back.
   holdId: string | null = null;
   dueAtMs: number | null = null;
@@ -1316,7 +1321,10 @@ export class AnswerFlow {
   // Digest for a steward for which one of this flow's is out, on its way or
   // in its hold (`digests`), is refused with that one's line, and the strip
   // stays as it is: hera places a hold at every POST and types `digest` for
-  // each, and one Undo is the whole of a Digest. While hera cannot be
+  // each, and one Undo is the whole of a Digest. So is a second Mark unread
+  // of an item, and a second `D-n undo` of one steward's one decision, while
+  // this flow's first is out: hera would place a second hold, and one Undo
+  // takes back only the latest. While hera cannot be
   // reached the write is refused with `Offline`. An op that
   // needs the item it acts on and is given none, and a Drop, which is bound
   // to the version shown, of an item the device cannot act on or digest, are
@@ -2745,6 +2753,15 @@ export class AnswerFlow {
     return this.#writes.find((write) => write.steward === steward && write.inWindow(nowMs)) ?? null;
   }
 
+  // The write of this flow's that is out under the word `word` (`again` of
+  // TrackedWrite): tracked, and one Undo can still take it back (`inWindow`):
+  // on its way to hera with no 202 yet, or held and before its `due_at`.
+  // Null once none is.
+  #sameOut(word: string): TrackedWrite | null {
+    const nowMs = this.#deps.now();
+    return this.#writes.find((write) => write.again === word && write.inWindow(nowMs)) ?? null;
+  }
+
   // The tap of the write `op` on `item`, up to its line on the strip: `write` says in which order it is refused.
   #writeTap(op: WriteOp, item: Item | null): WriteTap {
     const done = (result: FlowResult): WriteTap => ({ type: "done", result });
@@ -2756,6 +2773,18 @@ export class AnswerFlow {
     // the Offline line in the place of a live Undo.
     if (op.type === "digest") {
       const out = this.#digestOut(op.steward);
+      if (out !== null) return done(refused(out.line));
+    }
+    // Mark unread and a decision's undo are sent once too (the fix wave's
+    // X11): a second for the same item, or the same decision of the same
+    // steward, while one of this flow's is out is refused with the first
+    // one's line, in the same way and at the same place, before hera's
+    // reach is judged. A History row stays, with its control live, from
+    // hera's 202 until the hold falls due, and hera places a hold at every
+    // POST: two holds, of which one Undo takes back only the second.
+    const again = op.type === "unread" ? "unread:" + op.item.id : op.type === "undoDecision" ? "undo:" + op.steward + ":" + op.decision : null;
+    if (again !== null) {
+      const out = this.#sameOut(again);
       if (out !== null) return done(refused(out.line));
     }
     // What the strip names before hera's 202 names the write's `target`:
@@ -2797,6 +2826,7 @@ export class AnswerFlow {
       // which stays marked read until the hold is applied (C3.3).
       const unread = op.item, line = (of: Item): string => L.markedUnread(shownTitle(of));
       const write = new TrackedWrite([], null, null, unread.id, "unread", [unread.id]);
+      write.again = again;
       write.withheldLine = withheldLineOf(unread, line);
       this.#begin(write, line(unread));
       return { type: "begun", write, covered: null, call: () => markRead(unread.id, false, null, holdMs) };
@@ -2809,6 +2839,7 @@ export class AnswerFlow {
       // else.
       const { steward, decision } = op;
       const write = new TrackedWrite([], null, null, target, "undo-decision", []);
+      write.again = again;
       this.#begin(write, L.decisionUndo(decision, steward));
       return { type: "begun", write, covered: null, call: () => undoDecision(steward, decision, holdMs) };
     }

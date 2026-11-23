@@ -4613,7 +4613,12 @@ kept in the form a list keeps: a Positron item never with its text, whatever
 came (C1.6; `keptForm`). Mark unread and the
 undo are held, undone and settled through the answer flow, as every other
 write is, and their buttons take nothing for the list's settle time after the
-rows moved. The list takes J, K, Return and O at every width.
+rows moved. Each is sent once: a row stays, its control live, from hera's 202
+until its hold falls due, and a second Mark unread of that item, or a second
+undo of that decision, pressed while this tab's first is on its way or in its
+hold, sends nothing and is refused with the first one's line, as a second
+Digest is (the fix wave's X11), so that one Undo is the whole of it. The list
+takes J, K, Return and O at every width.
 
 While hera cannot be heard no page is asked for: rows that are held stay
 under the connection's line, `Offline \u00B7 last synced {time}`, and with

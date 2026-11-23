@@ -2174,6 +2174,117 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     expect(out(w)).toEqual([]);
   });
 
+  // The fix wave's X11 (m47), as the Digest's rule above and beside it. A
+  // History row's wait ends at hera's 202, and the row then stays with a
+  // live Mark unread until the hold falls due: hera places a hold at every
+  // POST, so two taps gave two holds, and one Undo took back only the
+  // second. A second Mark unread of one item while this flow's first is on
+  // its way or in its hold is refused with the first one's line.
+  it("aSecondMarkUnreadOfAnItemWhileOneIsOutIsRefusedWithItsLine", async () => {
+    const op: WriteOp = { type: "unread", item: sample(POLL) }, LINE = "Marked unread \u00B7 ares-pipeline \u00B7 Undo";
+    const unreadPosts = (w: World): number => sentTo(w.f, readOf(POLL)).length;
+    const w = await world();
+    const posted = gate(w.f, "POST", readOf(POLL), accepted(H, "unread", POLL));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "unread", POLL));
+    const first = w.flow.write(op, null);
+    await arrived(w.f, 1);
+    // On its way, with no 202 yet.
+    const onItsWay = w.flow.strip.get();
+    expect([onItsWay?.text, onItsWay?.undoable, onItsWay?.holdId]).toEqual([LINE, true, null]);
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    expect([w.flow.strip.get(), unreadPosts(w)]).toEqual([onItsWay, 1]);
+    posted.open();
+    expect(await first).toEqual({ type: "held", holdId: H });
+    // In its hold, to its last millisecond: the strip is the first one's Undo still.
+    const held = w.flow.strip.get();
+    expect(held).toEqual({ text: LINE, undoable: true, tone: "neutral", target: POLL, untilMs: w.clock.now() + 3000, holdId: H });
+    await w.clock.advance(2999);
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    // The same item as another snapshot of it is the same item.
+    expect(await w.flow.write({ type: "unread", item: { ...sample(POLL), rev: 9 } }, null)).toEqual(refusedWith(LINE));
+    // While hera cannot be heard the repeat is refused the same way, and leaves the strip as it is.
+    w.knobs.offline = true;
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    w.knobs.offline = false;
+    expect([w.flow.strip.get(), unreadPosts(w), sending(w)]).toEqual([held, 1, []]);
+    // Another item's Mark unread is its own, and is held beside it.
+    w.f.on("POST", readOf(NOTICE), accepted(H2, "unread", NOTICE, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    w.f.on("DELETE", holdOf(H2), cancelled(H2, "unread", NOTICE));
+    expect(await w.flow.write({ type: "unread", item: sample(NOTICE) }, null)).toEqual({ type: "held", holdId: H2 });
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect(deletes(w.f)).toEqual([holdOf(H2)]);
+    // ONE Undo is the whole of the first: its one hold is cancelled, the strip is empty, and there is nothing more to undo.
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(w.f), w.flow.strip.get(), await w.flow.undo()]).toEqual([[holdOf(H2), holdOf(H)], null, { type: "nothing" }]);
+    // After each end of the hold a Mark unread posts again. Undone:
+    w.f.on("POST", readOf(POLL), accepted(H3, "unread", POLL, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H3 });
+    expect(unreadPosts(w)).toBe(2);
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    // Applied, as the stream's frame says before its `due_at`:
+    w.flow.holdsChanged([hold(w, H3, "unread", POLL, "applied")], null);
+    const H4 = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e", H5 = "7e4f1c3a-0d5f-4b8c-9e3a-4f5b6c7d8e9f";
+    w.f.on("POST", readOf(POLL), accepted(H4, "unread", POLL, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H4 });
+    expect(unreadPosts(w)).toBe(3);
+    // Its `due_at` passed, with one tick and no frame from the stream:
+    await w.clock.advance(2999);
+    w.flow.tick(w.clock.now());
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    await w.clock.advance(1);
+    w.flow.tick(w.clock.now());
+    w.f.on("POST", readOf(POLL), accepted(H5, "unread", POLL, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H5 });
+    expect(unreadPosts(w)).toBe(4);
+  });
+
+  // The same for a decision's undo (the security seat's line): a second
+  // `D-n undo` of one steward's one decision while the first is out would
+  // have hera type `> D-n undo` twice, with one Undo for the two.
+  it("aSecondUndoOfOneDecisionWhileOneIsOutIsRefused", async () => {
+    const UNDO = "/v1/decisions/nix-steward/D-3/undo", OTHER = "/v1/decisions/nix-steward/D-4/undo", MAILS = "/v1/decisions/mail-steward/D-3/undo";
+    const MAIL_CHAT = "chat:6f7a8b9c-1794003700";
+    const op: WriteOp = { type: "undoDecision", itemId: "stq:nix-steward:nix-3", steward: "nix-steward", decision: "D-3" };
+    const LINE = "D-3 undo \u00B7 nix-steward \u00B7 Undo";
+    const undoPosts = (w: World): number => sentTo(w.f, UNDO).length;
+    const w = await world();
+    const posted = gate(w.f, "POST", UNDO, accepted(H, "undo-decision", NIX_CHAT));
+    w.f.on("DELETE", holdOf(H), cancelled(H, "undo-decision", NIX_CHAT));
+    const first = w.flow.write(op, null);
+    await arrived(w.f, 1);
+    const onItsWay = w.flow.strip.get();
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    expect([w.flow.strip.get(), undoPosts(w)]).toEqual([onItsWay, 1]);
+    posted.open();
+    expect(await first).toEqual({ type: "held", holdId: H });
+    const held = w.flow.strip.get();
+    expect(held).toEqual({ text: LINE, undoable: true, tone: "neutral", target: NIX_CHAT, untilMs: w.clock.now() + 3000, holdId: H });
+    await w.clock.advance(2999);
+    // The decision is the steward's and its number, whichever item's answer led to it.
+    expect(await w.flow.write({ ...op, itemId: "stq:nix-steward:nix-9" }, null)).toEqual(refusedWith(LINE));
+    w.knobs.offline = true;
+    expect(await w.flow.write(op, null)).toEqual(refusedWith(LINE));
+    w.knobs.offline = false;
+    expect([w.flow.strip.get(), undoPosts(w)]).toEqual([held, 1]);
+    // Another decision of that steward, and another steward's decision of that number, are each their own.
+    w.f.on("POST", OTHER, accepted(H2, "undo-decision", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    w.f.on("POST", MAILS, accepted(H3, "undo-decision", MAIL_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    for (const id of [H2, H3]) w.f.on("DELETE", holdOf(id), cancelled(id, "undo-decision", id === H2 ? NIX_CHAT : MAIL_CHAT));
+    expect(await w.flow.write({ ...op, decision: "D-4" }, null)).toEqual({ type: "held", holdId: H2 });
+    expect(await w.flow.write({ ...op, steward: "mail-steward" }, null)).toEqual({ type: "held", holdId: H3 });
+    expect([await w.flow.undo(), await w.flow.undo()]).toEqual([{ type: "undone" }, { type: "undone" }]);
+    // One Undo is the whole of the first, and the decision takes an undo again.
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(w.f), w.flow.strip.get(), await w.flow.undo()]).toEqual([[holdOf(H3), holdOf(H2), holdOf(H)], null, { type: "nothing" }]);
+    const H4 = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e";
+    w.f.on("POST", UNDO, accepted(H4, "undo-decision", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write(op, null)).toEqual({ type: "held", holdId: H4 });
+    expect(undoPosts(w)).toBe(2);
+    // A Digest for the same steward is another write, and is not held back by the undo that is out.
+    w.f.on("POST", "/v1/stewards/nix-steward/digest", accepted(H2, "digest", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect(await w.flow.write({ type: "digest", steward: "nix-steward" }, null)).toEqual({ type: "held", holdId: H2 });
+  });
+
   // The condition of a steward's letter is judged at the tap as hera judges
   // it, so that one hera would refuse never leaves the device.
   it("aConditionHeraWouldRefuseIsRefusedAtTheTap", async () => {

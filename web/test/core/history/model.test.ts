@@ -353,6 +353,22 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     expect(reads(b)).toHaveLength(1);
   });
 
+  // The fix wave's X11 (m47): a row's wait ends at hera's 202, and the row
+  // then stays with a live Mark unread until the hold falls due. A second
+  // press on it sends nothing: the flow refuses it with the first one's line.
+  it("aSecondMarkUnreadOfOneRowSendsNothingWhileTheFirstIsOut", async () => {
+    const b = await shown(), path = "/v1/items/" + READ + "/read";
+    b.f.on("POST", path, accepted(H, "unread", READ));
+    expect(await b.model.markUnread(sample("history-read"))).toEqual({ type: "held", holdId: H });
+    expect(await b.model.markUnread(sample("history-read"))).toEqual({ type: "refused", line: "Marked unread \u00B7 director \u00B7 Undo" });
+    expect([posts(b, path).length, b.flow.strip.get()?.text, b.flow.strip.get()?.holdId]).toEqual([1, "Marked unread \u00B7 director \u00B7 Undo", H]);
+    // And two confirmed undos of one decision send one.
+    b.f.on("POST", "/v1/decisions/nix-steward/D-3/undo", accepted(H2, "undo-decision", NIX_CHAT));
+    expect(await b.model.undoDecision(sample("history-decision"))).toEqual({ type: "held", holdId: H2 });
+    expect(await b.model.undoDecision(sample("history-decision"))).toEqual({ type: "refused", line: "D-3 undo \u00B7 nix-steward \u00B7 Undo" });
+    expect(posts(b, "/v1/decisions/nix-steward/D-3/undo")).toHaveLength(1);
+  });
+
   // The fix wave's X9 (S5): the line follows the connection at the moment
   // it changes, by a path that publishes and reads nothing, neither a page
   // nor the day's times: going live reads nothing by itself (Task 22's pin).
