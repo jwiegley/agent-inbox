@@ -4729,7 +4729,7 @@ phase's ledger task leaves it (4,253 in 170 as the fix slice left it; 3,366 in
 136 at the phase's base), the Swift cases that have a web counterpart among
 them, each under its Swift name, and the contracts' vector A1 for the audit
 chain. `test/PORT-LEDGER.md` has a row for every Swift test file that holds a
-test, 124 of them: 96 read `done`, 14 `none`, and 8 `part`, each of which
+test, 118 of them: 96 read `done`, 14 `none`, and 8 `part`, each of which
 names the parity pass (W7) and the tests it owes; the paragraph that ends the
 ledger says what that task closed, paid and made. Two scans hold the phase's
 rules of the source, beside the widened scan of the worker: `scanOneDoor`
