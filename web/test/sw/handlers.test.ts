@@ -100,15 +100,32 @@ describe("the service worker's handlers (9.2, 9.3)", () => {
     expect(await caches.keys()).toEqual([]);
   });
 
+  // The fix wave's X12 (m32): the network answers 200 for every handled
+  // path, so that each handler has an answer of the network's in hand that
+  // it could keep, and keeps none. Before, no handled request here ever got
+  // one, and the test could not fail for a worker that kept what it was
+  // given: a file of another build, or the last index "for speed".
   it("nothingIsPutIntoTheCacheAfterInstall", async () => {       // P8
     await install(deps); const after = caches.puts;
+    const live = fakeNet({ ...good, "/stream": () => html("NEW INDEX"), "/item/0123456789abcdef": () => html("NEWER INDEX"), "/assets/new-9.js": () => new Response("new"),
+      "/icons/icon-192.png": () => new Response("png") });
+    const answered = new Map<string, string>();
     for (const [path, mode] of [["/v1/sync?after=0", "cors"], ["/v1/stream?after=0", "cors"], ["/assets/a.js", "cors"], ["/assets/new-9.js", "cors"],
-      ["/stream", "navigate"], ["/item/0123456789abcdef", "navigate"], ["/build.json", "cors"], ["/sw.js", "cors"], ["/icons/icon-192.png", "no-cors"]] as const)
-      await respond(request(path, mode), deps)?.catch(() => undefined);
+      ["/stream", "navigate"], ["/item/0123456789abcdef", "navigate"], ["/build.json", "cors"], ["/sw.js", "cors"], ["/icons/icon-192.png", "no-cors"]] as const) {
+      const answer = await respond(request(path, mode), { ...deps, fetch: live.fetch });
+      if (answer !== null && answer !== undefined) answered.set(path, await answer.text());
+    }
+    // Each handled path that the cache does not hold was asked of the network, and answered with what the network gave.
+    expect(live.asked).toEqual(["/assets/new-9.js", "/stream", "/item/0123456789abcdef", "/icons/icon-192.png"]);
+    expect([...answered]).toEqual([["/assets/a.js", "a"], ["/assets/new-9.js", "new"], ["/stream", "NEW INDEX"], ["/item/0123456789abcdef", "NEWER INDEX"],
+      ["/icons/icon-192.png", "png"]]);
+    expect(clock.pending).toBe(0);
     expect(caches.puts).toBe(after);
     expect(caches.paths("inbox-" + B).some((p) => p.startsWith("/v1"))).toBe(false);
     expect(caches.paths("inbox-" + B).sort()).toEqual(["/assets/a.js", "/index.html", "/manifest.webmanifest"]);
     expect(await caches.keys()).toEqual(["inbox-" + B]);
+    // And the index the cache keeps is still the one install put.
+    expect(await (await caches.match("/index.html", { cacheName: "inbox-" + B }))?.text()).toBe(INDEX);
   });
 
   it("anApiCallAndTheBuildsOwnTwoFilesAreNotAnswered", async () => {

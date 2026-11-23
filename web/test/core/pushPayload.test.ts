@@ -49,6 +49,15 @@ describe("the push payload's check (10.2, C7.10)", () => {
       expect(checkPush(text({ ...GOOD, kind, path })), kind).toEqual({ ...GOOD, kind, path });
       expect(checkPush(text({ ...GOOD, kind, path: path === "/stream" ? GOOD.path : "/stream" })), kind).toBeNull();
     }
+    // The tag has its form whatever the kind (Review Focus 4; the fix wave's X12). An item's path would refuse a wrong
+    // tag by disagreeing with it; a summary and a test open the stream, whose path says nothing of the tag, so only the
+    // tag's own check stands between a forged one and the card it names, the fixed card's `inbox-unread` among them.
+    const wrongTags = ["x", "", "0123456789abcde", "0123456789abcdefg", "0123456789ABCDEF", "0123456789abcdeg", "inbox-unread", " 0123456789abcdef", "0123456789abcdef\n"];
+    for (const kind of ["summary", "test"]) {
+      expect(checkPush(text({ ...GOOD, kind, path: "/stream" })), kind).not.toBeNull();
+      for (const tag of wrongTags) expect(checkPush(text({ ...GOOD, kind, path: "/stream", tag })), kind + " tag=" + JSON.stringify(tag)).toBeNull();
+      for (const tag of [1, null, ["0123456789abcdef"]]) expect(checkPush(text({ ...GOOD, kind, path: "/stream", tag })), kind + " tag=" + JSON.stringify(tag)).toBeNull();
+    }
     for (const level of ["active", "passive", "time-sensitive"]) expect(checkPush(text({ ...GOOD, level }))?.level).toBe(level);
   });
 
