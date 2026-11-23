@@ -18,12 +18,15 @@ const clean: LoseInputs = { route: "stream", overRoot: false, sheetOpen: false, 
 // The page's side of a service worker, as a test drives it: it counts its
 // calls and fires its two listeners on demand. A takeover resolves at once,
 // and the worker waits no more after it, unless `held` is set: then it
-// resolves only at `letGo()`.
+// resolves only at `letGo()`. While `stays` is set the worker still waits
+// once the takeover's wait is over, as one does whose takeover outlasted the
+// port's wait.
 class FakeWorker implements WorkerPort {
   updates = 0;
   activations = 0;
   waits = false;
   held = false;
+  stays = false;
   // What `update()` and `activateWaiting()` reject with; null for none.
   updateFails: Error | null = null;
   activationFails: Error | null = null;
@@ -44,12 +47,12 @@ class FakeWorker implements WorkerPort {
     this.activations += 1;
     if (this.activationFails !== null) return Promise.reject(this.activationFails);
     if (!this.held) {
-      this.waits = false;
+      if (!this.stays) this.waits = false;
       return Promise.resolve();
     }
     return new Promise((resolve) => {
       this.#release.push(() => {
-        this.waits = false;
+        if (!this.stays) this.waits = false;
         resolve();
       });
     });
@@ -247,6 +250,30 @@ describe("learning of an update (9.3)", () => {
     expect([reloads, asked, kept.value]).toEqual([0, 0, null]);
   });
 
+  // The fix wave's X7 (m33; m16, case 3): the page already runs what hera
+  // serves, so a worker of that bundle that comes to wait after the page
+  // heard is told to take over, with no reload, where it used to wait until
+  // hera was heard again.
+  it("aWorkerOfThePagesOwnBundleThatComesToWaitIsToldToTakeOver", async () => {
+    // Before anything is heard the page does not know whose worker waits: none is told.
+    worker.waits = true; await worker.fireWaiting();
+    expect([worker.activations, reloads]).toEqual([0, 0]);
+    worker.waits = false;
+    await watch.heard(OWN);
+    expect(worker.activations).toBe(0);
+    worker.waits = true; await worker.fireWaiting();
+    expect([watch.state.get(), worker.activations, worker.waits, reloads, asked, kept.value]).toEqual(["current", 1, false, 0, 0, null]);
+    // Once another bundle is heard the moment is the tab's own test again, and after the watch's stop it is nothing.
+    await watch.heard(NEW); lose = { ...clean, sheetOpen: true };
+    worker.waits = true; await worker.fireWaiting();
+    expect([worker.activations, reloads]).toEqual([1, 0]);
+    await watch.heard(OWN);
+    expect(worker.activations).toBe(2);
+    watch.stop();
+    worker.waits = true; await worker.fireWaiting();
+    expect([worker.activations, reloads]).toEqual([2, 0]);
+  });
+
   it("an update the worker could not look for is dropped, and the line still reads ready", async () => {
     worker.updateFails = new Error("offline");
     await watch.heard(NEW); await settle();
@@ -298,29 +325,86 @@ describe("a tab that reloads by itself (9.3, 7.8)", () => {
 
   // The pre-flight ruling F15: the takeover is awaited before the reload, as
   // it is for John's own, so that the reload loads the new worker's shell.
+  // The record is written only once the worker has taken over (the fix wave's X7).
   it("aTabThatReloadsByItselfWaitsForTheWaitingWorkerToTakeOver", async () => {
     await watch.heard(NEW); worker.waits = true; worker.held = true;
     await worker.fireWaiting();
-    expect([worker.activations, reloads, kept.value]).toEqual([1, 0, NEW]);
+    expect([worker.activations, reloads, kept.value]).toEqual([1, 0, null]);
     await worker.letGo();
-    expect(reloads).toBe(1);
+    expect([reloads, kept.value]).toEqual([1, NEW]);
   });
 
   // Review Focus 2: the takeover may take seconds, and John may begin
-  // something in them.
-  it("a tab that gains something to lose while the worker takes over does not reload", async () => {
+  // something in them. The fix wave's X7 (m17): the browser's record is not
+  // spent by a tab that then stays.
+  it("a tab that gains something to lose while the worker takes over does not reload and writes no record", async () => {
     await watch.heard(NEW); worker.waits = true; worker.held = true;
     await worker.fireWaiting();
     lose = { ...clean, composerHasText: true };
     await worker.letGo();
-    expect([reloads, watch.state.get()]).toEqual([0, "ready"]);
-    await watch.reloadAsked(); expect(reloads).toBe(1);
+    expect([reloads, watch.state.get(), kept.value, kept.sets]).toEqual([0, "ready", null, 0]);
+    // The record being unspent, the controller's change reloads the tab once it has nothing to lose again.
+    lose = clean; await worker.fireControllerChange();
+    expect([reloads, kept.value]).toEqual([1, NEW]);
+  });
+
+  // The fix wave's X7 (m30): what the tab has to lose is asked last, after
+  // the record's two waits, in the branch with no worker waiting too, so
+  // that only synchronous code stands between the last answer and the
+  // reload. The stale-and-lost seat's probe: a hold begun while the record
+  // was written.
+  it("anAutomaticReloadAsksWhatItHasToLoseAfterItsLastWait", async () => {
+    await watch.heard(NEW);
+    holdAt = { dep: "set", nth: 1 };
+    await worker.fireControllerChange();
+    expect([waiting.length, asked, reloads]).toEqual([1, 1, 0]);
+    lose = { ...clean, holdRunning: true };
+    await pass();
+    expect([reloads, asked, watch.state.get()]).toEqual([0, 2, "ready"]);
+    // The same where the wait was the record's read.
+    watch.stop(); worker = new FakeWorker(); watch = make(worker);
+    lose = clean; reloads = 0; asked = 0; kept = { value: null, sets: 0, getFails: null, setFails: null }; calls = { loses: 0, get: 0, set: 0 };
+    await watch.heard(NEW);
+    holdAt = { dep: "get", nth: 1 };
+    await worker.fireControllerChange();
+    lose = { ...clean, composerHasText: true };
+    await pass();
+    expect([reloads, asked]).toEqual([0, 2]);
+  });
+
+  // The fix wave's X7 (m14, m31): the port's wait for a takeover ends after
+  // 5 s whatever the worker did. A tab does not load a page by itself under
+  // a takeover that has not come, and spends no record on it: the
+  // controller's change, when the worker does take over, is its next moment.
+  it("aTabWhoseWorkerStillWaitsAfterTheTakeoversWaitDoesNotReloadAndWritesNoRecord", async () => {
+    await watch.heard(NEW); worker.waits = true; worker.stays = true;
+    await worker.fireWaiting();
+    expect([worker.activations, worker.waits, reloads, kept.value, kept.sets, watch.state.get()]).toEqual([1, true, 0, null, 0, "ready"]);
+    worker.waits = false; await worker.fireControllerChange();
+    expect([reloads, kept.value, kept.sets]).toEqual([1, NEW, 1]);
+  });
+
+  // The fix wave's X7 (m16, case 1): the worker's look for an update finds
+  // nothing newer than a worker that already waits, and no moment would
+  // follow it.
+  it("aBundleHeardWhileAWorkerAlreadyWaitsIsTestedAtOnce", async () => {
+    worker.waits = true;
+    await watch.heard(NEW); await settle();
+    expect([worker.updates, worker.activations, reloads, kept.value]).toEqual([1, 1, 1, NEW]);
+    // A tab with something to lose stays, and the test is not made again at a second hearing of that bundle.
+    watch.stop(); worker = new FakeWorker(); watch = make(worker);
+    reloads = 0; asked = 0; kept = { value: null, sets: 0, getFails: null, setFails: null };
+    worker.waits = true; lose = { ...clean, sheetOpen: true };
+    await watch.heard(NEW); await settle();
+    lose = clean; await watch.heard(NEW); await settle();
+    expect([worker.activations, reloads, asked, kept.value]).toEqual([0, 0, 1, null]);
   });
 
   it("the two moments at once reload the tab once", async () => {
     await watch.heard(NEW);
     await worker.fireBoth();
-    expect([reloads, kept.sets, asked]).toEqual([1, 1, 1]);
+    // What it has to lose is asked first and last.
+    expect([reloads, kept.sets, asked]).toEqual([1, 1, 2]);
   });
 
   it("moments that come while the worker takes over reload the tab once", async () => {
@@ -346,10 +430,12 @@ describe("a tab that reloads by itself (9.3, 7.8)", () => {
     expect([reloads, kept.value, faults]).toEqual([0, null, [losesFails]]);
   });
 
-  it("a takeover that failed still reloads, since the record is written", async () => {
+  it("a takeover that failed reloads nothing while the worker still waits", async () => {
     worker.activationFails = new Error("no worker");
     await watch.heard(NEW); worker.waits = true; await worker.fireWaiting();
-    expect([reloads, kept.value, faults]).toEqual([1, NEW, [worker.activationFails]]);
+    expect([reloads, kept.value, kept.sets, faults]).toEqual([0, null, 0, [worker.activationFails]]);
+    // His own Reload still goes.
+    await watch.reloadAsked(); expect(reloads).toBe(1);
   });
 
   it("the gateway's bundle heard while a tab's test is on its way reloads nothing", async () => {
@@ -365,14 +451,17 @@ describe("a tab that reloads by itself (9.3, 7.8)", () => {
   // the step the test waits at; what ends it there is the watch's stop, the
   // gateway's own bundle heard, or John's own Reload (which reloads once).
   // What the test had not yet done at that step is never done after it: the
-  // record's write for the first two, the takeover for the first three.
+  // takeover for the first two, the record's write for the first four (the
+  // fix wave's X7: the record is written after the takeover, by the tab that
+  // is about to reload).
   it("whatever ends a tab's own test while it waits, at any of its steps, the tab does not reload by itself", async () => {
     const steps: { name: string; at: Step | null; sets: number; activations: number }[] = [
       { name: "what it has to lose", at: { dep: "loses", nth: 1 }, sets: 0, activations: 0 },
       { name: "the record's read", at: { dep: "get", nth: 1 }, sets: 0, activations: 0 },
-      { name: "the record's write", at: { dep: "set", nth: 1 }, sets: 1, activations: 0 },
-      { name: "the takeover", at: null, sets: 1, activations: 1 },
-      { name: "what it has to lose after the takeover", at: { dep: "loses", nth: 2 }, sets: 1, activations: 1 },
+      { name: "the takeover", at: null, sets: 0, activations: 1 },
+      { name: "what it has to lose after the takeover", at: { dep: "loses", nth: 2 }, sets: 0, activations: 1 },
+      { name: "the record's write", at: { dep: "set", nth: 1 }, sets: 1, activations: 1 },
+      { name: "what it has to lose, asked last", at: { dep: "loses", nth: 3 }, sets: 1, activations: 1 },
     ];
     const ends: { name: string; end: () => Promise<void>; reloads: number; takesOver: boolean }[] = [
       { name: "stop", end: () => Promise.resolve(watch.stop()), reloads: 0, takesOver: false },
@@ -403,7 +492,7 @@ describe("a tab that reloads by itself (9.3, 7.8)", () => {
   it("withoutAWorkerTheTestIsMadeOnceWhenTheBundleIsHeard", async () => {
     watch = make(null);
     await watch.heard(NEW); await watch.heard(NEW);
-    expect([watch.state.get(), reloads, kept.value, kept.sets, asked]).toEqual(["ready", 1, NEW, 1, 1]);
+    expect([watch.state.get(), reloads, kept.value, kept.sets, asked]).toEqual(["ready", 1, NEW, 1, 2]);
     // With something to lose it does not, and the test is not made again for that bundle.
     kept.value = null; kept.sets = 0; reloads = 0; asked = 0;
     watch = make(null); lose = { ...clean, outboxEmpty: false };

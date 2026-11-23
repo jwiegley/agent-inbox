@@ -895,9 +895,15 @@ idle, some 30 s after the page's last request where the active worker had
 been started again meanwhile; and a reload of the one controlled page made
 in that time never ended, the load having been handed to the old worker as
 the browser stopped it. **The client's own Reload waits for the takeover
-before it reloads**, 5 s at the most (`TAKEOVER_MS` of `src/ports.ts`), and
-so does not make that load: the specs of updates hold it, and say what was
-seen of the case (below, "Updates with two bundles").
+before it reloads**, 5 s at the most (`TAKEOVER_MS` of `src/ports.ts`). John's
+own Reload therefore makes that load only where the takeover outlasts the
+5 s; a tab's own reload never makes it: where the worker still waits after
+the port's wait the tab loads nothing, writes no record and stays `Update
+ready` (the fix wave's X7). What a load in that state does in Chromium is not
+known: the two observations named here and below ("Updates with two bundles")
+do not agree, and no test stages a takeover past the wait. The specs of
+updates hold the order on the ordinary path, and say what was seen of the
+case.
 
 *The worker as a test reads it* (`worker.ts`). `untilControlled(page)` waits
 for the registration's active worker and loads the page once more where no
@@ -1896,17 +1902,23 @@ What the tests found of hera, of the engines and of the page:
   and removed again, that assertion failed in `chromium-desktop`: the page
   was loaded before the worker had taken over (and that load happened to
   end). A takeover that outlasts the port's 5 s is still followed by the
-  load, which no test stages: it would need the old worker kept busy for
-  5 s, and nothing the fixture fleet serves is that slow.
-- **A worker that waits is told to take over only by a page that hears.**
-  After the navigation of `aNewBundleIsWhatTheNextNavigationLoads` the page
-  is the second bundle's under the first bundle's worker, and the second's
-  installs a moment after the page's first sync and its stream's first
-  `health` frame, both of which found none waiting. It then waits until the
-  page next hears hera name its bundle, which is the next sync or the next
-  change of hera's health: the test makes that sync. Until then a load with
-  no network would be answered from the first bundle's cache, with the
-  first bundle's shell; with a network every load is the second's.
+  load where the Reload was John's own, and by none where it was the tab's:
+  that tab stays `Update ready` until the controller changes or he presses
+  Reload (the fix wave's X7). No test stages either: it would need the old
+  worker kept busy for 5 s, and nothing the fixture fleet serves is that
+  slow (parked for W7 as `the takeover past its wait, staged in Chromium`).
+- **A worker that waits is told to take over only by a page that has
+  heard.** After the navigation of `aNewBundleIsWhatTheNextNavigationLoads`
+  the page is the second bundle's under the first bundle's worker, and the
+  second's installs a moment after the page's first sync and its stream's
+  first `health` frame, both of which found none waiting. As first built it
+  then waited until the page next heard hera name its bundle, the next sync
+  or the next change of hera's health, and until then a load with no network
+  was answered from the first bundle's cache, with the first bundle's shell.
+  Since the fix wave's X7 a page that has heard hera name its own bundle
+  tells a worker that comes to wait afterwards to take over at that moment,
+  with no load; the test still makes its sync, and takes either order (the
+  worker waits, or has taken over already).
 - **A Positron chat's draft is held off its screen only while a message of
   that chat is in its hold.** The plan's test reads: text in
   `dev-positron`'s composer, then Reload. Reload stands in Health and in
@@ -4666,9 +4678,26 @@ page's own makes the freshness line read `Update ready`, and has the worker
 look for its successor. A tab reloads by itself only while it has nothing to
 lose: the stream's root in front with nothing over it, no sheet open and none
 kept with a letter, no hold running, no composer holding text and an empty
-outbox. It does so at two moments alone, when a new worker comes to wait and
-when the controller changes, and at most once for a bundle, by the record
-`reloaded` of the store `marks`. Every other tab reads `Update ready` and
+outbox. It does so at three moments alone: when a new worker comes to wait,
+when the controller changes, and when a bundle is first heard while a worker
+already waits (the worker's look for an update then finds nothing newer, and
+no other moment would follow). **One tab a browser reloads by itself for a
+bundle**: the record `reloaded` of the store `marks` is the browser's, and a
+tab that finds the bundle it heard already in it stays. That departs from
+7.8's row, by which each tab reloads with nothing to lose, and fails toward
+`Update ready`: it is what stops a loop against a gateway whose index and
+whose health disagree, where every reload would find the same update ready
+(a tab that passed over a record written after its own start would reload in
+turn with the other, so that mend was declined). The record is written last,
+by a tab that is about to reload: after the takeover, and after the tab asked
+again what it has to lose, so a tab that John began something in meanwhile
+stays and spends nothing; and what it has to lose is asked once more as the
+very last step, in every branch, so that nothing but the reload follows the
+answer. A tab makes no load by itself under a takeover that has not come:
+where the worker still waits once the port's wait is over, the tab stays, its
+record unwritten, and the controller's change is its next moment. A worker of
+the page's own bundle that comes to wait is told to take over at once, with no
+reload. Every other tab reads `Update ready` and
 waits for John's own Reload, in Health and in Settings, which goes whatever
 the tab has to lose and asks first for what memory alone holds and the reload
 would therefore drop: `Reload and lose the Positron draft?` while a Positron
@@ -4680,9 +4709,11 @@ both are held the question is the Positron draft's. No question can stand
 before the browser's own reload, or before an installed app that the system
 puts away: those still lose a personal item's kept letter and condition, which
 only memory holds. Either reload tells the waiting worker to take over and
-waits for that, 5 s at the most (`TAKEOVER_MS` of `src/ports.ts`), before the
-page is loaded again. Nothing is posted between the tabs for an update: each
-applies the test for itself.
+waits for that, 5 s at the most (`TAKEOVER_MS` of `src/ports.ts`), or until
+the worker turns `redundant`, as one does that was replaced and will never
+take over. John's own Reload then loads the page whatever the takeover came
+to, so past the 5 s as well; the tab's own does not. Nothing is posted between
+the tabs for an update: each applies the test for itself.
 
 **Web push in the page** (`core/push.ts`, `src/ports.ts`; `PushControl.tsx`;
 the design's 10.2; C7.10). Settings' block is the switch, the subscription as
@@ -4717,7 +4748,10 @@ have been sent. A broken audit chain with more records behind the break leaves
 the page live under its alarm, as the native app does (M1; confirmed by John).
 In a text field Ctrl-K is the browser's (M4, above). Acknowledge, Mark unread
 and Undo take no tap for the settle time after their list moved. A page that
-reloads by itself first waits, 5 s at the most, for the new worker. A chat
+reloads by itself first waits, 5 s at the most, for the new worker, and does
+not reload where the worker has not taken over by then; and one tab a browser
+reloads by itself for a bundle, the others reading `Update ready` (the fix
+wave's X7). A chat
 refused from the palette shows its line as the page's notice. The History's
 list takes J, K, Return and O at every width, and the key help has no group
 for the pane. The worker's two fixed lines of a card are constants of the

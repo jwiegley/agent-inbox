@@ -225,9 +225,11 @@ interface Timers {
   clearTimeout(id: unknown): void;
 }
 
-// How long a takeover is waited for at the most (9.3): a worker that never
-// becomes active, as one that was replaced meanwhile, holds no reload back
-// for longer.
+// How long a takeover is waited for at the most (9.3; the pre-flight's
+// F15): a worker that was told to take over and has not, as one the old
+// worker's open requests keep waiting, holds John's own Reload back no
+// longer. A worker that was replaced meanwhile never becomes active, and
+// says so itself by its state `redundant`, which ends the wait at once.
 const TAKEOVER_MS = 5_000;
 
 // The page's service worker, as the watch of updates takes it (WorkerPort
@@ -241,8 +243,11 @@ const TAKEOVER_MS = 5_000;
 // - waiting: whether the registration holds a waiting worker now.
 // - activateWaiting: posts `{ t: "skipWaiting" }` to the waiting worker, the
 //   message the worker takes over at (sw/handlers.ts), and resolves once
-//   that worker's state is `activated`, or after TAKEOVER_MS at the latest;
-//   at once where none waits. It leaves no timer and no listener behind.
+//   that worker's state is `activated`, or `redundant`, as it is for a
+//   worker that was replaced and will never take over, or after
+//   TAKEOVER_MS at the latest; at once where none waits. It leaves no timer
+//   and no listener behind. Whether the worker took over is not said by the
+//   promise: `waiting` says whether one still waits.
 // - onWaiting: `listener` is told when a worker the registration found
 //   reaches `installed` while another is active, which is when it comes to
 //   wait; and once at the start, where one already waits when the
@@ -290,7 +295,7 @@ export function browserWorker(registration: Promise<WorkerRegistration | null>, 
           resolve();
         };
         const changed = (): void => {
-          if (waiting.state === "activated") over();
+          if (waiting.state === "activated" || waiting.state === "redundant") over();
         };
         const timer = timers.setTimeout(over, TAKEOVER_MS);
         waiting.addEventListener("statechange", changed);

@@ -347,13 +347,38 @@ describe("the page's service worker as a port (9.3)", () => {
     expect([over, clock.pending, waiting.listening()]).toEqual([true, 0, 0]);
   });
 
+  // The fix wave's X7 (m14): a worker that was replaced never becomes
+  // active, and says so by its state: the wait ends there, and not at the
+  // timer, which is left for a takeover that does not come.
+  it("aWaitingWorkerThatTurnsRedundantEndsTheWait", async () => {
+    const waiting = swWorker("installed");
+    const { port, clock } = await ported(swRegistration({ waiting, active: swWorker("activated") }));
+    let over = false;
+    const taken = port.activateWaiting().then(() => { over = true; });
+    expect([over, clock.pending, waiting.listening()]).toEqual([false, 1, 1]);
+    waiting.become("redundant");
+    await taken;
+    expect([over, clock.pending, waiting.listening(), clock.now()]).toEqual([true, 0, 0, new TestClock().now()]);
+    expect(waiting.posted).toEqual([{ t: "skipWaiting" }]);
+    // And so does one that turns redundant on its way to active.
+    const second = swWorker("installed");
+    const again = await ported(swRegistration({ waiting: second, active: swWorker("activated") }));
+    const takenToo = again.port.activateWaiting();
+    second.become("activating");
+    await settle();
+    expect(again.clock.pending).toBe(1);
+    second.become("redundant");
+    await takenToo;
+    expect([again.clock.pending, second.listening()]).toEqual([0, 0]);
+  });
+
   it("theWaitForATakeoverEndsAfterFiveSecondsAtTheLatest", async () => {
     const waiting = swWorker("installed");
     const { port, clock } = await ported(swRegistration({ waiting, active: swWorker("activated") }));
     let over = false;
     const taken = port.activateWaiting().then(() => { over = true; });
-    // A worker that became redundant never takes over: the wait is the timer's.
-    waiting.become("redundant");
+    // A worker that is on its way and does not arrive: the wait is the timer's.
+    waiting.become("activating");
     await clock.advance(4_999);
     expect([over, clock.pending]).toEqual([false, 1]);
     await clock.advance(1);
