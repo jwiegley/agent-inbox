@@ -5282,7 +5282,7 @@ record is kept.
 |---|---|---|---|
 | `chain:<seq>`, a break | `The audit chain broke at record {seq}.` | A record of the audit page that does not follow from the last one this browser verified. Verification stops at the record before it; a page that verified nothing ends the sync live, under the alarm (M1) | Notes when, and moves no checkpoint. While a break stands, and after it is acknowledged, every sync asks the audit again from the stored checkpoint, hera serves the same first 1,000 records after it, and the sync ends there: no link past the break is verified, and only those 1,000 records are held to the journal, so an answer recorded in this browser's name more than 1,000 records past the checkpoint raises no alarm. Once acknowledged the break is shown no more for the 30 days its record is kept, with nothing on screen that says the checks have stopped, and is then raised again |
 | `chain:<seq>`, a prune | `The audit was pruned past this device's checkpoint at record {seq}.` | An audit whose base is past the checkpoint, so that records were removed that this browser never checked. The checkpoint moves to the base | Notes when |
-| `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera. Nothing moves | Notes when, deletes the checkpoint so that the next sync verifies every link from the audit's base, and raises the floor to the lowest audit head seen under a rewind since a rewind was last acknowledged, and never above it: records at or below it are not held to the journal again, every later one is. It is the one acknowledgement that resets the checkpoint, which is why its id is its own (M2) |
+| `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera. Nothing moves | Notes when, and deletes the checkpoint so that the next sync verifies every link from the audit's base. It does nothing else: the journal's floor stays where it was written, so every record above the floor in this browser's name is held to the journal again, and its own answers older than the journal's 30 days then read as strangers, one alarm each, false and loud (below). It is the one acknowledgement that resets the checkpoint, which is why its id is its own (M2) |
 | `stranger:<id>` | `An answer was recorded in your {name}'s name that it did not send` | A record above the floor that the audit attributes to this device, whose `answer_id` or `message_id` the journal does not hold: how the use of a copied key shows. An answer another tab of this browser signed raises none, the journal being the browser's | Notes when |
 | `device:<device id>` | `New device paired: {name} ({platform}), {time}` | A device that reads active in a sync's roster, or after a `roster` event of the stream, that is not this device and that this browser has not acknowledged. The first roster a browser reads is its seed: every device that reads active on it is taken as acknowledged, and nothing is raised | Notes when, and adds the device to those acknowledged, so that no later roster raises it again |
 
@@ -5293,17 +5293,30 @@ verifies from the base, the records between never checked, or when hera's
 audit is rewound and that alarm acknowledged. What to build in its place is
 John's to decide (below, "What W5 leaves").
 
-What the rewind's acknowledgement leaves unchecked: the browser keeps one
-hash, the checkpoint's, so it cannot tell afterwards which records at or below
-that head it had verified before, and a record in this device's name at or
-below the lowest head seen under the alarm is not held to the journal again,
-whether it was forged there on a chain that was replaced on hera and not
-merely restored, or written between hera's restore and this browser's first
-sync after it. The floor has to rise at all because the journal lets go of a
-row after 30 days, and the verification from the base would else raise a
-stranger's alarm for every older answer John gave from this browser; it rises
-to the head served under the alarm and not to the checkpoint's seq, so that
-what hera records after a restore is held to the journal as ever.
+What the rewind's acknowledgement costs. The floor is written once and the
+acknowledgement does not move it, which is the native app's rule: the
+verification from the base holds to the journal again every record above the
+floor that the audit attributes to this browser. The journal lets go of a row
+after 30 days, so each answer that John gave from this browser longer ago than
+that, and that the restored audit still holds, is then raised as a stranger's,
+under the stranger's own line: one alarm each, false and loud, and one
+Acknowledge each. That is accepted, and a stranger unseen is not. The fix wave
+raised the floor at the acknowledgement to spare him those alarms (its X2: to
+the lowest audit head seen under the rewind), and four rounds of review found,
+in each form of that rule, an order in which a record written after a restore
+in this browser's name was never held to the journal: a second restore from an
+older backup, a lower head committed after the acknowledgement, a checkpoint
+put back by a page that was served before the restore, and a deeper restore
+that no check judged a rewind. The raised floor is withdrawn (the residual
+round's E11). Those four orders are cases of
+`test/core/security/watch.test.ts`, each ending with the stranger raised,
+after `afterARewindIsAcknowledgedThisBrowsersAnswersOlderThanTheJournalReadAsStrangers`,
+which states the cost as built. There are two ways out of the false alarms. A
+new pairing of the browser: its stores are wiped, and its floor begins at the
+audit's head as it then stands. And, for the future, keeping the journal's
+rows for as long as hera keeps the audit, so that the verification from the
+base finds every row: John's decision, parked for W7 as `the journal kept for
+the audit's year`.
 
 Where each check writes, all of it in the one database `inbox`, in two stores
 that the earlier phases left empty:
@@ -5328,32 +5341,12 @@ that the earlier phases left empty:
   check: the audit's head at the device's first verified page, which is the
   first audit page this browser checks. No record at or below it is held to
   the journal, so answers given before this browser kept one raise nothing.
-  Only the acknowledgement of a rewind raises it afterwards, to
-  `rewound_head` in the same store: one number, the lowest audit head this
-  browser was served under a rewind since a rewind was last acknowledged. A
-  commit only ever lowers it, whatever alarm stands or is acknowledged and
-  whatever the checkpoint is; only a rewind's acknowledgement deletes it,
-  with the checkpoint, having raised the floor to that head where the head
-  is above the floor, and never above the checkpoint's seq. The rule is
-  one-sided by construction (the residual round's E10). A floor raised too
-  high would leave a record written after a rewind unheld, a stranger's
-  answer passed in silence; a floor left too low raises John's own answers
-  older than the journal's 30 days as strangers, which is loud and safe.
-  Since the head kept is never above any audit head seen under a rewind
-  since the key was last deleted, the floor is never raised above the lowest
-  head seen under a rewind since one was last acknowledged, and every
-  failure left is a floor too low. Three orders are not served, each of that
-  kind: a second window's commit that lands after the acknowledgement leaves
-  a stale head, which holds the floor of a later, second restore down (P1);
-  the same late commit by a check of the duplicate alarm of one restore that
-  two windows found under two checkpoints (O3); and such a duplicate alarm
-  left standing past the journal's 30 days, whose acknowledgement finds no
-  head and raises no floor (O9). One restore found under two checkpoints
-  raises two alarms and keeps one head, and whichever of the two John
-  acknowledges first raises the floor. The head was keyed by its rewind's
-  seq to serve those orders (the round's E2 and E9), which raised a floor
-  above the lowest head seen; it is one number again, and a mend that serves
-  them is W7's.
+  Nothing raises it afterwards and nothing lowers it: no commit, and not the
+  acknowledgement of a rewind, which deletes the checkpoint and writes no
+  other key (above, with what that costs). The builds of the fix wave kept a
+  key `rewound_head` beside it and raised the floor to it at that
+  acknowledgement. Nothing reads or writes that key now, and a profile that
+  has one keeps it, unread, until its stores are wiped (W5 was not live).
 - **The roster watch**, `acknowledged` in the store `audit`: the ids of the
   devices this browser does not raise an alarm for, seeded once from the
   devices that read active on the first roster it reads and joined by each
@@ -5407,11 +5400,10 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
   and what that review found. No longer left: the word that Copy worked or
   failed (X14); the push model that stayed busy for ever where no worker came
   (X8); the History's line that followed the connection a minute late, and
-  the blank History after a hide and a show offline (X9); the flood of
-  strangers after a rewind was acknowledged (X2); and the false alarms of two
-  windows over one store (X1). What the wave parked is in the lists below,
-  each under the name its ruling gave it, and what it left to John in the
-  list after them.
+  the blank History after a hide and a show offline (X9); and the false
+  alarms of two windows over one store (X1). What the wave parked is in the
+  lists below, each under the name its ruling gave it, and what it left to
+  John in the list after them.
 - **Mended in the residual round (E1).** Under X7 a tab that had not yet
   heard of a new bundle took that bundle's worker over as it came to wait,
   and `theOtherTabKeepsItsDraftAndReadsUpdateReady` of `e2e/update.spec.ts`
@@ -5508,22 +5500,24 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
   a decision's undo, More, Drop, Digest, Mark read and unread, Done, the Undo
   of a hold and the push calls raise no stranger's alarm today, the summary
   carrying nothing to match.
-- **The app's stream** (not W7). The native store has the two rules that X1
-  and X2 mend on the web, the checkpoint written whatever it was and its
-  reset at a rewind's acknowledgement: one process over one store has no
-  two-window alarms, and has the rewind's flood.
+- **The app's stream** (not W7). The native store has the rule that X1 mends
+  on the web, the checkpoint written whatever it was: one process over one
+  store has no two-window alarms. Its reset at a rewind's acknowledgement is
+  the web's rule too, and both have the rewind's flood.
 - **John's, from the fix wave.** The break of the audit chain, with its three
   options (S3, S8; the paragraph that ends this section). The wording of
   `Reload and lose the reply you began?` (X6): built as written, and in the
-  contracts only once he rules. The rewind's residual (X2): after the
-  acknowledgement a record in this device's name at or below the lowest audit
-  head seen under the alarm is not held to the journal again; the other way,
-  his to choose, is the journal's rows kept for the audit's year instead of 30
-  days, with nothing exempted, which changes S12.9's retention and J43's
-  sentence. One tab a browser reloads by itself for a bundle (X7), a
-  departure from 7.8's row. Whether `renotify` is passed for a second push
-  under a standing card's tag, and whether a pen counts as a finger on a
-  History row's action: neither ruled, each left as built.
+  contracts only once he rules. The rewind's flood (X2 is withdrawn, the
+  residual round's E11): the floor is not raised at a rewind's
+  acknowledgement, so after it this browser's own answers older than the
+  journal's 30 days read as strangers, one false alarm each, where a raised
+  floor left a stranger unseen. The ways out are a new pairing of the browser
+  and, his to choose, the journal's rows kept for as long as hera keeps the
+  audit, which changes S12.9's retention and J43's sentence. One tab a
+  browser reloads by itself for a bundle (X7), a departure from 7.8's row.
+  Whether `renotify` is passed for a second push under a standing card's tag,
+  and whether a pen counts as a finger on a History row's action: neither
+  ruled, each left as built.
 - **W8.** The native bullets of C11.7 that the plan's last task leaves in
   place, and the archive.
 - **John's device rows** (the design's section 15), which no task replaces:
