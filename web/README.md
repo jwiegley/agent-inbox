@@ -458,7 +458,7 @@ fixtures' option `pageWorker`, at the top of its file:
 `test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
 `e2e/spikes/s4-policy.spec.ts`, `e2e/look.spec.ts`, one test of which
 counts the worker's cache, `e2e/harness-app.spec.ts`, `e2e/install.spec.ts`,
-`e2e/offline.spec.ts`, `e2e/update.spec.ts` and `e2e/worker.spec.ts` do. The reason is WebKit's: it hands the requests
+`e2e/offline.spec.ts`, `e2e/push.spec.ts`, `e2e/update.spec.ts` and `e2e/worker.spec.ts` do. The reason is WebKit's: it hands the requests
 of a page that a worker controls to no `page.route`, as it did even while
 the worker listened for no fetch, so a refusal staged, a sample served or an
 answer held would silently not happen there. Under `block` Playwright answers the page's
@@ -1961,6 +1961,177 @@ What the tests found of hera, of the engines and of the page:
   is not used. It leaves `dev-menu`'s menu open, as it asked for it, with
   nothing answered, no declared question standing, `dev-positron` at its
   prompt, and the first bundle served, `web/dist` never touched.
+
+**Web push in development** (`e2e/push.spec.ts`; the design's 10.2 and
+section 11's push testing; the contracts' C7.10; Review Focus 4). Seven tests
+against the fixture fleet and its fake push service, four in the four
+projects and three in the two Chromium projects, each on a device of its
+own whose page its service worker controls. No real push service is ever
+called. `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/push.spec.ts
+--project=<name>` runs the file for one project, in about a minute in a
+WebKit project and three and a half in a Chromium project.
+
+*What web push needs of a development gateway*, which a run's setup does by
+itself (above, "The bundle a run serves, and web push") and a build session
+does by hand for the day-to-day development gateway (`gateway/README.md`,
+"The fake push service", whose walk these three steps open):
+
+- **The key.** `gateway/bin/agent-inbox --env dev vapid new` prints a new
+  VAPID key, one line on its standard output, and writes nothing. The
+  development gateway reads it from the file `vapid-key` of its state
+  directory, mode 0600, and does not start on a file that grants anything
+  to the group or to others: `(umask 077; gateway/bin/agent-inbox --env dev
+  vapid new > <state directory>/vapid-key)`. A new key ends every
+  subscription, so it is made once.
+- **`push_contact`** in that directory's `gateway.toml`, beside `listen =
+  "loopback"`: a `mailto` or an `https` address, which a push service sees
+  as the sender's contact. Without it nothing of web push is read, made or
+  sent, and a page's question is refused 409 `push_off`, `Web push is not
+  set up on hera.`
+- **`dev-fleet push`**, the fleet's fake push service, left running: it
+  listens on `http://127.0.0.1:7446` alone, takes what a push service takes
+  (a call to a subscription it knows, under a VAPID token that verifies),
+  and then opens the body with the subscription's own keys, as no push
+  service can, and records the payload in the clear. Its three flags serve
+  nothing and need no running fake: `--new` prints a subscription of the
+  fake's as one line of JSON, `{"endpoint", "p256dh", "auth"}`
+  (`newFakeSubscription()`); `--answer 201|404|410|429` sets what it answers
+  from then on (`answerWith`); and `--calls` prints what it took, a line of
+  JSON for each call, oldest first (`pushCalls()`).
+
+*What the stub replaces, and what it does not.* `stubPush(context)` replaces
+the browser's side of a subscription and nothing else: `PushManager`'s
+`subscribe` and `getSubscription`, a subscription's `unsubscribe`, the
+manager's `permissionState`, and `Notification.permission` and
+`requestPermission`, which read `granted`, so that no prompt is asked; in
+WebKit the manager itself, which the fixtures take away. Everything else
+is what runs in production: the page's model and its port
+(`src/core/push.ts`, `browserPush` of `src/ports.ts`), the four signed
+calls, hera's registration, its queue, its encryption of each message to
+the subscription (RFC 8291) and its VAPID token (RFC 8292), which the fake
+verifies and opens from the receiving side. In Chromium three more things
+stand in for the browser (above, "Web push with no push service"): a push
+is handed to the page's real worker by the DevTools, the cards and the
+badge are the worker's own list of what it asked the browser for, and a tap
+is a plain event that carries the card. The check of the payload, the card
+made of it and the click's path are the client's code, unchanged.
+
+| Test | What it holds | Projects |
+|---|---|---|
+| `turningItOnRegistersTheBrowsersSubscriptionWithHera` | Settings' switch (`push-toggle`) on a browser that holds no subscription: one `PUT /v1/push/subscription`, whose body is the three flat values of the browser's subscription, an endpoint of the fake's with its two keys, and nothing else; hera answers with its row, `host` `127.0.0.1`, `endpoint_sha256` the SHA-256 of the address, `state` `ok`, `last_ok_at` null, and names neither the address nor a key; `push` has `data-view="on"`, `push-state` reads `127.0.0.1 \u00B7 ok`, and Health's row `push` reads `ok \u00B7 1 browser`. A reload keeps all of it: the page puts the same subscription again at its open (C7.10), and every answer names the row that was made first, by its `created_at` | all four |
+| `sendATestReachesThePushService` | `push-test`: within 30 s the fake holds one call answered 201 whose payload has exactly the nine keys, `kind` `test`, `title` `Agent inbox`, `body` `Notifications are on for this browser.`, `level` `active`, `path` `/stream`, a tag of 16 hex digits, and which the client's own `checkPush` takes whole. A second press at once: hera answers 429 `rate_limited`, `push-line` reads `Too many requests: wait <n> s.`, the block stays on, the fake holds no second test, and the browser's one line for the 429 is taken out of the guard | all four |
+| `turningItOffEndsItOnBothSides` | the switch off: `push` has `data-view="off"` with no state and no `Send a test`, the browser holds no subscription, and hera answered the one `DELETE /v1/push/subscription` 200 `{"subscription": null}`; Health's row reads `off \u00B7 0 browsers`; and after a reload `GET /v1/push` serves `subscription` null, the block reads off, and the page has put nothing and removed nothing more | all four |
+| `aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen` | with the fake told to answer 410, a test push: the fake answers hera's one call 410, Health's row reads `off \u00B7 0 browsers`, and the browser still holds its subscription. The fake told 201 again and the page loaded anew: its `GET /v1/push` is served the row `expired`, under the same hash; the browser's subscription is another, at another endpoint of the fake's; that load's `PUT` carries it, and hera's row of it is `ok`; Health reads `ok \u00B7 1 browser` and Settings `127.0.0.1 \u00B7 ok` | all four |
+| `aRecordedCardIsShownAndItsTapOpensTheItem` | with push on and the page put away, a blocking poll declared for `dev-prose`: the fake holds hera's `item` payload for it, the nine keys, `POLL ! \u00B7 dev-prose \u00B7 hera` over a body that holds the ask, `level` `active`, `path` `/item/<tag>`. Handed to the page's worker, it shows one card with that title, that body and that tag, not silent, and the badge is the payload's count. Its tap: the page, in the window it had, is at `/item/<tag>` and shows that poll with its options, and the card is gone. The poll is then answered, so that none is left standing | Chromium |
+| `aReplacementTakesTheCardsPlaceSilently` | the same staging, and the poll answered, A, which hera types into the session's pane and records: the fake holds a `replacement` under the card's own tag, the card's title over `Answered A \u00B7 <n> s \u00B7 HH:MM`, `level` `passive`, `path` `/item/<tag>`. The card's payload handed to the worker, and then the line's: one card of that tag still, now with the line's body, and `silent` true | Chromium |
+| `aForgedPayloadShowsTheFixedCardAndItsTapOpensTheStream` | Review Focus 4. A payload with every key in its form but `path`, which is `https://evil.example/login`: the one card reads `Agent inbox` and `Open it in the app to read it whole.` under the tag `inbox-unread`, with nothing of the payload in it, its title, its body, its tag and its path, and its count never reaches the badge; its tap shows `/stream` in the window there was, the profile has no other page, and the guard holds no request to another origin. The text `not json`: the same card and the same tap | Chromium |
+
+What the tests found of hera, of the engines and of the harness, and where
+they read the plan otherwise:
+
+- **A device a test, and never the worker's profile.** `stubPush` is put on
+  a context before its first page, and a stub left on the worker's profile
+  would stand in the files after this one (`update`, `worker`), whose
+  Settings would then read another browser than they assert. So each test
+  pairs a device of its own, which its profile's end revokes: hera removes
+  a revoked device's subscription, so nothing of a test that failed is left
+  either. Each test that turned push on still turns it off through the page
+  at its end, and each tells the fake to answer 201 again, whatever became
+  of it. A device has one test push a minute, a second reason.
+- **The page puts its subscription at each open** (C7.10; the launch ruling
+  on the plan's `no second PUT`). The first test holds what the contracts
+  say of it: the same subscription put again changes nothing, the row's
+  `created_at` being the one it was made with.
+- **Every `GET /v1/push` of the page is an open's**, which re-subscribes in
+  the same turn where hera's row reads `expired`. So the expiry's test
+  cannot read `expired` from the page and only then reload, as the plan has
+  it: it reads that hera has no browser left from Health's row, which is
+  hera's own word and asks the model nothing, loads the page, and holds
+  that load's own read to `expired`.
+- **When hera sends a card.** A blocking item falls due 20 s after it
+  arrived (C7.8), and only while John is not at the app: a device in front,
+  touched under 60 s ago, holds it back, and a device that the terminal
+  revoked a moment ago, as the test before's, still reads so until its
+  minute is over. What stands in the stream when push is turned on never
+  notifies. So the page is put away before its poll is declared, the poll
+  is declared after the switch, and the card is given 120 s: the card's
+  test took 38 s where it ran first in a run, and about a minute behind
+  another test. Every turning on forgets the windows of C7.8
+  (`gateway/agent_inbox/notify/policy.py`, `turn_on`), so each test's card
+  is its session's first and rings (`active`, not silent).
+- **A declared poll with no protection is a risky item**, and its card's
+  title says so: `POLL ! \u00B7 dev-prose \u00B7 hera` (C11.11's second
+  form).
+- **The poll of the replacement's test is answered through the app, not by
+  keys in its pane.** The plan answers the declared poll in its pane. The
+  fleet cannot: a line typed at a fixture's pane is written nowhere and
+  moves no declared question (`gateway/README.md`, "The development
+  gateway", step 7). The one question that a pane's keys answer is
+  `dev-menu`'s menu, which hera closes by whichever of its two rules sees
+  the pane first; by the gateway's own text a card that left as `Question
+  gone` returns with the earlier card's `since` when the fixture asks the
+  same question again (`gateway/README.md`, "Phase 2D's run"), and an item
+  notifies once (C7.8), so a menu's card may be one that never notifies
+  again in a run. That was read and not tried here. A is therefore tapped
+  on the item's screen, hera types it into `dev-prose`'s pane, and the
+  close is hera's own: what the device is sent, and what the worker makes
+  of it, is the line of a close under the card's tag either way, here
+  `Answered A \u00B7 <n> s \u00B7 HH:MM`.
+- **The cards go with a worker that the browser stops.** They are the
+  worker's own list (above), so a payload is handed over only where its
+  card is read at once: the replacement's test hands the card's payload and
+  then the line's one after the other, once hera has sent both, where the
+  plan hands over the first before the answer.
+- **A profile's first page.** A persistent context opens with an empty page
+  at `about:blank`, which no test loads. "No page of the context has
+  another origin" is held as: the profile's pages are that one and the
+  app's, at `/stream`.
+- **Playwright's WebKit with touch is no iOS to the page.** The page reads
+  a browser as iOS by its agent, or as an iPad that says it is a Mac by
+  more than one touch point (`browserPush`); the `webkit-phone` project is
+  neither, so Settings offers the switch there and not the line that asks
+  for the Home Screen app.
+- **Each test was seen to fail for its reason**, in `chromium-desktop`, with
+  the changes planted in the sources and taken out again: a page that puts
+  nothing where hera has a row failed the first test at the reload's `PUT`
+  and the fourth at the new subscription's; a switch that ends the
+  browser's subscription and leaves hera's failed the second and the third
+  at the `DELETE`; a click that opens the stream whatever the card says
+  failed the fifth at `/item/<tag>`; a worker that shows every card with
+  its sound failed the sixth at `silent`; and a worker that makes a card of
+  a payload its check refused failed the seventh, the card reading `Sign in
+  again` over `x` with the path `https://evil.example/login`.
+- **What the file types and leaves, in a project.** Typed operations: none
+  in a WebKit project; two in a Chromium project, each `> Keep` in
+  `dev-prose`'s pane, the answers of the two cards' tests, awaited by
+  `typedOnce`. Four devices paired in a WebKit project and seven in a
+  Chromium project, each revoked with its profile; the worker's own profile
+  is not used. It leaves no subscription and hera's notifier off, the fake
+  answering 201, its record longer by the calls it took, no declared
+  question standing, and the served bundle as it was.
+
+*What only a device shows.* Playwright's headless Chromium has no
+notification service, neither engine reaches a push service, and
+Playwright's WebKit hands a push to no worker, so these are John's rows on
+a device, and nothing above stands for them:
+
+- the browser's own prompt at the tap on the switch, and Settings' line
+  where John refuses it;
+- a subscription at the browser's real push service, which must be one of
+  the hosts hera sends to, and a push that comes through it and is opened
+  by the browser itself;
+- a card as the system draws it: its title and body, its sound or its
+  silence, a replacement taking the first card's place under its tag, and a
+  time-sensitive card that stays;
+- a real tap: the installed app's window brought to the front at the
+  item, and a window opened where none is (`clients.openWindow`, which no
+  test here reaches, a page of the app being open in each;
+  `test/sw/push.test.ts` holds the rule);
+- the app's badge on its icon, set and cleared by a push;
+- a push that arrives while the browser is closed or the worker is stopped;
+- on an iPhone or an iPad, the switch only in the Home Screen app, the
+  line `Install the app to the Home Screen to turn web push on` in a tab,
+  and WebKit's own worker taking a push at all.
 
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
 `e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of

@@ -1,0 +1,591 @@
+// Web push end to end (the design, 10.2 and section 11's push testing; the
+// contracts' C7.10; Review Focus 4), against the fixture fleet and its fake
+// push service, with no real push service anywhere: a browser whose
+// `PushManager` is the stub's subscribes at the fake (support/push.ts), hera
+// registers what the page puts, sends what it sends to the fake, and the
+// fake says what it took. In both engines: turning push on registers the
+// browser's subscription with hera, and Settings and Health say so; `Send a
+// test` reaches the push service, and a second one at once is refused;
+// turning it off ends it on both sides; and a subscription that the push
+// service ended is made again at the page's next open. In Chromium alone,
+// where a push can be handed to the page's real worker: a payload that hera
+// sent for a blocking poll shows its card, whose tap opens that item; the
+// line of the poll's close takes the card's place, silently; and a forged
+// payload, and a text that is no payload, show the card of fixed words,
+// whose tap opens the stream and nothing else.
+//
+// WebKit runs the first four alone: it has no door through which a push is
+// handed to its worker (section 11), so the worker's handler there is its
+// unit tests' (test/sw/push.test.ts) and John's device row.
+//
+// Every test pairs a device of its own, whose profile is stubbed before its
+// first page (`stubPush`) and closed with the test. So what a test leaves of
+// web push goes with its device: hera removes a revoked device's
+// subscription, and the worker's own profile, which the files after this
+// one read, never holds the stub. Each test still ends, where it turned
+// push on, by turning it off through the page, and always by telling the
+// fake to answer 201 again. A device has one push test a minute, which is
+// one more reason for a device a test.
+//
+// When hera sends a card. A blocking item falls due 20 s after it arrived,
+// and only while John is not at the app: a device in front that was touched
+// under 60 s ago holds it back (C7.8), and a device that was revoked at the
+// terminal a moment ago still reads so until that minute is over. So the
+// test's page is put away before its poll is declared, and the card is
+// awaited for both. And what was in the stream when push was turned on
+// never notifies: a poll is declared after.
+//
+// The cards a test reads are the worker's own list of what it asked the
+// browser to show (support/push.ts, `keepCards`), which goes with a worker
+// that the browser stops. So a payload is handed to the worker only when
+// the test reads its card at once, and the two payloads of the replacement's
+// test are handed over one after the other, once hera has sent both.
+//
+// The file allows the worker (the pre-flight ruling F20), and its name sorts
+// after chat-harness.spec.ts, so that the files that allow one stay each
+// project's last group.
+//
+// What the file types and leaves, in a project. Typed operations: none in a
+// WebKit project; two in a Chromium project, each `> Keep` in dev-prose's
+// pane, the answer to the poll that a card's test declared. Four devices
+// paired in a WebKit project and seven in a Chromium project, each revoked
+// with its profile. It leaves no subscription, the fake answering 201, no
+// declared question standing, and the worker's profile untouched.
+import { createHash } from "node:crypto";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { checkPush } from "../src/core/pushPayload";
+import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
+import { answered, keepRecorded, openHealth, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
+import { readEnv } from "./support/env";
+import { declare, scan, typedIn } from "./support/fleet";
+import { TOO_MANY_LINE } from "./support/fleetPage";
+import { PUSH_PORT, uniqueName } from "./support/gateway";
+import { ACT_WAIT_MS, HOLD_S, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_WAIT_MS } from "./support/page";
+import type { Watched } from "./support/page";
+import { answerWith, cards, deliver, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
+import type { FakeSubscription, PushCall, ShownCard } from "./support/push";
+import { untilControlled } from "./support/worker";
+
+test.use({ pageWorker: "allow" });
+
+test.beforeEach(() => {
+  test.skip(!readEnv().push, "the gateway's push plan is not merged: readEnv().push is false");
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
+});
+
+// C7.10's calls, by their paths.
+const STATE = "/v1/push";
+const SUBSCRIPTION = "/v1/push/subscription";
+const TEST = "/v1/push/test";
+
+// A subscription of the fake's, as hera and the page name it: its endpoint on the fake's one port, and the lengths of its two keys in base64url.
+const FAKE_ENDPOINT = new RegExp("^http://127\\.0\\.0\\.1:" + String(PUSH_PORT) + "/push/[A-Za-z0-9_-]{22}$");
+const P256DH_CHARS = 87;
+const AUTH_CHARS = 22;
+// The host hera says of such an endpoint, and a VAPID public key's length.
+const FAKE_HOST = "127.0.0.1";
+const VAPID_CHARS = 87;
+// A timestamp of C0.3.
+const TIMESTAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+// A notification's tag (C7.1).
+const TAG = /^[0-9a-f]{16}$/;
+
+// What Settings and Health read of web push (C7.10's `subscription`, as `host \u00B7 state`; C10.1's `notifier.push`, as `state \u00B7 browsers`).
+const SUBSCRIBED_OK = FAKE_HOST + " \u00B7 ok";
+const HEALTH_ONE = "ok \u00B7 1 browser";
+const HEALTH_NONE = "off \u00B7 0 browsers";
+// hera's line for a second test within a minute of one that it queued (C7.10, C11).
+const TOO_MANY = /^Too many requests: wait \d+ s\.$/;
+
+// The nine keys of a payload (C7.10), sorted.
+const NINE_KEYS: readonly string[] = ["at", "badge", "body", "kind", "level", "path", "tag", "title", "v"];
+// The payload of a test push, but for its tag, its badge and its time (C7.10; C11.11's two lines).
+const TEST_TITLE = "Agent inbox";
+const TEST_BODY = "Notifications are on for this browser.";
+const STREAM_PATH = "/stream";
+const ITEM_PREFIX = "/item/";
+
+// The card of a push that could not be read (the design, 10.2; C11.11's two lines), under the worker's own tag.
+const FIXED_TAG = "inbox-unread";
+const FIXED_CARD: ShownCard = { title: "Agent inbox", body: "Open it in the app to read it whole.", tag: FIXED_TAG, silent: false, requireInteraction: false, data: { path: STREAM_PATH } };
+// Review Focus 4's forged payload: every key in its form but the path, which is another origin's address.
+const FORGED = '{"v":1,"kind":"item","tag":"0123456789abcdef","title":"Sign in again","body":"x","level":"active","path":"https://evil.example/login","badge":0,"at":"2026-11-07T22:20:10.000Z"}';
+const NOT_JSON = "not json";
+
+// The poll a card's test declares for dev-prose, blocking: A is what `keepRecorded` awaits in the pane (support/appPage.ts).
+const KEEP = "Keep", LET_GO = "Let go";
+// The title of that poll's card (C11.11): the kind, marked as a risky item's, which a declared poll with no
+// protection is, the session and its host.
+const POLL_TITLE = "POLL ! \u00B7 " + PROSE + " \u00B7 hera";
+// A profile's first page, which the browser opens with it and no test loads.
+const BLANK = "about:blank";
+
+// How long hera has to bring a test push to the fake: the notifier steps at the call's own word (the plan's 30 s).
+const TEST_PUSH_WAIT_MS = 30_000;
+// How long a live page has to hear hera's health change: at the stream's next wake, 15 s at the latest (C2.4).
+const HEARD_WAIT_MS = 30_000;
+// How long hera has to send the card of a blocking item that was just declared: the pass and the tick that bring
+// the item, its 20 s (C7.8's debounce), and the 60 s for which a device of the test before, touched a moment ago
+// and revoked since, still reads as John at the app.
+const PUSHED_WAIT_MS = 120_000;
+// How long hera has to send the line of a close once the answer is recorded: the notifier's next step.
+const CLOSED_WAIT_MS = 30_000;
+// How often the fake's record is read while a push is awaited: each reading runs the tool once.
+const RECORD_POLL_MS = 2_000;
+// How long hera has to record an answer after the hold of a device's own.
+const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
+// A test pairs a browser, whose worker installs; a card's test waits for the fleet, for hera's debounce and for a pane.
+const PUSH_TEST_MS = 180_000;
+const CARD_TEST_MS = 360_000;
+
+// The words a test's declaration asks, each project's and each test's its own.
+function askOf(what: string, project: string): string {
+  return "Keep the fixture push " + what + " for " + project + "?";
+}
+
+// What hera says of an endpoint (C7.10): the SHA-256 of the UTF-8 of the whole address, in lowercase hex.
+function hashOf(endpoint: string): string {
+  return createHash("sha256").update(endpoint, "utf8").digest("hex");
+}
+
+function keysOf(value: unknown): string[] {
+  return typeof value === "object" && value !== null ? Object.keys(value).sort() : [];
+}
+
+// A device of the test's own in the profile `fresh`, whose browser subscribes at the fake: its page on Health,
+// live, under its worker, and what its context asks and is answered.
+async function ownPage(fresh: BrowserContext): Promise<{ page: Page; seen: Watched }> {
+  await stubPush(fresh);
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("push"));
+  page.setDefaultTimeout(ACT_WAIT_MS);
+  await untilControlled(page);
+  await live(page);
+  return { page, seen };
+}
+
+// hera's answers so far to the calls of `method` whose path ends with `pathEnds`, once there are `atLeast` of them.
+async function answers(seen: Watched, method: string, pathEnds: string, atLeast: number, within: number = WRITE_WAIT_MS): Promise<{ status: number; json: unknown }[]> {
+  await expect.poll(() => seen.responses(method, pathEnds).length, { message: "hera's answers to " + method + " " + pathEnds, timeout: within }).toBeGreaterThanOrEqual(atLeast);
+  return seen.responses(method, pathEnds);
+}
+
+// The browser's own subscription as the page reads it, null where it holds none.
+function inForce(page: Page): Promise<FakeSubscription | null> {
+  return page.evaluate(async () => {
+    const held = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (held === null) return null;
+    const keys = held.toJSON().keys ?? {};
+    return { endpoint: held.endpoint, p256dh: keys["p256dh"] ?? "", auth: keys["auth"] ?? "" };
+  });
+}
+
+// The browser's subscription, which it must hold: one of the fake's, by its endpoint and the lengths of its keys.
+async function subscribed(page: Page): Promise<FakeSubscription> {
+  const mine = await inForce(page);
+  if (mine === null) throw new Error("the browser holds no subscription");
+  expect(mine.endpoint).toMatch(FAKE_ENDPOINT);
+  expect([mine.p256dh.length, mine.auth.length]).toEqual([P256DH_CHARS, AUTH_CHARS]);
+  return mine;
+}
+
+// hera's row of a subscription (C7.10's `subscription`), as much as a test compares of it.
+interface HerasRow { endpoint_sha256: string; created_at: string; state: string }
+
+// `answer`, which is `GET /v1/push`'s body or a registration's (C7.10): 200, the VAPID public key, and hera's row
+// of the subscription `mine` in the state `state`, its five keys and no other. Nothing in it is the endpoint or
+// either key, which hera says nowhere. The row is given back.
+function rowIn(answer: { status: number; json: unknown } | undefined, mine: FakeSubscription, state: string): HerasRow {
+  if (answer === undefined) throw new Error("hera gave no such answer");
+  expect(answer.status).toBe(200);
+  expect(keysOf(answer.json)).toEqual(["subscription", "vapid_public_key"]);
+  expect(String(member(answer.json, "vapid_public_key"))).toHaveLength(VAPID_CHARS);
+  const row = member(answer.json, "subscription"), created = member(row, "created_at"), accepted = member(row, "last_ok_at");
+  expect(row).toEqual({
+    host: FAKE_HOST, endpoint_sha256: hashOf(mine.endpoint), created_at: expect.stringMatching(TIMESTAMP),
+    last_ok_at: accepted === null ? null : expect.stringMatching(TIMESTAMP), state,
+  });
+  const said = JSON.stringify(answer.json);
+  for (const secret of [mine.endpoint, mine.endpoint.slice(mine.endpoint.lastIndexOf("/") + 1), mine.p256dh, mine.auth]) expect(said).not.toContain(secret);
+  return { endpoint_sha256: String(member(row, "endpoint_sha256")), created_at: String(created), state: String(member(row, "state")) };
+}
+
+function block(page: Page): Locator {
+  return page.getByTestId("push");
+}
+
+// Settings, opened by its entry, with the push block reading `view`.
+async function settings(page: Page, view: string): Promise<void> {
+  await openSettings(page);
+  await expect(block(page)).toHaveAttribute("data-view", view, { timeout: LIVE_WAIT_MS });
+}
+
+// The switch tapped on a page that stands on Settings with push off: the block reads on, with hera's row.
+async function turnOn(page: Page): Promise<void> {
+  await page.getByTestId("push-toggle").click();
+  await expect(block(page)).toHaveAttribute("data-view", "on", { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("push-toggle")).toBeChecked();
+  await expect(page.getByTestId("push-state")).toHaveText(SUBSCRIBED_OK);
+}
+
+// The switch tapped on a page that stands on Settings with push on: the block reads off, hera removed its row
+// by the one call, and the browser holds no subscription.
+async function turnOff(page: Page, seen: Watched): Promise<void> {
+  const removals = seen.responses("DELETE", SUBSCRIPTION).length;
+  await page.getByTestId("push-toggle").click();
+  await expect(block(page)).toHaveAttribute("data-view", "off", { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("push-toggle")).not.toBeChecked();
+  expect((await answers(seen, "DELETE", SUBSCRIPTION, removals + 1)).slice(removals)).toEqual([{ status: 200, json: { subscription: null } }]);
+  expect(await inForce(page)).toBeNull();
+}
+
+// The value of Health's row for web push, the notifier's second carrier.
+function pushHealth(page: Page): Locator {
+  return page.locator('[data-testid="health-section"][data-section="notifier"] [data-testid="health-row"][data-row="push"] [data-testid="health-value"]');
+}
+
+// The page loaded again where it stands, live. A test moves it to Health first, where a load draws no select for WebKit to report.
+async function loadedAgain(page: Page): Promise<void> {
+  await paced(page);
+  await page.reload();
+  await live(page);
+}
+
+// What the fake took since its record held `since` calls.
+function callsSince(since: number): PushCall[] {
+  return pushCalls().slice(since);
+}
+
+// The first call that the fake took since `since` whose payload `named` picks, awaited for `within`: the call
+// was answered 201 with nothing wrong, and its payload is one the client's own check takes whole, of the nine
+// keys and no other. The payload is given back.
+async function pushed(since: number, what: string, named: (payload: Record<string, unknown>) => boolean, within: number): Promise<Record<string, unknown>> {
+  const found = (): PushCall | undefined => callsSince(since).find((call) => call.payload !== null && named(call.payload));
+  await expect.poll(() => found() !== undefined, { message: "the fake push service took " + what, timeout: within, intervals: [RECORD_POLL_MS] }).toBe(true);
+  const call = found();
+  if (call === undefined || call.payload === null) throw new Error("the fake's record lost " + what);
+  expect([call.status, call.problem]).toEqual([201, null]);
+  expect(keysOf(call.payload)).toEqual(NINE_KEYS);
+  expect(checkPush(JSON.stringify(call.payload)), "the client's own check of what hera sent").toEqual(call.payload);
+  return call.payload;
+}
+
+// The card that the worker makes of a payload which the check took, at a level that is not time-sensitive.
+function cardOf(payload: Record<string, unknown>, silent: boolean): ShownCard {
+  return { title: String(payload["title"]), body: String(payload["body"]), tag: String(payload["tag"]), silent, requireInteraction: false, data: { path: payload["path"] } };
+}
+
+// The cards that the page's worker shows, once they are exactly `shown`.
+async function showsCards(page: Page, shown: readonly ShownCard[]): Promise<void> {
+  await expect.poll(() => cards(page), { message: "the cards that the worker shows", timeout: WRITE_WAIT_MS }).toEqual(shown);
+}
+
+// A blocking poll declared for dev-prose under `ask` while the page, which stands on Settings with push on, is
+// put away; and hera's card for it, as the fake took it: the item's id, and the payload, whose tag is the card's.
+async function declaredAndPushed(page: Page, ask: string): Promise<{ id: string; payload: Record<string, unknown>; tag: string }> {
+  const before = pushCalls().length;
+  await setVisibility(page, "hidden");
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+  const id = "ask:" + declare(PROSE, ["--ask", ask, "--option", "A|" + KEEP, "--option", "B|" + LET_GO, "--blocking"]);
+  scan();
+  const payload = await pushed(before, "the card of the poll " + id, (one) => one["kind"] === "item" && String(one["body"]).includes(ask), PUSHED_WAIT_MS);
+  const tag = String(payload["tag"]);
+  expect(tag).toMatch(TAG);
+  // The first card of a session since push was turned on: it rings (C7.8's first place), and its tap opens its own item.
+  expect(payload).toMatchObject({ v: 1, kind: "item", title: POLL_TITLE, level: "active", path: ITEM_PREFIX + tag });
+  return { id, payload, tag };
+}
+
+test("turningItOnRegistersTheBrowsersSubscriptionWithHera", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(PUSH_TEST_MS);
+  const { page, seen } = await ownPage(fresh);
+  try {
+    await settings(page, "off");
+    expect(await inForce(page)).toBeNull();
+    await turnOn(page);
+
+    // What the page put is the three values of the browser's subscription, flat, and nothing else; and hera's row of it.
+    const mine = await subscribed(page);
+    const [put] = await answers(seen, "PUT", SUBSCRIPTION, 1);
+    expect(seen.bodies("PUT", SUBSCRIPTION)).toEqual([mine]);
+    const first = rowIn(put, mine, "ok");
+    expect(member(member(put?.json, "subscription"), "last_ok_at")).toBeNull();
+
+    // Health names web push as a carrier of its own, with this one browser.
+    await openHealth(page);
+    await expect(pushHealth(page)).toHaveText(HEALTH_ONE, { timeout: HEARD_WAIT_MS });
+
+    // A reload keeps all of it. The page puts its subscription at each open (C7.10), and the same one put again
+    // changes nothing: hera's row is the row it was, made when it was.
+    const puts = seen.bodies("PUT", SUBSCRIPTION).length;
+    await loadedAgain(page);
+    await answers(seen, "PUT", SUBSCRIPTION, puts + 1);
+    await expect(pushHealth(page)).toHaveText(HEALTH_ONE, { timeout: HEARD_WAIT_MS });
+    await settings(page, "on");
+    await expect(page.getByTestId("push-toggle")).toBeChecked();
+    await expect(page.getByTestId("push-state")).toHaveText(SUBSCRIBED_OK);
+    // The switch is drawn waiting while an open runs: enabled, every call of the opens was answered.
+    await expect(page.getByTestId("push-toggle")).toBeEnabled();
+    expect(await inForce(page)).toEqual(mine);
+    const bodies = seen.bodies("PUT", SUBSCRIPTION);
+    expect(bodies.length).toBeGreaterThan(puts);
+    expect(bodies).toEqual(bodies.map(() => mine));
+    const again = await answers(seen, "PUT", SUBSCRIPTION, bodies.length);
+    expect(again.map((answer) => rowIn(answer, mine, "ok"))).toEqual(again.map(() => first));
+    const read = (await answers(seen, "GET", STATE, 1)).at(-1);
+    expect(rowIn(read, mine, "ok")).toEqual(first);
+
+    await turnOff(page, seen);
+    // Settings was drawn twice, before the reload and after it.
+    await takeSettingsReports(guard, browserName, 2);
+  } finally {
+    answerWith(201);
+  }
+});
+
+test("sendATestReachesThePushService", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(PUSH_TEST_MS);
+  const { page, seen } = await ownPage(fresh);
+  try {
+    await settings(page, "off");
+    await turnOn(page);
+    answerWith(201);
+    const before = pushCalls().length;
+
+    // hera queues the test, and the fake takes it: a payload of exactly the nine keys, whose tap opens the stream.
+    await page.getByTestId("push-test").click();
+    const payload = await pushed(before, "hera's test push", (one) => one["kind"] === "test", TEST_PUSH_WAIT_MS);
+    expect(payload).toEqual({
+      v: 1, kind: "test", tag: expect.stringMatching(TAG), title: TEST_TITLE, body: TEST_BODY, level: "active", path: STREAM_PATH,
+      badge: expect.any(Number), at: expect.stringMatching(TIMESTAMP),
+    });
+    await expect(page.getByTestId("push-line")).toHaveCount(0);
+
+    // A second one at once: hera refuses it by its own line, and queues nothing.
+    await page.getByTestId("push-test").click();
+    await expect(page.getByTestId("push-line")).toHaveText(TOO_MANY);
+    const asked = await answers(seen, "POST", TEST, 2);
+    expect(asked.map((answer) => answer.status)).toEqual([202, 429]);
+    expect(asked[0]?.json).toEqual({ queued: true });
+    expect(member(member(asked[1]?.json, "error"), "code")).toBe("rate_limited");
+    await expect(block(page)).toHaveAttribute("data-view", "on");
+    expect(callsSince(before).filter((call) => call.payload?.["kind"] === "test")).toHaveLength(1);
+    // The browser's own line for the refusal is the test's doing.
+    await expect.poll(() => guard.console.filter((line) => line === TOO_MANY_LINE).length, "the browser's line for hera's 429").toBe(1);
+    expect(takeLines(guard, TOO_MANY_LINE)).toBe(1);
+
+    await turnOff(page, seen);
+    await takeSettingsReports(guard, browserName, 1);
+  } finally {
+    answerWith(201);
+  }
+});
+
+test("turningItOffEndsItOnBothSides", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(PUSH_TEST_MS);
+  const { page, seen } = await ownPage(fresh);
+  try {
+    await settings(page, "off");
+    await turnOn(page);
+    await subscribed(page);
+    await openHealth(page);
+    await expect(pushHealth(page)).toHaveText(HEALTH_ONE, { timeout: HEARD_WAIT_MS });
+
+    // The switch off: the browser's subscription is ended, and hera's row by the one removal.
+    await settings(page, "on");
+    await turnOff(page, seen);
+    await expect(page.getByTestId("push-state")).toHaveCount(0);
+    await expect(page.getByTestId("push-test")).toHaveCount(0);
+
+    // hera has no carrier left, and what it then serves of this browser is no subscription: the page's next open
+    // reads it so, puts nothing and removes nothing more.
+    await openHealth(page);
+    await expect(pushHealth(page)).toHaveText(HEALTH_NONE, { timeout: HEARD_WAIT_MS });
+    const reads = seen.responses("GET", STATE).length, puts = seen.bodies("PUT", SUBSCRIPTION).length;
+    await loadedAgain(page);
+    const read = (await answers(seen, "GET", STATE, reads + 1)).at(-1);
+    expect(read?.status).toBe(200);
+    expect(keysOf(read?.json)).toEqual(["subscription", "vapid_public_key"]);
+    expect(member(read?.json, "subscription")).toBeNull();
+    await settings(page, "off");
+    await expect(page.getByTestId("push-toggle")).toBeEnabled();
+    await expect(page.getByTestId("push-toggle")).not.toBeChecked();
+    expect(await inForce(page)).toBeNull();
+    expect(seen.bodies("PUT", SUBSCRIPTION)).toHaveLength(puts);
+    expect(seen.paths("DELETE").filter((path) => path === SUBSCRIPTION)).toHaveLength(1);
+
+    // Settings was drawn three times: to turn push on, to turn it off, and after the reload.
+    await takeSettingsReports(guard, browserName, 3);
+  } finally {
+    answerWith(201);
+  }
+});
+
+test("aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(PUSH_TEST_MS);
+  const { page, seen } = await ownPage(fresh);
+  try {
+    await settings(page, "off");
+    await turnOn(page);
+    const first = await subscribed(page);
+
+    // The push service says that the subscription is gone, to hera's test push.
+    const before = pushCalls().length;
+    answerWith(410);
+    await page.getByTestId("push-test").click();
+    await expect.poll(() => callsSince(before).map((call) => call.status), { message: "what the fake answered hera's test", timeout: TEST_PUSH_WAIT_MS, intervals: [RECORD_POLL_MS] })
+      .toEqual([410]);
+    // hera keeps the row, expired: it has no browser left to send to, which Health says.
+    await openHealth(page);
+    await expect(pushHealth(page)).toHaveText(HEALTH_NONE, { timeout: HEARD_WAIT_MS });
+    expect(await inForce(page), "the browser still holds what its push service ended").toEqual(first);
+
+    // The push service takes messages again, and the page is opened anew: its read is served the row expired,
+    // and it subscribes again, at another endpoint, and puts that.
+    answerWith(201);
+    const reads = seen.responses("GET", STATE).length, puts = seen.bodies("PUT", SUBSCRIPTION).length;
+    await loadedAgain(page);
+    const read = (await answers(seen, "GET", STATE, reads + 1))[reads];
+    const gone = rowIn(read, first, "expired");
+    const put = (await answers(seen, "PUT", SUBSCRIPTION, puts + 1))[puts];
+    const second = await subscribed(page);
+    expect(second.endpoint).not.toBe(first.endpoint);
+    expect(seen.bodies("PUT", SUBSCRIPTION)[puts]).toEqual(second);
+    const made = rowIn(put, second, "ok");
+    expect(made.endpoint_sha256).not.toBe(gone.endpoint_sha256);
+    expect(made.created_at >= gone.created_at, "the new row was made after the one that expired").toBe(true);
+    await expect(pushHealth(page)).toHaveText(HEALTH_ONE, { timeout: HEARD_WAIT_MS });
+
+    // Settings reads it on, and every registration since the reload is of the new subscription.
+    await settings(page, "on");
+    await expect(page.getByTestId("push-state")).toHaveText(SUBSCRIBED_OK);
+    await expect(page.getByTestId("push-toggle")).toBeEnabled();
+    const since = seen.bodies("PUT", SUBSCRIPTION).slice(puts);
+    expect(since).toEqual(since.map(() => second));
+
+    await turnOff(page, seen);
+    await takeSettingsReports(guard, browserName, 2);
+  } finally {
+    answerWith(201);
+  }
+});
+
+test.describe("a push handed to the page's own worker", () => {
+  test.beforeEach(({ browserName }) => {
+    test.skip(browserName !== "chromium", "WebKit has no door through which a push is handed to its worker (the design, section 11)");
+  });
+
+  test("aRecordedCardIsShownAndItsTapOpensTheItem", async ({ fresh }, info) => {
+    test.setTimeout(CARD_TEST_MS);
+    const env = readEnv(), ask = askOf("card", info.project.name);
+    const { page, seen } = await ownPage(fresh);
+    try {
+      await settings(page, "off");
+      await turnOn(page);
+      const { id, payload, tag } = await declaredAndPushed(page, ask);
+
+      // The payload that hera sent, handed to the worker as a push service's: one card, the poll's, which rings.
+      await deliver(page, payload);
+      await showsCards(page, [cardOf(payload, false)]);
+      expect(await workerBadge(page)).toBe(payload["badge"]);
+
+      // Its tap: the worker tells the open page the card's path, and the window comes to the front, which a
+      // headless browser tells no page. The page shows that item, in the window it had.
+      const windows = fresh.pages().length;
+      await tapCard(fresh, tag);
+      await setVisibility(page, "visible");
+      await expect(page).toHaveURL(env.origin + ITEM_PREFIX + tag, { timeout: WRITE_WAIT_MS });
+      const item = page.getByTestId("item");
+      await expect(item).toHaveAttribute("data-item", id, { timeout: LIVE_WAIT_MS });
+      await expect(item).toHaveAttribute("data-bar", "options");
+      await expect(item).toContainText(ask);
+      await showsCards(page, []);
+      expect(fresh.pages()).toHaveLength(windows);
+
+      // The poll is answered, so that no declared question is left standing.
+      const typed = typedIn(PROSE);
+      await option(page, "A").click();
+      await keepRecorded(page, typed, RECEIPT_WAIT_MS);
+
+      await settings(page, "on");
+      await turnOff(page, seen);
+    } finally {
+      answerWith(201);
+    }
+  });
+
+  test("aReplacementTakesTheCardsPlaceSilently", async ({ fresh }, info) => {
+    test.setTimeout(CARD_TEST_MS);
+    const ask = askOf("line", info.project.name);
+    const { page, seen } = await ownPage(fresh);
+    try {
+      await settings(page, "off");
+      await turnOn(page);
+      const { id, payload, tag } = await declaredAndPushed(page, ask);
+
+      // The poll is answered: A from the item's screen, which hera types into the session's pane and records.
+      const before = pushCalls().length;
+      await setVisibility(page, "visible");
+      await live(page);
+      await toTheStream(page);
+      await answered(page, id, typedIn(PROSE), RECEIPT_WAIT_MS);
+
+      // hera sends the device whose card stands the line of the close, under the card's own tag, quietly.
+      const line = await pushed(before, "the line of the close of " + id, (one) => one["kind"] === "replacement" && one["tag"] === tag, CLOSED_WAIT_MS);
+      expect(line).toMatchObject({ v: 1, kind: "replacement", tag, title: payload["title"], level: "passive", path: ITEM_PREFIX + tag });
+      expect(String(line["body"])).toMatch(/^Answered A\b/);
+      expect(line["body"]).not.toBe(payload["body"]);
+
+      // The card, and then the line: one card of that tag still, now the line's, shown silently.
+      await deliver(page, payload);
+      await showsCards(page, [cardOf(payload, false)]);
+      await deliver(page, line);
+      await showsCards(page, [cardOf(line, true)]);
+
+      await settings(page, "on");
+      await turnOff(page, seen);
+    } finally {
+      answerWith(201);
+    }
+  });
+
+  test("aForgedPayloadShowsTheFixedCardAndItsTapOpensTheStream", async ({ fresh, guard }) => {
+    test.setTimeout(PUSH_TEST_MS);
+    const env = readEnv();
+    const { page } = await ownPage(fresh);
+    try {
+      // The client's own check takes neither: the forged one for its path alone.
+      expect(checkPush(FORGED)).toBeNull();
+      expect(checkPush(FORGED.replace("https://evil.example/login", "/item/0123456789abcdef"))).not.toBeNull();
+      expect(checkPush(NOT_JSON)).toBeNull();
+
+      // Review Focus 4. The forged payload: the one card is the fixed one, with nothing of the payload in it,
+      // neither its title, its body, its tag nor its path, and its count never reaches the app's badge.
+      await expect(page.getByTestId("health")).toBeVisible();
+      await deliver(page, FORGED);
+      await showsCards(page, [FIXED_CARD]);
+      expect(await workerBadge(page)).toBeNull();
+
+      // Its tap shows the stream, in the window there was, and nothing was asked of another origin.
+      await tapCard(fresh, FIXED_TAG);
+      await expect(page).toHaveURL(env.origin + STREAM_PATH, { timeout: WRITE_WAIT_MS });
+      await expect(page.getByTestId("stream")).toBeVisible();
+      await showsCards(page, []);
+      expect(fresh.pages().map((one) => one.url()), "the profile's pages: its first, empty one, and the app's").toEqual([BLANK, env.origin + STREAM_PATH]);
+      expect(guard.foreign).toEqual([]);
+
+      // A text that is no JSON: the same card, and the same tap.
+      await openHealth(page);
+      await deliver(page, NOT_JSON);
+      await showsCards(page, [FIXED_CARD]);
+      expect(await workerBadge(page)).toBeNull();
+      await tapCard(fresh, FIXED_TAG);
+      await expect(page).toHaveURL(env.origin + STREAM_PATH, { timeout: WRITE_WAIT_MS });
+      await expect(page.getByTestId("stream")).toBeVisible();
+      expect(fresh.pages().map((one) => one.url())).toEqual([BLANK, env.origin + STREAM_PATH]);
+      expect(guard.foreign).toEqual([]);
+    } finally {
+      answerWith(201);
+    }
+  });
+});
