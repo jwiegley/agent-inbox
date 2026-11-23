@@ -3034,7 +3034,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `Pairing lapsed: run agent-inbox pair again.`, a pairing not confirmed within 600 s (web design 5.2);
 - `This device's clock differs from hera's by more than a minute.`, in the freshness line's place after 401 `signature_stale` (web design 7.4);
 - `Storage: persistent` and `Storage: the browser may clear it, and this browser would then be paired again`, in Settings, by `navigator.storage.persisted()` (web design 5.4);
-- `Inbox` and `Inbox ({n})`, the page's title, `{n}` the unread count when it is above 0; `Positron item` on a Positron item's screen (web design, section 8, E16);
+- `Inbox` and `Inbox ({n})`, the page's title, `{n}` C2.6's `badge` when it is above 0 (the open blocking and time-sensitive items of the unread stream on reachable hosts), not the unread count; `Positron item` on a Positron item's screen (web design, section 8, E16);
 - `No item for that link.` and `Offline: that item opens when hera answers.`, at `/item/<tag>` for a tag hera does not hold, and for one the page cannot ask about (web design, section 8, D14);
 - `Offline: opens when hera answers`, the composer of a chat whose messages the page has not listed (web design 7.3, E15);
 - `New device paired: {name} ({platform}), {time}`, the web device's alarm `device:<id>`, for a device that reads active and that this browser has not acknowledged, cleared by Acknowledge (web design 5.5); `{time}` is the device's pairing time, with its date when that is not today;
@@ -3048,6 +3048,12 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `Reset it at hera's terminal: agent-inbox breaker reset`, in the health view under a tripped breaker, which no browser clears (web design 5.6 row 15, E10);
 - `Install: Add to Home Screen, Add to Dock, or the browser's Install`, in Settings while the page is not installed (web design 9.1);
 - `Proxy`, `Web push` and `Home Assistant`, the health view's labels for `proxy`, for `notifier.push` and for the notifier's own state (C10.1; web design 5.6 row 11 and 10.2), `Home Assistant` also the heading of its path in Settings; and `{state} · {n} browsers`, web push's value there, `{state} · 1 browser` for one, `{state}` as hera served it;
+- `Pairing is under way in another window of this browser.`, the line of a pairing that is not begun because another window of the browser has one under way: one pairing at a time for the browser (web design 7.8);
+- `hera's answer could not be read.`, in the freshness line's place under the page's `decode` fault, an answer of hera's that it could not read (web design 7.4);
+- `This page stopped on an error. Reload it.`, in the freshness line's place under the page's `internal` fault, an error of its own (web design 7.4);
+- `then`, between the two keys of a sequence in the key help, as `G then I` (web design, section 8);
+- `{host} · {state}`, this browser's push subscription in Settings, under the web push setting, both as hera served them (C7.10);
+- `Copied` and `Could not copy.`, in the place of a pane's `Copy` for about 2 seconds after a copy the browser took, and after one it refused or could not make (J46, 2026-11-22);
 - `this browser`, the `{name}` of the stranger's line above before any roster names this device.
 
 ### 11.8 The gateway's notices (§8.1)

@@ -91,9 +91,9 @@ export const pairingCodesDiffer = "Pairing failed: codes differ";
 // The design, 5.2.
 export const pairingLapsed = "Pairing lapsed: run agent-inbox pair again.";
 
-// Approved by the coordinator on 2026-11-16, for the closing wave of the
-// foundation (K4: one pairing at a time for the browser); it joins C11 in the
-// documentation task.
+// C11.7 (entered by W5's fix wave, X17); the design, 7.8. Approved by the
+// coordinator on 2026-11-16, for the closing wave of the foundation (K4: one
+// pairing at a time for the browser).
 export const pairingInAnotherWindow = "Pairing is under way in another window of this browser.";
 
 // The design, 5.2.
@@ -172,14 +172,14 @@ export function notSentHeraRefused(status: number): string {
 // Lines.swift. In the freshness line it is the `store` fault's line (the design, 7.4).
 export const storeCouldNotBeRead = "Store could not be read.";
 
-// Approved by the coordinator on 2026-11-16, for the closing wave of the
-// foundation (S1: the `decode` fault of the freshness line); it joins C11 in
-// the documentation task.
+// C11.7 (entered by W5's fix wave, X17). Approved by the coordinator on
+// 2026-11-16, for the closing wave of the foundation (S1: the `decode` fault
+// of the freshness line).
 export const herasAnswerCouldNotBeRead = "hera's answer could not be read.";
 
-// Approved by the coordinator on 2026-11-16, for the closing wave of the
-// foundation (S1: the `internal` fault of the freshness line); it joins C11
-// in the documentation task.
+// C11.7 (entered by W5's fix wave, X17). Approved by the coordinator on
+// 2026-11-16, for the closing wave of the foundation (S1: the `internal`
+// fault of the freshness line).
 export const pageStoppedOnAnError = "This page stopped on an error. Reload it.";
 
 // Lines.swift.
@@ -1523,7 +1523,7 @@ export const webPushBlocked = "Web push is blocked for this site in the browser'
 // The design, 10.2. Asks hera for a test push.
 export const sendATest = "Send a test";
 
-// C7.10. This browser's subscription, its `host` and its `state` both as hera served them.
+// C11.7; C7.10. This browser's subscription, its `host` and its `state` both as hera served them.
 export function pushSubscription(host: string, state: string): string {
   return host + " \u00B7 " + state;
 }
@@ -1586,7 +1586,7 @@ function capName(key: string): string {
   }
 }
 
-// The design, section 8. Between the two keys of a sequence, as `G` then `I`.
+// C11.7; the design, section 8. Between the two keys of a sequence, as `G` then `I`.
 export const keyThen = "then";
 
 // Clock times (C11.0)

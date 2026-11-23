@@ -4899,7 +4899,14 @@ words (the breaker's hint of the terminal, the question before a Reload, the
 blocked push's line, the install hint, the labels `Web push`, `Home Assistant`
 and `Proxy`, push's value in Health, and `this browser`): John accepted all
 nine as written on 2026-11-22, and the plan's last task enters them in the
-contracts. The freshness line is a link that opens Health, and so stands as
+contracts. The fix wave's X17 completed that entry in C11.7: the page's title
+counts C2.6's `badge` and not the unread count, as the client always drew it;
+the five members the client composed that no section of C11 listed
+(`Pairing is under way in another window of this browser.`, `hera's answer
+could not be read.`, `This page stopped on an error. Reload it.`, the key
+help's `then`, and push's `{host} \u00B7 {state}`) are entered, each with
+where it shows; and so are J46's `Copied` and `Could not copy.`. Not entered:
+`Reload and lose the reply you began?`, which waits for John's word. The freshness line is a link that opens Health, and so stands as
 tall as a control on every paired screen. From 700 the list column beside
 Health and beside Settings is empty. The block of this device stands in
 Health, and the storage line in both. Where the browser's storage refuses the
