@@ -4899,7 +4899,29 @@ that the earlier phases left empty:
 
 The stores are every tab's of the browser: what one tab verified is not
 verified again, what it raised is raised once, and what John acknowledged in
-it stands no more in another at that tab's next change. A pairing's commit and
+it stands no more in another at that tab's next change.
+
+Two windows sync at the same moments, and each one's page was asked for
+before the other's check was written. Three rules keep one window from reading
+the other's progress as hera's fault. A commit keeps the higher checkpoint and
+the later verified time, in its own transaction, so a window whose check ends
+after another's moves neither back: a checkpoint goes back only at the
+acknowledgement of a rewind and at the stores' wipe. The watch remembers the
+seq it last gave its engine to ask from, and a page whose head is below the
+store's checkpoint but not below that seq is a page another window overtook,
+hera's audit having grown between the two answers: it raises nothing and
+writes nothing, and the engine goes on from the checkpoint the other window
+kept. That rule fails closed: where the watch was not asked before the page,
+or could not read the store when it was asked, the page is judged as any other
+and `rewind:<seq>` is raised. What the pass costs is one sync: an audit really
+rewound to a head between the seq a page was asked with and a checkpoint
+another window moved meanwhile is raised at the next sync, which asks from the
+store's checkpoint. And a check reads the journal before it reads the
+checkpoint, and holds to the journal no record at or below the checkpoint it
+read: a row that another window pruned, after it had verified the record,
+makes no stranger of an answer this browser signed.
+
+A pairing's commit and
 a revocation empty both stores with every other. A check that cannot read or
 write its store writes nothing, so the same records are asked for again, and
 what failed it is handed to the page's fault, so that the page says its checks

@@ -14,8 +14,11 @@
 // and so is an acknowledgement: the checkpoint never moves without the alarm
 // its page raised, and no alarm is acknowledged without what follows from
 // it. The store is every tab's of the browser (7.8), so what one tab keeps
-// the others find at their next read. A record that no call here wrote
-// reads as none kept.
+// the others find at their next read, and no tab's commit takes back what
+// another kept: a commit moves the checkpoint only forward and the verified
+// time only later. A checkpoint goes back at the acknowledgement of a
+// rewind, which deletes it, and at the stores' wipe, and nowhere else
+// (C2.4). A record that no call here wrote reads as none kept.
 import { committed, requested } from "../store/db";
 import { parseWireTime } from "../wire/time";
 import type { DeviceAlarm } from "./alarms";
@@ -25,9 +28,10 @@ import type { AuditCheckpoint } from "./audit";
 // How long an alarm is kept after John acknowledged it: 30 days.
 export const ALARM_KEPT_MS = 30 * 86_400_000;
 
-// What one write keeps. `checkpoint` and `verifiedAtMs` take the place of
-// the ones kept; `floor` and `seedAcknowledged` are kept only where the
-// store holds none; each alarm of `raise` is kept unless one of its id is.
+// What one write keeps. `checkpoint` is kept where the store holds none or
+// one of a lower seq, and `verifiedAtMs` where it holds none or an earlier
+// time; `floor` and `seedAcknowledged` are kept only where the store holds
+// none; each alarm of `raise` is kept unless one of its id is.
 export interface StateWrite {
   checkpoint?: AuditCheckpoint;
   floor?: number;
@@ -136,12 +140,16 @@ export class SecurityState {
   }
 
   // Keeps `write` in one transaction, all of it or, when the transaction
-  // fails, nothing: it then rejects with what failed it. `checkpoint` and
-  // `verifiedAtMs` are put when given. `floor` and `seedAcknowledged` are put
-  // only where the store holds none, so each is written once. An alarm whose
-  // id is already kept, standing or acknowledged, is passed over: one finding
-  // is one alarm however many syncs, or tabs, find it again. It resolves with
-  // the alarms newly kept, in the order given.
+  // fails, nothing: it then rejects with what failed it. `checkpoint` is put
+  // only where the store holds none or one of a lower seq, and `verifiedAtMs`
+  // only where it holds none or an earlier time: a tab whose check began
+  // before another tab's commit and ends after it (7.8) moves neither back,
+  // and a checkpoint of the kept one's own seq leaves the kept record, hash
+  // and all. `floor` and `seedAcknowledged` are put only where the store
+  // holds none, so each is written once. An alarm whose id is already kept,
+  // standing or acknowledged, is passed over: one finding is one alarm
+  // however many syncs, or tabs, find it again. It resolves with the alarms
+  // newly kept, in the order given.
   async commit(write: StateWrite): Promise<DeviceAlarm[]> {
     const tx = this.#db.transaction(STORE, "readwrite");
     const store = tx.objectStore(STORE);
@@ -153,8 +161,12 @@ export class SecurityState {
       // for, here and not in an event of the transaction's: so the
       // transaction is ended here, with whatever of the write went before.
       try {
-        if (write.checkpoint !== undefined) store.put({ seq: write.checkpoint.seq, hash: write.checkpoint.hash }, CHECKPOINT);
-        if (write.verifiedAtMs !== undefined) store.put(write.verifiedAtMs, VERIFIED_AT);
+        const checkpoint = checkpointOf(kept.get(CHECKPOINT));
+        if (write.checkpoint !== undefined && (checkpoint === null || write.checkpoint.seq > checkpoint.seq)) {
+          store.put({ seq: write.checkpoint.seq, hash: write.checkpoint.hash }, CHECKPOINT);
+        }
+        const verifiedAtMs = numberOf(kept.get(VERIFIED_AT));
+        if (write.verifiedAtMs !== undefined && (verifiedAtMs === null || write.verifiedAtMs > verifiedAtMs)) store.put(write.verifiedAtMs, VERIFIED_AT);
         if (write.floor !== undefined && numberOf(kept.get(FLOOR)) === null) store.put(write.floor, FLOOR);
         if (write.seedAcknowledged !== undefined && idsOf(kept.get(ACKNOWLEDGED)) === null) store.put([...new Set(write.seedAcknowledged)], ACKNOWLEDGED);
         const taken = new Set<string>();

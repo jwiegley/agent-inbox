@@ -83,15 +83,52 @@ describe("the store audit (the design's 7.3)", () => {
     expect([await state.floor(), await state.verifiedAtMs()]).toEqual([40, T0]);
     expect(await state.acknowledged()).toEqual(new Set(["aaaaaaaaaaaa", "bbbbbbbbbbbb"]));
     expect(await state.standing()).toStrictEqual([alarm]);
-    // The checkpoint and the verified time move with each commit that gives one, and stay where one gives none.
-    await state.commit({ checkpoint: { seq: 1, hash: A1.h1 }, verifiedAtMs: T0 + 60_000, raise: [] });
-    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 1, hash: A1.h1 }, T0 + 60_000]);
+    // A lower checkpoint and an earlier verified time leave both where they
+    // were (the fix wave's X1: a slower tab's commit), a higher and a later
+    // move both, and a commit that gives neither leaves both.
+    await state.commit({ checkpoint: { seq: 1, hash: A1.h1 }, verifiedAtMs: T0 - 60_000, raise: [] });
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 2, hash: A1.h2 }, T0]);
+    const higher = { seq: 3, hash: "cd".repeat(32) };
+    await state.commit({ checkpoint: higher, verifiedAtMs: T0 + 60_000, raise: [] });
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([higher, T0 + 60_000]);
     await state.commit({ raise: [] });
-    expect([await state.checkpoint(), await state.verifiedAtMs(), await state.floor()]).toEqual([{ seq: 1, hash: A1.h1 }, T0 + 60_000, 40]);
+    expect([await state.checkpoint(), await state.verifiedAtMs(), await state.floor()]).toEqual([higher, T0 + 60_000, 40]);
     // Another connection to the database, as another tab has (7.8), reads the same records.
     const other = new SecurityState(await openDb(factory));
-    expect(await other.checkpoint()).toEqual({ seq: 1, hash: A1.h1 });
+    expect(await other.checkpoint()).toEqual(higher);
     expect(await other.commit({ raise: [alarm] })).toEqual([]);
+  });
+
+  // Two windows over one store (7.8; the fix wave's X1): what a slower tab
+  // verified, or an older page's time, never takes the place of what the
+  // store keeps. Only the rewind's acknowledgement, and the stores' wipe,
+  // take a checkpoint back (C2.4).
+  it("aCommitNeverMovesTheCheckpointOrTheVerifiedTimeBack", async () => {
+    await state.commit({ checkpoint: { seq: 2, hash: A1.h2 }, verifiedAtMs: T0, raise: [] });
+    await state.commit({ checkpoint: { seq: 1, hash: A1.h1 }, raise: [] });
+    expect(await state.checkpoint()).toEqual({ seq: 2, hash: A1.h2 });
+    // An equal seq keeps the kept record, whatever hash is given.
+    await state.commit({ checkpoint: { seq: 2, hash: "cd".repeat(32) }, raise: [] });
+    expect(await state.checkpoint()).toEqual({ seq: 2, hash: A1.h2 });
+    await state.commit({ verifiedAtMs: T0 - 1, raise: [] });
+    expect(await state.verifiedAtMs()).toBe(T0);
+    await state.commit({ verifiedAtMs: T0, raise: [] });
+    expect(await state.verifiedAtMs()).toBe(T0);
+    // The other connection's commit, as the slower tab's: the same rule, in the store's own transaction.
+    const other = new SecurityState(await openDb(factory));
+    await other.commit({ checkpoint: { seq: 1, hash: A1.h1 }, verifiedAtMs: T0 - DAY, raise: [] });
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 2, hash: A1.h2 }, T0]);
+    // After a rewind's acknowledgement none is kept, and any checkpoint is kept again.
+    await state.commit({ raise: [chainRewound(2, "2026-11-07T22:20:05.000Z")] });
+    await state.acknowledge("rewind:2", "2026-11-07T22:21:00.000Z");
+    expect(await state.checkpoint()).toEqual(START);
+    await state.commit({ checkpoint: { seq: 1, hash: A1.h1 }, raise: [] });
+    expect(await state.checkpoint()).toEqual({ seq: 1, hash: A1.h1 });
+    // A record no call here wrote is none kept, and is written over.
+    await plant("checkpoint", { seq: "905", hash: A1.h2 });
+    await plant("verified_at", "then");
+    await state.commit({ checkpoint: { seq: 1, hash: A1.h1 }, verifiedAtMs: T0 - DAY, raise: [] });
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 1, hash: A1.h1 }, T0 - DAY]);
   });
 
   it("anAlarmIsKeptOnceWhateverComesAgain", async () => {

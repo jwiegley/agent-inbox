@@ -13,6 +13,7 @@ import type { SyncChange } from "../../../src/core/net/sync";
 import { chainBroken, chainPruned, newDevice } from "../../../src/core/security/alarms";
 import type { DeviceAlarm } from "../../../src/core/security/alarms";
 import { START } from "../../../src/core/security/audit";
+import type { AuditCheckpoint } from "../../../src/core/security/audit";
 import { Journal } from "../../../src/core/security/journal";
 import { SecurityState } from "../../../src/core/security/state";
 import type { StateWrite } from "../../../src/core/security/state";
@@ -69,6 +70,51 @@ class RefusingState extends SecurityState {
   override async acknowledge(id: string, at: string): Promise<boolean> {
     if (this.refusingAcknowledgement !== null) throw this.refusingAcknowledgement;
     return super.acknowledge(id, at);
+  }
+}
+
+// Where a tab's check is held while another tab's goes by: before its read
+// of the floor, or before or after its read of the checkpoint.
+type HeldAt = "beforeFloor" | "beforeCheckpoint" | "afterCheckpoint";
+
+// A tab's state one of whose next reads waits: a check that read the store
+// before another tab's commit and goes on after it (7.8). `hold` names the
+// read; `reached` resolves once the check stands there, and `release` lets
+// it go on. One hold is one wait, and a read that fails once is one failure.
+class HeldState extends SecurityState {
+  release: () => void = () => undefined;
+  // What the next read of the checkpoint rejects with, once, while set.
+  failingCheckpoint: Error | null = null;
+  #at: HeldAt | null = null;
+  #gate: Promise<void> = Promise.resolve();
+  #reached: () => void = () => undefined;
+
+  hold(at: HeldAt): Promise<void> {
+    this.#at = at;
+    this.#gate = new Promise((resolve) => { this.release = resolve; });
+    return new Promise((resolve) => { this.#reached = resolve; });
+  }
+
+  async #wait(at: HeldAt): Promise<void> {
+    if (this.#at !== at) return;
+    this.#at = null;
+    this.#reached();
+    await this.#gate;
+  }
+
+  override async floor(): Promise<number | null> {
+    await this.#wait("beforeFloor");
+    return super.floor();
+  }
+
+  override async checkpoint(): Promise<AuditCheckpoint> {
+    const failing = this.failingCheckpoint;
+    this.failingCheckpoint = null;
+    if (failing !== null) throw failing;
+    await this.#wait("beforeCheckpoint");
+    const read = await super.checkpoint();
+    await this.#wait("afterCheckpoint");
+    return read;
   }
 }
 
@@ -345,8 +391,12 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect(await seqOf()).toBe(10);
     await watch.acknowledge("rewind:10");
     expect([standing().map(([id]) => id), await seqOf()]).toEqual([["chain:502"], 0]);
-    // And for the 30 days an acknowledged rewind is kept, a break at its record is still raised.
+    // And for the 30 days an acknowledged rewind is kept, a break at its
+    // record is still raised. The engine asks where the audit stands before
+    // each page: a page of head 3 asked from 0, under a checkpoint moved to 20
+    // since, would be one another tab overtook (the fix wave's X1).
     await state.commit({ checkpoint: { seq: 20, hash: "a".repeat(64) }, raise: [] });
+    await watch.auditAfter();
     await take({ audit: auditPage([], { head: 3 }) });
     await watch.acknowledge("rewind:20");
     expect([standing().map(([id]) => id), await seqOf()]).toEqual([["chain:502"], 0]);
@@ -464,6 +514,125 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     const forked = await chain(6, 9, { seq: 5, hash: "cd".repeat(32) });
     await take({ audit: auditPage(forked) }, other);
     expect([standing(other).map(([id]) => id), await seqOf(other)]).toEqual([["chain:8"], 7]);
+  });
+
+  // Two tabs asked from the same seq at moments apart (the fix wave's X1):
+  // hera's audit grew between their two answers. The tab whose page is the
+  // older one checks it after the other's commit, and finds the checkpoint
+  // past its page's head. Nothing was rewound: the page was overtaken. It
+  // raises nothing, writes nothing, and the engine goes on from the
+  // checkpoint the other tab kept.
+  it("aPageAnotherTabOvertookRaisesNothing", async () => {
+    const a = watchOver(await openDb(factory));
+    await a.start();
+    expect([await seqOf(a), await seqOf()]).toEqual([0, 0]);
+    const five = auditPage(await chain(1, 5));
+    await take({ audit: five, serverTime: SERVED }, a);
+    // This tab's page is the older one, though its time on hera's clock is given as later: no time of its is kept.
+    await take({ audit: auditPage(await chain(1, 3)), serverTime: formatWireTime(SERVED_MS + 1000) });
+    expect([standing(), standing(a), await state.standing(), faults]).toEqual([[], [], [], []]);
+    expect(await watch.auditAfter()).toEqual({ seq: 5, verified: true });
+    expect([await state.checkpoint(), await state.verifiedAtMs()]).toEqual([{ seq: 5, hash: five.records[4]!.hash }, SERVED_MS]);
+    // The same tab, now asked from 5: a page whose head is 3 is an audit that ends before the checkpoint.
+    await take({ audit: auditPage(await chain(1, 3)) });
+    expect([standing().map(([id]) => id), await watch.auditAfter()]).toEqual([["rewind:5"], { seq: 5, verified: false }]);
+  });
+
+  // The other order (S7): a tab's check reads the checkpoint, another tab
+  // verifies further and asks its next page from there, and only then does
+  // the first tab's commit land. It moves nothing back, so the other tab's
+  // page links on from what the store keeps.
+  it("aSlowerTabsCommitDoesNotPutTheCheckpointBack", async () => {
+    const records = await chain(1, 40);
+    const a = watchOver(await openDb(factory));
+    const slow = new HeldState(await openDb(factory));
+    const b = watchOver(await openDb(factory), slow);
+    await a.start();
+    await b.start();
+    expect([await seqOf(a), await seqOf(b)]).toEqual([0, 0]);
+    const reached = slow.hold("afterCheckpoint");
+    b.took(change({ audit: auditPage(records.slice(0, 20), { head: 40, more: true }) }));
+    await reached;
+    await take({ audit: auditPage(records.slice(0, 30), { head: 40, more: true }) }, a);
+    expect(await a.auditAfter()).toEqual({ seq: 30, verified: true });
+    slow.release();
+    await b.idle();
+    expect(await state.checkpoint()).toEqual({ seq: 30, hash: records[29]!.hash });
+    // The page hera serves for `audit_after=30`.
+    await take({ audit: auditPage(records.slice(30, 40)), serverTime: SERVED }, a);
+    await take({}, b);
+    expect([standing(a), standing(b), await a.auditAfter(), faults]).toEqual([[], [], { seq: 40, verified: true }, []]);
+    expect(await b.auditAfter()).toEqual({ seq: 40, verified: true });
+  });
+
+  // An answer this browser signed, whose record no sync verified before 40
+  // days went by. Two tabs then open at once and are served the identical
+  // page. The first verifies it and prunes the journal's old row; the second
+  // must raise no stranger for it wherever the first's commit and prune fall
+  // among its own reads: it reads the journal before the checkpoint, and
+  // holds to the journal no record at or below the checkpoint it read.
+  it.each<HeldAt>(["beforeFloor", "beforeCheckpoint", "afterCheckpoint"])("aJournalAnotherTabPrunedRaisesNoStrangerAtAnyOfThisTabsReads (%s)", async (at) => {
+    const a = watchOver(await openDb(factory));
+    const slow = new HeldState(await openDb(factory));
+    const b = watchOver(await openDb(factory), slow);
+    await a.start();
+    await b.start();
+    // The first page keeps the floor at 0.
+    await take({ audit: auditPage([]), roster: [dev(OWN)], serverTime: formatWireTime(clock.now()) }, a);
+    await journal.record(SIGNED, "answer", clock.now());
+    await clock.advance(40 * DAY);
+    expect([await seqOf(a), await seqOf(b)]).toEqual([0, 0]);
+    const page = auditPage((await chain(1, 2)).map((r) => (r.seq === 1 ? { ...r, device_id: OWN, answer_id: SIGNED } : r)));
+    const served = formatWireTime(clock.now());
+    const reached = slow.hold(at);
+    b.took(change({ audit: page, serverTime: served }));
+    await reached;
+    await take({ audit: page, serverTime: served }, a);
+    // The other tab verified the page to its head and pruned the row.
+    expect([(await state.checkpoint()).seq, await journal.contains(SIGNED)]).toEqual([2, false]);
+    slow.release();
+    await b.idle();
+    expect([standing(b), standing(a), await state.standing(), faults]).toEqual([[], [], [], []]);
+    expect(await b.auditAfter()).toEqual({ seq: 2, verified: true });
+  });
+
+  // Fail closed: a page is one another tab overtook only where this watch
+  // knows the seq its engine asked the page with, and the page's head is not
+  // below it. Not asked first, or asked while the store could not be read, or
+  // a head below the seq asked with: the audit ends before the checkpoint.
+  it("aRewindIsRaisedWhereTheWatchWasNotAskedFirstOrCouldNotReadTheStore", async () => {
+    const kept = { seq: 10, hash: "a".repeat(64) };
+    // No `auditAfter` before the page.
+    await state.commit({ checkpoint: kept, raise: [] });
+    await take({ audit: auditPage([], { head: 3 }) });
+    expect(standing().map(([id]) => id)).toEqual(["rewind:10"]);
+    // Asked from 0, and asked again while the store could not be read: the
+    // engine is given the seq last known, 0, and the watch no longer knows
+    // what the store held when the page was asked for.
+    const other = await openDb(new IDBFactory());
+    const unread = new HeldState(other);
+    const second = watchOver(other, unread);
+    await second.start();
+    expect(await second.auditAfter()).toEqual({ seq: 0, verified: true });
+    await unread.commit({ checkpoint: kept, raise: [] });
+    unread.failingCheckpoint = new Error("the store could not be read");
+    expect(await second.auditAfter()).toEqual({ seq: 0, verified: true });
+    await take({ audit: auditPage([], { head: 3 }) }, second);
+    expect([standing(second).map(([id]) => id), await second.auditAfter()]).toEqual([["rewind:10"], { seq: 10, verified: false }]);
+    // Asked from 10. Under a checkpoint moved to 12 since, a page whose head
+    // is the seq asked with was overtaken, and one whose head is below it is
+    // an audit that ends before the checkpoint.
+    const third = await openDb(new IDBFactory());
+    const last = watchOver(third);
+    await last.start();
+    await new SecurityState(third).commit({ checkpoint: kept, raise: [] });
+    expect(await last.auditAfter()).toEqual({ seq: 10, verified: true });
+    await new SecurityState(third).commit({ checkpoint: { seq: 12, hash: "b".repeat(64) }, raise: [] });
+    await take({ audit: auditPage([], { head: 10 }) }, last);
+    expect(standing(last)).toEqual([]);
+    await take({ audit: auditPage([], { head: 9 }) }, last);
+    expect(standing(last).map(([id]) => id)).toEqual(["rewind:12"]);
+    expect(faults).toEqual([]);
   });
 
   it("whatAnotherTabRaisedOrAcknowledgedShowsAtTheNextChange", async () => {
