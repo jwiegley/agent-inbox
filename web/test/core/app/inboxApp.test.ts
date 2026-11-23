@@ -45,7 +45,7 @@ import { decodeHealth } from "../../../src/core/wire/health";
 import { fromBase64Url } from "../../../src/core/wire/hex";
 import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
-import type { AuditPage } from "../../../src/core/wire/sync";
+import type { AuditPage, AuditSummary } from "../../../src/core/wire/sync";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { BUNDLE, GONE, ORIGIN, keyId, makeApp as appOver, pairedAs as benchPairedAs, setUp as newBench } from "../../support/app";
 import type { AppBench } from "../../support/app";
@@ -1374,6 +1374,31 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
 describe("the watch of the pairing in force (5.5)", () => {
   const SECOND_SYNC = "/v1/sync?after=1001&limit=500&audit_after=2&build=" + BUNDLE;
   const syncs = (): string[] => asked().filter((path) => path.startsWith("/v1/sync?"));
+  // The `audit_after` of each sync so far, in order.
+  const auditAsks = (): number[] => syncs().map((path) => Number(/&audit_after=(\d+)&/.exec(path)?.[1]));
+  // The alarms the store `audit` keeps, standing or acknowledged, by their keys.
+  const alarmsKept = async (): Promise<string[]> =>
+    (await requested(db.transaction("audit").objectStore("audit").getAllKeys())).map(String).filter((key) => key.startsWith("alarm:"));
+
+  // hera's answer to every `GET /v1/sync` from here on, with the audit as
+  // gateway/agent_inbox/audit.py serves it (`audit_summaries`): the first
+  // `limit` records after the `audit_after` asked with, the head, and `more`
+  // while more remain. `audit` gives hera's audit as it stands at each
+  // request. The sample c17-poll comes with the first page of events, and
+  // `serverTime` gives the time of the n-th answer where a test reads it.
+  function heraServes(audit: () => AuditSummary[], limit: number, serverTime?: (n: number) => string): void {
+    let answered = 0;
+    f.on("GET", "/v1/sync", (sent) => {
+      answered += 1;
+      const first = /^after=0&/.test(sent.query);
+      const after = Number(/&audit_after=(\d+)&/.exec(sent.query)?.[1]);
+      const all = audit();
+      const rows = all.filter((record) => record.seq > after);
+      const time = serverTime?.(answered);
+      return auditedPage({ events: first ? [itemEvent(1001, "c17-poll")] : [], next: 1001, head: 1001, roster: [dev(DEVICE)], ...(time === undefined ? {} : { serverTime: time }) },
+        auditPage(rows.slice(0, limit), { head: all[all.length - 1]?.seq ?? 0, more: rows.length > limit }));
+    });
+  }
 
   // Review Focus 5, and the alarm of SyncEngineContractTests.theLiveLoopAppliesEachFrameAndReportsIt:
   // a device that turns up active in a `roster` event while the stream is live.
@@ -1429,6 +1454,78 @@ describe("the watch of the pairing in force (5.5)", () => {
     await reopened.start(true);
     await settle();
     expect(syncs()).toEqual([FIRST_SYNC, SECOND_SYNC, SECOND_SYNC]);
+  });
+
+  // AS BUILT, NOT AS WANTED (the fix wave's X3; S3 and S8 are John's to
+  // decide): whichever option he takes turns this test's last expectation.
+  //
+  // A break keeps the checkpoint, so every sync asks the audit again from it,
+  // hera serves the same first 1,000 records after it, and the sync ends
+  // there (M1): no link past the break is verified, and only those 1,000
+  // records are held to the journal. An answer recorded in this device's
+  // name more than 1,000 records past the checkpoint, the use of a copied
+  // key, raises nothing, while the break stands and after John acknowledged
+  // it; and once acknowledged the page is live with no alarm standing and
+  // nothing on screen that says the checks have stopped. The Swift reference
+  // has the same rule (SyncEngine.swift). The three options are the README's
+  // (`What W5 leaves`): a second cursor for the journal's check, a line or a
+  // list in Health, or an acknowledgement that adopts the broken record as
+  // the new checkpoint.
+  describe("an audit longer than a page, with a stranger past it (X3)", () => {
+    const STRANGE = "bbbbbbbb-0000-4000-8000-000000000002";
+
+    // A browser whose first sync verified hera's two records, the checkpoint
+    // and the floor at 2, and whose stream is open; then hera's audit as it
+    // stands from there on: 1,010 records, record 1,005 an answer in this
+    // device's name that it never signed, and record 3's hash wrong where
+    // `broken`.
+    async function overTheLongAudit(broken: boolean): Promise<InboxApp> {
+      await pairedAs(DEVICE, await testKey());
+      let hera = await chain(1, 2);
+      heraServes(() => hera, 1000);
+      const app = makeApp();
+      await app.start(true);
+      await settle();
+      expect([app.syncState.get(), await auditKept("checkpoint"), await auditKept("floor"), auditAsks()]).toEqual([{ name: "live" }, { seq: 2, hash: hera[1]!.hash }, 2, [0]]);
+      hera = (await chain(1, 1010)).map((record) => {
+        if (record.seq === 1005) return { ...record, device_id: DEVICE, answer_id: STRANGE };
+        return broken && record.seq === 3 ? { ...record, hash: "ab".repeat(32) } : record;
+      });
+      return app;
+    }
+
+    // The stream ends, and the sync that follows its delay has run.
+    async function nextSync(app: InboxApp): Promise<void> {
+      closeStream(streams[streams.length - 1]!);
+      await settle();
+      const state = app.syncState.get();
+      expect(state.name).toBe("backoff");
+      if (state.name === "backoff") await clock.advance(state.untilMs - clock.now());
+      await settle();
+    }
+
+    it("underABreakAStrangerMoreThanAPagePastTheCheckpointRaisesNothing", async () => {
+      const app = await overTheLongAudit(true);
+      await nextSync(app);
+      await nextSync(app);
+      // Each sync asked the one page after the checkpoint, and no other.
+      expect([auditAsks(), alarmsOf(app), app.syncState.get()]).toEqual([[0, 2, 2], [["chain:3", "The audit chain broke at record 3."]], { name: "live" }]);
+      await app.acknowledge("chain:3");
+      await nextSync(app);
+      expect([auditAsks(), await auditKept("checkpoint"), faults]).toEqual([[0, 2, 2, 2], { seq: 2, hash: (await chain(2, 2))[0]!.hash }, []]);
+      // Live, no alarm standing, and no stranger's alarm ever kept: the last
+      // expectation, which John's decision on S3 and S8 turns.
+      expect([app.syncState.get(), alarmsOf(app), await alarmsKept()]).toEqual([{ name: "live" }, [], ["alarm:chain:3"]]);
+    });
+
+    // The control: with record 3 intact the same stranger is raised, by the second page of the same sync.
+    it("withNoBreakThatStrangerIsRaised", async () => {
+      const app = await overTheLongAudit(false);
+      await nextSync(app);
+      expect([auditAsks(), app.syncState.get(), faults]).toEqual([[0, 2, 1002], { name: "live" }, []]);
+      expect(alarmsOf(app)).toEqual([["stranger:" + STRANGE, "An answer was recorded in your Mac Chrome's name that it did not send"]]);
+      expect([(await new SecurityState(db).checkpoint()).seq, await alarmsKept()]).toEqual([1010, ["alarm:stranger:" + STRANGE]]);
+    });
   });
 
   // The sum of the engine's rule and the watch's, as the Swift's `catchUp`

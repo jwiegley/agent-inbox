@@ -4865,11 +4865,18 @@ record is kept.
 
 | Alarm | Its line | What raises it | What Acknowledge does |
 |---|---|---|---|
-| `chain:<seq>`, a break | `The audit chain broke at record {seq}.` | A record of the audit page that does not follow from the last one this browser verified. Verification stops at the record before it; a page that verified nothing ends the sync live, under the alarm (M1) | Notes when, and moves no checkpoint: the same records are checked again at each sync |
+| `chain:<seq>`, a break | `The audit chain broke at record {seq}.` | A record of the audit page that does not follow from the last one this browser verified. Verification stops at the record before it; a page that verified nothing ends the sync live, under the alarm (M1) | Notes when, and moves no checkpoint. While a break stands, and after it is acknowledged, every sync asks the audit again from the stored checkpoint, hera serves the same first 1,000 records after it, and the sync ends there: no link past the break is verified, and only those 1,000 records are held to the journal, so an answer recorded in this browser's name more than 1,000 records past the checkpoint raises no alarm. Once acknowledged the break is shown no more for the 30 days its record is kept, with nothing on screen that says the checks have stopped, and is then raised again |
 | `chain:<seq>`, a prune | `The audit was pruned past this device's checkpoint at record {seq}.` | An audit whose base is past the checkpoint, so that records were removed that this browser never checked. The checkpoint moves to the base | Notes when |
 | `rewind:<seq>` | `The audit ends before this device's checkpoint at record {seq}.` | An audit whose head is below the checkpoint: the chain was rewound or replaced on hera. Nothing moves | Notes when, deletes the checkpoint so that the next sync verifies every link from the audit's base, and raises the floor to the lowest audit head seen under the alarm: records at or below it are not held to the journal again, every later one is. It is the one acknowledgement that resets the checkpoint, which is why its id is its own (M2) |
 | `stranger:<id>` | `An answer was recorded in your {name}'s name that it did not send` | A record above the floor that the audit attributes to this device, whose `answer_id` or `message_id` the journal does not hold: how the use of a copied key shows. An answer another tab of this browser signed raises none, the journal being the browser's | Notes when |
 | `device:<device id>` | `New device paired: {name} ({platform}), {time}` | A device that reads active in a sync's roster, or after a `roster` event of the stream, that is not this device and that this browser has not acknowledged. The first roster a browser reads is its seed and raises nothing | Notes when, and adds the device to those acknowledged, so that no later roster raises it again |
+
+A new pairing does not recover a break that is in hera's own chain: it
+verifies from the audit's base into the same record. A break ends when hera's
+one-year prune passes the checkpoint, which raises the prune's alarm and
+verifies from the base, the records between never checked, or when hera's
+audit is rewound and that alarm acknowledged. What to build in its place is
+John's to decide (below, "What W5 leaves").
 
 What the rewind's acknowledgement leaves unchecked: the browser keeps one
 hash, the checkpoint's, so it cannot tell afterwards which records at or below
@@ -5009,11 +5016,10 @@ and the fix slice parked by name):
   kind, an approval, a revocation or the breaker's reset (5.5).
 
 And what the phase found and did not settle, each recorded where it was found:
-after John acknowledges a break of the audit chain, a later sync that finds
-the same break goes live with no alarm standing, for the 30 days the
-acknowledged record is kept, as in the native app (above, "The security
-checks"); in Chromium a worker told to take over did so only once the active
-one was idle, some 30 s on where the active worker had been started again, and
+a break of the audit chain, standing or acknowledged, ends both of this
+browser's checks past it, as in the native app, which is John's to decide (S3,
+S8; the paragraph after this one); in Chromium a worker told to take over did
+so only once the active one was idle, some 30 s on where the active worker had been started again, and
 a reload of the one controlled page made in that time never ended, which is
 why the client's Reload waits for the takeover first (above, "The harness of
 the app's later screens"); headless Chromium has no notification service and
@@ -5021,6 +5027,27 @@ Playwright's WebKit hands a push to no worker, so a real card, its tap,
 `openWindow` and the badge on an icon are John's rows on a device (above, "Web
 push in development"); and WebKit reports Settings' one `select` at every
 drawing, as it reports the filter's four.
+
+**The break: John's to decide (S3, S8).** A break keeps the checkpoint where
+it was. While it stands, and after John acknowledges it, every sync asks the
+audit again from that checkpoint, hera serves the same first 1,000 records
+after it, and the sync ends there, live (M1, J44). So no link past the break
+is verified, and only those 1,000 records are held to the journal: an answer
+recorded in this browser's name more than 1,000 records past the checkpoint,
+which is how the use of a copied key shows, raises no alarm. After the
+acknowledgement no alarm stands for the 30 days its record is kept and
+nothing on screen says the checks have stopped; the same line is then raised
+again. A new pairing does not recover it where the break is in hera's own
+chain, and it ends only when hera's one-year prune passes the checkpoint or
+hera's audit is rewound and that alarm acknowledged. The native app has the same
+rule, and W5 keeps it until John's word. The test
+`underABreakAStrangerMoreThanAPagePastTheCheckpointRaisesNothing` of
+`test/core/app/inboxApp.test.ts` states it as built, beside its control, and
+its last expectation turns with whichever of these he takes:
+
+- A second cursor for the journal's check: while a break stands the engine goes on asking audit pages from a mark of its own, for the strangers' check alone. It closes a copied key after a break of any cause; no link is verified, and nothing says so after Acknowledge.
+- A line or a list in Health: a line of John's wording while the last check came to no checkpoint and no chain alarm stands, or the alarms acknowledged in the last 30 days listed under those that stand. Nothing more is checked.
+- Acknowledge adopts the broken record as the new checkpoint, a change of C2.4 that the app would follow: both checks go on and a second break is seen, the acknowledged break being trusted on John's word.
 
 ### John's rows on staging
 
