@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { INSPECTOR_ROOM } from "../../src/core/side/inspector";
 import { decl, expectDecls, rules } from "../support/css";
-import { readText } from "../support/node";
+import { listFiles, readText } from "../support/node";
 
 const base = readText("src/styles/base.css");
 // The chat's own sheet, which main.tsx imports after the base: the quick replies' strip, and where the parts of the chat's screen stand.
@@ -275,6 +275,8 @@ describe("base.css", () => {
     });
     expectDecls(base, ".root-title-rest", { "font-size": "var(--fs-3)", "font-weight": "400", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
     expectDecls(base, ".freshness", { "flex": "none", "font-size": "var(--fs-2)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    // On a paired page the whole line is the control that opens Health, an anchor (4.10; the pre-flight's F10): as tall as a control, and not underlined.
+    expectDecls(base, ".freshness", { "min-height": "2.75rem", "text-decoration": "none" });
     expectDecls(base, ".freshness-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "border": "1px solid var(--attention)" });
     expectDecls(base, '.freshness[data-state="live"] .freshness-dot', { "background-color": "var(--ok)", "border-color": "var(--ok)" });
     expectDecls(base, '.freshness:not([data-state="live"])', { "color": "var(--attention)" });
@@ -681,10 +683,10 @@ describe("base.css", () => {
     // Whatever scrolls in the chat's sheet keeps its scroll to itself, as in the base.
     for (const rule of rules(chat).filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
-    // The chat's sheet, the stream's, the item's and the Fleet's stand on the tokens and the base: each is imported after them, and before the app.
+    // The chat's sheet, the stream's, the item's, the Fleet's, the History's, Health's, Settings' and the two sheets' of the keys stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
     expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css", "./styles/item.css",
-      "./styles/side.css"]);
+      "./styles/side.css", "./styles/history.css", "./styles/health.css", "./styles/settings.css", "./styles/keys.css"]);
   });
 
   // The chat's screen (the pre-flight's D5): its list holds controls that
@@ -759,6 +761,48 @@ describe("base.css", () => {
     for (const rule of own.filter((one) => /\.side(?![\w])/.test(one.selector) || /\.side-/.test(one.selector)))
       for (const property of Object.keys(rule.decls))
         expect(/^(?:color|background|border|font|box-shadow|outline)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+  });
+
+  // The frame's own detail pane, where Health and Settings stand (W5's fix
+  // wave, X13): their controls write, Remove and Move of a quick reply at
+  // once and with no undo, so no step of the undo strip may move them. The
+  // pane is the base's plain column, and the frame hands it the strip inside
+  // a room: one height always, with a strip or without, the measure a side
+  // screen, a chat and the list's scroller keep for it; the strip is laid at
+  // the room's top and takes its width. The room is two rules of the base's,
+  // layout alone, the same at every width. The list's pane and a whole pane
+  // are not touched: no rule selects the strip as the detail pane's own child.
+  it("theFramesOwnDetailPaneKeepsTheStripsRoom", () => {
+    const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
+    const all = rules(base);
+    // The room's rules are these two and no more, declaration for declaration, and neither stands under a condition.
+    // They are gathered from every sheet under src/styles, not from the base alone (the residual round's E6): a
+    // sheet that loads after the base, as a screen's own does, would change the room's height by a rule of its own.
+    const sheets = listFiles("src/styles").filter((file) => file.endsWith(".css"));
+    expect(sheets).toEqual(expect.arrayContaining(["base.css", "chat.css", "health.css", "settings.css", "side.css"]));
+    const naming = sheets.flatMap((file) => rules(readText("src/styles/" + file)).filter((one) => /\.strip-room(?![\w-])/.test(one.selector))
+      .map((one) => [file, one.selector, one.media, one.decls]));
+    expect(naming).toEqual([
+      ["base.css", ".strip-room", null, { "flex": "none", "display": "flex", "align-items": "flex-start", "height": "calc(" + room + ")" }],
+      ["base.css", ".strip-room > .strip", null, { "flex": "1", "min-width": "0", "z-index": "var(--z-bar)" }],
+    ]);
+    // The height is the very measure the other panes keep, compared as text: a side screen's row, the chat's, the item's with the context behind, and the room at the foot of the list's scroller.
+    const height = decl(base, ".strip-room", "height")!;
+    expect(decl(readText("src/styles/side.css"), ".side", "grid-template-rows")).toContain(" " + height + " ");
+    expect(decl(chat, ".chat", "grid-template-rows")).toContain(" " + height + " ");
+    expect(decl(readText("src/styles/item.css"), '.item[data-context-behind="true"]', "grid-template-rows")).toContain(" " + height + " ");
+    expect(decl(base, ".col--list > .scroll--last", "padding-bottom")).toBe("calc(var(--inset-b) + " + height.slice("calc(".length));
+    // And it is the strip at its tallest: its padding twice, a control's least height, the space under it, and the bar of the hold.
+    expect([decl(base, ".strip", "padding"), decl(base, ".strip", "gap"), decl(base, ".btn", "min-height"), decl(base, ".strip progress", "height")])
+      .toEqual(["var(--s-3) var(--s-5)", "var(--s-3) var(--s-4)", "2.75rem", "0.25rem"]);
+    // Layout alone: neither rule names a colour, a size of type, a frame or a corner.
+    for (const rule of all.filter((one) => /\.strip-room(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls))
+        expect(/^(?:color|background|border|font|box-shadow|outline)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+    // An empty strip in the room has no box, as everywhere: the room stands empty and takes no pointer of a control's.
+    expectDecls(base, ".strip:empty", { "border": "0", "padding": "0", "pointer-events": "none" });
+    // No whole pane and no list is touched by it: the strip is selected inside the room alone, never as the detail pane's own child.
+    expect(all.filter((one) => /\.col--detail\b.*\.strip(?![\w-])/.test(one.selector)).map((one) => one.selector)).toEqual([]);
   });
 
   // The inspector's pane (S11; the fleet plan's ruling E31). Its column is

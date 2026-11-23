@@ -1,17 +1,21 @@
 // The page's start, in the one order that holds (the design, 5.2, 6.1 and
 // 7.3): the Trusted Types policy before anything else; the build's stamp;
 // the database; the theme John chose, on the root before anything of the app
-// is drawn (the look's addendum, 2.2); the app over the browser's own network,
-// clock and storage; the page's one notice board over the browser's timers
-// (the look's addendum, 4.9); the pairing code out of the URL; the mount; what
-// the page tells the session in force of itself (its input, its second, its
-// putting away); then the app's start; and only then the worker, registered
-// through the policy.
+// is drawn (the look's addendum, 2.2); the holder of what the page shows now,
+// which the app asks and the root fills (9.3); what keeps the worker's
+// registration, made further down, for the app's watch of updates; the app
+// over the browser's own network, clock and storage, its service worker,
+// its push and its badge (ports.ts); the page's one notice board over the
+// browser's timers (the look's addendum, 4.9); the pairing code out of the
+// URL; the mount; what the page tells the session in force of itself (its
+// input, its second, its putting away); then the app's start; and only then
+// the worker, registered through the policy.
 
 // The tokens come before every other sheet: the others are written on them (the look-and-feel addendum, 2).
 import "./styles/tokens.css";
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
+import { ScreenHolder } from "./core/app/over";
 import { codeFromLocation } from "./core/app/pairLink";
 import { parseRoute, replaceWithPath } from "./core/app/routes";
 import { ThemeController } from "./core/app/theme";
@@ -23,12 +27,16 @@ import { SettingsStore } from "./core/store/settings";
 import { isBundleId } from "./core/wire/ids";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
-import { browserChannel, browserLocks, registerWorker, watchInput } from "./ports";
+import { browserBadge, browserChannel, browserLocks, browserPush, browserWorker, keepRegistration, registerWorker, watchInput } from "./ports";
 import "./styles/base.css";
 import "./styles/chat.css";
 import "./styles/stream.css";
 import "./styles/item.css";
 import "./styles/side.css";
+import "./styles/history.css";
+import "./styles/health.css";
+import "./styles/settings.css";
+import "./styles/keys.css";
 import { App } from "./ui/App";
 import { browserThemePort } from "./ui/theme";
 
@@ -102,6 +110,15 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   await theme.start();
   const now = (): number => Date.now();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // What the page shows now, which only its screens know (9.3): the app asks
+  // this holder, and the root fills it once it stands. Until then it answers
+  // the stream's root with nothing over it and no sheet.
+  const screen = new ScreenHolder();
+  // The worker's registration, kept as a promise from before it is made
+  // (keepRegistration of ports.ts): the watch of updates is handed the
+  // page's worker now, and the page registers at the end of its start,
+  // through what keeps it. Null in a browser without service workers.
+  const registering = "serviceWorker" in navigator ? keepRegistration(navigator.serviceWorker) : null;
   const app = new InboxApp({
     db,
     fetch,
@@ -122,6 +139,17 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     onDigestMismatch: (itemId) => console.error("C5.1: display digest differs: " + itemId),
     // A fault of the engine is written once, as an error: its kind and the error's name, and nothing hera sent.
     onFault: (kind, error) => console.error(faultReport(kind, error)),
+    // The browser's side of updates, of web push and of the app badge
+    // (9.3, 10.2; ports.ts), each null where the browser has none: the
+    // page's service worker over its registration, whose one wait is on the
+    // browser's timers; the browser's push over the same registration and
+    // timers; and the badge. And the reload,
+    // which is the browser's own.
+    worker: registering === null ? null : browserWorker(registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
+    pushPort: browserPush(registering === null ? null : registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
+    badge: browserBadge(),
+    reload: () => location.reload(),
+    screen: () => screen.now(),
   });
 
   // 5.2 step 3: the code is read and the fragment is gone from the URL, and
@@ -136,7 +164,7 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
 
   // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
   const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
-  render(<App app={app} theme={theme} notices={notices} now={now} timeZone={timeZone} />, root);
+  render(<App app={app} theme={theme} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
   // A page restored from the back-forward cache was frozen with its stream,
   // and that stream is not to be trusted: the app is told the page was
@@ -172,8 +200,10 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   // not register the worker runs the page without one: nothing here needs it.
   // A registration that fails is written once, as an error: the error's name
   // and no more (registerWorker, ports.ts). It sets no fault and shows no line.
-  if ("serviceWorker" in navigator)
-    void registerWorker(navigator.serviceWorker, policy.scriptUrl() as unknown as string, (line) => console.error(line));
+  // The registration goes through what keeps it, so that the app's worker
+  // port, made above, learns of it, and of its failure as no registration.
+  if (registering !== null)
+    void registerWorker(registering.container, policy.scriptUrl() as unknown as string, (line) => console.error(line));
 
   // Nothing is sent before the tap: a code is only offered. A pairing link
   // whose fragment held no code reads as pasted text that is no pairing link.

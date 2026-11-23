@@ -530,6 +530,9 @@ describe("the chat's pinned bottom", () => {
     // The composer: a text area of the look's field, named, of one row while it holds one line, with the draft as its text.
     const composer = byTestId(nodes, "composer");
     expect([composer.tag, composer.props.class, composer.props["aria-label"], composer.props.rows, composer.props.value]).toEqual(["textarea", "field", "Message", 1, ""]);
+    // It can hold a Positron chat's typed words, which are never written to a store (J40): the browser is told to keep nothing of the field either
+    // (W5's fix wave, X16). Its spell checking and its capitals stay the browser's, since John writes sentences here.
+    expect([composer.props.autocomplete, "spellcheck" in composer.props, "autocapitalize" in composer.props, "autocorrect" in composer.props]).toEqual(["off", false, false, false]);
     // Send is named, and takes no press unless the bottom offers it.
     const send = byTestId(nodes, "send");
     expect([send.tag, send.props.class, textOf(send), (send.children[0] as El).props["data-icon"], held(send)]).toEqual(["button", "btn btn--primary", "Send", "send", [true, undefined]]);

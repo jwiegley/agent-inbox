@@ -1378,20 +1378,31 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "a digit with the focus on the Filter's button sent nothing").toEqual([]);
 
-  // J selects the second row. In a window so short that the list is longer than its scroller, the list is wheeled
-  // to its top, and the selected row, the focus still in it, is out of the scroller's box.
-  await page.keyboard.press("j");
-  await expect(lower).toHaveAttribute("data-selected", "true");
-  await expect(lowerControl).toBeFocused();
+  // The window is made so short that the list is longer than its scroller, and J selects the second row there:
+  // the row takes the focus and is brought into the scroller's box, so that the list stands away from its top.
   const size = page.viewportSize();
   if (size === null) throw new Error("the window has no size");
   await page.setViewportSize({ width: size.width, height: LEAST_WINDOW_PX });
   await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(LEAST_WINDOW_PX);
+  await page.keyboard.press("j");
+  await expect(lower).toHaveAttribute("data-selected", "true");
+  await expect(lowerControl).toBeFocused();
+  const offset = (): Promise<number> => scrollerOf(page).evaluate((one) => one.scrollTop);
+  await expect.poll(() => standsInTheList(page, lower), "the selected row, in the list's box before the wheel").toBe("in");
+  expect(await offset(), "the list stands away from its top before the wheel").toBeGreaterThan(0);
+  // The list is wheeled to its top, and the selected row, the focus still in it, is out of the scroller's box. The
+  // wheel's scroll is awaited by what it does to the list, which is why the list stands away from its top first:
+  // `mouse.wheel` returns once the wheel's event is sent, and Chromium scrolled the list as much as half a second
+  // after it. Over a list that stood at its top already, as this one did while the window was made short after the
+  // J, the offset read 0 before the wheel had done anything, and the wheel's scroll then came after the first
+  // digit had brought the row back, and wheeled it out again: the second digit found the row out of the box and
+  // rightly only selected it, and nothing was sent (seen in the whole run of 2026-11-22, and again in runs of this
+  // test alone).
   const box = await scrollerOf(page).boundingBox();
   if (box === null) throw new Error("the list is not drawn");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -4 * size.height);
-  await expect.poll(() => scrollerOf(page).evaluate((one) => one.scrollTop), "the list wheeled to its top").toBe(0);
+  await expect.poll(offset, "the list wheeled to its top").toBe(0);
   expect(await standsInTheList(page, lower), "the selected row, wheeled away").toBe("out");
   await expect(lowerControl).toBeFocused();
   // The first digit sends nothing and brings the row back; the second answers it, once, by the keyboard's path.

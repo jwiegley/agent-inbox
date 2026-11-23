@@ -168,6 +168,22 @@ function page(p: Parameters<typeof syncPage>[0]): Answer {
   return { status: 200, json: syncPage(p) };
 }
 
+// SyncEngineContractTests' two audit records: the body's digest and the chain's hash of each.
+const BODY1 = "2c8a995c328928f6b690413cb5e4c8070f65f275a7cc2aa573b9fd4fad0dae13";
+const HASH1 = "a082696710ffad16784689a16a63a57d0b5fd400908122bb52781d1861b8c862";
+const BODY2 = "b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6";
+const HASH2 = "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b";
+
+// An audit record's summary as SyncEngineContractTests.record makes it.
+function auditRecord(seq: number, body: string, hash: string): JsonObject {
+  return { seq, body_sha256: body, hash, op: "answer", device_id: null, answer_id: null, message_id: null };
+}
+
+// A page of C2.4 as hera's answer, with `audit` in place of syncPage's empty audit page: its records, none unless given, its head, and whether it has more.
+function auditPage(p: Parameters<typeof syncPage>[0], audit: { records?: JsonObject[]; head: number; more?: boolean }): Answer {
+  return { status: 200, json: { ...(syncPage(p) as object), audit: { records: audit.records ?? [], head: audit.head, more: audit.more ?? false, base: AUDIT.base } } };
+}
+
 // The answers in turn, one for each request; the last stands for every request after it.
 function inTurn(...answers: Answer[]): () => Answer {
   let asked = 0;
@@ -479,7 +495,7 @@ describe("a page (C2.4)", () => {
       head: 905, more: false, base: { seq: 0, hash: "0".repeat(64) },
     };
     let verified = 904;
-    makeEngine({ auditAfter: async () => verified });
+    makeEngine({ auditAfter: async () => ({ seq: verified, verified: true }) });
     f.on("GET", "/v1/sync", () => {
       verified += 1;
       return { status: 200, json: { ...(syncPage({ next: verified - 904, head: 2 }) as JsonObject), audit } };
@@ -591,6 +607,136 @@ describe("a page (C2.4)", () => {
     engine.setVisible(true);
     await settle();
     expect([engine.state.get(), mismatches]).toEqual([{ name: "live" }, []]);
+  });
+});
+
+// W5's row N2 (C2.4 serves at most 1,000 audit summaries a page), as the
+// Swift's `catchUp` has it: a page that reached head whose audit says it has
+// more is followed by another while the device's checkpoint, `auditAfter`'s
+// `seq`, has moved since the page was asked; by the delay when the page's
+// check came to a checkpoint that did not move; and by the stream when the
+// check came to none, the chain having broken or the audit ending before the
+// checkpoint (`verified` false), under the alarm the device raised. The first
+// two are SyncEngineContractTests' own. The checkpoint is the security
+// watch's (W5's Task 7), which verifies a change's records inside onChange,
+// before the engine asks for it again: here values the test moves the same
+// way.
+describe("an audit that has more (C2.4)", () => {
+  // The Swift's checkpoint and its `verifiedAuditAt` are the watch's, and its
+  // badge the badge port's: here the records each change carried, the place
+  // each page was asked from, and the counts the cache keeps.
+  it("aSyncGoesOnWhileTheAuditHasMore", async () => {
+    const badge = (n: number): JsonObject => ({ unread: 0, blocking: 0, rest: 0, badge: n, check: 0, unreachable: {} });
+    f.on("GET", "/v1/sync", inTurn(
+      auditPage({ next: 1012, head: 1012, counts: badge(3) }, { records: [auditRecord(1, BODY1, HASH1)], head: 2, more: true }),
+      auditPage({ next: 1012, head: 1012, counts: badge(4) }, { records: [auditRecord(2, BODY2, HASH2)], head: 2 }),
+    ));
+    let checkpoint = 0;
+    makeEngine({
+      auditAfter: async () => ({ seq: checkpoint, verified: true }),
+      onChange: (reported) => {
+        changes.push(reported);
+        checkpoint = reported.audit?.records.at(-1)?.seq ?? checkpoint;
+      },
+    });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    // The second page is asked from the same cursor with the new checkpoint, and the state is `syncing` throughout.
+    expect(f.requests.filter((r) => r.path === "/v1/sync").map((r) => r.query.split("&").filter((part) => /^(?:audit_)?after=/.test(part))))
+      .toEqual([["after=0", "audit_after=0"], ["after=1012", "audit_after=1"]]);
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+    expect([changes.map((reported) => reported.audit?.records.map((kept) => kept.seq)), checkpoint]).toEqual([[[1], [2]], 2]);
+    expect(changes.map((reported) => reported.audit?.records.map((kept) => kept.hash))).toEqual([[HASH1], [HASH2]]);
+    expect(engine.connection.get().lastSyncedMs).toBe(T0);
+    expect([changes.map((reported) => reported.counts?.badge), (await cache.read()).counts?.badge]).toEqual([[3, 4], 4]);
+  });
+
+  // The Swift's third line, that `lastSyncAt` stays nil, is not carried: the
+  // page at head is kept, with the time of its sync, before the audit's
+  // `more` is read, and what says the audit was verified to its head is the
+  // watch's `verifiedAtMs` (the port ledger). The page's check came to a
+  // checkpoint, the one it began from (no record, no break): the page reads
+  // `Offline` under no fault, and the next sync, after the delay, stalls in
+  // the same way.
+  it("anAuditWithMoreThatDoesNotMoveStallsTheSync", async () => {
+    f.on("GET", "/v1/sync", auditPage({ next: 0, head: 0 }, { head: 2, more: true }));
+    makeEngine({ auditAfter: async () => ({ seq: 0, verified: true }) });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync"]);
+    expect(states).toEqual(["syncing", "backoff"]);
+    expect(faults).toEqual([]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
+    expect(connectionSegment(engine.state.get().name, engine.connection.get(), clock.now(), "America/Los_Angeles")).toBe("Offline \u00B7 last synced 14:20");
+    await clock.advance(1_000);
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/sync"]);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: clock.now() + 2_000 });
+    expect(faults).toEqual([]);
+  });
+
+  // The engine's half of the Swift's aBreakWhileTheAuditHasMoreEndsTheSync,
+  // whose name stands on the watch's half (test/core/security/watch.test.ts)
+  // and whose whole is the app's (test/core/app/inboxApp.test.ts): the check
+  // of the page came to no checkpoint, so asking again would bring the same
+  // records. The sync ends as it did, after one request, and the stream
+  // opens: `.synced(head: 0)` in the Swift.
+  it("a page at head whose audit has more ends the sync where its check verified none, and the stream opens", async () => {
+    f.on("GET", "/v1/sync", auditPage({ next: 0, head: 0 }, { records: [auditRecord(1, BODY1, HASH2)], head: 2, more: true }));
+    let asked = 0;
+    makeEngine({ auditAfter: async () => { asked += 1; return { seq: 0, verified: asked < 2 }; } });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/stream"]);
+    expect(f.requests[0]?.query.split("&")[2]).toBe("audit_after=0");
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+    expect([faults, asked]).toEqual([[], 2]);                                          // once before the page, once for its `more`
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
+  });
+
+  // No checkpoint is no move whatever the seq says: a check that verified none ends the sync, and never asks again.
+  it("a check that verified none ends the sync though another tab moved the checkpoint meanwhile", async () => {
+    f.on("GET", "/v1/sync", auditPage({ next: 0, head: 0 }, { head: 2_000, more: true }));
+    const stands = [{ seq: 0, verified: true }, { seq: 1_000, verified: false }];
+    makeEngine({ auditAfter: async () => stands.shift() ?? { seq: 1_000, verified: false } });
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get(), f.requests.map((r) => r.path)]).toEqual([{ name: "live" }, ["/v1/sync", "/v1/stream"]]);
+  });
+
+  // A checkpoint that moved back is no move either.
+  it("a checkpoint below the one a page was asked with stalls the sync as one that stood still does", async () => {
+    f.on("GET", "/v1/sync", auditPage({ next: 4, head: 4 }, { head: 2_000, more: true }));
+    const checkpoints = [1_000, 999];
+    makeEngine({ auditAfter: async () => ({ seq: checkpoints.shift() ?? 999, verified: true }) });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    expect(f.requests.map((r) => r.path + "?" + (r.query.split("&")[2] ?? ""))).toEqual(["/v1/sync?audit_after=1000"]);
+  });
+
+  it("withoutAnAuditAfterTheEngineDoesNotReadMore", async () => {
+    f.on("GET", "/v1/sync", auditPage({ next: 7, head: 7 }, { head: 2, more: true }));
+    engine.setVisible(true);
+    await settle();
+    // One sync, and then the stream: the state after `syncing` is `connecting`, which the bench's stream turns `live`.
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/stream"]);
+    expect(f.requests[0]?.query.split("&")[2]).toBe("audit_after=0");
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+  });
+
+  // `more` is the audit's alone to say, and only of a page that reached head: a page short of it is followed by the next page as ever.
+  it("a page short of head whose audit has more is followed from its next, whatever the checkpoint does", async () => {
+    f.on("GET", "/v1/sync", inTurn(auditPage({ next: 5, head: 9 }, { head: 2, more: true }), auditPage({ next: 9, head: 9 }, { head: 2 })));
+    let asked = 0;
+    makeEngine({ auditAfter: async () => { asked += 1; return { seq: 0, verified: true }; } });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect(syncsAfter()).toEqual(["after=0", "after=5"]);
+    expect(asked).toBe(2);                                                             // once before each page, and never for a `more` that was not read
   });
 });
 

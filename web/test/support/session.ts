@@ -159,11 +159,13 @@ export interface Bench {
 // `snapshot`, an empty cache unless given. `prepare` runs on the database
 // before the session is made. C5.1's check of the served digests is on while
 // `checkDigests` says so, and off without it. The session's timers and its
-// sleep are the clock's.
+// sleep are the clock's. Its locks and its channel are a browser's of its
+// own, unless `locks` and `channel` give another page's: the session is then
+// a second tab of that page's browser, with a port of its own on each.
 export async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void>;
-  checkDigests?: () => boolean; timeZone?: string } = {}): Promise<Bench> {
+  checkDigests?: () => boolean; timeZone?: string; locks?: TestLocks; channel?: TestChannel } = {}): Promise<Bench> {
   const db = on.db ?? await openDb(new IDBFactory());
-  const f = new ScriptedFetch(), clock = on.clock ?? new TestClock(T0), locks = new TestLocks(), channel = new TestChannel();
+  const f = new ScriptedFetch(), clock = on.clock ?? new TestClock(T0), locks = on.locks ?? new TestLocks(), channel = on.channel ?? new TestChannel();
   f.on("POST", PRESENCE, { status: 204 });
   if (on.prepare !== undefined) await on.prepare(db);
   const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };

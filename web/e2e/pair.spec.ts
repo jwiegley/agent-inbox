@@ -5,7 +5,8 @@
 // worker's own profile is paired once, by the fixture; a test that pairs,
 // fails to pair or loses its pairing does so in a profile of its own.
 import type { Page } from "@playwright/test";
-import { expect, FORBIDDEN_LINE, pairCode, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
+import { expect, FORBIDDEN_LINE, noteDevice, pairCode, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
+import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { revoke, startPair, uniqueName } from "./support/gateway";
 
@@ -17,11 +18,11 @@ const HERA_WAIT_MS = 30_000;
 // The nine stores of the database `inbox` (the design, 7.3), each holding nothing.
 const EMPTY_STORES = { audit: 0, cache: 0, drafts: 0, journal: 0, key: 0, marks: 0, outbox: 0, settings: 0, timing: 0 };
 
-// The device id that Settings shows, once the page is paired and its frame stands.
-async function settingsDeviceId(page: Page): Promise<string> {
-  await page.getByTestId("nav-settings").click();
-  await expect(page).toHaveURL(/\/settings$/);
-  const id = page.getByTestId("device-id");
+// The device id that Health shows in its block for this device, once the page is paired and its frame stands.
+async function healthDeviceId(page: Page): Promise<string> {
+  await page.getByTestId("nav-health").click();
+  await expect(page).toHaveURL(/\/health$/);
+  const id = page.getByTestId("this-device").getByTestId("device-id");
   await expect(id).toHaveText(/\S/);
   return (await id.textContent()) ?? "";
 }
@@ -33,12 +34,14 @@ test("aBrowserPairsAndItsFirstSyncGoesLive", async ({ page, profile }) => {
   // The line begins with what the page hears of hera; what hera's health and counts report amiss follows it.
   await expect(freshness).toHaveText(/^Live \u00B7 synced \d+ s ago/);
   await expect(page).toHaveTitle(/^Inbox( \(\d+\))?$/);
-  await page.getByTestId("nav-settings").click();
-  await expect(page).toHaveURL(/\/settings$/);
-  await expect(page.getByTestId("device-id")).toHaveText(profile.deviceId);
-  await expect(page.getByTestId("device-fingerprint")).toHaveText(/^[0-9a-f]{64}$/);
-  await expect(page.getByTestId("device-bundle")).toHaveText(readEnv().bundle);
-  await expect(page.getByTestId("device-storage")).toHaveText(/^Storage: (persistent|the browser may clear it, and this browser would then be paired again)$/);
+  // This device stands at Health's foot (section 8): its id, its key's fingerprint, the storage line and the bundle.
+  await page.getByTestId("nav-health").click();
+  await expect(page).toHaveURL(/\/health$/);
+  const device = page.getByTestId("this-device");
+  await expect(device.getByTestId("device-id")).toHaveText(profile.deviceId);
+  await expect(device.getByTestId("device-fingerprint")).toHaveText(/^[0-9a-f]{64}$/);
+  await expect(device.getByTestId("device-bundle")).toHaveText(readEnv().bundle);
+  await expect(device.getByTestId("device-storage")).toHaveText(/^Storage: (persistent|the browser may clear it, and this browser would then be paired again)$/);
 });
 
 test("theFragmentIsGoneBeforeAnythingIsSent", async ({ fresh }) => {
@@ -63,7 +66,7 @@ test("aReloadKeepsThePairing", async ({ page, profile }) => {
   await expect(freshness).toHaveAttribute("data-state", "live");
   await page.reload();
   await expect(freshness).toHaveAttribute("data-state", "live");
-  expect(await settingsDeviceId(page)).toBe(profile.deviceId);
+  expect(await healthDeviceId(page)).toBe(profile.deviceId);
 });
 
 test("returnPressesThePairButton", async ({ fresh, guard }) => {
@@ -86,7 +89,8 @@ test("aReloadWhileHeraWaitsShowsTheSameCode", async ({ fresh, guard }) => {
   await page.reload();
   await expect(page.getByTestId("pair-code")).toHaveText("Confirm on hera: " + code);
   expect(await pairing.shown()).toBe(code);
-  await pairing.confirm();
+  // Paired by hand: the device is noted, so that the profile's end revokes it as it does a device of pairIn.
+  noteDevice(fresh, await pairing.confirm());
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: HERA_WAIT_MS });
   // The refusals of the questions asked while hera waited; once the page is live it is refused nothing.
   takeLines(guard, FORBIDDEN_LINE);
@@ -148,14 +152,14 @@ test("aSecondLinkAsksBeforeItReplaces", async ({ fresh }) => {
   await expect(page.getByTestId("pair-replace")).toHaveText("Replace");
   await expect(page.getByTestId("pair-button")).toHaveCount(0);    // the one button that sends is Replace
   await page.getByTestId("pair-cancel").click();
-  expect(await settingsDeviceId(page)).toBe(first.deviceId);       // the frame, with the pairing it had
+  expect(await healthDeviceId(page)).toBe(first.deviceId);         // the frame, with the pairing it had
   declined.kill();
   await page.close();
 
   const second = await pairIn(fresh, uniqueName("second"));        // the question again, and Replace
   expect(second.deviceId).not.toBe(first.deviceId);
-  // Read until it holds: Settings shows the pairing before for a moment after its frame stands again.
-  await expect.poll(() => settingsDeviceId(second.page)).toBe(second.deviceId);
+  // Read until it holds: Health shows the pairing before for a moment after its frame stands again.
+  await expect.poll(() => healthDeviceId(second.page)).toBe(second.deviceId);
   await expect(second.page.getByTestId("freshness")).toHaveAttribute("data-state", "live");
 });
 
@@ -223,7 +227,7 @@ test("aWidthThatChangedBeforeThePageListenedIsFollowed", async ({ page }) => {
   await expect(page.getByTestId("app")).toHaveAttribute("data-layout", "two");
 });
 
-test("navigationPushesARouteAndKeepsNoWord", async ({ page }) => {
+test("navigationPushesARouteAndKeepsNoWord", async ({ page, guard, browserName }) => {
   await page.goto("/stream");
   await page.evaluate(() => { Reflect.set(window, "inboxMark", "kept"); });
   await page.getByTestId("nav-settings").click();
@@ -231,4 +235,6 @@ test("navigationPushesARouteAndKeepsNoWord", async ({ page }) => {
   expect(await page.evaluate(() => [Reflect.get(window, "inboxMark"), history.state])).toEqual(["kept", { v: 1 }]);  // no load
   await page.goBack();
   await expect(page).toHaveURL(/\/stream$/);
+  // Settings was drawn once, with its one select, which WebKit reports.
+  await takeSettingsReports(guard, browserName, 1);
 });

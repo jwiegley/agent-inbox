@@ -21,11 +21,9 @@
 // "\uFFFD" and a cut's ellipsis "\u2026".
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
-import type { InboxApp } from "../../src/core/app/inboxApp";
 import { SCROLL_REGION } from "../../src/core/app/keyMap";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
-import type { ThemeController } from "../../src/core/app/theme";
 import type { Connection } from "../../src/core/net/sync";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
@@ -149,6 +147,8 @@ describe("the Fleet's list (S10.1)", () => {
     expect(withId(drawn, "fleet-line")).toEqual([]);
     const search = byTestId(drawn, "fleet-search");
     expect([search.tag, search.props.type, search.props["aria-label"], search.props.value, search.props.class]).toEqual(["input", "search", "Search", "", "field"]);
+    // The browser is told to keep, complete and check nothing of the words sought (W5's fix wave, X16), as the History's search and the palette's field are.
+    expect([search.props.autocomplete, search.props.autocapitalize, search.props.spellcheck]).toEqual(["off", "off", false]);
     (search.props.onInput as (event: unknown) => void)({ currentTarget: { value: "nix" } });
     // The sections, each under its name, in the list's order; each heading is one a script can give the focus.
     const sections = withId(drawn, "fleet-section");
@@ -403,8 +403,6 @@ describe("the sidebar's entries under Fleet (S11)", () => {
 });
 
 describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
-  // The frame reads nothing of the app or of the theme off Settings.
-  const app = {} as unknown as InboxApp, theme = {} as unknown as ThemeController;
   const clock = new TestClock();
   const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   const line = h("div", { "data-testid": "freshness" }), strip = h("div", { "data-testid": "strip" });
@@ -414,7 +412,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     handed.push(pinned);
     return h("div", { "data-testid": "side-screen" }, pinned as never);
   };
-  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, strip, fleet, fleetNav, ...more })) as El[];
+  const frame = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, fleet, fleetNav, ...more })) as El[];
   // The test ids of what a pane's scroller holds.
   const scrolled = (pane: El): unknown[] => (all([pane], (el) => String(el.props.class).split(" ").includes("scroll"))[0]!.children as El[]).map((el) => el.props["data-testid"]);
 
@@ -477,7 +475,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     expect(withId(one, "fleet")).toEqual([]);
     // With none handed over, the detail is the frame's own empty pane and the one pane the list.
     for (const none of [false, null, undefined] as const) {
-      expect((byTestId(frame("two", { name: "fleet" }, { side: none }), "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), String(none)).toEqual(["bar", "strip", "scroll scroll--last"]);
+      expect((byTestId(frame("two", { name: "fleet" }, { side: none }), "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), String(none)).toEqual(["bar", "strip-room", "scroll scroll--last"]);
       expect(scrolled(byTestId(frame("one", { name: "fleet" }, { side: none }), "list")), String(none)).toEqual(["fleet"]);
     }
   });
@@ -497,7 +495,7 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     const wide = frame("three", { name: "stream" }, { stream, inspector, inspectorToggle });
     expect(panes(wide)).toEqual(["sidebar", "list", "detail", "inspector"]);
     expect([(byTestId(wide, "detail").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), detailBar(wide)])
-      .toEqual([["bar", "strip", "scroll scroll--last"], [["bar-actions", ["inspector-toggle"]]]]);
+      .toEqual([["bar", "strip-room", "scroll scroll--last"], [["bar-actions", ["inspector-toggle"]]]]);
     // The button alone, while the switch is off: the pane is not drawn, and the detail's bar still offers it.
     const off = frame("three", { name: "stream" }, { stream, inspector: false, inspectorToggle });
     expect([panes(off), detailBar(off)]).toEqual([["sidebar", "list", "detail"], [["bar-actions", ["inspector-toggle"]]]]);
@@ -1004,7 +1002,7 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
     expect(screenText).toContain('search: (clear) => {\n        if (clear) kept.query.set("");\n        else field?.blur();\n      },');
     // The list draws one field, a search's, in its head.
     const head = files[1]!;
-    expect([head.match(/<input /g)?.length, head.includes('<input type="search" class="field" data-testid="fleet-search"')]).toEqual([1, true]);
+    expect([head.match(/<input /g)?.length, head.includes('<input type="search" class="field" data-testid="fleet-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocapitalize="off" spellcheck={false}')]).toEqual([1, true]);
     expect(files.filter((text) => /<input |<textarea |<select /.test(text))).toEqual([head]);
   });
 
@@ -1022,7 +1020,7 @@ describe("the Fleet's screen is wired to core and holds no rule (Q24)", () => {
   it("theRootKeepsWhatTheScreenKeepsAndHandsTheFrameTheFleet", () => {
     expect(shell).toContain("const fleetKept = useMemo(() => new FleetKept(), [session]);");
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,");
-    expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value });");
+    expect(shell).toContain("{ fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },\n    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });");
     expect(shell).toContain("keys={fleetKeys}");
     expect(shell).toContain("fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />}");
   });
@@ -1191,7 +1189,7 @@ function paneBodyOf(view: PaneScreenView | null, more: Partial<PaneBodyDrawnProp
 
 // The pane's screen of the session `ares` as it draws `view`, its body within it.
 function paneScreenOf(view: PaneScreenView | null, more: Partial<PaneScreenDrawnProps> = {}, body: Partial<PaneBodyDrawnProps> = {}): El[] {
-  return expand(PaneScreenDrawn({ sessionId: IDS.ares, turn: view === null ? undefined : view.turn, copy: () => undefined, onBack: () => undefined,
+  return expand(PaneScreenDrawn({ sessionId: IDS.ares, turn: view === null ? undefined : view.turn, copy: () => undefined, copyLabel: "Copy", onBack: () => undefined,
     children: PaneBodyDrawn({ view, atFoot: true, onLatest: () => undefined, onShowHere: () => undefined, ...body }), ...more })) as El[];
 }
 
@@ -1289,6 +1287,32 @@ describe("the pane's screen (S6.9; the design, 7.8; the addendum, 4.14)", () => 
     host = "hera";
     expect(model.attach()).toBe("agent-deck session attach " + IDS.ares);
     expect(byTestId(paneScreenOf(model.view.get()), "pane-copy").props.disabled).toBeUndefined();
+  });
+
+  // Copy says what became of the copy in the button's own place (John's
+  // decision J46): the button reads the word core hands the drawing
+  // (CopySaid.label of core/side/copySaid.ts; test/core/side/copySaid.test.ts
+  // holds which word and for how long), and is the same button meanwhile,
+  // under its own test id, live, and no part is added beside it.
+  it("copyReadsTheWordItIsHandedAndTakesAPressWhileAWordIsSaid", async () => {
+    const { tab, screenIn } = await paneTabs();
+    const model = screenIn(tab());
+    model.setShown(true); await settle();
+    for (const label of ["Copy", "Copied", "Could not copy."]) {
+      const pressed: string[] = [];
+      const drawn = paneScreenOf(model.view.get(), { copyLabel: label, copy: () => void pressed.push("copy") });
+      const copy = byTestId(drawn, "pane-copy");
+      expect([copy.tag, copy.props.class, textOf(copy), copy.props.disabled, copy.props["aria-busy"], (copy.children[0] as El).props["data-icon"]], label)
+        .toEqual(["button", "btn", label, undefined, undefined, "copy"]);
+      press(copy);
+      expect(pressed, label).toEqual(["copy"]);
+      // The bar's two controls and no third, and no part under a test id of the word's own.
+      expect(all(drawn, (el) => el.tag === "button").map((el) => el.props["data-testid"]), label).toEqual(["pane-back", "pane-copy"]);
+      expect(all(drawn, (el) => /^copy-/.test(String(el.props["data-testid"]))), label).toEqual([]);
+    }
+    // Until the session's host is known the button is disabled under the word it is handed, which is Copy: nothing was copied.
+    const waiting = byTestId(paneScreenOf(model.view.get(), { copy: null }), "pane-copy");
+    expect([waiting.props.disabled, textOf(waiting)]).toEqual([true, "Copy"]);
   });
 
   // While a view of another window reads the pane, the other-window line and
@@ -1472,7 +1496,24 @@ describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
   it("copyShowItHereTheKeysAndTheFootGoThroughCore", () => {
     // Copy is the model's command, read at the press; the bar is drawn again when the fleet learns the host.
     expect(pane).toContain("void signalOf(session.fleet.state).value;");
-    expect(pane).toContain("const command = model.attach();\n    if (command !== null) void copyText(command);");
+    // What became of the copy is core's to say (CopySaid, J46): the press hands it the write, and the port's answer is its outcome.
+    expect(pane).toContain("const command = model.attach();\n    if (command !== null) void said.copy(() => copyText(command));");
+    expect(pane.match(/copyText\(/g)).toHaveLength(1);
+    // The record is this pane's on this screen, made on the page's clock, and is told when the screen goes.
+    expect(pane).toContain("const said = useMemo(() => new CopySaid(now, (error) => session.fault(error)), [session, sessionId, now]);");
+    expect(pane).toContain("useEffect(() => () => said.gone(), [said]);");
+    // Its word is read in the drawing, at each outcome and once more when the word has had its time; the button is handed it.
+    expect(pane).toContain("void signalOf(said.changes).value;");
+    expect(pane).toContain("copyLabel={said.label()}");
+    // The drawing that takes the word away again, held whole and as one string (the residual round's E7), since
+    // each of its three parts alone leaves the word standing until something else draws the screen: a count that
+    // the drawing reads, an effect with NO list of inputs, so that each drawing sets the timer anew for what is
+    // left of the word's time, and the timer, which moves the count and is cleared with the drawing it was set by.
+    expect(pane).toContain("  const settled = useSignal(0);\n  void settled.value;\n  useEffect(() => {\n    const left = said.saysFor();\n"
+      + "    if (left === null) return undefined;\n    const timer = window.setTimeout(() => {\n      settled.value += 1;\n    }, left);\n"
+      + "    return () => window.clearTimeout(timer);\n  });\n");
+    expect(pane).not.toMatch(/L\.copied|L\.couldNotCopy|COPY_SAID_MS/);
+    // The clock is the page's own, which the root hands the screen (theRootDrawsThePanesScreenForEveryRouteAndTheLaterScreenIsGone holds the line).
     expect(pane).toContain("onShowHere={() => void model?.showHere()}");
     // The keys: the side screens' one taker, with nothing over the screen, no chat and no pane to open; Escape is Back and Z the strip's Undo (sideKey, keys.test.ts).
     expect(pane).toContain("useSideKeys(props.keys, NOTHING_OVER, {\n    chat: () => false,\n    pane: () => false,\n    back: props.onBack,\n"
@@ -1483,7 +1524,9 @@ describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
     expect(pane).toContain("useLayoutEffect(() => foot.changed(box.current), [foot, text, boxed]);");
     expect(pane).toContain("const watch = new ResizeObserver(() => foot.changed(element));");
     expect(pane.match(/\.scrollTop = /g)).toHaveLength(2);
-    expect(pane).not.toMatch(/scrollIntoView|scrollTo\(|scrollBy\(|scroll-behavior|setTimeout|setInterval|requestAnimationFrame/);
+    // Nothing of the box's place is put off: the screen's one timer is the drawing after Copy's word has had its time, which moves a count and nothing else.
+    expect(pane).not.toMatch(/scrollIntoView|scrollTo\(|scrollBy\(|scroll-behavior|setInterval|requestAnimationFrame/);
+    expect(pane.match(/setTimeout\(/g)).toHaveLength(1);
   });
 
   it("theScreenWritesNoHistoryNoStoreAndStartsNoWrite", () => {
@@ -1496,7 +1539,7 @@ describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
 
   it("theRootDrawsThePanesScreenForEveryRouteAndTheLaterScreenIsGone", () => {
     expect(shell).toContain("const side = framed && session !== null && top !== null && ((pinned: ComponentChildren) => {");
-    expect(shell).toContain("return <PaneScreen key={topKey(top)} sessionId={top.sessionId} itemId={entry.value.item_id ?? null} session={session} onBack={back} pinned={pinned} keys={sideKeys} />;");
+    expect(shell).toContain("return <PaneScreen key={topKey(top)} sessionId={top.sessionId} itemId={entry.value.item_id ?? null} session={session} now={now} onBack={back} pinned={pinned} keys={sideKeys} />;");
     expect(shell.match(/<PaneScreen /g)).toHaveLength(1);
     expect(itemScreen).not.toMatch(/Later|PaneScreen/);
     expect(listFiles("src/ui/item")).not.toContain("Later.tsx");

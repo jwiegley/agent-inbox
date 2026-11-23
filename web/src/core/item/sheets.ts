@@ -247,6 +247,14 @@ export class KeptLetters {
     this.#kept.delete(itemId);
   }
 
+  // What a reload of the page would lose here (the design, 9.3), these words
+  // being in memory alone: whether anything is kept, a letter John chose or
+  // a condition he typed, and whether anything of a Positron item is.
+  held(): { any: boolean; positron: boolean } {
+    const kept = [...this.#kept.values()];
+    return { any: kept.length > 0, positron: kept.some((one) => one.positron) };
+  }
+
   // The purge of Positron text (C1.6): what a Positron item's sheet held
   // goes, and the store's epoch moves on, so that a sheet of a Positron item
   // whose Send was out meanwhile writes nothing back (`purges`).

@@ -1,18 +1,21 @@
 // Everything the end-to-end tests need of the gateway's processes: the command
 // line tool run once, awaited or not, `serve` and the fixture fleet's loop
-// started and stopped for a run, the loop held still, stopped and started
-// again by a test, `pair` driven through its pipes, and the gateway's own
-// check of a raw signature. Every child runs with TMUX removed, so that the
-// fixture fleet's tmux is its own, under the run's state directory, and never
-// the caller's. Nothing here names a port: the one port is the free one that
-// the global setup found, and a spec reads it from readEnv().
+// started and stopped for a run, the fleet's fake push service beside them,
+// the loop held still, stopped and started again by a test, `pair` driven
+// through its pipes, and the gateway's own check of a raw signature. Every
+// child runs with TMUX removed, so that the fixture fleet's tmux is its own,
+// under the run's state directory, and never the caller's. The gateway's port
+// is named nowhere here: it is the free one that the global setup found, and a
+// spec reads it from readEnv(). The one port that is named is the fake push
+// service's, which the gateway's own code fixes (PUSH_PORT, below).
 //
-// A process is signalled by its own id alone, never by a name: serve's and
-// the loop's, as the setup's own children or as the id that the run's file
-// names, and that id only while `ps` shows it to be this run's loop.
+// A process is signalled by its own id alone, never by a name: serve's, the
+// loop's and the fake push service's, as the setup's own children or, the
+// loop's, as the id that the run's file names, and that id only while `ps`
+// shows it to be this run's loop.
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { test } from "@playwright/test";
@@ -26,6 +29,7 @@ const AGENT_INBOX = join(repoRoot, "gateway/bin/agent-inbox");
 const GATEWAY_PYTHON = join(repoRoot, "gateway/.venv/bin/python");
 const SERVE_OUTPUT = "e2e-serve.out";      // what serve prints, beside its gateway.log
 const FLEET_OUTPUT = "e2e-fleet-run.out";  // what the fleet's loop prints
+const PUSH_OUTPUT = "e2e-fleet-push.out";  // what the fake push service prints
 const COMMAND_WAIT_MS = 120_000;
 const SERVE_WAIT_MS = 60_000;
 const PAIR_WAIT_MS = 30_000;
@@ -98,7 +102,7 @@ export function freePort(): Promise<number> {
 
 // The processes that the setup starts and the teardown stops. Playwright loads
 // both in its one runner process, so this is the same object to each.
-const running: { serve: ChildProcess | null; fleetLoop: ChildProcess | null } = { serve: null, fleetLoop: null };
+const running: { serve: ChildProcess | null; fleetLoop: ChildProcess | null; push: ChildProcess | null } = { serve: null, fleetLoop: null, push: null };
 
 // A command left running, with no standard input and its output in a file of the state directory.
 function leftRunning(stateDir: string, args: readonly string[], output: string): ChildProcess {
@@ -168,6 +172,77 @@ export async function startServe(stateDir: string, origin: string, bundle: strin
     + tail(stateDir, "gateway.log", 20) + tail(stateDir, SERVE_OUTPUT, 20));
 }
 
+// The fleet's fake push service listens on one port of hera's loopback, which
+// the gateway's own code fixes (gateway/agent_inbox/devfleet/fakepush.py,
+// PORT): every subscription it issues names it, so a run cannot move it.
+export const PUSH_PORT = 7446;
+const PUSH_WAIT_MS = 30_000;
+// The file of the run's VAPID key, and the address that a push service is
+// told (C7.10): the development gateway reads the first from its state
+// directory, one line, mode 0600, and the second from gateway.toml.
+const VAPID_FILE = "vapid-key";
+export const PUSH_CONTACT = "mailto:inbox-e2e@example.invalid";
+
+// Whether the port can be bound on 127.0.0.1 now: bound and let go at once.
+function portIsFree(port: number): Promise<boolean> {
+  return new Promise((found, failed) => {
+    const probe = createServer();
+    probe.once("error", (error) => {
+      if (Reflect.get(error, "code") === "EADDRINUSE") found(false);
+      else failed(error);
+    });
+    probe.listen(port, "127.0.0.1", () => { probe.close(() => { found(true); }); });
+  });
+}
+
+// A new VAPID key for the run's gateway, as `vapid new` prints one, written
+// as the development gateway reads it: the one line of standard output in
+// `<stateDir>/vapid-key`, mode 0600. A command that fails, or that prints no
+// one line, is thrown with what it printed on standard error, which names no key.
+export function writeVapidKey(stateDir: string): void {
+  const made = runInbox(stateDir, ["vapid", "new"]);
+  const lines = made.stdout.split("\n");
+  if (made.status !== 0 || lines.length !== 2 || lines[0] === "" || lines[1] !== "")
+    throw new Error("vapid new did not print one key (status " + String(made.status) + "); it said:\n" + made.stderr);
+  writeFileSync(join(stateDir, VAPID_FILE), made.stdout, { mode: 0o600 });
+}
+
+// The fleet's fake push service, `dev-fleet push`, left running: its process
+// id, once it answers on its port. It fails aloud, and nothing of it is left
+// running: where the port is taken already, by another run's fake or by
+// anything else, which this run then neither uses nor stops; where the
+// process ends; and where it does not answer within 30 s. What is asked of
+// it to see that it answers is a GET, which its one route refuses and its
+// record does not hold.
+export async function startPush(stateDir: string): Promise<number> {
+  if (!(await portIsFree(PUSH_PORT)))
+    throw new Error("the fake push service needs port " + String(PUSH_PORT) + " of 127.0.0.1, which is taken: another run's fake, or another process, holds it. Nothing was stopped.");
+  const push = leftRunning(stateDir, ["dev-fleet", "push"], PUSH_OUTPUT);
+  running.push = push;
+  const until = Date.now() + PUSH_WAIT_MS;
+  let last = "it never answered";
+  while (Date.now() < until && !ended(push)) {
+    try {
+      const answer = await fetch("http://127.0.0.1:" + String(PUSH_PORT) + "/push/none", { signal: AbortSignal.timeout(5_000) });
+      if (answer.status === 405 && !ended(push) && push.pid !== undefined) return push.pid;
+      last = "GET /push/none answered " + String(answer.status);
+    } catch (error) {
+      last = String(error);
+    }
+    await sleep(100);
+  }
+  const why = ended(push) ? ": it ended" : " within 30 s";
+  await stopPush();
+  throw new Error("the fake push service did not answer on port " + String(PUSH_PORT) + why + " (" + last + ")\n" + tail(stateDir, PUSH_OUTPUT, 20));
+}
+
+// The fake push service stopped, where this process started one.
+export async function stopPush(): Promise<void> {
+  const push = running.push;
+  running.push = null;
+  await stop(push);
+}
+
 // SIGTERM, then SIGKILL after 10 s. A process that a test left stopped takes
 // no signal until it continues, so it is continued first.
 async function stop(child: ChildProcess | null): Promise<void> {
@@ -226,8 +301,8 @@ async function stopLoop(pid: number, stateDir: string): Promise<void> {
   }
 }
 
-// The run's processes stopped: serve and the fleet's loop, then the fleet's
-// own tmux server. The loop is the setup's own child and, where a test
+// The run's processes stopped: serve, the fake push service and the fleet's
+// loop, then the fleet's own tmux server. The loop is the setup's own child and, where a test
 // started the fleet again, the one that the run's file names since
 // (`loopPid`, which the teardown reads from the file as it stands then).
 // The fleet is brought down whatever became of the stops before it, each of
@@ -240,7 +315,7 @@ export async function stopGateway(stateDir: string, fleet: boolean, loopPid: num
   const own = running.fleetLoop;
   let stopFailed = "";
   try {
-    const stops = await Promise.allSettled([stop(running.serve), stop(own), own?.pid === loopPid ? undefined : stopLoop(loopPid, stateDir)]);
+    const stops = await Promise.allSettled([stop(running.serve), stopPush(), stop(own), own?.pid === loopPid ? undefined : stopLoop(loopPid, stateDir)]);
     for (const one of stops) {
       if (one.status !== "rejected") continue;
       stopFailed = "\nand, before it, a process of the run could not be stopped: " + String(one.reason);

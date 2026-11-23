@@ -465,9 +465,10 @@ const FILTER_SELECTS = 4;
 // The engine's reports for the filter's selects, the filter drawn `drawings`
 // times, taken out of the guard: in WebKit (`engine`, a test's `browserName`)
 // exactly those, each with the engine's own line in the console, and in
-// Chromium none. Any other report stays, and fails the test.
-export async function takeSelectReports(guard: Guard, engine: string, drawings: number): Promise<void> {
-  const reports = engine === "webkit" ? Array.from({ length: FILTER_SELECTS * drawings }, () => SELECT_REPORT) : [];
+// Chromium none. Any other report stays, and fails the test. A screen that
+// draws another number of selects than the filter's four names it (`selects`).
+export async function takeSelectReports(guard: Guard, engine: string, drawings: number, selects: number = FILTER_SELECTS): Promise<void> {
+  const reports = engine === "webkit" ? Array.from({ length: selects * drawings }, () => SELECT_REPORT) : [];
   expect(await takeViolations(guard, reports), "the engine's own line for each report").toHaveLength(reports.length);
 }
 

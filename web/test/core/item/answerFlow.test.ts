@@ -33,6 +33,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import { optionFor } from "../../../src/core/app/keyMap";
 import { digestOfItem } from "../../../src/core/digest";
+import { historyActions } from "../../../src/core/history/days";
 import { answerBar } from "../../../src/core/item/answerBar";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
 import { AnswerFlow, stripTitle } from "../../../src/core/item/answerFlow";
@@ -1661,7 +1662,9 @@ describe("DeclaredShapesContractTests.swift", () => {
 
   // The withdrawal reaches the flow as the hold's end and as the item's
   // snapshot, in either order: the strip reads the one line either way. The
-  // Swift's last lines, on the history's actions, are the history's own.
+  // Swift's last lines, on the withdrawn card in the history, are held on the
+  // card as hera serves it after the withdrawal, where the Swift reads the
+  // card its manifest holds withdrawn.
   it("aCardAnsweredInThePaneDuringTheHoldDropsTheAnswer", async () => {
     for (const holdFirst of [true, false]) {
       const w = await world();
@@ -1677,6 +1680,7 @@ describe("DeclaredShapesContractTests.swift", () => {
       expect(sending(w)).toEqual([]);
       expect(w.flow.strip.get()).toMatchObject({ text: NOT_SENT, undoable: false, tone: "neutral" });
       expect(bar(w, stored, read)).toEqual({ type: "resolved", line: "Answered in the pane" });
+      expect(historyActions(stored)).toEqual([]);
       // The hold's own time brings nothing more: nothing of the tap is typed.
       await w.clock.advance(3000);
       w.flow.itemsChanged([stored], syncedAfter(w, 0));

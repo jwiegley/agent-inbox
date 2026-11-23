@@ -1,8 +1,9 @@
-// Settings' block for this device (the design, 5.4 and section 8): its id,
-// its key's fingerprint, what the browser says of its storage, and the build.
-// It is a card (the look-and-feel addendum, 4.3), since it stands alone: its
-// heading in the label style, and each row a label over its value in the mono
-// face.
+// The block for this device (the design, 5.4 and section 8): its id, its
+// key's fingerprint, what the browser says of its storage, and the build.
+// Health draws it at its foot; Settings keeps the storage line alone, in its
+// own screen. It is a card (the look-and-feel addendum, 4.3), since it
+// stands alone: its heading in the label style, and each row a label over
+// its value in the mono face.
 import type { InboxApp } from "../../core/app/inboxApp";
 import * as L from "../../core/lines";
 import { signalOf } from "../cells";

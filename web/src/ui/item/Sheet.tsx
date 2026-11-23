@@ -32,8 +32,10 @@ import type { ComponentChildren, VNode } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { SheetShell } from "../look/SheetShell";
 
-// The sheets of an item, and a chat's confirmation, each by the word the shell's `data-sheet` carries.
-export type SheetKind = "reply" | "no-then-chat" | "condition" | "more-options" | "drop" | "confirm";
+// The sheets of an item, a chat's confirmation, and the two that stand over
+// the app whatever screen is in front, the key map's and the command palette
+// (ui/keys/), each by the word the shell's `data-sheet` carries.
+export type SheetKind = "reply" | "no-then-chat" | "condition" | "more-options" | "drop" | "confirm" | "keys" | "palette";
 
 export interface SheetProps {
   kind: SheetKind;

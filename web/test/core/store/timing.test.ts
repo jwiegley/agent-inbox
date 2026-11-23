@@ -14,7 +14,10 @@
 // false. Each test takes a database of its own from a new IDBFactory.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { todayLine } from "../../../src/core/history/days";
+import { fullSwipeTripped } from "../../../src/core/lines";
 import type { AnswerPath } from "../../../src/core/net/endpoints";
+import { fullSwipeTripLine } from "../../../src/core/settings/rules";
 import { committed, openDb, requested } from "../../../src/core/store/db";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
 import type { Settings } from "../../../src/core/store/settings";
@@ -22,6 +25,7 @@ import { TIMING_MAX_AGE_MS, TIMING_OUTCOMES, TimingLog, UnknownOutcome, readTimi
 import type { TimingOutcome, TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
 import { decodeEvent } from "../../../src/core/wire/events";
+import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
@@ -648,10 +652,12 @@ describe("today's answer times", () => {
   // At every quarter hour of four days and the millisecond before it, a
   // record counts for today exactly when its opening is inside the local
   // day. The days include one of 25 hours, one of 23, and a zone at UTC+5:30.
-  // The Swift asks History.todayLine whether an item that left the stream
-  // then counts; the history is a later plan's, so each day is given here by
-  // its two ends, written out.
+  // As the Swift does, the history's `todayLine` is asked whether an item
+  // that left the stream then counts (history/days.ts); and each day is given
+  // here by its two ends besides, written out, which the history's answer
+  // must agree with.
   it("todayIsTheDayTheHistoryCounts", async () => {
+    const answered = decodeItem(parseJson(fixture("answered")));
     const cases: { zone: string; now: string; hours: number; from: string; to: string }[] = [
       { zone: ZONE, now: "2026-11-07T22:20:05.000Z", hours: 24, from: "2026-11-07T08:00:00.000Z", to: "2026-11-08T08:00:00.000Z" },
       // The clocks go back at 02:00,
@@ -673,7 +679,10 @@ describe("today's answer times", () => {
           await setClock(moment);
           await answer(days, poll(), marker);
           recorded += 1;
-          if (moment >= at(one.from) && moment < at(one.to)) counted.add(marker);
+          const left: Item = { ...answered, reason: { code: "answered", text: "answered", at: formatWireTime(moment) } };
+          const counts = todayLine([left], [], now, one.zone).startsWith("Today: 1 handled");
+          expect(counts, label + ": the history's day at " + formatWireTime(moment)).toBe(moment >= at(one.from) && moment < at(one.to));
+          if (counts) counted.add(marker);
         }
       }
       const durations = await days.todayAnswerDurationsMs(now, one.zone);
@@ -868,7 +877,8 @@ describe("the store timing as the database sees it", () => {
 });
 
 describe("the full-swipe rule", () => {
-  // Its last line, the settings' line of a trip, is the plan's that builds the settings screen.
+  // Its last line is the settings' line of a trip, the lines' member; and that
+  // member is what Settings' rule gives of a trip kept with its counts (settings/rules.ts).
   it("aRecordedTripKeepsAutomaticOff", () => {
     const tripped: Settings = { ...DEFAULT_SETTINGS, full_swipe: "automatic", full_swipe_tripped_at: formatWireTime(T0) };
     expect(fullSwipeEnabled(tripped, [])).toBe(false);
@@ -877,6 +887,8 @@ describe("the full-swipe rule", () => {
     expect(fullSwipeEnabled(DEFAULT_SETTINGS, answers(50, 2))).toBe(false);
     expect(fullSwipeEnabled({ ...tripped, full_swipe: "on" }, answers(50, 50))).toBe(true);
     expect(fullSwipeEnabled(swipe("off"), [])).toBe(false);
+    expect(fullSwipeTripped(2, 60)).toBe("Full swipe turned off: 2 of 60 corrected");
+    expect(fullSwipeTripLine({ ...tripped, full_swipe_trip_corrected: 2, full_swipe_trip_answers: 60 })).toBe("Full swipe turned off: 2 of 60 corrected");
   });
 
   it("automaticJudgesFromFiftyAnswersAndMoreThanTwoPercent", () => {

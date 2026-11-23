@@ -555,6 +555,15 @@ export function withheldForm(item: Item): Item {
   return copy;
 }
 
+// The form in which a list keeps an item it was handed and did not fetch
+// whole for John to read: a Positron item that came with its text, in its
+// withheld form, as a copy; any other, as it is. hera serves a Positron
+// item withheld wherever it serves a list, so this changes nothing of what
+// she sends today: it is the client's own side of C1.6, failing closed.
+export function keptForm(item: Item): Item {
+  return item.positron && !item.withheld ? withheldForm(item) : item;
+}
+
 // True for a router card, whose id is qna: (C0.5); a multi-question form uses its first tab's id.
 export function isRouterCard(item: Item): boolean {
   return item.id.startsWith("qna:");

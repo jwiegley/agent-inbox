@@ -1,0 +1,778 @@
+// The read history as its screen holds it (S5.4; the design, 7.3; C3.2,
+// C3.3, C3.4): hera's pages of the items that left the stream, kept in
+// memory; what leaves the stream while the page is open, joined with no
+// read; the day's line and the reconciliation's footer; the search of hera
+// and the words John typed for it; Recently Answered; Mark unread and
+// `D-n undo`; and, last in this file, the stillness of the rows a screen
+// draws of it. What HistoryView.swift decided, carried: which items are
+// shown, when they are read again, and the search's pause. The native view
+// read its own store; the page keeps no history (7.3), so the store's read
+// is hera's pages here.
+//
+// Everything is memory only. The model is handed no database: the items,
+// the search's results and the words John typed live here and nowhere else,
+// the words besides in the signed request's query. `forget()` drops all of
+// it at every purge and at the session's close, and a reply is kept only in
+// the epoch its read began in.
+//
+// The pages. A showing reads the first page of 100 when nothing has been
+// read since the last purge, when nothing is held, or when the last read
+// began 60 s ago or more, and goes on by the cursor while the page's last
+// readable item still left the stream today and fewer than five pages have
+// been read; `more()` reads the page after. There is one read of the pages
+// at a time. Items are held by id, and of two snapshots of one item the
+// greater `rev` stays. An element of a page that cannot be read is counted,
+// never shown.
+//
+// What left the stream. Each change's snapshots are handed to `departed`:
+// one out of the stream that carries a reason joins the held items at once,
+// and any other leaves them, as an item marked unread does once its hold is
+// applied.
+//
+// The day's line counts the held items that left the stream today, with the
+// median of what the device's own log says today's answers took. It is null
+// until the pages read reach before today's start, or the last page had no
+// page after it: a count of half a day is not shown. It is of the pages,
+// whatever is shown: a search or a filter is not the day John handled.
+//
+// The search. The text in the field is the model's. A blank text ends the
+// search; any other is being asked for from the moment it is typed, and
+// 400 ms after the last text typed hera is asked for its words. Words typed
+// again, with other blanks around them, are asked for again in the same
+// way, and what their search came to stands until hera answers. A call is
+// given no signal, so a search John has typed past is let end, and its
+// answer changes nothing: it is another query's (search.ts), or, of the
+// same words, an earlier ask's, once a later one is out. While a search is
+// on, the days are those of its results, each item once, and none while it
+// is asked for or did not come.
+//
+// What a failed call means is read in one place, the answer flow's `call`,
+// which this model is handed: it takes no client and catches no error of
+// one. For a read of the pages:
+// - accepted: the page, kept, and the line of a read that failed taken away.
+// - refused, hera's own refusal: its `error.reason` as it stands. One of 429
+//   that names a wait is asked again once, when the wait is over, while the
+//   screen is still shown.
+// - refused by something between the page and hera, lost, or answered in a
+//   form this build cannot read: the connection's line, `offlineLine()`.
+// - unsent, or dropped because the pairing ended: nothing is kept, no line
+//   is shown, and no read follows it.
+// A search's page is read the same way, by `searchLine` (search.ts), into
+// the search's own state, but for a call that was never sent: a search
+// ends with `Search failed.` then, having no other end to draw. None is asked again by itself: a first page that
+// did not come is asked for when John types its words again, and a later
+// one at the next `more()`.
+//
+// While hera cannot be heard (`offline()`), no page is asked for: with
+// nothing held the line says so, and with rows the rows stay under the
+// connection's line. That line follows the connection at the moment it
+// changes: the session tells the model (`connectionChanged`), which
+// publishes its view and reads nothing. Nor is a page asked for by a
+// showing while the page may show no text (`mayRead()` false: it is hidden,
+// or idle past its purge, and nobody is there to read hera's rows). The read
+// such a showing owed, and one that got no answer, is made at the next
+// `refresh()` that finds hera heard, the page allowed to show text and the
+// screen still shown: at John's return, at a change that carries a health,
+// or at the minute's tick. `more()` is John's own act, and asks whatever
+// `mayRead()` says.
+import type { AnswerFlow, CallResult, FlowResult } from "../item/answerFlow";
+import * as L from "../lines";
+import { history } from "../net/endpoints";
+import { Cell } from "../observe";
+import { RowStillness } from "../stream/stillness";
+import type { PlacedRow, RowPress } from "../stream/stillness";
+import type { Health } from "../wire/health";
+import type { HistoryResponse } from "../wire/history";
+import { keptForm } from "../wire/item";
+import type { Item } from "../wire/item";
+import { isHerasOwn } from "../wire/refusal";
+import { parseWireTime } from "../wire/time";
+import { dayStartMs, historyActions, historyDays, recentlyAnswered, todayLine } from "./days";
+import type { HistoryAction, HistoryDay } from "./days";
+import { SEARCH_DEBOUNCE_MS, SEARCH_LIMIT, hasNothing, phaseFor, searchAsking, searchLine, trimmedQuery } from "./search";
+import type { HistorySearch, SearchPhase } from "./search";
+
+// How many items a page of the history asks hera for (C3.2's default).
+export const HISTORY_PAGE = 100;
+// How long after the last read began a showing reads the pages again.
+export const HISTORY_REREAD_MS = 60_000;
+// The most pages one showing reads by itself: half of what hera serves a device in a minute (C3.2).
+export const HISTORY_PAGES_AT_ONCE = 5;
+
+// The status of the refusal that may name a wait, its `retry_after_s`.
+const TOO_MANY_REQUESTS = 429;
+
+// What the screen draws. A view is set whole, once for each change, and one
+// that was read stays what it was.
+export interface HistoryView {
+  // The items shown, by the local day they left the stream on, newest first:
+  // the held pages', or a search's results, and under Recently Answered
+  // those of them that John answered himself. Each item is listed once.
+  days: HistoryDay[];
+  // The day so far, of the held pages; null until they reach before today's start.
+  today: string | null;
+  // The day's reconciliation of Discord pages against the app's items; null while the health has none.
+  footer: string | null;
+  // Why the pages are not hera's newest: the connection's line while hera
+  // cannot be heard, or the line of the last read that failed; null else.
+  line: string | null;
+  // A page of the history, or a later page of a search, is on its way.
+  loading: boolean;
+  // hera has a page after those shown, which `more()` asks for.
+  hasMore: boolean;
+  // Recently Answered is on.
+  recent: boolean;
+  // How the search of the text in the field stands; null while it holds nothing to search for.
+  search: SearchPhase | null;
+  // The text in the search field, as John typed it.
+  typed: string;
+  // How many items of the pages as last read could not be read: rows that are missing from `days`.
+  unreadable: number;
+}
+
+// What the model is handed.
+// - call: the answer flow's `call`, through which every read goes.
+// - flow: the answer flow, whose `write` makes Mark unread and `D-n undo`.
+// - timing: what today's answers took, by the device's own log, for the
+//   median of the day's line (`TimingLog.todayAnswerDurationsMs`).
+// - corrected: the session's way of noting that John corrected his answer
+//   to an item, which is what a decision undone is (S5.6).
+// - health: the health as last served, null before any.
+// - offline: whether hera cannot be heard now.
+// - mayRead: whether the page may show text now, and so ask hera for rows
+//   by itself: not while it is hidden, nor from an idle purge until John's
+//   next input.
+// - offlineLine: the connection's line (C11.7), for a call that got no
+//   answer that could be read.
+// - now: the device's clock, in milliseconds.
+// - sleep: the page's sleep, which waits out the search's pause and a 429's
+//   wait, and rejects when its signal aborts.
+// - timeZone: the zone the days are drawn in.
+// - onFault: handed what a listener of `view` or a dep throws, so that none
+//   stops a read's keeping, a change or a purge.
+export interface HistoryDeps {
+  call: AnswerFlow["call"];
+  flow: Pick<AnswerFlow, "write">;
+  timing: { todayAnswerDurationsMs(nowMs: number, timeZone: string): Promise<number[]> };
+  corrected: (itemId: string) => Promise<void>;
+  health: () => Health | null;
+  offline: () => boolean;
+  mayRead: () => boolean;
+  offlineLine: () => string;
+  now: () => number;
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  timeZone: string;
+  onFault?: (error: unknown) => void;
+}
+
+// A call that came to an answer the model reads as a failure, and shows a line for.
+type Failed = Exclude<CallResult<never>, { type: "accepted" | "unsent" | "dropped" }>;
+
+// The view of a model that holds nothing.
+const NOTHING: HistoryView = { days: [], today: null, footer: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "",
+  unreadable: 0 };
+
+// What a write resolves to for an item that does not offer it: nothing was sent, and there is no line to show.
+const NOT_OFFERED: FlowResult = { type: "refused", line: "" };
+
+// `items` with each item once: of two snapshots of one item, the one of the greater `rev`.
+function eachOnce(items: readonly Item[]): Item[] {
+  const byId = new Map<string, Item>();
+  for (const item of items) {
+    const kept = byId.get(item.id);
+    if (kept === undefined || item.rev > kept.rev) byId.set(item.id, item);
+  }
+  return [...byId.values()];
+}
+
+// Whether two lists of durations hold the same numbers in the same order.
+function sameDurations(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((duration, index) => duration === b[index]);
+}
+
+export class HistoryModel {
+  // What the screen draws. Only this model sets it.
+  readonly view: Cell<HistoryView> = new Cell(NOTHING);
+
+  readonly #deps: HistoryDeps;
+  // The History's screen is shown.
+  #shown = false;
+  // Counts the purges (`forget()`). A reply is kept only while this is what it was when its read began.
+  #epoch = 0;
+  // The items held, by id: hera's pages', and what left the stream since.
+  readonly #held = new Map<string, Item>();
+  // Each item that left the held items while a read of the pages was on its
+  // way, with the `rev` it left at: a page asked before it left does not
+  // bring it back. Emptied when that read has ended.
+  readonly #left = new Map<string, number>();
+  // How many elements of the pages as last read could not be read.
+  #unreadable = 0;
+  // The cursor of the page after the last one read; null when that was the last page, and before any read.
+  #next: string | null = null;
+  // The last page read had no page after it.
+  #ended = false;
+  // When the last readable item of the pages read left the stream; null when they held none, and before any read.
+  #reachedMs: number | null = null;
+  // The device's clock when the last read from the first page began; null before the first one and after a purge.
+  #lastReadBeganMs: number | null = null;
+  // The read of the pages on its way; null when none is.
+  #reading: Promise<void> | null = null;
+  // How many pages are on their way.
+  #onTheirWay = 0;
+  // The line of the last read of the pages that failed; null after one that was kept.
+  #readLine: string | null = null;
+  // A showing's read was not made, hera being unheard or the page allowed
+  // no text, or got no answer: `refresh()` makes it once hera is heard and
+  // the page may show text.
+  #owed = false;
+  // Ends the wait of a read hera refused with a 429; null when none waits.
+  #paced: AbortController | null = null;
+  // The text in the search field, as John typed it.
+  #typed = "";
+  // The search of the words in the field; null while it holds none.
+  #search: HistorySearch | null = null;
+  // Ends the pause before the search of the words in the field is asked for; null when none runs.
+  #pause: AbortController | null = null;
+  // Counts the asks for a search's first page. Its reply is taken only while no later one is out.
+  #firstAsks = 0;
+  // The search whose later page did not come and is on its way again; null
+  // when none is. It is never a search other than the one in `#search`.
+  #again: HistorySearch | null = null;
+  // Recently Answered is on.
+  #recent = false;
+  // What today's answers took, as the device's log last gave it.
+  #durations: readonly number[] = [];
+
+  // It takes no database: the history is memory only (the design, 7.3).
+  constructor(deps: HistoryDeps) {
+    this.#deps = deps;
+  }
+
+  // The screen.
+
+  // The History's screen is shown: the day's median is read from the
+  // device's log, and the pages are read when a read is due, as the head of
+  // this file has it. It returns once both have ended; a showing that meets
+  // a read on its way waits for that one.
+  async show(): Promise<void> {
+    this.#shown = true;
+    await Promise.all([this.#readDurations(), this.#readDue()]);
+  }
+
+  // The screen went: the search and its words go, and so do the pause before
+  // it is asked for and the wait of a refused read. The pages stay.
+  hide(): void {
+    this.#shown = false;
+    this.#paced?.abort();
+    this.#paced = null;
+    this.#endSearch();
+    this.#typed = "";
+    this.#publish();
+  }
+
+  // Each change's snapshots: one out of the stream that carries a reason
+  // joins the held items at once, with no read, a Positron item in its
+  // withheld form (C1.6); any other leaves them, as an item marked unread
+  // does, and one in the stream that was never held changes nothing. A
+  // snapshot older than the one held is passed over. A search's results
+  // follow in their own way (`HistorySearch.departed`): a row of a search
+  // whose item is back in its run goes, as the pages' row does.
+  departed(snapshots: readonly Item[]): void {
+    let changed = this.#search?.departed(snapshots) ?? false, joined = false;
+    for (const snapshot of snapshots) {
+      const held = this.#held.get(snapshot.id);
+      if (held !== undefined && snapshot.rev < held.rev) continue;
+      if (snapshot.stream === null && snapshot.reason !== null) {
+        this.#held.set(snapshot.id, keptForm(snapshot));
+        changed = joined = true;
+        continue;
+      }
+      if (this.#reading !== null) this.#left.set(snapshot.id, snapshot.rev);
+      if (held === undefined) continue;
+      this.#held.delete(snapshot.id);
+      changed = true;
+    }
+    if (!changed) return;
+    this.#publish();
+    // An answer John just gave may have its time in the log by now.
+    if (joined) void this.#readDurations();
+  }
+
+  // The text in the search field is `text`, which is kept here and nowhere
+  // else. A blank text ends the search. Any other is being asked for at
+  // once, and hera is asked for its words 400 ms after the last text typed,
+  // whatever it changed. The same words typed again, with other blanks
+  // around them, are therefore asked for again, and their search stands
+  // with what it has, a failure's line too, until hera answers
+  // (`searchAsking`).
+  typed(text: string): void {
+    const query = trimmedQuery(text);
+    this.#typed = text;
+    if (query === "") this.#endSearch();
+    else {
+      this.#pause?.abort();
+      const pause = new AbortController();
+      this.#pause = pause;
+      this.#search = searchAsking(query, this.#search);
+      if (this.#again !== this.#search) this.#again = null;
+      void this.#askAfterPause(query, pause.signal);
+    }
+    this.#publish();
+  }
+
+  // Recently Answered is turned on or off: the list then shows John's own answers of whatever it would show.
+  setRecent(on: boolean): void {
+    this.#recent = on;
+    this.#publish();
+  }
+
+  // Asks for the page after those shown: while a search is on, its next
+  // page, when it has one and none is on its way, and the page that did not
+  // come once more when one failed, so that `hasMore` is never a page that
+  // nothing asks for; else the next page of the history, while hera is
+  // heard and no read is on its way.
+  async more(): Promise<void> {
+    if (trimmedQuery(this.#typed) !== "") {
+      const search = this.#search;
+      if (search === null) return;
+      const next = search.askForNextPage(), cursor = next ?? this.#failedPage(search);
+      if (cursor === null) return;
+      if (next === null) this.#again = search;
+      this.#publish();
+      await this.#askSearch(search.query, cursor, next === null ? search : null);
+      return;
+    }
+    if (this.#reading !== null || this.#next === null || this.#deps.offline()) return;
+    await this.#read(this.#next, 1, false);
+  }
+
+  // The clock moved a minute on, the health changed, or the page may show
+  // text again: the days are titled and the lines composed anew, the day's
+  // median is read again, and the read a showing owed is made, as the head
+  // of this file has it: only while hera is heard and the page may show text.
+  refresh(): void {
+    this.#publish();
+    void this.#readDurations();
+    if (this.#shown && this.#owed && this.#reading === null && !this.#deps.offline() && this.#deps.mayRead()) void this.#read(null, HISTORY_PAGES_AT_ONCE, false);
+  }
+
+  // hera is heard no longer, or heard anew: the view is published, so that
+  // the connection's line stands, or goes, at that moment. Nothing is read:
+  // no page, and none of the day's times. The read a showing owed stays owed
+  // until the next `refresh()`.
+  connectionChanged(): void {
+    this.#publish();
+  }
+
+  // Drops everything held, at once and with nothing awaited: the items, the
+  // cursor, the lines, the search and the words typed for it, the median's
+  // times, the pause of a search and the wait of a refused read. The session
+  // calls it at every purge and at its close. Recently Answered stays as
+  // John set it, and a screen that is still shown is read again at the next
+  // `refresh()` while the page may show text. A read that is on its way
+  // keeps nothing when it arrives.
+  //
+  // The model's own fields go first and the view is set after them, guarded:
+  // a listener that throws stops nothing of it.
+  forget(): void {
+    this.#epoch += 1;
+    this.#paced?.abort();
+    this.#paced = null;
+    this.#endSearch();
+    this.#typed = "";
+    this.#held.clear();
+    this.#left.clear();
+    this.#unreadable = 0;
+    this.#next = null;
+    this.#ended = false;
+    this.#reachedMs = null;
+    this.#lastReadBeganMs = null;
+    this.#onTheirWay = 0;
+    this.#readLine = null;
+    this.#durations = [];
+    this.#owed = this.#shown;
+    this.#publish();
+  }
+
+  // The writes.
+
+  // Mark unread of `item`, an item the history shows: through the flow, held
+  // with its line and its Undo as every write is (C3.3). An item that does
+  // not offer it sends nothing.
+  async markUnread(item: Item): Promise<FlowResult> {
+    if (!historyActions(item).some((action) => action.type === "markUnread")) return NOT_OFFERED;
+    return this.#deps.flow.write({ type: "unread", item }, null);
+  }
+
+  // `D-n undo` of the decision that the answer to `item` led to, once John
+  // has confirmed it: through the flow, held with its line and its Undo
+  // (C3.4). Once hera holds it, it counts as a correction of John's answer
+  // to the item (S5.6). An item that does not offer it sends nothing.
+  async undoDecision(item: Item): Promise<FlowResult> {
+    const undo = historyActions(item).find((action) => action.type === "undoDecision");
+    if (undo === undefined || undo.type !== "undoDecision") return NOT_OFFERED;
+    const result = await this.#deps.flow.write({ type: "undoDecision", itemId: item.id, steward: undo.steward, decision: undo.decision }, null);
+    if (result.type === "held") await this.#deps.corrected(item.id).catch((error: unknown) => this.#fault(error));
+    return result;
+  }
+
+  // What is drawn.
+
+  // Hands `error` on. What `onFault` throws in turn has nowhere further to go.
+  #fault(error: unknown): void {
+    try {
+      this.#deps.onFault?.(error);
+    } catch {
+      // Nothing is left to tell.
+    }
+  }
+
+  // Sets the view from what is held now. What a listener throws, and what
+  // composing the view throws, is handed to `onFault`: whoever changed the
+  // model goes on.
+  #publish(): void {
+    try {
+      this.view.set(this.#composed());
+    } catch (error) {
+      this.#fault(error);
+    }
+  }
+
+  // The view of what is held now, at the device's clock.
+  #composed(): HistoryView {
+    const nowMs = this.#deps.now(), zone = this.#deps.timeZone, held = [...this.#held.values()];
+    const search = phaseFor(this.#search, this.#typed);
+    const listed = search === null ? held : search.type === "found" ? eachOnce(search.results.items) : [];
+    const whole = this.#ended || (this.#reachedMs !== null && this.#reachedMs < dayStartMs(nowMs, zone));
+    const told = this.#deps.health()?.reconciliation ?? null;
+    const unheard = this.#deps.offline() ? (held.length === 0 ? L.nothingToShowWhileUnreachable : this.#deps.offlineLine()) : null;
+    return {
+      days: historyDays(this.#recent ? recentlyAnswered(listed) : listed, nowMs, zone),
+      today: whole ? todayLine(held, this.#durations, nowMs, zone) : null,
+      footer: told === null ? null : L.reconciliation(told.discord_pages, told.app_items, told.missed_menus),
+      line: unheard ?? this.#readLine,
+      loading: this.#onTheirWay > 0 || (search?.type === "found" && search.results.paging) || this.#again !== null,
+      hasMore: search === null ? this.#next !== null : search.type === "found" && search.results.next !== null,
+      recent: this.#recent,
+      search,
+      typed: this.#typed,
+      unreadable: this.#unreadable,
+    };
+  }
+
+  // Reads what today's answers took from the device's log, and draws the
+  // day's line anew when the times changed. A log that cannot be read gives
+  // the line no median. Times read before a purge are kept of nothing.
+  async #readDurations(): Promise<void> {
+    const epoch = this.#epoch;
+    let durations: readonly number[] = [];
+    try {
+      durations = await this.#deps.timing.todayAnswerDurationsMs(this.#deps.now(), this.#deps.timeZone);
+    } catch {
+      // No median.
+    }
+    if (this.#epoch !== epoch || sameDurations(durations, this.#durations)) return;
+    this.#durations = durations;
+    this.#publish();
+  }
+
+  // The pages.
+
+  // A showing's read, when one is due: nothing has been read since the last
+  // purge, nothing is held, a read is owed, 60 s have passed since the last
+  // one began, or the clock was set back behind it. While hera cannot be
+  // heard, or the page may show no text, no page is asked for, and the read
+  // is owed. A showing that meets a read on its way waits for it and asks
+  // for no other, unless a purge came meanwhile.
+  async #readDue(): Promise<void> {
+    const reading = this.#reading;
+    if (reading !== null) {
+      const epoch = this.#epoch;
+      await reading;
+      if (this.#epoch === epoch || this.#reading !== null) return;
+    }
+    if (this.#deps.offline() || !this.#deps.mayRead()) {
+      this.#owed = true;
+      this.#publish();
+      return;
+    }
+    const since = this.#lastReadBeganMs === null ? null : this.#deps.now() - this.#lastReadBeganMs;
+    if (this.#held.size === 0 || this.#owed || since === null || since < 0 || since >= HISTORY_REREAD_MS) await this.#read(null, HISTORY_PAGES_AT_ONCE, false);
+    else this.#publish();
+  }
+
+  // Reads the pages from the one after `from`, the first for null, `most`
+  // pages at most; `again` says that the first of them is asked a second
+  // time, after a 429's wait. It is the one read of the pages on its way
+  // until it has ended, and never rejects, whatever a dep throws: the fault
+  // is handed on, and the next read finds none on its way.
+  #read(from: string | null, most: number, again: boolean): Promise<void> {
+    const reading = this.#readPages(from, most, again).catch((error: unknown) => this.#fault(error)).finally(() => {
+      if (this.#reading !== reading) return;
+      this.#reading = null;
+      this.#left.clear();
+    });
+    this.#reading = reading;
+    return reading;
+  }
+
+  // Page after page, as `#read` describes it: on by each page's cursor while
+  // that page says so (`#readPage`), the screen is still shown, and no purge
+  // has come. A read from the first page is the one a showing's 60 s count
+  // from, and the one a showing owed.
+  async #readPages(from: string | null, most: number, again: boolean): Promise<void> {
+    const epoch = this.#epoch;
+    if (from === null) {
+      this.#lastReadBeganMs = this.#deps.now();
+      this.#owed = false;
+    }
+    let cursor = from;
+    for (let read = 0; read < most; read += 1) {
+      const next = await this.#readPage(cursor, most - read, again && read === 0);
+      if (next === null || this.#epoch !== epoch || !this.#shown) return;
+      cursor = next;
+    }
+  }
+
+  // One `GET /v1/history`, the page after `cursor`, read as the head of this
+  // file has it. Its reply is kept only in the epoch the read began in. It
+  // answers the cursor to go on with: the page's own, when the page was
+  // kept and its last readable item still left the stream today; null
+  // otherwise. `left` is how many pages the read may still ask for, this
+  // one among them, which a 429's wait hands to the read that follows it.
+  async #readPage(cursor: string | null, left: number, again: boolean): Promise<string | null> {
+    const epoch = this.#epoch;
+    this.#onTheirWay += 1;
+    this.#publish();
+    let reply: CallResult<HistoryResponse>;
+    try {
+      reply = await this.#deps.call(() => history(cursor === null ? { limit: HISTORY_PAGE } : { limit: HISTORY_PAGE, cursor }));
+    } finally {
+      // A purge has set the count to nothing already.
+      if (this.#epoch === epoch) this.#onTheirWay -= 1;
+    }
+    if (this.#epoch !== epoch) return null;
+    let next: string | null = null;
+    if (reply.type === "accepted") next = this.#keep(reply.value, cursor);
+    else if (reply.type !== "unsent" && reply.type !== "dropped") this.#missed(reply, cursor, left, again);
+    this.#publish();
+    return next;
+  }
+
+  // Keeps `page`, the page after `cursor`: its items by id, the greater
+  // `rev` of each, each in the form a list keeps (`keptForm`: a Positron
+  // item never with its text, whatever the page spelt), but none that left
+  // the held items at that `rev` or a later one while the page was on its
+  // way; the count of what could not be read, begun anew at a first page;
+  // and how far the pages now reach. It answers the cursor to go on with, as
+  // `#readPage` describes it.
+  #keep(page: HistoryResponse, cursor: string | null): string | null {
+    const readable = page.items.filter((item): item is Item => item !== null);
+    for (const item of readable) {
+      const held = this.#held.get(item.id), leftAt = this.#left.get(item.id);
+      if ((held === undefined || item.rev >= held.rev) && (leftAt === undefined || item.rev > leftAt)) this.#held.set(item.id, keptForm(item));
+    }
+    this.#unreadable = (cursor === null ? 0 : this.#unreadable) + page.items.length - readable.length;
+    this.#next = page.next_cursor;
+    this.#ended = page.next_cursor === null;
+    this.#readLine = null;
+    const last = readable.at(-1)?.reason ?? null, lastMs = last === null ? null : parseWireTime(last.at);
+    // A first page begins the reach anew; a later page with nothing readable leaves it where it was.
+    if (cursor === null || lastMs !== null) this.#reachedMs = lastMs;
+    const today = lastMs !== null && lastMs >= dayStartMs(this.#deps.now(), this.#deps.timeZone);
+    return today ? page.next_cursor : null;
+  }
+
+  // The page after `cursor` did not come, and `reply` is why: its line shows
+  // until a page is kept. hera's own 429 that names a wait is asked again
+  // once, when the wait is over; a read from the first page that got no
+  // answer is owed.
+  #missed(reply: Failed, cursor: string | null, left: number, again: boolean): void {
+    const herOwn = reply.type === "refused" && isHerasOwn(reply.refusal);
+    this.#readLine = herOwn ? reply.refusal.error.reason : this.#deps.offlineLine();
+    if (reply.type === "lost" && cursor === null) this.#owed = true;
+    const waitS = herOwn && reply.status === TOO_MANY_REQUESTS ? reply.refusal.error.retry_after_s : null;
+    if (waitS !== null && !again) void this.#readAfter(waitS * 1000, cursor, left);
+  }
+
+  // Waits `ms`, the wait hera named, and then asks again for the page after
+  // `cursor`, while the screen is still shown and no purge has come. A read
+  // that is on its way by then is the newer ask, and stands in its place.
+  // The screen that goes ends the wait.
+  async #readAfter(ms: number, cursor: string | null, left: number): Promise<void> {
+    const epoch = this.#epoch, wait = new AbortController();
+    this.#paced?.abort();
+    this.#paced = wait;
+    try {
+      await this.#deps.sleep(ms, wait.signal);
+    } catch (error) {
+      if (!wait.signal.aborted) this.#fault(error);
+      return;
+    }
+    if (this.#paced === wait) this.#paced = null;
+    if (wait.signal.aborted || this.#epoch !== epoch || !this.#shown || this.#reading !== null) return;
+    await this.#read(cursor, left, true);
+  }
+
+  // The search.
+
+  // The search ends: its state goes, and the pause before it is asked for.
+  #endSearch(): void {
+    this.#pause?.abort();
+    this.#pause = null;
+    this.#search = null;
+    this.#again = null;
+  }
+
+  // The cursor of the page of `search` that did not come, when its line
+  // stands and the page is not on its way again; null otherwise. The
+  // search's own state asks for no page after one that failed until one
+  // comes at that cursor (search.ts): this is the ask that lets one come.
+  #failedPage(search: HistorySearch): string | null {
+    const phase = search.phase;
+    if (phase.type !== "found" || phase.results.pageLine === null || this.#again === search) return null;
+    return phase.results.next;
+  }
+
+  // Waits out the search's pause, and then asks hera for the first page of
+  // `query`, unless John typed other words or the screen went meanwhile,
+  // which abort `signal`. It never rejects.
+  async #askAfterPause(query: string, signal: AbortSignal): Promise<void> {
+    try {
+      await this.#deps.sleep(SEARCH_DEBOUNCE_MS, signal);
+    } catch (error) {
+      if (!signal.aborted) this.#fault(error);
+      return;
+    }
+    if (signal.aborted) return;
+    await this.#askSearch(query, null);
+  }
+
+  // One page of `query` from hera, the one after `cursor`, null for the
+  // first; `again` is the search whose page that did not come this asks for
+  // once more, null for any other ask. It ends in the search's state, which
+  // takes it only as the page its own query waits for (search.ts): the
+  // page, or the line that says why there is none. A reply is kept only in
+  // the epoch its call began in; a first page's only while no later ask for
+  // a first page is out, so that an ask that is lost late takes nothing
+  // away that the same words, asked again, have found since; a call that
+  // was never sent ends with the search's own line, as any page that did
+  // not come (`searchLine`); and of one whose pairing has ended nothing is
+  // shown.
+  // Whatever came, the page asked for again is on its way no longer. It
+  // never rejects: a fault is handed on.
+  async #askSearch(query: string, cursor: string | null, again: HistorySearch | null = null): Promise<void> {
+    const epoch = this.#epoch, firstAsk = cursor === null ? (this.#firstAsks += 1) : null;
+    let changed = false;
+    try {
+      const reply = await this.#deps.call(() => history(cursor === null ? { q: query, limit: SEARCH_LIMIT } : { q: query, limit: SEARCH_LIMIT, cursor }));
+      const search = this.#search;
+      if (this.#epoch === epoch && search !== null && (firstAsk === null || firstAsk === this.#firstAsks)) {
+        const line = reply.type === "accepted" ? null : searchLine(reply, () => this.#deps.offlineLine());
+        if (reply.type === "accepted") search.took(reply.value, query, cursor);
+        else if (line !== null) search.missed(line, query, cursor);
+        changed = reply.type === "accepted" || line !== null;
+      }
+    } catch (error) {
+      this.#fault(error);
+    }
+    if (again !== null && this.#again === again) {
+      this.#again = null;
+      changed = true;
+    }
+    if (changed) this.#publish();
+  }
+}
+
+// The stillness of the history's rows (S5.7, as the stream's list keeps it,
+// stream/stillness.ts): a row's control that starts a write, Mark unread,
+// Chat or Undo D-n, takes nothing for a settle time after the row came to
+// the place it stands at. The history's rows come and go at every change,
+// when an item leaves the stream and when one is marked unread, and the
+// rows below move up under the pointer.
+
+// The word of a write a row offers, as the stillness tells one from
+// another: an undo's names its decision, so that the undo of another
+// decision is a write the row did not offer before.
+function writeWord(action: HistoryAction): string {
+  return action.type === "undoDecision" ? action.type + ":" + action.decision : action.type;
+}
+
+// How many lines `view` draws before its days where a search or the pages have something to say first.
+function linesBefore(view: HistoryView): number {
+  const search = view.search;
+  if (search === null) return view.unreadable > 0 ? 1 : 0;
+  if (search.type !== "found") return 1;
+  return (search.results.unreadable > 0 ? 1 : 0) + (hasNothing(search.results) ? 1 : 0);
+}
+
+// The place of each item's row in `view`, counted down the list as it is
+// drawn, and how many places there are in all: the day's line and the
+// list's line, each where there is one; what a search says before its rows
+// (that it is asked for, why it did not come, that items could not be read,
+// that nothing was found), or that items of the pages could not be read;
+// then each day's title and its rows. A row's `moves` is its item's `rev`,
+// so that a row drawn anew for another version of its item is held as one
+// whose words changed, and its `writes` are what `historyActions` offers on
+// it. Each item has one row: the days list an id once.
+export function historyPlaces(view: HistoryView): { rows: PlacedRow[]; places: number } {
+  const rows: PlacedRow[] = [];
+  let place = (view.today === null ? 0 : 1) + (view.line === null ? 0 : 1) + linesBefore(view);
+  for (const day of view.days) {
+    place += 1;
+    for (const item of day.items) {
+      rows.push({ id: item.id, place, moves: item.rev, writes: historyActions(item).map(writeWord) });
+      place += 1;
+    }
+  }
+  return { rows, places: place };
+}
+
+// The rows of one History screen as it last drew them, and whether a press
+// on one is taken. The screen tells it of each drawing (`drew`) and of the
+// pointer over its list (`still.pointer`), draws a row's write controls
+// waiting while `waits` says so, again once the wait has had its time
+// (`still.waitsFor`), and makes a press only on the item `taken` hands it:
+// the item as the row was drawn, whatever the model holds by then.
+//
+// The items of the last drawing are held, as the drawing itself is, until
+// the next: after a purge the screen draws the model's empty view, and they
+// go.
+export class HistoryRows {
+  // The list's stillness, which the screen feeds the pointer's moves.
+  readonly still = new RowStillness();
+
+  readonly #now: () => number;
+  // Each item of the last drawing, by id.
+  #items: ReadonlyMap<string, Item> = new Map<string, Item>();
+
+  // `now` is the page's clock, in milliseconds since the epoch.
+  constructor(now: () => number) {
+    this.#now = now;
+  }
+
+  // The screen drew `view`, now.
+  drew(view: HistoryView): void {
+    const { rows, places } = historyPlaces(view);
+    this.#items = new Map(view.days.flatMap((day) => day.items).map((item) => [item.id, item]));
+    this.still.note(rows, this.#now(), places);
+  }
+
+  // The item `id` as its row was last drawn; null for one that is not drawn.
+  item(id: string): Item | null {
+    return this.#items.get(id) ?? null;
+  }
+
+  // Whether the write controls of the row of the item `id` wait now, and are drawn so.
+  waits(id: string): boolean {
+    return this.still.waiting(id, this.#now());
+  }
+
+  // The item to act on for `press` on a write control of the row of the
+  // item `id`: the item as the row was drawn, when the list's stillness
+  // takes the press; null when it takes nothing.
+  taken(id: string, press: RowPress): Item | null {
+    const item = this.#items.get(id);
+    return item !== undefined && this.still.takes(id, press, this.#now()) ? item : null;
+  }
+}

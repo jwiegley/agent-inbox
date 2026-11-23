@@ -12,18 +12,26 @@
 // takes effect closes it for the rest of the run. So this file is named to
 // sort last, and the one test whose answer is applied runs in the last
 // project alone: every other test of the steward's question undoes what it
-// sent. The file's last test stands behind that one, in the same project,
-// and reads what it left: the decision John gave, listed on the steward's
-// detail of the Fleet, with no panel for the question that it closed (the
-// dashboard's row 11, whose other clauses are fleet-detail.spec.ts's).
+// sent. The file's last two tests stand behind that one, in the same
+// project, and read what it left: the decision John gave, listed on the
+// steward's detail of the Fleet, with no panel for the question that it
+// closed (the dashboard's row 11, whose other clauses are
+// fleet-detail.spec.ts's); and then the History's row of the question, whose
+// `D-n undo` hera takes, holds, and types to the steward (S5.4, C3.4). The
+// undo that hera refuses, and the question asked before either, are
+// history.spec.ts's.
 import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, takeLines, test } from "./fixtures";
+import { openHistory } from "./support/appPage";
+import { ownDevice } from "./support/chat";
 import { CONFLICT_LINE, digestOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
-import { paneText } from "./support/fleet";
+import { paneHolds, paneText, typedIn, typedOnce } from "./support/fleet";
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
-import { alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, takeSelectReports, watch, WRITE_WAIT_MS } from "./support/page";
+import {
+  ACT_WAIT_MS, alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, takeSelectReports, watch, WRITE_WAIT_MS,
+} from "./support/page";
 import type { Watched } from "./support/page";
 
 // The steward's question, which the fleet asks once, and the condition John narrows its letter with.
@@ -48,6 +56,9 @@ const CHANGED_WAIT_MS = 10_000;
 // The steward, by its conductor's name, and its decision of the question John answered, as its detail lists one (C11.10).
 const STEWARD = "dev-steward";
 const JOHNS_DECISION = /^D-\d+ \d\d:\d\dZ \u00B7 dev-1 [A-D] \u00B7 by John$/;
+// The steward's pane, by its session's title, and what the History's row of the question names its undo (S5.4).
+const STEWARD_PANE = "conductor-dev-steward";
+const UNDO_NAMED = /^Undo (D-\d+)$/;
 
 // The path of the write `verb` of the steward's question.
 function write(verb: string): string {
@@ -346,4 +357,38 @@ test("row11TheDecisionJohnGaveIsListed", async ({ page }, info) => {
     .toBeVisible({ timeout: STEWARD_WAIT_MS });
   await expect(detail.locator('[data-testid="detail-panel"][data-item="' + STEWARD_QUESTION + '"]'), "the question that the decision closed has no panel")
     .toHaveCount(0, { timeout: STEWARD_WAIT_MS });
+});
+
+// The History's `D-n undo`, for real (S5.4, C3.4), behind the test that gave the decision: the History's row of
+// the steward's question offers the undo of the decision that the steward made of John's answer, by the number
+// the steward gave it, which is read from the row; confirmed, hera takes it and holds it, the strip reads it with
+// its Undo, and once the hold has passed hera types it into the steward's pane, once. The fixture steward notes
+// an undo and writes nothing, so the decision stays listed, and nothing is asserted of it. A device of the test's
+// own, under a hold of its own: the worker's keeps whatever hold the spec before it left.
+test("theStewardsDecisionIsUndoneForReal", async ({ fresh }, info) => {
+  test.skip(info.project.name !== "chromium-desktop", "the last project alone: it undoes the decision that the answer of the test before it led to");
+  test.setTimeout(OWN_DEVICE_MS);
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await openHistory(page);
+  const row = page.locator('[data-testid="history-row"][data-item="' + STEWARD_QUESTION + '"]');
+  const undo = row.locator('[data-testid="history-action"][data-action="undo"]');
+  await expect(undo, "theStewardsQuestionFromMoreToApplied must run before this test in chromium-desktop").toBeVisible({ timeout: ACT_WAIT_MS });
+  const decision = UNDO_NAMED.exec((await undo.textContent()) ?? "")?.[1] ?? "";
+  expect(decision, "the decision's number, as the row names its undo").not.toBe("");
+  const path = "/v1/decisions/" + STEWARD + "/" + decision + "/undo", typed = typedIn(STEWARD_PANE);
+
+  // The undo asks first, and is sent once John has confirmed it. The row takes a click on its own control only from
+  // a pointer that has moved over it, and a pointer's first sight is no move (src/core/stream/stillness.ts).
+  await row.hover();
+  await undo.click();
+  await expect(page.getByTestId("history-confirm-question")).toHaveText("Confirm: undo decision " + decision + ".");
+  await page.getByTestId("history-confirm-undo").click();
+  await expect(page.getByTestId("strip-line")).toHaveText(decision + " undo \u00B7 " + STEWARD);
+  await expect(page.getByTestId("strip-undo")).toBeVisible();
+  await expect.poll(() => seen.responses("POST", path).map((answer) => answer.status), { message: "hera took the undo, and holds it", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(seen.bodies("POST", path)).toEqual([{ confirmed: true, hold_ms: HOLD_S * 1_000 }]);
+
+  // Once the hold has passed, the steward's pane was typed the undo, and no other line.
+  await typedOnce(STEWARD_PANE, typed, "> " + decision + " undo");
+  await paneHolds(STEWARD_PANE, decision + " undo");
 });

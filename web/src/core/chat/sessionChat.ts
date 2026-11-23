@@ -3,6 +3,7 @@
 // menu and the conductors' list open theirs alike. `SessionChat.open` of
 // SessionChat.swift, carried, and the title a chat's screen has before
 // anything of it is loaded (RowPresentation.swift).
+import { unsentLine } from "../item/answerFlow";
 import type { AnswerFlow } from "../item/answerFlow";
 import * as L from "../lines";
 import { startChat } from "../net/endpoints";
@@ -22,14 +23,15 @@ export interface SessionChatOpened { chatId: string | null; line: string | null 
 // - no answer that could be read, one hera gave in a form this build cannot
 //   read among them: `offlineLine()`, the connection's line (C11.7);
 // - a call that was never sent, as for a session id out of form: `Answer in
-//   the pane.`;
+//   the pane.`, or the flow's line for one the journal kept from being
+//   signed (`unsentLine`);
 // - a pairing that has ended: `This device was revoked.`
 export async function openSessionChat(flow: Pick<AnswerFlow, "call">, sessionId: string, offlineLine: () => string): Promise<SessionChatOpened> {
   const reply = await flow.call(() => startChat(sessionId));
   switch (reply.type) {
     case "accepted": return { chatId: reply.value.chat_id, line: null };
     case "refused": return { chatId: null, line: reply.refusal.error.reason };
-    case "unsent": return { chatId: null, line: L.answerInThePane };
+    case "unsent": return { chatId: null, line: unsentLine(reply, L.answerInThePane) };
     case "dropped": return { chatId: null, line: L.deviceRevoked };
     case "lost":
     case "unreadable": return { chatId: null, line: offlineLine() };

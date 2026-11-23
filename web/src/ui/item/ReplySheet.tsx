@@ -17,6 +17,14 @@
 // Escape and Cancel close the sheet with the text kept. While a Send is out
 // the field takes no typing, so that the text on screen is the one on its way.
 //
+// The field can hold a Positron item's typed words, which are never
+// written to a store (J40): it says `autocomplete="off"`, so that the
+// browser keeps nothing of it either with the entry it saves for a tab's
+// restore (W5's fix wave, X16). Its spell checking and its capitals stay the
+// browser's, since John writes sentences here. NOT MEASURED: this rests on
+// the engines' rule that a control whose autocomplete is off is left out of
+// the saved form state; the measurement is parked for W7.
+//
 // hera's question whether a text goes as a command stands in the place of
 // the line, with its Yes and its No.
 import type { VNode } from "preact";
@@ -67,7 +75,7 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
         {question !== null && <p class="quote" data-testid="sheet-question">{question}</p>}
         <div class="item-sheet-field">
           {chat && <label class="field-label" for={fieldId} data-testid="sheet-prompt">{L.noThenChatPrompt}</label>}
-          <textarea class="field" id={fieldId} data-testid="sheet-text" rows={3} value={state.text} readOnly={state.sending} aria-label={name} aria-describedby={hintId}
+          <textarea class="field" id={fieldId} data-testid="sheet-text" autocomplete="off" rows={3} value={state.text} readOnly={state.sending} aria-label={name} aria-describedby={hintId}
             aria-invalid={refused ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} />
           <p class="field-label" id={hintId} data-testid="sheet-hint">{L.oneLineHint}</p>
           {refused && <p class="field-status" data-tone="danger" role="status" data-testid="sheet-line">{state.line}</p>}

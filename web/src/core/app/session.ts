@@ -128,6 +128,27 @@
 // no item does, and whether its session is a Positron one, which the page's
 // title is judged by, so the snapshot is read for it as for any fleet view.
 //
+// The history and the router review (S5.4, S12.1; the design, 7.3). A
+// pairing has one model of the read history (history/model.ts) and one of the
+// router review (side/review.ts), each made with the session over the
+// session's own flow and offline line, and each memory only. The history is
+// handed each change's snapshots, so that what leaves the stream joins it
+// with no read, and is told to compose itself anew at each change that
+// carries a health and once for each minute of the clock, by which a day's
+// title turns at midnight. Both are emptied at every purge, and so when the
+// pairing ends: nothing hera served for them outlives one.
+//
+// What a reload would lose (the design, 9.3). The page reloads by itself for
+// an update only when nothing is to lose (app/update.ts), and the session
+// says its part of that (`loses`): whether a write is in its hold or on its
+// way, whether a composer or a sheet holds text or a letter sheet's words
+// are kept, and whether the outbox is empty. And it says whether a draft of
+// a Positron chat or item, or a Positron item's letter sheet, is held
+// (`positronDraftHeld`), which no store keeps and John's own Reload would
+// drop, and which of its two questions that Reload asks first
+// (`reloadDrops`): a personal item's kept letter sheet is in memory alone
+// too, and has the question of its own.
+//
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
 // from hera itself are checked here, under the same switch: the item read
@@ -142,6 +163,7 @@ import type { FlowMarks, FlowResult } from "../item/answerFlow";
 import type { Shown } from "../item/copies";
 import { heldChatReturns } from "../item/escapeAction";
 import type { HeldChatReturn } from "../item/escapeAction";
+import { HistoryModel } from "../history/model";
 import { holdMs } from "../item/hold";
 import { KeptLetters } from "../item/sheets";
 import * as L from "../lines";
@@ -156,11 +178,13 @@ import type { ChannelPort, LockPort } from "../ports";
 import { IdlePurge } from "../positron/purge";
 import { PositronRowFetch } from "../positron/rowFetch";
 import { PositronTextCache } from "../positron/textCache";
+import { judged, sameSettings, settingsChanged } from "../settings/rules";
 import { paneSessionOf, shownSession } from "../side/detailScreens";
 import { FleetModel } from "../side/fleetModel";
 import { PaneModel } from "../side/pane";
 import { PaneLease } from "../side/paneLease";
 import { PaneScreenModel } from "../side/paneScreen";
+import { ReviewModel } from "../side/review";
 import type { FleetShown } from "../side/shown";
 import type { Cache, CacheSnapshot } from "../store/cache";
 import { DraftStore } from "../store/drafts";
@@ -180,9 +204,11 @@ import type { Health } from "../wire/health";
 import { isTag, newUuid } from "../wire/ids";
 import { withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
+import type { JsonValue } from "../wire/json";
 import type { Counts } from "../wire/sync";
-import { formatWireTime } from "../wire/time";
 import { ItemReads, onceMoreAfterHerasWait, writeTarget } from "./itemReads";
+import { reloadDrop } from "./update";
+import type { LoseInputs, ReloadDrop } from "./update";
 
 // What a session is given: the page's database, the client and the cache of
 // the pairing in force, the store of John's settings, the browser's locks and
@@ -218,8 +244,16 @@ export interface WholeRead { item: Item | null; live: boolean; refused?: string 
 // What the tag of an item came to (`tagOf`): the tag, or the line that says why none could be had.
 export type TagFound = { tag: string; line: null } | { tag: null; line: string };
 
+// What the page shows now, as only its screens know it (app/update.ts): the
+// route in front, whether something stands over that route's root, and
+// whether a sheet is open.
+export type ScreenNow = Pick<LoseInputs, "route" | "overRoot" | "sheetOpen">;
+
 // How many items out of the stream the session keeps the newest snapshot of.
 const DEPARTED_KEPT = 200;
+
+// A minute of the clock: the history is composed anew once for each.
+const MINUTE_MS = 60_000;
 
 // How long the stream's passing line shows.
 const LINE_MS = 2_000;
@@ -246,6 +280,13 @@ function kept(item: Item): Item {
   return item.positron && !item.withheld ? withheldForm(item) : item;
 }
 
+// Whether a message of the channel tells that the settings' record was
+// written, `{"t":"settings"}`: the channel is every tab's, for whatever the
+// tabs tell each other, and a message of any other shape is not this one.
+function settingsTold(message: JsonValue): boolean {
+  return typeof message === "object" && message !== null && !Array.isArray(message) && message["t"] === "settings";
+}
+
 // Whether two feeds of the stream hold the same snapshots, in the same order.
 function sameItems(a: readonly Item[], b: readonly Item[]): boolean {
   return a.length === b.length && a.every((item, index) => item === b[index]);
@@ -265,6 +306,10 @@ export class InboxSession {
   // verdict that turns it off under `automatic` is recorded in the settings
   // as the trip, with its counts.
   readonly fullSwipe = new Cell<boolean>(true);
+  // Counts the times another tab told this one that the settings' record was
+  // written (`settingsWritten`): the theme, which is no part of what the
+  // session judges, follows it.
+  readonly settingsHeard = new Cell<number>(0);
   // The Positron copies of the rows on screen, with their text, by item id: memory only.
   readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
   // The stream's passing line, which whoever sets it shows for 2 s: `tick` ends it.
@@ -294,6 +339,11 @@ export class InboxSession {
   // The fleet of this pairing (S10): memory only, read while the page may
   // show Positron text, and emptied first at every purge.
   readonly fleet: FleetModel;
+  // The read history of this pairing (S5.4): memory only, handed what leaves
+  // the stream at each change, and emptied at every purge.
+  readonly history: HistoryModel;
+  // The router review of this pairing (S12.1): memory only, and emptied at every purge.
+  readonly review: ReviewModel;
   // The tab's one lease of the lock `pane`, which every pane's screen model enters (7.8).
   readonly paneLease: PaneLease;
   // The page's sleep, which a pane's model waits by between two reads.
@@ -302,6 +352,10 @@ export class InboxSession {
   readonly #client: Pick<GatewayClient, "call">;
   readonly #cache: Cache;
   readonly #settingsStore: SettingsStore;
+  // The channel between the browser's tabs, on which a write of the settings' record is told.
+  readonly #channel: ChannelPort;
+  // How many writes of the settings' record this session has on their way.
+  #keeping = 0;
   readonly #now: () => number;
   readonly #deviceId: string;
   readonly #timeZone: string;
@@ -360,6 +414,8 @@ export class InboxSession {
   readonly #panes = new Map<string, OpenPane>();
   // Whether a tick's read of what the fleet is due is on its way: no tick begins another until it has ended.
   #fleetReading = false;
+  // The minute of the clock, counted from the epoch, in which a tick last had the history compose itself anew.
+  #historyMinute: number;
   // Who is told of each item to which hera refused a write because it changed, or whose latest word could not be read (`onItemChanged`).
   readonly #changedListeners = new Set<(itemId: string) => void>();
   // Ends the session's own subscriptions.
@@ -371,6 +427,7 @@ export class InboxSession {
     this.#client = client;
     this.#cache = deps.cache;
     this.#settingsStore = deps.settings;
+    this.#channel = deps.channel;
     this.#now = () => now();
     this.#deviceId = deps.deviceId;
     this.#timeZone = deps.timeZone;
@@ -418,6 +475,24 @@ export class InboxSession {
       mayRead: () => this.#mayHoldText(),
       onFault: this.#fault,
     });
+    this.history = new HistoryModel({
+      call: (endpoint) => this.flow.call(endpoint),
+      flow: this.flow,
+      timing: this.timing,
+      // A decision undone is a correction of John's answer to its item, as Chat opened on it is (S5.6).
+      corrected: (itemId) => this.#correct(itemId),
+      // The last one heard, or the cache's at the start.
+      health: () => this.#health,
+      // Offline is every state of the engine but `live`.
+      offline: () => this.#state !== "live",
+      // While the page may show text: not hidden, nor idle past its purge, so that nothing is read onto a screen nobody is at.
+      mayRead: () => this.#mayHoldText(),
+      offlineLine: () => this.offlineLine(),
+      now: this.#now, sleep: this.sleep, timeZone: deps.timeZone,
+      onFault: this.#fault,
+    });
+    this.#historyMinute = Math.floor(this.#now() / MINUTE_MS);
+    this.review = new ReviewModel({ call: (endpoint) => this.flow.call(endpoint), offlineLine: () => this.offlineLine(), onFault: this.#fault });
     this.paneLease = new PaneLease({ locks: deps.locks, channel: deps.channel, now: this.#now, onFault: this.#fault });
     this.#idle = new IdlePurge(this.#now());
     this.#voice = new PresenceVoice({
@@ -431,6 +506,10 @@ export class InboxSession {
       this.flow.marks.subscribe(() => this.#refresh()),
       this.line.subscribe((line) => {
         this.#lineUntilMs = line === null ? null : this.#now() + LINE_MS;
+      }),
+      // Another tab wrote the settings' record; a message of any other shape is its own listener's.
+      deps.channel.subscribe((message) => {
+        if (settingsTold(message)) void this.#hearSettings();
       }),
     ];
   }
@@ -476,6 +555,13 @@ export class InboxSession {
   // fleet, whose read of the snapshot is not waited for: a read hera is slow
   // to answer holds up no change of the stream.
   //
+  // The history is handed the change's snapshots as soon as the session has
+  // taken them, before any step whose listener may throw: one that left the
+  // stream with a reason joins it, and any other leaves it (`departed`). A
+  // change that carries a health has it compose its lines anew, the
+  // reconciliation's footer among them, and make the read a showing owed
+  // (`refresh`). Nothing of either is awaited.
+  //
   // The chats are told in a `finally` of every step that follows the taking
   // of the snapshots: from there on the session may hold a chat as
   // Positron's, and a listener that throws in one of those steps, of
@@ -488,6 +574,8 @@ export class InboxSession {
     if (change.resynced) this.#replace(change.snapshots);
     else for (const snapshot of change.snapshots) this.#take(snapshot);
     for (const id of change.unread) this.#supersede(id);
+    this.history.departed(change.snapshots);
+    if (change.health !== null) this.history.refresh();
     try {
       if (change.serverTime !== null) {
         this.#mayShow = true;
@@ -513,13 +601,20 @@ export class InboxSession {
   // either. Hera is heard only while the state is `live`, and each time it
   // becomes so the outbox's due answers go, and the fleet reads its snapshot
   // again while a fleet view is shown (C2.4). The connection is kept for the
-  // line of a call that got no answer (`offlineLine`).
+  // line of a call that got no answer (`offlineLine`). Each time hera is
+  // lost or heard anew the history publishes its view, so that its own
+  // connection line stands or goes at that moment; it reads nothing then
+  // (the read a showing owed waits for a health or the minute, `changed`
+  // and `tick`).
   connectionChanged(state: SyncState["name"], connection: Connection): void {
     const was = this.#state;
     this.#state = state;
     this.#connection = connection;
     // hera is heard no longer, or heard anew: an event may have been missed between, so no copy read before is hera's item for sure.
-    if ((state === "live") !== (was === "live")) this.#reads.forget();
+    if ((state === "live") !== (was === "live")) {
+      this.#reads.forget();
+      this.#guarded(() => this.history.connectionChanged());
+    }
     if (state !== "live" || was === "live") return;
     this.#flush();
     void this.fleet.reconnected().catch(this.#fault);
@@ -887,15 +982,30 @@ export class InboxSession {
     return result;
   }
 
-  // Keeps `next` as John's settings: in the cell at once, so that the next
-  // write carries its hold, then in the store. A change of the full-swipe
-  // setting clears the trip and its counts, and the full swipe is judged
-  // again either way. It rejects when the store cannot keep them.
+  // Keeps `next` as John's settings, as `settingsChanged` reads them beside
+  // the ones in force (settings/rules.ts): the hold in its range, and a change
+  // of the full-swipe setting clearing the trip and its counts. They are in
+  // the cell at once, so that the next write carries its hold, then in the
+  // store, and the full swipe is judged again either way. A save that changed
+  // the record is told to the other tabs. It rejects when the store cannot
+  // keep them.
   async saveSettings(next: Settings): Promise<void> {
     if (this.#closed) return;
-    const changed = next.full_swipe !== this.settings.get().full_swipe;
-    await this.#keepSettings(changed ? { ...next, full_swipe_tripped_at: null, full_swipe_trip_corrected: null, full_swipe_trip_answers: null } : next);
+    await this.#keepSettings(settingsChanged(this.settings.get(), next));
     await this.#judge();
+  }
+
+  // The settings' record was written: the browser's other tabs are told, by
+  // `{"t":"settings"}` on the channel, and each reads the record again
+  // (`settingsHeard`). The session calls it after each write of its own that
+  // changed the record, a save's and a trip's; and the screen that changes
+  // the theme calls it once the theme's controller has written its key
+  // (app/theme.ts), which the session never sees. Nothing is told once the
+  // session has closed. A display nicety and no coordination (the design,
+  // 7.8): a tab that misses it is right at its next load.
+  settingsWritten(): void {
+    if (this.#closed) return;
+    this.#channel.post({ t: "settings" });
   }
 
   // The page became visible, or hidden. Visible: the time log runs again, the
@@ -934,7 +1044,8 @@ export class InboxSession {
 
   // Once a second while the page is visible: the strip's time and the
   // filter's idle time, what another tab wrote to the outbox, the passing
-  // line's 2 s, the reads that waited out a 429, the fleet's clock, the purge
+  // line's 2 s, the reads that waited out a 429, the fleet's clock, the
+  // history's days and lines once for each minute of the clock, the purge
   // after ten idle minutes, and, while the page may hold Positron text and
   // the tick did not purge it, the fetch the rows on screen are due while
   // hera is heard, and what the fleet is due (`#readFleet`).
@@ -949,6 +1060,14 @@ export class InboxSession {
     for (const wait of due) wait.go();
     // At every tick, whatever read is on its way and whether or not the page may read: the ages and the grey go on (C3.7).
     this.#guarded(() => this.fleet.clockMoved());
+    // At the first tick of each minute of the clock, so that a day's title
+    // turns at midnight: the history composes itself anew, reads the day's
+    // median again, and makes the read a showing owed.
+    const minute = Math.floor(nowMs / MINUTE_MS);
+    if (minute !== this.#historyMinute) {
+      this.#historyMinute = minute;
+      this.history.refresh();
+    }
     if (!this.#mayHoldText()) return;
     if (this.#idle.due(nowMs)) {
       this.#idled = true;
@@ -970,10 +1089,17 @@ export class InboxSession {
   // the rows' copies go; every chat's model drops what hera served of a
   // Positron chat, John's own words for it staying, in memory
   // (chat/model.ts); and `purges` moves on, for the screens that hold text.
-  // A listener of the fleet's or of a pane's that throws stops nothing of it.
+  // The history and the router review are emptied with it, of everything
+  // hera served for them and of the words John typed into the history's
+  // search (the design, 7.3): a History that is still shown is read again at
+  // its next refresh while the page may show text, so at John's return and
+  // not before. A listener of the fleet's, of a pane's, of the
+  // history's or of the review's that throws stops nothing of it.
   purge(): void {
     this.#guarded(() => this.fleet.forget());
     for (const open of [...this.#panes.values()]) this.#guarded(() => open.screen.purged());
+    this.#guarded(() => this.history.forget());
+    this.#guarded(() => this.review.forget());
     this.#text.purge();
     this.#rows.forget();
     this.flow.forgetPositronDrafts();
@@ -989,7 +1115,8 @@ export class InboxSession {
   // The pairing ended, at a revocation or before a replacing pairing's
   // commit: every chat's model is closed, the flow is closed, the page may
   // show Positron text no longer (`shows`), the Positron text goes, the fleet
-  // first, every open pane is closed, and is a view of the fleet no longer,
+  // first, and the history and the router review with it (`purge`), every
+  // open pane is closed, and is a view of the fleet no longer,
   // and the pane's lease stopped, so that the lock `pane` is let go, the
   // voice stops, and the four stores take no further write.
   // All of it is done before this returns, with no wait, and nothing moves
@@ -1026,6 +1153,51 @@ export class InboxSession {
     return Promise.resolve();
   }
 
+  // What a reload of the page would lose now (the design, 9.3), for the
+  // watch of updates (app/update.ts): `screen`, what the page shows, as it
+  // was given, and the session's own three.
+  // - holdRunning: the strip offers Undo, as it does for a write on its way,
+  //   in its hold or just queued; or an item is marked as sending, as it is
+  //   from its write's tap until a sync shows what hera made of it, so past
+  //   the hold too.
+  // - composerHasText: the composer of a chat this tab holds a model of, or
+  //   the sheet of an item, holds text; or a steward's letter sheet is kept
+  //   (`letters`), with the letter John chose or the condition he typed,
+  //   whether the sheet is open or away.
+  // - outboxEmpty: this device's outbox holds no entry, of this tab or of
+  //   another (7.8).
+  // The outbox is read first, and what is in memory after it, so that what
+  // John began while the store was read is counted. It rejects where the
+  // outbox cannot be read: nothing is then known to be safe to lose.
+  async loses(screen: ScreenNow): Promise<LoseInputs> {
+    const outboxEmpty = (await this.#outbox.all()).length === 0;
+    const holdRunning = this.flow.strip.get()?.undoable === true || this.flow.marks.get().sending.size > 0;
+    const composerHasText = [...this.#chats.values()].some((open) => open.model.view.get().draft !== "")
+      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.text !== "") || this.letters.held().any;
+    return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning, composerHasText, outboxEmpty };
+  }
+
+  // Whether a draft is held that lives in memory alone (the design, 7.3;
+  // C1.6), and that a reload would therefore drop: the text in the composer
+  // of a Positron chat this tab holds a model of, or in the sheet of a
+  // Positron item, or the letter or the condition kept of a Positron item's
+  // letter sheet. A personal chat's and a personal item's drafts are in the
+  // store of drafts, and come back after a reload; a personal item's letter
+  // sheet is in memory alone too: `loses` counts it for the tab's own
+  // reload, and John's Reload asks for it by `reloadDrops`.
+  positronDraftHeld(): boolean {
+    return [...this.#chats.values()].some((open) => open.model.chat.positron && open.model.view.get().draft !== "")
+      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.positron && draft.text !== "") || this.letters.held().positron;
+  }
+
+  // What John's own Reload would drop that only memory holds, and so asks
+  // about first (app/update.ts's `reloadDrop`, which decides): a Positron
+  // draft, or else the reply begun on a personal item's kept letter sheet;
+  // null for nothing.
+  reloadDrops(): ReloadDrop | null {
+    return reloadDrop({ positron: this.positronDraftHeld(), letter: this.letters.held().any });
+  }
+
   // A fault of a screen's own model that stands on this session, a detail's
   // panels' among them: handed to the session's own fault path, as what a
   // listener of the session's throws is, so that the page reports it by the
@@ -1045,14 +1217,18 @@ export class InboxSession {
   // wherever the page's visibility or its idle spell changed, and at the
   // close. Each time it turns true, the fleet reads its snapshot again while
   // a fleet view is shown (C2.4: the page came to the front, or John touched
-  // an idle one), and the Positron chats that a screen shows are read again:
-  // a model kept for its hold alone reads nothing until a screen takes it.
+  // an idle one), the history makes the read its showing owed, as it does
+  // after the purge that emptied it while John was away (while hera is
+  // heard: `refresh`), and the Positron chats that a screen shows are read
+  // again: a model kept for its hold alone reads nothing until a screen
+  // takes it.
   #tellShows(): void {
     const shows = this.#mayHoldText();
     if (shows === this.shows.get()) return;
     this.#guarded(() => this.shows.set(shows));
     if (!shows) return;
     void this.fleet.cameToFront().catch(this.#fault);
+    this.#guarded(() => this.history.refresh());
     for (const open of [...this.#chats.values()]) {
       if (open.screens > 0 && open.model.chat.positron) void open.model.load().catch((error: unknown) => this.#fault(error));
     }
@@ -1351,10 +1527,10 @@ export class InboxSession {
   // Judges the full swipe over the time log's last 30 days (S5.6). Under
   // `automatic` with no trip recorded, the first verdict that turns it off is
   // kept in the settings as the trip, now, with the counts of the records
-  // that verdict read, and keeps it off until John changes the setting. Under
-  // `on`, `off` or a trip recorded the log is not read. A log that cannot be
-  // read judges as an empty one, which trips nothing, and so does a trip the
-  // store cannot keep.
+  // that verdict read (`judged`, settings/rules.ts), and keeps it off until
+  // John changes the setting. Under `on`, `off` or a trip recorded the log is
+  // not read. A log that cannot be read judges as an empty one, which trips
+  // nothing; a trip the store cannot keep stands for this visit.
   async #judge(): Promise<void> {
     const settings = this.settings.get();
     const open = settings.full_swipe === "automatic" && settings.full_swipe_tripped_at === null;
@@ -1370,10 +1546,8 @@ export class InboxSession {
     // The settings changed while the log was read: the verdict is theirs to give, by the judging that change began.
     if (this.#closed || this.settings.get() !== settings) return;
     const enabled = fullSwipeEnabled(settings, records);
-    if (!enabled && open) {
-      const full = records.filter((record) => record.full_swipe);
-      const tripped = { ...settings, full_swipe_tripped_at: formatWireTime(at), full_swipe_trip_corrected: full.filter((record) => record.corrected).length,
-        full_swipe_trip_answers: full.length };
+    const tripped = judged(settings, records, at);
+    if (tripped !== settings) {
       try {
         await this.#keepSettings(tripped);
       } catch {
@@ -1386,19 +1560,56 @@ export class InboxSession {
   // Keeps `next` in the cell, then in the store. The theme is the theme
   // controller's key of the one record (app/theme.ts), which it writes by
   // itself: the theme the store holds stays, so that a record written here
-  // never puts back a theme John has changed since.
+  // never puts back a theme John has changed since. A write that changed the
+  // record, and one over a record that could not be read, is told to the
+  // other tabs once the store has it (`settingsWritten`); one that left the
+  // record as it was is told to nobody. While it is on its way no record
+  // another tab told of is put over the cell (`#hearSettings`).
   async #keepSettings(next: Settings): Promise<void> {
-    this.settings.set(next);
-    let theme = next.theme;
+    this.#keeping += 1;
     try {
-      theme = (await this.#settingsStore.read()).theme;
+      this.settings.set(next);
+      let kept: Settings | null = null;
+      try {
+        kept = await this.#settingsStore.read();
+      } catch {
+        // The settings given are written as they are.
+      }
+      if (this.#closed) return;
+      const record = kept === null || kept.theme === next.theme ? next : { ...next, theme: kept.theme };
+      if (record !== next && this.settings.get() === next) this.settings.set(record);
+      await this.#settingsStore.write(record);
+      if (kept === null || !sameSettings(kept, record)) this.settingsWritten();
+    } finally {
+      this.#keeping -= 1;
+    }
+  }
+
+  // Another tab told this one that the settings' record was written: the
+  // record is read again into the cell, the count moves on by one, and the
+  // full swipe is judged under what was read. A record that cannot be read
+  // leaves the settings as they are. While a write of this session's own is
+  // on its way the cell is left alone: what was read is the record before
+  // that write, which is told to the other tabs in its turn. A listener that
+  // throws as it is told keeps nothing of this from being done, and what it
+  // threw is handed to `onFault`: nobody awaits a message's hearing.
+  async #hearSettings(): Promise<void> {
+    let kept: Settings | null = null;
+    try {
+      kept = await this.#settingsStore.read();
     } catch {
-      // The settings given are written as they are.
+      // The settings stay as they are.
     }
     if (this.#closed) return;
-    const record = theme === next.theme ? next : { ...next, theme };
-    if (record !== next && this.settings.get() === next) this.settings.set(record);
-    await this.#settingsStore.write(record);
+    const read = kept !== null && this.#keeping === 0 && !sameSettings(kept, this.settings.get()) ? kept : null;
+    if (read !== null) this.#guarded(() => this.settings.set(read));
+    this.#guarded(() => this.settingsHeard.set(this.settingsHeard.get() + 1));
+    if (read === null) return;
+    try {
+      await this.#judge();
+    } catch (error) {
+      this.#fault(error);
+    }
   }
 
   // C5.1's check, while it is on, of `items`, which the session has just read

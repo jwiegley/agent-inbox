@@ -15,7 +15,6 @@ import { describe, expect, it } from "vitest";
 import type { InboxApp } from "../../src/core/app/inboxApp";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
-import type { ThemeController } from "../../src/core/app/theme";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
 import type { Theme } from "../../src/core/store/settings";
@@ -31,32 +30,13 @@ import { Time } from "../../src/ui/look/Time";
 import { PairFailed } from "../../src/ui/pair/PairScreen";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
 import { ThisDevice } from "../../src/ui/settings/ThisDevice";
-import { settle, TestClock } from "../support/clock";
+import { TestClock } from "../support/clock";
 import { readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";
 
 // The freshness line as the app hands it to the frame. The real one keeps a clock, and a test has none.
 const line = h("div", { "data-testid": "freshness" });
-
-// The frame reads nothing of the app but on Settings: there, this device and what the browser says of its storage.
-const app = {
-  device: new Cell({ deviceId: "d-1", fingerprint: "ab".repeat(32), bundle: "b-1" }),
-  persistent: new Cell<boolean | null>(null),
-} as unknown as InboxApp;
-
-// The theme's controller as the frame uses it: the cell of the choice, and
-// `choose`, which here keeps what was chosen in `chosen` and ends as `kept` does.
-function themeOf(theme: Theme, chosen: Theme[] = [], kept: () => Promise<void> = () => Promise.resolve()): ThemeController {
-  const choose = (choice: Theme): Promise<void> => {
-    chosen.push(choice);
-    return kept();
-  };
-  return { theme: new Cell<Theme>(theme), choose } as unknown as ThemeController;
-}
-
-// The theme of a frame whose test does not turn on it.
-const theme = themeOf("system");
 
 // A notice board over a clock of the test's own.
 function boardOf(clock: TestClock = new TestClock()): NoticeBoard {
@@ -67,13 +47,13 @@ function boardOf(clock: TestClock = new TestClock()): NoticeBoard {
 const notices = boardOf();
 
 function frame(layout: Layout, route: Route): El[] {
-  return expand(Frame({ app, theme, notices, layout, route, freshness: line })) as El[];
+  return expand(Frame({ notices, layout, route, freshness: line })) as El[];
 }
 
 // The line of a pairing that failed on a paired page, as the app hands it to the frame.
 const FAILED = "Pairing failed: codes differ";
 function failedFrame(layout: Layout, route: Route): El[] {
-  return expand(Frame({ app, theme, notices, layout, route, freshness: line, failed: h(PairFailed, { line: FAILED }) })) as El[];
+  return expand(Frame({ notices, layout, route, freshness: line, failed: h(PairFailed, { line: FAILED }) })) as El[];
 }
 
 // A pane's children as their classes, with the freshness line by its test id.
@@ -161,18 +141,19 @@ describe("the frame (3.2)", () => {
     const three = frame("three", { name: "fleet" });
     expect(three.map((pane) => [pane.tag, pane.props.class, pane.props["data-testid"]])).toEqual([
       ["section", "col col--side", "sidebar"], ["section", "col col--list", "list"], ["section", "col col--detail", "detail"]]);
-    expect(three.map(parts)).toEqual([["bar", "scroll scroll--last"], ["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "scroll scroll--last"]]);
+    // The frame's own detail pane has the strip's room between its bar and its scroller, always (theFramesOwnDetailPaneHoldsTheStripInARoomAndNoOtherPaneDoes).
+    expect(three.map(parts)).toEqual([["bar", "scroll scroll--last"], ["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "strip-room", "scroll scroll--last"]]);
     for (const pane of three) expect((pane.children as El[]).map((child) => child.tag).filter((tag) => tag !== "div"), String(pane.props["data-testid"])).toEqual(["header"]);
 
     const two = frame("two", { name: "fleet" });
     expect(two.map((pane) => [pane.props.class, pane.props["data-testid"]])).toEqual([["col col--list", "list"], ["col col--detail", "detail"]]);
-    expect(two.map(parts)).toEqual([["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "scroll scroll--last"]]);
+    expect(two.map(parts)).toEqual([["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "strip-room", "scroll scroll--last"]]);
 
     // In one column the one pane is the route's, and has the heading, the freshness line and the notice line whichever it is.
     for (const [route, which] of [[{ name: "fleet" }, "list"], [{ name: "stream" }, "list"], [{ name: "health" }, "detail"], [{ name: "item", tag: "t-1" }, "detail"]] as const) {
       const one = frame("one", route);
       expect(one.map((pane) => [pane.props.class, pane.props["data-testid"]]), route.name).toEqual([["col col--" + which, which]]);
-      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "notice", "scroll scroll--last"]]);
+      expect(one.map(parts), route.name).toEqual([which === "detail" ? ["bar", "freshness", "notice", "strip-room", "scroll scroll--last"] : ["bar", "freshness", "notice", "scroll scroll--last"]]);
     }
     // The line is the one the app handed over, and no pane has two scrollers.
     for (const drawn of [three, two, frame("one", { name: "fleet" })]) {
@@ -191,11 +172,13 @@ describe("the frame (3.2)", () => {
   // inside a column, over its scroller, and so over the navigation at the foot.
   it("aFailedPairingsLineIsPinnedInTheListPaneOverItsScroller", () => {
     const WITH = ["bar", "freshness", "notice", "quote failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
-    expect(failedFrame("three", { name: "fleet" }).map(parts)).toEqual([WITHOUT, WITH, WITHOUT]);
-    expect(failedFrame("two", { name: "fleet" }).map(parts)).toEqual([WITH, WITHOUT]);
+    // The frame's own detail pane has the strip's room after what is pinned, and the line stands before it.
+    const DETAIL = ["bar", "strip-room", "scroll scroll--last"], WITH_ROOM = ["bar", "freshness", "notice", "quote failed", "strip-room", "scroll scroll--last"];
+    expect(failedFrame("three", { name: "fleet" }).map(parts)).toEqual([WITHOUT, WITH, DETAIL]);
+    expect(failedFrame("two", { name: "fleet" }).map(parts)).toEqual([WITH, DETAIL]);
     // In one column the one pane has it, whichever pane the route's is.
     for (const route of [{ name: "fleet" }, { name: "stream" }, { name: "health" }, { name: "settings" }, { name: "item", tag: "t-1" }] as const)
-      expect(failedFrame("one", route).map(parts), route.name).toEqual([WITH]);
+      expect(failedFrame("one", route).map(parts), route.name).toEqual([route.name === "fleet" || route.name === "stream" ? WITH : WITH_ROOM]);
 
     for (const layout of ["one", "two", "three"] as const) {
       for (const route of [{ name: "fleet" }, { name: "settings" }] as const) {
@@ -214,8 +197,71 @@ describe("the frame (3.2)", () => {
 
     // With no failure the app hands the frame nothing, and no pane gains a part.
     for (const nothing of [false, null, undefined]) {
-      const drawn = expand(Frame({ app, theme, notices, layout: "three", route: { name: "fleet" }, freshness: line, failed: nothing })) as El[];
-      expect(drawn.map(parts), String(nothing)).toEqual([WITHOUT, ["bar", "freshness", "notice", "scroll scroll--last"], WITHOUT]);
+      const drawn = expand(Frame({ notices, layout: "three", route: { name: "fleet" }, freshness: line, failed: nothing })) as El[];
+      expect(drawn.map(parts), String(nothing)).toEqual([WITHOUT, ["bar", "freshness", "notice", "scroll scroll--last"], DETAIL]);
+    }
+  });
+
+  // The frame's own detail pane holds Health and Settings, whose controls
+  // write (W5's fix wave, X13): the strip is handed there inside a room, a
+  // part that is always drawn, with a strip or without, so that the sheet
+  // can keep it one height and no step of the strip moves a control. Under
+  // 700 the room is the last of what is pinned, after the freshness line,
+  // the notice and a failed pairing's line. The list's pane keeps the strip
+  // as its own child, which the sheet lays over its foot, and a whole pane,
+  // an item's screen, a side screen or the review, is handed the strip as it
+  // is and keeps its own room.
+  it("theFramesOwnDetailPaneHoldsTheStripInARoomAndNoOtherPaneDoes", () => {
+    const strip = h("div", { "class": "strip", "data-testid": "strip" });
+    const failed = h(PairFailed, { line: FAILED });
+    const drawn = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, failed, strip, ...more })) as El[];
+    const rooms = (nodes: El[]): El[] => all(nodes, (el) => el.props.class === "strip-room");
+    for (const route of [{ name: "settings" }, { name: "health" }] as const) {
+      // In one column: the bar, what is pinned, the room, the scroller.
+      const one = drawn("one", route);
+      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "notice", "quote failed", "strip-room", "scroll scroll--last"]]);
+      // Beside a list: the bar, the room, the scroller; and the list has neither a room nor the strip.
+      for (const layout of ["two", "three"] as const) {
+        const panes = drawn(layout, route);
+        expect(parts(byTestId(panes, "detail")), layout + " " + route.name).toEqual(["bar", "strip-room", "scroll scroll--last"]);
+        expect(parts(byTestId(panes, "list")), layout + " " + route.name).toEqual(["bar", "freshness", "notice", "quote failed", "scroll scroll--last"]);
+      }
+      // The room is a part of its own, with the class and no more, and holds the strip the app handed and nothing else.
+      for (const layout of ["one", "two", "three"] as const) {
+        const [room, ...others] = rooms(drawn(layout, route));
+        expect(others, layout).toEqual([]);
+        expect([room!.tag, room!.props, room!.children.map((child) => (child as El).props["data-testid"])], layout + " " + route.name).toEqual(["div", { class: "strip-room" }, ["strip"]]);
+        // With no strip handed the room is drawn all the same, and stands empty.
+        for (const nothing of [undefined, null, false]) {
+          const [bare] = rooms(drawn(layout, route, { strip: nothing }));
+          expect([bare!.props, bare!.children], layout + " " + String(nothing)).toEqual([{ class: "strip-room" }, []]);
+          expect(parts(byTestId(drawn(layout, route, { strip: nothing }), "detail")).filter((part) => part === "strip-room"), layout).toHaveLength(1);
+        }
+      }
+    }
+    // The list's pane, in one column, keeps the strip as its own child, the last of what is pinned, and has no room.
+    for (const route of [{ name: "stream" }, { name: "fleet" }, { name: "history" }] as const) {
+      const one = drawn("one", route);
+      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "notice", "quote failed", "strip", "scroll scroll--last"]]);
+      expect(rooms(one), route.name).toEqual([]);
+      // Beside it from 700 the frame's own detail pane, which holds nothing there, has the room as it has on Settings.
+      for (const layout of ["two", "three"] as const) {
+        const panes = drawn(layout, route);
+        expect(rooms([byTestId(panes, "list")]), layout + " " + route.name).toEqual([]);
+        expect(parts(byTestId(panes, "detail")), layout + " " + route.name).toEqual(["bar", "strip-room", "scroll scroll--last"]);
+      }
+    }
+    // A whole pane is handed the strip as it is: an item's screen, a side screen and the review draw it in a room of their own sheet's.
+    const screen = (pinned: unknown): unknown => h("div", { "data-testid": "whole" }, pinned as never);
+    for (const [route, more] of [[{ name: "item", tag: "0123456789abcdef" }, { item: screen }], [{ name: "fleet" }, { side: screen }], [{ name: "stream" }, { side: screen }],
+      [{ name: "health" }, { review: screen }]] as const) {
+      for (const layout of ["one", "two", "three"] as const) {
+        const panes = drawn(layout, route, more);
+        const detail = byTestId(panes, "detail");
+        expect(rooms(panes), layout + " " + route.name).toEqual([]);
+        expect(parts(detail), layout + " " + route.name).toEqual(["whole"]);
+        expect(all([byTestId([detail], "whole")], (el) => el.props["data-testid"] === "strip"), layout + " " + route.name).toHaveLength(1);
+      }
     }
   });
 
@@ -243,7 +289,7 @@ describe("the frame (3.2)", () => {
   // before a session stands. No other root's heading takes them.
   it("theStreamsHeadingCarriesItsCountsAfterItsName", () => {
     const titled = (layout: Layout, route: Route, streamTitle: string | null): El[] =>
-      expand(Frame({ app, theme, notices, layout, route, freshness: line, streamTitle })) as El[];
+      expand(Frame({ notices, layout, route, freshness: line, streamTitle })) as El[];
     for (const layout of ["one", "two", "three"] as const) {
       for (const route of [{ name: "stream" }, { name: "item", tag: "t-1" }] as const) {
         const heading = byTestId(titled(layout, route, "Inbox 44 \u00B7 11 on clio"), "stream-title");
@@ -262,7 +308,7 @@ describe("the frame (3.2)", () => {
   // detail's there; and on no other route.
   it("theStreamStandsInTheListsScrollerOnItsRoutes", () => {
     const stream = h("div", { "data-testid": "stream" });
-    const placed = (layout: Layout, route: Route): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, stream })) as El[];
+    const placed = (layout: Layout, route: Route): El[] => expand(Frame({ notices, layout, route, freshness: line, stream })) as El[];
     const streams = (drawn: El[]): El[] => all(drawn, (el) => el.props["data-testid"] === "stream");
     for (const layout of ["two", "three"] as const) {
       for (const route of [{ name: "stream" }, { name: "item", tag: "t-1" }] as const) {
@@ -281,48 +327,24 @@ describe("the frame (3.2)", () => {
     for (const route of [{ name: "item", tag: "t-1" }, { name: "fleet" }, { name: "settings" }] as const) expect(streams(placed("one", route)), route.name).toEqual([]);
     // With no session the app hands nothing over, and the scroller is empty.
     for (const nothing of [false, null, undefined])
-      expect(all(expand(Frame({ app, theme, notices, layout: "two", route: { name: "stream" }, freshness: line, stream: nothing })) as El[], (el) => el.props.class === "scroll scroll--last")
+      expect(all(expand(Frame({ notices, layout: "two", route: { name: "stream" }, freshness: line, stream: nothing })) as El[], (el) => el.props.class === "scroll scroll--last")
         .map((el) => el.children), String(nothing)).toEqual([[], []]);
   });
 
+  // What a pane holds is the app's to draw and the frame's to place, inside
+  // the pane's one scroller: Settings' screen in the detail's on Settings'
+  // route (test/ui/settings.test.ts holds where else it is not), and with
+  // nothing handed every scroller is empty.
   it("whatAPaneHoldsIsInsideItsScroller", () => {
+    const settings = h("div", { "data-testid": "settings" });
     for (const layout of ["one", "two", "three"] as const) {
-      const detail = byTestId(frame(layout, { name: "settings" }), "detail");
+      const detail = byTestId(expand(Frame({ notices, layout, route: { name: "settings" }, freshness: line, settings })) as El[], "detail");
       const [scroller] = all([detail], (el) => el.props.class === "scroll scroll--last");
-      expect(all([scroller!], (el) => el.props["data-testid"] === "this-device"), layout).toHaveLength(1);
-      expect(all([detail], (el) => el.props["data-testid"] === "this-device"), layout).toHaveLength(1);
-      // Off Settings every scroller is empty: the screens are the later plans'.
-      for (const empty of all(frame(layout, { name: "fleet" }), (el) => el.props.class === "scroll scroll--last")) expect(empty.children, layout).toEqual([]);
+      expect(all([scroller!], (el) => el.props["data-testid"] === "settings"), layout).toHaveLength(1);
+      expect(all([detail], (el) => el.props["data-testid"] === "settings"), layout).toHaveLength(1);
+      for (const route of [{ name: "fleet" }, { name: "settings" }] as const)
+        for (const empty of all(frame(layout, route), (el) => el.props.class === "scroll scroll--last")) expect(empty.children, layout + " " + route.name).toEqual([]);
     }
-  });
-
-  // On Settings the detail holds the theme's setting and, under it, this
-  // device (2.2). The setting shows the controller's choice; a choice goes to
-  // the controller, and one the store could not keep is dropped: the page
-  // stays as chosen, and the next load reads the store.
-  it("settingsHoldsTheThemesSettingOverThisDevice", async () => {
-    for (const layout of ["one", "two", "three"] as const) {
-      const chosen: Theme[] = [];
-      const drawn = expand(Frame({ app, theme: themeOf("dark", chosen), notices, layout, route: { name: "settings" }, freshness: line })) as El[];
-      const [scroller] = all([byTestId(drawn, "detail")], (el) => el.props.class === "scroll scroll--last");
-      expect((scroller!.children as El[]).map((child) => child.props["data-testid"]), layout).toEqual(["theme-setting", "this-device"]);
-      const pressed = (id: string): unknown => byTestId(drawn, id).props["aria-pressed"];
-      expect([pressed("theme-system"), pressed("theme-light"), pressed("theme-dark")], layout).toEqual(["false", "false", "true"]);
-      (byTestId(drawn, "theme-system").props.onClick as (event: unknown) => void)({});
-      expect(chosen, layout).toEqual(["system"]);
-    }
-    // Off Settings no pane holds the setting.
-    expect(all(frame("three", { name: "fleet" }), (el) => el.props["data-testid"] === "theme-setting")).toEqual([]);
-
-    // A choice the store could not keep rejects in the controller, and nothing
-    // of it is left unhandled: Vitest fails a run that leaves a rejection so.
-    const chosen: Theme[] = [];
-    const failing = themeOf("system", chosen, () => Promise.reject(new Error("the settings could not be written")));
-    const drawn = expand(Frame({ app, theme: failing, notices, layout: "two", route: { name: "settings" }, freshness: line })) as El[];
-    expect((byTestId(drawn, "theme-light").props.onClick as (event: unknown) => void)({})).toBeUndefined();
-    await settle();
-    expect(chosen).toEqual(["light"]);
-    expect(readText("src/ui/Frame.tsx")).toMatch(/theme\.choose\(choice\)\.catch\(/);
   });
 });
 
@@ -476,12 +498,14 @@ describe("the freshness line (4.10)", () => {
   });
 
   // The line that ticks draws through the one above, with the words core/
-  // gives it: the first segment's, and after it every other segment the
-  // gateway's health and counts give, the device's alarms being none yet.
+  // gives it: the first segment's, and after it every other segment: the
+  // device's alarms that stand, what the gateway's health and counts give,
+  // and that an update is ready (test/ui/health.test.ts holds what it hands
+  // of the alarms, the update and the way to Health).
   it("theTickingLineDrawsTheSameParts", () => {
     const text = readText("src/ui/FreshnessLine.tsx");
-    expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)} />");
-    expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms: 0, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, nowMs: at\.value, timeZone,\n\s+\}\);/);
+    expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)}\n");
+    expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, updateReady: updateIsReady\(update\), nowMs: at\.value, timeZone,\n\s+\}\);/);
   });
 });
 
@@ -509,7 +533,7 @@ describe("the notice line (4.9)", () => {
   it("theFrameDrawsTheBoardsNoticeDirectlyUnderTheFreshnessLine", async () => {
     const clock = new TestClock();
     const board = boardOf(clock);
-    const drawn = (layout: Layout, route: Route): El[] => expand(Frame({ app, theme, notices: board, layout, route, freshness: line })) as El[];
+    const drawn = (layout: Layout, route: Route): El[] => expand(Frame({ notices: board, layout, route, freshness: line })) as El[];
     const cases = [["three", { name: "fleet" }, "list"], ["two", { name: "stream" }, "list"], ["one", { name: "stream" }, "list"], ["one", { name: "settings" }, "detail"],
       ["one", { name: "item", tag: "t-1" }, "detail"]] as const;
     for (const [layout, route, which] of cases) {
@@ -656,7 +680,7 @@ describe("the app's root (3.2, 4.15)", () => {
   // The freshness line is the frame's on a paired page, and the pairing
   // screen's otherwise, which places it at its top: once, wherever it is.
   it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
-    expect(shell).toContain("<Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />");
+    expect(shell).toContain("<Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} />");
     expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
     expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
     expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);
@@ -671,10 +695,13 @@ describe("the app's root (3.2, 4.15)", () => {
     expect(drawn).toMatch(/\n      \{pairing && <PairScreen app=\{app\} freshness=\{freshness\} \/>\}\n/);
   });
 
-  // The theme's controller goes to the frame, whose Settings pane holds its setting.
-  it("theThemeIsHandedToTheFrame", () => {
-    expect(shell).toContain("export function App({ app, theme, notices, now, timeZone }: AppProps) {");
+  // The theme's controller goes to Settings' screen, which holds its setting
+  // (test/ui/settings.test.ts); the frame is handed none of it.
+  it("theThemeIsHandedToSettingsScreen", () => {
+    expect(shell).toContain("export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {");
     expect(shell.match(/theme=\{theme\}/g)).toHaveLength(1);
+    expect(shell).toContain("<SettingsScreen app={app} session={session} theme={theme} hidden={covered.value} now={now} timeZone={timeZone} dispatch={dispatch} />");
+    expect(readText("src/ui/Frame.tsx")).not.toMatch(/\btheme\b|ThemeSetting|ThisDevice/);
   });
 
   // The one notice board, which the page's start makes over the browser's
@@ -685,7 +712,7 @@ describe("the app's root (3.2, 4.15)", () => {
     const main = readText("src/main.tsx");
     expect(main.match(/new NoticeBoard\(/g)).toHaveLength(1);
     expect(main).toMatch(/const notices = new NoticeBoard\(\{ setTimeout: [^\n]*, clearTimeout: [^\n]* \}\);\n/);
-    expect(main).toContain("render(<App app={app} theme={theme} notices={notices} now={now} timeZone={timeZone} />, root);");
+    expect(main).toContain("render(<App app={app} theme={theme} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);");
     expect(main.indexOf("new NoticeBoard(")).toBeLessThan(main.indexOf("render(<App "));
   });
 });

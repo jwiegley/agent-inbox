@@ -1,5 +1,6 @@
 // The marks (the design, 7.3), of two kinds, each under keys of its own in
-// the store `marks`.
+// the store `marks`, and beside them the store's one record that is no mark:
+// the bundle this browser last reloaded for by itself.
 //
 // The opened marks (S5.7): which items John has opened, so that a row can
 // show the dot of one he has not. A mark is the record `{ at: <ms> }`, the
@@ -16,14 +17,23 @@
 // A mark holds an id and numbers, and no text of any item or chat, so a
 // Positron chat has a seen mark as any other. The cache keeps the unread
 // stream alone, so a mark cannot go with its item as the native store's did:
-// it goes by its own age, 30 days after its record was written. Nothing here
-// reads or deletes a key that begins neither `opened:` nor `seen:`.
+// it goes by its own age, 30 days after its record was written. The
+// MarksStore reads and deletes no key that begins neither `opened:` nor
+// `seen:`.
 //
 // Every write is one `readwrite` transaction, done when it completes. Once
-// the pairing the marks were kept for has ended (`end`), a write is refused
-// before it asks anything of the database: a pairing's commit and a
+// the pairing the marks were kept for has ended (`end`), a write of a mark is
+// refused before it asks anything of the database: a pairing's commit and a
 // revocation empty the store, and a mark set under the old pairing must not
 // land among the new one's.
+//
+// The reload's record (the design, 9.3): the bundle a tab of this browser
+// last reloaded for by itself, and when, as `{ bundle: <64 hex>, at: <ms> }`
+// under the one key `reloaded`. By it a tab reloads by itself at most once
+// for a bundle (app/update.ts). It is the browser's and no pairing's, so its
+// two functions, `reloadedFor` and `setReloadedFor`, take the database
+// itself and are refused by no pairing's end; the prune never takes it,
+// whatever its age, and whatever empties the store takes it with the marks.
 import { committed, requested } from "./db";
 
 // How long a mark is kept after it was set.
@@ -33,6 +43,8 @@ export const MARKS_MAX_AGE_MS = 30 * 86_400_000;
 const STORE = "marks";
 const OPENED = "opened:";
 const SEEN = "seen:";
+// The key of the reload's record, which begins as neither kind of mark does.
+const RELOADED = "reloaded";
 
 function isOpenedKey(key: unknown): key is string {
   return typeof key === "string" && key.startsWith(OPENED);
@@ -142,4 +154,20 @@ export class MarksStore {
     if (this.#ended) throw new Error("the pairing these marks were kept for has ended");
     return this.#db.transaction(STORE, "readwrite").objectStore(STORE);
   }
+}
+
+// The bundle the reload's record names, or null for no record and for one that no call here wrote.
+export async function reloadedFor(db: IDBDatabase): Promise<string | null> {
+  const kept: unknown = await requested(db.transaction(STORE).objectStore(STORE).get(RELOADED));
+  if (typeof kept !== "object" || kept === null || !("bundle" in kept)) return null;
+  return typeof kept.bundle === "string" ? kept.bundle : null;
+}
+
+// Records that a tab is about to reload by itself for `bundle`, at `at`, the
+// page's clock in milliseconds since the epoch, in the place of whatever was
+// recorded before. One `readwrite` transaction, done when it has committed.
+export async function setReloadedFor(db: IDBDatabase, bundle: string, at: number): Promise<void> {
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).put({ bundle, at }, RELOADED);
+  await committed(tx);
 }

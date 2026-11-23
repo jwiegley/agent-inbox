@@ -22,12 +22,57 @@
 // Whether it stands, and that it goes under the root's cover, is core's
 // record's (core/chat/over.ts): the screen draws it while that record says
 // so. Once it has closed the browser gives the focus back to what had it.
+//
+// The sheet itself is one component for every question the page asks
+// before a write goes (Confirmation): a question, the name of its act, the
+// test ids of its parts and whether the act waits. The chat's confirmation
+// is that component under the chat's own ids and words; the History's
+// question before `D-n undo` is another use of it (ui/history/UndoConfirm.tsx).
+// Each caller's wait is decided in core, and handed in.
 import type { VNode } from "preact";
 import type { ChatPrompt } from "../../core/chat/model";
 import { promptQuestion } from "../../core/chat/over";
 import * as L from "../../core/lines";
 import { Sheet } from "../item/Sheet";
 import { Button } from "../look/Button";
+
+// The test ids of a confirmation's parts: its body, the question in it, its act and its Cancel.
+export interface ConfirmationIds { root: string; question: string; action: string; cancel: string }
+
+export interface ConfirmationProps {
+  // What is asked: a line of core/lines.ts, or hera's own words in one.
+  question: string;
+  // The name of the act that confirms.
+  action: string;
+  ids: ConfirmationIds;
+  // Which of a caller's questions this is, in the client's own word, where the caller has more than one; the body says it.
+  prompt?: string;
+  // The act waits, as core says: it is drawn waiting and takes no press.
+  waits: boolean;
+  // The control that asked, which takes the focus back; without one, the browser's own return stands.
+  opener?: HTMLElement | null;
+  // John confirmed.
+  onConfirm: () => void;
+  // Cancel, Escape, the scrim and the close button: nothing is sent.
+  onCancel: () => void;
+}
+
+// A confirmation: the look's one sheet, of the kind `confirm`, named
+// `Confirm`. It opens with the focus on Cancel, so that Return confirms
+// nothing by itself; its act is the risky one, and waits while its caller
+// says so; Cancel starts no write and never waits.
+export function Confirmation(props: ConfirmationProps): VNode {
+  return (
+    <Sheet kind="confirm" title={L.confirm} opener={props.opener ?? null} focus={props.ids.cancel} onClose={props.onCancel} actions={[
+      <Button key="cancel" testid={props.ids.cancel} onClick={props.onCancel}>{L.cancel}</Button>,
+      <Button key="confirm" variants={["danger"]} testid={props.ids.action} busy={props.waits} onClick={props.onConfirm}>{props.action}</Button>,
+    ]}>
+      <div data-testid={props.ids.root} data-prompt={props.prompt}>
+        <p data-testid={props.ids.question}>{props.question}</p>
+      </div>
+    </Sheet>
+  );
+}
 
 export interface ConfirmDialogProps {
   // What hera asks John to confirm.
@@ -40,15 +85,9 @@ export interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
+// The chat's own ids.
+const CHAT: ConfirmationIds = { root: "confirm", question: "confirm-question", action: "confirm-send", cancel: "confirm-cancel" };
+
 export function ConfirmDialog({ prompt, waits, onSend, onCancel }: ConfirmDialogProps): VNode {
-  return (
-    <Sheet kind="confirm" title={L.confirm} opener={null} focus="confirm-cancel" onClose={onCancel} actions={[
-      <Button key="cancel" testid="confirm-cancel" onClick={onCancel}>{L.cancel}</Button>,
-      <Button key="send" variants={["danger"]} testid="confirm-send" busy={waits} onClick={onSend}>{L.send}</Button>,
-    ]}>
-      <div data-testid="confirm" data-prompt={prompt.type}>
-        <p data-testid="confirm-question">{promptQuestion(prompt)}</p>
-      </div>
-    </Sheet>
-  );
+  return Confirmation({ question: promptQuestion(prompt), action: L.send, ids: CHAT, prompt: prompt.type, waits, onConfirm: onSend, onCancel });
 }
