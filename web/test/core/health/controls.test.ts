@@ -9,9 +9,9 @@
 //
 // The clock is the tests' own, moved by hand; SETTLE_MS is read by its name.
 import { describe, expect, it } from "vitest";
-import { UpdateWatch } from "../../../src/core/app/update";
+import { reloadDrop, UpdateWatch } from "../../../src/core/app/update";
 import type { LoseInputs } from "../../../src/core/app/update";
-import { AlarmAcks, ReloadAsked, isCommit, reviewPlace, updateIsReady } from "../../../src/core/health/controls";
+import { AlarmAcks, ReloadAsked, isCommit, reloadQuestion, reviewPlace, updateIsReady } from "../../../src/core/health/controls";
 import { healthScreen } from "../../../src/core/health/screen";
 import * as L from "../../../src/core/lines";
 import { SETTLE_MS } from "../../../src/core/settle";
@@ -159,11 +159,13 @@ describe("Acknowledge, and its wait (5.5; the pre-flight's F12)", () => {
   });
 });
 
-// A watch of updates as the app makes it, over a page with no worker: what it reloaded, and whether a Positron draft is held.
-function watched(): { update: UpdateWatch; reloads: number[]; draft: { held: boolean } } {
-  const reloads: number[] = [], draft = { held: true };
+// A watch of updates as the app makes it, over a page with no worker: what
+// it reloaded, whether a Positron draft is held, and whether a personal
+// item's letter sheet is kept.
+function watched(): { update: UpdateWatch; reloads: number[]; draft: { held: boolean; letter: boolean } } {
+  const reloads: number[] = [], draft = { held: true, letter: false };
   const clean: LoseInputs = { route: "health", overRoot: false, sheetOpen: false, holdRunning: false, composerHasText: false, outboxEmpty: true };
-  const update = new UpdateWatch({ ownBundle: "a".repeat(64), worker: null, loses: () => Promise.resolve(clean), positronDraft: () => draft.held,
+  const update = new UpdateWatch({ ownBundle: "a".repeat(64), worker: null, loses: () => Promise.resolve(clean), drops: () => reloadDrop({ positron: draft.held, letter: draft.letter }),
     reload: () => void reloads.push(1), reloadedFor: { get: () => Promise.resolve(null), set: () => Promise.resolve() } });
   return { update, reloads, draft };
 }
@@ -191,6 +193,25 @@ describe("the question before a Reload that would drop a Positron draft (9.3; th
     expect(asked.confirm()).toBe(false);
     await settle();
     expect(reloads).toEqual([1]);
+  });
+
+  // The fix wave's X6: the question says what would be dropped, the one line or the other, as the watch says which.
+  it("theQuestionNamesWhatWouldBeDropped", () => {
+    expect([reloadQuestion("positronDraft"), reloadQuestion("replyBegun")]).toEqual([L.reloadDropsDraft, L.reloadDropsReply]);
+    expect([L.reloadDropsDraft, L.reloadDropsReply]).toEqual(["Reload and lose the Positron draft?", "Reload and lose the reply you began?"]);
+    const clock = new HandClock(), { update, reloads, draft } = watched(), asked = new ReloadAsked(update, clock.now);
+    draft.held = false; draft.letter = true;
+    asked.ask();
+    expect(asked.drawn(false)).toEqual({ question: L.reloadDropsReply, action: L.reload, waits: true });
+    expect(asked.drawn(true)).toBe(null);                                          // none under the cover
+    asked.cancel();
+    expect(asked.drawn(false)).toBe(null);
+    // Both held: the Positron draft's.
+    draft.held = true;
+    asked.ask();
+    expect([asked.drawn(false)?.question, asked.drawn(true)]).toEqual([L.reloadDropsDraft, null]);
+    asked.cancel();
+    expect(reloads).toEqual([]);
   });
 
   it("withNoDraftHeldReloadGoesAtOnceAndNothingIsAsked", async () => {

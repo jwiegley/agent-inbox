@@ -29,12 +29,15 @@
 // to lose, and stays where that is anything.
 //
 // John's own Reload goes in any state and whatever the tab has to lose,
-// with one question first: a Positron draft lives in memory alone and would
-// be dropped, so while one is held the watch asks (`asking`) and goes on
-// only at `confirm`. It tells a waiting worker to take over, waits for
-// that, and reloads; `busy` is true from his tap or his confirmation until
-// the page is told to reload, and a second tap does nothing meanwhile. His
-// Reload neither reads nor writes the record.
+// with one question first for what memory alone holds and a reload would
+// therefore drop (`reloadDrop`): a Positron draft, and a personal item's
+// kept letter sheet, the letter he chose and the condition he typed, which
+// no store keeps either. While either is held the watch asks (`asking`),
+// says which of the two it asks about (`asked`: the Positron draft where
+// both are held), and goes on only at `confirm`. It tells a waiting worker
+// to take over, waits for that, and reloads; `busy` is true from his tap or
+// his confirmation until the page is told to reload, and a second tap does
+// nothing meanwhile. His Reload neither reads nor writes the record.
 //
 // Whatever cannot be told reloads nothing by itself: a tab whose test, or
 // whose record, could not be read or written stays, and the line still
@@ -80,6 +83,20 @@ export function nothingToLose(p: LoseInputs): boolean {
   return p.route === "stream" && !p.overRoot && !p.sheetOpen && !p.holdRunning && !p.composerHasText && p.outboxEmpty;
 }
 
+// What John's own Reload would drop that only memory holds, and so asks
+// about first: a Positron draft, or the reply he began on a personal item's
+// letter sheet.
+export type ReloadDrop = "positronDraft" | "replyBegun";
+
+// Which question his Reload asks, the one place that decides it. `positron`:
+// a Positron draft is held; `letter`: a letter sheet is kept, of any item.
+// The Positron draft's where both hold; null where neither does, and nothing
+// is asked.
+export function reloadDrop(held: { positron: boolean; letter: boolean }): ReloadDrop | null {
+  if (held.positron) return "positronDraft";
+  return held.letter ? "replyBegun" : null;
+}
+
 // `current` while hera serves the page's own bundle, as far as the page has heard; `ready` while it serves another.
 export type UpdateState = "current" | "ready";
 
@@ -87,7 +104,7 @@ export type UpdateState = "current" | "ready";
 // - ownBundle: the bundle id of the page's own build.
 // - worker: the page's service worker; null where the page has none.
 // - loses: what the tab could lose now.
-// - positronDraft: whether a Positron draft is held, which a reload would drop.
+// - drops: what is held in memory alone, which a reload would drop; null for nothing.
 // - reload: reloads the page.
 // - reloadedFor: the browser's record of the bundle a tab last reloaded for by itself.
 // - onFault: handed what a listener of a cell throws, and what a dep of a
@@ -97,7 +114,7 @@ export interface UpdateDeps {
   ownBundle: string;
   worker: WorkerPort | null;
   loses: () => Promise<LoseInputs>;
-  positronDraft: () => boolean;
+  drops: () => ReloadDrop | null;
   reload: () => void;
   reloadedFor: { get(): Promise<string | null>; set(bundle: string): Promise<void> };
   onFault?: (error: unknown) => void;
@@ -106,7 +123,7 @@ export interface UpdateDeps {
 export class UpdateWatch {
   // Whether hera serves another bundle than the page's own. Only this watch sets it.
   readonly state: Cell<UpdateState> = new Cell<UpdateState>("current");
-  // John's Reload would drop a Positron draft, and waits for his answer.
+  // John's Reload would drop what only memory holds, and waits for his answer.
   readonly asking: Cell<boolean> = new Cell(false);
   // John's Reload is on its way: from his tap, or his confirmation, until the page is told to reload.
   readonly busy: Cell<boolean> = new Cell(false);
@@ -114,6 +131,8 @@ export class UpdateWatch {
   readonly #deps: UpdateDeps;
   // The bundle heard last that is not the page's own; null while the state is `current`.
   #heard: string | null = null;
+  // What the question that stands asks about; null while none stands.
+  #drop: ReloadDrop | null = null;
   // The bundle the worker was last asked to look for, or the test of a page without one was last made for.
   #lookedFor: string | null = null;
   // A takeover that was asked for and has not resolved; null for none.
@@ -163,29 +182,40 @@ export class UpdateWatch {
     void (async (): Promise<void> => worker.update())().catch(() => {});
   }
 
-  // John's Reload, in any state. While a Positron draft is held it asks,
-  // and nothing else happens until `confirm` or `cancel`; else it goes. A
-  // tap while he is asked, or while a Reload is on its way, does nothing.
+  // John's Reload, in any state. While something is held that only memory
+  // holds it asks, and nothing else happens until `confirm` or `cancel`;
+  // else it goes. A tap while he is asked, or while a Reload is on its way,
+  // does nothing.
   async reloadAsked(): Promise<void> {
     if (this.#stopped || this.busy.get() || this.asking.get()) return;
-    if (this.#deps.positronDraft()) {
+    const drop = this.#deps.drops();
+    if (drop !== null) {
+      // What is asked about is set before the cell, so that a listener of `asking` reads it.
+      this.#drop = drop;
       this.#set(this.asking, true);
       return;
     }
     await this.#go();
   }
 
-  // John's answer that the Positron draft may go: the Reload goes on. Nothing
+  // What the question that stands asks about, as it was at his tap; null while he is not asked.
+  asked(): ReloadDrop | null {
+    return this.asking.get() ? this.#drop : null;
+  }
+
+  // John's answer that what is held may go: the Reload goes on. Nothing
   // while he is not asked, as he is not once the watch has stopped.
   async confirm(): Promise<void> {
     if (!this.asking.get()) return;
     this.#set(this.asking, false);
+    this.#drop = null;
     await this.#go();
   }
 
   // John's answer that it may not: nothing reloads.
   cancel(): void {
     this.#set(this.asking, false);
+    this.#drop = null;
   }
 
   // Ends the two subscriptions, and the watch: nothing more is heard, no
@@ -201,6 +231,7 @@ export class UpdateWatch {
       }
     }
     this.#set(this.asking, false);
+    this.#drop = null;
     this.#set(this.busy, false);
   }
 

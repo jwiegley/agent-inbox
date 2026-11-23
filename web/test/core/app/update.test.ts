@@ -4,7 +4,7 @@
 // own, of its Task 16; the others are the pre-flight ruling F15's (the wait
 // `busy`, the takeover awaited before either reload) and this client's.
 import { beforeEach, describe, expect, it } from "vitest";
-import { nothingToLose, UpdateWatch } from "../../../src/core/app/update";
+import { nothingToLose, reloadDrop, UpdateWatch } from "../../../src/core/app/update";
 import type { LoseInputs, WorkerPort } from "../../../src/core/app/update";
 import { settle } from "../../support/clock";
 
@@ -105,7 +105,9 @@ class FakeWorker implements WorkerPort {
 let worker: FakeWorker;
 let watch: UpdateWatch;
 let lose: LoseInputs;
+// What only memory holds, which John's own Reload would drop: a Positron draft, and a personal item's kept letter sheet.
 let positron: boolean;
+let letter: boolean;
 let reloads: number;
 let faults: unknown[];
 // The record of the bundle the browser reloaded for, and what its read and its write reject with.
@@ -147,7 +149,7 @@ function make(port: WorkerPort | null): UpdateWatch {
       if (losesFails !== null) throw losesFails;
       return lose;
     },
-    positronDraft: () => positron,
+    drops: () => reloadDrop({ positron, letter }),
     reload: () => {
       reloads += 1;
     },
@@ -174,6 +176,7 @@ beforeEach(() => {
   worker = new FakeWorker();
   lose = clean;
   positron = false;
+  letter = false;
   reloads = 0;
   faults = [];
   kept = { value: null, sets: 0, getFails: null, setFails: null };
@@ -425,6 +428,29 @@ describe("John's own Reload (9.3)", () => {
     expect(reloads).toBe(1);
   });
 
+  // The fix wave's X6: a personal item's kept letter sheet is in memory
+  // alone too, and his Reload asks for it with a line of its own.
+  it("reloadAsksBeforeItDropsAReplyBegun", async () => {
+    await watch.heard(NEW); letter = true; await watch.reloadAsked();
+    expect([watch.asking.get(), watch.asked(), reloads]).toEqual([true, "replyBegun", 0]);
+    watch.cancel(); expect([watch.asking.get(), watch.asked(), reloads]).toEqual([false, null, 0]);
+    await watch.reloadAsked(); expect(watch.asked()).toBe("replyBegun");
+    await watch.confirm();
+    expect([watch.asking.get(), watch.asked(), reloads]).toEqual([false, null, 1]);
+  });
+
+  it("theQuestionIsThePositronDraftsWhereBothAreHeld", async () => {
+    expect([reloadDrop({ positron: false, letter: false }), reloadDrop({ positron: true, letter: false }), reloadDrop({ positron: false, letter: true }),
+      reloadDrop({ positron: true, letter: true })]).toEqual([null, "positronDraft", "replyBegun", "positronDraft"]);
+    // What is asked is what was held at his tap, whatever is held while the question stands; none is asked before a tap or after the watch's stop.
+    expect(watch.asked()).toBe(null);
+    positron = true; letter = true; await watch.reloadAsked();
+    positron = false;
+    expect([watch.asking.get(), watch.asked()]).toEqual([true, "positronDraft"]);
+    watch.stop();
+    expect([watch.asking.get(), watch.asked(), reloads]).toEqual([false, null, 0]);
+  });
+
   it("reloadWaitsForTheWaitingWorkerToTakeOver", async () => {
     await watch.heard(NEW); worker.waits = true; worker.held = true;
     const going = watch.reloadAsked(); await settle();
@@ -438,10 +464,14 @@ describe("John's own Reload (9.3)", () => {
     expect([watch.state.get(), reloads, kept.value, kept.sets, asked]).toEqual(["current", 1, null, 0, 0]);
   });
 
-  it("his Reload goes whatever the tab has to lose but a Positron draft", async () => {
+  it("his Reload goes whatever the tab has to lose but what only memory holds", async () => {
     await watch.heard(NEW); lose = { ...clean, route: "item", sheetOpen: true, composerHasText: true, outboxEmpty: false };
+    // A kept letter sheet is counted in `composerHasText` for the tab's own reload, and asked for by his.
+    letter = true; await watch.reloadAsked();
+    expect([watch.asking.get(), watch.asked(), reloads]).toEqual([true, "replyBegun", 0]);
+    watch.cancel(); letter = false;
     await watch.reloadAsked();
-    expect([watch.asking.get(), reloads]).toEqual([false, 1]);
+    expect([watch.asking.get(), watch.asked(), reloads]).toEqual([false, null, 1]);
   });
 
   // The pre-flight ruling F15: the wait, which the Reload control draws.
@@ -574,7 +604,7 @@ describe("the watch's end, and its listeners", () => {
   });
 
   it("a watch made without onFault goes on all the same", async () => {
-    const bare = new UpdateWatch({ ownBundle: OWN, worker, loses: () => Promise.reject(new Error("unread")), positronDraft: () => false,
+    const bare = new UpdateWatch({ ownBundle: OWN, worker, loses: () => Promise.reject(new Error("unread")), drops: () => null,
       reload: () => {
         reloads += 1;
       },

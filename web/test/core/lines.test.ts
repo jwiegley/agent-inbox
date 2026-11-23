@@ -267,6 +267,8 @@ const constants: [string, string][] = [
   ["homeAssistant", "Home Assistant"],
   ["proxy", "Proxy"],
   ["thisBrowser", "this browser"],
+  // Own, pending John's word (W5's fix wave, X6): not in C11 until he rules.
+  ["reloadDropsReply", "Reload and lose the reply you began?"],
 ];
 
 describe("the lines this client composes", () => {

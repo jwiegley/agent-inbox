@@ -34,9 +34,11 @@ import type { ScreenNow } from "../../../src/core/app/session";
 import { nothingToLose } from "../../../src/core/app/update";
 import type { WorkerPort } from "../../../src/core/app/update";
 import type { NewKey } from "../../../src/core/crypto/key";
+import { ReloadAsked } from "../../../src/core/health/controls";
 import { ConditionSheet } from "../../../src/core/item/sheets";
 import * as L from "../../../src/core/lines";
 import type { BrowserSubscription, PushPort } from "../../../src/core/push";
+import { SETTLE_MS } from "../../../src/core/settle";
 import { openDb, requested } from "../../../src/core/store/db";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { fromBase64Url } from "../../../src/core/wire/hex";
@@ -399,6 +401,30 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
     });
   });
 
+  describe("John's own Reload and a personal item's kept letter sheet (9.3; the fix wave's X6)", () => {
+    // S4 and S6: a personal item's letter sheet is in memory alone, so his
+    // Reload asks before it drops one, in the reply's own line.
+    it("aKeptPersonalLetterMakesJohnsReloadAskTheReplysLine", async () => {
+      b.f.on("GET", "/v1/sync", ONE_ITEM());
+      let reloads = 0;
+      const app = await started({ reload: () => { reloads += 1; } });
+      const session = app.session.get()!, steward = item("steward-ready");
+      new ConditionSheet(session.flow, () => show(steward), session.letters).type("only on the staging lock");
+      expect([session.positronDraftHeld(), session.reloadDrops()]).toEqual([false, "replyBegun"]);
+      const asked = new ReloadAsked(app.update, b.clock.now);
+      asked.ask();
+      await settle();
+      expect([app.update.asking.get(), app.update.asked(), asked.drawn(false)?.question, reloads])
+        .toEqual([true, "replyBegun", L.reloadDropsReply, 0]);
+      // The act waits for its settle time, and then reloads once.
+      expect(asked.confirm()).toBe(false);
+      await b.clock.advance(SETTLE_MS);
+      expect(asked.confirm()).toBe(true);
+      await settle();
+      expect([app.update.asking.get(), app.update.asked(), reloads]).toEqual([false, null, 1]);
+    });
+  });
+
   describe("web push (10.2, C7.10; E4)", () => {
     it("pushIsOpenedOnceAfterTheFirstSyncAndGoesWithThePairing", async () => {
       b.f.on("GET", "/v1/sync", ONE_ITEM());
@@ -544,33 +570,41 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
     expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([nothing, false]);
   });
 
-  // The mid-stream ruling M5. A steward's letter sheet keeps the letter John
-  // chose and the condition he typed in memory alone while the sheet is
-  // away, for a personal item and a Positron one alike: a tab that holds
-  // one does not reload by itself, and John's own Reload asks first for a
-  // Positron item's.
+  // The mid-stream ruling M5, and the fix wave's X6. A steward's letter
+  // sheet keeps the letter John chose and the condition he typed in memory
+  // alone while the sheet is away, for a personal item and a Positron one
+  // alike: a tab that holds one does not reload by itself, and John's own
+  // Reload asks first for either, the Positron draft's question for a
+  // Positron item's and the reply's for a personal item's (`reloadDrops`).
   it("aKeptLetterSheetIsSomethingToLoseAndAPositronItemsIsHeldInMemoryAlone", async () => {
     const b = await following();
     const nothing = { ...clean, holdRunning: false, composerHasText: false, outboxEmpty: true };
     const steward = item("steward-ready"), work = item("steward-nix-ready", { positron: true });
-    expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([nothing, false]);
+    expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([nothing, false, null]);
     // A condition typed, and the sheet closed: the screen is gone, the words are the session's.
     const typed = new ConditionSheet(b.session.flow, () => show(steward), b.session.letters);
     typed.type("only on the staging lock");
-    expect([await b.session.loses(clean), b.session.positronDraftHeld(), nothingToLose(await b.session.loses(clean))])
-      .toEqual([{ ...nothing, composerHasText: true }, false, false]);
+    expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops(), nothingToLose(await b.session.loses(clean))])
+      .toEqual([{ ...nothing, composerHasText: true }, false, "replyBegun", false]);
     typed.type("");
-    expect([await b.session.loses(clean), nothingToLose(await b.session.loses(clean))]).toEqual([nothing, true]);
+    expect([await b.session.loses(clean), b.session.reloadDrops(), nothingToLose(await b.session.loses(clean))]).toEqual([nothing, null, true]);
     // A letter chosen and no condition is kept too.
     typed.choose("B");
-    expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([{ ...nothing, composerHasText: true }, false]);
-    b.session.letters.forget(steward.id);
-    expect(await b.session.loses(clean)).toEqual(nothing);
-    // A Positron item's is what John's own Reload would drop, until the purge takes it.
+    expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([{ ...nothing, composerHasText: true }, false, "replyBegun"]);
+    // A Positron item's is the Positron draft John's own Reload would drop, and is the question where both are held.
     new ConditionSheet(b.session.flow, () => show(work), b.session.letters).type("after the cache is warm");
-    expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([{ ...nothing, composerHasText: true }, true]);
+    expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([{ ...nothing, composerHasText: true }, true, "positronDraft"]);
+    b.session.letters.forget(steward.id);
+    expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([{ ...nothing, composerHasText: true }, true, "positronDraft"]);
+    // The purge takes the Positron item's, and with it what a reload would have dropped.
     b.session.purge();
-    expect([await b.session.loses(clean), b.session.positronDraftHeld()]).toEqual([nothing, false]);
+    expect([await b.session.loses(clean), b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([nothing, false, null]);
+    // A personal item's alone stays through a purge, and ends with `forget`.
+    typed.type("only on the staging lock");
+    b.session.purge();
+    expect([b.session.positronDraftHeld(), b.session.reloadDrops()]).toEqual([false, "replyBegun"]);
+    b.session.letters.forget(steward.id);
+    expect([await b.session.loses(clean), b.session.reloadDrops()]).toEqual([nothing, null]);
   });
 
   it("aChatsComposerIsSomethingToLoseAndAPositronChatsIsHeldInMemoryAlone", async () => {

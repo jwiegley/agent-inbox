@@ -336,7 +336,7 @@ export class InboxApp {
       ownBundle: env.bundle,
       worker: env.worker,
       loses: () => this.#loses(),
-      positronDraft: () => this.#inForce?.session.positronDraftHeld() ?? false,
+      drops: () => this.#inForce?.session.reloadDrops() ?? null,
       reload: this.#fn.reload,
       // The browser's record, in the store `marks` of the page's own database (store/marks.ts).
       reloadedFor: { get: () => reloadedFor(env.db), set: (bundle) => setReloadedFor(env.db, bundle, Math.round(this.#fn.now())) },

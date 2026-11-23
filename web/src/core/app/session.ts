@@ -145,7 +145,9 @@
 // are kept, and whether the outbox is empty. And it says whether a draft of
 // a Positron chat or item, or a Positron item's letter sheet, is held
 // (`positronDraftHeld`), which no store keeps and John's own Reload would
-// drop.
+// drop, and which of its two questions that Reload asks first
+// (`reloadDrops`): a personal item's kept letter sheet is in memory alone
+// too, and has the question of its own.
 //
 // The development check of the served digests (C5.1; the design, 7.6 item
 // 5). The engine checks each item a sync brings. The items the session reads
@@ -205,7 +207,8 @@ import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import type { Counts } from "../wire/sync";
 import { ItemReads, onceMoreAfterHerasWait, writeTarget } from "./itemReads";
-import type { LoseInputs } from "./update";
+import { reloadDrop } from "./update";
+import type { LoseInputs, ReloadDrop } from "./update";
 
 // What a session is given: the page's database, the client and the cache of
 // the pairing in force, the store of John's settings, the browser's locks and
@@ -1170,11 +1173,19 @@ export class InboxSession {
   // Positron item, or the letter or the condition kept of a Positron item's
   // letter sheet. A personal chat's and a personal item's drafts are in the
   // store of drafts, and come back after a reload; a personal item's letter
-  // sheet is in memory alone too, and is counted by `loses`, which keeps the
-  // page from reloading by itself.
+  // sheet is in memory alone too: `loses` counts it for the tab's own
+  // reload, and John's Reload asks for it by `reloadDrops`.
   positronDraftHeld(): boolean {
     return [...this.#chats.values()].some((open) => open.model.chat.positron && open.model.view.get().draft !== "")
       || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.positron && draft.text !== "") || this.letters.held().positron;
+  }
+
+  // What John's own Reload would drop that only memory holds, and so asks
+  // about first (app/update.ts's `reloadDrop`, which decides): a Positron
+  // draft, or else the reply begun on a personal item's kept letter sheet;
+  // null for nothing.
+  reloadDrops(): ReloadDrop | null {
+    return reloadDrop({ positron: this.positronDraftHeld(), letter: this.letters.held().any });
   }
 
   // A fault of a screen's own model that stands on this session, a detail's

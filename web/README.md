@@ -4670,8 +4670,16 @@ outbox. It does so at two moments alone, when a new worker comes to wait and
 when the controller changes, and at most once for a bundle, by the record
 `reloaded` of the store `marks`. Every other tab reads `Update ready` and
 waits for John's own Reload, in Health and in Settings, which goes whatever
-the tab has to lose and asks first, `Reload and lose the Positron draft?`,
-while one is held. Either reload tells the waiting worker to take over and
+the tab has to lose and asks first for what memory alone holds and the reload
+would therefore drop: `Reload and lose the Positron draft?` while a Positron
+draft is held, and `Reload and lose the reply you began?` while a personal
+item's letter sheet is kept, the letter chosen or the condition typed, which no
+store keeps either (the fix wave's X6; the second line is this client's own
+word, pending John's, and is in the contracts' C11 only once he rules). Where
+both are held the question is the Positron draft's. No question can stand
+before the browser's own reload, or before an installed app that the system
+puts away: those still lose a personal item's kept letter and condition, which
+only memory holds. Either reload tells the waiting worker to take over and
 waits for that, 5 s at the most (`TAKEOVER_MS` of `src/ports.ts`), before the
 page is loaded again. Nothing is posted between the tabs for an update: each
 applies the test for itself.

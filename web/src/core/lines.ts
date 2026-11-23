@@ -1404,6 +1404,9 @@ export const reload = "Reload";
 // Own, 2 (the design, 9.3). The question Reload asks before it drops a Positron draft.
 export const reloadDropsDraft = "Reload and lose the Positron draft?";
 
+// Own, pending John's word (W5's fix wave, X6): the question Reload asks before it drops a personal item's kept letter sheet. NOT in C11 until he rules.
+export const reloadDropsReply = "Reload and lose the reply you began?";
+
 // The device's alarms (S12.9; the design, 5.5)
 
 // Lines.swift. `seq` is the record the chain broke at, in plain digits.

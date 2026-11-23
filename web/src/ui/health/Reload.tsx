@@ -1,6 +1,8 @@
 // Reload (the design, 9.3): the button Health and Settings offer while hera
 // serves another bundle than the page's own, and the question it asks first
-// where a Positron draft, which lives in memory alone, would be dropped.
+// where what lives in memory alone would be dropped: a Positron draft, or
+// the reply begun on a personal item's kept letter sheet, each in its own
+// line, which core chooses (reloadQuestion of core/health/controls.ts).
 //
 // Whether an update is ready, whether to ask, and the reload itself are the
 // app's watch of updates (core/app/update.ts), which this file reaches only

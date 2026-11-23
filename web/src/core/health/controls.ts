@@ -1,7 +1,8 @@
 // What Health's controls take, and the little its screen decides beside its
 // rows (the design, 5.5, 9.3 and section 8): Acknowledge on a device alarm,
-// with its wait (AlarmAcks); the question before a Reload that would drop a
-// Positron draft (ReloadAsked), which Settings' Reload asks too; whether an
+// with its wait (AlarmAcks); the question before a Reload that would drop
+// what only memory holds, a Positron draft or a personal item's kept letter
+// sheet (ReloadAsked, reloadQuestion), which Settings' Reload asks too; whether an
 // update is ready (updateIsReady); where `Review router` stands
 // (reviewPlace); and which row's value is a commit (isCommit). The
 // components draw these and decide nothing.
@@ -12,7 +13,7 @@
 // takes nothing for SETTLE_MS after it came to its place (chat/still.ts's
 // clock, one for each record), is drawn waiting meanwhile, and refuses a
 // press made then whatever the drawing showed.
-import type { UpdateState, UpdateWatch } from "../app/update";
+import type { ReloadDrop, UpdateState, UpdateWatch } from "../app/update";
 import { BottomStill } from "../chat/still";
 import * as L from "../lines";
 import { Cell } from "../observe";
@@ -136,8 +137,16 @@ export class AlarmAcks {
 // The question as a drawing shows it: the question, the name of its act, and whether that act waits.
 export interface ReloadQuestion { question: string; action: string; waits: boolean }
 
-// John's Reload, and the question before one that would drop a Positron
-// draft (9.3). Whether to ask, and the reload itself, are the watch's of
+// The question's line for what the Reload would drop: the Positron draft's,
+// or the one for a reply begun on a personal item's letter sheet.
+export function reloadQuestion(drop: ReloadDrop): string {
+  return drop === "positronDraft" ? L.reloadDropsDraft : L.reloadDropsReply;
+}
+
+// John's Reload, and the question before one that would drop what only
+// memory holds, a Positron draft or a personal item's kept letter sheet
+// (9.3). Whether to ask, which of the two to ask about, and the reload
+// itself, are the watch's of
 // updates (app/update.ts): this record is the one way a screen reaches
 // them, and adds the question's wait. The question opens in John's tap on
 // Reload, over that button: its act takes nothing for SETTLE_MS after the
@@ -155,12 +164,12 @@ export interface ReloadQuestion { question: string; action: string; waits: boole
 // the page could not be told to reload: nothing here catches that, so that
 // it is seen as the page's error it is.
 export class ReloadAsked {
-  readonly #update: Pick<UpdateWatch, "asking" | "reloadAsked" | "confirm" | "cancel">;
+  readonly #update: Pick<UpdateWatch, "asking" | "asked" | "reloadAsked" | "confirm" | "cancel">;
   readonly #now: () => number;
   readonly #still: BottomStill;
 
   // `update` is the app's watch of updates; `now` the page's clock, in milliseconds since the epoch.
-  constructor(update: Pick<UpdateWatch, "asking" | "reloadAsked" | "confirm" | "cancel">, now: () => number) {
+  constructor(update: Pick<UpdateWatch, "asking" | "asked" | "reloadAsked" | "confirm" | "cancel">, now: () => number) {
     this.#update = update;
     this.#now = now;
     this.#still = new BottomStill(now);
@@ -168,8 +177,8 @@ export class ReloadAsked {
   }
 
   // John's tap on Reload: the wait of the question it may open begins now,
-  // and the watch is asked, which asks first while a Positron draft is held
-  // and else reloads.
+  // and the watch is asked, which asks first while a Positron draft or a
+  // kept letter sheet is held and else reloads.
   ask(): void {
     this.#still.moved();
     void this.#update.reloadAsked();
@@ -178,8 +187,9 @@ export class ReloadAsked {
   // What stands in a drawing, `hidden` while the page is hidden and the root
   // covered: the question, or null for none.
   drawn(hidden: boolean): ReloadQuestion | null {
-    if (hidden || !this.#update.asking.get()) return null;
-    return { question: L.reloadDropsDraft, action: L.reload, waits: this.#still.waits() };
+    const drop = hidden ? null : this.#update.asked();
+    if (drop === null) return null;
+    return { question: reloadQuestion(drop), action: L.reload, waits: this.#still.waits() };
   }
 
   // How long from now until the act's wait has had its time, when the screen is to be drawn again; null while it does not wait.
@@ -187,7 +197,7 @@ export class ReloadAsked {
     return this.#update.asking.get() && this.#still.waits() ? this.#still.until - this.#now() : null;
   }
 
-  // John confirmed that the draft may go: the watch reloads. It says whether
+  // John confirmed that what is held may go: the watch reloads. It says whether
   // the press was taken: not while the act waits, the question then left
   // standing, and not with none asked.
   confirm(): boolean {
