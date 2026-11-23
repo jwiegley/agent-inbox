@@ -1,0 +1,363 @@
+// Health and the device's own alarms end to end (the design, 5.5 and section
+// 8; C10.1, C10.2, C2.4, S12.9), against the fixture fleet, in both engines:
+// the freshness line as the control that opens Health with no load of the
+// page; the snapshot drawn as hera served it, with this device at its foot;
+// the alarm of a device paired elsewhere, raised while the page is live and
+// while it is hidden, kept through a reload until Acknowledge and never
+// raised again (Review Focus 5); the alarm of an answer that the audit
+// records in this device's name and its journal lacks (Review Focus 3); and
+// the alarm of an audit record that does not link, past which nothing is
+// verified.
+//
+// The two alarms of a pairing are raised on the worker's profile, by a
+// second browser paired in the test's own (`secondProfile`), which the
+// test's end revokes; the alarm that the second test leaves standing is a
+// new device's, which the fixtures acknowledge before the next test's page
+// runs. The stranger's alarm and the chain's are raised on a device of the
+// test's own, so that neither stands on the worker's profile for a later
+// test, whatever became of this one.
+//
+// What the file types and leaves, in a project. Typed operations: three,
+// each an answer to a poll declared for dev-prose, on two devices, with
+// `> Keep` typed into dev-prose's pane three times. It leaves no declared
+// question standing, no device of its own active, and on the worker's
+// profile no alarm but a new device's.
+import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
+import { alarmIds, openHealth, secondProfile, syncNow } from "./support/appPage";
+import { objectOf } from "./support/digest";
+import { readEnv } from "./support/env";
+import { declare, scan, typedIn, typedOnce } from "./support/fleet";
+import { uniqueName } from "./support/gateway";
+import { ACT_WAIT_MS, alter, live, member, open, openStream, option, RECORDED_WAIT_MS, rowOf, setVisibility, watch } from "./support/page";
+import type { Watched } from "./support/page";
+
+// The session of the fleet that the answering tests ask through, the poll each declares for it, and what its pane shows once A is taken.
+const PROSE = "dev-prose";
+const KEEP = "Keep", LET_GO = "Let go";
+const KEEP_TYPED = "> " + KEEP;
+// hera's line for an answer that it recorded (C11).
+const RECORDED = "\u2713 Recorded";
+
+// The two lines of 5.4, one of which this device's block reads.
+const STORAGE_LINES: readonly string[] = ["Storage: persistent", "Storage: the browser may clear it, and this browser would then be paired again"];
+// The router copy's capabilities as Health reads them (C11.7), for a copy that takes No, then chat and for one that does not (web/README.md, "The two router copies").
+const CAPABILITIES = "R1 R2 R6 R8 Handover";
+const CAPABILITIES_ANSWERS_ONLY = "R1 R2 R6 R8 (answers only) Handover";
+// The capabilities that both copies carry, by their wire names.
+const CARRIED_BY_BOTH: readonly string[] = ["r1", "r2", "r6", "r8", "handover"];
+const HEX64 = /^[0-9a-f]{64}$/;
+
+// The alarm of a device paired elsewhere (the design, 5.5): the second profile's name, its platform and the time of its pairing.
+const NEW_DEVICE = /^New device paired: pw2-.+ \(web\), \d\d:\d\d$/;
+const ONE_ALARM = "1 alarm";
+// The id that the altered audit gives each answer recorded in the device's name: one that the device never signed.
+const STRANGER = "5d1f0c9a-7b3e-4a86-9c12-0e4f6a8b2d70";
+// The hash that the altered audit gives one record: 64 hex digits that link from nothing.
+const NO_LINK = "a".repeat(64);
+// Every sync of a page, whatever its query.
+const SYNCS = "**/v1/sync*";
+
+// A device with no hold: what it writes takes effect at hera's next tick.
+const NO_HOLD = 0;
+// How long a page has to say that a device was paired elsewhere (Review Focus 5). A page that syncs reads it in
+// that sync's roster, at once. A live page hears it as the roster's event on its open stream, which hera sends
+// when the stream next wakes: the terminal's pairing is another process's write, of which no stream is told, so
+// that is by the stream's keepalive at the latest, 15 s (C2.4; `keepalive_s` of gateway/agent_inbox/context.py).
+const HERAS_WAKE_MS = 15_000;
+const ALARM_WAIT_MS = HERAS_WAKE_MS + 10_000;
+// How long the test looks for a request that must not have gone.
+const NOTHING_SENT_MS = 2_000;
+// A test that pairs a browser, waits for the fleet and ends once a pane holds its answer.
+const HEALTH_TEST_MS = 300_000;
+// The name, on a page's window, of the mark that a load of the page would take away.
+const MARK = "inboxE2eNotLoaded";
+
+// The value of the row `row` of Health's section `section`, by the keys the screen gives them.
+function valueOf(page: Page, section: string, row: string): Locator {
+  return page.locator('[data-testid="health-section"][data-section="' + section + '"] [data-testid="health-row"][data-row="' + row + '"] [data-testid="health-value"]');
+}
+
+// The answer of the newest `GET /v1/sync` that the context was served; it throws while there is none.
+function lastSync(seen: Watched): unknown {
+  const answer = seen.responses("GET", "/v1/sync").at(-1);
+  if (answer === undefined || answer.status !== 200) throw new Error("no sync of the context was answered 200 yet");
+  return answer.json;
+}
+
+// The report of a touch (CC-16): a page in front says that a key or a pointer went down, whatever it went down on.
+const PRESENCE = "POST /v1/presence";
+
+// Every call of the context to hera so far, each as its method and its path, by method and in the order made,
+// but the reports of presence: a press of any control is a touch, which the page may report, and says nothing of
+// what was pressed.
+function callsOf(seen: Watched): string[] {
+  return ["GET", "POST", "PUT", "DELETE"].flatMap((method) => seen.paths(method).filter((path) => path.startsWith("/v1/")).map((path) => method + " " + path))
+    .filter((call) => call !== PRESENCE);
+}
+
+// The words a test's declaration asks, each project's and each test's its own.
+function askOf(what: string, project: string): string {
+  return "Keep the fixture audit " + what + " for " + project + "?";
+}
+
+// A routine poll declared for dev-prose under `ask`, and paged: its item's id.
+function declaredPoll(ask: string): string {
+  const id = "ask:" + declare(PROSE, ["--ask", ask, "--option", "A|" + KEEP, "--option", "B|" + LET_GO]);
+  scan();
+  return id;
+}
+
+// A device of the test's own, paired under a name of its own, at the stream, live, with no hold: its page, what its context asks and is answered, its id and its name.
+async function ownDevice(fresh: BrowserContext, prefix: string): Promise<{ page: Page; seen: Watched; deviceId: string; name: string }> {
+  const seen = watch(fresh), name = uniqueName(prefix);
+  const { page, deviceId } = await pairIn(fresh, name);
+  await openStream(page, NO_HOLD);
+  return { page, seen, deviceId, name };
+}
+
+// The stream's root, by its entry of the navigation, from whatever stands in front.
+async function toTheStream(page: Page): Promise<void> {
+  await page.getByTestId("nav-stream").click();
+  await expect(page.getByTestId("stream")).toBeVisible();
+}
+
+// The poll `id` answered on its own screen, A, by the device of `page`, which stands at the stream: hera records
+// it, and dev-prose's pane, which showed the typed lines `typed`, takes A's label and nothing else.
+async function answered(page: Page, id: string, typed: readonly string[]): Promise<void> {
+  await open(page, rowOf(page, id));
+  await option(page, "A").click();
+  await expect(page.getByTestId("strip-line")).toHaveText(RECORDED, { timeout: RECORDED_WAIT_MS });
+  await typedOnce(PROSE, typed, KEEP_TYPED);
+}
+
+// The audit records of `answer`, a sync's, as a list; none where it names none.
+function recordsOf(answer: unknown): unknown[] {
+  const records: unknown = member(member(answer, "audit"), "records");
+  return Array.isArray(records) ? records : [];
+}
+
+// The ids of the answers that the syncs served so far record in the name of the device `deviceId`.
+function answersInTheNameOf(seen: Watched, deviceId: string): unknown[] {
+  return seen.responses("GET", "/v1/sync").flatMap((answer) => recordsOf(answer.json))
+    .filter((record) => member(record, "device_id") === deviceId && member(record, "answer_id") !== null).map((record) => member(record, "answer_id"));
+}
+
+// The sync `answer` with `change` made to each of its audit records.
+function withRecords(answer: unknown, change: (record: Record<string, unknown>) => Record<string, unknown>): Record<string, unknown> {
+  const heras = objectOf(answer), audit = objectOf(heras["audit"]);
+  return { ...heras, audit: { ...audit, records: recordsOf(answer).map((record) => change(objectOf(record))) } };
+}
+
+// The `audit_after` of every sync that `page` asks for from now on, in order, each as it was sent.
+function auditAsks(page: Page): () => string[] {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (request.method() !== "GET" || !URL.canParse(url) || new URL(url).pathname !== "/v1/sync") return;
+    asked.push(new URL(url).searchParams.get("audit_after") ?? "");
+  });
+  return () => [...asked];
+}
+
+test.beforeEach(() => {
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
+});
+
+test("aTapOnTheFreshnessLineOpensHealth", async ({ page }) => {
+  await openStream(page);
+  const line = page.getByTestId("freshness");
+  // On a paired page the line is itself the anchor to Health's own path (C10.2).
+  expect(await line.evaluate((element) => element.tagName)).toBe("A");
+  await expect(line).toHaveAttribute("href", "/health");
+  // What a load of the page would show: a request for a document, and a window without the mark set here.
+  let loads = 0;
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) loads += 1;
+  });
+  await page.evaluate((name) => { Reflect.set(window, name, true); }, MARK);
+
+  await line.click();
+  await expect(page.getByTestId("health")).toBeVisible();
+  await expect(page).toHaveURL(readEnv().origin + "/health");
+  expect(await page.evaluate((name) => Reflect.get(window, name) === true, MARK), "the window is the one that was clicked in").toBe(true);
+  expect(loads, "the documents asked for by the click").toBe(0);
+});
+
+test("healthDrawsTheSnapshotAsHeraServedIt", async ({ page, profile }) => {
+  const seen = watch(profile.context);
+  await openStream(page);
+  await openHealth(page);
+  await expect.poll(() => seen.responses("GET", "/v1/sync").length, { message: "the page's sync was answered", timeout: ACT_WAIT_MS }).toBeGreaterThan(0);
+  const health = member(lastSync(seen), "health");
+
+  // The gateway, which is development's.
+  expect(member(member(health, "gateway"), "env")).toBe("dev");
+  await expect(valueOf(page, "gateway", "env")).toHaveText("dev");
+
+  // The router copy: its commit by git's short form, and its capabilities by their names (phase 2A's row 1).
+  const copy = member(health, "router_copy"), commit = member(copy, "commit"), carried = member(copy, "capabilities");
+  expect(typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit), "the served commit of the router copy").toBe(true);
+  await expect(valueOf(page, "router", "commit")).toHaveText(String(commit).slice(0, 7));
+  for (const name of CARRIED_BY_BOTH) expect(member(carried, name), "the copy's capability " + name).toBe(true);
+  await expect(valueOf(page, "router", "capabilities")).toHaveText(member(carried, "no_then_chat") === true ? CAPABILITIES : CAPABILITIES_ANSWERS_ONLY);
+
+  // Each source, under its own name, with the state hera served for it.
+  const sources = Object.entries(objectOf(member(health, "sources")));
+  expect(sources.length, "the sources that hera served").toBeGreaterThan(0);
+  await expect(page.locator('[data-testid="health-section"][data-section="sources"] [data-testid="health-row"]')).toHaveCount(sources.length);
+  for (const [source, state] of sources) await expect(valueOf(page, "sources", "source:" + source), "the source " + source).toHaveText(String(state));
+
+  // The notifier's state, as served, with since when where hera says.
+  const notifier = member(health, "notifier"), state = String(member(notifier, "state"));
+  const shown = (await valueOf(page, "notifier", "state").textContent()) ?? "";
+  if (member(notifier, "since") === null) expect(shown).toBe(state);
+  else expect(shown.startsWith(state + " since "), "the notifier's state, " + shown + ", begins with the served " + state).toBe(true);
+
+  // This device, at the foot: its id, its key's fingerprint, one of the two storage lines, and the bundle.
+  const device = page.getByTestId("this-device");
+  await expect(device.getByTestId("device-id")).toHaveText(profile.deviceId);
+  await expect(device.getByTestId("device-fingerprint")).toHaveText(HEX64);
+  await expect(device.getByTestId("device-storage")).toBeVisible();
+  expect(STORAGE_LINES).toContain(await device.getByTestId("device-storage").textContent());
+  await expect(device.getByTestId("device-bundle")).toHaveText(readEnv().bundle);
+});
+
+test("pairingASecondBrowserRaisesTheAlarmHere", async ({ page, profile, fresh }) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const seen = watch(profile.context);
+  await openStream(page);
+  const line = page.getByTestId("freshness"), text = page.getByTestId("alarm-text");
+  await expect(line).toHaveAttribute("data-alarms", "0");
+
+  // A browser is paired elsewhere while this page is live: the page says so by itself, of what its open stream
+  // brought it, with no sync made for it.
+  const syncs = (): number => seen.paths("GET").filter((path) => path === "/v1/sync").length;
+  const synced = syncs();
+  const second = await secondProfile(fresh);
+  await expect(line).toHaveAttribute("data-alarms", "1", { timeout: ALARM_WAIT_MS });
+  await expect(line).toContainText(ONE_ALARM);
+  await expect(line).toHaveAttribute("data-state", "live");
+  expect(syncs(), "the syncs of the page, as before the pairing").toBe(synced);
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual(["device:" + second.deviceId]);
+  await expect(text).toHaveText(NEW_DEVICE);
+  const raised = (await text.textContent()) ?? "";
+
+  // A reload keeps it, as it was raised.
+  await paced(page);
+  await page.reload();
+  await expect(page.getByTestId("health")).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await live(page);
+  await expect(text).toHaveText(raised);
+  await expect(line).toHaveAttribute("data-alarms", "1");
+
+  // Acknowledge: the section goes, the line counts none, and hera was asked nothing for it but to note the touch.
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  const before = callsOf(seen);
+  await page.getByTestId("alarm-ack").click();
+  await expect(page.getByTestId("alarms")).toHaveCount(0);
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(callsOf(seen), "the calls to hera, as before the acknowledgement").toEqual(before);
+
+  // Neither a reload nor a sync brings it back, the device still active.
+  await paced(page);
+  await page.reload();
+  await expect(page.getByTestId("health")).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await syncNow(page);
+  expect(await alarmIds(page)).toEqual([]);
+  await expect(line).toHaveAttribute("data-alarms", "0");
+});
+
+test("aDevicePairedWhileThisPageWasHiddenAlarmsWhenItReturns", async ({ page, fresh }) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  await openStream(page);
+  const line = page.getByTestId("freshness");
+  await expect(line).toHaveAttribute("data-alarms", "0");
+
+  // The page is hidden, its stream ended, while the browser is paired elsewhere: it hears nothing of it.
+  await setVisibility(page, "hidden");
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  const second = await secondProfile(fresh);
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  await expect(line).toHaveAttribute("data-alarms", "0");
+
+  // Shown again, its sync's roster names the device, and the alarm stands.
+  await setVisibility(page, "visible");
+  await expect(line).toHaveAttribute("data-alarms", "1", { timeout: ALARM_WAIT_MS });
+  await expect(line).toContainText(ONE_ALARM);
+  await live(page);
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual(["device:" + second.deviceId]);
+  await expect(page.getByTestId("alarm-text")).toHaveText(NEW_DEVICE);
+});
+
+test("aStrangersAnswerRaisesTheAlarmInHealth", async ({ fresh }, info) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const own = declaredPoll(askOf("journal", info.project.name));
+  const { page, seen, deviceId, name } = await ownDevice(fresh, "journal");
+  const answers = (id: string): string => "/v1/items/" + id + "/answer";
+
+  // The audit as hera keeps it: the device's answer is recorded in its name under the id it signed, which its
+  // journal holds, and nothing is raised.
+  await answered(page, own, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  const signed = member(seen.bodies("POST", answers(own))[0], "answer_id");
+  expect(typeof signed, "the id the device signed its answer under").toBe("string");
+  await expect.poll(() => answersInTheNameOf(seen, deviceId), { message: "a sync served the record of the device's own answer", timeout: ACT_WAIT_MS }).toContain(signed);
+  expect(await alarmIds(page)).toEqual([]);
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-alarms", "0");
+
+  // The same flow under an audit that names another id for each answer recorded in the device's name, as one
+  // signed with a copy of its key would be recorded: the journal lacks that id.
+  await alter(page, SYNCS, (answer) => withRecords(answer, (record) =>
+    (record["device_id"] === deviceId && record["answer_id"] !== null ? { ...record, answer_id: STRANGER } : record)));
+  const other = declaredPoll(askOf("stranger", info.project.name));
+  await toTheStream(page);
+  await answered(page, other, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual(["stranger:" + STRANGER]);
+  await expect(page.getByTestId("alarm-text")).toHaveText("An answer was recorded in your " + name + "'s name that it did not send");
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-alarms", "1");
+  expect(answersInTheNameOf(seen, deviceId), "the altered audit named the stranger's id to the page").toContain(STRANGER);
+});
+
+test("aLinkThatDoesNotVerifyRaisesItsAlarmAndIsNotVerifiedPast", async ({ fresh }, info) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const poll = declaredPoll(askOf("chain", info.project.name));
+  const { page } = await ownDevice(fresh, "chain");
+  const asks = auditAsks(page);
+
+  // From now on the first audit record that a sync brings the page, and that record whenever it is served again,
+  // carries a hash that links from nothing.
+  const broken: { seq: number | null } = { seq: null };
+  await alter(page, SYNCS, (answer) => {
+    const [first] = recordsOf(answer);
+    const served = member(first, "seq");
+    if (broken.seq === null && typeof served === "number") broken.seq = served;
+    return withRecords(answer, (record) => (record["seq"] === broken.seq ? { ...record, hash: NO_LINK } : record));
+  });
+
+  // An answer of the device's own is a record for the audit, which its next sync asks for.
+  await answered(page, poll, typedIn(PROSE));
+  await syncNow(page);
+  await openHealth(page);
+  await expect.poll(() => broken.seq, { message: "a sync brought the page an audit record", timeout: ACT_WAIT_MS }).not.toBeNull();
+  const seq = broken.seq ?? 0;
+  await expect.poll(() => alarmIds(page), { timeout: ACT_WAIT_MS }).toEqual(["chain:" + String(seq)]);
+  await expect(page.getByTestId("alarm-text")).toHaveText("The audit chain broke at record " + String(seq) + ".");
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-alarms", "1");
+
+  // The sync that was served the break asked for the records after the one before it, and so does the next: the
+  // checkpoint did not move past a record that does not verify.
+  const before = asks();
+  expect(before.at(-1), "the audit_after of the sync that was served the break").toBe(String(seq - 1));
+  await syncNow(page);
+  const after = asks().slice(before.length);
+  expect(after.length, "the syncs asked for since").toBeGreaterThan(0);
+  expect([...new Set(after)], "the audit_after of each sync after the break").toEqual([String(seq - 1)]);
+  expect(await alarmIds(page)).toEqual(["chain:" + String(seq)]);
+});

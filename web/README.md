@@ -1573,6 +1573,79 @@ What the tests found of the page, of hera and of the engines:
   steward's pane, which the fixture steward notes and writes nothing for,
   so the decision stays listed.
 
+**Health, the alarms, the review and Settings, end to end**
+(`e2e/health.spec.ts`, `e2e/review.spec.ts`, `e2e/settings.spec.ts`; the
+design's 5.3 to 5.5, section 8 and 10.2; S12.1). Nineteen tests against the
+fixture fleet, each in the four projects.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/health.spec.ts
+e2e/review.spec.ts e2e/settings.spec.ts --project=<name>` runs the three
+files for one project, in a little over two minutes.
+
+| Test | What it holds |
+|---|---|
+| `aTapOnTheFreshnessLineOpensHealth` (health) | on a paired page the line is an anchor to `/health`; its click shows Health at that path in the window it was clicked in, with no document asked for |
+| `healthDrawsTheSnapshotAsHeraServedIt` | against the `health` of the page's last sync (`watch`): the gateway's `env` reads `dev`; the router copy's commit its first seven characters, and its capabilities `R1 R2 R6 R8 Handover`, or `R1 R2 R6 R8 (answers only) Handover` under a copy without No, then chat (phase 2A's row 1); each source's state as served; the notifier's state as served; and this device, its id, 64 hex of its key, one of the two storage lines and the run's bundle |
+| `pairingASecondBrowserRaisesTheAlarmHere` | Review Focus 5. With the worker's page live, a second browser is paired in the test's own profile: the line reads `data-alarms="1"` and `1 alarm` with no sync made for it, by the roster's event on the open stream; Health shows `New device paired: pw2-... (web), HH:MM`; a reload keeps it; Acknowledge takes the section away and the line back to 0, and hera is asked nothing for it but to note the touch; a reload and a sync do not bring it back |
+| `aDevicePairedWhileThisPageWasHiddenAlarmsWhenItReturns` | the same pairing while the page is hidden: it hears nothing, and shown again its sync's roster raises the alarm |
+| `aStrangersAnswerRaisesTheAlarmInHealth` | Review Focus 3. A device of the test's own answers a declared poll: a sync serves the record of that answer under the id the device signed, and nothing is raised. Then every audit record in the device's name that names an answer is served under another id (`alter`), and the same flow raises one alarm, `stranger:<that id>`, reading `An answer was recorded in your <the device's name>'s name that it did not send` |
+| `aLinkThatDoesNotVerifyRaisesItsAlarmAndIsNotVerifiedPast` | one audit record is served with a hash of 64 `a`: `chain:<seq>`, `The audit chain broke at record <seq>.`; the sync that was served it asked `audit_after=<seq - 1>`, and so does the next |
+| `theReviewReadsAsHeraServesIt` (review) | `Review router` on Health: the review, at Health's own path, with as many commits and files as `GET /v1/router` served and no line of a failed read; its way back shows Health |
+| `eachDiffIsOneTextNode` | the sample `router` (`alter`), one diff of which spells `<img src=x onerror="document.title='x'">` and a Markdown link: the `pre` holds that string as one text node and no element, the title stays the app's own, and the guard holds nothing |
+| `approveNamesTheHeadAndSendsItOnlyAfterTheAnswer` | the sample's head: the question reads `Approve 9e8d7c6?`; Cancel sends nothing; the confirmation sends `POST /v1/router/approve` once, `{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"}`, which hera refuses 422 `unknown_commit`, and the review reads `Unknown commit.` and was read again |
+| `anAlteredReviewOffersNoApprove` | one file of the sample `diff_altered`: `Masked or invisible content in the diff: approve it at hera's terminal.` in Approve's place, and no Approve |
+| `theHoldIsWhatTheNextAnswerCarries` (settings) | Settings' own controls on a device of the test's own, each change kept through a reload: `Hold 5 s`, and the next answer's body carries `"hold_ms":5000`; `Double the hold`, 10000; `Hold 0 s`, 0. The first two answers are undone inside their holds, and the third is recorded |
+| `theDeviceListIsReadOnly` | as many rows as the sync's roster has devices, this device first, its line ending `this device`, with the 64 hex of its key as served; the list holds no control |
+| `theFullSwipeSwitchIsKept` | `Off` chosen: after a reload the store's record reads `full_swipe` `off`, the select says so, and no line of a trip stands |
+| `storageReadsOneOfTheTwoLines` | `settings-storage` is one of 5.4's two lines |
+| `theQuickRepliesEditorKeepsHisList` | two replies added, the second moved up, the first edited, one removed, the store's `quick_replies` after each step; a reply of 41 characters reads `Not added: at most 40 characters, this one has 41.`, stays in its field and writes nothing; `1 of 12`; after a reload the rows and the record are the list he left |
+| `aThemeChosenInOneTabIsTheOthersAtOnce` | two pages of one browser: Dark chosen in the first, the second's root reads `data-theme="dark"` within 2 s and was not loaded for it; System chosen, the attribute is gone from both |
+| `theHomeAssistantPathIsShownAndNotOffered` | the path's state as the sync's `health.notifier` served it, no control in it, and no device named while hera names none; under a sync whose `notifier.device` is `Phone Safari` (`alter`), with the stream held, the path names it |
+| `theInstallHintShowsInATab` | a test's page is a tab: `Install: Add to Home Screen, Add to Dock, or the browser's Install` |
+| `theTimeLogIsAFileMadeInThePage` | a notice opened and left is a record of the log; `Export time log` downloads `agent-inbox-times.json`, an array that is the store's records, whose first has exactly the twelve keys, and no request is made between the press and the file |
+
+What the tests found of the page, of hera and of the engines:
+
+- **A live page hears of a terminal's pairing by the stream's next wake,
+  15 s at the latest.** `agent-inbox pair` is a process of its own: it
+  writes the `roster` event to hera's store, and no open stream is told.
+  A stream sends what it missed when it next wakes, which is at its
+  keepalive, every 15 s (C2.4; `keepalive_s` of
+  `gateway/agent_inbox/context.py`). So the alarm of a device paired
+  elsewhere reaches a page that is live between a moment and 15 s after the
+  terminal's confirmation (seen once, in Chromium: not within 10 s of the
+  second browser's own `live`; the test waits 25 s and holds that no sync
+  was made meanwhile). A page that syncs reads the roster at once. A wake of the
+  streams by the terminal's write would be the gateway's to add.
+- **A press is a touch, which the page may report.** Acknowledge sends hera
+  nothing, and neither does the export; the pointer that goes down on
+  either is presence's touch (CC-16), reported at most every 10 s while
+  the page is in front, as `POST /v1/presence`. The two tests that hold "nothing was
+  asked" leave that one call out, and no other.
+- **The stream's first frame is hera's own health.** Each opening of the
+  stream sends a `health` frame, which takes the place of a sync's in the
+  page. A test that changes the health of a sync (`alter` names no stream)
+  holds the stream unanswered meanwhile, as the look suite does for the
+  counts, and ends by loading the page again with nothing held.
+- **Settings' tests that change a setting pair a device of their own.**
+  The settings are a profile's, and the worker's one profile is every
+  later spec's. The hold's three answers are one poll's: two undone inside
+  their holds, which type nothing, and the third recorded.
+- **The alarms that are no new device's are raised on a device of the
+  test's own.** The fixtures acknowledge a new device's alarm before each
+  test's page and leave every other kind standing (above, "The fixtures"):
+  a stranger's or a chain's alarm on the worker's profile would stand in
+  every later test's line.
+- **What the files type and leave, in a project.** Four typed operations,
+  each an answer to a poll declared for `dev-prose`, `> Keep` in its pane,
+  awaited by `typedOnce`: two of the stranger's test and one of the chain's,
+  on two devices, and the hold's third answer. Eight devices paired and
+  revoked with their profiles. One notice of `dev-limited`'s raised and
+  ended. One approval that hera refused, which its audit records as
+  refused. They leave no declared question standing, no hold on
+  `dev-limited`, the approved router copy and the served bundle as they
+  were, and the worker's profile with its settings unchanged and no alarm
+  but a new device's, which the next test's page acknowledges.
+
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
 `e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
 an item as it stands and refuses an answer that carries another, so these
