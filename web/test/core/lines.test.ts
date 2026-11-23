@@ -852,3 +852,17 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     expect(L.dated(T0, justAfterMidnight!, LA, false)).toBe("7 Nov 14:20");
   });
 });
+
+describe("MacPairingTests.swift", () => {
+  // The hint over the field that takes a pasted link, and the line for text
+  // that is no pairing link. The Swift test's third line, the word `Paste`,
+  // has no counterpart: it labels the Mac's button that reads the clipboard,
+  // and the pairing page has no such control. Its field takes the paste
+  // itself, under the hint (`src/ui/pair/Unpaired.tsx`), so no control draws
+  // the word and `lines.ts` has no member for it.
+  it("theMacsLinesAreTheContractsRows", () => {
+    expect(L.pasteHint).toBe("Paste the pairing link from agent-inbox pair on hera.");
+    expect(L.notAPairingLink).toBe("Not a pairing link.");
+    expect(Object.keys(L)).not.toContain("paste");
+  });
+});

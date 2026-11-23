@@ -71,6 +71,61 @@ describe("SyncEngineContractTests.swift", () => {
   });
 });
 
+// The alarms of the Swift's store, which are the store `audit`'s here. The
+// Swift's `now` is T0; its `raise` is a commit that raises one alarm; and
+// its `alarms()`, which gives the acknowledged ones with the standing, is
+// the store's records under `alarm:` (`kept`), since `standing` gives those
+// that stand alone.
+describe("InboxStoreContractTests.swift", () => {
+  // `days` days and `more` milliseconds before T0, in the wire's form.
+  const ago = (days: number, more: number = 0): string => formatWireTime(T0 - days * DAY - more);
+
+  // The Swift's sample alarm: a break of the chain, with the id and the time given.
+  function alarm(id: string, raisedAt: string): DeviceAlarm {
+    return { id, kind: "chainBroken", text: "The audit chain broke at record 9.", raised_at: raisedAt, acknowledged_at: null, device_id: null };
+  }
+
+  // Every alarm the store keeps, acknowledged or not, earliest raised first.
+  async function kept(): Promise<DeviceAlarm[]> {
+    const alarms = [...await everything()].filter(([key]) => String(key).startsWith("alarm:")).map(([, record]) => record as DeviceAlarm);
+    return alarms.sort((a, b) => (a.raised_at < b.raised_at ? -1 : a.raised_at > b.raised_at ? 1 : 0));
+  }
+
+  it("alarmsKeepTheFirstAndTheirAcknowledgement", async () => {
+    const first = alarm("chain:9", ago(1));
+    expect(await state.commit({ raise: [first] })).toEqual([first]);
+    // The same id again, of another kind, with other words and a later time: the first raising is the alarm.
+    expect(await state.commit({ raise: [{ id: "chain:9", kind: "strangerAnswer", text: "again", raised_at: ago(0), acknowledged_at: null, device_id: null }] })).toEqual([]);
+    const earlier = alarm("unseen:0123456789ab", ago(2));
+    await state.commit({ raise: [earlier] });
+    expect(await kept()).toStrictEqual([earlier, first]);
+    expect(await state.standing()).toStrictEqual([earlier, first]);
+    expect(await state.acknowledge("chain:9", ago(0))).toBe(true);
+    // An alarm that is not kept: nothing is acknowledged, and nothing changes.
+    expect(await state.acknowledge("faceid", ago(0))).toBe(false);
+    const acknowledged = acknowledgedAt(first, ago(0));
+    expect(await kept()).toStrictEqual([earlier, acknowledged]);
+    expect(await state.standing()).toStrictEqual([earlier]);
+    // Raised again once acknowledged, it stays acknowledged.
+    expect(await state.commit({ raise: [first] })).toEqual([]);
+    expect(await kept()).toStrictEqual([earlier, acknowledged]);
+  });
+
+  // The Swift test's lines on the alarms. Those on the time log are under
+  // this name in test/core/store/timing.test.ts, and a hold is not kept
+  // (the design, 7.3).
+  it("holdsTimingAndAlarmsGoAfterThirtyDays", async () => {
+    await state.commit({ raise: [alarm("standing", ago(400)), alarm("acknowledged-at", ago(400)), alarm("acknowledged-past", ago(1)), alarm("acknowledged-lately", ago(400))] });
+    await state.acknowledge("acknowledged-at", ago(30));
+    await state.acknowledge("acknowledged-past", ago(30, 1));
+    await state.acknowledge("acknowledged-lately", ago(1));
+    await state.prune(T0);
+    // 30 days to the millisecond is kept; one millisecond more goes; an alarm that stands is kept however old.
+    expect(ALARM_KEPT_MS).toBe(30 * DAY);
+    expect(new Set((await kept()).map((one) => one.id))).toEqual(new Set(["standing", "acknowledged-at", "acknowledged-lately"]));
+  });
+});
+
 describe("the store audit (the design's 7.3)", () => {
   it("beforeAnyWriteTheStoreReadsAsNothingKept", async () => {
     expect(await state.checkpoint()).toEqual(START);

@@ -50,16 +50,19 @@ import type { SheetDraft } from "../../../src/core/item/sheetDraft";
 import type { Strip, StripTone } from "../../../src/core/item/strip";
 import * as L from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
+import { Cache } from "../../../src/core/store/cache";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { Outbox } from "../../../src/core/store/outbox";
+import { Outbox, OutboxRefused, entriesOf } from "../../../src/core/store/outbox";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
 import { isUuid } from "../../../src/core/wire/ids";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Answer, Escape, Item, ItemOption, Receipt } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import type { JsonValue } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
+import { tapOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
@@ -1956,6 +1959,75 @@ describe("AnswerFlowContractTests.swift", () => {
   // The Swift's lines on the two lines of the history's held writes.
   it("theHoldAndTheStripsLines", () => {
     expect([L.markedUnread("t"), L.decisionUndo("D-3", "nix-steward")]).toEqual(["Marked unread \u00B7 t \u00B7 Undo", "D-3 undo \u00B7 nix-steward \u00B7 Undo"]);
+  });
+});
+
+// The store's test of the messages a chat's first Positron snapshot takes
+// out of the outbox (C1.6, C3.4), on the flow together with the stores it
+// stands on: the write is the cache's, which removes the chat's messages in
+// its own transaction, and what it removed is handed to the flow
+// (`messagesTurnedPositron`), as the session hands it after each write, so
+// that the texts go back to John once, from memory (`takeTextsBack`). The
+// Swift's items are the poll sample under the ids it gives; its `now` is T0.
+describe("InboxStoreContractTests.swift", () => {
+  it("aChatsFirstPositronSnapshotTakesItsQueuedMessagesOutOfTheOutbox", async () => {
+    const w = await world();
+    const cache = new Cache(w.db);
+    // A tag is 16 hex digits here (C7.1), each item's its own, where the Swift's is the id's last 16 characters.
+    const poll = (id: string, tag: string): Item => item("c17-poll", { id, tag: tag.repeat(16) });
+    const chat = poll("chat:aaaaaaaa-1794000000", "a"), other = poll("chat:bbbbbbbb-1794000000", "b"), question = poll("qna:aaaaaaaaaaaa", "c");
+    const counts = { unread: 3, blocking: 3, rest: 0, badge: 3, check: 0, unreachable: {} };
+    let next = 0;
+    const page = async (items: Item[]): Promise<boolean> => {
+      next += 1;
+      return (await cache.applyPage({ items, next, counts, health: null, roster: [], syncedAt: null }, await cache.stand())).written;
+    };
+    const queue = (id: string, text: string, to: Item, ago: number): Promise<void> =>
+      w.outbox.enqueueMessage(to, { messageId: id, text, givenAt: formatWireTime(T0 - ago), holdMs: 3000, tap: tapOf([]), tried: false });
+    const waiting = async (): Promise<string[]> => (await w.outbox.all()).map((entry) => entry.id);
+    const handOver = (): void => w.flow.messagesTurnedPositron(entriesOf(cache.takeTurnedPositron(), DEVICE));
+    expect(await page([chat, other, question])).toBe(true);
+    await queue("m-1", "Append speed most.", chat, 4000);
+    await queue("m-2", "Keep it greppable.", other, 3000);
+    await queue("m-3", "Size least.", chat, 2000);
+    await w.outbox.enqueueAnswer(show(question), { key: "1", condition: null, path: "screen", answerId: "a-1", givenAt: formatWireTime(T0 - 1000), holdMs: 3000 });
+    const positron: Item = { ...chat, positron: true, rev: chat.rev + 1 };
+    // A page that fails removes none: a value IndexedDB cannot clone fails the write, where the Swift plants a trigger.
+    const uncloneable: Item = { ...question, notified: (() => 1) as unknown as JsonValue };
+    await expect(page([positron, uncloneable])).rejects.toMatchObject({ name: "DataCloneError" });
+    handOver();
+    expect([await waiting(), (await cache.item(chat.id))?.positron, w.flow.takeTextsBack(chat.id)]).toEqual([["m-1", "m-2", "m-3", "a-1"], false, []]);
+    // The chat's first Positron snapshot: its two messages leave the outbox, and the other chat's message and the answer wait on.
+    expect(await page([positron])).toBe(true);
+    expect(await waiting()).toEqual(["m-2", "a-1"]);
+    expect(await requested(w.db.transaction("outbox").objectStore("outbox").getAllKeys())).toEqual(["a-1", "m-2"]);
+    // Their texts are the flow's from here, in memory alone, oldest first, and each is given once.
+    handOver();
+    expect(w.flow.takeTextsBack(chat.id)).toEqual([{ text: "Append speed most.", id: "m-1" }, { text: "Size least.", id: "m-3" }]);
+    expect([w.flow.takeTextsBack(chat.id), w.flow.takeTextsBack(other.id)]).toEqual([[], []]);
+    for (const name of STORES) expect(JSON.stringify(await requested(w.db.transaction(name).objectStore(name).getAll())), name).not.toContain("Append speed most.");
+    // The outbox takes no message for a chat the store holds as Positron, even from a snapshot that has not heard
+    // of the turn (FR7): the row is queued here for the other chat and made this chat's in the store itself.
+    await queue("m-4", "And append speed.", other, 500);
+    const refused: unknown = await queue("m-5", "Kept by a model that had not heard.", chat, 400).then(() => null, (error: unknown) => error);
+    expect([refused instanceof OutboxRefused, refused instanceof OutboxRefused && refused.why]).toEqual([true, "positron"]);
+    await queue("m-5", "Kept by a model that had not heard.", other, 400);
+    const planted = w.db.transaction("outbox", "readwrite").objectStore("outbox");
+    const row = await requested<Record<string, unknown>>(planted.get("m-5"));
+    await requested(planted.put({ ...row, target: chat.id }, "m-5"));
+    expect((await w.outbox.all()).at(-1)?.target).toBe(chat.id);
+    // A later snapshot of either chat. A personal chat's removes nothing. The Positron chat's sweeps again here,
+    // every write of a Positron snapshot sweeping, where the Swift's store sweeps at a chat's first one and at a
+    // resync and leaves the planted row until then: the row goes now, and its text is the flow's as the others were.
+    expect(await page([{ ...positron, rev: positron.rev + 1 }, { ...other, rev: other.rev + 1 }])).toBe(true);
+    expect(await waiting()).toEqual(["m-2", "a-1", "m-4"]);
+    handOver();
+    expect([w.flow.takeTextsBack(chat.id), w.flow.takeTextsBack(chat.id)]).toEqual([[{ text: "Kept by a model that had not heard.", id: "m-5" }], []]);
+    // A resync writes every item anew, a chat's Positron snapshot among them: what the Swift's store holds after its resync.
+    expect(await cache.replaceAll([{ ...positron, rev: positron.rev + 1 }, { ...other, rev: other.rev + 1 }, question], 30, T0, await cache.stand())).not.toBeNull();
+    expect(await waiting()).toEqual(["m-2", "a-1", "m-4"]);
+    handOver();
+    expect(w.flow.takeTextsBack(chat.id)).toEqual([]);
   });
 });
 

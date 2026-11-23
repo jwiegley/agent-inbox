@@ -9,13 +9,19 @@
 // takes out of the stores `drafts` and `outbox`.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeviceAlarm } from "../../../src/core/security/alarms";
+import { Journal } from "../../../src/core/security/journal";
+import { SecurityState } from "../../../src/core/security/state";
 import { CACHE_MAX_AGE_MS, Cache, cachedForm, itemKey, keptAsPositron, movedUnder } from "../../../src/core/store/cache";
 import type { PageWrite, Stand } from "../../../src/core/store/cache";
 import { STORES, committed, openDb, requested, wipeAll } from "../../../src/core/store/db";
 import type { StoreName } from "../../../src/core/store/db";
 import { draftKey } from "../../../src/core/store/drafts";
+import { MarksStore } from "../../../src/core/store/marks";
 import { entriesOf } from "../../../src/core/store/outbox";
 import type { OutboxEntry } from "../../../src/core/store/outbox";
+import { NO_MARKS } from "../../../src/core/stream/local";
+import { StreamModel, rowId } from "../../../src/core/stream/model";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
@@ -26,6 +32,7 @@ import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import type { Counts } from "../../../src/core/wire/sync";
+import { formatWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
 
@@ -428,6 +435,63 @@ describe("a resync, a search by tag, and the seven days", () => {
     expect(kept.items).toEqual([cachedForm(poll("b", { rev: 2 })), cachedForm(poll("c"))]);
     expect([kept.cursor, kept.syncedAt]).toEqual([12, T0 + 60_000]);              // the cursor is the head, though it was past it
     expect([kept.counts, kept.health, kept.roster]).toEqual([COUNTS, HEALTH, [phone]]);   // left for the sync that follows
+  });
+
+  // InboxStoreContractTests.aResyncKeepsWhatIsTheDevicesOwn. A resync writes
+  // the store `cache` alone, so what is the device's own stands through it
+  // by construction; here it is read after the resync: the opened mark, the
+  // journal's row, the alarm and the audit's checkpoint, and every record of
+  // every other store as it was. The Swift's messages and holds, and the
+  // history its resync is handed, are not kept here (7.3): the item that
+  // left is in no run and is not kept.
+  it("aResyncKeepsWhatIsTheDevicesOwn", async () => {
+    const ago = (days: number): string => formatWireTime(T0 - days * 86_400_000);
+    const marks = new MarksStore(db, () => T0), journal = new Journal(db), audit = new SecurityState(db);
+    const checkpoint = { seq: 905, hash: "d".repeat(64) };
+    const alarm: DeviceAlarm = { id: "faceid", kind: "chainBroken", text: "The audit chain broke at record 9.", raised_at: ago(1), acknowledged_at: null,
+      device_id: null };
+    await applyPage(page([poll("a")], 10), 0);
+    await audit.commit({ checkpoint, raise: [alarm] });
+    await marks.markOpened("qna:bbbbbbbbbbbb");
+    await journal.record("x", "answer", T0 - 86_400_000);
+    const others = STORES.filter((name) => name !== "cache");
+    const ofTheOthers = (): Promise<unknown[][]> => Promise.all(others.map((name) => requested<unknown[]>(db.transaction(name).objectStore(name).getAll())));
+    const before = await ofTheOthers();
+    const open = poll("b"), history = poll("c", { stream: null, state: "marked_read", reason: { code: "marked_read", text: "Marked read", at: ago(1) } });
+    expect(await replaceAll([open, history], 2000, T0)).toBe(true);
+    expect([await cache.item("qna:aaaaaaaaaaaa"), (await cache.read()).items, await cache.item("qna:cccccccccccc")]).toEqual([null, [cachedForm(open)], null]);
+    expect(await cache.cursor()).toBe(2000);
+    expect([[...await marks.opened()], await journal.contains("x"), (await audit.standing()).map((one) => one.id)]).toEqual([["qna:bbbbbbbbbbbb"], true, ["faceid"]]);
+    expect(await audit.checkpoint()).toEqual(checkpoint);
+    expect(await ofTheOthers()).toEqual(before);
+  });
+
+  // InboxStoreContractTests.theStreamAndTheHistory, its stream half. The
+  // unread stream is every item whose `stream` is set, a value this build
+  // does not list included: the cache gives those in the order of their
+  // ids, and the order John reads them in, by run, then oldest `since`, then
+  // id, is the stream model's over what the cache gives (7.3), where the
+  // Swift's store sorts. The Swift sorts a run it does not list after the
+  // others by its word; here it is shown among the rest, by its `since`
+  // (`runOf`), which for these five is the Swift's own order. Its history
+  // half has no counterpart: the cache keeps no item that left the stream
+  // (7.3), and each of the four reads as none.
+  it("theStreamAndTheHistory", async () => {
+    const ago = (days: number): string => formatWireTime(T0 - days * 86_400_000);
+    const inRun = (letter: string, run: string, since: string): Item => poll(letter, { stream: run, since });
+    const left = (digit: string, at: string): Item => poll(digit, { stream: null, state: "marked_read", reason: { code: "marked_read", text: "Marked read", at } });
+    const a = inRun("a", "rest", ago(9)), b = inRun("b", "blocking", ago(1)), c = inRun("c", "blocking", ago(2)), d = inRun("d", "blocking", ago(1));
+    const e = inRun("e", "urgent", ago(3));
+    const gone = [left("1", ago(3)), left("2", ago(2)), left("3", ago(1)), left("0", ago(1))];
+    await applyPage(page([a, b, c, d, e, ...gone], 9), 0);
+    const kept = (await cache.read()).items;
+    expect(kept).toEqual([a, b, c, d, e].map(cachedForm));
+    const model = new StreamModel(() => T0);
+    model.update(kept, null, null, NO_MARKS);
+    const shown = model.view.get();
+    expect([...shown.blocking, ...shown.rest].map(rowId)).toEqual([c, b, d, a, e].map((one) => one.id));
+    for (const one of gone) expect(await cache.item(one.id), one.id).toBeNull();
+    expect([await cache.item("qna:999999999999"), await cache.itemByTag("9999999999999999")]).toEqual([null, null]);
   });
 
   it("itemByTagFindsACachedItemAndNoOther", async () => {

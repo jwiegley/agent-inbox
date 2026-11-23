@@ -9,9 +9,10 @@
 // pairing (the chat plan's Task 13): that plan's own cases, then this
 // client's own on what its pre-flight ruled; and Settings' rules as the
 // session keeps them, with a change of the settings told to the browser's
-// other tabs (W5's Task 13). The last three are a Swift
-// file's tests translated, each under its Swift name, on a session where the
-// Swift has its app:
+// other tabs (W5's Task 13). After those, four Swift files' tests
+// translated, each under its Swift name, on a session where the Swift has
+// its app, but for seven of DialogAppContractTests.swift, which are on an
+// app as a whole and say so:
 // - The Swift's gateway is its fake, which syncs, holds and serves what
 //   became of an answer. Here the session is handed each change as the
 //   engine would report it (net/sync.ts), built from the wire samples, and
@@ -40,7 +41,9 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { InboxApp } from "../../../src/core/app/inboxApp";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
+import type { InboxSession } from "../../../src/core/app/session";
 import { DrawnList } from "../../../src/core/chat/drawn";
 import type { ShownAtTap } from "../../../src/core/chat/drawn";
 import { entryId } from "../../../src/core/chat/entries";
@@ -66,10 +69,13 @@ import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonValue } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
+import { keyId, makeApp, pairedAs, setUp as appBench } from "../../support/app";
+import type { AppBench } from "../../support/app";
 import { messagesOf, rawMessagesOf, tapOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
-import { T0 } from "../../support/keys";
-import { refusal } from "../../support/pages";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { fixture } from "../../support/node";
+import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { BATCH, CONNECTION, COUNTS, DEVICE, H, H2, HEALTH, ITEMS, MENU, NOTICE, NO_CACHE, PERMISSION, POLL, POLL_READ, POLL_TAG, POSITRON, PRESENCE,
   RECORDED, STEWARD, STEWARD_TAG, STQ, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, bodyOf, cancelled, change, deletes, displayed,
@@ -2703,6 +2709,206 @@ describe("DialogAppContractTests.swift", () => {
     expect(b.session.shows.get()).toBe(false);
     b.session.setVisible(true);
     expect([b.session.shows.get(), b.session.holdsText]).toEqual([true, true]);
+  });
+
+  // The seven others are the app's part of the dialog, each on the app as a
+  // whole (W7, Task 2): an `InboxApp` of test/support/app.ts over a scripted
+  // hera, paired as the device, visible, whose first sync served the sample
+  // dialog-basic and whose stream is open. The flow is the one the app made
+  // for its session (`app.session`), a sync is the engine's own, and what a
+  // sync brings is a frame of the app's stream, where the Swift asks its
+  // fake for a sync by a network change. The app is hidden where the Swift's
+  // is sent to the background, and hera's revocation is the 403 its sync
+  // meets. What each rule is on the flow alone is flowText.test.ts's.
+  const DIALOG = JSON.parse(fixture("dialog-basic")) as { events: { seq: number; item: string }[]; counts: unknown; health: unknown };
+  // dialog-basic's risky permission dialog, ingest-worker-2's, whose Chat is No, then chat.
+  const DIALOG_PERMISSION = "qna:4e7a1c9b0d2f";
+  const NOT_SENT = "Not sent \u00B7 Send";
+  const itemReply = (id: string): string => "/v1/items/" + id + "/reply";
+  const itemChat = (id: string): string => "/v1/items/" + id + "/chat";
+  const apps: InboxApp[] = [];
+  afterEach(() => {
+    for (const app of apps.splice(0)) app.setVisible(false);
+  });
+
+  // The Swift's `launched` and its first `networkChanged`, or `foreground`.
+  async function launched(): Promise<{ b: AppBench; app: InboxApp; session: InboxSession }> {
+    const b = await appBench();
+    await pairedAs(b, DEVICE, { privateKey: await scalarOneKey(), point: GENERATOR_B64URL });
+    b.f.on("GET", "/v1/sync", { status: 200, json: syncPage({ events: DIALOG.events.map((entry) => itemEvent(entry.seq, entry.item)), next: 1011, head: 1011,
+      counts: DIALOG.counts, health: DIALOG.health }) });
+    const app = makeApp(b);
+    apps.push(app);
+    await app.start(true);
+    await settle();
+    const session = app.session.get();
+    if (session === null || app.syncState.get().name !== "live") throw new Error("the app did not open live");
+    return { b, app, session };
+  }
+
+  // The item `id` as the app's session holds it, which the test needs there.
+  function storedBy(session: InboxSession, id: string): Item {
+    const stored = session.stored(id);
+    if (stored === null) throw new Error("the session holds no item " + id);
+    return stored;
+  }
+
+  // A Positron item once its text is fetched: with the text set of the sample `positron-text` (the Swift's `withText`).
+  function withText(withheld: Item): Item {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: Item["options"] };
+    return { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+  }
+
+  // Holds every POST to `path` until `open` is called, then has hera take each as the hold H of `op` on `target`,
+  // under the message id the request carried: a test acts while the call is out.
+  function heldCall(b: AppBench, path: string, op: string, target: string): { open: () => void; out: () => Promise<void> } {
+    let open: () => void = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    b.f.on("POST", path, (request) => opened.then(() => accepted(H, op, target, { message_id: bodyOf(request).message_id })));
+    return { open: () => open(), out: () => until(() => sentTo(b.f, "POST", path).length === 1) };
+  }
+
+  // The words `words` in no record of any of the nine stores of `b`.
+  async function inNoStore(b: AppBench, words: string): Promise<void> {
+    for (const name of STORES) expect(JSON.stringify(await requested(b.db.transaction(name).objectStore(name).getAll())), name).not.toContain(words);
+  }
+
+  // The frame of the stream that brings dialog-basic's poll with this device's answer `answerId` of the path `path`, held.
+  function pollAnsweredBy(answerId: string, path: string, text: string | null): string {
+    return sseOf(itemEvent(1012, "c17-poll-r6", { answer: answerOfDevice(answerId, { state: "held", code: null, text: null, at: null }, { path, choice: null, text }) }));
+  }
+
+  it("aReplyHeraTookWhileTheCallWasLostClearsItsDraftInTheApp", async () => {
+    const { b, session } = await launched();
+    const flow = session.flow;
+    b.f.on("POST", itemReply(POLL), { fail: true });
+    expect(await flow.reply(show(storedBy(session, POLL)), "Both, one migration.")).toEqual({ type: "refused", line: NOT_SENT });
+    const kept = flow.sheetDrafts.get().get(POLL);
+    expect([kept?.text, flow.marks.get().sending.has(POLL)]).toEqual(["Both, one migration.", false]);
+    // hera took it all the same: the app's stream brings the item with the Reply, under the message id the draft keeps.
+    b.streams[0]!.push(pollAnsweredBy(kept!.messageId, "text", "Both, one migration."));
+    await settle();
+    expect(session.stored(POLL)?.answer?.answer_id).toBe(kept!.messageId);
+    expect([flow.sheetDrafts.get().get(POLL), await new DraftStore(b.db).get(POLL)]).toEqual([undefined, null]);
+  });
+
+  // The read is the flow's own call here, `GET /v1/items/{id}`, through the
+  // app's client. No store keeps a context (7.3), so where the Swift reads
+  // the store's context before and after, the cache's snapshot has none
+  // either time: the copy read again, with the context hera then serves, is
+  // the flow's in memory (`sheetItem`).
+  it("itemChangedHasTheAppReadTheItemAgain", async () => {
+    const { b, session } = await launched();
+    const flow = session.flow, stored = storedBy(session, POLL);
+    const again = { ...(JSON.parse(fixture("c17-poll-r6")) as Record<string, unknown>), rev: stored.rev + 1, context: "The item as it now stands." };
+    b.f.on("POST", itemReply(POLL), { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    b.f.on("GET", wholeOf(POLL), { status: 200, json: { item: again } });
+    expect((await b.cache.item(POLL))?.context).toBeNull();
+    expect(await flow.reply(show(stored), "Both, one migration.")).toEqual({ type: "refused", line: "Item changed: look again." });
+    expect(sentTo(b.f, "GET", wholeOf(POLL)).map(keyId)).toEqual([DEVICE + ".sig"]);
+    expect([flow.sheetItem(stored).context, (await b.cache.item(POLL))?.context]).toEqual(["The item as it now stands.", null]);
+    expect([flow.sheetDrafts.get().get(POLL)?.text, flow.sheetItem(stored).id, flow.sheetItem(stored).rev]).toEqual(["Both, one migration.", POLL, stored.rev + 1]);
+  });
+
+  it("aLostChatAboutThisHeraTookIsLearnedInTheApp", async () => {
+    const { b, session } = await launched();
+    const flow = session.flow;
+    b.f.on("POST", itemChat(POLL), { fail: true });
+    expect((await flow.heldChat(show(storedBy(session, POLL)), null, false)).result).toEqual({ type: "refused", line: NOT_SENT });
+    expect([[...flow.itemsToWatch], flow.marks.get().sending.has(POLL), flow.sheetDrafts.get().get(POLL)]).toEqual([[POLL], false, undefined]);
+    // The app's stream shows that hera took it, under the id the lost call carried.
+    b.streams[0]!.push(pollAnsweredBy(String(bodiesTo(b.f, itemChat(POLL))[0]?.message_id), "chat", null));
+    await settle();
+    expect([...flow.itemsToWatch]).toEqual([]);
+  });
+
+  it("aPositronReplyDraftGoesWhenTheAppLeavesTheFront", async () => {
+    const { b, app, session } = await launched();
+    const flow = session.flow, drafts = new DraftStore(b.db);
+    b.f.on("POST", itemReply(POSITRON), { status: 503, json: refusal("host_unreachable", "hera unreachable: answer when it is back.") });
+    expect(await flow.reply(show(withText(storedBy(session, POSITRON))), "Both.")).toEqual({ type: "refused", line: "hera unreachable: answer when it is back." });
+    expect([flow.sheetDrafts.get().get(POSITRON)?.positron, flow.sheetDrafts.get().get(POSITRON)?.text, await drafts.get(POSITRON)]).toEqual([true, "Both.", null]);
+    await inNoStore(b, "Both.");
+    app.setVisible(false);
+    expect([flow.sheetDrafts.get().size, await drafts.get(POSITRON)]).toEqual([0, null]);
+  });
+
+  it("aPositronNoThenChatsTextAndTitleGoAtBackground", async () => {
+    const { b, app, session } = await launched();
+    const flow = session.flow, drafts = new DraftStore(b.db);
+    const positron: Item = { ...storedBy(session, DIALOG_PERMISSION), positron: true };
+    const held = heldCall(b, itemChat(DIALOG_PERMISSION), "chat", DIALOG_PERMISSION);
+    const chatting = flow.heldChat(show(positron), "Skip the slow ones.", false);
+    await held.out();
+    expect(flow.strip.get()?.text).toBe("No, then chat \u00B7 ingest-worker-2 \u00B7 Undo");
+    expect([flow.sheetDrafts.get().get(DIALOG_PERMISSION)?.positron, await drafts.get(DIALOG_PERMISSION)]).toEqual([true, null]);
+    await inNoStore(b, "Skip the slow ones.");
+    app.setVisible(false);
+    expect(flow.sheetDrafts.get().size).toBe(0);
+    expect((await flow.heldChat(show(positron), "x", false)).result).toEqual({ type: "refused", line: "No, then chat \u00B7 Undo" });
+    held.open();
+    await chatting;
+  });
+
+  it("aRevocationEmptiesTheSheetDrafts", async () => {
+    const { b, app, session } = await launched();
+    const flow = session.flow;
+    flow.keepTyping("Both.", storedBy(session, POLL), "reply");
+    await settle();
+    expect(flow.sheetDrafts.get().get(POLL)?.text).toBe("Both.");
+    // hera revokes the device: the stream ends, and the sync after it is refused.
+    b.f.on("GET", "/v1/sync", { status: 403, json: refusal("device_revoked", "This device was revoked.") });
+    b.streams[0]!.end();
+    await b.clock.advance(1_000);
+    expect([app.phase.get(), app.session.get(), flow.sheetDrafts.get().size]).toEqual(["unpaired", null, 0]);
+    await inNoStore(b, "Both.");
+  });
+
+  // Changed by the plan and noted, as an answer's is: the strip stays, with
+  // its Undo, and reads without the title, where the Swift's strip goes.
+  it("aPositronReplysTitleLeavesItsLinesAtBackground", async () => {
+    const { b, app, session } = await launched();
+    const flow = session.flow, positron = withText(storedBy(session, POSITRON));
+    const held = heldCall(b, itemReply(POSITRON), "reply", POSITRON);
+    const replying = flow.reply(show(positron), "Retry it.");
+    await held.out();
+    expect(flow.strip.get()?.text).toBe("Replied \u00B7 pos-train \u00B7 Undo");
+    expect(await flow.reply(show(positron), "x")).toEqual({ type: "refused", line: "Replied \u00B7 pos-train \u00B7 Undo" });
+    app.setVisible(false);
+    expect(flow.strip.get()).toMatchObject({ text: "Replied \u00B7 Undo", undoable: true });
+    expect(await flow.reply(show(positron), "x")).toEqual({ type: "refused", line: "Replied \u00B7 Undo" });
+    held.open();
+    await replying;
+  });
+});
+
+// The purge of Positron text after ten idle minutes is every device's here
+// (section 8), and a page's front is its visibility. Of the Swift file's
+// tests of that purge the one below is here under its name; the port ledger
+// says which test of the client's holds each of the others.
+describe("MacFrontTests.swift", () => {
+  // Coming to the front is John's doing, as an input is: the text may show
+  // again, and the idle clock starts afresh.
+  it("comingToTheFrontEndsTheIdlePurge", async () => {
+    const b = await bench();
+    b.session.setVisible(true);
+    await b.clock.advance(600_000);
+    b.session.tick(b.clock.now());
+    expect(b.session.holdsText).toBe(false);
+    b.session.setVisible(false);
+    expect(b.session.holdsText).toBe(false);
+    b.session.setVisible(true);
+    expect([b.session.holdsText, b.session.shows.get()]).toEqual([true, true]);
+    // Afresh: the next purge comes ten minutes after the page was shown again, and not before.
+    const purges = b.session.purges.get();
+    await b.clock.advance(599_000);
+    b.session.tick(b.clock.now());
+    expect([b.session.holdsText, b.session.purges.get()]).toEqual([true, purges]);
+    await b.clock.advance(1_000);
+    b.session.tick(b.clock.now());
+    expect([b.session.holdsText, b.session.purges.get()]).toEqual([false, purges + 1]);
   });
 });
 

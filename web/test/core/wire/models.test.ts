@@ -526,6 +526,28 @@ describe("WireModelsContractTests.swift", () => {
     expect(isKnown(KNOWN.answerBy, future.winner?.by ?? "")).toBe(false);
   });
 
+  // Of the Swift test's five answers, the two whose calls a browser makes:
+  // the approval of the router's commit (C3.5, `decodeRouterApproved`) and
+  // the pairing's 202 (C6.2, `decodePairAccepted`), each with the Swift's
+  // document and every field in its place, a time being the string it came
+  // as. Its lines on the refresh's answer, on the device a roster act
+  // answers with and on the breaker's two answers have no counterpart: no
+  // browser asks for a refresh, approves or revokes a device, or resets the
+  // breaker (the design, 5.5: the terminal's), so the web reads none of the
+  // three, and `NoContent` is no type here.
+  it("theApprovalPairingAndRosterAnswersKeepEveryField", () => {
+    const approved = decodeRouterApproved(parseJson(`
+      {"commit": "${hex("a", 40)}", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 905}
+      `));
+    expect(approved).toStrictEqual({ commit: hex("a", 40), approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 905 });
+    const pair = decodePairAccepted(parseJson(`
+      {"device_id": "7c1e2b9a40d3", "state": "pending", "awaiting": ["terminal", "device"], "comparison_code": "239620",
+       "gateway": "hera", "env": "dev"}
+      `));
+    expect(pair).toStrictEqual({ device_id: "7c1e2b9a40d3", state: "pending", awaiting: ["terminal", "device"], comparison_code: "239620",
+      gateway: "hera", env: "dev" });
+  });
+
   // The Swift test's first lines are on the pane's answer, which the plan that builds that call owes.
   it("textStaysAsReceived", () => {
     // C0.4: nothing here normalizes, trims or escapes a string again, so a combining mark, an astral character, U+2028

@@ -18,7 +18,7 @@
 // port ledger says which Swift test each web test holds. A test under a Swift
 // test's name is that test on this flow.
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codeFromFragment, codeFromLocation, codeFromPaste } from "../../../src/core/app/pairLink";
 import { PENDING_MS, POLL_MS, PairingFlow } from "../../../src/core/app/pairingFlow";
 import type { PairingDeps, PairingStep } from "../../../src/core/app/pairingFlow";
@@ -27,15 +27,18 @@ import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/s
 import { CALL_TIMEOUT_MS, GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
 import type { LockPort } from "../../../src/core/ports";
+import { SecurityState } from "../../../src/core/security/state";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { fromBase64Url } from "../../../src/core/wire/hex";
 import { unreadableRefusal } from "../../../src/core/wire/refusal";
+import { makeApp, pairedAs, setUp as appBench } from "../../support/app";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks, closableTab } from "../../support/locks";
 import { refusal, syncPage } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer, SentRequest } from "../../support/scriptedFetch";
+import { dev } from "../../support/security";
 
 const ORIGIN = "http://127.0.0.1:7444";
 const BUNDLE = "a".repeat(64);
@@ -1831,5 +1834,69 @@ describe("a pasted link (5.2)", () => {
     f.on("GET", "/v1/sync", TAKEN);
     await clock.advance(POLL_MS);
     expect([flow.step.get(), (await keys.active())?.point, (await keys.active())?.deviceId, posts().length]).toEqual([{ name: "paired" }, GENERATOR_B64URL, DEVICE, 1]);
+  });
+});
+
+// The one test of the Swift file that needs the app beside the flow: what a
+// pairing leaves the roster watch of the app it paired (5.5). The flow is
+// the app's own (`app.pairing`), over the app's fixture of
+// test/support/app.ts, and the key a tap makes is the contracts' test key,
+// WebCrypto's generateKey being stood in for as inboxApp.test.ts does it.
+describe("the flow and the app together (5.2, 5.5)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // PairingFlowContractTests.aPairingKnowsHerasWholeRoster. The Swift's known
+  // devices are the store `audit`'s `acknowledged` (5.5): a pairing's commit
+  // empties that store with every other, so the new pairing's first roster
+  // seeds anew, with every device hera then lists as active, and the next
+  // sync's roster raises no alarm for a device enrolled before the pairing.
+  it("aPairingKnowsHerasWholeRoster", async () => {
+    const b = await appBench();
+    vi.spyOn(crypto.subtle, "generateKey").mockImplementation((async (): Promise<CryptoKeyPair> => ({
+      privateKey: await scalarOneKey(),
+      publicKey: await crypto.subtle.importKey("raw", GENERATOR, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]),
+    })) as unknown as typeof crypto.subtle.generateKey);
+    const known = async (): Promise<string[] | null> => {
+      const ids = await new SecurityState(b.db).acknowledged();
+      return ids === null ? null : [...ids].sort();
+    };
+    // hera's answer to `GET /v1/sync` by the device that signed it.
+    const syncBy = (answers: { [device: string]: Answer }) => (sent: SentRequest): Answer => answers[(keyId(sent) ?? "").replace(/\.sig$/, "")] ?? { fail: true };
+    // The pairing in force knows itself alone: its first roster seeded it.
+    await pairedAs(b, EARLIER, await generateKey());
+    const earlier: Answer = { status: 200, json: syncPage({ next: 1001, head: 1001, roster: [dev(EARLIER)] }) };
+    b.f.on("GET", "/v1/sync", syncBy({ [EARLIER]: earlier, [DEVICE]: PENDING }));
+    const app = makeApp(b);
+    try {
+      await app.start(true);
+      await settle();
+      expect([app.device.get()?.deviceId, await known(), app.alarms.get()]).toEqual([EARLIER, [EARLIER], []]);
+      // A link, the question, the tap, and hera's 202: the flow waits with the code.
+      b.f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+      await app.offerCode(CODE);
+      expect(app.pairing.step.get()).toEqual({ name: "ready", replacing: true });
+      void app.pairing.pair();
+      await settle();
+      expect(app.pairing.step.get()).toEqual(WAITING);
+      // hera takes the device, and its first sync brings the whole roster.
+      const roster = [dev(EARLIER), dev("bbbbbbbbbbbb"), dev(DEVICE)];
+      b.f.on("GET", "/v1/sync", syncBy({ [EARLIER]: earlier, [DEVICE]: { status: 200, json: syncPage({ next: 1011, head: 1011, roster }) } }));
+      await b.clock.advance(POLL_MS);
+      expect([app.pairing.step.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual([{ name: "paired" }, DEVICE, { name: "live" }]);
+      expect(await known()).toEqual(["7c1e2b9a40d3", "aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
+      expect(app.alarms.get()).toEqual([]);
+      // The next sync's roster raises no alarm for a device enrolled before the pairing.
+      const synced = b.f.requests.length;
+      b.f.on("GET", "/v1/sync", syncBy({ [DEVICE]: { status: 200, json: syncPage({ next: 1012, head: 1012, roster }) } }));
+      app.setVisible(false);
+      app.setVisible(true);
+      await settle();
+      expect(b.f.requests.slice(synced).filter((sent) => sent.path === "/v1/sync").map(keyId)).toEqual([DEVICE + ".sig"]);
+      expect([app.syncState.get(), app.alarms.get(), await new SecurityState(b.db).standing(), b.faults]).toEqual([{ name: "live" }, [], [], []]);
+    } finally {
+      app.setVisible(false);
+    }
   });
 });
