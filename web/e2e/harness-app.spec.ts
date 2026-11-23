@@ -92,32 +92,64 @@ test("theGatewayServesTheRunsOwnCopyOfTheBundle", async () => {
   expect(await served("/")).toContain(mark(env.bundle));
 });
 
-test("aSecondBundleIsAnotherBundleOfTheSameSources", async () => {
-  const env = readEnv();
-  const before = readFileSync(DIST_LIST, "utf8"), stampedAt = statSync(DIST_LIST).mtimeMs, files = listFiles(DIST);
-  const second = secondBundle();
-  expect(second.bundle).toMatch(BUNDLE_ID);
-  expect(second.bundle).not.toBe(env.bundle);
-  // It is made once in a run: asked for again, it is the same directory and the same bundle.
-  expect(secondBundle()).toEqual(second);
-  try {
-    await serveBundle(second.dir);
-    expect(await servedBundle()).toBe(second.bundle);
-    expect(await served("/sw.js")).toContain(second.bundle);
-    expect(await served("/")).toContain(mark(second.bundle));
-    expect(listFiles(env.webRoot)).toEqual(listFiles(second.dir));
-  } finally {
-    await serveFirstBundle();
-  }
-  expect(await servedBundle()).toBe(env.bundle);
-  const worker = await served("/sw.js");
-  expect(worker).toContain(env.bundle);
-  expect(worker).not.toContain(second.bundle);
-  expect(listFiles(env.webRoot)).toEqual(files);
-  // And the client's own build was never touched: its list is the text it was, written when it was.
-  expect(readFileSync(DIST_LIST, "utf8")).toBe(before);
-  expect(statSync(DIST_LIST).mtimeMs).toBe(stampedAt);
-  expect(listFiles(DIST)).toEqual(files);
+// The two tests that serve the second bundle. Each puts the first back in a
+// `finally` of its own; and after each, whatever became of it, the first
+// bundle is served once more: a test that Playwright timed out may never
+// reach its `finally`, and the second bundle left served would fail every
+// later spec of the run, which compares against the bundle the run began
+// with. The copy is file work and one question to the gateway, and needs no
+// page.
+test.describe("the second bundle, served and put back", () => {
+  test.afterEach(() => serveFirstBundle());
+
+  test("aSecondBundleIsAnotherBundleOfTheSameSources", async () => {
+    const env = readEnv();
+    const before = readFileSync(DIST_LIST, "utf8"), stampedAt = statSync(DIST_LIST).mtimeMs, files = listFiles(DIST);
+    const second = secondBundle();
+    expect(second.bundle).toMatch(BUNDLE_ID);
+    expect(second.bundle).not.toBe(env.bundle);
+    // It is made once in a run: asked for again, it is the same directory and the same bundle.
+    expect(secondBundle()).toEqual(second);
+    try {
+      await serveBundle(second.dir);
+      expect(await servedBundle()).toBe(second.bundle);
+      expect(await served("/sw.js")).toContain(second.bundle);
+      expect(await served("/")).toContain(mark(second.bundle));
+      expect(listFiles(env.webRoot)).toEqual(listFiles(second.dir));
+    } finally {
+      await serveFirstBundle();
+    }
+    expect(await servedBundle()).toBe(env.bundle);
+    const worker = await served("/sw.js");
+    expect(worker).toContain(env.bundle);
+    expect(worker).not.toContain(second.bundle);
+    expect(listFiles(env.webRoot)).toEqual(files);
+    // And the client's own build was never touched: its list is the text it was, written when it was.
+    expect(readFileSync(DIST_LIST, "utf8")).toBe(before);
+    expect(statSync(DIST_LIST).mtimeMs).toBe(stampedAt);
+    expect(listFiles(DIST)).toEqual(files);
+  });
+
+  test("aPageIsBroughtBackToTheFirstBundle", async ({ fresh }) => {
+    // On a device of the test's own: what a page keeps of a bundle it once loaded stays out of the worker's profile.
+    const env = readEnv(), second = secondBundle();
+    const { page } = await secondProfile(fresh);
+    await untilControlled(page);
+    expect(await bundleOf(page)).toBe(env.bundle);
+    try {
+      await serveBundle(second.dir);
+      // A navigation takes the network's index while hera answers: the next load is the second bundle's page.
+      await paced(page);
+      await page.reload();
+      await expect.poll(() => bundleOf(page).catch(() => null), { timeout: WORKER_WAIT_MS }).toBe(second.bundle);
+    } finally {
+      await backToFirstBundle(page);
+    }
+    expect(await bundleOf(page)).toBe(env.bundle);
+    expect(await workerState(page)).toEqual({ controlled: true, active: env.origin + "/sw.js", waiting: false });
+    expect(await cacheContents(page)).toEqual([{ name: "inbox-" + env.bundle, paths: cachedPaths() }]);
+    expect(await servedBundle()).toBe(env.bundle);
+  });
 });
 
 test("aPageComesUnderItsWorker", async ({ page }) => {
@@ -135,27 +167,6 @@ test("aPageComesUnderItsWorker", async ({ page }) => {
   await page.reload();
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
   expect(api.stop()).toEqual([]);
-});
-
-test("aPageIsBroughtBackToTheFirstBundle", async ({ fresh }) => {
-  // On a device of the test's own: what a page keeps of a bundle it once loaded stays out of the worker's profile.
-  const env = readEnv(), second = secondBundle();
-  const { page } = await secondProfile(fresh);
-  await untilControlled(page);
-  expect(await bundleOf(page)).toBe(env.bundle);
-  try {
-    await serveBundle(second.dir);
-    // A navigation takes the network's index while hera answers: the next load is the second bundle's page.
-    await paced(page);
-    await page.reload();
-    await expect.poll(() => bundleOf(page).catch(() => null), { timeout: WORKER_WAIT_MS }).toBe(second.bundle);
-  } finally {
-    await backToFirstBundle(page);
-  }
-  expect(await bundleOf(page)).toBe(env.bundle);
-  expect(await workerState(page)).toEqual({ controlled: true, active: env.origin + "/sw.js", waiting: false });
-  expect(await cacheContents(page)).toEqual([{ name: "inbox-" + env.bundle, paths: cachedPaths() }]);
-  expect(await servedBundle()).toBe(env.bundle);
 });
 
 test("aControlledPageIsCutOffWholeAndLetBack", async ({ fresh, guard }) => {

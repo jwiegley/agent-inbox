@@ -26,7 +26,13 @@
 // reloaded for, goes with the test's profile and never stands on the
 // worker's. Each ends, whatever became of it, with the first bundle served
 // again and its page brought back to it (`backToFirstBundle`): every spec
-// after this one stands on the first.
+// after this one stands on the first. And after each test, whatever became
+// of that end, the first bundle is served once more, by the file's own
+// `afterEach`: a test that Playwright timed out may never reach its own
+// end, and a restoration that failed after a body that failed is not told,
+// and either would leave the second bundle served to every later spec of
+// the run, which compares against the bundle the run began with. The copy
+// is file work and one question to the gateway, and needs no page.
 //
 // The file allows the worker (the pre-flight ruling F20), and its name sorts
 // after chat-harness.spec.ts, so that the files that allow one stay each
@@ -44,7 +50,7 @@ import { join } from "node:path";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, paced, test, WORKER_WAIT_MS } from "./fixtures";
 import { declaredPoll, keepRecorded, markWindow, openHealth, openSettings, PROSE, sameWindow, secondProfile, takeSettingsReports, toTheStream } from "./support/appPage";
-import { backToFirstBundle, bundleOf, secondBundle, serveBundle } from "./support/bundle";
+import { backToFirstBundle, bundleOf, secondBundle, serveBundle, serveFirstBundle } from "./support/bundle";
 import { ownDevice, said } from "./support/chat";
 import { readEnv } from "./support/env";
 import { declare, openForm, scan, typedIn, typedOnce } from "./support/fleet";
@@ -59,6 +65,9 @@ test.use({ pageWorker: "allow" });
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
+
+// Whatever became of a test, and of its own end: the run's gateway serves the first bundle to the test after it.
+test.afterEach(() => serveFirstBundle());
 
 // The lines of 9.3 that a page shows (the contracts' C11.7 and the design's own words): the freshness line's
 // segment, the control, and the question before a Positron draft is dropped.
@@ -399,23 +408,26 @@ test("aNewBundleIsWhatTheNextNavigationLoads", async ({ fresh }) => {
     await serveBundle(second.dir);
     expect(await bundleOf(page)).toBe(env.bundle);
     expect(await workerState(page)).toMatchObject({ controlled: true, waiting: false });
+    // The first bundle's worker is the active one, and its own cache stands as it stood, whole, the index it keeps
+    // the first bundle's: read before the navigation, since the worker of the page that the navigation brings is
+    // told to take over as soon as it comes to wait, and deletes this cache then (9.2), in WebKit before the test
+    // has read anything of the page that was loaded.
+    expect(await cacheContents(page), "the first bundle's cache, while its worker is the active one").toEqual([first]);
+    expect(await page.evaluate(cachedIndexBundle, { name: first.name, key: INDEX_KEY }), "the bundle of the index that the first worker's cache keeps").toBe(env.bundle);
 
     // The next navigation: the first bundle's worker answers it, with the network's index, which is the second
-    // bundle's, at once; though the worker's own cache stands as it stood, whole, and the index it keeps is the
-    // first bundle's.
+    // bundle's, at once, whatever index its own cache keeps.
     await paced(page);
     const answer = await page.goto("/history");
     expect(await bundleOf(page)).toBe(second.bundle);
-    const caches = await cacheContents(page);
     expect(answer?.fromServiceWorker(), "the navigation was the worker's to answer").toBe(true);
-    expect(caches, "the first bundle's cache, while its worker is the active one").toContainEqual(first);
-    expect(await page.evaluate(cachedIndexBundle, { name: first.name, key: INDEX_KEY }), "the bundle of the index that the first worker's cache keeps").toBe(env.bundle);
     await expect(page.getByTestId("history")).toBeVisible();
     await live(page);
 
     // The second bundle's worker installs for the page that is its own, and takes over at the page's word, with
-    // no load: a page that hears hera name its own bundle tells a worker that waits to take over. On Health,
-    // which asks hera nothing of its own when it is shown.
+    // no load: a page that has heard hera name its own bundle tells a worker to take over as it comes to wait, and
+    // one that waits already when hera next names that bundle. On Health, which asks hera nothing of its own when
+    // it is shown.
     await openHealth(page);
     await markWindow(page);
     const installed = async (): Promise<boolean> => {
