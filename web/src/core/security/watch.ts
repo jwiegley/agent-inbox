@@ -267,12 +267,10 @@ export class SecurityWatch {
         if (checkpoint !== null) write.checkpoint = checkpoint;
         else verifiedNone = true;
         // The head of an audit that ends before the checkpoint is kept with
-        // its alarm and with the seq of that checkpoint, which names the
-        // rewind, at this sync and at each later one that finds the rewind
-        // again, the alarm then being passed over: the store keeps the
-        // lowest of that rewind, which the acknowledgement raises the floor
-        // to (state.ts).
-        if (rewound) write.rewoundHead = { seq: from, head: change.audit.head };
+        // its alarm, at this sync and at each later one that finds the
+        // rewind again, the alarm then being passed over: the store keeps the
+        // lowest, which the acknowledgement raises the floor to (state.ts).
+        if (rewound) write.rewoundHead = change.audit.head;
         const verifiedAtMs = toHead && change.serverTime !== null ? parseWireTime(change.serverTime) : null;
         if (verifiedAtMs !== null) write.verifiedAtMs = verifiedAtMs;
         // The floor: before the first page this browser checked, it kept no

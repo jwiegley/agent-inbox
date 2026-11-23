@@ -216,17 +216,17 @@ describe("the store audit (the design's 7.3)", () => {
   it("theRewindsAcknowledgementRaisesTheFloorToTheLowestHeadKept", async () => {
     const checkpoint = { seq: 10, hash: "ab".repeat(32) };
     const rewound = chainRewound(10, "2026-11-07T22:20:05.000Z");
-    await state.commit({ checkpoint, floor: 0, rewoundHead: { seq: 10, head: 6 }, raise: [rewound] });
-    expect(await raw("rewound_head")).toEqual({ seq: 10, head: 6 });
-    // The lowest head seen under the one rewind is the one kept, whichever sync saw it.
-    await state.commit({ rewoundHead: { seq: 10, head: 8 }, raise: [rewound] });
-    expect(await raw("rewound_head")).toEqual({ seq: 10, head: 6 });
-    await state.commit({ rewoundHead: { seq: 10, head: 4 }, raise: [] });
-    expect(await raw("rewound_head")).toEqual({ seq: 10, head: 4 });
+    await state.commit({ checkpoint, floor: 0, rewoundHead: 6, raise: [rewound] });
+    expect(await raw("rewound_head")).toBe(6);
+    // The lowest head seen is the one kept, whichever sync saw it.
+    await state.commit({ rewoundHead: 8, raise: [rewound] });
+    expect(await raw("rewound_head")).toBe(6);
+    await state.commit({ rewoundHead: 4, raise: [] });
+    expect(await raw("rewound_head")).toBe(4);
     // A break's acknowledgement moves none of it.
     await state.commit({ raise: [chainBroken(7, "2026-11-07T22:20:05.000Z")] });
     await state.acknowledge("chain:7", "2026-11-07T22:21:00.000Z");
-    expect([await state.floor(), await state.checkpoint(), await raw("rewound_head")]).toEqual([0, checkpoint, { seq: 10, head: 4 }]);
+    expect([await state.floor(), await state.checkpoint(), await raw("rewound_head")]).toEqual([0, checkpoint, 4]);
     expect(await state.acknowledge("rewind:10", "2026-11-07T22:22:00.000Z")).toBe(true);
     expect([await state.floor(), await state.checkpoint()]).toEqual([4, START]);
     expect(await keys()).toEqual(["alarm:chain:7", "alarm:rewind:10", "floor"]);
@@ -236,7 +236,7 @@ describe("the store audit (the design's 7.3)", () => {
       const one = await openDb(new IDBFactory());
       const other = new SecurityState(one);
       await other.commit({ ...(floor === null ? {} : { floor }), ...(kept === null ? {} : { checkpoint: { seq: kept, hash: "ab".repeat(32) } }),
-        ...(head === null ? {} : { rewoundHead: { seq: 10, head } }), raise: [rewound] });
+        ...(head === null ? {} : { rewoundHead: head }), raise: [rewound] });
       expect(await other.acknowledge("rewind:10", "2026-11-07T22:22:00.000Z")).toBe(true);
       expect([await other.checkpoint(), await requested(one.transaction("audit").objectStore("audit").getAllKeys())])
         .toEqual([START, floor === null ? ["alarm:rewind:10"] : ["alarm:rewind:10", "floor"]]);
@@ -250,95 +250,104 @@ describe("the store audit (the design's 7.3)", () => {
     expect(await after(null, 10, 4)).toBeNull();
     // Never above the checkpoint's seq: a head above it, or no checkpoint to hold it to, exempts nothing more.
     expect([await after(0, 10, 12), await after(0, null, 4)]).toEqual([10, 0]);
+
+    // A head kept in the form `{ seq, head }` of the residual round's E2 and
+    // E9 reads as none: a commit writes over it, though its `head` is the
+    // lower, and an acknowledgement raises no floor by it and deletes it.
+    await plant("rewound_head", { seq: 50, head: 2 });
+    await state.commit({ rewoundHead: 40, raise: [] });
+    expect(await raw("rewound_head")).toBe(40);
+    await plant("rewound_head", { seq: 50, head: 30 });
+    await state.commit({ checkpoint: { seq: 50, hash: "ef".repeat(32) }, raise: [chainRewound(50, "2026-11-07T22:23:00.000Z")] });
+    expect(await state.acknowledge("rewind:50", "2026-11-07T22:24:00.000Z")).toBe(true);
+    expect([await state.floor(), await state.checkpoint(), await raw("rewound_head")]).toEqual([4, START, undefined]);
   });
 
-  // The residual round's E2, as its re-review's E9 left it. The head is kept
-  // with the seq of the rewind it was seen under, the checkpoint's that the
-  // audit ended before, which the alarm `rewind:<seq>` is named for. A second
-  // window's check that read the checkpoint before John's Acknowledge and
-  // commits after it writes nothing of a head (E9); and a head whose own
-  // alarm stands no more, which no commit leaves since, is replaced by the
-  // next rewind's and never compared with it: it must not hold the floor of
-  // a later rewind down, which would make strangers of John's own answers.
-  it("aHeadOfAnotherRewindIsReplacedAndNotCompared", async () => {
-    const first = chainRewound(10, "2026-11-07T22:20:05.000Z");
-    await state.commit({ checkpoint: { seq: 10, hash: "ab".repeat(32) }, floor: 0, rewoundHead: { seq: 10, head: 6 }, raise: [first] });
-    await state.acknowledge("rewind:10", "2026-11-07T22:21:00.000Z");
-    expect([await state.floor(), await raw("rewound_head")]).toEqual([6, undefined]);
-    // The second window's late commit: the alarm is passed over as kept, and the head with it, its rewind being acknowledged.
-    expect(await state.commit({ rewoundHead: { seq: 10, head: 6 }, raise: [first] })).toEqual([]);
-    expect(await raw("rewound_head")).toBeUndefined();
-    // A head of that acknowledged rewind, planted here as the residual round's build left one. A later rewind, of
-    // checkpoint 400 to head 300: its head takes the stale one's place, though it is the higher.
-    await plant("rewound_head", { seq: 10, head: 6 });
-    const second = chainRewound(400, "2027-01-07T22:20:05.000Z");
-    await state.commit({ checkpoint: { seq: 400, hash: "cd".repeat(32) }, raise: [] });
-    await state.commit({ rewoundHead: { seq: 400, head: 300 }, raise: [second] });
-    expect(await raw("rewound_head")).toEqual({ seq: 400, head: 300 });
-    // Under its own rewind the lower head is still the one kept.
-    await state.commit({ rewoundHead: { seq: 400, head: 350 }, raise: [second] });
-    expect(await raw("rewound_head")).toEqual({ seq: 400, head: 300 });
-    expect(await state.acknowledge("rewind:400", "2027-01-07T22:21:00.000Z")).toBe(true);
-    expect([await state.floor(), await state.checkpoint(), await raw("rewound_head")]).toEqual([300, START, undefined]);
-
-    // The acknowledgement uses and deletes a head only where it is the alarm's own: here its seq is another's, and the alarm of that seq is not kept.
-    const other = new SecurityState(await openDb(new IDBFactory()));
-    await other.commit({ checkpoint: { seq: 400, hash: "cd".repeat(32) }, floor: 0, rewoundHead: { seq: 10, head: 6 }, raise: [second] });
-    expect(await other.acknowledge("rewind:400", "2027-01-07T22:21:00.000Z")).toBe(true);
-    expect([await other.floor(), await other.checkpoint()]).toEqual([0, START]);
-    // The head of the other rewind stays, for the next commit to replace, or to keep the lower of under its own seq.
-    await other.commit({ checkpoint: { seq: 400, hash: "cd".repeat(32) }, rewoundHead: { seq: 10, head: 9 }, raise: [] });
-    await other.commit({ rewoundHead: { seq: 10, head: 7 }, raise: [chainRewound(10, "2027-01-08T22:20:05.000Z")] });
-    expect(await other.acknowledge("rewind:10", "2027-01-08T22:21:00.000Z")).toBe(true);
-    // 6, the head kept all along under seq 10, and not 7 or 9: the lowest of its own rewind.
-    expect(await other.floor()).toBe(6);
-    // A head whose own alarm is not kept at all is replaced as the acknowledged one's is.
-    const bare = await openDb(new IDBFactory());
-    await new SecurityState(bare).commit({ rewoundHead: { seq: 10, head: 6 }, raise: [] });
-    await new SecurityState(bare).commit({ rewoundHead: { seq: 400, head: 300 }, raise: [second] });
-    expect(await requested(bare.transaction("audit").objectStore("audit").get("rewound_head"))).toEqual({ seq: 400, head: 300 });
-
-    // A head kept in the plain-number form of the fix wave reads as none: neither compared nor used, and written over.
-    await plant("rewound_head", 2);
-    await plant("floor", 0);
-    const third = chainRewound(50, "2027-02-07T22:20:05.000Z");
-    await state.commit({ checkpoint: { seq: 50, hash: "ef".repeat(32) }, raise: [third] });
-    expect(await state.acknowledge("rewind:50", "2027-02-07T22:21:00.000Z")).toBe(true);
-    expect([await state.floor(), await raw("rewound_head")]).toEqual([0, 2]);
-    await state.commit({ rewoundHead: { seq: 60, head: 40 }, raise: [] });
-    expect(await raw("rewound_head")).toEqual({ seq: 60, head: 40 });
+  // THE INVARIANT of the rewound head (the residual round's E10): whatever
+  // heads are committed, in whatever order and under whatever alarms, since a
+  // rewind was last acknowledged, the next rewind's acknowledgement never
+  // raises the floor above the lowest of them. A commit only lowers the head
+  // kept and only a rewind's acknowledgement deletes it; no rule passes a
+  // head over or puts one in another's place. Every row ends with the floor
+  // at or below the lowest head committed since the last acknowledgement
+  // (or where it stood, when it stood above that already), and names the
+  // number: too low in the last two rows, which the rule accepts, and too
+  // high in none.
+  //
+  // A step is a checkpoint moved to a seq (`cp`), a head committed with the
+  // alarm of the rewind at a seq (`head`), as the watch commits it, a head
+  // committed with no alarm (`bare`), or the acknowledgement of the rewind at
+  // a seq (`ack`). `before` is what went before the last acknowledgement of
+  // a rewind, that acknowledgement its last step; `since` is what came after
+  // it; `ack` is the acknowledgement measured, and `floor` what it leaves.
+  type Step = readonly ["cp", number] | readonly ["head", number, number] | readonly ["bare", number] | readonly ["ack", number];
+  interface Order { name: string; floor0: number; before: readonly Step[]; since: readonly Step[]; ack: number; floor: number }
+  const orders: readonly Order[] = [
+    { name: "one rewind, its heads rising", floor0: 0, before: [],
+      since: [["cp", 400], ["head", 300, 400], ["head", 320, 400], ["head", 350, 400]], ack: 400, floor: 300 },
+    { name: "one rewind, its heads falling", floor0: 0, before: [],
+      since: [["cp", 400], ["head", 350, 400], ["head", 320, 400], ["head", 300, 400]], ack: 400, floor: 300 },
+    { name: "the lowest head committed with no alarm at all", floor0: 0, before: [],
+      since: [["cp", 400], ["head", 300, 400], ["bare", 290], ["head", 310, 400]], ack: 400, floor: 290 },
+    { name: "one restore under two checkpoints, the heads under either alarm in turn, the later alarm acknowledged", floor0: 0, before: [],
+      since: [["cp", 400], ["head", 300, 400], ["cp", 410], ["head", 305, 410], ["head", 290, 410], ["head", 295, 400]], ack: 410, floor: 290 },
+    { name: "the same, the earlier alarm acknowledged", floor0: 0, before: [],
+      since: [["cp", 400], ["head", 300, 400], ["cp", 410], ["head", 305, 410], ["head", 290, 410], ["head", 295, 400]], ack: 400, floor: 290 },
+    // The re-reviewer's O4: after the first acknowledgement a late commit under the alarm that stands, then a second
+    // restore found under the checkpoint 400 again, whose alarm is kept acknowledged. Its head is the lowest, and counts.
+    { name: "the lowest head committed with an alarm that is kept acknowledged", floor0: 0,
+      before: [["cp", 400], ["head", 300, 400], ["cp", 410], ["head", 300, 410], ["ack", 400]],
+      since: [["head", 305, 410], ["cp", 400], ["head", 302, 400], ["head", 304, 400]], ack: 410, floor: 302 },
+    { name: "the lowest head committed first, with an alarm that is kept acknowledged, a higher one after it under the alarm that stands", floor0: 0,
+      before: [["cp", 400], ["head", 300, 400], ["cp", 410], ["head", 300, 410], ["ack", 400]],
+      since: [["cp", 400], ["head", 302, 400], ["head", 305, 410]], ack: 410, floor: 302 },
+    { name: "a second rewind of another checkpoint, deeper than a head kept under an alarm that stands", floor0: 0,
+      before: [["cp", 400], ["head", 300, 400], ["cp", 410], ["head", 300, 410], ["ack", 400]],
+      since: [["head", 320, 410], ["cp", 350], ["head", 310, 350]], ack: 350, floor: 310 },
+    { name: "a head above the checkpoint's seq: the floor is the checkpoint's, still below the head", floor0: 0, before: [],
+      since: [["cp", 10], ["head", 12, 10]], ack: 10, floor: 10 },
+    { name: "a floor that stood above the lowest head stays where it stood", floor0: 310, before: [],
+      since: [["cp", 400], ["head", 300, 400], ["head", 305, 400]], ack: 400, floor: 310 },
+    // Too low, never too high. P1: the late commit of an acknowledged rewind leaves its head, and a later rewind's floor is held down to it.
+    { name: "P1, a stale head of an acknowledged rewind under a later rewind's", floor0: 0,
+      before: [["cp", 10], ["head", 6, 10], ["ack", 10]],
+      since: [["head", 6, 10], ["cp", 400], ["head", 300, 400]], ack: 400, floor: 6 },
+    // O3: the late commit of the second finding of one restore, after the first alarm's acknowledgement, and then a second restore.
+    { name: "O3, a stale head of one restore's duplicate alarm under a second restore's", floor0: 0,
+      before: [["cp", 400], ["head", 300, 400], ["cp", 410], ["head", 300, 410], ["ack", 400]],
+      since: [["head", 300, 410], ["cp", 350], ["head", 320, 350]], ack: 350, floor: 300 },
+  ];
+  it.each(orders)("theFloorIsNeverRaisedAboveTheLowestHeadCommittedSinceARewindWasLastAcknowledged ($name)", async (order) => {
+    const at = "2026-11-07T22:20:05.000Z";
+    const one = await openDb(new IDBFactory());
+    const other = new SecurityState(one);
+    await other.commit({ floor: order.floor0, raise: [] });
+    const run = async (step: Step): Promise<void> => {
+      if (step[0] === "cp") await other.commit({ checkpoint: { seq: step[1], hash: "ab".repeat(32) }, raise: [] });
+      else if (step[0] === "head") await other.commit({ rewoundHead: step[1], raise: [chainRewound(step[2], at)] });
+      else if (step[0] === "bare") await other.commit({ rewoundHead: step[1], raise: [] });
+      else expect(await other.acknowledge("rewind:" + step[1], at)).toBe(true);
+    };
+    for (const step of order.before) await run(step);
+    // The last acknowledgement of a rewind deleted the key: what is committed from here on is what the invariant speaks of.
+    expect(await requested(one.transaction("audit").objectStore("audit").get("rewound_head"))).toBeUndefined();
+    for (const step of order.since) await run(step);
+    const heads = order.since.filter((step) => step[0] === "head" || step[0] === "bare").map((step) => step[1]);
+    const stood = (await other.floor())!;
+    expect(await requested(one.transaction("audit").objectStore("audit").get("rewound_head"))).toBe(Math.min(...heads));
+    expect(await other.acknowledge("rewind:" + order.ack, at)).toBe(true);
+    const floor = (await other.floor())!;
+    expect(floor).toBeLessThanOrEqual(Math.max(stood, Math.min(...heads)));
+    expect([floor, await other.checkpoint(), await requested(one.transaction("audit").objectStore("audit").get("rewound_head"))]).toEqual([order.floor, START, undefined]);
   });
 
-  // The re-review's E9, its probe PA. A window's check of a rewind that John
-  // has since acknowledged commits late, while a later rewind stands with a
-  // head of its own. The late commit writes nothing of a head: it would else
-  // take the standing rewind's head away, whose acknowledgement then found
-  // none of its own, left the floor where it was and made strangers of the
-  // answers this browser signed.
-  it("theLateCommitOfAnAcknowledgedRewindWritesNothingOfAHead", async () => {
-    const first = chainRewound(10, "2026-11-07T22:20:05.000Z");
-    await state.commit({ checkpoint: { seq: 10, hash: "ab".repeat(32) }, floor: 0, rewoundHead: { seq: 10, head: 6 }, raise: [first] });
-    await state.acknowledge("rewind:10", "2026-11-07T22:21:00.000Z");
-    const second = chainRewound(400, "2026-11-07T22:22:00.000Z");
-    await state.commit({ checkpoint: { seq: 400, hash: "cd".repeat(32) }, raise: [] });
-    await state.commit({ rewoundHead: { seq: 400, head: 300 }, raise: [second] });
-    // The late commit of the acknowledged rewind: no alarm, and the standing rewind's head stays.
-    expect(await state.commit({ rewoundHead: { seq: 10, head: 6 }, raise: [first] })).toEqual([]);
-    expect(await raw("rewound_head")).toEqual({ seq: 400, head: 300 });
-    expect(await state.acknowledge("rewind:400", "2026-11-07T22:23:00.000Z")).toBe(true);
-    expect([await state.floor(), await state.checkpoint(), await raw("rewound_head")]).toEqual([300, START, undefined]);
-    // Nor does the late commit of this one, now acknowledged too, where no head is kept.
-    expect(await state.commit({ rewoundHead: { seq: 400, head: 300 }, raise: [second] })).toEqual([]);
-    expect(await keys()).toEqual(["alarm:rewind:10", "alarm:rewind:400", "floor"]);
-  });
-
-  // E9, the store's part of its probe PD. One restore of hera's, found under
-  // two checkpoints: a second window's page, served before the restore, moved
+  // The store's part of the probe PD. One restore of hera's, found under two
+  // checkpoints: a second window's page, served before the restore, moved
   // the checkpoint on after the first window found the restore, so the next
-  // sync finds it again and raises a second alarm. The head kept under the
-  // first alarm, which still stands, is not replaced by the second's: the
-  // lower of the two is kept under the first's seq, and whichever alarm John
-  // acknowledges first takes it as its own.
+  // sync finds it again and raises a second alarm. The store keeps one head
+  // for the two, the lowest, and whichever alarm John acknowledges first
+  // raises the floor to it; the other's acknowledgement finds none, deletes
+  // the checkpoint once more and lowers nothing.
   it("oneRestoreFoundUnderTwoCheckpointsKeepsOneHeadForBothAlarms", async () => {
     const earlier = chainRewound(400, "2026-11-07T22:20:05.000Z");
     const later = chainRewound(410, "2026-11-07T22:20:35.000Z");
@@ -346,28 +355,25 @@ describe("the store audit (the design's 7.3)", () => {
     const found = async (): Promise<{ one: IDBDatabase; other: SecurityState }> => {
       const one = await openDb(new IDBFactory());
       const other = new SecurityState(one);
-      await other.commit({ checkpoint: { seq: 400, hash: "ab".repeat(32) }, floor: 0, rewoundHead: { seq: 400, head: 300 }, raise: [earlier] });
+      await other.commit({ checkpoint: { seq: 400, hash: "ab".repeat(32) }, floor: 0, rewoundHead: 300, raise: [earlier] });
       await other.commit({ checkpoint: { seq: 410, hash: "cd".repeat(32) }, raise: [] });
-      // The same restore under the checkpoint 410, hera's audit having grown by then: the head kept is the first alarm's, the lower.
-      expect(await other.commit({ rewoundHead: { seq: 410, head: 305 }, raise: [later] })).toEqual([later]);
-      expect(await requested(one.transaction("audit").objectStore("audit").get("rewound_head"))).toEqual({ seq: 400, head: 300 });
+      // The same restore under the checkpoint 410, hera's audit having grown by then: the head kept is the lower, the restore's own.
+      expect(await other.commit({ rewoundHead: 305, raise: [later] })).toEqual([later]);
+      expect(await requested(one.transaction("audit").objectStore("audit").get("rewound_head"))).toBe(300);
       return { one, other };
     };
     const head = (one: IDBDatabase): Promise<unknown> => requested(one.transaction("audit").objectStore("audit").get("rewound_head"));
 
     // The earlier alarm first.
     const first = await found();
-    // A lower head seen under the second alarm is the one kept, under the seq of the first.
-    await first.other.commit({ rewoundHead: { seq: 410, head: 290 }, raise: [later] });
-    expect(await head(first.one)).toEqual({ seq: 400, head: 290 });
     expect(await first.other.acknowledge("rewind:400", "2026-11-07T22:21:00.000Z")).toBe(true);
-    expect([await first.other.floor(), await first.other.checkpoint(), await head(first.one)]).toEqual([290, START, undefined]);
+    expect([await first.other.floor(), await first.other.checkpoint(), await head(first.one)]).toEqual([300, START, undefined]);
     // The verification from the base has come to record 200 when John acknowledges the second: nothing lowers the floor.
     await first.other.commit({ checkpoint: { seq: 200, hash: "ef".repeat(32) }, raise: [] });
     expect(await first.other.acknowledge("rewind:410", "2026-11-07T22:22:00.000Z")).toBe(true);
-    expect([await first.other.floor(), await first.other.checkpoint(), await head(first.one)]).toEqual([290, START, undefined]);
+    expect([await first.other.floor(), await first.other.checkpoint(), await head(first.one)]).toEqual([300, START, undefined]);
 
-    // The later alarm first: the head kept under the earlier one, which still stands, is its own too.
+    // The later alarm first: the one head is its to take as well.
     const second = await found();
     expect(await second.other.acknowledge("rewind:410", "2026-11-07T22:21:00.000Z")).toBe(true);
     expect([await second.other.floor(), await second.other.checkpoint(), await head(second.one)]).toEqual([300, START, undefined]);
