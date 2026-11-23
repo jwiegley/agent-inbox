@@ -10,7 +10,8 @@
 // menu, which is one card; a menu answered in its pane, and a tap inside its
 // hold that the pane's answer overtakes; a hold, which is a notice, and its
 // end in the History; the steward's question; and a Positron poll, whose
-// text is fetched each time it is shown and kept by no store. Row 14, the
+// text is fetched each time it is shown and kept by no store, and of whose
+// answer the journal keeps the id and the time alone (J43). Row 14, the
 // iPad's, has no test of its own: rows 1 and 8 run in the four projects, of
 // which two are the wide layout, and each says which layout it stands in.
 //
@@ -42,9 +43,12 @@
 // menu is answered once by hera (row 8) and twice in its pane by the test
 // (rows 9 and 10). Where row 10's first staging misses hera's read, it
 // stages once more, on the same device: one tap more, which the router
-// refused, and one menu more answered in its pane. It leaves dev-menu at its
-// prompt with no card, no hold on dev-limited, the steward's question open
-// and unanswered, and no declared question standing.
+// refused, and one menu more answered in its pane; where the second misses
+// it too the row fails, and its failure says what each staging measured and
+// the machine's load, by which timing is told from a fault. It leaves
+// dev-menu at its prompt with no card, no hold on dev-limited, the steward's
+// question open and unanswered, and no declared question standing.
+import { loadavg } from "node:os";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { openHistory, syncNow } from "./support/appPage";
@@ -327,6 +331,19 @@ async function hiddenAndShownAgain(page: Page, seen: Watched, id: string): Promi
   await expect(asked).toHaveText(POSITRON_ASK);
 }
 
+// The store of the answer journal in what a page keeps, and the kind an answer's row is signed as there
+// (src/core/security/journal.ts).
+const JOURNAL = "journal";
+const SIGNED_AS_AN_ANSWER = "answer";
+
+// The rows of the journal in `kept`, a parsed dump: each with its key.
+function journalOf(kept: unknown): unknown[] {
+  const rows: unknown = member(member(kept, "stores"), JOURNAL);
+  if (!Array.isArray(rows)) throw new Error("the dump names no store " + JOURNAL);
+  const all: unknown[] = rows;
+  return all;
+}
+
 // Every object that `value` holds, at any depth, whose `id` is `id`.
 function namedBy(value: unknown, id: string): unknown[] {
   if (typeof value !== "object" || value === null) return [];
@@ -355,13 +372,34 @@ async function until(page: Page, at: number): Promise<void> {
   await page.waitForTimeout(Math.max(0, at - Date.now()));
 }
 
+// What one staging of row 10 came to: the card's id and the strip's line once the tap was not sent; and what it
+// measured, each a time of this machine's clock in milliseconds: when the tap was made, the tick of hera's read
+// that it aimed at, and when the strip was seen to have changed to that line.
+interface Staged { id: string; line: string; tappedAt: number; readAt: number; changedAt: number }
+
+// A time of this machine's clock as its hour, minute, second and millisecond, in UTC.
+function clockOf(at: number): string {
+  return new Date(at).toISOString().slice(11, 23);
+}
+
+// What the stagings measured and the machine's load now, for the row's failure: a strip that changed long after
+// the tick it aimed at, or a tap that came late for it, under a high load, is the race with hera's clock lost; a
+// line that never was the row's own with the times as they were placed is a fault.
+function measured(stagings: readonly Staged[]): string {
+  const each = stagings.map((staged, turn) => "staging " + String(turn + 1) + " read `" + staged.line + "`: tapped at " + clockOf(staged.tappedAt) + ", "
+    + String(staged.readAt - staged.tappedAt) + " ms before the tick it aimed at (" + clockOf(staged.readAt) + "), and the strip had changed "
+    + String(staged.changedAt - staged.tappedAt) + " ms after the tap, " + String(staged.changedAt - staged.readAt) + " ms after that tick");
+  return [...each, "the machine's load, over 1, 5 and 15 minutes: " + loadavg().map((load) => load.toFixed(1)).join(" ")].join("; ");
+}
+
 // One staging of row 10, on `page`, which stands at the stream under a hold of HOLD_S: a fresh menu of dev-menu's,
 // its card opened; option 2 tapped TAP_BEFORE_READ_MS before the tick in which hera reads the card's session again
 // (WATCH_MS); and, once hera holds the tap, the menu answered in its pane. The card's id, and the strip's line once
 // the tap was not sent: OVERTAKEN where hera's read fell inside the hold, as it is placed to, and CHANGED where
-// the hold ran out first. The fleet's loop is held still from before the tap until the strip has its line, so that
-// no pass of the scanner finds the question gone between the pane's answer and hera's read (as in row 9).
-async function tapBeforeHerasRead(page: Page, fleetPage: Page, served: Watched): Promise<{ id: string; line: string }> {
+// the hold ran out first; with what the staging measured. The fleet's loop is held still from before the tap until
+// the strip has its line, so that no pass of the scanner finds the question gone between the pane's answer and
+// hera's read (as in row 9).
+async function tapBeforeHerasRead(page: Page, fleetPage: Page, served: Watched): Promise<Staged> {
   const strip = page.getByTestId("strip-line");
   await freshMenu(page);
   const card = question(page, MENU);
@@ -386,11 +424,13 @@ async function tapBeforeHerasRead(page: Page, fleetPage: Page, served: Watched):
     taken.catch(() => undefined);
     // The tap, held for 5 s; then, inside that hold, the menu is answered in its pane.
     await option(page, "2").click();
+    const tappedAt = Date.now();
     await expect(strip).toHaveText("Answered 2 \u00B7 " + MENU);
     expect((await taken).status(), "hera took the tap, and holds it").toBe(202);
     paneKeys(MENU, ["1", "Enter"]);
     await expect(strip).toHaveText(NOT_SENT, { timeout: RECEIPT_WAIT_MS });
-    return { id, line: (await strip.textContent()) ?? "" };
+    const changedAt = Date.now();
+    return { id, line: (await strip.textContent()) ?? "", tappedAt, readAt, changedAt };
   } finally {
     resumeLoop();
   }
@@ -707,20 +747,22 @@ test("row10ATapInsideItsHoldAfterThePaneAnswered", async ({ fresh, page: fleetPa
   // The tap inside its hold, and the pane's answer inside that hold, placed where hera reads the session again
   // before the hold has run out: hera then drops the hold, and the strip says why. Where a staging read the
   // router's refusal instead, the row stages once more, from the stream; which line each staging read is noted
-  // with the test, and the row's own line is the only one it passes on.
-  const lines: string[] = [];
+  // with the test, and the row's own line is the only one it passes on. Where the last staging missed it too, the
+  // failure carries what each staging measured and the machine's load.
+  const stagings: Staged[] = [];
   let id = "";
-  while (lines.length < STAGINGS && !OVERTAKEN.test(lines.at(-1) ?? "")) {
-    if (lines.length > 0) {
+  while (stagings.length < STAGINGS && !OVERTAKEN.test(stagings.at(-1)?.line ?? "")) {
+    if (stagings.length > 0) {
       await page.getByTestId("nav-stream").click();
       await expect(page.getByTestId("stream")).toBeVisible();
     }
     const staged = await tapBeforeHerasRead(page, fleetPage, served);
     id = staged.id;
-    lines.push(staged.line);
+    stagings.push(staged);
   }
+  const lines = stagings.map((staged) => staged.line);
   test.info().annotations.push({ type: "the strip's line, at each staging", description: lines.join(" | ") });
-  expect(lines.at(-1), "the strip's line, by hera's dropped hold").toMatch(OVERTAKEN);
+  expect(lines.at(-1), "the strip's line, by hera's dropped hold; " + measured(stagings)).toMatch(OVERTAKEN);
   // Nothing of a tap reaches the pane: it shows the pane's own answer, and what it was typed stays as it is.
   await paneHolds(MENU, STRICT_TAKEN);
   const typed = typedIn(MENU);
@@ -878,10 +920,22 @@ test("row15NothingOfThePositronPollIsInAnyStore", async ({ fresh }) => {
   const records = namedBy(member(parsed, "stores"), id);
   expect(records.length, "the records that the page keeps of the item").toBeGreaterThan(0);
   for (const record of records) expect(member(record, "withheld"), "a kept record of the item is withheld").toBe(true);
+  const journalled = journalOf(parsed);
 
   // The row's question is answered, so that no declaration of it stands: the pane takes A's label.
   const typed = typedIn(POSITRON);
   await option(page, "A").click();
   await holdOf(seen, "/v1/items/" + id + "/answer");
+  // Once hera has taken the answer: of an answer to a Positron item the page keeps its random id and its time, in
+  // its journal, and nothing else (John's ruling J43). The journal has one row more, under the id that the answer
+  // was signed and sent with, whose value is its kind and its time and no other member; and the item's texts are
+  // still in nothing the page keeps.
+  const answerId = member(seen.bodies("POST", "/v1/items/" + id + "/answer")[0], "answer_id");
+  expect(typeof answerId, "the id the answer was sent under").toBe("string");
+  const after = await dump(page);
+  const before = journalled.map((row) => member(row, "key"));
+  expect(journalOf(JSON.parse(after)).filter((row) => !before.includes(member(row, "key"))), "the rows that the answer added to the journal")
+    .toStrictEqual([{ key: answerId, value: { kind: SIGNED_AS_AN_ANSWER, at: expect.any(Number) } }]);
+  for (const text of [POSITRON_ASK, RETRY, SKIP, RETRY_MEANS, SKIP_MEANS, POSITRON]) expect(after.includes(text), "what the page keeps after the answer holds: " + text).toBe(false);
   await typedOnce(POSITRON, typed, RETRY_TYPED);
 });
