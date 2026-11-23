@@ -5124,8 +5124,9 @@ journal needs it to tell an answer made with a copied key from his own
 reads `no text, and nothing that names the chat`. And an end-to-end run needs
 port 7446 free for the fake push service.
 
-**How it is held.** `npm test` runs 4,325 tests in 171 files at the fix
-wave's head (4,257 in 170 as this phase's ledger task left it; 4,253 in 170 as
+**How it is held.** `npm test` runs 4,333 tests in 171 files at the head of
+the fix wave's residual round (4,325 in 171 at the fix wave's own head; 4,257
+in 170 as this phase's ledger task left it; 4,253 in 170 as
 the fix slice left it; 3,366 in
 136 at the phase's base), the Swift cases that have a web counterpart among
 them, each under its Swift name, and the contracts' vector A1 for the audit

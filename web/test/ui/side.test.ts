@@ -1504,8 +1504,14 @@ describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
     expect(pane).toContain("useEffect(() => () => said.gone(), [said]);");
     // Its word is read in the drawing, at each outcome and once more when the word has had its time; the button is handed it.
     expect(pane).toContain("void signalOf(said.changes).value;");
-    expect(pane).toContain("const left = said.saysFor();");
     expect(pane).toContain("copyLabel={said.label()}");
+    // The drawing that takes the word away again, held whole and as one string (the residual round's E7), since
+    // each of its three parts alone leaves the word standing until something else draws the screen: a count that
+    // the drawing reads, an effect with NO list of inputs, so that each drawing sets the timer anew for what is
+    // left of the word's time, and the timer, which moves the count and is cleared with the drawing it was set by.
+    expect(pane).toContain("  const settled = useSignal(0);\n  void settled.value;\n  useEffect(() => {\n    const left = said.saysFor();\n"
+      + "    if (left === null) return undefined;\n    const timer = window.setTimeout(() => {\n      settled.value += 1;\n    }, left);\n"
+      + "    return () => window.clearTimeout(timer);\n  });\n");
     expect(pane).not.toMatch(/L\.copied|L\.couldNotCopy|COPY_SAID_MS/);
     // The clock is the page's own, which the root hands the screen (theRootDrawsThePanesScreenForEveryRouteAndTheLaterScreenIsGone holds the line).
     expect(pane).toContain("onShowHere={() => void model?.showHere()}");
@@ -1520,7 +1526,7 @@ describe("the pane's screen is wired to core and holds no rule (Q24)", () => {
     expect(pane.match(/\.scrollTop = /g)).toHaveLength(2);
     // Nothing of the box's place is put off: the screen's one timer is the drawing after Copy's word has had its time, which moves a count and nothing else.
     expect(pane).not.toMatch(/scrollIntoView|scrollTo\(|scrollBy\(|scroll-behavior|setInterval|requestAnimationFrame/);
-    expect(pane.match(/setTimeout\([^]*?\}, \w+\)/g)).toEqual(["setTimeout(() => {\n      settled.value += 1;\n    }, left)"]);
+    expect(pane.match(/setTimeout\(/g)).toHaveLength(1);
   });
 
   it("theScreenWritesNoHistoryNoStoreAndStartsNoWrite", () => {
