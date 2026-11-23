@@ -3028,7 +3028,27 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `This build expires in {n} days` (`This build expires in 1 day` when one);
 - `Pairing failed: codes differ`;
 - `Confirm on hera: {code}`, with the code shown as `239 620`;
-- `{n} new blocking ↑`.
+- `{n} new blocking ↑`;
+- `This browser is not paired.`, the unpaired screen (web design 5.3; here and below `web design` is the design of 2026-11-16);
+- `Pair this browser`, the pairing screen's one button (web design 5.2); a page that already keeps a key asks `Replace this browser's pairing?`, its controls `Replace` and `Cancel`;
+- `Pairing lapsed: run agent-inbox pair again.`, a pairing not confirmed within 600 s (web design 5.2);
+- `This device's clock differs from hera's by more than a minute.`, in the freshness line's place after 401 `signature_stale` (web design 7.4);
+- `Storage: persistent` and `Storage: the browser may clear it, and this browser would then be paired again`, in Settings, by `navigator.storage.persisted()` (web design 5.4);
+- `Inbox` and `Inbox ({n})`, the page's title, `{n}` the unread count when it is above 0; `Positron item` on a Positron item's screen (web design, section 8, E16);
+- `No item for that link.` and `Offline: that item opens when hera answers.`, at `/item/<tag>` for a tag hera does not hold, and for one the page cannot ask about (web design, section 8, D14);
+- `Offline: opens when hera answers`, the composer of a chat whose messages the page has not listed (web design 7.3, E15);
+- `New device paired: {name} ({platform}), {time}`, the web device's alarm `device:<id>`, for a device that reads active and that this browser has not acknowledged, cleared by Acknowledge (web design 5.5); `{time}` is the device's pairing time, with its date when that is not today;
+- `The audit chain broke at record {seq}.`, the alarm `chain:<seq>` of a link that does not verify (C4.5); the native app's line, entered here for the first time;
+- `An answer was recorded in your {name}'s name that it did not send`, the device's own alarm `stranger:<id>`, in the words of C11.8's `answer-unsigned`, `{name}` this device's roster name;
+- `Update ready`, a segment of the freshness line, after the notifier's and before `{n} to check`, while `health.web.bundle` is not the page's own (web design 9.3); its control, in Settings and Health, `Reload`;
+- `Double the hold`, in Settings; the web's form of the doubled hold (web design, section 8, E17);
+- `Web push on this device`, `Install the app to the Home Screen to turn web push on` and `Send a test`, in Settings, per browser (web design 10.2);
+- `Reload and lose the Positron draft?`, the question `Reload` asks before it drops a Positron draft (web design 9.3);
+- `Web push is blocked for this site in the browser's settings`, in Settings, under the web push setting, where the browser refuses the permission;
+- `Reset it at hera's terminal: agent-inbox breaker reset`, in the health view under a tripped breaker, which no browser clears (web design 5.6 row 15, E10);
+- `Install: Add to Home Screen, Add to Dock, or the browser's Install`, in Settings while the page is not installed (web design 9.1);
+- `Proxy`, `Web push` and `Home Assistant`, the health view's labels for `proxy`, for `notifier.push` and for the notifier's own state (C10.1; web design 5.6 row 11 and 10.2), `Home Assistant` also the heading of its path in Settings; and `{state} · {n} browsers`, web push's value there, `{state} · 1 browser` for one, `{state}` as hera served it;
+- `this browser`, the `{name}` of the stranger's line above before any roster names this device.
 
 ### 11.8 The gateway's notices (§8.1)
 
@@ -3103,6 +3123,8 @@ These are the app's own, composed from the fleet's values (C3.7) and the health 
 | a session's detail (§10.6); `Last response` when its `at` is `null`; `No last response` for a session hera has read (`as_of` set) that has none | `Last response {time}`; `Last response`; `No last response`; `Last response cut at 64 KB`; `Doing`; `Open items`; `Pane`; `Chat` |
 | the Fleet's list, under its header, while the Mac has idled in front and the fleet is dropped (§13.13); a click or a key brings the fleet back | `Hidden while this Mac is idle` |
 | the Fleet's list, under its header, where the device holds no snapshot to draw and hera cannot be reached (the fleet is held in memory only, C1.6, and goes when the app leaves the front); with a snapshot the header's `Offline · last synced {time}` and the grey rows say it | `Nothing to show while hera is unreachable` |
+| a second pane view, in any tab of the browser, while another view polls for the device (web design 7.8) | `The pane is open in another window.`; its control `Show it here` |
+| the Fleet's list while the page has stood in front for 10 minutes with no key or pointer input, on every device (web design, section 8) | `Hidden while this page is idle` |
 | a steward's detail (§10.5, §10.6) | `Status`; `Purpose`; `Members`; `Open questions`; `Decisions`; `Digest`; `Read DIGEST.md`; `No DIGEST.md`; `DIGEST.md cut at 32 KB` |
 | a member's row | `{name} · {host} · {harness}` |
 | a decision's line, by its `by` (`john`, `default`, `worker`, `other`); a decision with no q-id leaves out its ` · {q_id} {letter}` | `{decision} {HH:MM}Z · {q_id} {letter} · by John`; `{decision} {HH:MM}Z · {q_id} {letter} · by steward default`; `{decision} {HH:MM}Z · {q_id} {letter} · by a worker`; `{decision} {HH:MM}Z · {q_id} {letter} · by {who}` |
