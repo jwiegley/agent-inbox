@@ -242,6 +242,9 @@ describe("the store audit (the design's 7.3)", () => {
     // Nor does anything after it write the floor: the page verified from the base gives its head, and the floor is kept.
     await state.commit({ checkpoint: { seq: 8, hash: "cd".repeat(32) }, floor: 8, raise: [] });
     expect([await state.floor(), (await state.checkpoint()).seq, await raw("rewound_head")]).toEqual([3, 8, 6]);
+    // Nor does a lower one given move it down: nothing lowers the floor (the residual round's E12).
+    await state.commit({ floor: 1, raise: [] });
+    expect(await state.floor()).toBe(3);
     // Where no floor is kept, the acknowledgement writes none: the next page's head becomes it.
     const one = await openDb(new IDBFactory());
     const other = new SecurityState(one);

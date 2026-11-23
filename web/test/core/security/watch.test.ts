@@ -806,7 +806,7 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     // The next sync asks from 0 and is served the same three records again.
     await sync({ audit: auditPage(records.slice(0, 3)), serverTime: servedNow() });
     const raised = [1, 2, 3].map((seq) => "stranger:" + idOf(seq));
-    expect(raised).toHaveLength(3);
+    expect(await strangersKept()).toHaveLength(3);
     // Exactly one alarm for each pruned answer, with the line a copied key's answer has; the floor where the first page wrote it.
     expect([ids(), await strangersKept(), await watch.auditAfter(), await state.floor(), faults]).toEqual([raised, raised, { seq: 3, verified: true }, 0, []]);
     expect(standing()[0]).toEqual(["stranger:" + idOf(1), "An answer was recorded in your Mac Chrome's name that it did not send"]);
@@ -933,6 +933,45 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     await sync({ audit: auditPage(second), serverTime: servedNow() });
     expect(ids()).toContain("stranger:" + STRANGE);
     expect([await strangersKept(), (await state.checkpoint()).seq, await state.floor(), faults]).toEqual([[...ownStrangers(1, 350), "stranger:" + STRANGE], 360, 0, []]);
+  });
+
+  // WHAT THE FLOOR WRITTEN ONCE LEAVES UNCHECKED, stated as built (the
+  // residual round's E12; the re-review's probe Q1): one window, one restore,
+  // no race. The four orders above all run at a floor of 0, which hides it.
+  // A record at or below the floor is held to nothing, whenever it was
+  // written: so where hera's audit is restored to a head BELOW this
+  // browser's floor (a backup older than the browser's first checked page),
+  // a record that hera then writes anew at or below the floor, in this
+  // device's name and never signed by it, is verified and raises NO alarm,
+  // at the verification from the base or at any sync after it. This is the
+  // cost the coordinator's ruling leaves in this phase, and nothing here
+  // serves it: the way out is a new pairing of the browser after any restore
+  // of hera's audit. W7's mend turns this test, so that record 355 is raised.
+  it("aRecordAtOrBelowTheFloorIsHeldToNothingAfterARestoreBelowTheFloor", async () => {
+    // The first page this browser checks: hera's audit stands at record 380 already, so the floor is 380.
+    const old = await chain(1, 380);
+    await sync({ audit: auditPage(old), roster: [dev(OWN)], serverTime: servedNow() });
+    expect([await state.floor(), (await state.checkpoint()).seq]).toEqual([380, 380]);
+    // John answers from this browser: records 381 to 400, verified to the head.
+    await sync({ audit: auditPage(await ownAnswers(381, 400, 0)), serverTime: servedNow() });
+    expect([ids(), (await state.checkpoint()).seq]).toEqual([[], 400]);
+    // hera's store is restored to record 350, and hera writes records 351 to
+    // 360 anew, 355 in this device's name, which never signed it.
+    const second = (await chain(351, 360)).map((r) => (r.seq === 355 ? { ...r, device_id: OWN, answer_id: STRANGE } : r));
+    await sync({ audit: auditPage([], { head: 360 }), serverTime: servedNow() });
+    expect(ids()).toEqual(["rewind:400"]);
+    await watch.acknowledge("rewind:400");
+    // The verification from the base: records 1 to 360 link, and 355, at or below the floor, is held to nothing.
+    await sync({ audit: auditPage([...old.slice(0, 350), ...second]), serverTime: servedNow() });
+    expect(ids()).not.toContain("stranger:" + STRANGE);
+    expect([ids(), await strangersKept(), await watch.auditAfter(), await state.floor(), faults]).toEqual([[], [], { seq: 360, verified: true }, 380, []]);
+    // The control, and the audit grown past the floor: hera writes records
+    // 361 to 390, 385 in this device's name under another id it never
+    // signed. Above the floor, that one is raised; 355 still is not.
+    const above = "cccccccc-0000-4000-8000-000000000003";
+    const more = (await chain(361, 390)).map((r) => (r.seq === 385 ? { ...r, device_id: OWN, answer_id: above } : r));
+    await sync({ audit: auditPage(more), serverTime: servedNow() });
+    expect([ids(), await strangersKept(), (await state.checkpoint()).seq, await state.floor(), faults]).toEqual([["stranger:" + above], ["stranger:" + above], 390, 380, []]);
   });
 
   it("aRevokedChangeStopsTheWatchAndNothingMoreIsCheckedOrWritten", async () => {

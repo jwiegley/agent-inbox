@@ -29,13 +29,41 @@
 // record above the floor in this device's name. What it costs: the journal
 // lets go of a row after 30 days (journal.ts), so after a rewind's
 // acknowledgement this browser's own answers older than that read as
-// strangers, one alarm each, FALSE and loud. That is accepted, and a
-// stranger unseen is not: every rule tried that raised the floor at the
-// acknowledgement left an order in which a record written after a restore
-// of hera's audit, in this device's name, was never held to the journal.
-// The two ways out are beside `acknowledge`: a new pairing of the browser,
-// and, for the future, the journal's rows kept for as long as hera keeps the
-// audit.
+// strangers, one alarm each, FALSE and loud. That is accepted over a floor
+// raised at the acknowledgement: every rule tried that raised it left an
+// order in which a record written after a restore of hera's audit, in this
+// device's name and above the floor the first page wrote, was never held to
+// the journal. The two ways out of the false alarms are beside
+// `acknowledge`: a new pairing of the browser, and, for the future, the
+// journal's rows kept for as long as hera keeps the audit.
+//
+// WHAT THE RULE LEAVES UNCHECKED. False alarms are not its only cost: three
+// orders stay SILENT under it. They come of the rule as built, which is the
+// reference's, were measured by the residual round's last re-review (its
+// probes Q1, N8, O14 and Q2) and are not mended in W5 (the round's E12; they
+// are put to John).
+// (a) A record AT OR BELOW THE FLOOR is held to nothing, whenever it was
+//     written. So where hera's audit is restored to a head below this
+//     browser's floor (a backup older than the browser's first checked
+//     page), the records hera then writes anew at or below the floor are
+//     verified and never held to the journal: one of them in this device's
+//     name, which it never signed, raises no alarm, then or later
+//     (aRecordAtOrBelowTheFloorIsHeldToNothingAfterARestoreBelowTheFloor of
+//     watch.test.ts states it as built). The way out is a new pairing of the
+//     browser after any restore of hera's audit.
+// (b) A rewind found again under the checkpoint seq of a rewind whose alarm
+//     is kept acknowledged is passed over by `commit`, its id being kept,
+//     for the 30 days that record is kept: no alarm stands, nothing on
+//     screen says so, and the checks have stopped. It comes where a page
+//     served before the restore puts the checkpoint back at that seq after
+//     the acknowledgement, and where the audit regrows to exactly that seq,
+//     is verified and is restored again. It goes with the break's question
+//     for John (the fix wave's X3).
+// (c) Two windows at the browser's first checked page each read no floor
+//     and each give their page's head as one, and `commit` keeps the first
+//     put. Where the lower head is the one kept, a record between the two
+//     heads lies above the floor, is verified by the other window, which
+//     held none of its page, and is never held to the journal.
 import { committed, requested } from "../store/db";
 import { parseWireTime } from "../wire/time";
 import type { DeviceAlarm } from "./alarms";
@@ -221,8 +249,9 @@ export class SecurityState {
   // to the store's other keys: THE FLOOR STAYS where the first page this
   // browser checked wrote it. So the verification from the base holds to the
   // journal again every record above the floor in this device's name, John's
-  // own old answers and whatever hera recorded in its name after a restore
-  // alike: no seq above the floor is exempt.
+  // own old answers and whatever hera recorded in its name above the floor
+  // after a restore alike: no seq above the floor is exempt, and every seq
+  // at or below it is, as before the acknowledgement.
   //
   // WHAT IT COSTS. The journal has let go of the rows of the answers older
   // than its 30 days that lay before a verified audit (journal.ts). After a
@@ -231,17 +260,34 @@ export class SecurityState {
   // each, FALSE and loud
   // (afterARewindIsAcknowledgedThisBrowsersAnswersOlderThanTheJournalReadAsStrangers
   // of watch.test.ts states it as built). The coordinator's ruling takes a
-  // loud false alarm after a restore of hera's audit over a stranger unseen:
-  // the floor was raised at the acknowledgement for a time (the fix wave's
-  // X2), and each form of that rule left an order in which a record written
-  // after a restore was never held to the journal (the four cases after
-  // that test).
+  // loud false alarm after a restore of hera's audit over a floor raised at
+  // the acknowledgement: the floor was raised there for a time (the fix
+  // wave's X2), and each form of that rule left an order in which a record
+  // written after a restore, above the floor the first page wrote, was never
+  // held to the journal (the four cases after that test, each at a floor of
+  // 0).
   //
-  // THE TWO WAYS OUT. A new pairing of the browser: its stores are wiped and
-  // its floor begins at the audit's head as it then stands. And, for the
-  // future, keeping the journal's rows for as long as hera keeps the audit,
-  // so that the verification from the base finds every row: John's decision,
-  // parked for W7 as `the journal kept for the audit's year`.
+  // WHAT IT LEAVES UNCHECKED (the head of this file, (a) to (c); none is
+  // mended in W5). The false alarms are not the only cost. (a) The floor
+  // that stays is itself above a restore to a head below it: the records
+  // hera writes anew at or below the floor after such a restore are held to
+  // nothing, and a stranger's among them is never raised, by the
+  // verification from the base or by any sync after it
+  // (aRecordAtOrBelowTheFloorIsHeldToNothingAfterARestoreBelowTheFloor of
+  // watch.test.ts). (b) The alarm stays as the record for 30 days, and
+  // `commit` passes over an alarm whose id is kept: a rewind found again
+  // under this alarm's checkpoint seq in that time raises nothing, with no
+  // alarm standing and the checks stopped. (c) is the first page's, two
+  // windows' floors, and no acknowledgement's.
+  //
+  // THE WAYS OUT. Of the false alarms, two. A new pairing of the browser:
+  // its stores are wiped and its floor begins at the audit's head as it then
+  // stands. And, for the future, keeping the journal's rows for as long as
+  // hera keeps the audit, so that the verification from the base finds every
+  // row: John's decision, parked for W7 as `the journal kept for the audit's
+  // year`. Of (a), one: a new pairing of the browser after any restore of
+  // hera's audit. Of (b), none is built: it waits on John's word on the
+  // break (X3).
   //
   // An alarm that is not kept, or is acknowledged already, resolves false
   // and changes nothing.
