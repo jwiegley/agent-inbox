@@ -142,10 +142,11 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     // The browser's side of updates, of web push and of the app badge
     // (9.3, 10.2; ports.ts), each null where the browser has none: the
     // page's service worker over its registration, whose one wait is on the
-    // browser's timers; the browser's push; and the badge. And the reload,
+    // browser's timers; the browser's push over the same registration and
+    // timers; and the badge. And the reload,
     // which is the browser's own.
     worker: registering === null ? null : browserWorker(registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
-    pushPort: browserPush(),
+    pushPort: browserPush(registering === null ? null : registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
     badge: browserBadge(),
     reload: () => location.reload(),
     screen: () => screen.now(),

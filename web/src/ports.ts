@@ -172,14 +172,33 @@ interface RegisteredWorker {
   removeEventListener(type: string, listener: () => void): void;
 }
 
-// The page's registration, as much as the port reads of it: the worker that
+// A subscription of the browser's push manager, as much as the port reads of it.
+interface ManagedSubscription {
+  readonly endpoint: string;
+  // Absent in a browser that does not say what a subscription was made with.
+  readonly options?: { readonly applicationServerKey: ArrayBuffer | null } | undefined;
+  getKey(name: "p256dh" | "auth"): ArrayBuffer | null;
+  unsubscribe(): Promise<boolean>;
+}
+
+// The push manager of a registration, as much as the port asks of it.
+interface SubscriptionManager {
+  getSubscription(): Promise<ManagedSubscription | null>;
+  subscribe(options: { userVisibleOnly: boolean; applicationServerKey: Uint8Array<ArrayBuffer> }): Promise<ManagedSubscription>;
+}
+
+// The page's registration, as much as the ports read of it: the worker that
 // installs, the one that waits and the one that is active, each null for
-// none; the browser's look for a new worker; and `updatefound`, the
-// browser's word that it found one, which is then the one installing.
+// none; the browser's look for a new worker; `updatefound`, the browser's
+// word that it found one, which is then the one installing; and, for web
+// push (browserPush), its push manager and the notifications it shows, each
+// absent in a browser that has none.
 export interface WorkerRegistration {
   readonly installing: RegisteredWorker | null;
   readonly waiting: RegisteredWorker | null;
   readonly active: RegisteredWorker | null;
+  readonly pushManager?: SubscriptionManager | undefined;
+  getNotifications?(): Promise<readonly { close(): void }[]>;
   update(): Promise<unknown>;
   addEventListener(type: string, listener: () => void): void;
   removeEventListener(type: string, listener: () => void): void;
@@ -335,21 +354,6 @@ export function hearWorker(heard: (data: unknown) => void, container: WorkerEven
 // The browser's permission for notifications.
 type Permission = "default" | "granted" | "denied";
 
-// A subscription of the browser's push manager, as much as the port reads of it.
-interface ManagedSubscription {
-  readonly endpoint: string;
-  // Absent in a browser that does not say what a subscription was made with.
-  readonly options?: { readonly applicationServerKey: ArrayBuffer | null } | undefined;
-  getKey(name: "p256dh" | "auth"): ArrayBuffer | null;
-  unsubscribe(): Promise<boolean>;
-}
-
-// The push manager of a registration, as much as the port asks of it.
-interface SubscriptionManager {
-  getSubscription(): Promise<ManagedSubscription | null>;
-  subscribe(options: { userVisibleOnly: boolean; applicationServerKey: Uint8Array<ArrayBuffer> }): Promise<ManagedSubscription>;
-}
-
 // The window, as much as web push reads of it: the browser's own words for
 // what it is, the registration once a worker of it is active, whether the
 // browser has a push manager at all, the notifications' permission, and the
@@ -394,21 +398,49 @@ const IOS_AGENT = /iPhone|iPod|iPad/;
 //   asked in the call itself, with nothing awaited before it, since a
 //   browser shows it only for a tap (10.2). Without notifications the
 //   permission reads `default`, and nothing is asked.
-// - current, subscribe, unsubscribe: the push manager's of the page's
-//   registration, once that has an active worker (`ready`). A subscription
-//   is made under the bytes `serverKey` spells in base64url, hera's key, and
-//   for notifications the browser shows, the only kind a browser allows. A
-//   key out of form rejects, with nothing asked of the browser.
+// - current, unsubscribe: the push manager's of `registration`, the one
+//   the page's start made and keeps (keepRegistration), whether or not a
+//   worker of it is active yet: a subscription is the registration's. Where
+//   the page has no registration, because the browser refused it or
+//   answered with nothing, the browser holds no subscription of this page:
+//   `current` is null and `unsubscribe` does nothing, at once. Neither
+//   waits for an active worker (`ready`), which never comes where the
+//   registration was refused or its first install failed.
+// - subscribe: a subscription is made under the bytes `serverKey` spells in
+//   base64url, hera's key, and for notifications the browser shows, the
+//   only kind a browser allows. A key out of form rejects first, with
+//   nothing asked of the browser; so does a page with no registration.
+//   Else an active worker is waited for (`ready`), which a subscription
+//   needs, no longer than TAKEOVER_MS on `timers`, the wait of a takeover:
+//   at that bound it rejects, and leaves no timer behind. The subscription
+//   is the ready registration's push manager's.
+// - closeCards: closes every notification the page's registration shows,
+//   the cards the worker drew for pushes; nothing where there is no
+//   registration, or none that lists them.
 //
 // Where push is not supported the browser holds no subscription: `current`
-// is null, `unsubscribe` does nothing and `subscribe` rejects, and the
-// registration is never waited for.
-export function browserPush(win: PushWindow | undefined = typeof window === "undefined" ? undefined : window): PushPort | null {
+// is null, `unsubscribe` and `closeCards` do nothing and `subscribe`
+// rejects, and neither the registration nor an active worker is waited for.
+export function browserPush(registration: Promise<WorkerRegistration | null> | null, timers: Timers,
+  win: PushWindow | undefined = typeof window === "undefined" ? undefined : window): PushPort | null {
   const browser = win?.navigator;
   if (win === undefined || browser === undefined) return null;
   const worker = browser.serviceWorker, notifications = win.Notification;
   const supported = worker !== undefined && win.PushManager !== undefined && notifications !== undefined;
-  const manager = async (): Promise<SubscriptionManager | null> => (supported && worker !== undefined ? (await worker.ready).pushManager : null);
+  // The page's registration once it is known; null for none, for one that failed, and where push is not supported.
+  const made: Promise<WorkerRegistration | null> = !supported || registration === null ? Promise.resolve(null) : registration.catch(() => null);
+  // The ready registration, waited for no longer than a takeover is.
+  const ready = (from: { readonly ready: Promise<{ readonly pushManager: SubscriptionManager }> }): Promise<{ readonly pushManager: SubscriptionManager }> =>
+    new Promise((resolve, reject) => {
+      const timer = timers.setTimeout(() => reject(new Error("no service worker became active")), TAKEOVER_MS);
+      from.ready.then((active) => {
+        timers.clearTimeout(timer);
+        resolve(active);
+      }, (error: unknown) => {
+        timers.clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error("no service worker became active"));
+      });
+    });
   return {
     supported,
     ios: IOS_AGENT.test(browser.userAgent) || (browser.platform === "MacIntel" && browser.maxTouchPoints > 1),
@@ -416,18 +448,22 @@ export function browserPush(win: PushWindow | undefined = typeof window === "und
     permission: () => (notifications === undefined ? "default" : notifications.permission),
     requestPermission: () => (notifications === undefined ? Promise.resolve("default") : notifications.requestPermission()),
     current: async () => {
-      const held = await (await manager())?.getSubscription() ?? null;
+      const held = await (await made)?.pushManager?.getSubscription() ?? null;
       return held === null ? null : subscriptionOf(held);
     },
     subscribe: async (serverKey) => {
-      const push = await manager();
-      if (push === null) throw new Error("push is not supported");
+      if (!supported || worker === undefined) throw new Error("push is not supported");
       const key = fromBase64Url(serverKey);
       if (key === null) throw new RangeError("a server key out of form");
+      if ((await made) === null) throw new Error("no service worker is registered");
+      const push = (await ready(worker)).pushManager;
       return subscriptionOf(await push.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
     },
     unsubscribe: async () => {
-      await (await (await manager())?.getSubscription())?.unsubscribe();
+      await (await (await made)?.pushManager?.getSubscription())?.unsubscribe();
+    },
+    closeCards: async () => {
+      for (const card of await (await made)?.getNotifications?.() ?? []) card.close();
     },
   };
 }

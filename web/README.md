@@ -4732,6 +4732,28 @@ checks it again, and opens only `/stream` or `/item/` with 16 hex digits. The
 app's badge is set through the Badging API where the browser has one, and is
 otherwise the count in the page's title.
 
+The browser's side of it (`browserPush` of `src/ports.ts`) stands on the
+registration the page's start made and keeps, and never waits for ever on a
+worker that does not come (the fix wave's X8). `current` and `unsubscribe` read
+that registration's push manager with no wait for an active worker, so where
+the browser refused the registration, or its first install failed and no
+worker ever becomes active, they answer at once: no subscription, and nothing
+to end. `subscribe` refuses a key out of form, then a page with no
+registration, and otherwise waits for an active worker no longer than a
+takeover is waited for, 5 s (`TAKEOVER_MS`): at that bound John's tap ends with
+the switch off, and he taps again once the worker is up. `closeCards` closes
+every notification the registration shows, and does nothing where there is
+none. So Settings' switch no longer stands disabled and waiting for the page's
+life where no worker comes, and a later pairing's push is still opened. **A
+pairing's push is opened through one door**, `app.openPush()`, by the first
+sync and by Settings whenever it shows: only once every ending of the browser's
+subscription that the page asked for is over. A subscription the browser
+could not end is then still the browser's, and that open registers it with
+hera, the browser's subscription deciding, as built. **Where the page ends the
+browser's subscription it closes the device's cards too**: at its own wipe of
+a revoked device and at a pairing that replaces the stores, the cards being
+hera's words for a device that is no more.
+
 **What the pre-flight and the fix slice ruled on John's behalf**, each his to
 reverse, and three that he has since confirmed. Nine lines are this plan's own
 words (the breaker's hint of the terminal, the question before a Reload, the
@@ -5009,8 +5031,7 @@ and the fix slice parked by name):
   among them.
 - **The phase's fix wave,** which follows the review of the whole branch: a
   word that Copy worked or failed, `Copied` and `Could not copy.`, which John
-  ruled on 2026-11-22; and what that review finds. Named for it already: the
-  push model stays busy for ever where no worker becomes active.
+  ruled on 2026-11-22; and what that review finds.
 - **W7, the parity pass.** Every row of the ledger that still reads `part`,
   eight of them, each named with its tests in the paragraph that ends the
   ledger; the acceptance run recorded against staging; the two requests for

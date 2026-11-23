@@ -62,7 +62,10 @@
 // pairing in force ends, so that a pairing that was never committed, and a
 // revocation another window read, end no subscription. The model of a new
 // pairing reads the browser only once that ending is over, so that push is
-// never on by a subscription an earlier pairing left behind.
+// never on by a subscription an earlier pairing left behind: it is opened
+// through one door, `openPush`, by the first sync and by Settings alike.
+// Where the subscription is ended the cards the browser still shows are
+// closed too, being the earlier device's (`#closeCards`).
 //
 // The app badge (S5.3; the design, section 8) carries hera's count
 // (C2.6 `badge`), which the page never computes: it is set at each change of
@@ -363,9 +366,11 @@ export class InboxApp {
       // The stores are a new pairing's, which starts with no push
       // subscription of an earlier one (E4): the browser is asked to end
       // what it holds before the page opens on the new key, and the new
-      // pairing's push is read only once that is over.
+      // pairing's push is read only once that is over. The cards it still
+      // shows were an earlier device's, and are closed.
       onPaired: () => {
         this.#endPushSubscription();
+        this.#closeCards();
         return this.#afterCommit();
       },
       // Nothing was committed: the pairing in force, which beforeCommit ended, works again.
@@ -558,16 +563,14 @@ export class InboxApp {
     const port = this.#pushPort;
     const push = port === null ? null : new PushModel({ call: (endpoint) => session.flow.call(endpoint), port, offlineLine: () => session.offlineLine(),
       onFault: (error) => this.#tell(error) });
-    // Whether this pairing's push has been opened: once, after the first
-    // change that carries hera's time, and only when every ending of a
-    // subscription that was asked for is over, so that the model never reads
-    // one an earlier pairing left behind. Nothing waits for it, and a
-    // pairing that has ended meanwhile opens nothing.
+    // Whether this pairing's push has been opened by its sync: once, after
+    // the first change that carries hera's time, through the app's one door
+    // (`openPush`). Nothing waits for it.
     let pushOpened = false;
     const openPush = (change: SyncChange): void => {
       if (push === null || pushOpened || change.serverTime === null) return;
       pushOpened = true;
-      void this.#pushEnded.then(() => (this.push.get() === push ? push.open() : undefined)).catch(() => undefined);
+      void this.openPush();
     };
     // The session's changes, each after the one before it has been taken.
     let taken: Promise<void> = Promise.resolve();
@@ -744,6 +747,37 @@ export class InboxApp {
     return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning: false, composerHasText: false, outboxEmpty: true };
   }
 
+  // The one door through which a pairing's push is opened (the pre-flight's
+  // F17; the fix wave's X8), for the first sync and for Settings whenever it
+  // shows: the model of the pairing in force is opened only once every
+  // ending of the browser's subscription that this page asked for is over,
+  // and only if it is still the model in force then, so that none reads a
+  // subscription an earlier pairing left behind. An ending the browser
+  // refused has settled too: the subscription is then still the browser's,
+  // and the open registers it, the browser's subscription deciding
+  // (push.ts). Nothing where no pairing is in force or the page was handed
+  // no push port. It never rejects.
+  openPush(): Promise<void> {
+    const push = this.push.get();
+    if (push === null) return Promise.resolve();
+    return this.#pushEnded.then(() => (this.push.get() === push ? push.open() : undefined)).catch(() => undefined);
+  }
+
+  // Closes the cards the browser shows for this page's pushes, where the
+  // page was handed a push port: they are hera's words for the device whose
+  // stores were just wiped or replaced. Asked of the browser at once, at the
+  // two places the subscription is ended; nothing waits for it, and what the
+  // browser rejects it with, or throws, is dropped.
+  #closeCards(): void {
+    const port = this.#pushPort;
+    if (port === null) return;
+    try {
+      port.closeCards().catch(() => undefined);
+    } catch {
+      // A card that could not be closed is the system's, and no fault of the page.
+    }
+  }
+
   // Ends the subscription the browser holds for push, where the page was
   // handed a push port: asked of the browser at once, and nothing waits for
   // it but the next reading of push (`#pushEnded`). What the browser
@@ -782,9 +816,10 @@ export class InboxApp {
   //
   // Once the wipe has resolved the app badge is cleared: the count was the
   // revoked device's (S5.3). And where the wipe was made, the subscription
-  // the browser holds for push is ended, since it was that device's (E4);
-  // where another window made it, or a later pairing holds the stores, it is
-  // not this page's to end.
+  // the browser holds for push is ended, since it was that device's (E4),
+  // and the cards the browser still shows for it are closed, hera's words
+  // for a device that is no more (5.3, 10.2); where another window made the
+  // wipe, or a later pairing holds the stores, neither is this page's to do.
   #revoked(inForce: InForce): Promise<void> {
     return this.#oneAtATime(async () => {
       // An engine that is no longer the one in force wipes nothing: the stores are a later pairing's.
@@ -795,7 +830,10 @@ export class InboxApp {
       await inForce.watch.idle();
       const wiped = await wipeRevoked(this.#db, inForce.deviceId);
       this.#setBadge(0);
-      if (wiped) this.#endPushSubscription();
+      if (wiped) {
+        this.#endPushSubscription();
+        this.#closeCards();
+      }
       await this.#open();
     });
   }

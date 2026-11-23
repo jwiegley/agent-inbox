@@ -280,7 +280,8 @@ async function secondWindow(over: Partial<AppEnv> = {}): Promise<InboxApp> {
 
 // The browser's side of web push in a browser that holds no subscription.
 // `calls` is given each call the app and its model of push make of it, in
-// order: `current` and `unsubscribe`.
+// order: `current` and `unsubscribe`. The closing of the device's cards is
+// not counted here (sessionApp.test.ts holds it).
 function pushPortOf(calls: string[]): PushPort {
   return {
     supported: true, ios: false, standalone: false,
@@ -289,6 +290,7 @@ function pushPortOf(calls: string[]): PushPort {
     current: async () => { calls.push("current"); return null; },
     subscribe: async () => { throw new Error("no test here subscribes"); },
     unsubscribe: async () => { calls.push("unsubscribe"); },
+    closeCards: async () => {},
   };
 }
 

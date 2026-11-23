@@ -75,6 +75,7 @@ interface Flags { supported?: boolean; ios?: boolean; standalone?: boolean }
 
 // The browser, as a test writes it. `calls` is every call the model made of
 // it but `permission()`, in order, a subscribe with the key it was given.
+// The model never closes the device's cards: that is the app's, at a wipe.
 class FakePort implements PushPort {
   readonly supported: boolean;
   readonly ios: boolean;
@@ -127,6 +128,11 @@ class FakePort implements PushPort {
     this.calls.push("unsubscribe");
     if (!this.fails.has("unsubscribe")) this.mine = null;
     return this.#answer("unsubscribe", undefined);
+  }
+
+  closeCards(): Promise<void> {
+    this.calls.push("closeCards");
+    return Promise.resolve();
   }
 
   #answer<T>(name: string, value: T): Promise<T> {

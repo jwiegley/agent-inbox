@@ -71,7 +71,7 @@ export function PushControl({ app }: PushControlProps): VNode | null {
   // The model of the pairing in force; null without one, and in a page that was handed no push port.
   const model = signalOf(app.push).value;
   useEffect(() => {
-    if (model !== null) void model.open();
+    if (model !== null) void app.openPush();
   }, [model]);
   if (model === null) return null;
   const view = signalOf(model.view).value;

@@ -51,7 +51,7 @@ import type { AppBench } from "../../support/app";
 import { rawMessagesOf } from "../../support/chat";
 import { settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
-import { fixture } from "../../support/node";
+import { fixture, sha256Hex } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import type { Answer } from "../../support/scriptedFetch";
 import { CONNECTION, H, HEALTH, POLL, RECORDED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, change, fetchedPositron, following, frame, gate,
@@ -117,9 +117,12 @@ class Worker implements WorkerPort {
 }
 
 // The browser's side of push, as a test writes it. `calls` is every call the
-// app and its model made of it but `permission()`, in order. `mine` is the
-// browser's own subscription. While `held` is set, an `unsubscribe` ends
-// only at `letGo()`.
+// app and its model made of it but `permission()` and `closeCards()`, in
+// order. `mine` is the browser's own subscription. While `held` is set, an
+// `unsubscribe` ends only at `letGo()`; one made while `refuses` is set
+// rejects, and the browser keeps its subscription. `closes` counts the
+// askings to close the device's cards, each of which rejects, or throws,
+// as `closeFails` says.
 class Port implements PushPort {
   readonly supported = true;
   readonly ios = false;
@@ -127,6 +130,9 @@ class Port implements PushPort {
   readonly calls: string[] = [];
   mine: BrowserSubscription | null = null;
   held = false;
+  refuses = false;
+  closes = 0;
+  closeFails: "rejects" | "throws" | null = null;
   #release: (() => void)[] = [];
 
   permission(): "default" | "granted" | "denied" {
@@ -149,8 +155,15 @@ class Port implements PushPort {
     return Promise.resolve(this.mine);
   }
 
+  closeCards(): Promise<void> {
+    this.closes += 1;
+    if (this.closeFails === "throws") throw new Error("the browser threw");
+    return this.closeFails === "rejects" ? Promise.reject(new Error("the browser refused")) : Promise.resolve();
+  }
+
   unsubscribe(): Promise<void> {
     this.calls.push("unsubscribe");
+    if (this.refuses) return Promise.reject(new DOMException("The browser could not end the subscription.", "AbortError"));
     if (!this.held) {
       this.mine = null;
       return Promise.resolve();
@@ -516,7 +529,151 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       await shownAgain(unseeing);
       // Its badge is cleared all the same: the count was the revoked device's.
       expect([unseeing.phase.get(), third.calls, unseeing.push.get(), badge.sets]).toEqual(["unpaired", ["current"], null, [1, 0]]);
+      // The device's cards are closed where the subscription is ended, by the window that wiped, and by no other (the fix wave's X8).
+      expect([first.closes, second.closes, third.closes]).toEqual([1, 0, 0]);
     });
+  });
+});
+
+describe("the one door of a pairing's push, and the device's cards at a wipe (10.2, 5.3; the fix wave's X8)", () => {
+  let b: AppBench;
+  let apps: InboxApp[];
+
+  beforeEach(async () => {
+    apps = [];
+    b = await setUp();
+  });
+  afterEach(() => {
+    for (const app of apps) app.setVisible(false);
+    vi.restoreAllMocks();
+  });
+
+  function open(over: Partial<AppEnv> = {}): InboxApp {
+    const app = makeApp(b, over);
+    apps.push(app);
+    return app;
+  }
+
+  async function started(over: Partial<AppEnv> = {}): Promise<InboxApp> {
+    await pairedAs(b, DEVICE, await testKey());
+    const app = open(over);
+    await app.start(true);
+    await settle();
+    return app;
+  }
+
+  async function shownAgain(app: InboxApp): Promise<void> {
+    app.setVisible(false);
+    app.setVisible(true);
+    await settle();
+  }
+
+  // An unpaired app over `port` brought to the wait of a pairing, which hera takes at the next poll.
+  async function pairing(port: Port): Promise<InboxApp> {
+    const generator = fromBase64Url(GENERATOR_B64URL)!;
+    const made = async (): Promise<CryptoKeyPair> => ({
+      privateKey: await scalarOneKey(),
+      publicKey: await crypto.subtle.importKey("raw", generator, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]),
+    });
+    vi.spyOn(crypto.subtle, "generateKey").mockImplementation(made as unknown as typeof crypto.subtle.generateKey);
+    b.f.on("GET", "/v1/sync", PENDING);
+    b.f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    const app = open({ pushPort: port });
+    await app.start(true);
+    await app.offerCode(CODE);
+    void app.pairing.pair();
+    await settle();
+    expect([app.pairing.step.get().name, app.push.get(), port.calls]).toEqual(["confirm", null, []]);
+    b.f.on("GET", "/v1/sync", ONE_ITEM());
+    return app;
+  }
+
+  // m44: after a revocation's wipe the system still held the revoked
+  // device's cards, hera's own words for a personal item. They are closed
+  // where the subscription is ended, under the same conditions.
+  it("aRevocationsWipeClosesTheDevicesCards", async () => {
+    b.f.on("GET", "/v1/sync", ONE_ITEM());
+    b.f.on("GET", "/v1/push", NO_SUBSCRIPTION);
+    const first = new Port(), second = new Port();
+    const app = await started({ pushPort: first });
+    const follower = open({ db: await openDb(b.factory), pushPort: second });
+    await follower.start(true);
+    await settle();
+    expect([first.closes, second.closes]).toEqual([0, 0]);
+    // A browser that refuses to close them stops nothing of the wipe.
+    first.closeFails = "rejects";
+    b.f.on("GET", "/v1/sync", REVOKED);
+    await shownAgain(app);
+    expect([app.phase.get(), first.calls, first.closes]).toEqual(["unpaired", ["current", "unsubscribe"], 1]);
+    // The window that meets the revocation after that wipe made none itself: it closes none, as it ends no subscription.
+    await shownAgain(follower);
+    expect([follower.phase.get(), second.calls, second.closes]).toEqual(["unpaired", ["current"], 0]);
+  });
+
+  it("aBrowserThatThrowsAtClosingTheCardsStopsNoWipeAndNoPairing", async () => {
+    b.f.on("GET", "/v1/sync", ONE_ITEM());
+    b.f.on("GET", "/v1/push", NO_SUBSCRIPTION);
+    const port = new Port();
+    port.closeFails = "throws";
+    const app = await started({ pushPort: port });
+    b.f.on("GET", "/v1/sync", REVOKED);
+    await shownAgain(app);
+    expect([app.phase.get(), port.calls, port.closes]).toEqual(["unpaired", ["current", "unsubscribe"], 1]);
+    // A pairing that replaces what the browser held closes the cards too: they were an earlier device's.
+    b = await setUp();
+    b.f.on("GET", "/v1/push", NO_SUBSCRIPTION);
+    const next = new Port();
+    next.closeFails = "throws";
+    const paired = await pairing(next);
+    await b.clock.advance(POLL_MS);
+    expect([paired.phase.get(), next.calls, next.closes, paired.push.get()?.view.get()]).toEqual(["paired", ["unsubscribe", "current"], 1, { name: "off" }]);
+  });
+
+  // The rule AS BUILT, which push.ts states (`the browser's subscription
+  // decides`): a subscription the browser could not end at a new pairing is
+  // still the browser's, and the new pairing's first open, made once the
+  // refused ending has settled, registers it with hera. The ending is not
+  // tried again, and nothing waits for ever on it.
+  it("aSubscriptionTheBrowserCouldNotEndIsFollowedAtTheNextOpen", async () => {
+    const port = new Port();
+    port.mine = SUB;
+    port.refuses = true;
+    b.f.on("GET", "/v1/push", NO_SUBSCRIPTION);
+    b.f.on("PUT", "/v1/push/subscription", { status: 200, json: { vapid_public_key: KEY, subscription: { host: "127.0.0.1",
+      endpoint_sha256: sha256Hex(SUB.endpoint), created_at: "2026-11-07T22:20:10.000Z", last_ok_at: null, state: "ok" } } });
+    const app = await pairing(port);
+    await b.clock.advance(POLL_MS);
+    expect([app.phase.get(), app.syncState.get(), port.calls]).toEqual(["paired", { name: "live" }, ["unsubscribe", "current"]]);
+    expect([sentTo(b.f, "GET", "/v1/push").length, sentTo(b.f, "PUT", "/v1/push/subscription").length, port.mine, app.push.get()?.view.get()])
+      .toEqual([1, 1, SUB, { name: "on", host: "127.0.0.1", state: "ok" }]);
+  });
+
+  // m45, and the pre-flight's F17: a pairing's push is read only once every
+  // asked-for ending of the browser's subscription is over. Settings opens
+  // it through the same door as the first sync does.
+  it("settingsOpensPushThroughTheAppsOneDoor", async () => {
+    const port = new Port();
+    port.mine = SUB;
+    port.held = true;
+    b.f.on("GET", "/v1/push", NO_SUBSCRIPTION);
+    const app = await pairing(port);
+    await b.clock.advance(POLL_MS);
+    expect([app.phase.get(), port.calls, sentTo(b.f, "GET", "/v1/push")]).toEqual(["paired", ["unsubscribe"], []]);
+    // Settings shows while the browser is still ending the earlier subscription: nothing is read of push yet.
+    let opened = false;
+    void app.openPush().then(() => { opened = true; });
+    await settle();
+    expect([opened, port.calls, sentTo(b.f, "GET", "/v1/push"), app.push.get()?.busy.get()]).toEqual([false, ["unsubscribe"], [], false]);
+    // Once it has ended push is read, and finds none: nothing is registered with hera.
+    await port.letGo();
+    expect([opened, port.calls.filter((call) => call === "current").length > 0, sentTo(b.f, "PUT", "/v1/push/subscription"), app.push.get()?.view.get()])
+      .toEqual([true, true, [], { name: "off" }]);
+    // With no pairing there is no push to open, and the door says so by doing nothing.
+    b.f.on("GET", "/v1/sync", REVOKED);
+    await shownAgain(app);
+    const before = port.calls.length;
+    await app.openPush();
+    expect([app.phase.get(), app.push.get(), port.calls.length]).toEqual(["unpaired", null, before]);
   });
 });
 

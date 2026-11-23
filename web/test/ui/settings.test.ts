@@ -547,7 +547,9 @@ describe("Settings' screen and its push control: their wiring", () => {
     expect(screen).toContain("push={<PushControl app={app} />}");
     expect(push).toContain("const model = signalOf(app.push).value;");
     // The model is opened when the block mounts, and again for another pairing's model.
-    expect(push).toMatch(/useEffect\(\(\) => \{\n\s+if \(model !== null\) void model\.open\(\);\n\s+\}, \[model\]\);/);
+    // The fix wave's X8: Settings opens push through the app's one door, which waits for an ending of the browser's subscription that is on its way.
+    expect(push).toMatch(/useEffect\(\(\) => \{\n\s+if \(model !== null\) void app\.openPush\(\);\n\s+\}, \[model\]\);/);
+    expect(push).not.toMatch(/model\.open\(/);
     expect(push).toContain("const drawn = pushDrawn(view, signalOf(model.line).value, signalOf(model.busy).value);");
     expect(push).toContain("onTest={() => void model.sendTest()}");
   });

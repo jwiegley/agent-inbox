@@ -624,12 +624,22 @@ function pushSubscription(endpoint: string, serverKey: Uint8Array<ArrayBuffer> |
   return subscription;
 }
 
+// The page's kept registration of each window a test made, by the window's
+// container of service workers, which stays the same object in a window
+// that a test copies with parts taken out.
+const registrations = new WeakMap<object, unknown>();
+
 // A window as push reads it: the browser's own words for what it is, a
-// registration that is ready, whose push manager holds `held` and records
-// each subscription asked for, and the notifications' permission.
+// registration whose push manager holds `held` and records each
+// subscription asked for, the notifications' permission, and the cards the
+// registration shows, each counting how often it was closed. The
+// registration is ready at once, unless `ready` is `never`: then no worker
+// of it becomes active until `state.activate()`, as where the first install
+// failed.
 function pushWindow(over: { userAgent?: string; platform?: string; maxTouchPoints?: number; standalone?: boolean; displayStandalone?: boolean; permission?: "default" | "granted" | "denied";
-  answer?: "default" | "granted" | "denied"; held?: PushSubscriptionFake | null } = {}) {
-  const state = { held: over.held ?? null, asked: [] as { userVisibleOnly: boolean; applicationServerKey: Uint8Array<ArrayBuffer> }[], prompts: 0, readies: 0 };
+  answer?: "default" | "granted" | "denied"; held?: PushSubscriptionFake | null; ready?: "never"; cards?: number } = {}) {
+  const state = { held: over.held ?? null, asked: [] as { userVisibleOnly: boolean; applicationServerKey: Uint8Array<ArrayBuffer> }[], prompts: 0, readies: 0,
+    cards: Array.from({ length: over.cards ?? 0 }, () => ({ closed: 0, close(): void { this.closed += 1; } })), activate: (): void => undefined };
   const manager = {
     getSubscription: async (): Promise<PushSubscriptionFake | null> => state.held,
     subscribe: async (options: { userVisibleOnly: boolean; applicationServerKey: Uint8Array<ArrayBuffer> }): Promise<PushSubscriptionFake> => {
@@ -638,7 +648,10 @@ function pushWindow(over: { userAgent?: string; platform?: string; maxTouchPoint
       return state.held;
     },
   };
-  const serviceWorker = { get ready(): Promise<{ pushManager: typeof manager }> { state.readies += 1; return Promise.resolve({ pushManager: manager }); } };
+  const registration = { ...swRegistration(), pushManager: manager, getNotifications: async () => state.cards };
+  const active = over.ready === "never" ? new Promise<{ pushManager: typeof manager }>((resolve) => { state.activate = () => resolve(registration); }) : Promise.resolve(registration);
+  const serviceWorker = { get ready(): Promise<{ pushManager: typeof manager }> { state.readies += 1; return active; } };
+  registrations.set(serviceWorker, registration);
   const win = {
     navigator: { userAgent: over.userAgent ?? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", platform: over.platform ?? "MacIntel",
       maxTouchPoints: over.maxTouchPoints ?? 0, standalone: over.standalone, serviceWorker },
@@ -653,18 +666,103 @@ function pushWindow(over: { userAgent?: string; platform?: string; maxTouchPoint
 const SERVER_KEY = "BA" + "-_".repeat(42) + "8";
 
 describe("web push as a port (10.2)", () => {
-  // The port over `win`, which a test hands whole or with parts taken out.
-  function pushOf(win: Parameters<typeof browserPush>[0]): NonNullable<ReturnType<typeof browserPush>> {
-    const port = browserPush(win);
+  type PushWin = Parameters<typeof browserPush>[2];
+  type Kept = Parameters<typeof browserPush>[0];
+
+  // The port over `win`, which a test hands whole or with parts taken out,
+  // as the page's start makes it: over the registration the page keeps,
+  // which is the window's own unless a test hands another, and none in a
+  // window without service workers; and over `clock`.
+  function pushOf(win: PushWin, kept?: Kept, clock: TestClock = new TestClock()): NonNullable<ReturnType<typeof browserPush>> {
+    const container = win?.navigator?.serviceWorker;
+    const mine = container === undefined ? null : Promise.resolve((registrations.get(container) ?? null) as Awaited<NonNullable<Kept>>);
+    const port = browserPush(kept === undefined ? mine : kept, clock, win);
     if (port === null) throw new Error("a window with a navigator was handed in");
     return port;
   }
 
   it("whereThereIsNoNavigatorThereIsNoPort", () => {
     // Node has no window: the port's own default is none.
-    expect(browserPush()).toBeNull();
-    expect(browserPush(undefined)).toBeNull();
-    expect(browserPush({})).toBeNull();
+    expect(browserPush(null, new TestClock())).toBeNull();
+    expect(browserPush(null, new TestClock(), undefined)).toBeNull();
+    expect(browserPush(null, new TestClock(), {})).toBeNull();
+  });
+
+  // The fix wave's X8 (m13, m21, m43): where the registration was refused
+  // or the first install failed, `ready` never resolves. Nothing of the
+  // port waits on it then: the kept registration says there is none.
+  it("aRegistrationThatFailedGivesNoSubscriptionAtOnce", async () => {
+    const { win, state } = pushWindow({ ready: "never", held: pushSubscription("https://web.push.apple.com/QOb4nHHPe7w", POINT), cards: 1 });
+    const none: (() => Kept)[] = [() => Promise.resolve(null), () => Promise.reject(new TypeError("the registration was refused")), () => null];
+    for (const kept of none) {
+      const clock = new TestClock(), port = pushOf(win, kept(), clock);
+      expect(port.supported).toBe(true);
+      expect(await port.current()).toBeNull();
+      expect(await port.unsubscribe()).toBeUndefined();
+      await expect(port.subscribe(SERVER_KEY)).rejects.toThrow("no service worker is registered");
+      expect(await port.closeCards()).toBeUndefined();
+      expect(clock.pending).toBe(0);
+    }
+    // None of it after a wait, and nothing was asked of the browser.
+    expect([state.readies, state.asked, state.held?.ended, state.cards[0]!.closed]).toEqual([0, [], 0, 0]);
+  });
+
+  it("aSubscriptionIsReadFromTheRegistrationWithNoWaitForReady", async () => {
+    const held = pushSubscription("https://web.push.apple.com/QOb4nHHPe7w", POINT);
+    const { win, state } = pushWindow({ ready: "never", held });
+    const clock = new TestClock(), port = pushOf(win, undefined, clock);
+    expect(await port.current()).toEqual({ endpoint: "https://web.push.apple.com/QOb4nHHPe7w", p256dh: POINT_B64URL, auth: SECRET_B64URL, serverKey: POINT_B64URL });
+    expect(await port.unsubscribe()).toBeUndefined();
+    expect([held.ended, state.readies, clock.pending]).toEqual([1, 0, 0]);
+    // A registration that is not known yet is waited for, and it alone: the page registers at the end of its start.
+    let keep: (made: Awaited<NonNullable<Kept>>) => void = () => undefined;
+    const later = pushOf(win, new Promise((resolve) => { keep = resolve; }), clock);
+    let read: unknown = "pending";
+    void later.current().then((found) => { read = found; });
+    await settle();
+    expect(read).toBe("pending");
+    keep(registrations.get(win.navigator.serviceWorker) as Awaited<NonNullable<Kept>>);
+    await settle();
+    expect([(read as { endpoint: string }).endpoint, state.readies]).toEqual(["https://web.push.apple.com/QOb4nHHPe7w", 0]);
+  });
+
+  it("subscribingWaitsForAnActiveWorkerNoLongerThanTheTakeover", async () => {
+    // No worker becomes active: the wait is the timer's, 5 s as a takeover's is, and it leaves nothing behind.
+    const never = pushWindow({ ready: "never" });
+    const clock = new TestClock(), port = pushOf(never.win, undefined, clock);
+    let outcome: unknown = "pending";
+    void port.subscribe(SERVER_KEY).then(() => { outcome = "made"; }, (error: unknown) => { outcome = error; });
+    await settle();
+    expect([outcome, clock.pending, never.state.readies]).toEqual(["pending", 1, 1]);
+    await clock.advance(4_999);
+    expect(outcome).toBe("pending");
+    await clock.advance(1);
+    expect(outcome).toBeInstanceOf(Error);
+    expect([(outcome as Error).message, clock.pending, never.state.asked]).toEqual(["no service worker became active", 0, []]);
+    // A worker that becomes active first: the subscription is made, and the timer is gone.
+    const slow = pushWindow({ ready: "never" });
+    const clockToo = new TestClock(), portToo = pushOf(slow.win, undefined, clockToo);
+    const making = portToo.subscribe(SERVER_KEY);
+    await clockToo.advance(4_999);
+    slow.state.activate();
+    expect((await making).serverKey).toBe(SERVER_KEY);
+    expect([clockToo.pending, slow.state.asked.length]).toEqual([0, 1]);
+    // A key out of form is refused first, with no wait.
+    await expect(portToo.subscribe("not a key!")).rejects.toThrow(RangeError);
+    expect([clockToo.pending, slow.state.readies]).toEqual([0, 1]);
+  });
+
+  // The fix wave's X8 (m44): the cards the worker has shown are the registration's to list and close.
+  it("closingTheCardsClosesEachNotificationOfTheRegistration", async () => {
+    const { win, state } = pushWindow({ ready: "never", cards: 2 });
+    expect(await pushOf(win).closeCards()).toBeUndefined();
+    expect([state.cards.map((card) => card.closed), state.readies]).toEqual([[1, 1], 0]);
+    // None to close, a registration that lists none, and a browser without push: nothing, and nothing asked.
+    expect(await pushOf(pushWindow().win).closeCards()).toBeUndefined();
+    const bare = pushWindow({ cards: 1 });
+    expect(await pushOf(bare.win, Promise.resolve(swRegistration())).closeCards()).toBeUndefined();
+    expect(await pushOf({ ...bare.win, PushManager: undefined }).closeCards()).toBeUndefined();
+    expect(bare.state.cards[0]!.closed).toBe(0);
   });
 
   it("pushIsSupportedWhereAServiceWorkerAPushManagerAndNotificationsAllExist", () => {
@@ -733,7 +831,7 @@ describe("web push as a port (10.2)", () => {
   it("subscribingAsksTheReadyRegistrationsPushManagerUnderTheKeys65Bytes", async () => {
     const { win, state } = pushWindow();
     const made = await pushOf(win).subscribe(SERVER_KEY);
-    expect(state.asked).toHaveLength(1);
+    expect([state.asked.length, state.readies]).toEqual([1, 1]);
     expect(Object.keys(state.asked[0]!).sort()).toEqual(["applicationServerKey", "userVisibleOnly"]);
     expect(state.asked[0]!.userVisibleOnly).toBe(true);
     const bytes = state.asked[0]!.applicationServerKey;
@@ -758,11 +856,15 @@ describe("web push as a port (10.2)", () => {
   // subscription" at a pairing's commit whatever the browser is.
   it("aBrowserWithoutPushHoldsNoSubscriptionAndItsRegistrationIsNeverAskedFor", async () => {
     const { win, state } = pushWindow({ held: pushSubscription("https://web.push.apple.com/QOb4nHHPe7w", null) });
+    // The page's registration is never read either: one that never settles holds nothing back.
+    const unsettled = new Promise<null>(() => undefined);
     for (const without of [{ ...win, PushManager: undefined }, { ...win, Notification: undefined }, { ...win, navigator: { ...win.navigator, serviceWorker: undefined } }]) {
-      const port = pushOf(without);
+      const clock = new TestClock(), port = pushOf(without, unsettled, clock);
       expect(await port.current()).toBeNull();
       expect(await port.unsubscribe()).toBeUndefined();
       await expect(port.subscribe(SERVER_KEY)).rejects.toThrow("push is not supported");
+      expect(await port.closeCards()).toBeUndefined();
+      expect(clock.pending).toBe(0);
     }
     expect([state.readies, state.asked, state.held?.ended]).toEqual([0, [], 0]);
   });
@@ -822,7 +924,7 @@ describe("the browser's side of updates, push and the badge: its wiring", () => 
     // The registration is kept from before the app is made, and the page registers through what keeps it, after the app's start.
     expect(main).toContain('const registering = "serviceWorker" in navigator ? keepRegistration(navigator.serviceWorker) : null;');
     expect(main).toContain("worker: registering === null ? null : browserWorker(registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),");
-    expect(main).toContain("pushPort: browserPush(),");
+    expect(main).toContain("pushPort: browserPush(registering === null ? null : registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),");
     expect(main).toContain("badge: browserBadge(),");
     expect(main).toContain("reload: () => location.reload(),");
     expect(main).toContain("void registerWorker(registering.container, policy.scriptUrl() as unknown as string, (line) => console.error(line));");

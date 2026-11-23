@@ -92,6 +92,10 @@ export interface PushPort {
   current(): Promise<BrowserSubscription | null>;
   subscribe(serverKey: string): Promise<BrowserSubscription>;
   unsubscribe(): Promise<void>;
+  // Closes the cards the browser shows for this page's pushes. The model
+  // never asks it: the app does, where the page wiped a revoked device's
+  // stores or committed a pairing that replaces them (app/inboxApp.ts).
+  closeCards(): Promise<void>;
 }
 
 // What Settings draws of web push for this browser. `serverOff` carries
