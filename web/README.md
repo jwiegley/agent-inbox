@@ -4073,7 +4073,9 @@ only while it stands there; the pill `Latest` brings it back. Copy puts on
 the clipboard the command that attaches a terminal to the session,
 `agent-deck session attach {id}` on hera and `ssh -t {host} agent-deck
 session attach {id}` on any other host, quoted for each shell that reads
-it. And one view of the device reads at a time, which is 7.8's third
+it, and then reads `Copied` in its own place for about 2 seconds, or `Could
+not copy.` where the browser refused (`copySaid.ts`; John's decision J46,
+built in W5's fix wave). And one view of the device reads at a time, which is 7.8's third
 coordination between tabs, after W2's `outbox` and `front`: the view that
 polls holds the exclusive lock `pane`; any other draws `The pane is open in
 another window.` with `Show it here`, which asks for the pane over the
@@ -4217,8 +4219,18 @@ above wherever the two differ:
   detail keeps 28rem, from 1,436 CSS pixels (above, "The inspector"); and
   the unit suite's four workers, by its configuration (above, "Unit
   tests").
-- **Copy says nothing, whether it copied or the browser refused** (X16),
-  as W2 built it: a word for it is John's to give, and none was built.
+- **A pane's Copy says what became of the copy** (X16, which built
+  nothing and left the word to John; built in W5's fix wave as its X14, by
+  his decision J46 of 2026-11-22). After a copy the browser took the button
+  reads `Copied` in its own place for about 2 seconds, and `Could not copy.`
+  after one the browser refused or could not make, as on an origin that is
+  not secure; then `Copy` again. The word and its time are core's
+  (`CopySaid` of `core/side/copySaid.ts`, `COPY_SAID_MS`): the word is said
+  from the copy's outcome, only the latest copy asked speaks, a clock set
+  back says `Copy`, and nothing is kept once the screen went. The button is
+  the same one meanwhile, under its own test id, and takes a press. The two
+  Copy id controls, the stream's and the item's, say nothing, as W2 built
+  them: J46 names a pane's Copy.
 
 The wave's browser cases are in the tables below. Each changed spec was
 run by itself, one file and one project at a time, on a gateway and a
@@ -4469,8 +4481,8 @@ parked by name):
   posted while a hold of that steward's waits, as from a second window or
   device, which one tab's flow cannot refuse. For W5, with `G` then `F`:
   the Fleet's entry of the navigation does nothing while a detail or a
-  pane stands on `/fleet`. For John: a word that Copy worked or failed
-  (X16). And for W7: `the item's own More and Drop take a second press
+  pane stands on `/fleet`. (For John, a word that Copy worked or failed,
+  X16: built since, in W5's fix wave, by his decision J46.) And for W7: `the item's own More and Drop take a second press
   once the first's 202 lands`; `a detail's Positron panels served from the
   session's text cache`, each of which costs one whole read at each mount
   and after each purge today; `the Fleet's list keeps its scroll offset
@@ -4553,7 +4565,7 @@ the staging name, and what he finds wrong is fixed in the next phase.
 | Row | Do | Must show | Result | Date |
 |---|---|---|---|---|
 | 1 | On the phone, open the Fleet from the navigation | The freshness line reads Live, the sections stand under it, Needs you first, and a session's row shows its last line, what it said or what it does | | |
-| 2 | Open `dev-menu`'s detail from its row, and its pane by Pane; pan the pane sideways with a finger; tap Copy | The pane's text is at its foot, it pans sideways inside its box while the page stays still, and Copy puts `agent-deck session attach` and the session's id on the clipboard | | |
+| 2 | Open `dev-menu`'s detail from its row, and its pane by Pane; pan the pane sideways with a finger; tap Copy | The pane's text is at its foot, it pans sideways inside its box while the page stays still, and Copy puts `agent-deck session attach` and the session's id on the clipboard and the button reads Copied for about 2 seconds | | |
 | 3 | Lock the phone, and unlock it | The cover showed over the page as it came back, and the Fleet reads again: its rows return, their last lines a moment after them | | |
 | 4 | In the Mac's browser at full width, open the Fleet, press the Status head of the table, then open the Inbox and press I | The three columns, the sidebar's four entries under Fleet, the sessions under the hosts as one run sorted by status, the most urgent word first and Stopped last, and on the Inbox the inspector as a fourth pane | | |
 | 5 | Open `dev-menu`'s pane in the Mac's browser, and the same pane in a second window; press `Show it here` in the second | The second window reads `The pane is open in another window.` and shows no text until `Show it here`, after which it shows the pane and the first window reads the line | | |

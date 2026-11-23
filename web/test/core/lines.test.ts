@@ -183,6 +183,9 @@ const constants: [string, string][] = [
   ["hiddenWhileIdle", "Hidden while this page is idle"],
   ["chatUnavailable", "Chat with this session in the pane for now."],
   ["copy", "Copy"],
+  // John's decision J46 (2026-11-22), in C11.7: what a pane's Copy reads for about 2 seconds after a copy.
+  ["copied", "Copied"],
+  ["couldNotCopy", "Could not copy."],
   ["inspector", "Inspector"],
   ["search", "Search"],
   ["back", "Back"],

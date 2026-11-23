@@ -3,7 +3,8 @@
 // again every 2 s by one view of the device, and never written. PaneView.swift,
 // carried, with what only the page has: one view for the device, the
 // other-window line and Show it here. Its bar has the way back and Copy, the
-// command that attaches a terminal to the session; under what the frame pins
+// command that attaches a terminal to the session, which reads what became
+// of the copy for a moment after it (below); under what the frame pins
 // stand the time of the capture, the line of a read that failed, and the
 // pane's box. Nothing is typed into the session from here: the screen has no
 // field.
@@ -26,6 +27,12 @@
 //   again;
 // - where the box stands against its foot (PaneFoot, below), by core's rule
 //   (staysAtFoot);
+// - what Copy says (John's decision J46): the record of core
+//   (core/side/copySaid.ts) is this screen's, made on the page's clock; the
+//   press hands it the write, the button reads its word, `Copied` or `Could
+//   not copy.` for about 2 seconds and `Copy` otherwise, and the screen is
+//   drawn again at each outcome and once the word has had its time. The
+//   button is the same one meanwhile and takes a press;
 // - the keys (section 8; S11): Escape goes back, and Z is the strip's Undo.
 //   The screen has no chat and no pane to open, starts no write, and has no
 //   sheet.
@@ -38,6 +45,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
 import * as L from "../../core/lines";
 import { Cell } from "../../core/observe";
+import { CopySaid } from "../../core/side/copySaid";
 import { staysAtFoot } from "../../core/side/pane";
 import type { PaneScreenModel, PaneScreenView, PaneTurn } from "../../core/side/paneScreen";
 import { copyText } from "../../ports";
@@ -229,6 +237,8 @@ export interface PaneScreenDrawnProps {
   turn?: PaneTurn;
   // Copies the command that attaches a terminal to the session; null while the session's host is not known.
   copy: (() => void) | null;
+  // What Copy reads: its name, or for a moment what became of the last copy, as core says (CopySaid.label).
+  copyLabel: string;
   onBack: () => void;
   // Where the screen finds its heading once it is drawn.
   heading?: RefObject<HTMLHeadingElement>;
@@ -241,7 +251,8 @@ export interface PaneScreenDrawnProps {
 // The screen as it stands, the detail's whole: a function of its props,
 // which calls no hook. Its bar, with the way back, the heading, which a
 // script can give the focus, and Copy, which does nothing, and is drawn so,
-// until the session's host is known; what the frame pins; and the body.
+// until the session's host is known, and reads the word it is handed; what
+// the frame pins; and the body.
 export function PaneScreenDrawn(props: PaneScreenDrawnProps): VNode {
   return (
     <div class="side" data-testid="pane" data-session={props.sessionId} data-turn={props.turn}>
@@ -249,7 +260,7 @@ export function PaneScreenDrawn(props: PaneScreenDrawnProps): VNode {
         <Button variants={["icon", "quiet"]} icon="back" name={L.back} testid="pane-back" onClick={props.onBack} />
         <h1 class="bar-title" tabindex={-1} ref={props.heading}>{L.pane}</h1>
         <div class="bar-actions">
-          <Button icon="copy" testid="pane-copy" disabled={props.copy === null} onClick={props.copy ?? undefined}>{L.copy}</Button>
+          <Button icon="copy" testid="pane-copy" disabled={props.copy === null} onClick={props.copy ?? undefined}>{props.copyLabel}</Button>
         </div>
       </header>
       {props.pinned}
@@ -265,6 +276,8 @@ export interface PaneScreenProps {
   sessionId: string;
   // The item whose screen opened the pane, as the entry's state names it; null where none did.
   itemId: string | null;
+  // The page's clock, in milliseconds since 1970.
+  now: () => number;
   // The way back to the screen under this one.
   onBack: () => void;
   // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
@@ -274,7 +287,7 @@ export interface PaneScreenProps {
 }
 
 export function PaneScreen(props: PaneScreenProps): VNode {
-  const { session, sessionId } = props;
+  const { session, sessionId, now } = props;
   // The page draws this screen only while the entry in front names it: it is on top for as long as it stands.
   const model = usePane(session, sessionId, props.itemId, true);
   const view = model === null ? null : signalOf(model.view).value;
@@ -283,9 +296,26 @@ export function PaneScreen(props: PaneScreenProps): VNode {
   // set: each change of the fleet's model draws the bar again, and Copy is
   // offered from the drawing in which the model has a command.
   void signalOf(session.fleet.state).value;
+  // What Copy says of the copy it made is core's record, this pane's on this
+  // screen, which is told when the screen goes. Its word is read in the
+  // drawing, and the screen is drawn again at each outcome and once the word
+  // has had its time: each drawing sets the timer anew.
+  const said = useMemo(() => new CopySaid(now, (error) => session.fault(error)), [session, sessionId, now]);
+  useEffect(() => () => said.gone(), [said]);
+  void signalOf(said.changes).value;
+  const settled = useSignal(0);
+  void settled.value;
+  useEffect(() => {
+    const left = said.saysFor();
+    if (left === null) return undefined;
+    const timer = window.setTimeout(() => {
+      settled.value += 1;
+    }, left);
+    return () => window.clearTimeout(timer);
+  });
   const copy = model === null || model.attach() === null ? null : (): void => {
     const command = model.attach();
-    if (command !== null) void copyText(command);
+    if (command !== null) void said.copy(() => copyText(command));
   };
 
   const heading = useRef<HTMLHeadingElement>(null);
@@ -300,7 +330,7 @@ export function PaneScreen(props: PaneScreenProps): VNode {
   });
 
   return (
-    <PaneScreenDrawn sessionId={sessionId} turn={view === null ? undefined : view.turn} copy={copy} onBack={props.onBack} heading={heading} pinned={props.pinned}>
+    <PaneScreenDrawn sessionId={sessionId} turn={view === null ? undefined : view.turn} copy={copy} copyLabel={said.label()} onBack={props.onBack} heading={heading} pinned={props.pinned}>
       <PaneBodyOf model={model} />
     </PaneScreenDrawn>
   );

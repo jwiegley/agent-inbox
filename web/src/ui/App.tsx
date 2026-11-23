@@ -568,7 +568,7 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   const side = framed && session !== null && top !== null && ((pinned: ComponentChildren) => {
     switch (top.type) {
       case "pane":
-        return <PaneScreen key={topKey(top)} sessionId={top.sessionId} itemId={entry.value.item_id ?? null} session={session} onBack={back} pinned={pinned} keys={sideKeys} />;
+        return <PaneScreen key={topKey(top)} sessionId={top.sessionId} itemId={entry.value.item_id ?? null} session={session} now={now} onBack={back} pinned={pinned} keys={sideKeys} />;
       case "session":
         return <SessionDetail key={topKey(top)} id={top.id} app={app} session={session} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} size={type.value}
           push={push} over={overHere} onBack={back} under={itemUnder(route.value, inFront.value)} pinned={pinned} keys={sideKeys} />;
