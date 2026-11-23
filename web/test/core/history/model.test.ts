@@ -258,6 +258,23 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     expect(view(b)).toBe(drawn);
   });
 
+  // The residual round's E4: the case above uses an item the pages hold
+  // too, so the pages' own change publishes it. Here the search's result is
+  // one the pages do not hold, and the search's change alone must publish:
+  // no row, a new view, and nothing asked of hera.
+  it("aSearchsChangeAloneIsPublished", async () => {
+    const b = await shown();
+    const noise = sample("history-noise");
+    expect(ids(b)).not.toContain(noise.id);
+    b.f.on("GET", HISTORY, page([raw("history-noise")], null));
+    b.model.typed("noise");
+    await b.clock.advance(400);
+    expect(ids(b)).toEqual([noise.id]);
+    const before = b.f.requests.length, drawn = view(b);
+    b.model.departed([{ ...noise, stream: "rest", state: "open", reason: null }]);
+    expect([ids(b), view(b) === drawn, view(b).search?.type, b.f.requests.length - before]).toEqual([[], false, "found", 0]);
+  });
+
   // The fix wave's X10 (m8): a search whose call was never sent, as for a
   // query that the request's target refuses, used to stand `asking` for
   // ever. It ends with the search's own line, `Search failed.`
