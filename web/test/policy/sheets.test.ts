@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { INSPECTOR_ROOM } from "../../src/core/side/inspector";
 import { decl, expectDecls, rules } from "../support/css";
-import { readText } from "../support/node";
+import { listFiles, readText } from "../support/node";
 
 const base = readText("src/styles/base.css");
 // The chat's own sheet, which main.tsx imports after the base: the quick replies' strip, and where the parts of the chat's screen stand.
@@ -776,9 +776,15 @@ describe("base.css", () => {
     const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
     const all = rules(base);
     // The room's rules are these two and no more, declaration for declaration, and neither stands under a condition.
-    expect(all.filter((one) => /\.strip-room(?![\w-])/.test(one.selector)).map((one) => [one.selector, one.media, one.decls])).toEqual([
-      [".strip-room", null, { "flex": "none", "display": "flex", "align-items": "flex-start", "height": "calc(" + room + ")" }],
-      [".strip-room > .strip", null, { "flex": "1", "min-width": "0", "z-index": "var(--z-bar)" }],
+    // They are gathered from every sheet under src/styles, not from the base alone (the residual round's E6): a
+    // sheet that loads after the base, as a screen's own does, would change the room's height by a rule of its own.
+    const sheets = listFiles("src/styles").filter((file) => file.endsWith(".css"));
+    expect(sheets).toEqual(expect.arrayContaining(["base.css", "chat.css", "health.css", "settings.css", "side.css"]));
+    const naming = sheets.flatMap((file) => rules(readText("src/styles/" + file)).filter((one) => /\.strip-room(?![\w-])/.test(one.selector))
+      .map((one) => [file, one.selector, one.media, one.decls]));
+    expect(naming).toEqual([
+      ["base.css", ".strip-room", null, { "flex": "none", "display": "flex", "align-items": "flex-start", "height": "calc(" + room + ")" }],
+      ["base.css", ".strip-room > .strip", null, { "flex": "1", "min-width": "0", "z-index": "var(--z-bar)" }],
     ]);
     // The height is the very measure the other panes keep, compared as text: a side screen's row, the chat's, the item's with the context behind, and the room at the foot of the list's scroller.
     const height = decl(base, ".strip-room", "height")!;
