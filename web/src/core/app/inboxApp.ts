@@ -29,8 +29,13 @@
 // device the database names, or unpaired where it names none. It learns of
 // it from hera, at the old device's revocation, and by looking: at each sync
 // and each time it is shown, it reads which key is the database's active
-// one. Each of these changes of what is in force is made one at a time, in
-// the order asked.
+// one, and again where its engine finds the cache replaced or emptied under
+// it, before the engine takes its place there and signs its next sync
+// (sync.ts, `onMoved`): a sync that was on its way when another window
+// wiped or paired begins no new one, so only that look keeps it from
+// signing once more as the old device and from writing into stores that are
+// its no more. Each of these changes of what is in force is made one at a
+// time, in the order asked.
 //
 // The pairing in force has one watch too (security/watch.ts), which makes
 // the device's three checks (5.5): it is made where the engine is and
@@ -604,6 +609,8 @@ export class InboxApp {
       },
       auditAfter: () => watch.auditAfter(),
       onRevoked: () => this.#revoked(inForce),
+      // The cache moved under the engine: is the key it runs under still the database's? Where it is not, the engine is stopped here.
+      onMoved: () => this.#follow(),
       checkDigests,
       onDigestMismatch: this.#fn.onDigestMismatch,
       onFault: this.#fn.onFault,

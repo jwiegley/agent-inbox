@@ -854,6 +854,33 @@ describe("the key another window changed (7.8)", () => {
     expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get(), streams.length - engineStreams]).toEqual(["paired", EARLIER, { name: "live" }, 2]);
     expect(asked().filter((path) => path.startsWith("/v1/sync")).map((path) => /after=(\d+)/.exec(path)?.[1])).toEqual(["0", "1001", "1001"]);
   });
+
+  // A window looks at the key at each sync it begins; a sync that was on its
+  // way when another window paired the browser again begins none. Its page
+  // is the replaced device's, and the stores are its successor's: the cache
+  // was emptied under the engine, so the app looks before the engine takes
+  // its place there (sync.ts, `onMoved`). Nothing of the page is written,
+  // nothing more is signed as the replaced device, and the window goes on as
+  // the device the database names. The same look at a revocation another
+  // window read is `aSyncOnItsWayWhenHeraRevokesNeitherSignsNorWritesAfterIt`.
+  it("aSyncOnItsWayWhenAnotherWindowPairsAgainIsNeitherKeptNorAskedAgain", async () => {
+    await pairedAs(EARLIER, await generateKey());
+    const held = gate<Answer>();
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: held.promise, [DEVICE]: page({ events: [itemEvent(2001, "prose-yesno")], next: 2001, head: 2001 }) }));
+    const one = makeApp();
+    await one.start(true);
+    await settle();
+    expect([one.device.get()?.deviceId, one.syncState.get(), f.requests.length]).toEqual([EARLIER, { name: "syncing" }, 1]);
+    // Another window's pairing is committed: every other store is emptied, and the later device's key is the active one.
+    await pairedAs(DEVICE, await testKey());
+    // The replaced device's page arrives.
+    held.open(ONE_ITEM());
+    await settle();
+    expect([one.device.get()?.deviceId, one.syncState.get(), await cache.item(POLL), await cache.cursor()]).toEqual([DEVICE, { name: "live" }, null, 2001]);
+    expect(f.requests.slice(1).map((sent) => [keyId(sent), sent.path + "?" + sent.query]))
+      .toEqual([[DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=2001"]]);
+    expect(faults).toEqual([]);
+  });
 });
 
 describe("a pairing hera takes (5.2, 5.4)", () => {
@@ -1880,19 +1907,15 @@ describe("InboxAppContractTests.swift", () => {
   // key is gone, no item is kept and the cursor reads 0, and the first
   // window ends unpaired.
   //
-  // STATED AS BUILT, a finding of the parity pass (W7, Task 2), which a mend
-  // turns: the first window does sign once more after the revocation, and
-  // does write once. Its page finds the cache emptied under it, so its
-  // engine takes its place in the cache again, which gives the emptied store
-  // a new `epoch`, and asks for its sync again under the key it holds in
-  // memory, the revoked device's, without the look at the database's key
-  // that a sync begins with otherwise (the engine's state is `syncing`
-  // already, so the app is not told). hera refuses that request, and the
-  // window is unpaired by its own meeting of the revocation; its wipe finds
-  // no key of the device and leaves the `epoch`, a random id that says
-  // nothing of the pairing. So where the Swift's held sync signs nothing and
-  // writes nothing, here one request is signed as the revoked device and one
-  // record is left in the store `cache`.
+  // And it signs nothing and writes nothing after the revocation: its page
+  // finds the cache emptied under it, and before its engine takes its place
+  // in the cache again the app looks at the database's key (the engine's
+  // `onMoved`), finds none, and ends what worked for the pairing. The
+  // parity pass's Task 2 (W7) found this test's gap and mended it: until
+  // then the engine took its place at once, which gave the emptied store a
+  // new `epoch`, and asked for its sync again under the key it held in
+  // memory, the revoked device's, the look at the key being made only where
+  // the engine's state turns to `syncing`, which it already was.
   it("aSyncOnItsWayWhenHeraRevokesNeitherSignsNorWritesAfterIt", async () => {
     await pairedAs(DEVICE, await testKey());
     const held = gate<Answer>();
@@ -1913,15 +1936,15 @@ describe("InboxAppContractTests.swift", () => {
     // The Swift's three: no key, no item and no cursor; and the window is unpaired, with no session.
     expect([await keys.active(), await keys.pending(), await cache.cursor(), await cache.item(POLL)]).toEqual([null, null, 0, null]);
     expect([one.phase.get(), one.device.get(), one.session.get(), one.syncState.get(), one.counts.get()]).toEqual(["unpaired", null, null, NO_STATE, null]);
-    // As built: one sync more, signed as the revoked device and refused, and the `epoch` its engine gave the emptied cache.
-    expect(f.requests.slice(2).map((sent) => [keyId(sent), sent.path + "?" + sent.query])).toEqual([[DEVICE + ".sig", FIRST_SYNC]]);
-    expect([await requested(db.transaction("cache").objectStore("cache").getAllKeys()), await recordCounts()]).toEqual([["epoch"], [0, 1, 0, 0, 0, 0, 0, 0, 0]]);
-    // Nothing of the old pairing asks again, whatever the page does, and nothing more is written.
+    // No request after the revocation, and the stores are empty: the store `cache` holds no key, an engine's `epoch` least of all.
+    expect(f.requests.slice(2).map((sent) => [keyId(sent), sent.path + "?" + sent.query])).toEqual([]);
+    expect([await requested(db.transaction("cache").objectStore("cache").getAllKeys()), await recordCounts()]).toEqual([[], [0, 0, 0, 0, 0, 0, 0, 0, 0]]);
+    // Nothing of the old pairing asks again, whatever the page does, and nothing is written.
     one.setVisible(false);
     one.setVisible(true);
     one.online();
     await clock.advance(120_000);
-    expect([f.requests.length, await recordCounts(), faults]).toEqual([3, [0, 1, 0, 0, 0, 0, 0, 0, 0], []]);
+    expect([f.requests.length, await recordCounts(), faults]).toEqual([2, [0, 0, 0, 0, 0, 0, 0, 0, 0], []]);
   });
 });
 

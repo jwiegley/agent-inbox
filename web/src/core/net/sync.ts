@@ -66,9 +66,13 @@
 //   the same or a newer one; a message and a hold from the event itself.
 // - Where the cache is another epoch's than the engine's, or its cursor is
 //   behind the engine, another tab replaced the cache whole, by its resync,
-//   or the store was emptied. The engine writes nothing: it takes its place
-//   from the cache again, reports everything the cache holds as a resync's
-//   change, and goes on from the stored cursor, once without a delay.
+//   or the store was emptied. The engine writes nothing: it asks its owner
+//   first (SyncDeps.onMoved), since a store is emptied at a revocation
+//   another window read and at another window's pairing, and the key the
+//   engine signs under is then the database's no more. An engine its owner
+//   stopped there does nothing more. Else it takes its place from the cache
+//   again, reports everything the cache holds as a resync's change, and
+//   goes on from the stored cursor, once without a delay.
 //
 // A record of the cache that cannot be read, one that no call of the cache
 // wrote or that this build's decoders refuse, has the same way out: the
@@ -239,6 +243,18 @@ export interface SyncDeps {
   // the `store` fault and backs off, and the next sync, which hera refuses in
   // the same way, calls it again.
   onRevoked: () => Promise<void>;
+  // The cache was replaced or emptied under the engine (7.8): awaited before
+  // the engine takes its place in the cache again, which writes an epoch
+  // into an emptied store, and so before the sync that follows is signed.
+  // Another window empties the stores where it read a revocation first or
+  // paired the browser again, so the owner looks here whether the key the
+  // engine signs under is still the database's, and stops the engine where
+  // it is not (app/inboxApp.ts): a stopped engine takes no place, writes
+  // nothing and asks hera nothing. What it rejects with is the `internal`
+  // fault: no place is taken, and it is asked again after the delay. It is
+  // asked too where the engine emptied the cache itself, for a record that
+  // could not be read. Nothing is asked when left out.
+  onMoved?: () => Promise<void>;
   // Told each fault once, when it is set and not while it stands, with the
   // error that set it: for the page's console, through faultReport. Nothing
   // is told when left out.
@@ -397,18 +413,19 @@ function seqOf(id: string | null): number | null {
 }
 
 // The functions of SyncDeps that the engine calls itself, each to be called with no receiver.
-type Functions = Required<Pick<SyncDeps, "now" | "sleep" | "onChange" | "onRevoked" | "onFault" | "auditAfter" | "checkDigests" | "onDigestMismatch">>;
+type Functions = Required<Pick<SyncDeps, "now" | "sleep" | "onChange" | "onRevoked" | "onMoved" | "onFault" | "auditAfter" | "checkDigests" | "onDigestMismatch">>;
 
 // The page's own functions refuse to run as members of another object, the
 // one that holds them here included. So each function is taken out of `deps`
 // once and called by its own name, as client.ts does.
 function detached(deps: SyncDeps): Functions {
-  const { now, sleep, onChange, onRevoked, onFault, auditAfter, checkDigests, onDigestMismatch } = deps;
+  const { now, sleep, onChange, onRevoked, onMoved, onFault, auditAfter, checkDigests, onDigestMismatch } = deps;
   return {
     now: () => now(),
     sleep: (ms, signal) => sleep(ms, signal),
     onChange: (change) => onChange(change),
     onRevoked: () => onRevoked(),
+    onMoved: async () => onMoved?.(),
     onFault: (kind, error) => onFault?.(kind, error),
     auditAfter: async () => (auditAfter === undefined ? { seq: 0, verified: true } : auditAfter()),
     checkDigests: () => checkDigests !== undefined && checkDigests(),
@@ -573,7 +590,8 @@ export class SyncEngine {
   // engine's own place until it ends, by the loop's own abort or otherwise.
   // Resolves with how long the stream was open. Throws whatever failed before
   // a stream opened, which is the signal's reason when the loop was aborted
-  // before one did, and what ended the stream when that was a cache replaced
+  // before one did, the engine's owner having stopped it before the reload
+  // among the ways, and what ended the stream when that was a cache replaced
   // under it or one that could not be read. A stream that ended because a
   // frame of it could not be applied for any other reason leaves its fault
   // set, unless the loop was aborted meanwhile.
@@ -583,7 +601,7 @@ export class SyncEngine {
   // (#streaming), since each half ends its own (#fault).
   async #round(signal: AbortSignal, resyncFirst: boolean): Promise<number> {
     this.#streaming = false;
-    if (this.#moved) await this.#reload();
+    if (this.#moved) await this.#reload(signal);
     if (resyncFirst) await this.#resync(signal);
     this.#enter({ name: "syncing" });
     await this.#catchUp(signal);
@@ -617,11 +635,18 @@ export class SyncEngine {
     return this.#at;
   }
 
-  // The cache was replaced or emptied under the engine (7.8): it takes its
-  // place from the cache again, and reports everything the cache holds as a
-  // resync's change, since a screen may show what the cache holds no more.
-  // What could not be read before is the replaced cache's count, and is 0.
-  async #reload(): Promise<void> {
+  // The cache was replaced or emptied under the engine (7.8). Its owner is
+  // asked first (SyncDeps.onMoved), and where the loop was aborted meanwhile,
+  // as by an owner that stopped the engine because its key is the database's
+  // no more, nothing follows: no place is taken, which would write an epoch
+  // into stores that are a later pairing's or nobody's, and the round ends
+  // before its sync is signed. Else the engine takes its place from the
+  // cache again, and reports everything the cache holds as a resync's
+  // change, since a screen may show what the cache holds no more. What could
+  // not be read before is the replaced cache's count, and is 0.
+  async #reload(signal: AbortSignal): Promise<void> {
+    await this.#fn.onMoved();
+    signal.throwIfAborted();
     this.#at = await this.#kept(this.#cache.stand());
     const kept = await this.#kept(this.#cache.read());
     this.#moved = false;

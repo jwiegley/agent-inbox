@@ -1414,6 +1414,78 @@ describe("two tabs on one database (7.8)", () => {
     expect([a.syncsAfter().length, made.state.get()]).toEqual([2, { name: "backoff", untilMs: T0 + 1_000 }]);
     made.stop();
   });
+
+  // A cache that moved under the engine may mean that the key it signs under
+  // is the database's no more: another window read a revocation and wiped,
+  // or paired the browser again (7.8). So the engine's owner is asked before
+  // the engine takes its place again, which writes an epoch into an emptied
+  // store, and before the sync that follows is signed. An engine its owner
+  // stopped there writes nothing and asks hera nothing (the parity pass's
+  // Task 2, W7).
+  it("anEngineWhoseCacheMovedAsksItsOwnerBeforeItTakesItsPlaceAgain", async () => {
+    const cacheKeys = (): Promise<IDBValidKey[]> => requested(db.transaction("cache").objectStore("cache").getAllKeys());
+    // What the owner found each time it was asked: the engine's state, how many changes it had reported, how many requests it had sent, and the cache's keys.
+    let found: unknown[] = [];
+    let stops = true;
+    const onMoved = async (): Promise<void> => {
+      found.push([engine.state.get().name, changes.length, f.requests.length, await cacheKeys()]);
+      if (stops) engine.stop();
+    };
+    // A sync page is on its way when another window empties the stores, as a revocation it read does.
+    let open: (answer: Answer) => void = () => {};
+    const held = new Promise<Answer>((resolve) => { open = resolve; });
+    makeEngine({ onMoved });
+    f.on("GET", "/v1/sync", () => held);
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, f.requests.length]).toEqual(["syncing", 1]);
+    await wipeAll(db);
+    open(page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    await settle();
+    // Asked once, with nothing written. Stopped there, the engine takes no place, reports nothing and signs nothing, then or later.
+    expect(found).toEqual([["syncing", 0, 1, []]]);
+    expect([f.requests.length, await cacheKeys(), changes, faults]).toEqual([1, [], [], []]);
+    await clock.advance(120_000);
+    expect([f.requests.length, await cacheKeys(), changes, faults]).toEqual([1, [], [], []]);
+
+    // An owner that lets the engine go on, under a live stream: it is asked once, before the place is taken, and the reload is as it was.
+    await setUp();
+    found = [];
+    stops = false;
+    makeEngine({ onMoved });
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, asked().length]).toEqual(["live", 2]);
+    await wipeAll(db);
+    f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=0&") ? [itemEvent(1001, "c17-poll"), itemEvent(1002, "prose-yesno")] : [], next: 1002, head: 1002 }));
+    s.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect(found).toEqual([["live", 1, 2, []]]);
+    expect(changes.slice(1)).toEqual([
+      change({ resynced: true }),
+      pageChange({ items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll"), shot(1002, "prose-yesno")], serverTime: "2026-11-07T22:20:05.311Z" }),
+    ]);
+    expect([syncsAfter(), await cache.cursor(), await cachedIds(), engine.state.get().name, faults]).toEqual([["after=0", "after=0"], 1002, [POLL, YESNO], "live", []]);
+
+    // What the owner rejects with is the `internal` fault: no place is taken and nothing is asked before the delay, after which the owner is asked again.
+    await setUp();
+    let asks = 0;
+    makeEngine({ onMoved: async () => {
+      asks += 1;
+      if (asks === 1) throw new Error("the owner could not say");
+    } });
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    engine.setVisible(true);
+    await settle();
+    await wipeAll(db);
+    s.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([asks, engine.state.get(), syncsAfter(), await cacheKeys(), faults])
+      .toEqual([1, { name: "backoff", untilMs: T0 + 1_000 }, ["after=0"], [], [["internal", "sync fault (internal): Error"]]]);
+    await clock.advance(1_000);
+    expect([asks, syncsAfter(), changes[1], engine.state.get().name]).toEqual([2, ["after=0", "after=0"], change({ resynced: true }), "live"]);
+  });
 });
 
 // The closing wave's S6 (the whole-branch review, engine 7).
