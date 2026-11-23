@@ -61,12 +61,19 @@ export function chainPruned(seq: number, at: string): DeviceAlarm {
   return chain("chain:" + seq, "chainBroken", L.auditPrunedPastCheckpoint(seq), at);
 }
 
+// The id of the alarm of an audit that ends before the checkpoint at `seq`.
+// The store composes it to know the rewind a kept head was seen under
+// (state.ts), so that it takes no id apart either.
+export function rewindId(seq: number): string {
+  return "rewind:" + seq;
+}
+
 // The audit's head is below `seq`, this device's checkpoint, so the chain
 // was rewound or replaced on hera (C2.4). Its id is its own, `rewind:<seq>`,
 // so that it is raised whatever break of record `seq` is kept (the head of
 // this file).
 export function chainRewound(seq: number, at: string): DeviceAlarm {
-  return chain("rewind:" + seq, "chainRewound", L.auditEndsBeforeCheckpoint(seq), at);
+  return chain(rewindId(seq), "chainRewound", L.auditEndsBeforeCheckpoint(seq), at);
 }
 
 // The audit attributes `id`, an answer's or a message's, to this device, and

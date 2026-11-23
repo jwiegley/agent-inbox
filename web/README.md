@@ -5329,8 +5329,13 @@ that the earlier phases left empty:
   the journal, so answers given before this browser kept one raise nothing.
   Only the acknowledgement of a rewind raises it afterwards, to
   `rewound_head` in the same store: the lowest audit head this browser was
-  served while that alarm stood, kept with the alarm and deleted at its
-  acknowledgement.
+  served under that rewind, kept as `{ seq, head }` with the seq of the
+  checkpoint the audit ended before, which is the seq the alarm is named
+  for, and used and deleted only at that alarm's acknowledgement. A head
+  kept under another seq is another rewind's: a commit replaces it and never
+  compares the two, so a head that a second window's late commit wrote back
+  after the acknowledgement does not hold a later rewind's floor down (the
+  residual round's E2).
 - **The roster watch**, `acknowledged` in the store `audit`: the ids of the
   devices this browser does not raise an alarm for, seeded once from the
   devices that read active on the first roster it reads and joined by each

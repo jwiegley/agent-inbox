@@ -7,7 +7,7 @@
 // (5.5), and Face ID's alarm has no counterpart.
 import { describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
-import { chainBroken, chainPruned, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
+import { chainBroken, chainPruned, chainRewound, newDevice, rewindId, stranger } from "../../../src/core/security/alarms";
 import type { AlarmKind, DeviceAlarm } from "../../../src/core/security/alarms";
 import type { AuditCheckpoint } from "../../../src/core/security/audit";
 import { unacknowledged } from "../../../src/core/security/rosterWatch";
@@ -137,6 +137,8 @@ describe("the alarms (S12.9; the design's 5.5)", () => {
       raised_at: AT, acknowledged_at: null, device_id: null });
     // A seq is plain digits in it too.
     expect(chainRewound(1_000_000, AT).id).toBe("rewind:1000000");
+    // The store composes the same id to know the rewind a kept head was seen under (state.ts).
+    expect([rewindId(905), rewindId(1_000_000)]).toEqual([chainRewound(905, AT).id, "rewind:1000000"]);
   });
 
   it("aNewDevicesAlarmNamesItByTheDesignsLine", () => {      // 5.5
