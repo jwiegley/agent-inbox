@@ -177,10 +177,12 @@ export class HistorySelection {
 // - undo: John's latest write is undone within its hold.
 // - cancel: the question asked before `D-n undo` is closed, and nothing is sent.
 // - leaveSearch: the search field is emptied and left.
-// - back: the way back from the History.
 // - search: the focus goes to the search field.
+//
+// No effect is a way back: the History is a root of the navigation and has
+// none of its own (W5's fix wave, X15).
 export type HistoryKeyEffect = { type: "select"; id: string } | { type: "open"; id: string } | { type: "undo" } | { type: "cancel" } | { type: "leaveSearch" }
-  | { type: "back" } | { type: "search" } | null;
+  | { type: "search" } | null;
 
 // What `action` comes to, with `holder` holding the keys (keyHolder of
 // side/keys.ts, for the list `history`), the list drawing the rows of
@@ -197,8 +199,14 @@ export type HistoryKeyEffect = { type: "select"; id: string } | { type: "open"; 
 //   John has not seen selected. Past either end, and with no row drawn,
 //   nothing.
 // - Z is the strip's Undo, and `/` puts the focus in the search field.
-// - Escape with the focus in the search field empties and leaves it; with
-//   the focus elsewhere it goes back.
+// - Escape with the focus in the search field empties and leaves it. With
+//   the focus elsewhere it comes to nothing: the key is not taken and stays
+//   the browser's, as on the Fleet's list and on the stream's root, the
+//   History being a root with nothing of its own to close. It used to go
+//   `back`, which, the History's entry carrying no sign of having been
+//   pushed, rewrote that entry to the stream: the browser's Forward was
+//   lost, and each use left a second entry of the stream behind. G then I,
+//   Cmd-1 and the navigation leave the History.
 //
 // Every other action comes to nothing: a row of the History has no answer
 // to give, and what it offers is its own buttons'.
@@ -218,7 +226,7 @@ export function historyKeyEffect(action: KeyAction, p: { holder: KeyHolder; rows
     }
     case "undo": return { type: "undo" };
     case "search": return { type: "search" };
-    case "escape": return p.searchFocused ? { type: "leaveSearch" } : { type: "back" };
+    case "escape": return p.searchFocused ? { type: "leaveSearch" } : null;
     default: return null;
   }
 }

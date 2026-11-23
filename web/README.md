@@ -4756,7 +4756,27 @@ editing key, which deletes to the end of the line, and the map gives nothing
 for it there, so that the field keeps the press. A bare key acts only while no
 field has the focus, never on an automatic repeat and never as part of a text
 being composed, and under an open sheet the map lets only Escape and the send
-key through. What is typed into the palette is matched in memory and goes
+key through. **A text field keeps its own Ctrl and Alt keys**: Ctrl with A, E,
+K, D, F, B, N, P, H, T, Y, O, W and `/`, and Alt with each, come to nothing in
+a field on every screen, are handed to no screen and are not kept from the
+field, which one table holds to the map, to the reader of `G` and to the
+page's listener (`aFieldKeepsItsOwnControlAndAltKeys` of
+`test/core/app/keyMap.test.ts`; the fix wave's X15). **Escape** closes what is
+open, leaves a field, or goes back from a screen that was pushed: from an
+item, a chat, a detail, a pane and, since the fix wave, the router review,
+which is pushed over Health and has a taker of its own (`reviewTaker`: Escape
+is its Back, Z the strip's Undo; under the approval's question Escape is the
+question's own cancel). On a root with nothing to close it does nothing and
+stays the browser's: on the stream's root, the Fleet's list, Health,
+Settings and, since the fix wave, the History's list. On the History Escape
+in the search field still empties and leaves it, and under the question
+before `Undo D-n` it cancels; with the focus anywhere else it used to rewrite
+the History's entry to the stream (`wayBack` answers `stream` for an entry
+that names no item), which lost the browser's Forward and left a second
+entry of the stream after every use. `G` then `I`, Cmd-1 and the navigation
+leave the History. The palette still lists Back on the History, Health and
+Settings, where taking it does nothing: that is with W7's parked item on
+what the palette lists. What is typed into the palette is matched in memory and goes
 nowhere; a chat that hera refuses to open from it shows its line as the page's
 notice, and the palette closes.
 

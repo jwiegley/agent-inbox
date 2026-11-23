@@ -21,7 +21,8 @@
 // list takes the keys of the History's route (frontOf's fifth argument),
 // each effect of a key going to the hand of what the list already does
 // (historyKey). Health and Settings have no key of their own but Z
-// (rootTaker). And the keys that work on every screen are the page's and no
+// (rootTaker), and the router review, pushed over Health, takes Escape as
+// its way back beside it (reviewTaker). And the keys that work on every screen are the page's and no
 // screen's (PageKeys): the listener reads every press through the one reader
 // that holds `G` then a letter, takes the palette, the key map, search and
 // the three lists itself (appKey), hands the key map's sheet and the palette
@@ -203,9 +204,10 @@ export interface SideTakers { fleet: KeyTaker | null; top: KeyTaker | null; scre
 
 // What the root hands frontOf of the roots that have a screen of their own
 // beside the stream's and the Fleet's: the taker of the History's list,
-// null while its screen does not stand; and Health's and Settings', each
-// null or left out where the root hands none.
-export interface RootTakers { history: KeyTaker | null; health?: KeyTaker | null; settings?: KeyTaker | null }
+// null while its screen does not stand; Health's and Settings', each null
+// or left out where the root hands none; and the router review's, which is
+// pushed over Health, null or left out while the review is not in front.
+export interface RootTakers { history: KeyTaker | null; health?: KeyTaker | null; settings?: KeyTaker | null; review?: KeyTaker | null }
 
 // The taker of a root that has no key of its own (section 8): Health's and
 // Settings', on each of which the key map has Z alone, which undoes, by
@@ -218,6 +220,23 @@ export function rootTaker(undo: () => void): KeyTaker {
   return { sheetOpen: () => false, armed: () => false, act: (action) => {
     if (action.type !== "undo") return false;
     undo();
+    return true;
+  } };
+}
+
+// The taker of the router review (S12.1; section 8): the one screen pushed
+// over a root of this kind, Health, with a Back of its own. Escape goes
+// back, by `back`, as it does from every other pushed screen, and Z undoes,
+// by `undo`; every other action is not taken. It says of no sheet that it
+// is open and of no answer that it is armed: the approval's question is a
+// modal dialog of the page that the listener reads off the page itself
+// (PageKeys' `modal`), under which no key is handed here, Escape being the
+// question's own cancel.
+export function reviewTaker(undo: () => void, back: () => void): KeyTaker {
+  return { sheetOpen: () => false, armed: () => false, act: (action) => {
+    if (action.type === "escape") back();
+    else if (action.type === "undo") undo();
+    else return false;
     return true;
   } };
 }
@@ -278,7 +297,9 @@ function besideASideScreen(list: KeyTaker | null, top: KeyTaker): KeyTaker {
 // nothing, and handed nothing of it the History's route takes no key.
 // Health and Settings are each in front on their own route, under the key
 // map's name for them, where the root hands their taker (rootTaker): nothing
-// of the page stands beside either that takes a key.
+// of the page stands beside either that takes a key. While the router review
+// is in front, which is pushed over Health on Health's route, its own taker
+// (reviewTaker) is in front there in Health's place, under the same name.
 export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null, side?: SideTakers, roots?: RootTakers): KeyFronted | null {
   const historyList = route === "history" ? roots?.history ?? null : null;
   if (side !== undefined) {
@@ -299,7 +320,7 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
   if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
   if (route === "history") return historyList === null ? null : { screen: "history", taker: historyList };
   if (route === "health" || route === "settings") {
-    const taker = roots?.[route] ?? null;
+    const taker = (route === "health" ? roots?.review : null) ?? roots?.[route] ?? null;
     return taker === null ? null : { screen: route, taker };
   }
   if (route !== "item") return null;
@@ -897,8 +918,6 @@ export interface HistoryHands {
   cancel: () => void;
   // Empties the search field and takes the focus out of it.
   leaveSearch: () => void;
-  // The way back from the History.
-  back: () => void;
   // Puts the focus in the search field, and says whether it did: false where no field is drawn.
   search: () => boolean;
 }
@@ -912,11 +931,12 @@ export interface HistoryHands {
 // - leaveSearch: the search field is emptied and left. The list does both
 //   itself, so that a browser's own clearing of a search field is not
 //   relied on.
-// - back: the way back.
 // - search: the focus goes to the search field, and the key is the
 //   browser's where there is none.
 //
-// A key that came to nothing is not taken.
+// A key that came to nothing is not taken: Escape with nothing to close and
+// the focus outside the search field among them, the History having no way
+// back of its own.
 export function historyKey(effect: HistoryKeyEffect, hands: HistoryHands): boolean {
   if (effect === null) return false;
   switch (effect.type) {
@@ -935,10 +955,9 @@ export function historyKey(effect: HistoryKeyEffect, hands: HistoryHands): boole
     case "leaveSearch":
       hands.leaveSearch();
       return true;
-    case "back":
-      hands.back();
-      return true;
     case "search":
       return hands.search();
+    default:
+      return false;
   }
 }

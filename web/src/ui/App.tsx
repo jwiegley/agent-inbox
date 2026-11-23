@@ -88,7 +88,7 @@ import { ReviewScreen } from "./health/ReviewScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
-import { actOn, frontOf, keyEvent, rootTaker, sheetStands, undoTaker } from "./keys";
+import { actOn, frontOf, keyEvent, reviewTaker, rootTaker, sheetStands, undoTaker } from "./keys";
 import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker } from "./keys";
 import { KeyMapSheet } from "./keys/KeyMapSheet";
 import { Palette } from "./keys/Palette";
@@ -297,11 +297,18 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // frame does, as the taker of every screen the frame draws.
   const plain = useMemo(() => rootTaker(() => void app.session.get()?.flow.undo()), [app]);
   const plainKeys = useRef<KeyTaker | null>(null);
+  // The router review's taker, which is pushed over Health: Escape is its
+  // way back, the page's own, and Z the strip's Undo. Made once; it stands
+  // where the listener looks only while the review is drawn (below).
+  const backNow = useRef(back);
+  backNow.current = back;
+  const reviewing = useMemo(() => reviewTaker(() => void app.session.get()?.flow.undo(), () => backNow.current()), [app]);
+  const reviewKeys = useRef<KeyTaker | null>(null);
   // The screen in front, which takes the keys, under the key map's name for
   // it; null where none does (frontOf).
   const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,
     { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },
-    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current });
+    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });
   // The inspector's switch (S11; section 8): off at first, and a tab's own,
   // which no store, URL or entry of the history keeps. The key I and the
   // button in the detail's bar turn it, wherever the inspector is offered:
@@ -600,10 +607,10 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   );
   const fleetNav = fleet !== false && layout.value === "three" && <FleetNav />;
   // The History's list, which the frame places in the list on the History's
-  // route. A row's screen is pushed as the stream's is, and Escape on the
-  // list is the way back.
+  // route. A row's screen is pushed as the stream's is. The History is a
+  // root, and is handed no way back.
   const historyList = framed && session !== null && shown === "history" && (
-    <HistoryScreen session={session} layout={layout.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} onBack={back} keys={historyKeys} />
+    <HistoryScreen session={session} layout={layout.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} keys={historyKeys} />
   );
   // Health's screen, which the frame places in the detail on Health's
   // route. It reads the app's own cells, and is drawn with or without a
@@ -618,6 +625,8 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   const reviewOver = framed && session !== null && reviewInFront(shown, entry.value) && ((pinned: ComponentChildren) => (
     <ReviewScreen session={session} hidden={covered.value} now={now} timeZone={timeZone} onBack={back} pinned={pinned} />
   ));
+  // Its taker is in front for the keys while it is drawn, and Health's plain one otherwise (frontOf).
+  reviewKeys.current = reviewOver === false ? null : reviewing;
   // Settings' screen, which the frame places in the detail on Settings'
   // route. It reads the app's own cells and the theme's, and is drawn with
   // or without a session, whose settings and time log its other parts are of.

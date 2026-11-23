@@ -324,7 +324,14 @@ describe("the two sheets and the page's keys: their wiring", () => {
     expect(shell).toContain("const plain = useMemo(() => rootTaker(() => void app.session.get()?.flow.undo()), [app]);");
     expect(shell).toContain("plainKeys.current = framed ? plain : null;");
     expect(shell.indexOf("plainKeys.current = framed ? plain : null;")).toBeGreaterThan(shell.indexOf("const framed = !pairing && phase === \"paired\";"));
-    expect(shell).toContain("{ history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current });");
+    expect(shell).toContain("{ history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });");
+    // The router review, pushed over Health, has a taker of its own (W5's fix wave, X15): made once, of the flow's undo and the page's own way back as it
+    // stands at the press, and where the listener looks only while the review is drawn, by the very value that draws it.
+    expect(shell).toContain("const reviewing = useMemo(() => reviewTaker(() => void app.session.get()?.flow.undo(), () => backNow.current()), [app]);");
+    expect(shell).toContain("const backNow = useRef(back);\n  backNow.current = back;");
+    expect(shell).toContain("reviewKeys.current = reviewOver === false ? null : reviewing;");
+    expect(shell.indexOf("reviewKeys.current = reviewOver === false ? null : reviewing;")).toBeGreaterThan(shell.indexOf("const reviewOver = framed && session !== null && reviewInFront(shown, entry.value)"));
+    expect([shell.match(/reviewTaker\(/g)?.length, shell.match(/reviewKeys\.current = /g)?.length]).toEqual([1, 1]);
   });
 
   it("anActionTakesEffectInOnePlaceAndAChoiceOfThePaletteOnceThePaletteHasGone", () => {

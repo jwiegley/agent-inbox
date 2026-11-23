@@ -32,6 +32,8 @@ import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import { keyDown } from "../../../src/ui/keys";
+import type { KeyTaker, PageKeys } from "../../../src/ui/keys";
 import { TestClock } from "../../support/clock";
 import { T0 } from "../../support/keys";
 import { fixture, webSample } from "../../support/node";
@@ -767,6 +769,66 @@ describe("the key map, on what no Swift test holds", () => {
       }
     // The bare K is the list's still, and with Shift it is nothing.
     expect([keyAction(press("k"), stream), keyAction(press("k", { shift: true }), stream)]).toEqual([{ type: "previous" }, null]);
+  });
+
+  // A text field keeps its own editing keys (the mid-stream ruling M4; W5's
+  // fix wave, X15): John edits with Ctrl-A, E, K, D, F, B, N, P, H, T, Y, O,
+  // W and Ctrl-/ in every field, and Alt with a letter moves and deletes by
+  // words. In a field the map gives nothing for any of them, the reader that
+  // holds `G` gives nothing, and the page's listener (keyDown of ui/keys.ts)
+  // does not keep the press from the field, on every screen: no taker is
+  // handed anything and none of the page's hands is asked. Outside a field
+  // each is the browser's too, but Ctrl-K, which opens the palette. Under a
+  // sheet of the screen's own, and under the page's own sheet, none acts.
+  // A letter is read whatever its case. Only Ctrl-K was pinned before this
+  // table: a later change that gave Ctrl-N or Ctrl-P to a list would have
+  // taken them from every composer with the suite green.
+  it("aFieldKeepsItsOwnControlAndAltKeys", () => {
+    const KEYS = ["a", "e", "k", "d", "f", "b", "n", "p", "h", "t", "y", "o", "w", "/"];
+    const BODY = { tagName: "BODY" }, FIELDS = [{ tagName: "INPUT" }, { tagName: "TEXTAREA" }, { tagName: "DIV", isContentEditable: true }];
+    // What a taker or a hand of the page was asked: a press that reached one was not the field's.
+    const asked: string[] = [];
+    const taker = (open: boolean): KeyTaker => ({ sheetOpen: () => open, armed: () => false, act: (action) => {
+      asked.push("screen:" + action.type);
+      return true;
+    } });
+    // The page as the listener is handed it: `covered` says whether the page's own sheet stands over the app.
+    const page = (route: string, covered: boolean): PageKeys => ({
+      reader: new KeyReader(() => T0), over: { covers: () => covered, shut: () => (asked.push("shut"), true), sheet: covered ? "keys" : null }, palette: null, modal: false, route,
+      hands: { open: (sheet) => void asked.push("open:" + sheet), show: (root) => void asked.push("show:" + root), focus: (field) => void asked.push("focus:" + field) },
+    });
+    let presses = 0;
+    for (const screen of SCREENS)
+      for (const held of ["ctrl", "alt"] as const)
+        for (const letter of KEYS)
+          for (const key of new Set([letter, letter.toUpperCase()])) {
+            const one = press(key, { [held]: true }), where = screen + " " + held + "-" + key;
+            presses += 1;
+            // In a text field: nothing from the map, nothing from the reader, and the listener leaves the press to the field.
+            const inField = ctx(screen, { fieldFocused: true });
+            expect([keyAction(one, inField), new KeyReader(() => T0).read(one, inField)], where + ", in a field").toEqual([null, null]);
+            for (const field of FIELDS) expect(keyDown(field, one, { screen, taker: taker(false) }, undefined, page(screen, false)), where + ", in " + field.tagName).toBe(false);
+            expect(asked.splice(0), where + ", in a field").toEqual([]);
+            // Outside a field: nothing, but Ctrl-K, which is the palette's and is kept.
+            const palette = held === "ctrl" && letter === "k";
+            const given: KeyAction | null = palette ? { type: "palette" } : null;
+            expect([keyAction(one, ctx(screen)), new KeyReader(() => T0).read(one, ctx(screen))], where + ", outside a field").toEqual([given, given]);
+            expect(keyDown(BODY, one, { screen, taker: taker(false) }, undefined, page(screen, false)), where + ", outside a field").toBe(palette);
+            expect(asked.splice(0), where + ", outside a field").toEqual(palette ? ["open:palette"] : []);
+            // Under a sheet of the screen's own, in its field or out of it: nothing.
+            for (const fieldFocused of [false, true]) {
+              const under = ctx(screen, { sheetOpen: true, fieldFocused });
+              expect([keyAction(one, under), new KeyReader(() => T0).read(one, under)], where + ", under a sheet").toEqual([null, null]);
+            }
+            for (const active of [BODY, ...FIELDS]) {
+              expect(keyDown(active, one, { screen, taker: taker(true) }, undefined, page(screen, false)), where + ", under a sheet").toBe(false);
+              // And under the page's own sheet, the key map's or the palette, whose field has the focus there.
+              expect(keyDown(active, one, { screen, taker: taker(false) }, undefined, page(screen, true)), where + ", under the page's sheet").toBe(false);
+            }
+            expect(asked.splice(0), where + ", under a sheet").toEqual([]);
+          }
+    // The table is every screen, both modifiers, and each key in both cases but the one that has none.
+    expect(presses).toBe(SCREENS.length * 2 * (2 * KEYS.length - 1));
   });
 
   // Cmd-1, Cmd-2 and Cmd-3 are the three lists' with Cmd alone, on every

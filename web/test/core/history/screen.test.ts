@@ -222,9 +222,25 @@ describe("the selected row and the History's keys: the plan's own cases", () => 
     expect([on("undo", null), on("search", null)]).toEqual([{ type: "undo" }, { type: "search" }]);
   });
 
-  it("escapeClearsAndLeavesTheSearchFieldWhenItHasTheFocusAndElseGoesBack", () => {
+  // The History is a root of the navigation: with nothing of its own to
+  // close and the focus outside the search field, Escape comes to nothing
+  // there, is not taken and stays the browser's, as on the Fleet's list and
+  // on the stream's root (W5's fix wave, X15). It used to come to `back`,
+  // which rewrote the History's entry to the stream.
+  it("escapeClearsAndLeavesTheSearchFieldWhenItHasTheFocusAndElseIsNotTheHistorys", () => {
     expect(on("escape", DECISION, { searchFocused: true })).toEqual({ type: "leaveSearch" });
-    expect(on("escape", DECISION)).toEqual({ type: "back" });
+    expect(on("escape", DECISION)).toBeNull();
+    // Whatever is selected, whichever list holds the keys, and with no row at all.
+    expect([on("escape", null), on("escape", NOISE), on("escape", null, { rows: [] })]).toEqual([null, null, null]);
+    for (const layout of ["one", "two", "three"] as const)
+      for (const top of [{ type: "none" }, { type: "item" }] as const)
+        expect(on("escape", DECISION, { holder: keyHolder("history", top, layout) }), layout + " " + top.type).toBeNull();
+    // No effect of a key is a way back.
+    const types: KeyAction["type"][] = ["next", "previous", "open", "undo", "search", "escape", "send", "yes", "no", "confirm", "reply", "chat", "pane", "markReadOrDone",
+      "inspector", "palette", "keyMap", "showInbox", "showRead", "showFleet"];
+    for (const searchFocused of [false, true])
+      for (const asked of [false, true])
+        for (const type of types) expect(on(type, DECISION, { searchFocused, asked })?.type, type).not.toBe("back");
   });
 
   it("underTheQuestionOnlyEscapeIsTheScreensAndItCancels", () => {

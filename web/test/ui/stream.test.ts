@@ -1495,7 +1495,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // and the History's list after them, with the one taker of Health and of Settings (W5's ruling F8).
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,\n"
       + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },\n"
-      + "    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current });");
+      + "    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });");
     expect(shell).not.toMatch(/pressesControl|keyAction|keyStep\(|fieldHasFocus|sheetOpen/);
     expect(shell.match(/preventDefault\(\)/g)).toHaveLength(3);                  // the key taken or stopped, the navigation's own click, and the freshness line's
     expect(shell).toContain("layout={layout.value} keys={streamKeys}");

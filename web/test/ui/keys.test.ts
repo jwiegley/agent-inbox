@@ -19,10 +19,10 @@ import { historyKeyEffect } from "../../src/core/history/screen";
 import type { HistoryKeyEffect } from "../../src/core/history/screen";
 import type { SideScreen } from "../../src/core/side/screens";
 import { FLEET_SEARCH, HISTORY_SEARCH, actOn, appKey, chatKey, detailTaker, fieldHasFocus, fleetKey, frontOf, historyKey, inspectorKey, itemKey, itemScreenKey, keyDown, keyEvent, keyStep,
-  paletteArrow, pressOf, pressesControl, rootTaker, scrollHasFocus, sheetStands, sideKey, takerOf, takesItsKeys, undoTaker } from "../../src/ui/keys";
+  paletteArrow, pressOf, pressesControl, reviewTaker, rootTaker, scrollHasFocus, sheetStands, sideKey, takerOf, takesItsKeys, undoTaker } from "../../src/ui/keys";
 import type { AppHands, ChatHands, ChatScreenState, ChatTaker, FleetHands, HistoryHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyFronted, KeyTaker, PageKeys, SideHands,
   SideTakers } from "../../src/ui/keys";
-import { fixture } from "../support/node";
+import { fixture, readText } from "../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
@@ -1049,7 +1049,7 @@ describe("what the History's list takes of its keys (section 8)", () => {
     const done: string[] = [];
     return { done, hands: {
       select: (id) => void done.push("select:" + id), open: (id) => void done.push("open:" + id), undo: () => void done.push("undo"), cancel: () => void done.push("cancel"),
-      leaveSearch: () => void done.push("leaveSearch"), back: () => void done.push("back"),
+      leaveSearch: () => void done.push("leaveSearch"),
       search: () => {
         done.push("search");
         return can.search !== false;
@@ -1092,10 +1092,27 @@ describe("what the History's list takes of its keys (section 8)", () => {
   });
 
   it("eachEffectGoesToItsHandAndTheKeyIsTaken", () => {
-    const effects: HistoryKeyEffect[] = [{ type: "select", id: A }, { type: "open", id: B }, { type: "undo" }, { type: "cancel" }, { type: "leaveSearch" }, { type: "back" }, { type: "search" }];
+    const effects: HistoryKeyEffect[] = [{ type: "select", id: A }, { type: "open", id: B }, { type: "undo" }, { type: "cancel" }, { type: "leaveSearch" }, { type: "search" }];
     const { done, hands } = noted();
     expect(effects.map((effect) => historyKey(effect, hands))).toEqual(effects.map(() => true));
-    expect(done).toEqual(["select:" + A, "open:" + B, "undo", "cancel", "leaveSearch", "back", "search"]);
+    expect(done).toEqual(["select:" + A, "open:" + B, "undo", "cancel", "leaveSearch", "search"]);
+  });
+
+  // The History has no way back of its own (W5's fix wave, X15): no effect
+  // of a key is one, its hands hold none, its screen is handed none, and the
+  // root hands it none. What was built rewrote the History's entry to the
+  // stream at Escape.
+  it("theHistoryHasNoWayBackOfItsOwn", () => {
+    const keysText = readText("src/ui/keys.ts"), core = readText("src/core/history/screen.ts");
+    const hands = /export interface HistoryHands \{([^]*?)\n\}/.exec(keysText)![1]!;
+    expect([...hands.matchAll(/^  (\w+): /gm)].map((match) => match[1])).toEqual(["select", "open", "undo", "cancel", "leaveSearch", "search"]);
+    const effect = /export type HistoryKeyEffect = ([^]*?) \| null;/.exec(core)![1]!;
+    expect([...effect.matchAll(/type: "(\w+)"/g)].map((match) => match[1])).toEqual(["select", "open", "undo", "cancel", "leaveSearch", "search"]);
+    // A value that named one would be no effect the hands know: it is taken by none of them.
+    const { done, hands: noting } = noted();
+    expect([historyKey({ type: "back" } as unknown as HistoryKeyEffect, noting) === true, done]).toEqual([false, []]);
+    expect(readText("src/ui/history/HistoryScreen.tsx")).not.toMatch(/onBack|\bback\b/);
+    expect(readText("src/ui/App.tsx")).toContain("<HistoryScreen session={session} layout={layout.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} keys={historyKeys} />");
   });
 
   it("aKeyThatComesToNothingAndASearchWithNoFieldAreNotTaken", () => {
@@ -1104,9 +1121,10 @@ describe("what the History's list takes of its keys (section 8)", () => {
   });
 
   // Through the real listener's step and core's effect: Escape typed in the
-  // search field empties and leaves it, and goes back only with the focus
-  // outside the field; under the question it cancels and nothing else.
-  it("escapeIsTheSearchFieldsThenTheWayBackAndUnderTheQuestionItCancels", () => {
+  // search field empties and leaves it; with the focus outside the field it
+  // is not taken, no hand is asked and the press stays the browser's, as on
+  // every other root; under the question it cancels and nothing else.
+  it("escapeIsTheSearchFieldsAndElseTheBrowsersAndUnderTheQuestionItCancels", () => {
     const state = { asked: false, focus: INPUT };
     const { done, hands } = noted();
     const taker = takerOf({ covers: () => state.asked }, { armed: () => false, act: (action) => historyKey(historyKeyEffect(action, {
@@ -1115,7 +1133,9 @@ describe("what the History's list takes of its keys (section 8)", () => {
     const escape = (): boolean => keyDown(state.focus, pressOf(event("Escape")), front);
     expect([escape(), done.splice(0)]).toEqual([true, ["leaveSearch"]]);
     state.focus = BODY;
-    expect([escape(), done.splice(0)]).toEqual([true, ["back"]]);
+    expect([escape(), done.splice(0)]).toEqual([false, []]);
+    // With Shift held too, and from a row's own button, which has the focus after J.
+    expect([keyDown(BODY, pressOf(event("Escape", { shiftKey: true })), front), keyDown({ tagName: "BUTTON" }, pressOf(event("Escape")), front), done.splice(0)]).toEqual([false, false, []]);
     state.asked = true;
     expect([escape(), done.splice(0)]).toEqual([true, ["cancel"]]);
     // The send key confirms no undo: under the question it is nothing.
@@ -1383,6 +1403,68 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
       expect([keyDown(BODY, pressOf(event("z")), front), keyDown(BODY, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("j")), front)], route).toEqual([true, false, false]);
     }
     expect(undone).toBe(3);
+  });
+
+  // The router review is pushed over Health and has a Back, so Escape goes
+  // back from it, as from every other pushed screen (section 8; W5's fix
+  // wave, X15), and Z is the strip's Undo. It takes no other action, says
+  // of no sheet that it is open and of no answer that it is armed.
+  it("theReviewTakesEscapeAsBackAndZAsUndo", () => {
+    const done: string[] = [];
+    const taker = reviewTaker(() => void done.push("undo"), () => void done.push("back"));
+    expect([taker.sheetOpen(), taker.armed(), taker.chat, taker.listFocused]).toEqual([false, false, undefined, undefined]);
+    expect([taker.act({ type: "escape" }), taker.act({ type: "undo" }), done.splice(0)]).toEqual([true, true, ["back", "undo"]]);
+    const others: KeyAction[] = [{ type: "next" }, { type: "previous" }, { type: "open" }, { type: "send" }, { type: "sendAndNext" }, { type: "confirm" }, { type: "yes" }, { type: "no" },
+      { type: "reply" }, { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "inspector" }, { type: "search" },
+      { type: "palette" }, { type: "keyMap" }, { type: "showInbox" }, { type: "choose", index: 0 }];
+    for (const action of others) expect(taker.act(action), action.type).toBe(false);
+    expect(done).toEqual([]);
+    // Through the listener, on Health's route: Escape, with Shift or without it, and Z are kept from the browser; J and Return are not.
+    const front = frontOf("health", null, null, undefined, { history: null, health: rootTaker(() => void done.push("health:undo")), review: taker });
+    expect([keyDown(BODY, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("Escape", { shiftKey: true })), front), keyDown(BODY, pressOf(event("z")), front),
+      keyDown(BODY, pressOf(event("j")), front), keyDown(BODY, pressOf(event("Enter")), front)]).toEqual([true, true, true, false, false]);
+    expect(done.splice(0)).toEqual(["back", "back", "undo"]);
+    // From a button of the review, which has the focus after a press, Escape still goes back; a repeat of it does not.
+    expect([keyDown(BUTTON, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("Escape", { repeat: true })), front), done.splice(0)]).toEqual([true, false, ["back"]]);
+  });
+
+  it("onHealthsRouteTheReviewsTakerIsInFrontWhileTheReviewIs", () => {
+    const done: string[] = [];
+    const list = noting("list", done), detail = noting("item", done), history = noting("history", done), health = noting("health", done), settings = noting("settings", done);
+    const review = noting("review", done);
+    const sides: (SideTakers | undefined)[] = [undefined, ...(["one", "two", "three"] as const).map((layout) => ({ fleet: noting("fleet", done), top: null, screen: null, layout }))];
+    for (const side of sides) {
+      // While the review is in front its taker is, under the key map's name for Health, on whose route it stands.
+      expect(frontOf("health", list, detail, side, { history, health, settings, review })).toEqual({ screen: "health", taker: review });
+      // Without it, handed null or nothing, Health's plain taker is.
+      for (const none of [null, undefined]) expect(frontOf("health", list, detail, side, { history, health, settings, review: none })).toEqual({ screen: "health", taker: health });
+      // It is in front though Health's own taker is not handed: the review stands on its own.
+      expect(frontOf("health", list, detail, side, { history, review })).toEqual({ screen: "health", taker: review });
+      // On every other route it changes nothing, Settings' among them.
+      for (const route of ["stream", "item", "fleet", "history", "settings", "pair"])
+        expect(frontOf(route, list, detail, side, { history, health, settings, review }), route).toEqual(frontOf(route, list, detail, side, { history, health, settings }));
+    }
+    expect(done).toEqual([]);
+    // Health's own taker and Settings' still refuse Escape: such a root has no way back.
+    const plain = rootTaker(() => undefined);
+    for (const route of ["health", "settings"] as const)
+      expect(keyDown(BODY, pressOf(event("Escape")), frontOf(route, null, null, undefined, { history: null, health: plain, settings: plain, review: null })), route).toBe(false);
+  });
+
+  // The approval's question is a modal dialog of the page that no taker
+  // speaks for: the listener reads it off the page (PageKeys' `modal`), and
+  // under it Escape is the question's own cancel and the browser's, so the
+  // review is handed nothing and does not go back.
+  it("escapeUnderTheReviewsQuestionIsTheQuestionsOwn", () => {
+    const done: string[] = [];
+    const taker = reviewTaker(() => void done.push("undo"), () => void done.push("back"));
+    const front = frontOf("health", null, null, undefined, { history: null, health: null, review: taker });
+    const { page } = pageOf("health");
+    for (const key of ["Escape", "z", "j"]) expect(keyDown(BODY, pressOf(event(key)), front, undefined, { ...page, modal: true }), key).toBe(false);
+    expect(keyDown(BUTTON, pressOf(event("Escape")), front, undefined, { ...page, modal: true })).toBe(false);
+    expect(done).toEqual([]);
+    // With no question standing the same presses reach the review.
+    expect([keyDown(BODY, pressOf(event("Escape")), front, undefined, page), keyDown(BODY, pressOf(event("z")), front, undefined, page), done]).toEqual([true, true, ["back", "undo"]]);
   });
 
   // The six actions that are the page's own, and what each does (the plan's table for Task 27).

@@ -159,14 +159,12 @@ export interface HistoryScreenProps {
   timeZone: string;
   // Pushes a screen over the one shown: a new entry at the route's path, whose state is what may be kept of `state`.
   push: (route: Route, state: JsonValue) => void;
-  // The way back from the History.
-  onBack: () => void;
   // Where the page's key listener finds the screen that takes the History's
   // keys: this screen puts itself there while it stands.
   keys: { current: KeyTaker | null };
 }
 
-export function HistoryScreen({ session, layout, hidden, now, timeZone, push, onBack, keys }: HistoryScreenProps): VNode {
+export function HistoryScreen({ session, layout, hidden, now, timeZone, push, keys }: HistoryScreenProps): VNode {
   const history = session.history;
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLDivElement>(null);
@@ -309,7 +307,9 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push, on
   // plain code (historyKey of ui/keys.ts): a row selected, which then takes
   // the focus and is brought into view; a row opened, as its control opens
   // it; the strip's Undo; the question cancelled; the search emptied and
-  // left; the way back; and the focus put in the search.
+  // left; and the focus put in the search. Escape with nothing to close and
+  // the focus outside the search comes to nothing and is not taken: the
+  // History is a root, and has no way out of its own.
   const onKey = (action: KeyAction): boolean => {
     const field = list.current?.querySelector<HTMLInputElement>('input[type="search"]') ?? null;
     const effect = historyKeyEffect(action, { holder: keyHolder("history", detailTopOf("history", null, null), layout), rows: screen.ids,
@@ -328,7 +328,6 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push, on
         history.typed("");
         field?.blur();
       },
-      back: onBack,
       search: () => {
         field?.focus();
         return field !== null;
