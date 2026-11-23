@@ -1,0 +1,607 @@
+// Updates end to end (the design, 9.3, 7.8 and section 11's two pages for
+// updates; Review Focus 1 and 2), against the fixture fleet, in both engines,
+// with two bundles of the same sources served in turn (support/bundle.ts):
+// a page whose tab has something over its root reads `Update ready` and
+// offers Reload in Settings and in Health, and its Reload takes the new
+// bundle and the new worker; a tab on the stream's root with nothing to lose
+// reloads by itself, once; a navigation takes the new bundle's index from
+// the network whatever the old worker's cache holds; of two tabs, the one
+// that holds a draft in a sheet stays where it is through the other's
+// Reload, keeps its draft, and takes the update at its own; an answer in
+// its hold keeps a tab from reloading; and Reload asks before it drops a
+// Positron draft.
+//
+// How a page hears of the other bundle. A page that is live hears it by
+// itself, in the `health` frame that hera sends when its stream next wakes,
+// 15 s at the latest (C2.4), and a page that syncs hears it in that sync. So
+// that no test's page hears while the test is still on its way to it, the
+// bundle is replaced while the page is put away, as a phone lies in a pocket
+// while the build session rebuilds: hidden, its stream ended. Shown again,
+// it syncs, and hears then (`servedWhileAway`). The one page that is left
+// open and shown meanwhile, the second tab's, holds a sheet, and is held to
+// what it reads by its stream alone.
+//
+// Each test pairs a device of its own, so that what a page keeps of the
+// second bundle, its worker, its cache and the record of the bundle it
+// reloaded for, goes with the test's profile and never stands on the
+// worker's. Each ends, whatever became of it, with the first bundle served
+// again and its page brought back to it (`backToFirstBundle`): every spec
+// after this one stands on the first.
+//
+// The file allows the worker (the pre-flight ruling F20), and its name sorts
+// after chat-harness.spec.ts, so that the files that allow one stay each
+// project's last group.
+//
+// What the file types and leaves, in a project. Typed operations: one in a
+// phone project, the answer to a poll declared for dev-prose, `> Keep` in its
+// pane; two in a desktop project, that answer and one message to
+// dev-positron, typed into its pane after its hold. Six devices paired in a
+// desktop project and five in a phone project, each revoked with its
+// profile. It leaves dev-menu's menu open, as it asked for it, no declared
+// question standing, dev-positron at its prompt, and the first bundle served.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { expect, paced, test, WORKER_WAIT_MS } from "./fixtures";
+import { declaredPoll, keepRecorded, markWindow, openHealth, openSettings, PROSE, sameWindow, secondProfile, takeSettingsReports, toTheStream } from "./support/appPage";
+import { backToFirstBundle, bundleOf, secondBundle, serveBundle } from "./support/bundle";
+import { ownDevice, said } from "./support/chat";
+import { readEnv } from "./support/env";
+import { declare, openForm, scan, typedIn, typedOnce } from "./support/fleet";
+import { webRoot } from "./support/gateway";
+import {
+  ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, waitedOut, WRITE_WAIT_MS,
+} from "./support/page";
+import { cacheContents, untilControlled, workerState } from "./support/worker";
+
+test.use({ pageWorker: "allow" });
+
+test.beforeEach(() => {
+  test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
+});
+
+// The lines of 9.3 that a page shows (the contracts' C11.7 and the design's own words): the freshness line's
+// segment, the control, and the question before a Positron draft is dropped.
+const UPDATE_READY = "Update ready";
+const RELOAD = "Reload";
+const RELOAD_DROPS_DRAFT = "Reload and lose the Positron draft?";
+// The strip's line for A of the poll that the hold's test answers (C11).
+const ANSWERED_A = "Answered A \u00B7 " + PROSE;
+
+// The sessions of the fleet that the two tabs' test and the Positron test ask through, by their titles.
+const MENU = "dev-menu";
+const POSITRON = "dev-positron";
+// What the second tab writes into the Reply's sheet and leaves there.
+const DRAFT = "keep this draft";
+// The question declared for dev-positron, whose menu is the way into that session's chat, with its two options.
+const POSITRON_ASK = "Rebuild the fixture bundle on lane nine?";
+const POSITRON_DECLARATION: readonly string[] = ["--ask", POSITRON_ASK, "--option", "A|Rebuild it", "--option", "B|Leave it"];
+// What John sends in dev-positron's chat, and what he then leaves half written in its composer.
+const MESSAGE = "Lane nine can wait for the rebuild.";
+const HALF_WRITTEN = "half a thought about lane nine";
+
+// The worker's script, the build's list, and the key that the worker keeps the index under (9.2).
+const WORKER_SCRIPT = "/sw.js";
+const BUILD_LIST = "build.json";
+const INDEX_KEY = "/index.html";
+// The client's own build, the bundle a run begins with.
+const DIST = join(webRoot, "dist");
+// The record of the bundle a tab last reloaded for by itself: its store and its key (src/core/store/marks.ts).
+const MARKS = "marks";
+const RELOADED = "reloaded";
+// The store and the key of John's settings (src/core/store/settings.ts).
+const SETTINGS = "settings";
+// The name, on a page's window, of the function by which the page tells the test of itself (`tellings`), and
+// what is told: a word of a control's `aria-busy`, a state of the worker that waited, and a load of the page.
+const TOLD = "inboxE2eTold";
+const BUSY = "busy ";
+const WORKER = "worker ";
+const LOADED = "loaded";
+
+// How long a page has to stand on the next bundle once it was told to reload: the takeover that a Reload waits
+// for first, 5 s at the most (`TAKEOVER_MS` of src/ports.ts), and the load.
+const RELOAD_WAIT_MS = 30_000;
+// How long a live page has to hear of another bundle by its stream alone: hera says it when the stream next
+// wakes, by its keepalive at the latest, 15 s (C2.4; `keepalive_s` of gateway/agent_inbox/context.py).
+const HERAS_WAKE_MS = 15_000;
+const HEARD_WAIT_MS = HERAS_WAKE_MS + 15_000;
+// How long hera has to record an answer after a hold of HOLD_S seconds.
+const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
+// How long hera has to say a Positron question just declared a second time: its row, read at the first
+// revision, is drawn withheld again at the second until its text is read anew (the same time as
+// e2e/chat-positron.spec.ts gives it).
+const SECOND_WORD_MS = 12_000;
+// What a test of this file asks of hera beyond the loads that `paced` counts (fixtures.ts): a worker's install,
+// eleven requests, twice, the second bundle's and the first's again at the test's end, and the loads that its
+// page makes by itself with their syncs, some forty requests in all. hera gives one address 300 requests a
+// minute, with bursts of 60, and answers 429 beyond them; so each test ends by letting the address earn those
+// forty back, 8 s, before the next test pairs its browser.
+const EARNED_BACK_MS = 8_000;
+// How often J is pressed at the most to bring the selection to a row of the stream.
+const J_MOST = 40;
+// A test pairs a browser, installs two workers and loads its page several times; the tests that wait for the
+// fleet, for a hold and for a pane take longer.
+const UPDATE_TEST_MS = 240_000;
+const FLEET_TEST_MS = 360_000;
+
+interface Bundle { dir: string; bundle: string }
+
+// What the worker's cache of the bundle in `dir` must be: the one cache, under the bundle's name, with the index
+// under its key and the files that the bundle's list names, sorted.
+function cacheOf(dir: string): { name: string; paths: string[] } {
+  const list: unknown = JSON.parse(readFileSync(join(dir, BUILD_LIST), "utf8"));
+  const bundle = member(list, "bundle"), files = member(list, "files");
+  if (typeof bundle !== "string" || !Array.isArray(files)) throw new Error(join(dir, BUILD_LIST) + " is no list of a build");
+  return { name: "inbox-" + bundle, paths: [INDEX_KEY, ...files.map(String)].sort() };
+}
+
+// A device of the test's own, its page on Health, live, under its worker, which is the first bundle's with none
+// waiting behind it, and whose one cache is the first bundle's.
+async function ownPage(fresh: BrowserContext): Promise<Page> {
+  const { page } = await secondProfile(fresh);
+  page.setDefaultTimeout(ACT_WAIT_MS);
+  await untilControlled(page);
+  await live(page);
+  expect(await bundleOf(page)).toBe(readEnv().bundle);
+  expect(await workerState(page)).toEqual({ controlled: true, active: readEnv().origin + WORKER_SCRIPT, waiting: false });
+  expect(await cacheContents(page)).toEqual([cacheOf(DIST)]);
+  return page;
+}
+
+// The bundle of `dir` served while `page` is put away, and the page shown again: hidden, the page ends its
+// stream and hears nothing; shown, it syncs, and that sync names the bundle now served. What the page does with
+// it, and so what the caller awaits, is the test's.
+async function servedWhileAway(page: Page, dir: string): Promise<void> {
+  await setVisibility(page, "hidden");
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+  await serveBundle(dir);
+  await setVisibility(page, "visible");
+}
+
+// The page is the bundle `bundle`'s within RELOAD_WAIT_MS: it was loaded again, by itself or by its Reload. While
+// a load is under way the page has no document to read, which is read as no bundle yet.
+async function loadedInto(page: Page, bundle: string): Promise<void> {
+  await expect.poll(() => bundleOf(page).catch(() => null), { message: "the bundle of the page, loaded again", timeout: RELOAD_WAIT_MS }).toBe(bundle);
+}
+
+// The page stands on the second bundle and on nothing of the first: it is live and reads no update, a worker
+// controls it and none waits, and the origin's one cache is the second bundle's, whole. The first bundle's
+// cache is deleted by the second's worker as it becomes active (9.2), so the one cache says whose worker is.
+async function onTheSecondAlone(page: Page, second: Bundle): Promise<void> {
+  await live(page);
+  expect(await bundleOf(page)).toBe(second.bundle);
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-update", "current");
+  await expect(page.getByTestId("freshness")).not.toContainText(UPDATE_READY);
+  await expect.poll(() => cacheContents(page), { message: "the caches of the origin", timeout: WORKER_WAIT_MS }).toEqual([cacheOf(second.dir)]);
+  await expect.poll(() => workerState(page), { message: "the page's worker", timeout: WORKER_WAIT_MS }).toEqual({ controlled: true, active: readEnv().origin + WORKER_SCRIPT, waiting: false });
+}
+
+// A worker of the page's registration has installed and waits behind the active one, within the time an
+// install has, and the page, whose window the test marked before (`markWindow`), was not loaded again as it
+// came to wait: that is the moment a tab with nothing to lose reloads at (9.3). A page that was loaded again
+// ends the wait at once, since the worker it reloaded for waits no more.
+async function aWorkerWaits(page: Page): Promise<void> {
+  const waits = (): Promise<boolean> => workerState(page).then((state) => state.waiting, () => false);
+  const same = (): Promise<boolean> => sameWindow(page).catch(() => false);
+  await expect.poll(async () => (await waits()) || !(await same()), { message: "a worker waits behind the active one, or the page was loaded again", timeout: WORKER_WAIT_MS }).toBe(true);
+  expect(await sameWindow(page), "the page was not loaded again as the worker came to wait").toBe(true);
+}
+
+// The page reads that an update is ready, and has not been loaded again for it: its line says so, and its bundle is the first.
+async function readsUpdateReady(page: Page, within: number = ACT_WAIT_MS): Promise<void> {
+  const line = page.getByTestId("freshness");
+  await expect(line).toHaveAttribute("data-update", "ready", { timeout: within });
+  await expect(line).toContainText(UPDATE_READY);
+  expect(await bundleOf(page)).toBe(readEnv().bundle);
+}
+
+// What a page tells the test of itself from now on, in the order it comes, kept in the test's process, since
+// the page that tells it is loaded again a moment later: a list that grows. The page tells by the function
+// that the test puts on its window (TOLD), which a load of the page keeps there; and each load of the page's
+// own frame, as its request is made, joins the list as LOADED. Once for a page.
+async function tellings(page: Page): Promise<string[]> {
+  const told: string[] = [];
+  await page.exposeFunction(TOLD, (word: string) => { told.push(word); });
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) told.push(LOADED);
+  });
+  return told;
+}
+
+// In the page: from now on each word that `aria-busy` of the control `testid` takes is told to the test, after
+// `said`, with `none` for no word.
+function tellBusy(p: { testid: string; said: string; binding: string }): void {
+  const control = document.querySelector('[data-testid="' + p.testid + '"]');
+  if (control === null) throw new Error("the page draws no control " + p.testid);
+  new MutationObserver(() => {
+    const tell: unknown = Reflect.get(window, p.binding);
+    if (typeof tell === "function") tell(p.said + (control.getAttribute("aria-busy") ?? "none"));
+  }).observe(control, { attributes: true, attributeFilter: ["aria-busy"] });
+}
+
+// In the page: from now on each state that the worker which waits now comes to is told to the test, after
+// `said`. It throws where none waits.
+async function tellTakeover(p: { said: string; binding: string }): Promise<void> {
+  const waiting = (await navigator.serviceWorker.getRegistration())?.waiting ?? null;
+  if (waiting === null) throw new Error("no worker of the page's registration waits");
+  waiting.addEventListener("statechange", () => {
+    const tell: unknown = Reflect.get(window, p.binding);
+    if (typeof tell === "function") tell(p.said + waiting.state);
+  });
+}
+
+// The page's control `testid` tells the test each word of its `aria-busy` from now on, into `told`'s list.
+async function busyTold(page: Page, testid: string): Promise<void> {
+  await page.evaluate(tellBusy, { testid, said: BUSY, binding: TOLD });
+}
+
+// The record of the store `store` of the page's database under `key`, as the page keeps it now; undefined for none.
+async function kept(page: Page, store: string, key: string): Promise<unknown> {
+  const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), store);
+  if (!Array.isArray(records)) throw new Error("the dump names no store " + store);
+  return member(records.find((record: unknown) => member(record, "key") === key), "value");
+}
+
+// In the page: the bundle that the index kept under `key` in the cache `name` carries in its mark; null where
+// the cache keeps no such index, or the index no mark.
+async function cachedIndexBundle(p: { name: string; key: string }): Promise<string | null> {
+  const index = await caches.match(p.key, { cacheName: p.name });
+  if (index === undefined) return null;
+  return /<meta name="inbox-bundle" content="([0-9a-f]{64})">/.exec(await index.text())?.[1] ?? null;
+}
+
+// A test's end: the first bundle is served again and `page` brought back to it, the other
+// pages of its profile closed first, since a page that an old worker still controls keeps that worker's
+// registration from being replaced. The page is put away before, where it still answers, a page whose load
+// never ended being given ACT_WAIT_MS to: it then hears nothing of the bundle served again, and is loaded by
+// nothing but the helper's own loads, the first step of which serves the first bundle whatever has become of
+// the page. And the address is let earn back what the test spent of hera's limit (EARNED_BACK_MS).
+async function backToTheFirst(page: Page, others: readonly Page[] = []): Promise<void> {
+  for (const other of others) await other.close();
+  let late: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([setVisibility(page, "hidden").catch(() => undefined), new Promise((lapsed) => { late = setTimeout(lapsed, ACT_WAIT_MS); })]);
+  clearTimeout(late);
+  await backToFirstBundle(page);
+  await page.waitForTimeout(EARNED_BACK_MS);
+}
+
+// What a test does once the second bundle may be served, `body`, and the test's end whatever became of it
+// (`backToTheFirst`, with `page` and the `others` as they are then), as a `finally` has it. Where the body
+// failed, the test fails by the body's failure, and what its end came to besides is not told.
+async function endingOnTheFirst(page: Page, others: readonly Page[], body: () => Promise<void>): Promise<void> {
+  try {
+    await body();
+  } catch (failure) {
+    await backToTheFirst(page, others).catch(() => undefined);
+    throw failure;
+  }
+  await backToTheFirst(page, others);
+}
+
+// The row of the item `id` selected by J, with the focus in it, as a key that writes from the stream needs it
+// (web/README.md, "The waits a spec respects"): J is pressed until the selection stands on that row.
+async function selectedByJ(page: Page, id: string): Promise<Locator> {
+  const row = rowOf(page, id), selected = page.locator('[data-testid="row"][data-selected="true"]');
+  for (let presses = 0; presses < J_MOST; presses += 1) {
+    if ((await selected.count()) === 1 && (await selected.getAttribute("data-item")) === id) break;
+    await page.keyboard.press("j");
+  }
+  await expect(row).toHaveAttribute("data-selected", "true");
+  await expect(row.getByTestId("row-open")).toBeFocused();
+  return row;
+}
+
+// The question declared for dev-positron and paged: its item's id.
+function askPositron(): string {
+  const id = "ask:" + declare(POSITRON, [...POSITRON_DECLARATION]);
+  scan();
+  return id;
+}
+
+// dev-positron's chat, opened as e2e/chat-positron.spec.ts opens it: the declared question `id` is opened from
+// its row once the row reads its session's title and its question, and goes on reading them once hera has said
+// the question a second time; and the session's chat from that item's menu (`Chat with the session`), awaited
+// until it is listed.
+async function positronChat(page: Page, id: string): Promise<void> {
+  const row = rowOf(page, id), title = row.getByTestId("row-title");
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await row.scrollIntoViewIfNeeded();
+  await expect(title).toHaveText(POSITRON, { timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await expect(title).toHaveText(POSITRON, { timeout: ROW_WAIT_MS });
+  await expect(row.getByTestId("row-line")).toHaveText(POSITRON_ASK);
+  await open(page, row);
+  await page.getByTestId("item-menu").click();
+  await page.getByTestId("menu-chat").click();
+  await expect(page.locator('[data-testid="chat"][data-listed="true"]'), "dev-positron's chat, listed").toBeVisible({ timeout: WRITE_WAIT_MS });
+}
+
+test("updateReadyShowsAndReloadTakesTheNewBundle", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle();
+  const page = await ownPage(fresh);
+  await endingOnTheFirst(page, [], async () => {
+    // Settings in front: the tab has something over its root, and reloads for nothing by itself.
+    await openSettings(page);
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-update", "current");
+    await expect(page.getByTestId("settings-reload")).toHaveCount(0);
+    await markWindow(page);
+
+    // The second bundle is served, and the page's next sync names it: the line says so, and Settings offers Reload.
+    await servedWhileAway(page, second.dir);
+    await live(page);
+    await readsUpdateReady(page);
+    await expect(page.getByTestId("settings-reload")).toHaveText(RELOAD);
+    // The page asked its worker to look, and the second bundle's worker installed beside the first's, and waits:
+    // its cache stands beside the first's, each whole, and the page is the page it was.
+    await aWorkerWaits(page);
+    expect(await cacheContents(page)).toEqual([cacheOf(DIST), cacheOf(second.dir)].sort((one, other) => (one.name < other.name ? -1 : 1)));
+    expect(await bundleOf(page)).toBe(env.bundle);
+
+    // Health offers the same Reload. Pressed, it loads the page again: the second bundle's, under the second
+    // bundle's worker, with the first's cache gone, no update to read and no Reload offered.
+    await openHealth(page);
+    await expect(page.getByTestId("health-reload")).toHaveText(RELOAD);
+    const told = await tellings(page);
+    await busyTold(page, "health-reload");
+    await page.evaluate(tellTakeover, { said: WORKER, binding: TOLD });
+    await page.getByTestId("health-reload").click();
+    await loadedInto(page, second.bundle);
+    expect(await sameWindow(page), "the page was loaded again").toBe(false);
+    // The button was drawn waiting from the tap; and the page was loaded only once the worker that waited had
+    // taken over, which is what the Reload waits for. A load begun in the instant the takeover is told is
+    // handed to the worker that is being stopped for it, and was seen in Chromium never to end (web/README.md,
+    // "Updates with two bundles").
+    expect(told[0], "what the page told first after the tap").toBe(BUSY + "true");
+    expect(told.indexOf(WORKER + "activated"), "the worker that waited became the active one").toBeGreaterThan(0);
+    expect(told.indexOf(LOADED), "the load came after the takeover").toBeGreaterThan(told.indexOf(WORKER + "activated"));
+    await expect(page.getByTestId("health")).toBeVisible();
+    await onTheSecondAlone(page, second);
+    await expect(page.getByTestId("health-reload")).toHaveCount(0);
+    // Settings was drawn once.
+    await takeSettingsReports(guard, browserName, 1);
+  });
+});
+
+test("aTabOnTheStreamsRootReloadsByItself", async ({ fresh }) => {
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle();
+  const page = await ownPage(fresh);
+  await endingOnTheFirst(page, [], async () => {
+    // The stream's root with nothing over it, no sheet, no hold and an empty outbox: nothing to lose.
+    await openStream(page);
+    await expect(page.getByTestId("sheet")).toHaveCount(0);
+    await expect(page.getByTestId("strip-undo")).toHaveCount(0);
+    expect(await outbox(page)).toEqual([]);
+    expect(await kept(page, MARKS, RELOADED), "the record of a reload, before any").toBeUndefined();
+    await markWindow(page);
+
+    // With no click: the page hears of the second bundle, and is the second bundle's page.
+    await servedWhileAway(page, second.dir);
+    await loadedInto(page, second.bundle);
+    expect(await sameWindow(page), "the page was loaded again").toBe(false);
+    await expect(page).toHaveURL(env.origin + "/stream");
+    await expect(page.getByTestId("stream")).toBeVisible();
+    await onTheSecondAlone(page, second);
+    // And it recorded the bundle it reloaded for, by which it does so once (9.3).
+    expect(await kept(page, MARKS, RELOADED)).toEqual({ bundle: second.bundle, at: expect.any(Number) });
+  });
+});
+
+test("aNewBundleIsWhatTheNextNavigationLoads", async ({ fresh }) => {
+  test.setTimeout(UPDATE_TEST_MS);
+  const env = readEnv(), second = secondBundle(), first = cacheOf(DIST);
+  const page = await ownPage(fresh);
+  await endingOnTheFirst(page, [], async () => {
+    // The page is put away, and hears nothing: no sync and no frame names the second bundle to it.
+    await setVisibility(page, "hidden");
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await serveBundle(second.dir);
+    expect(await bundleOf(page)).toBe(env.bundle);
+    expect(await workerState(page)).toMatchObject({ controlled: true, waiting: false });
+
+    // The next navigation: the first bundle's worker answers it, with the network's index, which is the second
+    // bundle's, at once; though the worker's own cache stands as it stood, whole, and the index it keeps is the
+    // first bundle's.
+    await paced(page);
+    const answer = await page.goto("/history");
+    expect(await bundleOf(page)).toBe(second.bundle);
+    const caches = await cacheContents(page);
+    expect(answer?.fromServiceWorker(), "the navigation was the worker's to answer").toBe(true);
+    expect(caches, "the first bundle's cache, while its worker is the active one").toContainEqual(first);
+    expect(await page.evaluate(cachedIndexBundle, { name: first.name, key: INDEX_KEY }), "the bundle of the index that the first worker's cache keeps").toBe(env.bundle);
+    await expect(page.getByTestId("history")).toBeVisible();
+    await live(page);
+
+    // The second bundle's worker installs for the page that is its own, and takes over at the page's word, with
+    // no load: a page that hears hera name its own bundle tells a worker that waits to take over. On Health,
+    // which asks hera nothing of its own when it is shown.
+    await openHealth(page);
+    await markWindow(page);
+    const installed = async (): Promise<boolean> => {
+      const state = await workerState(page), now = await cacheContents(page);
+      return state.waiting || (now.length === 1 && now[0]?.name === cacheOf(second.dir).name);
+    };
+    await expect.poll(installed, { message: "the second bundle's worker waits, or has taken over already", timeout: WORKER_WAIT_MS }).toBe(true);
+    await setVisibility(page, "hidden");
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "hidden");
+    await setVisibility(page, "visible");
+    await onTheSecondAlone(page, second);
+    expect(await sameWindow(page), "the page was not loaded again").toBe(true);
+  });
+});
+
+test("theOtherTabKeepsItsDraftAndReadsUpdateReady", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(FLEET_TEST_MS);
+  const second = secondBundle();
+  openForm(MENU);
+  const one = await ownPage(fresh);
+  const others: Page[] = [];
+  await endingOnTheFirst(one, others, async () => {
+    // The second tab of the same browser: dev-menu's question on its screen, its Reply's sheet open, a draft in it.
+    const other = await fresh.newPage();
+    others.push(other);
+    await openStream(other);
+    expect(await workerState(other)).toMatchObject({ controlled: true, waiting: false });
+    const item = await openItem(other, MENU);
+    const sheet = other.getByTestId("sheet"), field = other.getByTestId("sheet-text");
+    await other.getByTestId("escape-reply").click();
+    await field.fill(DRAFT);
+    await expect(field).toHaveValue(DRAFT);
+    await markWindow(other);
+
+    // The first tab shows Settings. The second bundle is served, the first tab hears of it, and its worker waits.
+    await openSettings(one);
+    await markWindow(one);
+    await servedWhileAway(one, second.dir);
+    await live(one);
+    await readsUpdateReady(one);
+    await aWorkerWaits(one);
+    // The second tab hears of it by its stream alone, and stays: so it knows of the update when the worker that
+    // controls it changes, which is the moment a tab with nothing to lose reloads at (7.8).
+    await readsUpdateReady(other, HEARD_WAIT_MS);
+    expect(await sameWindow(other), "the second tab was not loaded again as it read of the update").toBe(true);
+
+    // Reload in the first tab: its button is drawn waiting from the tap, and the tab is the second bundle's.
+    const told = await tellings(one);
+    await busyTold(one, "settings-reload");
+    await one.getByTestId("settings-reload").click();
+    await loadedInto(one, second.bundle);
+    expect(told[0], "what the first tab told first after the tap").toBe(BUSY + "true");
+    await expect(one.getByTestId("settings")).toBeVisible();
+    await onTheSecondAlone(one, second);
+
+    // The second tab was not loaded again, though the worker that controls it changed: it is the first bundle's
+    // page still, under the second bundle's worker, its sheet open with its draft, and its line reads that an
+    // update is ready.
+    await expect.poll(() => workerState(other), { message: "the second tab's worker", timeout: WORKER_WAIT_MS }).toMatchObject({ controlled: true, waiting: false });
+    expect(await sameWindow(other), "the second tab was not loaded again").toBe(true);
+    await expect(sheet).toBeVisible();
+    await expect(field).toHaveValue(DRAFT);
+    await readsUpdateReady(other);
+
+    // Then its own: the sheet closed, Settings, Reload, which is drawn waiting at the tap too. It is the second
+    // bundle's page, and the item's Reply opens on the draft.
+    await other.getByTestId("sheet-cancel").click();
+    await expect(sheet).toHaveCount(0);
+    await openSettings(other);
+    const toldToo = await tellings(other);
+    await busyTold(other, "settings-reload");
+    await other.getByTestId("settings-reload").click();
+    await loadedInto(other, second.bundle);
+    // No worker waits now, so the load follows the tap at once, and the two are told in no fixed order.
+    expect(toldToo, "what the second tab told after the tap").toContain(BUSY + "true");
+    await expect(other.getByTestId("settings")).toBeVisible();
+    await onTheSecondAlone(other, second);
+    await toTheStream(other);
+    expect(await openItem(other, MENU)).toBe(item);
+    await other.getByTestId("escape-reply").click();
+    await expect(field).toHaveValue(DRAFT);
+    await other.getByTestId("sheet-cancel").click();
+    await expect(sheet).toHaveCount(0);
+    expect(await bundleOf(one)).toBe(second.bundle);
+    // Settings was drawn four times: in each tab before its Reload, and by the load after it. The first tab
+    // leaves it for Health, so that the loads which bring it back to the first bundle draw it no more.
+    await openHealth(one);
+    await takeSettingsReports(guard, browserName, 4);
+  });
+});
+
+test("anAnswerWithinItsHoldKeepsTheTabFromReloading", async ({ fresh }, info) => {
+  test.setTimeout(FLEET_TEST_MS);
+  const second = secondBundle();
+  const poll = declaredPoll("Keep the fixture bundle for " + info.project.name + "?");
+  const page = await ownPage(fresh);
+  await endingOnTheFirst(page, [], async () => {
+    // The stream's root, under a hold of HOLD_S seconds, the poll's row in it.
+    await openStream(page, HOLD_S);
+    await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
+    // A row that was drawn anew for another version takes no key for the changed row's settle time.
+    await waitedOut(page, CHANGED_SETTLE_MS);
+    const typed = typedIn(PROSE);
+    const row = await selectedByJ(page, poll);
+    await markWindow(page);
+
+    // An answer on the stream: the digit 1 takes the poll's first option, and the strip offers Undo.
+    const line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+    await page.keyboard.press("1");
+    await expect(line).toHaveText(ANSWERED_A);
+    await expect(undo).toBeVisible();
+    await expect(row).toHaveCount(0);
+
+    // Within the hold the second bundle is served and the page hears of it: its worker comes to wait, which is
+    // the moment a tab with nothing to lose reloads at, and the strip still offers Undo then. The tab stays.
+    await servedWhileAway(page, second.dir);
+    await aWorkerWaits(page);
+    await expect(undo, "the strip offers Undo still, the worker waiting").toBeVisible();
+
+    // The hold runs out and hera records the answer, which the pane takes: the page is the page it was, of the
+    // first bundle, and reads that an update is ready.
+    await keepRecorded(page, typed, RECEIPT_WAIT_MS);
+    expect(await sameWindow(page), "the page was not loaded again").toBe(true);
+    await readsUpdateReady(page);
+  });
+});
+
+test("reloadAsksBeforeItDropsAPositronDraft", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects");
+  test.setTimeout(FLEET_TEST_MS);
+  const env = readEnv(), second = secondBundle();
+  const question = askPositron();
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await untilControlled(page);
+  await live(page);
+  await endingOnTheFirst(page, [], async () => {
+    // The hold doubled, as Settings sets it: a message's hold then lasts 10 s, the most hera takes.
+    await openSettings(page);
+    await page.getByTestId("double-hold").check();
+    await expect.poll(() => kept(page, SETTINGS, SETTINGS), { message: "the record of the settings", timeout: WRITE_WAIT_MS }).toMatchObject({ hold_seconds: HOLD_S, double_hold: true });
+    await toTheStream(page);
+
+    // dev-positron's chat on screen, and the second bundle served: the tab reads that an update is ready.
+    await positronChat(page, question);
+    const composer = page.getByTestId("composer");
+    await servedWhileAway(page, second.dir);
+    await live(page);
+    await readsUpdateReady(page);
+    await expect(page.locator('[data-testid="chat"][data-listed="true"]'), "dev-positron's chat, listed again").toBeVisible({ timeout: WRITE_WAIT_MS });
+    await markWindow(page);
+
+    // A message is sent, and while hera holds it John writes half of another: the chat's draft, which no store
+    // keeps. The page keeps a Positron chat's composer off its screen only while a message of the chat is in
+    // its hold, so what follows is done inside that hold.
+    const typed = typedIn(POSITRON);
+    await said(page, seen, MESSAGE);
+    await expect.poll(() => seen.responses("POST", "/messages").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await composer.fill(HALF_WRITTEN);
+    await expect(composer).toHaveValue(HALF_WRITTEN);
+
+    // Reload, in Health, asks first, in the lines' words, and Cancel keeps the page and the text.
+    const reload = page.getByTestId("health-reload"), ask = page.getByTestId("reload-ask");
+    await page.getByTestId("nav-health").click();
+    await reload.click();
+    await expect(ask).toBeVisible();
+    await expect(page.getByTestId("reload-question")).toHaveText(RELOAD_DROPS_DRAFT);
+    await expect(page.getByTestId("reload-confirm")).toHaveText(RELOAD);
+    await page.getByTestId("reload-cancel").click();
+    await expect(ask).toHaveCount(0);
+    expect(await sameWindow(page), "the page was not loaded again at Cancel").toBe(true);
+    expect(await bundleOf(page)).toBe(env.bundle);
+    await page.goBack();
+    await expect(composer).toHaveValue(HALF_WRITTEN);
+
+    // Reload again, and its confirmation: the second bundle's page.
+    await page.getByTestId("nav-health").click();
+    await reload.click();
+    await expect(ask).toBeVisible();
+    await page.getByTestId("reload-confirm").click();
+    await loadedInto(page, second.bundle);
+    expect(await sameWindow(page), "the page was loaded again").toBe(false);
+    await onTheSecondAlone(page, second);
+
+    // hera sends the message on once its hold is over, whatever page asked for it: the pane takes it.
+    await typedOnce(POSITRON, typed, "> " + MESSAGE);
+    // Settings was drawn once.
+    await takeSettingsReports(guard, browserName, 1);
+  });
+});

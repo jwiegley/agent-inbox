@@ -458,7 +458,7 @@ fixtures' option `pageWorker`, at the top of its file:
 `test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
 `e2e/spikes/s4-policy.spec.ts`, `e2e/look.spec.ts`, one test of which
 counts the worker's cache, `e2e/harness-app.spec.ts`, `e2e/install.spec.ts`,
-`e2e/offline.spec.ts` and `e2e/worker.spec.ts` do. The reason is WebKit's: it hands the requests
+`e2e/offline.spec.ts`, `e2e/update.spec.ts` and `e2e/worker.spec.ts` do. The reason is WebKit's: it hands the requests
 of a page that a worker controls to no `page.route`, as it did even while
 the worker listened for no fetch, so a refusal staged, a sample served or an
 answer held would silently not happen there. Under `block` Playwright answers the page's
@@ -890,9 +890,10 @@ was told to take over (`skipWaiting`) did so only once the active one was
 idle, some 30 s after the page's last request where the active worker had
 been started again meanwhile; and a reload of the one controlled page made
 in that time never ended, the load having been handed to the old worker as
-the browser stopped it. **The client's own Reload gives a takeover 5 s and
-then reloads** (`TAKEOVER_MS` of `src/ports.ts`), which is that case: the
-specs of updates are to show whether a tab's Reload can hang there.
+the browser stopped it. **The client's own Reload waits for the takeover
+before it reloads**, 5 s at the most (`TAKEOVER_MS` of `src/ports.ts`), and
+so does not make that load: the specs of updates hold it, and say what was
+seen of the case (below, "Updates with two bundles").
 
 *The worker as a test reads it* (`worker.ts`). `untilControlled(page)` waits
 for the registration's active worker and loads the page once more where no
@@ -1831,6 +1832,135 @@ What the tests found of the engines, of the page and of hera:
   card, no declared question standing, the served bundle and `web/dist` as
   they were, and the worker's profile with its worker, its cache and its
   settings as they found them.
+
+**Updates with two bundles** (`e2e/update.spec.ts`; the design's 9.3 and
+7.8, and section 11's two pages for updates; Review Focus 1 and 2). Six
+tests against the fixture fleet, five in the four projects and one in the
+two desktop projects, each on a device of its own whose page its service
+worker controls, with the second bundle of `e2e/support/bundle.ts` served in
+the first's place and the first served again at each test's end.
+`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/update.spec.ts
+--project=<name>` runs the file for one project, in about three minutes on
+a desktop project and two on a phone project. `e2e/worker.spec.ts` is the
+next file of a project's order, and its first test holds the served bundle
+and the worker's cache to the run's own: run after this file, it is the
+proof that the first bundle is served again.
+
+| Test | What it holds | Projects |
+|---|---|---|
+| `updateReadyShowsAndReloadTakesTheNewBundle` | with Settings in front, the second bundle served and the page's next sync: the freshness line has `data-update="ready"` and reads `Update ready`, Settings offers `Reload` (`settings-reload`), the second bundle's worker waits with its cache beside the first's, each whole, and the page was not loaded again. Health offers the same (`health-reload`); pressed, the button is drawn waiting from the tap, the worker that waited becomes the active one, and only then is the page loaded: the second bundle's, live, `data-update="current"`, no Reload offered, a worker in control and none waiting, and the one cache `inbox-<second>` | all four |
+| `aTabOnTheStreamsRootReloadsByItself` | on `/stream` with no sheet, no Undo on the strip and an empty outbox, with no click: the page is the second bundle's, loaded again at `/stream`, on the second bundle's worker and cache alone, and the record `reloaded` of the store `marks`, which it did not keep before, names the second bundle | all four |
+| `aNewBundleIsWhatTheNextNavigationLoads` | Review Focus 1. With the page put away, so that it hears nothing, and the second bundle served: `goto("/history")` is the first bundle's worker's to answer, and the page is the second bundle's at once, while that worker's cache stands whole and the index it keeps is the first bundle's. The second bundle's worker then installs and, at the page's next sync, takes over with no load of the page: the one cache is the second's | all four |
+| `theOtherTabKeepsItsDraftAndReadsUpdateReady` | section 11's two pages; Review Focus 2. Two pages of one profile: the first on Settings, the second with the Reply's sheet of `dev-menu`'s question open and `keep this draft` in it. The second bundle served, the first hears by its sync and the second by its stream alone, and neither is loaded again as the worker comes to wait. Reload in the first, drawn waiting from the tap: the first is the second bundle's. The second was not loaded again though its controller changed: its sheet is open with the draft, its line reads `Update ready`, and it is the first bundle's page. Then its own: the sheet cancelled, Settings, Reload; it is the second bundle's page, and the same item's Reply opens on `keep this draft` | all four |
+| `anAnswerWithinItsHoldKeepsTheTabFromReloading` | on `/stream` under a hold of 5 s: the digit 1 on the selected row of a poll declared for `dev-prose` answers A, and the strip reads `Answered A \u00B7 dev-prose` with Undo. The second bundle is served and heard inside the hold: its worker comes to wait while the strip still offers Undo, and the page is not loaded again. hera records the answer and the pane takes `> Keep`; the page is the page it was, the first bundle's, and reads `Update ready` | all four |
+| `reloadAsksBeforeItDropsAPositronDraft` | in `dev-positron`'s chat, opened from a declared question's menu, under a doubled hold of 10 s, with the update ready: a message is sent, and while hera holds it half of another is written. Reload in Health then shows `reload-ask` with `Reload and lose the Positron draft?` and `Reload`; Cancel closes it, the page is not loaded again and is the first bundle's, and the chat's composer, gone back to, holds the half-written text; Reload again asks again, and its confirmation loads the second bundle's page. The pane takes the message once its hold is over | desktop |
+
+What the tests found of hera, of the engines and of the page:
+
+- **A page that is live hears of the other bundle by itself.** hera's
+  `health` names the bundle it serves, and a stream sends a `health` frame
+  whenever that changes, at its next wake, 15 s at the latest (C2.4). So a
+  test that served the second bundle and then asked its page to sync would
+  now and then find that the page had heard already, and was on its way to
+  a load of its own. The bundle is therefore replaced while the page is put
+  away, hidden with its stream ended, as a phone lies in a pocket while the
+  build session rebuilds, and the page hears at the sync it makes when it is
+  shown (`servedWhileAway`). The second tab is the one page left open and
+  shown, with a sheet over it, and reads `Update ready` by its stream alone,
+  within 30 s.
+- **The client's own Reload does not hang, in either engine, because it
+  waits for the takeover** (the note that the harness left, above, "A second
+  bundle, served and taken back"). What was seen in Chromium, by the
+  DevTools' own worker events, with Playwright 1.64.1's headless shell: at
+  the worker's `skipWaiting` the old worker is stopped at once and made
+  redundant, the new one is `activating`, and it is `activated` one second
+  later, the engine's own wait before its `activate` event. The port
+  resolves at `activated` (`activateWaiting` of `src/ports.ts`), so the
+  page's `location.reload()` came a second after the tap, was answered by
+  the new worker, and the page stood on the second bundle within two
+  seconds: after the page had been left alone for 45 s as well, and with a
+  presence report of the tap's own on its way at the same moment. A load
+  made by hand in the same task as the message, with nothing awaited
+  (`postMessage` and then `location.reload()` in one `evaluate`), was handed
+  to the old worker and never ended: the page had no document for the 300 s
+  it was watched. The same load made 300 ms after the message waited for
+  the activation and ended in a second. So the hazard is a load in the very
+  instant the takeover is told, which the client never makes;
+  `updateReadyShowsAndReloadTakesTheNewBundle` holds the order in both
+  engines, the worker that waited `activated` before the page's own frame is
+  asked for again. With the port's wait taken out, planted in the sources
+  and removed again, that assertion failed in `chromium-desktop`: the page
+  was loaded before the worker had taken over (and that load happened to
+  end). A takeover that outlasts the port's 5 s is still followed by the
+  load, which no test stages: it would need the old worker kept busy for
+  5 s, and nothing the fixture fleet serves is that slow.
+- **A worker that waits is told to take over only by a page that hears.**
+  After the navigation of `aNewBundleIsWhatTheNextNavigationLoads` the page
+  is the second bundle's under the first bundle's worker, and the second's
+  installs a moment after the page's first sync and its stream's first
+  `health` frame, both of which found none waiting. It then waits until the
+  page next hears hera name its bundle, which is the next sync or the next
+  change of hera's health: the test makes that sync. Until then a load with
+  no network would be answered from the first bundle's cache, with the
+  first bundle's shell; with a network every load is the second's.
+- **A Positron chat's draft is held off its screen only while a message of
+  that chat is in its hold.** The plan's test reads: text in
+  `dev-positron`'s composer, then Reload. Reload stands in Health and in
+  Settings, which take the detail pane that the chat stands in, at every
+  width; and a chat's model, a Positron chat's draft with it, goes when its
+  screen does (`closeChat` of `src/core/app/session.ts`), unless a message
+  that the model sent is still in its hold. So as the app is built, a tab
+  that shows Reload holds a Positron chat's draft only inside that hold,
+  and the test stages exactly that: the hold doubled to 10 s through
+  Settings' own control, a message sent, the draft written, and both
+  Reloads pressed before the hold is over. Whether
+  a draft that John leaves on a chat's screen should survive his way to
+  Reload is the parity pass's question, with J47 (the words of a Positron
+  chat kept in memory once its screen has closed).
+- **The address's limit, which a worker's install spends.** hera gives one
+  address 300 requests a minute, with bursts of 60, and `paced` counts a
+  page's loads. A test of this file asks some forty requests more: a
+  worker's install, eleven of them, twice, and the loads its page makes by
+  itself. Run one after another at the engines' pace, three tests were
+  enough for hera to answer a sync 429 in `webkit-desktop`. Each test
+  therefore ends by letting the address earn them back, 8 s
+  (`EARNED_BACK_MS`).
+- **Two pages of one profile, brought back.** `backToFirstBundle` replaces
+  the page's registration, which a browser lets go of only once no page
+  uses it. So the test of the two tabs closes its second page first, and
+  brings the first back alone. A page is put away before it is
+  brought back, so that it does not hear of the first bundle and load
+  itself in the middle of the helper's own loads; and a page that showed
+  Settings is moved to Health first, where a load draws no select for
+  WebKit to report.
+- **Where a button is drawn waiting for less than a frame.** The Reload of
+  a tab with no worker waiting calls the reload in the same turn, and its
+  `aria-busy` stands for a moment that no poll would catch. The page tells
+  the test each word of it as it changes, through a function that the test
+  puts on the page's window and that a load keeps (`tellings`): for the
+  first tab the word `true` is what it tells first, before the worker's
+  states and the load; for the second it is told, in no fixed order with
+  the load.
+- **Each test was seen to fail for its reason**, in `chromium-desktop`, with
+  the change planted in the sources and taken out again. A watch that
+  reloads at each of its moments whatever the tab has to lose failed the
+  first, the fourth and the fifth test: the page was loaded again as the
+  worker came to wait. A worker that answers a navigation from its cache
+  first failed the third: the page was the first bundle's. A Reload that
+  never asks failed the sixth at `reload-ask`. A port that does not wait
+  for the takeover failed the first at the order of the takeover and the
+  load. The second test passed under the first three, and was not run
+  under the fourth.
+- **What the file types and leaves, in a project.** Typed operations: one
+  in a phone project, `> Keep` in `dev-prose`'s pane, the answer of the
+  hold's test, awaited by `typedOnce`; two in a desktop project, that
+  answer and the message to `dev-positron`, typed into its pane once its
+  hold is over, which closes that session's declared question as answered
+  by John's own words. Six devices paired in a desktop project and five in
+  a phone project, each revoked with its profile; the worker's own profile
+  is not used. It leaves `dev-menu`'s menu open, as it asked for it, with
+  nothing answered, no declared question standing, `dev-positron` at its
+  prompt, and the first bundle served, `web/dist` never touched.
 
 **The digest, judged by the gateway** (`e2e/digest.spec.ts`,
 `e2e/zz-steward.spec.ts`; the design's 7.6). hera computes its own digest of
