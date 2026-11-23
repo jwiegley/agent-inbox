@@ -1456,6 +1456,31 @@ describe("the watch of the pairing in force (5.5)", () => {
     expect(syncs()).toEqual([FIRST_SYNC, SECOND_SYNC, SECOND_SYNC]);
   });
 
+  // The engine and the watch joined on the healthy path of an audit longer
+  // than a page, which every newly paired browser on a hera with more than
+  // 1,000 audit records takes at its first sync (the fix wave's X5; the
+  // pre-flight's F6): each page is asked with the checkpoint that the check
+  // of the page before it verified. That holds only while the watch is
+  // handed a change inside the engine's `onChange`, so that its `auditAfter`
+  // waits for that change's check: handed it on the session's chain instead,
+  // the engine reads a checkpoint that did not move and ends the sync in its
+  // delay (AuditStalled), `backoff` from the first open.
+  it("aHealthyAuditOfSeveralPagesIsVerifiedPageByPage", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const records = await chain(1, 7);
+    const times = ["2026-11-07T22:20:01.000Z", "2026-11-07T22:20:02.000Z", "2026-11-07T22:20:03.000Z"];
+    heraServes(() => records, 3, (n) => times[n - 1] ?? "2026-11-07T22:21:00.000Z");
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.syncState.get().name, syncs()]).toEqual(["live",
+      [FIRST_SYNC, "/v1/sync?after=1001&limit=500&audit_after=3&build=" + BUNDLE, "/v1/sync?after=1001&limit=500&audit_after=6&build=" + BUNDLE]]);
+    expect([app.alarms.get(), faults, streams.length]).toEqual([[], [], 1]);
+    // The checkpoint at the audit's head, and the verified time hera's on the page that reached it, the last.
+    const state = new SecurityState(db);
+    expect([await state.checkpoint(), await state.verifiedAtMs(), await state.floor()]).toEqual([{ seq: 7, hash: records[6]!.hash }, parseWireTime(times[2]!), 7]);
+  });
+
   // AS BUILT, NOT AS WANTED (the fix wave's X3; S3 and S8 are John's to
   // decide): whichever option he takes turns this test's last expectation.
   //
