@@ -58,7 +58,8 @@
 // - unsent, or dropped because the pairing ended: nothing is kept, no line
 //   is shown, and no read follows it.
 // A search's page is read the same way, by `searchLine` (search.ts), into
-// the search's own state. None is asked again by itself: a first page that
+// the search's own state, but for a call that was never sent: a search
+// ends with `Search failed.` then, having no other end to draw. None is asked again by itself: a first page that
 // did not come is asked for when John types its words again, and a later
 // one at the next `more()`.
 //
@@ -82,7 +83,7 @@ import { RowStillness } from "../stream/stillness";
 import type { PlacedRow, RowPress } from "../stream/stillness";
 import type { Health } from "../wire/health";
 import type { HistoryResponse } from "../wire/history";
-import { withheldForm } from "../wire/item";
+import { keptForm } from "../wire/item";
 import type { Item } from "../wire/item";
 import { isHerasOwn } from "../wire/refusal";
 import { parseWireTime } from "../wire/time";
@@ -273,14 +274,16 @@ export class HistoryModel {
   // joins the held items at once, with no read, a Positron item in its
   // withheld form (C1.6); any other leaves them, as an item marked unread
   // does, and one in the stream that was never held changes nothing. A
-  // snapshot older than the one held is passed over.
+  // snapshot older than the one held is passed over. A search's results
+  // follow in their own way (`HistorySearch.departed`): a row of a search
+  // whose item is back in its run goes, as the pages' row does.
   departed(snapshots: readonly Item[]): void {
-    let changed = false, joined = false;
+    let changed = this.#search?.departed(snapshots) ?? false, joined = false;
     for (const snapshot of snapshots) {
       const held = this.#held.get(snapshot.id);
       if (held !== undefined && snapshot.rev < held.rev) continue;
       if (snapshot.stream === null && snapshot.reason !== null) {
-        this.#held.set(snapshot.id, snapshot.positron && !snapshot.withheld ? withheldForm(snapshot) : snapshot);
+        this.#held.set(snapshot.id, keptForm(snapshot));
         changed = joined = true;
         continue;
       }
@@ -557,15 +560,17 @@ export class HistoryModel {
   }
 
   // Keeps `page`, the page after `cursor`: its items by id, the greater
-  // `rev` of each, but none that left the held items at that `rev` or a
-  // later one while the page was on its way; the count of what could not be
-  // read, begun anew at a first page; and how far the pages now reach. It
-  // answers the cursor to go on with, as `#readPage` describes it.
+  // `rev` of each, each in the form a list keeps (`keptForm`: a Positron
+  // item never with its text, whatever the page spelt), but none that left
+  // the held items at that `rev` or a later one while the page was on its
+  // way; the count of what could not be read, begun anew at a first page;
+  // and how far the pages now reach. It answers the cursor to go on with, as
+  // `#readPage` describes it.
   #keep(page: HistoryResponse, cursor: string | null): string | null {
     const readable = page.items.filter((item): item is Item => item !== null);
     for (const item of readable) {
       const held = this.#held.get(item.id), leftAt = this.#left.get(item.id);
-      if ((held === undefined || item.rev >= held.rev) && (leftAt === undefined || item.rev > leftAt)) this.#held.set(item.id, item);
+      if ((held === undefined || item.rev >= held.rev) && (leftAt === undefined || item.rev > leftAt)) this.#held.set(item.id, keptForm(item));
     }
     this.#unreadable = (cursor === null ? 0 : this.#unreadable) + page.items.length - readable.length;
     this.#next = page.next_cursor;
@@ -650,8 +655,10 @@ export class HistoryModel {
   // page, or the line that says why there is none. A reply is kept only in
   // the epoch its call began in; a first page's only while no later ask for
   // a first page is out, so that an ask that is lost late takes nothing
-  // away that the same words, asked again, have found since; and of a call
-  // that was never sent, or whose pairing has ended, nothing is shown.
+  // away that the same words, asked again, have found since; a call that
+  // was never sent ends with the search's own line, as any page that did
+  // not come (`searchLine`); and of one whose pairing has ended nothing is
+  // shown.
   // Whatever came, the page asked for again is on its way no longer. It
   // never rejects: a fault is handed on.
   async #askSearch(query: string, cursor: string | null, again: HistorySearch | null = null): Promise<void> {

@@ -17,13 +17,23 @@
 // (`searchLine`); and a later page that did not come leaves the pages before
 // it and says so in the results' `pageLine`.
 //
+// Two rules here are the web's own beside the carried state (the fix wave's
+// X10). The results follow the stream while they are shown (`departed`): a
+// result whose item is back in the stream leaves, and one that left it again
+// is replaced by the newer snapshot. And a search whose call was never sent
+// ends with `Search failed.`, where the Swift shows nothing: a search has no
+// other end to draw (`searchLine`). Every item kept is in the form a list
+// keeps (`keptForm`): a Positron item never with its text (C1.6).
+//
 // Nothing here is kept, and nothing asks: the history is memory only (the
 // design, 7.3), the words John typed live in the state and in the signed
 // request's query alone, and the call is the model's to make. A call is
 // given no signal, so a search John has typed past is let end, and its
 // answer changes nothing, being another query's.
 import type { CallResult } from "../item/answerFlow";
+import * as L from "../lines";
 import type { HistoryResponse } from "../wire/history";
+import { keptForm } from "../wire/item";
 import type { Item } from "../wire/item";
 import { isHerasOwn } from "../wire/refusal";
 
@@ -56,7 +66,7 @@ export interface SearchResults {
 export type SearchPhase = { type: "asking" } | { type: "found"; results: SearchResults } | { type: "failed"; line: string };
 
 // The state of the search of one query. Its phase changes through `took`,
-// `missed` and `askForNextPage` alone.
+// `missed`, `askForNextPage` and `departed` alone.
 export class HistorySearch {
   // The query the state is of, as `trimmedQuery` gives it.
   readonly query: string;
@@ -79,10 +89,11 @@ export class HistorySearch {
   // come also ends the line of one that did not: two requests for one cursor
   // can be out together, and the one that came is the answer, whichever of
   // the two was told first. The items of the page that cannot be read are
-  // counted, not dropped unseen.
+  // counted, not dropped unseen, and each readable one is kept in the form a
+  // list keeps (`keptForm`).
   took(page: HistoryResponse, query: string, cursor: string | null): void {
     if (query !== this.query) return;
-    const items = page.items.filter((item): item is Item => item !== null);
+    const items = page.items.filter((item): item is Item => item !== null).map(keptForm);
     const unreadable = page.items.length - items.length;
     if (cursor === null) {
       this.#phase = { type: "found", results: { items, unreadable, next: page.next_cursor, paging: false, pageLine: null } };
@@ -107,6 +118,31 @@ export class HistorySearch {
     }
     const waiting = this.#waitingAt(cursor);
     if (waiting !== null) this.#phase = { type: "found", results: { ...waiting, paging: false, pageLine: line } };
+  }
+
+  // Each change's snapshots, as the model's `departed` is handed them, for
+  // the results found so far. A snapshot of an item that a result carries,
+  // whose `rev` is not below that result's: one out of the stream that
+  // carries a reason takes the result's place, where it stood, in the form a
+  // list keeps; any other leaves the results, the item being back in the
+  // stream, as one marked unread is. It makes new results, so that those a
+  // reader holds are never changed, and says whether anything changed.
+  // Nothing while the search is asked for or failed: there are no results.
+  departed(snapshots: readonly Item[]): boolean {
+    const phase = this.#phase;
+    if (phase.type !== "found") return false;
+    let items: (Item | null)[] | null = null;
+    for (const snapshot of snapshots) {
+      const from: readonly (Item | null)[] = items ?? phase.results.items;
+      const places = from.flatMap((item, at) => (item !== null && item.id === snapshot.id && snapshot.rev >= item.rev ? [at] : []));
+      if (places.length === 0) continue;
+      const left = snapshot.stream === null && snapshot.reason !== null;
+      items = [...from];
+      for (const at of places) items[at] = left ? keptForm(snapshot) : null;
+    }
+    if (items === null) return false;
+    this.#phase = { type: "found", results: { ...phase.results, items: items.filter((item): item is Item => item !== null) } };
+    return true;
   }
 
   // The cursor of the page to ask for next, and the page is marked as on its
@@ -163,9 +199,15 @@ export function hasNothing(results: SearchResults): boolean {
 // - hera's own refusal: its `error.reason`, as it stands (C0.6);
 // - a refusal that is not hera's own, no answer at all, and an answer this
 //   build cannot read: the connection's line, which `offlineLine` gives;
-// - a call that was never sent, and one whose pairing has ended: null. They
-//   end nothing and show nothing, and no further page is asked for.
+// - a call that was never sent, because it could not be built or sent, as
+//   for a query that the request's target refuses: `Search failed.` Every
+//   other call of the client shows no line for it (the pre-flight's F3);
+//   the search is the one exception (the fix wave's X10), since it has no
+//   other end to draw and would stand as being asked for, for ever;
+// - a call whose pairing has ended: null. It ends nothing and shows
+//   nothing, and no further page is asked for.
 export function searchLine(reply: Exclude<CallResult<unknown>, { type: "accepted" }>, offlineLine: () => string): string | null {
-  if (reply.type === "unsent" || reply.type === "dropped") return null;
+  if (reply.type === "dropped") return null;
+  if (reply.type === "unsent") return L.searchFailed;
   return reply.type === "refused" && isHerasOwn(reply.refusal) ? reply.refusal.error.reason : offlineLine();
 }

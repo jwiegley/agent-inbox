@@ -25,7 +25,9 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { HISTORY_PAGE, HISTORY_PAGES_AT_ONCE, HISTORY_REREAD_MS, HistoryModel, HistoryRows, historyPlaces } from "../../../src/core/history/model";
 import type { HistoryView } from "../../../src/core/history/model";
+import { historyActions } from "../../../src/core/history/days";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
+import * as L from "../../../src/core/lines";
 import { GatewayClient } from "../../../src/core/net/client";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
@@ -100,8 +102,9 @@ interface Bench {
   flow: AnswerFlow;
   timing: TimingLog;
   model: HistoryModel;
-  // What the model reads at each call: whether hera is heard, the health, and whether the page may show text.
-  knobs: { offline: boolean; health: Health | null; mayRead: boolean };
+  // What the model reads at each call: whether hera is heard, the health, and whether the page may show text; and
+  // `unsent`, while which every call of the model's ends as one that was never sent, with nothing asked of hera.
+  knobs: { offline: boolean; health: Health | null; mayRead: boolean; unsent: boolean };
   // What the model handed to `onFault`.
   faults: unknown[];
 }
@@ -111,7 +114,7 @@ interface Bench {
 // Angeles, hera heard and no health. The model's sleep is the clock's.
 async function bench(): Promise<Bench> {
   const f = new ScriptedFetch(), clock = new TestClock(T0), db = await openDb(new IDBFactory());
-  const knobs: Bench["knobs"] = { offline: false, health: null, mayRead: true }, faults: unknown[] = [];
+  const knobs: Bench["knobs"] = { offline: false, health: null, mayRead: true, unsent: false }, faults: unknown[] = [];
   const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
@@ -119,7 +122,7 @@ async function bench(): Promise<Bench> {
     offline: () => knobs.offline, now: clock.now, timeZone: LA, deviceId: DEVICE });
   await flow.start();
   const timing = new TimingLog(db, clock.now);
-  const model = new HistoryModel({ call: (endpoint) => flow.call(endpoint), flow, timing, corrected: async (itemId) => { await timing.corrected(itemId); },
+  const model = new HistoryModel({ call: (endpoint) => (knobs.unsent ? Promise.resolve({ type: "unsent" }) : flow.call(endpoint)), flow, timing, corrected: async (itemId) => { await timing.corrected(itemId); },
     health: () => knobs.health, offline: () => knobs.offline, mayRead: () => knobs.mayRead, offlineLine: () => OFFLINE_LINE, now: clock.now, sleep: clock.sleep,
     timeZone: LA,
     onFault: (error) => { faults.push(error); } });
@@ -227,6 +230,80 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     expect(ids(b)).not.toContain("page:8899aabbccddeeff0011223344556677");
     expect(ids(b)).toEqual(["qna:00000000000f", ANSWERED, DECISION]);
     expect(b.f.requests.length).toBe(before);
+  });
+
+  // The fix wave's X10 (m5): Mark unread's snapshot puts the item back in
+  // its run, and a search that listed it follows, as the pages do: the row
+  // goes, and with it the Mark unread that a second press would have sent.
+  it("aSearchsRowLeavesWhenItsItemRejoinsTheStream", async () => {
+    const b = await shown();
+    b.f.on("GET", HISTORY, page([raw("history-read"), raw("history-decision")], null));
+    b.model.typed("director");
+    await b.clock.advance(400);
+    // Each row with whether it offers Mark unread.
+    const offers = (): [string, boolean][] => view(b).days.flatMap((day) => day.items.map((item): [string, boolean] => [item.id,
+      historyActions(item).some((action) => action.type === "markUnread")]));
+    expect(offers()).toEqual([[DECISION, false], [READ, true]]);
+    const before = b.f.requests.length;
+    b.model.departed([{ ...sample("history-read"), stream: "rest", state: "open", reason: null }]);
+    expect([offers(), view(b).search?.type, b.f.requests.length - before]).toEqual([[[DECISION, false]], "found", 0]);
+    // The pages follow as they did: with the search ended the item is not listed either.
+    b.model.typed("");
+    expect(ids(b)).toEqual([ANSWERED, DECISION]);
+    // A snapshot that changes no result of the search and no held item publishes nothing.
+    b.model.typed("director");
+    await b.clock.advance(400);
+    const drawn = view(b);
+    b.model.departed([{ ...sample("history-noise"), stream: "rest", state: "open", reason: null }, { ...sample("history-decision"), rev: 1 }]);
+    expect(view(b)).toBe(drawn);
+  });
+
+  // The fix wave's X10 (m8): a search whose call was never sent, as for a
+  // query that the request's target refuses, used to stand `asking` for
+  // ever. It ends with the search's own line, `Search failed.`
+  it("aSearchThatWasNeverSentEndsWithItsLine", async () => {
+    const b = await shown();
+    // Half of a surrogate pair has no UTF-8: the request is not built, and nothing is sent.
+    b.model.typed("ze\uD83D");
+    await b.clock.advance(400);
+    expect([view(b).search, view(b).loading, searches(b)]).toEqual([{ type: "failed", line: L.searchFailed }, false, []]);
+    expect(L.searchFailed).toBe("Search failed.");
+    // A later page that was never sent: the pages before it stay, under the line in the page's place, and nothing is on its way.
+    b.f.on("GET", HISTORY, page([raw("history-decision")], "s1"));
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    b.knobs.unsent = true;
+    await b.model.more();
+    const failed = view(b).search;
+    expect(failed?.type === "found" && [failed.results.pageLine, failed.results.paging, failed.results.next]).toEqual([L.searchFailed, false, "s1"]);
+    expect([view(b).loading, view(b).hasMore, ids(b), searches(b)]).toEqual([false, true, [DECISION], ["q=zeb&limit=200"]]);
+    // A further `more()` asks for that page again.
+    b.knobs.unsent = false;
+    b.f.on("GET", HISTORY, page([raw("history-noise")], null));
+    await b.model.more();
+    const came = view(b).search;
+    expect(came?.type === "found" && [came.results.pageLine, came.results.paging]).toEqual([null, false]);
+    expect([searches(b), view(b).loading, view(b).hasMore]).toEqual([["q=zeb&limit=200", "q=zeb&limit=200&cursor=s1"], false, false]);
+  });
+
+  // The fix wave's X10 (m10, m46): C1.6 on each of the three ways an item
+  // enters the model. hera serves withheld snapshots in a page of the
+  // history and of a search; one that came with a Positron item's text all
+  // the same is kept in its withheld form, as what leaves the stream is.
+  it("aPositronItemOfAPageOrOfASearchIsKeptInItsWithheldForm", async () => {
+    const withText = (id: string): Record<string, unknown> => ({ ...rawLeft(id, "answered", T0 - 1000), positron: true, withheld: false });
+    const b = await bench();
+    script(b.f, { "limit=100": page([withText("qna:00000000000a"), raw("history-read")], null),
+      "q=zeb&limit=200": page([withText("qna:00000000000b")], "s1"),
+      "q=zeb&limit=200&cursor=s1": page([withText("qna:00000000000c")], null) });
+    await b.model.show();
+    const shape = (): unknown[] => view(b).days.flatMap((day) => day.items.map((item) => [item.id, item.withheld, item.asker.title, item.ask, item.options]));
+    expect(shape()).toEqual([["qna:00000000000a", true, null, null, null], [READ, false, "director", sample("history-read").ask, []]]);
+    b.model.typed("zeb");
+    await b.clock.advance(400);
+    await b.model.more();
+    // Two items of one moment, the greater id first.
+    expect(shape()).toEqual([["qna:00000000000c", true, null, null, null], ["qna:00000000000b", true, null, null, null]]);
   });
 
   it("aSearchWaitsFourHundredMillisecondsAndAsksOnlyTheLastText", async () => {

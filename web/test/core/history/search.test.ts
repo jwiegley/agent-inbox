@@ -253,11 +253,50 @@ describe("HistorySearchTests.swift", () => {
     expect(searchLine({ type: "unreadable" }, synced)).toBe("Offline \u00B7 last synced 14:02");
     expect(searchLine({ type: "refused", status: 502, refusal: unreadableRefusal(502) }, synced)).toBe("Offline \u00B7 last synced 14:02");
     expect(asked).toBe(3);
-    // A pairing that has ended and a call that was never sent end nothing: no line, and the connection's is not asked for.
+    // A pairing that has ended ends nothing: no line, and the connection's is not asked for.
     expect(searchLine({ type: "dropped" }, synced)).toBeNull();
-    expect(searchLine({ type: "unsent" }, synced)).toBeNull();
-    expect(searchLine({ type: "unsent", cause: "journal" }, synced)).toBeNull();
+    // A call that was never sent, as for a query the request's target refuses, ends the search with the search's own line
+    // (the fix wave's X10: an exception to F3 for a search alone, which has no other end to draw; the Swift gives no line).
+    expect(searchLine({ type: "unsent" }, synced)).toBe("Search failed.");
+    expect(searchLine({ type: "unsent", cause: "journal" }, synced)).toBe(L.searchFailed);
     expect(asked).toBe(3);
+  });
+
+  // The fix wave's X10 (m5), the web's own beside the carried state: a
+  // search's results follow what leaves or rejoins the stream while they
+  // are shown, as the pages' items do.
+  it("aResultFollowsWhatLeavesOrRejoinsTheStream", () => {
+    const left = (item: Item, rev: number): Item => ({ ...structuredClone(item), rev, stream: null, state: "marked_read",
+      reason: { code: "marked_read", text: "Marked read", at: "2026-11-07T22:20:06.000Z" } });
+    const found = [left(one(0), 5), left(one(1), 5), left(one(2), 5)];
+    const search = new HistorySearch("ares");
+    // Asked for, or failed: there is nothing to follow.
+    expect(search.departed([{ ...one(0), rev: 9 }])).toBe(false);
+    search.missed("Not allowed.", "ares", null);
+    expect([search.departed([{ ...one(0), rev: 9 }]), search.phase]).toEqual([false, failed("Not allowed.")]);
+    search.took(page(found, 2, "c1"), "ares", null);
+    const before = results(search), held = [...before.items];
+    // An older snapshot, and one of an item no result carries, change nothing.
+    expect(search.departed([{ ...one(0), rev: 4 }, { ...one(3), rev: 9 }])).toBe(false);
+    expect(results(search)).toBe(before);
+    // Back in the stream, at the result's own `rev` or a later one: the result leaves.
+    expect(search.departed([{ ...one(0), rev: 5 }])).toBe(true);
+    expect(ids(results(search))).toEqual([one(1).id, one(2).id]);
+    // Out of the stream again with a reason: it takes the result's place, where the result stood.
+    const newer = { ...left(one(2), 6), state: "answered", reason: { code: "answered", text: "Answered 1", at: "2026-11-07T22:20:09.000Z" } };
+    expect(search.departed([newer])).toBe(true);
+    expect(results(search).items.map((item) => [item.id, item.rev, item.reason?.code])).toEqual([[one(1).id, 5, "marked_read"], [one(2).id, 6, "answered"]]);
+    // A Positron item that comes with its text is kept in its withheld form (C1.6).
+    const positron = { ...left(one(1), 7), positron: true, withheld: false };
+    expect(search.departed([positron])).toBe(true);
+    const kept = results(search).items[0]!;
+    expect([kept.id, kept.rev, kept.withheld, kept.asker.title, kept.ask]).toEqual([one(1).id, 7, true, null, null]);
+    // The rest of the results stands as it stood, and the results a reader held were never changed.
+    expect([results(search).unreadable, results(search).next, results(search).paging, results(search).pageLine]).toEqual([2, "c1", false, null]);
+    expect([before.items, before.items.length, before.items[0]]).toEqual([held, 3, found[0]]);
+    // A snapshot of another kind than these two, in the stream with no reason, of a result that stands: it leaves too.
+    expect(search.departed([{ ...one(2), rev: 6 }])).toBe(true);
+    expect(ids(results(search))).toEqual([one(1).id]);
   });
 
   // Its words

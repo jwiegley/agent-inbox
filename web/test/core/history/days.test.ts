@@ -344,6 +344,30 @@ describe("HistoryContractTests.swift", () => {
       });
       expect(historyActions(one), state + ", reason " + code).toEqual(actions);
     }
+    // The fix wave's X10 (m9): the undo is offered only for a decision and a steward that the call can be built for
+    // (`undoDecision` of net/endpoints.ts throws for any other): none is drawn that could never be sent.
+    const led: [string, string, HistoryAction[]][] = [
+      ["D-3", "nix-steward", [undo("nix-steward", "D-3")]],
+      ["D-999999", "a-steward", [undo("a-steward", "D-999999")]],
+      ["D-0", "nix-steward", []],
+      ["D-03", "nix-steward", []],
+      ["D-1234567", "nix-steward", []],
+      ["d-3", "nix-steward", []],
+      ["3", "nix-steward", []],
+      ["", "nix-steward", []],
+      ["D-3", "nix", []],
+      ["D-3", "Nix-steward", []],
+      ["D-3", "nix steward", []],
+      ["D-3", "-steward", []],
+      ["D-3", "", []],
+    ];
+    for (const [decision, steward, actions] of led) {
+      const one = left("answered", LEFT_AT, 1, (made) => {
+        answerOf(made).decision = decision;
+        made.asker.steward = steward;
+      });
+      expect(historyActions(one), decision + " of " + steward).toEqual(actions);
+    }
   });
 
   // M7: the history offers Chat only where the item's Chat opens a chat, so that it never places a held Chat on a menu or

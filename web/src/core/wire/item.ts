@@ -532,6 +532,15 @@ export function hasUnknownValues(item: Item): boolean {
 // words stay, among them risk.level, state, stream, the marks, the
 // fingerprint, the digest and the tag. The result is a copy that shares
 // nothing with `item`, which is left as it was.
+// The form in which a list keeps an item it was handed and did not fetch
+// whole for John to read: a Positron item that came with its text, in its
+// withheld form, as a copy; any other, as it is. hera serves a Positron
+// item withheld wherever it serves a list, so this changes nothing of what
+// she sends today: it is the client's own side of C1.6, failing closed.
+export function keptForm(item: Item): Item {
+  return item.positron && !item.withheld ? withheldForm(item) : item;
+}
+
 export function withheldForm(item: Item): Item {
   const copy = structuredClone(item);
   copy.withheld = true;

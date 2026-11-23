@@ -1203,7 +1203,9 @@ export function confirmUndoDecision(decision: string): string {
 // Lines.swift. What the search shows when hera has no hit for what John typed.
 export const searchFoundNothing = "Nothing found.";
 
-// Lines.swift. What the search shows when it could not be done and hera gave no line of its own.
+// Lines.swift. What the search shows when it could not be done and hera gave
+// no line of its own: here, for a search whose call was never sent
+// (`searchLine` of history/search.ts).
 export const searchFailed = "Search failed.";
 
 // C10.1; Lines.swift. The day's reconciliation of Discord pages against the app's items, from the three numbers of C10.1's `reconciliation` that it shows.

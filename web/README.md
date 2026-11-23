@@ -4596,11 +4596,21 @@ moment by id, the greater first, as hera pages them. The day's line (`Today:
 start, with the median of what the device's own log says today's answers took.
 The search asks hera 400 ms after the last character typed, shows only what
 hera answered to the words now in the field, and is not cancelled on the wire:
-an answer to words John has typed past is dropped. Recently Answered keeps
+an answer to words John has typed past is dropped. A search's rows follow the
+stream as the pages' do: a hit whose item is back in its run, as after Mark
+unread, leaves the results, and one that left the stream again is replaced by
+the newer snapshot. A search whose call was never sent, as for pasted words
+that cannot be put into a request, ends with `Search failed.` (the one call
+of the client that shows a line for that, since a search has no other end to
+draw). Recently Answered keeps
 John's own answers. A row offers what its item's state gives it: Mark unread
 on an item marked read; Chat where the item's Chat opens a chat; and `Undo
-D-n` on an answer that led to a steward's decision, which goes only after the
-page's one confirmation, `Confirm: undo decision D-n.` Mark unread and the
+D-n` on an answer that led to a steward's decision, where the decision and
+the steward's name are in the form the call is built for, which goes only
+after the page's one confirmation, `Confirm: undo decision D-n.` Every item
+the History keeps, of a page, of a search and of what left the stream, is
+kept in the form a list keeps: a Positron item never with its text, whatever
+came (C1.6; `keptForm`). Mark unread and the
 undo are held, undone and settled through the answer flow, as every other
 write is, and their buttons take nothing for the list's settle time after the
 rows moved. The list takes J, K, Return and O at every width.

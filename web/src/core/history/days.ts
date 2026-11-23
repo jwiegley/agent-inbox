@@ -13,6 +13,7 @@
 // plain functions of the items handed in.
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
+import { isDecision, isStewardName } from "../wire/ids";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
 
@@ -204,14 +205,17 @@ export function todayLine(items: readonly Item[], answerDurationsMs: readonly nu
 // What each item offers
 
 // What the history offers on `item`, by its `state` (S5.4, C1.4):
-// - `marked_read`, with reason `marked_read` or `noise`: Mark unread, which
-//   hera takes only for such an item;
+// - `marked_read`, whatever its reason: Mark unread, which hera takes only
+//   for an item in that state;
 // - `answered`: Chat, to send a correction, where the item's Chat opens a
 //   chat (`chatAction` is `openChat` or `ownChat`), as the stream's row
 //   offers it, never a held Chat on a menu or a dialog that is gone and never
 //   No, then chat; and then, when the answer led to a steward's decision
-//   (`answer.decision` and `asker.steward` are both set), `D-n undo`, which
-//   goes after `undoConfirmation`;
+//   (`answer.decision` and `asker.steward` are both set, and each is in the
+//   form its call can be built for, `isDecision` and `isStewardName`: hera's
+//   `decision` is kept as any string, and `undoDecision` of net/endpoints.ts
+//   throws for another, so that an undo drawn for one could never be sent),
+//   `D-n undo`, which goes after `undoConfirmation`;
 // - any other state: nothing. A `cleared` notice resolved itself and C1.4
 //   gives it no way back to open; a state this build does not know is not
 //   guessed at.
@@ -221,7 +225,7 @@ export function historyActions(item: Item): HistoryAction[] {
   const chat = chatAction(item);
   const actions: HistoryAction[] = chat === "openChat" || chat === "ownChat" ? [{ type: "chat" }] : [];
   const steward = item.asker.steward, decision = item.answer?.decision ?? null;
-  if (steward !== null && decision !== null) actions.push({ type: "undoDecision", steward, decision });
+  if (steward !== null && decision !== null && isStewardName(steward) && isDecision(decision)) actions.push({ type: "undoDecision", steward, decision });
   return actions;
 }
 
