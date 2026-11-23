@@ -513,17 +513,22 @@ export class InboxApp {
     }
     const client = this.#clientFor({ deviceId: key.deviceId, privateKey: key.privateKey, point: key.point }, true);
     // Whether this session has rejected a change, or a listener of its
-    // answer flow's cells, or of the watch's alarms, has thrown. What the
+    // answer flow's cells, or of the watch's alarms, has thrown; or the
+    // store has refused the watch a check, an acknowledgement or its start,
+    // which the watch hands on too (the mid-stream ruling M3). What the
     // change brought is then missing from its memory until a reload, though
-    // the cache holds it, and what the listener was to draw, an alarm among
-    // it, is not drawn, so from then on the app's connection carries the
+    // the cache holds it, what the listener was to draw, an alarm among it,
+    // is not drawn, and what the refused check had found is not kept and
+    // not shown, so from then on the app's connection carries the
     // `internal` fault, whose line tells John to reload, whatever the
     // engine's own connection says: the engine knows nothing of the
-    // session's fault, and its next word would clear it. It stands while
-    // this pairing is in force.
+    // session's fault, and its next word would clear it. It stands for as
+    // long as this pairing is in force.
     let faulted = false;
     const told = (connection: Connection): Connection => (faulted && connection.fault !== "internal" ? { ...connection, fault: "internal" } : connection);
-    // A fault of the session's, or of a listener of the alarms: told, and shown on the app's connection while the session is the one in force.
+    // A fault of the session's, of a listener of the alarms, or of the
+    // watch's own work that the store refused: told, and shown on the app's
+    // connection while the session is the one in force.
     const sessionFault = (error: unknown): void => {
       faulted = true;
       this.#sessionFault(error, () => {

@@ -39,7 +39,9 @@ let db: IDBDatabase;
 let state: SecurityState;
 let journal: Journal;
 let clock: TestClock;
-// What a listener of the watch's cell threw, as the watch handed it on.
+// What the watch handed to `onFault`: since the mid-stream ruling M3, what a
+// check, an acknowledgement or the start threw or rejected with, the store
+// having refused it, and what a listener of the watch's cell threw.
 let faults: unknown[];
 let watch: SecurityWatch;
 
