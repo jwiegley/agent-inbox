@@ -6,10 +6,12 @@
 // the signed request's query and nowhere else, and whose characters are
 // signed as they are sent; Mark unread, held with its Undo; Recently
 // Answered; a row that opens its item by its tag; the question asked before a
-// steward's decision is undone; and the rows that stay while hera cannot be
-// heard. The undo that hera takes, and types to the steward, is the last
-// test of e2e/zz-steward.spec.ts, behind the one answer the fleet's steward
-// question is given (the pre-flight ruling F21).
+// steward's decision is undone; the rows that stay while hera cannot be
+// heard, under the connection's line, which follows the connection at once;
+// and the line of a History that was hidden and is shown again with hera out
+// of reach, which has no row to show. The undo that hera takes, and types to
+// the steward, is the last test of e2e/zz-steward.spec.ts, behind the one
+// answer the fleet's steward question is given (the pre-flight ruling F21).
 //
 // The history is hera's, and the same for every device, so each test makes
 // what it reads: a poll declared for dev-prose and answered, a notice of
@@ -41,8 +43,8 @@ import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, openForm, typedIn } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, dump, goOnline, HOLD_S, letPass, member, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, stopClock, takeCutLines, waitedOut,
-  WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, dump, goOffline, goOnline, HOLD_S, letPass, member, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, stopClock, takeCutLines,
+  waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -54,6 +56,7 @@ const MARKED_UNREAD = "Marked unread \u00B7 " + LIMITED;
 const MARK_UNREAD = "Mark unread";
 const NOTHING_FOUND = "Nothing found.";
 const NO_SUCH_DECISION = "No such decision.";
+const NOTHING_TO_SHOW = "Nothing to show while hera is unreachable";
 // The day's line (S5.4): the median's parenthesis stands only while the device's own log holds an answer of today's.
 const TODAY_LINE = /^Today: \d+ handled \u00B7 \d+ answered( \(median \d+\.\d s\))? \u00B7 \d+ elsewhere \u00B7 \d+ read$/;
 const TODAY = "Today";
@@ -89,8 +92,6 @@ const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
 const AFTER_HOLD_MS = 8_000;
 // How long the test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 2_000;
-// A minute of the clock: the History composes its lines anew at the first tick of each (`tick` of src/core/app/session.ts).
-const MINUTE_MS = 60_000;
 // Every call of a browser to hera, the sync and the stream among them, and what each meets while hera is lost:
 // what a device without a network has (`goOffline` of support/page.ts, which hides the page besides).
 const CALLS = "**/v1/**";
@@ -550,20 +551,71 @@ test("offlineItKeepsItsRowsAndSaysSo", async ({ fresh, guard }, info) => {
     try {
       await page.clock.fastForward(STREAM_IDLE_MS);
       await expect(page.getByTestId("freshness")).toHaveText(/^Offline/, { timeout: LIVE_WAIT_MS });
-      // The History composes its lines anew at the first tick of each minute of the clock, and at no change of
-      // the connection: a minute on, the rows stand under the connection's line, and no page was asked for.
-      await page.clock.fastForward(MINUTE_MS);
-      await expect(line).toHaveText(/^Offline/);
+      // The History's own line follows the connection at once, with no tick of a minute between: the page's clock
+      // is stopped as soon as the freshness line reads Offline, so that no minute begins while the line is looked
+      // for (the History composes its lines anew at the first tick of each, `tick` of src/core/app/session.ts, and
+      // with the clock running one would fall inside the wait in one run of three). The rows stand under the
+      // connection's line, and no page was asked for.
+      await stopClock(page);
+      await expect(line).toHaveText(/^Offline/, { timeout: ACT_WAIT_MS });
       expect(await drawn(page), "the rows of the History, as before hera was lost").toEqual(rows);
       expect(pagesAsked(seen), "the pages of the history asked for, as before hera was lost").toBe(pages);
     } finally {
-      // hera takes a signature made within 60 s of its own clock: the page's is set back to now before it is heard again.
+      // The clock runs again; and hera takes a signature made within 60 s of its own clock: the page's is set back
+      // to now before it is heard again.
+      await page.clock.resume();
       await page.clock.setSystemTime(Date.now());
       await fresh.unroute(CALLS, cut);
     }
     await goOnline(page);
     await expect(line).toHaveCount(0, { timeout: LIVE_WAIT_MS });
     expect(await drawn(page), "the rows of the History, once hera is heard again").toEqual(expect.arrayContaining(rows));
+  } finally {
+    noNotice();
+  }
+  // What the engine wrote of the requests that were cut is the test's own doing.
+  takeCutLines(guard);
+});
+
+test("hiddenAndShownAgainOfflineItSaysNothingToShow", async ({ fresh, guard }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a phone that was put away, and is taken out with no network");
+  test.setTimeout(HISTORY_TEST_MS);
+  const reason = reasonOf(info);
+  raiseNotice(reason);
+  try {
+    // The clock is the test's own from before the first page of the profile: it is stopped while the line is looked for.
+    await fresh.clock.install();
+    const { page, seen } = await ownDevice(fresh, NO_HOLD);
+    const notice = await readNotice(page, seen, reason);
+    // The History in front, live, with the notice's row.
+    await openHistory(page);
+    const row = listed(page, notice), line = page.getByTestId("history-line");
+    await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+    await historyRead(seen);
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live");
+    await expect(line).toHaveCount(0);
+    const pages = pagesAsked(seen);
+
+    // The page is hidden, which purges what the History holds (the design, 7.3); hera is lost; and the page is
+    // shown (`goOffline`, which cuts every call, tells the page that it is hidden and then that it is shown, and
+    // awaits the freshness line's Offline). The History has no row to show and reads none, and says so at once:
+    // the page's clock is stopped as soon as the freshness line reads Offline, so that no minute begins while the
+    // line is looked for, at whose first tick the History would compose its lines anew whatever came before.
+    await goOffline(page);
+    try {
+      await stopClock(page);
+      await expect(page.getByTestId("history")).toBeVisible();
+      await expect(line).toHaveText(NOTHING_TO_SHOW, { timeout: ACT_WAIT_MS });
+      await expect(page.getByTestId("history-row")).toHaveCount(0);
+      expect(pagesAsked(seen), "the pages of the history asked for, as before the page was hidden").toBe(pages);
+    } finally {
+      await page.clock.resume();
+    }
+
+    // hera is heard again: the line is gone once the page is live, and the History's read, which was owed, brings the rows back.
+    await goOnline(page);
+    await expect(line).toHaveCount(0, { timeout: LIVE_WAIT_MS });
+    await expect(row).toBeVisible({ timeout: LIVE_WAIT_MS });
   } finally {
     noNotice();
   }
