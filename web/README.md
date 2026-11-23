@@ -4897,9 +4897,12 @@ that the earlier phases left empty:
   answer or a message, the record `{ kind, at }`, the kind `answer` or
   `message` and the time of its latest signing. The one door for a signed
   request writes it (`src/core/net/client.ts`), and its transaction has
-  committed before the request is signed: an id whose write fails is never
-  sent, and the flow reads that as a write that never left, under `Store could
-  not be read.` A row goes only when it is more than 30 days old and also
+  committed before the request is signed, at strict durability, this write
+  alone of the page's, so that a crash of the machine does not lose the row
+  of an answer that left: an id whose write fails is never sent, and the
+  flow reads that as a write that never left, under `Store could not be
+  read.` The id journalled is the id the body carries: a call handed another
+  is not built (`src/core/net/endpoints.ts`). A row goes only when it is more than 30 days old and also
   older than 600 s before the last audit this browser verified to its head;
   with no such audit nothing goes.
 - **The audit chain**, the store `audit`: `checkpoint`, the last record

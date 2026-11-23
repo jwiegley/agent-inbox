@@ -853,4 +853,31 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     expect(journalled).toEqual(["answer answer " + ANSWER_ID, "reply message " + REPLY_ID, "heldChat message " + CHAT_ID, "postMessage message " + REPLY_ID,
       "resendMessage message " + CHAT_ID]);
   });
+
+  // One door for a signed request, and the journal stands in it (the plan's
+  // Global Constraint; the fix wave's X5): the id the journal records is the
+  // id the request carries, or no call is built. A caller that hands in
+  // another would journal an id hera never hears, and John's own answer,
+  // recorded under the body's, would then read as a stranger's.
+  it("theJournalsIdIsTheBodysOwnOrNothingIsBuilt", () => {
+    const OTHER = "cccccccc-0000-4000-8000-000000000003";
+    const replyOf = { message_id: REPLY_ID, text: "x", display_digest: D, hold_ms: 3000 };
+    const chatOf = { message_id: CHAT_ID, display_digest: D, text: null, as_command: false, hold_ms: 3000 };
+    const messageOf = { message_id: REPLY_ID, text: "x", as_command: false, confirm: null, hold_ms: 3000, shown_message_id: null };
+    const resendOf = { resend_id: CHAT_ID, hold_ms: 3000, shown_message_id: null };
+    // Each constructor by the id it is handed beside its body, and the id that body carries.
+    const built: [string, (journalId: string) => Endpoint<unknown>, string][] = [
+      ["answer", (id) => answer(POLL, s1, id), ANSWER_ID],
+      ["reply", (id) => reply(POLL, replyOf, id), REPLY_ID],
+      ["heldChat", (id) => heldChat(POLL, chatOf, id), CHAT_ID],
+      ["postMessage", (id) => postMessage(CHAT, messageOf, id), REPLY_ID],
+      ["resendMessage", (id) => resendMessage(CHAT, REPLY_ID, resendOf, id), CHAT_ID],
+    ];
+    for (const [name, build, own] of built) {
+      expect(build(own).journal?.id, name).toBe(own);
+      // Another id, another's own id (the message a Send again names is not what it signs under), and none.
+      for (const other of [OTHER, own.toUpperCase(), own + " ", ""]) expect(outOfForm(() => build(other)).message, name + " " + other).toBe("a journal id that is not the body's");
+    }
+    expect(outOfForm(() => resendMessage(CHAT, REPLY_ID, resendOf, REPLY_ID)).message).toBe("a journal id that is not the body's");
+  });
 });

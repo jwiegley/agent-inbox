@@ -76,9 +76,16 @@ export class Journal {
   // its id, from the outbox or after a refusal: the row keeps its first kind,
   // and its time becomes the later of the two, so that it stays until a sync
   // has checked the audit past the latest signing.
+  //
+  // The transaction asks strict durability, this write alone of the page's:
+  // the request is signed on its `complete` (net/client.ts), and at a
+  // browser's default, relaxed in Chromium, `complete` may come before the
+  // row is on disk. A crash of the machine after such a commit would lose
+  // the row of an answer that left, which hera records and the next sync
+  // then reads as a stranger's.
   record(id: string, kind: JournalKind, at: number): Promise<void> {
     return journalled(async () => {
-      const store = this.#db.transaction(STORE, "readwrite").objectStore(STORE);
+      const store = this.#db.transaction(STORE, "readwrite", { durability: "strict" }).objectStore(STORE);
       const read = store.get(id);
       // The write is asked for inside the read's own event, while the transaction is surely still active.
       read.addEventListener("success", () => {

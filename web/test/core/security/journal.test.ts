@@ -67,12 +67,12 @@ async function plant(id: string, value: unknown): Promise<void> {
 }
 
 // The database, but that every transaction asked of it is first handed to
-// `each`, before the journal has it.
-function standIn(each: (tx: IDBTransaction) => void): IDBDatabase {
+// `each`, before the journal has it, with the options it was asked with.
+function standIn(each: (tx: IDBTransaction, options: IDBTransactionOptions | undefined) => void): IDBDatabase {
   const stand: IDBDatabase = Object.create(db);
-  stand.transaction = (names, mode) => {
-    const tx = db.transaction(names, mode);
-    each(tx);
+  stand.transaction = (names, mode, options) => {
+    const tx = db.transaction(names, mode, options);
+    each(tx, options);
     return tx;
   };
   return stand;
@@ -338,6 +338,25 @@ describe("the journal and the strangers, this client's own cases (5.5, S12.9)", 
     asked.length = 0;
     expect(await counted.prune(T0, null)).toBe(0);
     expect(asked).toEqual([]);
+  });
+
+  // The request that carries an id is signed once its row's transaction has
+  // completed (net/client.ts). At a browser's default durability, relaxed in
+  // Chromium, `complete` may come before the row is on disk: a crash of the
+  // machine in that moment loses the row of an answer that left, and John's
+  // own answer then reads as a stranger's at the next sync. So the one write
+  // that a signature waits for asks strict durability (the fix wave's X5),
+  // and no read and no prune does.
+  it("aRowIsCommittedAtStrictDurability", async () => {
+    const asked: [string, IDBTransactionOptions | undefined, string][] = [];
+    const spied = new Journal(standIn((tx, options) => asked.push([tx.mode, options, tx.durability])));
+    await spied.record(A, "answer", T0);
+    await spied.record(A, "answer", T0 + 1);
+    // The option as the journal asked it, and as the transaction it was given reads.
+    expect(asked).toEqual([["readwrite", { durability: "strict" }, "strict"], ["readwrite", { durability: "strict" }, "strict"]]);
+    asked.length = 0;
+    expect([await spied.contains(A), (await spied.holding([A, B])).size, await spied.prune(T0 + 40 * DAY, T0 + 40 * DAY)]).toEqual([true, 1, 1]);
+    expect(asked).toEqual([["readonly", undefined, "default"], ["readonly", undefined, "default"], ["readwrite", undefined, "default"]]);
   });
 
   it("aRowExactlyThirtyDaysOldStaysAndBothAgesAreCountedFromTheLaterSigning", async () => {

@@ -292,6 +292,17 @@ export function heldChatBody(parts: HeldChatParts, digest: string): HeldChatBody
   return { message_id: parts.message_id, display_digest: digest, text: parts.text, as_command: parts.as_command, hold_ms: parts.hold_ms };
 }
 
+// What the journal records for a write that signs under an id of its own:
+// `journalId` as `kind`, where it is `bodyId`, the id the body carries. Any
+// other is refused before the call is built, so that nothing is journalled
+// and nothing sent: the journal's row must be the id hera records (the one
+// door for a signed request, net/client.ts), or John's own answer would be
+// held to a row that names another id and read as a stranger's.
+function journalOf(journalId: string, bodyId: string, kind: "answer" | "message"): { id: string; kind: "answer" | "message" } {
+  if (journalId !== bodyId) throw new RangeError("a journal id that is not the body's");
+  return { id: journalId, kind };
+}
+
 // A held write of an item (C3.1): `POST /v1/items/{item_id}/<verb>` with
 // `body`, whose 202 says where the hold ends. `journal` is the id of its own
 // the call signs under, for the three writes that have one.
@@ -308,22 +319,25 @@ function heldWrite(itemId: string, verb: string, body: JsonValue, journal: Endpo
 }
 
 // `POST /v1/items/{item_id}/answer` (C3.3). The body goes whole, as it was
-// built, and `journalId` is its answer id, handed in beside it.
+// built, and `journalId` is its answer id, handed in beside it and refused
+// where it differs.
 export function answer(itemId: string, body: AnswerBody, journalId: string): Endpoint<HoldAccepted> {
-  return heldWrite(itemId, "answer", { ...body }, { id: journalId, kind: "answer" });
+  return heldWrite(itemId, "answer", { ...body }, journalOf(journalId, body.answer_id, "answer"));
 }
 
 // `POST /v1/items/{item_id}/reply` (C3.3): John's own line in answer to a
-// card. `journalId` is the body's message id.
+// card. `journalId` is the body's message id, handed in beside it and
+// refused where it differs.
 export function reply(itemId: string, body: ReplyBody, journalId: string): Endpoint<HoldAccepted> {
-  return heldWrite(itemId, "reply", { ...body }, { id: journalId, kind: "message" });
+  return heldWrite(itemId, "reply", { ...body }, journalOf(journalId, body.message_id, "message"));
 }
 
 // `POST /v1/items/{item_id}/chat` where it types into the session's menu or
 // dialog (C3.3), so a held write: Chat on a menu, and No, then chat.
-// `journalId` is the body's message id.
+// `journalId` is the body's message id, handed in beside it and refused
+// where it differs.
 export function heldChat(itemId: string, body: HeldChatBody, journalId: string): Endpoint<HoldAccepted> {
-  return heldWrite(itemId, "chat", { ...body }, { id: journalId, kind: "message" });
+  return heldWrite(itemId, "chat", { ...body }, journalOf(journalId, body.message_id, "message"));
 }
 
 // `POST /v1/items/{item_id}/chat` where it types nothing (C3.3): the empty
@@ -503,8 +517,9 @@ function heldChatWrite(chatId: string, rest: string, body: JsonValue, journal: E
 }
 
 // `POST /v1/chats/{chat_id}/messages` (C3.4): John's message in a chat.
-// `journalId` is the body's message id, handed in beside it. What goes is the
-// keys the call names and no other, the message shown always among them.
+// `journalId` is the body's message id, handed in beside it and refused
+// where it differs. What goes is the keys the call names and no other, the
+// message shown always among them.
 export function postMessage(chatId: string, body: MessageBody, journalId: string): Endpoint<HoldAccepted> {
   const sent: MessageBody = {
     message_id: body.message_id,
@@ -514,17 +529,18 @@ export function postMessage(chatId: string, body: MessageBody, journalId: string
     hold_ms: body.hold_ms,
     shown_message_id: shownOf(body.shown_message_id),
   };
-  return heldChatWrite(chatId, "messages", { ...sent }, { id: journalId, kind: "message" });
+  return heldChatWrite(chatId, "messages", { ...sent }, journalOf(journalId, sent.message_id, "message"));
 }
 
 // `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4): Send again,
 // of a message of John's own, whose id is a lowercase UUID v4; an agent's
-// message is never sent again. `journalId` is the body's resend id, which
-// becomes the new message's id and is journalled as a message's.
+// message is never sent again. `journalId` is the body's resend id, handed
+// in beside it and refused where it differs, which becomes the new message's
+// id and is journalled as a message's.
 export function resendMessage(chatId: string, messageId: string, body: ResendBody, journalId: string): Endpoint<HoldAccepted> {
   if (!isUuid(messageId)) throw new RangeError("a message id out of form");
   const sent: ResendBody = { resend_id: body.resend_id, hold_ms: body.hold_ms, shown_message_id: shownOf(body.shown_message_id) };
-  return heldChatWrite(chatId, "messages/" + messageId + "/resend", { ...sent }, { id: journalId, kind: "message" });
+  return heldChatWrite(chatId, "messages/" + messageId + "/resend", { ...sent }, journalOf(journalId, sent.resend_id, "message"));
 }
 
 // `POST /v1/chats/{chat_id}/done` (C3.4): Done for now, which types nothing into the session.

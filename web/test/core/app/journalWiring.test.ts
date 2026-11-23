@@ -1,9 +1,10 @@
 // The journal in the one door (the design, 5.5, 7.5 and 7.8; S12.9): every
 // id the device signs as an answer or a message is in the store `journal`,
 // its transaction committed, before the request that carries it is signed,
-// and an id the journal could not keep is never sent. The six signed writes
+// and an id the journal could not keep is never sent. The seven signed writes
 // are one table, WRITES: an answer, a Reply, a held Chat, a message, a Send
-// again, and an answer of the outbox as its flush sends it.
+// again, and an answer and a message of the outbox as its flush sends them.
+// In each the id the journal holds is the id read off the body hera was sent.
 //
 // Every test has an app of its own, paired as the device 7c1e2b9a40d3 over a
 // database of its own and the scripted hera (test/support/app.ts), visible
@@ -54,7 +55,7 @@ const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
 // The clock's time as a test begins: the chat's bottom has waited its settle time since the chat was listed at T0.
 const START = T0 + SETTLE_MS;
 
-// The paths of the six writes, and of a chat's messages.
+// The paths of the table's writes, and of a chat's messages.
 const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
 const replyOf = (id: string): string => "/v1/items/" + id + "/reply";
 const heldChatOf = (id: string): string => "/v1/items/" + id + "/chat";
@@ -256,6 +257,24 @@ const WRITES: Write[] = [
     lineOf: () => flow.strip.get()?.text ?? null,
     // The entry still in the outbox, for the next flush.
     keptForLater: async () => (await new Outbox(b.db, DEVICE).all()).map((entry) => entry.target).join() === POLL,
+  },
+  {
+    // The flow's own send of a message that waited (`#sendMessage` of answerFlow.ts; the fix wave's X5).
+    name: "queuedMessage", path: chatOf(ARCHIVE), pathEnds: "/messages",
+    run: async () => {
+      await hearsNothing();
+      chat.typed(MIGRATE);
+      await chat.send(tapOn(chat));
+      expect([view(chat).draft, view(chat).line]).toEqual(["", QUEUED]);
+      await hearsAgain();
+      await flow.flush();
+      await settle();
+    },
+    idOf: idUnder("message_id"),
+    accepted: (request) => held("message", ARCHIVE, { message_id: idUnder("message_id")(request) }),
+    lineOf: () => flow.strip.get()?.text ?? null,
+    // The entry still in the outbox with John's words, for the next flush.
+    keptForLater: async () => (await new Outbox(b.db, DEVICE).all()).map((entry) => entry.target + " " + String(entry.text)).join() === ARCHIVE + " " + MIGRATE,
   },
 ];
 
