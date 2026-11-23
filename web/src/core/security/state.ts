@@ -2,12 +2,8 @@
 // 5.5 and 7.3), each under a key of its own:
 // - `checkpoint`: the last audit record the device verified (C2.4, C4.5);
 // - `floor`: the audit seq at and below which no record is held to the
-//   journal, written once by the first audit page this browser checks and
-//   raised only by the acknowledgement of a rewind;
-// - `rewound_head`: one number, the lowest `audit.head` this browser was
-//   served by an audit that ends before the checkpoint, a rewind, since a
-//   rewind was last acknowledged: a commit only ever lowers it, and only the
-//   acknowledgement of a rewind deletes it, having raised the floor to it;
+//   journal, written once, by the first audit page this browser checks:
+//   nothing raises it afterwards and nothing lowers it;
 // - `verified_at`: hera's time on the last sync whose audit the device
 //   verified to its head, in milliseconds since the epoch;
 // - `acknowledged`: the ids of the devices this browser does not alarm on,
@@ -25,28 +21,21 @@
 // rewind, which deletes it, and at the stores' wipe, and nowhere else
 // (C2.4). A record that no call here wrote reads as none kept.
 //
-// The rewound head's rule is ONE-SIDED BY CONSTRUCTION (the residual round's
-// E10). The two ways the floor can be wrong at a rewind's acknowledgement
-// are not equal: left too low, John's own old answers are raised as
-// strangers, which is loud, wrong and safe; raised too high, a record
-// written after the rewind is not held to the journal and a stranger's
-// answer passes unseen, the failure the journal exists to catch. Because a
-// commit only lowers the kept head, whatever alarm stands or is acknowledged
-// and whatever the checkpoint is, and only a rewind's acknowledgement
-// deletes it, the head kept is never above any audit head seen under a
-// rewind since the key was last deleted. So the floor is never raised above
-// the lowest head seen under a rewind since one was last acknowledged, and
-// every failure the rule leaves is a floor too low, never a stranger unseen.
-//
-// The orders it does not serve, each a floor too low (`acknowledge`): P1, a
-// second window's commit that lands after the acknowledgement and leaves a
-// stale head, which holds the floor of a later, second restore down; O3,
-// that late commit by a check of the duplicate alarm of one restore that two
-// windows found under two checkpoints; and O9, such a duplicate alarm left
-// standing past the journal's 30 days, whose acknowledgement finds no head.
-// The rule was keyed by the rewind's seq to serve them (the residual round's
-// E2 and E9) and then raised a floor above the lowest head seen: it is this
-// one again by the coordinator's ruling, and what would serve them is W7's.
+// THE FLOOR IS WRITTEN ONCE, and a rewind's acknowledgement does not move
+// it: the reference's rule (the fix wave's X2, which raised the floor there,
+// is withdrawn; the residual round's E11). The acknowledgement deletes the
+// checkpoint and does nothing else to the store's other keys, so the next
+// sync verifies the audit from its base and holds to the journal every
+// record above the floor in this device's name. What it costs: the journal
+// lets go of a row after 30 days (journal.ts), so after a rewind's
+// acknowledgement this browser's own answers older than that read as
+// strangers, one alarm each, FALSE and loud. That is accepted, and a
+// stranger unseen is not: every rule tried that raised the floor at the
+// acknowledgement left an order in which a record written after a restore
+// of hera's audit, in this device's name, was never held to the journal.
+// The two ways out are beside `acknowledge`: a new pairing of the browser,
+// and, for the future, the journal's rows kept for as long as hera keeps the
+// audit.
 import { committed, requested } from "../store/db";
 import { parseWireTime } from "../wire/time";
 import type { DeviceAlarm } from "./alarms";
@@ -59,14 +48,11 @@ export const ALARM_KEPT_MS = 30 * 86_400_000;
 // What one write keeps. `checkpoint` is kept where the store holds none or
 // one of a lower seq, and `verifiedAtMs` where it holds none or an earlier
 // time; `floor` and `seedAcknowledged` are kept only where the store holds
-// none; `rewoundHead`, the head of an audit that ends before the checkpoint,
-// is kept where the store holds none or a higher one; each alarm of `raise`
-// is kept unless one of its id is.
+// none; each alarm of `raise` is kept unless one of its id is.
 export interface StateWrite {
   checkpoint?: AuditCheckpoint;
   floor?: number;
   verifiedAtMs?: number;
-  rewoundHead?: number;
   seedAcknowledged?: readonly string[];
   raise: readonly DeviceAlarm[];
 }
@@ -75,9 +61,9 @@ const STORE = "audit";
 const CHECKPOINT = "checkpoint";
 const FLOOR = "floor";
 const VERIFIED_AT = "verified_at";
-const REWOUND_HEAD = "rewound_head";
 const ACKNOWLEDGED = "acknowledged";
 const ALARM = "alarm:";
+// A key `rewound_head`, which a profile may keep from the fix wave's builds, is ignored and left (W5 was not live).
 
 // The checkpoint a record of the store is, or null for no record and for one that no call here wrote.
 function checkpointOf(kept: unknown): AuditCheckpoint | null {
@@ -87,11 +73,7 @@ function checkpointOf(kept: unknown): AuditCheckpoint | null {
   return { seq, hash };
 }
 
-// The number a record is, or null for no record and for anything else. So a
-// rewound head that a profile keeps in the form `{ seq, head }` of the
-// residual round's E2 and E9 reads as none: the next rewind's commit writes
-// over it, and a rewind's acknowledgement deletes it unused (W5 was not live
-// under that form).
+// The number a record is, or null for no record and for anything else.
 function numberOf(kept: unknown): number | null {
   return typeof kept === "number" && Number.isFinite(kept) ? kept : null;
 }
@@ -182,18 +164,8 @@ export class SecurityState {
   // before another tab's commit and ends after it (7.8) moves neither back,
   // and a checkpoint of the kept one's own seq leaves the kept record, hash
   // and all. `floor` and `seedAcknowledged` are put only where the store
-  // holds none, so each is written once by a commit: the floor is raised
-  // only by `acknowledge`.
-  //
-  // `rewoundHead` is put where the store holds none or the given one is
-  // LOWER, and that is the whole rule: whatever alarm stands or is kept
-  // acknowledged, the one this write raises or passes over among them, and
-  // whatever the checkpoint is. A commit never raises the kept head, never
-  // deletes it and never passes a lower one over, so the head kept is the
-  // lowest that any tab's check was served under a rewind and committed
-  // since the key was last deleted, by a rewind's acknowledgement (the head
-  // of this file: the rule is one-sided, and what it costs is said beside
-  // `acknowledge`).
+  // holds none, so each is written once: no commit moves the floor, and no
+  // acknowledgement does (`acknowledge`).
   //
   // An alarm whose id is already kept, standing or acknowledged, is passed
   // over: one finding is one alarm however many syncs, or tabs, find it
@@ -216,8 +188,6 @@ export class SecurityState {
         const verifiedAtMs = numberOf(kept.get(VERIFIED_AT));
         if (write.verifiedAtMs !== undefined && (verifiedAtMs === null || write.verifiedAtMs > verifiedAtMs)) store.put(write.verifiedAtMs, VERIFIED_AT);
         if (write.floor !== undefined && numberOf(kept.get(FLOOR)) === null) store.put(write.floor, FLOOR);
-        const rewoundHead = numberOf(kept.get(REWOUND_HEAD));
-        if (write.rewoundHead !== undefined && (rewoundHead === null || write.rewoundHead < rewoundHead)) store.put(write.rewoundHead, REWOUND_HEAD);
         if (write.seedAcknowledged !== undefined && idsOf(kept.get(ACKNOWLEDGED)) === null) store.put([...new Set(write.seedAcknowledged)], ACKNOWLEDGED);
         const taken = new Set<string>();
         for (const alarm of write.raise) {
@@ -243,71 +213,35 @@ export class SecurityState {
   // Marks the alarm `id` acknowledged at `at`, in one transaction, and
   // resolves true. With it, for an audit that ends before the checkpoint
   // (`chainRewound`), the checkpoint is deleted, so that the next sync
-  // verifies from the audit's base (C2.4), and the floor is raised (below);
-  // and for a new device, its id joins the acknowledged devices, so that no
-  // later roster raises it again. The alarm stays, as the record. A break's
-  // or a prune's acknowledgement moves neither the checkpoint nor the floor.
+  // verifies from the audit's base (C2.4); and for a new device, its id joins
+  // the acknowledged devices, so that no later roster raises it again. The
+  // alarm stays, as the record.
   //
-  // The floor at a rewind's acknowledgement. The verification from the base
-  // serves again every record this browser verified before, and the journal
-  // has let go of the rows of answers older than 30 days that lay before a
-  // verified audit (journal.ts): held to it again, each such answer of
-  // John's own would raise a stranger's alarm. So the floor is raised to
-  // max(the floor kept, min(the head kept, the seq of the checkpoint being
-  // deleted)), where a head, a checkpoint and a floor are kept, and then the
-  // checkpoint AND the head are deleted, in this one transaction. Never to
-  // the checkpoint's own seq: after a restore to a head below it, hera's
-  // next records take the seqs between the two, and those must be held to
-  // the journal as any other. Where no head is kept, no checkpoint or no
-  // floor, the floor stays as it is, and the checkpoint and the head's key
-  // are deleted all the same.
+  // A REWIND'S ACKNOWLEDGEMENT deletes the checkpoint and does nothing else
+  // to the store's other keys: THE FLOOR STAYS where the first page this
+  // browser checked wrote it. So the verification from the base holds to the
+  // journal again every record above the floor in this device's name, John's
+  // own old answers and whatever hera recorded in its name after a restore
+  // alike: no seq above the floor is exempt.
   //
-  // WHY THE RULE IS ONE-SIDED. The head kept (`rewound_head`) is one number
-  // that a commit only lowers and only this acknowledgement deletes, of
-  // whichever rewind alarm it is: so it is at or below every audit head seen
-  // under a rewind since a rewind was last acknowledged, and the floor is
-  // never raised above the lowest of them. Every record above that head is
-  // held to the journal as ever. (A head seen before the last
-  // acknowledgement was that acknowledgement's to use, and every record
-  // verified since, above the floor it left, was held to the journal then.)
-  // What the rule can get wrong is a floor too low, and then John's own
-  // answers above it, older than the journal's 30 days, are raised as
-  // strangers: loud and safe, where a floor too high is silent.
+  // WHAT IT COSTS. The journal has let go of the rows of the answers older
+  // than its 30 days that lay before a verified audit (journal.ts). After a
+  // rewind's acknowledgement each of them that the audit still holds above
+  // the floor, this browser's own answer, reads as a stranger's: one alarm
+  // each, FALSE and loud
+  // (afterARewindIsAcknowledgedThisBrowsersAnswersOlderThanTheJournalReadAsStrangers
+  // of watch.test.ts states it as built). The coordinator's ruling takes a
+  // loud false alarm after a restore of hera's audit over a stranger unseen:
+  // the floor was raised at the acknowledgement for a time (the fix wave's
+  // X2), and each form of that rule left an order in which a record written
+  // after a restore was never held to the journal (the four cases after
+  // that test).
   //
-  // THE ORDERS IT DOES NOT SERVE, each a floor too low:
-  // - P1. A second window's check of the rewind, which read the checkpoint
-  //   before this acknowledgement, commits after it and writes its head
-  //   into the key just emptied, under no alarm that stands. At a later,
-  //   second restore that stale head is the lower one and stays, and its
-  //   acknowledgement leaves the floor at it
-  //   (aLateCommitAfterARewindsAcknowledgementLeavesAStaleHeadThatHoldsALaterRewindsFloorDown
-  //   of watch.test.ts: a floor of 6 where 300 was meant, and 294 alarms).
-  // - O3. The same late commit by a check of the duplicate alarm of one
-  //   restore: found by two windows under two checkpoints, one restore
-  //   raises two alarms and keeps one head; a check of the second finding
-  //   that commits after the first alarm's acknowledgement writes that
-  //   restore's head back, and it holds the floor of a second restore down
-  //   as in P1.
-  // - O9. A duplicate alarm of one restore left standing past the journal's
-  //   30 days. The first of the two acknowledgements took the head; the
-  //   second finds none, deletes the checkpoint once more and raises no
-  //   floor, so the verification from the base holds to the journal again
-  //   the answers John gave between the two, and raises those whose rows the
-  //   journal has let go.
-  // Keying the head by its rewind to serve these (the residual round's E2
-  // and E9) raised a floor above the lowest head seen, so that a record
-  // written after a second rewind passed unheld: the rule is this one by the
-  // coordinator's ruling, and a mend that serves them is W7's.
-  //
-  // THE RESIDUAL. The browser keeps one hash, the checkpoint's, so after the
-  // acknowledgement it cannot tell which records at or below that head it
-  // verified before. A record in this device's name at or below the lowest
-  // head seen is not held to the journal again: neither one forged at or
-  // below it on a chain that was replaced on hera and not merely restored,
-  // nor one written between hera's restore and this browser's first sync
-  // after it. Both lie under the alarm John has just read. Keeping the
-  // journal's rows for the audit's year would leave no residual; it changes
-  // the journal's retention (S12.9), which is John's to decide.
+  // THE TWO WAYS OUT. A new pairing of the browser: its stores are wiped and
+  // its floor begins at the audit's head as it then stands. And, for the
+  // future, keeping the journal's rows for as long as hera keeps the audit,
+  // so that the verification from the base finds every row: John's decision,
+  // parked for W7 as `the journal kept for the audit's year`.
   //
   // An alarm that is not kept, or is acknowledged already, resolves false
   // and changes nothing.
@@ -319,17 +253,7 @@ export class SecurityState {
       const alarm = alarmOf(kept.get(ALARM + id));
       if (alarm === null || alarm.acknowledged_at !== null) return;
       store.put({ ...alarm, acknowledged_at: at }, ALARM + id);
-      if (alarm.kind === "chainRewound") {
-        const head = numberOf(kept.get(REWOUND_HEAD));
-        const checkpoint = checkpointOf(kept.get(CHECKPOINT));
-        const floor = numberOf(kept.get(FLOOR));
-        if (head !== null && checkpoint !== null && floor !== null) {
-          const to = Math.min(head, checkpoint.seq);
-          if (to > floor) store.put(to, FLOOR);
-        }
-        store.delete(CHECKPOINT);
-        store.delete(REWOUND_HEAD);
-      }
+      if (alarm.kind === "chainRewound") store.delete(CHECKPOINT);
       if (alarm.kind === "newDevice" && alarm.device_id !== null) {
         // Where no roster seeded the set it begins with this device alone,
         // and every other device still raises its alarm.

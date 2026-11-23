@@ -94,7 +94,6 @@ interface ChainCheck {
   toHead: boolean;
   from: number;
   overtaken: boolean;
-  rewound: boolean;
 }
 
 // Whether two lists of standing alarms are the same alarms in the same
@@ -257,20 +256,14 @@ export class SecurityWatch {
       // floor, then the journal, and only then the checkpoint, in `#chain`.
       const floor = await state.floor();
       const held = floor === null ? null : await this.#held(change.audit, floor);
-      const { checkpoint, toHead, from, overtaken, rewound } = await this.#chain(change.audit, raise, at);
+      const { checkpoint, toHead, from, overtaken } = await this.#chain(change.audit, raise, at);
       // A page another tab overtook is no page of this check's: no
       // checkpoint, no verified time and no floor is written for it, none of
       // its records is held to the journal, and the engine is told what it
-      // is told after a healthy page. Nor is it a rewind: its head is not
-      // kept.
+      // is told after a healthy page.
       if (!overtaken) {
         if (checkpoint !== null) write.checkpoint = checkpoint;
         else verifiedNone = true;
-        // The head of an audit that ends before the checkpoint is kept with
-        // its alarm, at this sync and at each later one that finds the
-        // rewind again, the alarm then being passed over: the store keeps the
-        // lowest, which the acknowledgement raises the floor to (state.ts).
-        if (rewound) write.rewoundHead = change.audit.head;
         const verifiedAtMs = toHead && change.serverTime !== null ? parseWireTime(change.serverTime) : null;
         if (verifiedAtMs !== null) write.verifiedAtMs = verifiedAtMs;
         // The floor: before the first page this browser checked, it kept no
@@ -300,8 +293,7 @@ export class SecurityWatch {
       else raise.push(...unacknowledged(change.roster, acknowledged, deviceId).map((device) => newDevice(device, at, nowMs, timeZone)));
     }
     if (this.#stopped) return;
-    const writes = write.checkpoint !== undefined || write.verifiedAtMs !== undefined || write.floor !== undefined || write.rewoundHead !== undefined
-      || write.seedAcknowledged !== undefined;
+    const writes = write.checkpoint !== undefined || write.verifiedAtMs !== undefined || write.floor !== undefined || write.seedAcknowledged !== undefined;
     if (writes || raise.length > 0) await state.commit(write);
     if (write.checkpoint !== undefined) this.#seq = write.checkpoint.seq;
     // Told only now, with the alarm of the break kept.
@@ -316,9 +308,7 @@ export class SecurityWatch {
   // it gives the checkpoint to keep, null for none; whether that checkpoint
   // reaches the page's head, which is when the audit was verified to its
   // head; `from`, the seq of the checkpoint it read from the store, its one
-  // read for this check; whether the page is one another tab overtook; and
-  // whether the audit ends before the checkpoint (`rewound`), by the
-  // verdict's own type and not by an alarm's id.
+  // read for this check; and whether the page is one another tab overtook.
   //
   // The records are checked from the checkpoint the store keeps now, which
   // another tab may have moved since this page was asked for (7.8): two tabs
@@ -345,13 +335,12 @@ export class SecurityWatch {
   async #chain(page: AuditPage, raise: DeviceAlarm[], at: string): Promise<ChainCheck> {
     const from = await this.#deps.state.checkpoint();
     if (page.head < from.seq && this.#asked !== null && page.head >= this.#asked) {
-      return { checkpoint: null, toHead: false, from: from.seq, overtaken: true, rewound: false };
+      return { checkpoint: null, toHead: false, from: from.seq, overtaken: true };
     }
     const records = page.records.filter((record) => record.seq > from.seq);
-    const verdict = await verify(records, from, page.base, page.head);
-    const { alarms, checkpoint } = applied(verdict, at);
+    const { alarms, checkpoint } = applied(await verify(records, from, page.base, page.head), at);
     raise.push(...alarms);
-    return { checkpoint, toHead: checkpoint !== null && checkpoint.seq >= page.head, from: from.seq, overtaken: false, rewound: verdict.type === "endsBeforeCheckpoint" };
+    return { checkpoint, toHead: checkpoint !== null && checkpoint.seq >= page.head, from: from.seq, overtaken: false };
   }
 
   // The journal's answer for the ids that the page's records above the floor
