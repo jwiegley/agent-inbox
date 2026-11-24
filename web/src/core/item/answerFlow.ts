@@ -70,14 +70,17 @@
 //
 // A call whose id the journal could not keep is never signed (the design,
 // 5.5; net/client.ts), so it too was never sent: its line is `Store could
-// not be read.` wherever the call is read (`unsentLine`), nothing is queued,
-// an entry of the outbox stays as it was, and its flush ends there.
+// not be read.` wherever the call is read (`unsentLine`), and nothing is
+// queued. An entry of the outbox whose send ended so stays, the mark that
+// send wrote on it taken off again, since nothing of it reached hera, and
+// its flush goes on to the entries after it.
 //
 // The outbox is a database, so what it holds is read after each write the
-// flow makes to it, and the flow's writes to it go one after another, in the
-// order asked. Everything from a tap up to its line on the strip waits for
-// nothing: the checks, the marks and the strip are done before the tap's
-// first wait, so that the line shows in the frame of the tap.
+// flow makes to it, in one reading of one transaction (`readOutbox`), and
+// the flow's writes to it go one after another, in the order asked.
+// Everything from a tap up to its line on the strip waits for nothing: the
+// checks, the marks and the strip are done before the tap's first wait, so
+// that the line shows in the frame of the tap.
 //
 // The outbox's answers go under the lock `outbox`, held exclusively, so that
 // of all the tabs of the browser one sends an entry (the design, 7.5, 7.8):
@@ -106,7 +109,13 @@
 // lock: an entry taken unmarked was sent by no window, and none will send
 // it, since its mark can no longer be written; an entry gone or marked may
 // have reached hera. Waiting for the lock instead would leave the entry in
-// the store while another window's flush went on to send it.
+// the store while another window's flush went on to send it. A live answer
+// whose call got no answer is put into the outbox with that mark (`lost`):
+// its first call may have reached hera, which answers a second POST of its
+// id with the first's result (C3.1), so nothing the store says of its entry
+// ever has an Undo of it called undone. And the mark of a send whose id the
+// journal refused is taken off again, holding the lock, where it stood on
+// that send alone (`untried`): that send reached no one.
 //
 // The flow's part in a chat (the design, 7.5, 7.7 point 4; C2.3, C3.4,
 // C1.6). A chat sends its own messages, by `call`, and hands the flow the
@@ -1689,9 +1698,12 @@ export class AnswerFlow {
   // `retry_after_s` is over when hera gives one. An entry whose request was
   // never sent, because it could not be
   // built or signed, is kept and passed over. One whose id the journal could
-  // not keep was never signed (the design, 5.5): it is kept as it is, the
-  // strip says `Store could not be read.`, and the flush ends there, since
-  // the next entry's id would meet the same store. An answer without its
+  // not keep was never signed (the design, 5.5): it is kept, the mark this
+  // send wrote on it is taken off (`untried`), the strip says `Store could
+  // not be read.`, and the flush goes on to the entries after it, each of
+  // which asks the journal for its own id; of a chat whose message stayed
+  // so, the later messages are passed over, since a chat's messages go in
+  // their order. An answer without its
   // key, its path or its digest cannot be sent: it leaves the outbox with
   // nothing shown, so that its item is not queued for ever.
   //
@@ -1836,7 +1848,8 @@ export class AnswerFlow {
     let why: OutboxRefusal | null = null;
     const entering = async (): Promise<void> => {
       try {
-        await this.#enter(shown, parts);
+        // The answer never left the device: no send of it was tried.
+        await this.#enter(shown, parts, false);
       } catch (error) {
         if (error instanceof OutboxRefused) why = error.why;
         throw error;
@@ -1888,12 +1901,16 @@ export class AnswerFlow {
   // answer: hera may hold it all the same. An answer that may wait in the
   // outbox goes there under the same answer id and `given_at`, and the same
   // write keeps it, its request's start and the hold hera reported meanwhile
-  // under the Queued strip, its item no longer `sending`. Any other answer,
-  // and one the outbox cannot take, is never kept there: it is uncertain.
+  // under the Queued strip, its item no longer `sending`. Its entry is put
+  // there with the mark of a send tried, which its first call was: hera
+  // answers a second POST of the id with the first's result (C3.1), so the
+  // entry goes again as any other, and whatever takes it out of the store
+  // reads that hera may hold it (`undo`). Any other answer, and one the
+  // outbox cannot take, is never kept there: it is uncertain.
   #lost(write: TrackedWrite, shown: Shown<Item>, parts: AnswerParts): Promise<FlowResult> {
     const item = shown.item;
     if (!mayWait(item)) return Promise.resolve(this.#changing(() => this.#lostUncertain(write)));
-    return this.#inOutbox(() => this.#enter(shown, parts), (entered) => {
+    return this.#inOutbox(() => this.#enter(shown, parts, true), (entered) => {
       if (this.#closed) return refused(L.deviceRevoked);
       // While the entry went into the store, a sync settled the answer, or
       // John asked to undo it: either way it does not wait to go again.
@@ -2132,12 +2149,17 @@ export class AnswerFlow {
   // What `item`, as of hera's `serverMs`, says of `write`, an answer whose
   // hold the device does not know: held, past its hold, or not hera's at all,
   // which only a sync served at least 60 s after the request began can say.
+  // A lost answer that is let go so, with no Undo asked, shows C11.1's
+  // `risky_outbox` line, which says to answer the item when hera is heard,
+  // but only where the item carries no answer: one that carries another's,
+  // as another window's of this browser, is not John's to answer again, and
+  // the write goes with nothing said.
   #learn(write: TrackedWrite, item: Item, serverMs: number | null): void {
     const answer = item.answer;
     if (answer === null || answer.answer_id !== write.answerId) {
       if (serverMs === null || write.requestedAtMs === null || serverMs < write.requestedAtMs + LOST_BOUND_MS) return;
       this.#end(write);
-      if (!write.undoRequested && !this.#undoStripIsLive(null)) this.#showOutcome(L.riskyOutbox, "neutral", item.id);
+      if (answer === null && !write.undoRequested && !this.#undoStripIsLive(null)) this.#showOutcome(L.riskyOutbox, "neutral", item.id);
       return;
     }
     if (answer.hold_id !== null) {
@@ -3094,12 +3116,14 @@ export class AnswerFlow {
 
   // Puts the answer into the outbox, as the version `shown` and `parts` say
   // it, and keeps the host and the session that version names, for the
-  // scopes of a flush.
-  #enter(shown: Shown<Item>, parts: AnswerParts): Promise<void> {
+  // scopes of a flush. `tried` says whether a call of it was made before, one
+  // that got no answer (`lost`): its entry then carries the mark of a send
+  // tried from the write that enters it.
+  #enter(shown: Shown<Item>, parts: AnswerParts, tried: boolean): Promise<void> {
     const item = shown.item;
     this.#askers.set(item.id, { host: item.asker.host, sessionId: item.asker.session_id });
     return this.#deps.outbox.enqueueAnswer(shown, { key: parts.choice, condition: parts.condition, path: parts.path, answerId: parts.answer_id,
-      givenAt: parts.given_at, holdMs: parts.hold_ms });
+      givenAt: parts.given_at, holdMs: parts.hold_ms, tried });
   }
 
   // Runs `held` while this tab holds the lock `outbox`, exclusively, waiting for the lock as long as another holds it.
@@ -3298,11 +3322,11 @@ export class AnswerFlow {
           this.#end(write);
           if (!undoing) this.#showLate(line, "neutral", entry.target, write);
         });
-        // The journal could not keep the id (the design, 5.5): the entry
-        // stays as it is, with its mark of a send tried, since a store that
-        // has just refused a write is asked for no other, and the flush ends
-        // there. So marked, it is never called undone.
-        if (reply.cause === "journal") return { result: refused(line), goOn: false, passOver: null };
+        // The journal could not keep the id (the design, 5.5), so nothing
+        // was signed: the mark this send wrote on the entry is taken off
+        // again, and the entry is one no window sent, unless an earlier send
+        // or its entering marked it (`untried`).
+        if (reply.cause === "journal") await this.#untried(entry.id);
         if (undoing && !(await this.#takeBack(entry, key))) return { result: QUEUED, goOn: true, passOver: null };
         return { result: refused(line), goOn: true, passOver: null };
       }
@@ -3340,8 +3364,10 @@ export class AnswerFlow {
   // on. Any other refusal, hera's or a proxy's, and a call that gets no
   // answer keep it and end the flush, the strip saying, where the word was
   // not hera's own, that the message still waits. One whose id the journal
-  // could not keep was never signed: it is kept, and the flush ends, under
-  // `Store could not be read.`
+  // could not keep was never signed: it is kept, the mark this send wrote on
+  // it is taken off (`untried`), and the flush goes on under `Store could
+  // not be read.`, past the later messages of its chat, which go in their
+  // order.
   //
   // While the POST is out, the cache's write of the chat's first Positron
   // snapshot may take the entry out of the outbox: the flow is then handed
@@ -3430,12 +3456,16 @@ export class AnswerFlow {
           return went(QUEUED, false);
         case "unsent":
           if (reply.cause === "journal") {
-            // The journal could not keep the id (the design, 5.5): the entry
-            // is kept as it is, with its mark, the strip says why, and the
-            // flush ends there, as an answer's does (`send`).
-            if (gaveBackIfTurned()) return went(refused(L.notSentSend), false);
+            // The journal could not keep the id (the design, 5.5), so
+            // nothing was signed: the entry is kept, the mark this send
+            // wrote on it is taken off, the strip says why, and the flush
+            // goes on, as after an answer's (`send`), past the later
+            // messages of this chat, which wait behind it.
+            if (gaveBackIfTurned()) return went(refused(L.notSentSend), true);
+            await this.#untried(id);
+            passedOver.add(chatScope(target));
             this.#say(L.storeCouldNotBeRead, "neutral", target);
-            return went(refused(L.storeCouldNotBeRead), false);
+            return went(refused(L.storeCouldNotBeRead), true);
           }
           // Never sent: the entry is kept, and a flush goes on to the next.
           gaveBackIfTurned();
@@ -3641,6 +3671,19 @@ export class AnswerFlow {
     }
   }
 
+  // Takes off the outbox's entry `id` the mark its send wrote, the send
+  // never signed (`Outbox.untried`). Where the store cannot write, and for
+  // a closed flow, the mark stays, and the entry reads as one hera may hold,
+  // which errs on the side of no Undo called undone.
+  async #untried(id: string): Promise<void> {
+    if (this.#closed) return;
+    try {
+      await this.#deps.outbox.untried(id);
+    } catch {
+      // The mark stays.
+    }
+  }
+
   // John took back the outbox's answer `entry` while it was on its way, and
   // hera's reply did not say it held it. It leaves the outbox, so that it
   // does not go again. When the store keeps it, it still waits, and the strip
@@ -3708,11 +3751,13 @@ export class AnswerFlow {
     for (const id of [...this.#leftWaiting.keys()]) if (!this.#waiting.messages.some((entry) => entry.id === id)) this.#leftWaiting.delete(id);
   }
 
-  // What the outbox holds now; null when it cannot be read.
+  // What the outbox holds now, of one reading in one transaction
+  // (`Outbox.reading`), so that its answers, those under the review and
+  // their number by run are of one state of the store; null when it cannot
+  // be read.
   async #readOutbox(): Promise<Waiting | null> {
-    const outbox = this.#deps.outbox, nowMs = this.#deps.now();
     try {
-      const [all, review, notSent] = await Promise.all([outbox.all(), outbox.review(nowMs), outbox.notSentCounts(nowMs)]);
+      const { all, review, notSent } = await this.#deps.outbox.reading(this.#deps.now());
       return { answers: all.filter((entry) => entry.kind === "answer"), review, notSent, messages: all.filter((entry) => entry.kind === "message") };
     } catch {
       return null;

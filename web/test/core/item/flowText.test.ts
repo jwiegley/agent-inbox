@@ -1992,7 +1992,7 @@ describe("InboxStoreContractTests.swift", () => {
     await queue("m-1", "Append speed most.", chat, 4000);
     await queue("m-2", "Keep it greppable.", other, 3000);
     await queue("m-3", "Size least.", chat, 2000);
-    await w.outbox.enqueueAnswer(show(question), { key: "1", condition: null, path: "screen", answerId: "a-1", givenAt: formatWireTime(T0 - 1000), holdMs: 3000 });
+    await w.outbox.enqueueAnswer(show(question), { key: "1", condition: null, path: "screen", answerId: "a-1", givenAt: formatWireTime(T0 - 1000), holdMs: 3000, tried: false });
     const positron: Item = { ...chat, positron: true, rev: chat.rev + 1 };
     // A page that fails removes none: a value IndexedDB cannot clone fails the write, where the Swift plants a trigger.
     const uncloneable: Item = { ...question, notified: (() => 1) as unknown as JsonValue };

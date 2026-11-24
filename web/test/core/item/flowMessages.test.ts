@@ -466,7 +466,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     flow.waitingMessages.subscribe((ids) => told.push([...ids]));
     expect(waiting(w)).toEqual([]);
     await queue(tapOf(handover));
-    await outbox.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(clock.now()), holdMs: 3000 });
+    await outbox.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(clock.now()), holdMs: 3000, tried: false });
     await flow.refreshQueued();
     await flow.refreshQueued();
     expect([waiting(w), queued(w), told], "an answer is no message, and a reading that finds the same tells nobody").toEqual([[M], [STQ], [[M]]]);
@@ -1222,7 +1222,7 @@ describe("AnswerFlowContractTests.swift", () => {
   // nothing back, and ends the flush.
   it("aMessageRefusedForItselfGoesBackToItsChatAndAnyOtherFailureKeepsIt", async () => {
     const answers = (g: World): Promise<void> => g.outbox.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B,
-      givenAt: formatWireTime(g.clock.now()), holdMs: 3000 });
+      givenAt: formatWireTime(g.clock.now()), holdMs: 3000, tried: false });
     for (const status of [400, 404, 409, 413, 422]) {
       const g = await world(), chat = opened(g, TALK);
       g.f.on("POST", messagesOf(TALK), refuses(status, "text_too_long", "Too long: at most 4000 characters."));

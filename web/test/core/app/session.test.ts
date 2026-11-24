@@ -85,7 +85,7 @@ import type { Bench } from "../../support/session";
 
 // Keeps an answer `key` to `to` in the outbox of `db`, given at `givenAtMs` by the path `path`, as an earlier visit left it.
 function waiting(to: Item, givenAtMs: number, path: "swipe" | "screen" = "swipe"): (db: IDBDatabase) => Promise<void> {
-  return (db) => new Outbox(db, DEVICE).enqueueAnswer(show(to), { key: "1", condition: null, path, answerId: newUuid(), givenAt: formatWireTime(givenAtMs), holdMs: 3000 });
+  return (db) => new Outbox(db, DEVICE).enqueueAnswer(show(to), { key: "1", condition: null, path, answerId: newUuid(), givenAt: formatWireTime(givenAtMs), holdMs: 3000, tried: false });
 }
 
 // The chats the cases open: ingest-worker-3's, stream-basic's item 8;
@@ -827,7 +827,7 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     const b = await following();
     b.session.connectionChanged("backoff", CONNECTION);
     await new Outbox(b.db, "0a1b2c3d4e5f").enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: newUuid(),
-      givenAt: formatWireTime(T0), holdMs: 3000 });
+      givenAt: formatWireTime(T0), holdMs: 3000, tried: false });
     b.session.tick(b.clock.now());
     await settle();
     expect([queued(b), await recordsOf(b.db, "outbox")]).toEqual([[], [expect.objectContaining({ device_id: "0a1b2c3d4e5f" })]]);
