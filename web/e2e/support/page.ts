@@ -192,18 +192,25 @@ function numberOf(value: unknown): number {
   return value;
 }
 
-// From now on `items` are joined to every sync of the page, as
-// states.spec.ts's `join` joins a wire sample, here for items of a host in
-// reach: each as an `item` event after hera's own, under a seq above the
-// page's `next`, which is above the request's `after`, so that the page
-// keeps it as it keeps any; in its snapshot form, without its context
-// (C2.1); and counted in the page's `counts` in its run, a blocking one in
-// the badge too (C2.6). And hera, which holds none of them, is not asked for
-// one whole: the read of each is answered here, with the item, as hera
-// answers a read (C3.2). The page keeps what it was given in its cache, so a
-// test that joins items pairs a profile of its own. The function that is
-// given back ends both routes.
-async function join(page: Page, items: readonly Record<string, unknown>[]): Promise<() => Promise<void>> {
+// A host that cannot be reached, and since when, as a wire time.
+export interface Down { host: string; since: string }
+
+// From now on `items` are joined to every sync of the page: each as an `item`
+// event after hera's own, under a seq above the page's `next`, which is above
+// the request's `after`, so that the page keeps it as it keeps any; in its
+// snapshot form, without its context (C2.1); and counted in the page's
+// `counts` in its run, a blocking one in the badge too. With `down`, the
+// items are those of a host that cannot be reached: the health names the
+// host so, the counts give it the items, and the badge, which counts the
+// blocking items of the hosts in reach alone (C2.6), stands as hera gave it.
+// And hera, which holds none of them, is not asked for one whole: the read of
+// each is answered here, with the item as it was given, its context with it,
+// as hera answers a read (C3.2). The page keeps what it was given in its
+// cache, so a test that joins items pairs a profile of its own. The function
+// that is given back ends both routes. It is the one join of the run: the
+// specs of the states that the fleet cannot reach (states.spec.ts) join
+// their wire samples by it, and longStream its notices.
+export async function join(page: Page, items: readonly Record<string, unknown>[], down?: Down): Promise<() => Promise<void>> {
   const inRun = (run: string): number => items.filter((item) => item["stream"] === run).length;
   const endSyncs = await alter(page, SYNCS, (answer) => {
     const sync = objectOf(answer), next = numberOf(sync["next"]), had = objectOf(sync["counts"]);
@@ -211,11 +218,15 @@ async function join(page: Page, items: readonly Record<string, unknown>[]): Prom
       ...listOf(sync["events"]),
       ...items.map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...item, seq: next + 1 + place, context: null } })),
     ];
-    const counts = {
-      ...had, unread: numberOf(had["unread"]) + items.length, blocking: numberOf(had["blocking"]) + inRun("blocking"), rest: numberOf(had["rest"]) + inRun("rest"),
-      badge: numberOf(had["badge"]) + inRun("blocking"),
+    const counts = { ...had, unread: numberOf(had["unread"]) + items.length, blocking: numberOf(had["blocking"]) + inRun("blocking"), rest: numberOf(had["rest"]) + inRun("rest") };
+    // The badge counts the blocking items of the hosts in reach alone (C2.6).
+    if (down === undefined) return { ...sync, events, counts: { ...counts, badge: numberOf(had["badge"]) + inRun("blocking") } };
+    const health = objectOf(sync["health"]);
+    const host = { host: down.host, reachable: false, since: down.since, open_items: items.length, blocking_items: inRun("blocking") };
+    return {
+      ...sync, events, counts: { ...counts, unreachable: { ...objectOf(had["unreachable"]), [down.host]: items.length } },
+      health: { ...health, hosts: [...listOf(health["hosts"]), host] },
     };
-    return { ...sync, events, counts };
   });
   const byId = new Map(items.map((item) => [String(item["id"]), item]));
   const named = (url: URL): Record<string, unknown> | undefined => (url.pathname.startsWith(ITEM_PATH) ? byId.get(url.pathname.slice(ITEM_PATH.length)) : undefined);

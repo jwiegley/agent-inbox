@@ -5,7 +5,7 @@
 // app's labels, an item that needs the pane, and the items of a host that
 // cannot be reached. Each is drawn from a wire sample (test/fixtures/wire),
 // joined to hera's own answer to the page's syncs on its way to the page
-// (`alter`): the request is the page's own, signed, and hera's to judge, and
+// (`join` of support/page.ts, by `alter`): the request is the page's own, signed, and hera's to judge, and
 // the page reads the item as it reads any that a sync brings. hera holds no
 // such item, so no test here sends a write for one: what hera would say to an
 // answer to a form's step or to a fifth option is judged by no test of this
@@ -30,15 +30,12 @@ import { readEnv } from "./support/env";
 import { openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton,
+  ACT_WAIT_MS, answersOf, backToTheStream, HAND_MS, itemWrites, join, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton,
   rowOf, takeSelectReports, watch,
 } from "./support/page";
 
-// Every sync of the page, and every opening of its stream.
-const SYNCS = "**/v1/sync*";
+// Every opening of the page's stream.
 const STREAMS = "**/v1/stream*";
-// Where an item is read whole: its id follows.
-const ITEM_PATH = "/v1/items/";
 
 // The sample `c17-poll`, a menu's routine poll of three options, by its id; and a second item made of it, under an id and a tag of its own.
 const POLL = "qna:2b3b5c56de32";
@@ -85,54 +82,6 @@ function plainOptions(count: number): Record<string, unknown>[] {
 const SAME_PX = 0.5;
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
-
-// A member of hera's answer that must be a list, or a number.
-function listOf(value: unknown): unknown[] {
-  if (!Array.isArray(value)) throw new Error("hera's answer holds no list where a test reads one");
-  const list: unknown[] = value;
-  return list;
-}
-function numberOf(value: unknown): number {
-  if (typeof value !== "number") throw new Error("hera's answer holds no number where a test reads one");
-  return value;
-}
-
-// A host that cannot be reached, and since when, as a wire time.
-interface Down { host: string; since: string }
-
-// From now on `items` are joined to every sync of the page: each as an `item`
-// event after hera's own, under a seq above the page's `next`, which is above
-// the request's `after`, so that the page keeps it as it keeps any; in its
-// snapshot form, without its context (C2.1); and counted in the page's
-// `counts` in its run. With `down`, the items are those of a host that cannot
-// be reached: the health names the host so, and the counts give it the items.
-// And hera, which holds none of them, is not asked for one whole: the read of
-// each is answered here, with the item and its context, as hera answers a
-// read (C3.2).
-async function join(page: Page, items: readonly Record<string, unknown>[], down?: Down): Promise<void> {
-  const inRun = (run: string): number => items.filter((item) => item["stream"] === run).length;
-  await alter(page, SYNCS, (answer) => {
-    const sync = objectOf(answer), next = numberOf(sync["next"]), had = objectOf(sync["counts"]);
-    const events = [
-      ...listOf(sync["events"]),
-      ...items.map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...item, seq: next + 1 + place, context: null } })),
-    ];
-    const counts = { ...had, unread: numberOf(had["unread"]) + items.length, blocking: numberOf(had["blocking"]) + inRun("blocking"), rest: numberOf(had["rest"]) + inRun("rest") };
-    // The badge counts the blocking items of the hosts in reach alone (C2.6).
-    if (down === undefined) return { ...sync, events, counts: { ...counts, badge: numberOf(had["badge"]) + inRun("blocking") } };
-    const health = objectOf(sync["health"]);
-    const host = { host: down.host, reachable: false, since: down.since, open_items: items.length, blocking_items: inRun("blocking") };
-    return {
-      ...sync, events, counts: { ...counts, unreachable: { ...objectOf(had["unreachable"]), [down.host]: items.length } },
-      health: { ...health, hosts: [...listOf(health["hosts"]), host] },
-    };
-  });
-  const byId = new Map(items.map((item) => [String(item["id"]), item]));
-  const named = (url: URL): Record<string, unknown> | undefined => (url.pathname.startsWith(ITEM_PATH) ? byId.get(url.pathname.slice(ITEM_PATH.length)) : undefined);
-  await page.route((url) => named(url) !== undefined, (route) => route.fulfill({
-    status: 200, contentType: "application/json", body: JSON.stringify({ item: named(new URL(route.request().url())) }),
-  }));
-}
 
 // A page of a profile of the test's own, paired; it stands on Health.
 async function paired(fresh: BrowserContext, name: string): Promise<Page> {

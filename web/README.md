@@ -819,6 +819,15 @@ function, the request still signed and still hera's to judge; the function
 gives the changed JSON or a promise of it, where what it puts in is computed
 first, as a digest is; it gives back the function that ends the route, and a
 glob is held against the whole URL, so the sync's is `**/v1/sync*`.
+`join(page, items, down?)` joins items that hera does not hold to every
+sync of the page, each as an `item` event after hera's own, under a `seq`
+above the page's `next`, in its snapshot form, and counted in `counts` in
+its run, a blocking one in the badge too; with `down`, a host and since
+when, they are the items of a host out of reach: the health names it so,
+the counts give it the items, and the badge stands as hera gave it (C2.6).
+The read of each one whole is answered by the test, and the function given
+back ends both routes. It is the one join of the run: `states.spec.ts`
+joins its wire samples by it, and `longStream` its notices.
 `longStream(page, rows)` joins that many notices to every sync of the page,
 so that the stream's list is as long: each the wire sample `history-read`
 as an open notice in the run `rest`, with an id (`page:` and its number as
@@ -2769,7 +2778,7 @@ What these tests found of the page, of hera and of the fleet, and what they
 leave:
 
 - **A sample is joined to a sync, and the page keeps it.** `join` of
-  `e2e/states.spec.ts` adds each sample to hera's own answer as an `item`
+  `e2e/support/page.ts` adds each sample to hera's own answer as an `item`
   event after hera's own, under a `seq` above the page's `next`, in its
   snapshot form, and counts it in `counts`. hera holds no such item, and
   would answer the read of one whole with 404, so that read is answered by
