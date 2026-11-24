@@ -4236,3 +4236,346 @@ def test_the_stand_ins_tripwire_trips_on_whatever_did_not_go_to_the_stand_in(tmp
     else:
         with pytest.raises(AssertionError, match=says):
             only_the_stand_in_posted(cfg)
+
+
+# W7, Task 5 (C4.6): the fixture steward asks its question again under the next id (`dev-fleet ask`), is refused while
+# a question of its own stands open, and has its open question dropped by the fleet's own act (`dev-fleet ask
+# --drop`); and a pane fixture set to queue (`dev-fleet set <title> queue=on`) has the stand-in answer a send as
+# agent-deck answers for a working Claude session, until `queue=off` ends its turn.
+
+from agent_inbox import vocab
+from agent_inbox.executors.conductor import _outcome
+from agent_inbox.readers.run import RunResult
+
+STEWARD_TITLE = "conductor-dev-steward"
+STEWARD_LEAD = "The fixture fleet's lock file is ready either way; dev-worker waits on your call."
+STILL_OPEN = "the steward has a question still open: answer it first\n"
+ASK_TAKES = "dev-fleet ask takes --drop or nothing\n"
+DEV_2_LINE = "Q dev-2: pin the fixture fleet's nixpkgs: A pin 24.11, B follow unstable?"
+A_STAMP = "[0-9]{8}T[0-9]{6}Z"
+
+
+def ask_cli(cfg, capsys, *words):
+    """`dev-fleet ask` with `words` on the development state of `cfg`: its exit, and what it printed and said."""
+    capsys.readouterr()
+    code = main([*DEV(cfg.state_dir), "dev-fleet", "ask", *words])
+    return code, *capsys.readouterr()
+
+
+def typed_to(cfg, session_id, text):
+    """`text` sent to the session by the stand-in's wrapper, as the gateway sends: the wrapper's run."""
+    return run_fake_cli(cfg, [*PROSE_SEND, session_id], stdin=text)
+
+
+def steward_says(cfg, text):
+    """`text` typed into the steward's pane by a send that the stand-in answers as submitted: the steward's reply."""
+    sent = typed_to(cfg, STEWARD_ID, text)
+    assert sent.returncode == 0 and json.loads(sent.stdout)["delivery"] == "submitted", sent.stderr
+    return last_response(cfg, STEWARD_TITLE)
+
+
+def files_of(directory):
+    """Every file under `directory`, by its path there, with its bytes."""
+    return {str(path.relative_to(directory)): path.read_bytes() for path in sorted(directory.rglob("*")) if path.is_file()}
+
+
+def record_of(steward, q):
+    return json.loads((steward / "questions" / f"{q}.json").read_text())
+
+
+def test_the_steward_asks_again_under_the_next_id(fleet_up, tmp_path, capsys):
+    cfg = fleet_up; steward = stewards_dir(cfg) / "dev-steward"
+    assert re.fullmatch("applied dev-1 A at [0-9]{2}:[0-9]{2}Z", steward_says(cfg, "dev-1 A"))
+    until_sync(lambda: "> dev-1 A" in fleet.capture(cfg, STEWARD_TITLE))
+    pane = fleet.capture(cfg, STEWARD_TITLE)
+    assert ask_cli(cfg, capsys) == (0, "dev-2\n", "")
+    # its record, of dev-1's form: the same two options, their consequences and every other key, under its own id,
+    # line and stamp, open
+    path = steward / "questions" / "dev-2.json"
+    record, first = record_of(steward, "dev-2"), record_of(steward, "dev-1")
+    assert failure(path.read_bytes(), "dev-2", STEWARD_TITLE) is None and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert (record["q"], record["line"], record["state"], record["closed"]) == ("dev-2", DEV_2_LINE, "open", None)
+    assert [(option["letter"], option["text"]) for option in record["options"]] == [("A", "pin 24.11"), ("B", "follow unstable")]
+    own = ("q", "opened", "line", "state", "closed")
+    assert list(record) == list(first) and {key: record[key] for key in record if key not in own} == {
+        key: first[key] for key in first if key not in own}
+    assert sorted(entry.name for entry in (steward / "questions").iterdir()) == ["dev-1.json", "dev-2.json"]
+    # its files, as the gateway's reader takes them: the question's row at John's rung, the item waiting on it, the
+    # record open in the topic, STATUS with one waiting on John, and the number of the next question
+    read = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
+    assert [(row.q, row.frm, row.protected, row.rung, row.default_by) for row in read.ledger.questions] == [
+        ("dev-2", "dev-worker", "no", "john", "-")]
+    assert [(item.slug, item.state) for item in read.ledger.items] == [("dev-pin", "waiting-john")]
+    assert "John, dev-2" in read.ledger.items[0].cells
+    assert read.records["dev-2"].open and not read.records["dev-1"].open
+    assert parse_status((steward / "STATUS").read_text()).waiting_john == 1
+    state = json.loads((steward / "steward-state.json").read_text())
+    assert (state["next_q"], state["text_version"]) == (3, 2) and state["topic_since"] <= record["opened"]
+    # the session asks it: its last response ends with the question's line, said to no prompt and typed into no pane
+    response = last_response(cfg, STEWARD_TITLE)
+    assert response == f"{STEWARD_LEAD}\n\n{DEV_2_LINE}" and steward_detail(response, "dev-2") == STEWARD_LEAD
+    assert transcript_records(cfg, STEWARD_TITLE)[-1]["message"]["content"] == [{"type": "text", "text": response}]
+    assert fleet.capture(cfg, STEWARD_TITLE) == pane
+    # and the gateway makes it an item of its own, filled from its record
+    ctx = make_ctx(tmp_path / "state")
+    sessions = [parse_session(row, "hera", None) for row in fleet_doc(cfg)["sessions"]]
+    sources = FakeSources(now=time.time(), stewards=StewardReader(stewards_dir(cfg)).scan(),
+                          sessions={session.id: session for session in sessions}, last_responses={STEWARD_ID: response})
+    run(Engine(ctx, sources).tick())
+    item = get_item(ctx.db, "stq:dev-steward:dev-2")
+    assert (item["state"], item["blocking"]) == ("open", {"value": True, "how": "steward-record", "blocks": 1})
+    assert [(o["label"], o["description"], o["recommended"]) for o in item["options"]] == [
+        ("pin 24.11", "the fixture lock stays on 24.11", True), ("follow unstable", "the fixture lock moves every week", False)]
+    assert get_item(ctx.db, "stq:dev-steward:dev-1") is None           # decided before this gateway first read
+    # the number is one more than the highest it has asked, whatever became of that one
+    assert steward_says(cfg, "dev-2 drop") == "dropped dev-2: dev-pin follows its default."
+    assert ask_cli(cfg, capsys) == (0, "dev-3\n", "")
+    assert json.loads((steward / "steward-state.json").read_text())["next_q"] == 4
+
+
+def test_ask_is_refused_while_a_question_is_open(fleet_up, capsys):
+    cfg = fleet_up; steward = stewards_dir(cfg) / "dev-steward"
+    transcript = Path(listed(cfg.state_dir, STEWARD_TITLE)["transcript_path"])
+    kept, said_before = files_of(steward), transcript.read_bytes()
+    assert ask_cli(cfg, capsys) == (1, "", STILL_OPEN)                  # dev-1, as the fleet is written
+    assert files_of(steward) == kept and transcript.read_bytes() == said_before
+    assert talkback.read_live(cfg.state_dir, STEWARD_ID).get("response") is None
+    # the question it asked again stands open as dev-1 did: it is never replaced, and its id never given as a new one
+    assert re.fullmatch("applied dev-1 B at [0-9]{2}:[0-9]{2}Z", steward_says(cfg, "dev-1 B"))
+    assert ask_cli(cfg, capsys) == (0, "dev-2\n", "")
+    kept, said_before = files_of(steward), transcript.read_bytes()
+    for _ in range(2):
+        assert ask_cli(cfg, capsys) == (1, "", STILL_OPEN)
+    assert files_of(steward) == kept and transcript.read_bytes() == said_before
+    assert sorted(kept) == ["CLAUDE.md", "DECISIONS.md", "DIGEST.md", "LEDGER.md", "STATUS", "TOPIC.md",
+                            "questions/dev-1.json", "questions/dev-2.json", "steward-state.json"]
+    # any word but --drop is refused, and --drop with any other word, before anything is read or written
+    for words in (["again"], ["drop"], ["--drop", "dev-2"], ["dev-2", "--drop"]):
+        assert ask_cli(cfg, capsys, *words) == (1, "", ASK_TAKES), words
+    assert files_of(steward) == kept and record_of(steward, "dev-2")["state"] == "open"
+
+
+def test_a_second_question_is_decided_and_closed_as_the_first(fleet_up, capsys):
+    cfg = fleet_up; steward = stewards_dir(cfg) / "dev-steward"
+    last_decision = lambda: (steward / "DECISIONS.md").read_text().splitlines()[-1]
+    steward_says(cfg, "dev-1 A")
+    first = record_of(steward, "dev-1")
+    assert (first["closed"]["decision"], first["closed"]["letter"]) == ("D-3", "A") and last_decision().startswith("D-3 ")
+    assert ask_cli(cfg, capsys) == (0, "dev-2\n", "")
+    assert steward_says(cfg, "digest") == "Digest: one item, dev-pin, waits on dev-2."
+    assert steward_says(cfg, "dev-2 more") == "dev-2: pinning 24.11 freezes the fixture lock; following unstable moves it weekly."
+    assert last_decision().startswith("D-3 ")                           # neither decided anything
+    # a letter applied: its line, the record closed by it, the row gone, the item active and nothing waiting on John
+    reply = steward_says(cfg, "dev-2 B")
+    assert re.fullmatch("applied dev-2 B at [0-9]{2}:[0-9]{2}Z", reply)
+    until_sync(lambda: "> dev-2 B" in fleet.capture(cfg, STEWARD_TITLE))
+    second = record_of(steward, "dev-2")
+    stamp = second["closed"]["at"]
+    assert re.fullmatch(A_STAMP, stamp) and (second["state"], second["closed"]) == (
+        "closed", {"at": stamp, "how": "john", "letter": "B", "decision": "D-4"})
+    assert last_decision() == f"D-4 {stamp} dev-2 B follow unstable | by: {fixture_steward.JOHN} | post: - | mail: -"
+    assert failure((steward / "questions" / "dev-2.json").read_bytes(), "dev-2", STEWARD_TITLE) is None
+    read = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
+    assert read.ledger.questions == () and [(item.slug, item.state) for item in read.ledger.items] == [("dev-pin", "active")]
+    assert not read.records["dev-2"].open and [decision.n for decision in read.decisions] == [1, 2, 3, 4]
+    assert parse_status((steward / "STATUS").read_text()).waiting_john == 0
+    assert record_of(steward, "dev-1") == first                         # the first's record is as its own line left it
+    # decided once: a letter after it applies nothing, by its own line's number, and so the first's by its own
+    assert steward_says(cfg, "dev-2 A") == "closed dev-2 D-4, nothing applied"
+    assert steward_says(cfg, "dev-1 B") == "closed dev-1 D-3, nothing applied"
+    assert steward_says(cfg, "digest") == "Digest: one item, dev-pin, is settled by D-4."
+    assert last_decision().startswith("D-4 ") and record_of(steward, "dev-2") == second
+    # a letter of a question it never asked is no answer
+    assert steward_says(cfg, "dev-3 A") == "Noted: dev-3 A."
+
+
+def test_ask_drop_closes_the_open_question_as_a_drop_does(fleet_up, capsys):
+    cfg = fleet_up; steward = stewards_dir(cfg) / "dev-steward"
+    transcript = Path(listed(cfg.state_dir, STEWARD_TITLE)["transcript_path"])
+    decisions = lambda: (steward / "DECISIONS.md").read_text().splitlines()
+    pane, said_before = fleet.capture(cfg, STEWARD_TITLE), transcript.read_bytes()
+    assert ask_cli(cfg, capsys, "--drop") == (0, "dev-1\n", "")
+    first = record_of(steward, "dev-1"); stamp = first["closed"]["at"]
+    assert re.fullmatch(A_STAMP, stamp) and (first["state"], first["closed"]) == (
+        "closed", {"at": stamp, "how": "drop", "letter": None, "decision": "D-3"})
+    assert decisions()[-1] == f"D-3 {stamp} dev-1 drop hold | by: {fixture_steward.JOHN} | post: - | mail: -"
+    assert StewardReader(stewards_dir(cfg)).scan()["dev-steward"].ledger.questions == ()
+    # the fleet's own act: typed into no pane, said in no transcript and no live response
+    assert fleet.capture(cfg, STEWARD_TITLE) == pane and transcript.read_bytes() == said_before
+    assert talkback.read_live(cfg.state_dir, STEWARD_ID).get("response") is None
+    # with none open it prints nothing, returns 0 and writes nothing
+    kept = files_of(steward)
+    assert ask_cli(cfg, capsys, "--drop") == (0, "", "") and files_of(steward) == kept
+    # ask is taken again, and gives the next id; that one is dropped in its turn, by its own line
+    assert ask_cli(cfg, capsys) == (0, "dev-2\n", "")
+    assert ask_cli(cfg, capsys, "--drop") == (0, "dev-2\n", "")
+    second = record_of(steward, "dev-2")
+    assert (second["state"], second["closed"]["how"], second["closed"]["decision"]) == ("closed", "drop", "D-4")
+    assert decisions()[-1] == (f"D-4 {second['closed']['at']} dev-2 drop hold | by: {fixture_steward.JOHN} | post: - | "
+                               "mail: -") and len(decisions()) == 4
+    assert record_of(steward, "dev-1") == first
+    kept = files_of(steward)
+    assert ask_cli(cfg, capsys, "--drop") == (0, "", "") and files_of(steward) == kept
+    assert ask_cli(cfg, capsys) == (0, "dev-3\n", "")
+
+
+def test_a_session_set_to_queue_answers_a_send_as_queued(fleet_up, capsys):
+    cfg = fleet_up
+    transcript = Path(listed(cfg.state_dir, "dev-prose")["transcript_path"])
+    kept, doc = transcript.read_bytes(), fleet_doc(cfg)
+    code, out, err = set_cli(cfg.state_dir, capsys, "dev-prose", "queue=on")
+    assert (code, err) == (0, "") and json.loads(out) == {"session": listed(cfg.state_dir, "dev-prose"), "queue": "on"}
+    assert fleet_doc(cfg) == doc                                        # no row changed: the switch is beside them
+    sent = typed_to(cfg, PROSE_ID, "Append speed most.")
+    answer = json.loads(sent.stdout)
+    assert sent.returncode == 0 and answer == {
+        "success": True, "session_id": PROSE_ID, "session_title": "dev-prose", "message": "Append speed most.",
+        "tagged": False, "delivery": "queued", "submitted": False}
+    # which the gateway's reader of agent-deck's answer takes as sent, queued, and John reads as hera's line for it
+    assert _outcome(RunResult(sent.returncode, answer, 0, "", False), "s-1") == ("sent", "queued")
+    assert vocab.DELIVERY[("sent", "queued")] == "Queued; the session is working"
+    # the composer took the line, and the turn that would answer it has not come: no record, and nothing said
+    until_sync(lambda: "> Append speed most." in fleet.capture(cfg, "dev-prose"))
+    assert transcript.read_bytes() == kept and talkback.read_live(cfg.state_dir, PROSE_ID).get("response") is None
+    again = typed_to(cfg, PROSE_ID, "And the flush?")
+    assert again.returncode == 0 and json.loads(again.stdout)["delivery"] == "queued" and transcript.read_bytes() == kept
+    # it is that session's alone
+    assert steward_says(cfg, "digest") == "Digest: one item, dev-pin, waits on dev-1."
+    # off: the turn ends, and each queued line is John's prompt with its reply after it, in the order they came
+    code, out, err = set_cli(cfg.state_dir, capsys, "dev-prose", "queue=off")
+    assert (code, err) == (0, "") and json.loads(out) == {"session": listed(cfg.state_dir, "dev-prose"), "queue": "off"}
+    said = [record["message"]["content"] for record in transcript_records(cfg, "dev-prose")][2:]
+    assert said == ["Append speed most.", [{"type": "text", "text": scripted_reply("dev-prose", 0)}],
+                    "And the flush?", [{"type": "text", "text": scripted_reply("dev-prose", 1)}]]
+    assert last_response(cfg, "dev-prose") == scripted_reply("dev-prose", 1)
+    # and a send after it is submitted, and answered at once, as any is
+    after = typed_to(cfg, PROSE_ID, "Thanks.")
+    assert after.returncode == 0 and json.loads(after.stdout)["delivery"] == "submitted"
+    assert last_response(cfg, "dev-prose") == scripted_reply("dev-prose", 2)
+    until_sync(lambda: "> Thanks." in fleet.capture(cfg, "dev-prose"))
+    assert [fleet.capture(cfg, "dev-prose").count(f"> {line}") for line in ("Append speed most.", "And the flush?", "Thanks.")] == [1, 1, 1]
+    # off again changes nothing, and a session at its menu is refused before the queue, as agent-deck refuses one
+    kept = transcript.read_bytes()
+    assert set_cli(cfg.state_dir, capsys, "dev-prose", "queue=off")[0] == 0 and transcript.read_bytes() == kept
+    assert set_cli(cfg.state_dir, capsys, "dev-menu", "queue=on")[0] == 0
+    at_menu = typed_to(cfg, MENU_ID, "hello")
+    assert at_menu.returncode == 1 and json.loads(at_menu.stdout)["delivery"] == "menu_open"
+    assert set_cli(cfg.state_dir, capsys, "dev-menu", "queue=off")[0] == 0
+    assert "> hello" not in fleet.capture(cfg, "dev-menu") and last_response(cfg, "dev-menu") == panes.MENU_PREAMBLE
+
+
+# Beyond the brief's five, and without tmux: the steward's own reading of which question is open; the queue's
+# refusals, what it leaves alone and where it is kept; and the two sentences of C4.6 that say all this.
+
+def test_the_fixture_steward_reads_its_open_question_from_its_record_and_asks_the_next(tmp_path):
+    now = 1794090010.0  # 2026-11-07T22:20:10Z
+    steward = laid_out(tmp_path, now)
+    assert fixture_steward.line("dev-1") == panes.STEWARD_LINE
+    assert fixture_steward.record("dev-1", "20261107T222010Z", STEWARD_TITLE) == record_of(steward, "dev-1")
+    assert fixture_steward.open_question(steward) == "dev-1"
+    with pytest.raises(fixture_steward.StillOpen):
+        fixture_steward.ask(steward, now + 30)
+    assert respond(steward, "dev-1 A", now + 60) == "applied dev-1 A at 22:21Z"
+    assert fixture_steward.open_question(steward) is None
+    assert fixture_steward.ask(steward, now + 120) == "dev-2" and fixture_steward.open_question(steward) == "dev-2"
+    record = record_of(steward, "dev-2")
+    assert record == fixture_steward.record("dev-2", "20261107T222210Z", STEWARD_TITLE) and record["line"] == DEV_2_LINE
+    assert parse_q_line(record["line"]).q_id == "dev-2"
+    status = parse_status((steward / "STATUS").read_text())
+    assert status.waiting_john == 1 and (steward / "STATUS").read_text().startswith("20261107T222210Z ")
+    assert "| dev-2 | dev-worker | no | 22:22Z | john | - | pin the fixture fleet's nixpkgs | - |\n## Workers\n" in (
+        steward / "LEDGER.md").read_text()
+    # its record closed by hand is no open question, and neither is one that a line of DECISIONS.md has decided
+    path = steward / "questions" / "dev-2.json"
+    path.write_text(json.dumps({**record, "state": "closed"}))
+    assert fixture_steward.open_question(steward) is None
+    path.write_text(json.dumps(record))
+    assert fixture_steward.open_question(steward) == "dev-2"
+    # a record it cannot read leaves the question open until a line decides it, as dev-1's always was
+    path.write_bytes(b'{"v": 1,')
+    assert fixture_steward.open_question(steward) == "dev-2"
+    assert respond(steward, "dev-2 B", now + 180) == "applied dev-2 B at 22:23Z" and path.read_bytes() == b'{"v": 1,'
+    assert fixture_steward.open_question(steward) is None
+    assert respond(steward, "DEV-2 a", now + 240) == "closed dev-2 D-4, nothing applied"
+    # and a fleet's files with no record at all, as an earlier build's, ask dev-1 and then dev-2
+    bare = laid_out(tmp_path / "bare", now)
+    shutil.rmtree(bare / "questions")
+    assert fixture_steward.open_question(bare) == "dev-1"
+    respond(bare, "dev-1 drop", now + 60)
+    assert fixture_steward.open_question(bare) is None and fixture_steward.ask(bare, now + 120) == "dev-2"
+    assert stat.S_IMODE((bare / "questions").stat().st_mode) == 0o700 and record_of(bare, "dev-2")["state"] == "open"
+
+
+def test_ask_and_its_drop_refuse_production_and_a_fleet_that_is_not_written(tmp_path, capsys):
+    cfg = dev(tmp_path)
+    for words in ([], ["--drop"]):
+        capsys.readouterr()
+        assert main([*DEV(tmp_path), "dev-fleet", "ask", *words]) == 1
+        assert capsys.readouterr() == ("", "the fixture fleet is not written: run dev-fleet up first\n")
+    assert not (tmp_path / "fleet").exists()
+    prod = tmp_path / "prod"; prod.mkdir()
+    (prod / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    for words in ([], ["--drop"]):
+        assert main(["--env", "prod", "--state-dir", str(prod), "dev-fleet", "ask", *words]) == 1
+        assert capsys.readouterr() == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
+    assert [path.name for path in prod.iterdir()] == ["gateway.toml"]
+
+
+def test_a_queue_is_a_panes_alone_takes_on_or_off_and_leaves_the_row_and_the_live_state_as_they_were(tmp_path, capsys):
+    cfg = dev_state(tmp_path); doc = fleet_doc(cfg); queued = tmp_path / fake_cli.QUEUED
+    talkback.write_live(tmp_path, PROSE_ID, status="running", substate="running", response="said")
+    live = talkback.read_live(tmp_path, PROSE_ID)
+    for words, why in ((["dev-prose", "queue=maybe"], "queue takes on or off, not maybe\n"),
+                       (["dev-prose", "queue="], "queue takes on or off, not \n"),
+                       (["dev-idle", "queue=on"], "queue is a pane's alone: dev-idle has none for the stand-in to type into\n"),
+                       (["dev-remote-shell", "queue=on"], "queue is a pane's alone: dev-remote-shell has none for the stand-in to type into\n"),
+                       (["dev-prose", "queue=on", "queue=off"], "queue is given twice\n"),
+                       (["dev-prose", "status=running", "queue=maybe"], "queue takes on or off, not maybe\n")):
+        assert set_cli(tmp_path, capsys, *words) == (1, "", why), words
+    assert fleet_doc(cfg) == doc and not queued.exists() and talkback.read_live(tmp_path, PROSE_ID) == live
+    for words in (["--remote", "dev-remote", "queue=on"], ["--mail", "queue=on"]):
+        assert set_cli(tmp_path, capsys, *words)[0] == 1
+    # on, alone: one file by the session's id, the row and its live state as they were
+    assert set_cli(tmp_path, capsys, "dev-prose", "queue=on")[0] == 0
+    assert [path.name for path in queued.iterdir()] == [PROSE_ID] and (queued / PROSE_ID).read_bytes() == b""
+    assert stat.S_IMODE((queued / PROSE_ID).stat().st_mode) == 0o600 and stat.S_IMODE(queued.stat().st_mode) == 0o700
+    assert fleet_doc(cfg) == doc and talkback.read_live(tmp_path, PROSE_ID) == live
+    # with a change of the row, the row is written and its live status and substate cleared, as a set without it
+    code, out, _ = set_cli(tmp_path, capsys, "dev-prose", "status=running", "queue=on")
+    assert code == 0 and json.loads(out) == {"session": listed(tmp_path, "dev-prose"), "queue": "on"}
+    assert listed(tmp_path, "dev-prose")["status"] == "running" and talkback.read_live(tmp_path, PROSE_ID).keys() == {
+        "response", "response_at"}
+    # before a hold, which stays the line's last assignment
+    code, out, _ = set_cli(tmp_path, capsys, "dev-prose", "queue=off", "hold=a draft", "queue=on")
+    assert code == 0 and json.loads(out) == {"session": listed(tmp_path, "dev-prose"), "hold": "a draft queue=on", "queue": "off"}
+    assert list(queued.iterdir()) == []
+    # and a fleet written again queues nothing
+    assert set_cli(tmp_path, capsys, "dev-prose", "queue=on")[0] == 0 and (queued / PROSE_ID).exists()
+    fleet.write_fleet(cfg)
+    assert list(queued.iterdir()) == []
+    with pytest.raises(fleet.FleetError, match="--env dev"):
+        fleet.set_session(load_config("prod", state_dir=tmp_path), "dev-prose", {}, queue=True)
+
+
+def test_c4_6_says_what_ask_asks_what_its_drop_closes_and_what_a_queue_answers():
+    sets = c4_6("`agent-inbox --env dev dev-fleet set`")
+    assert "`queue=<on or off>`" in sets and "`delivery` `queued`" in sets and "`Queued; the session is working`" in sets
+    assert '`{"session": <row>, "queue": <"on" or "off">}`' in sets
+    record = c4_6("A record.")
+    assert "`dev-fleet ask`" in record and "`dev-<n>`" in record and "`questions/dev-<n>.json`" in record
+    assert "`dev-fleet ask --drop`" in record and STILL_OPEN.strip() in record
+
+
+def test_a_fleet_written_again_asks_dev_1_alone(tmp_path):
+    # `up` after a `down` writes the fleet's files again and removes nothing else of them (the README's step 8): a
+    # question that the fleet before it asked again would else be the steward's last, and dev-1 could not be answered
+    cfg = dev_state(tmp_path); steward = stewards_dir(cfg) / "dev-steward"
+    respond(steward, "dev-1 A", time.time())
+    assert fleet.ask(cfg) == "dev-2" and fixture_steward.open_question(steward) == "dev-2"
+    fleet.write_fleet(cfg)
+    assert [entry.name for entry in (steward / "questions").iterdir()] == ["dev-1.json"]
+    assert fixture_steward.open_question(steward) == "dev-1"
+    assert json.loads((steward / "steward-state.json").read_text())["next_q"] == 2
+    assert talkback.read_live(tmp_path, STEWARD_ID) == {}
+    assert re.fullmatch("applied dev-1 B at [0-9]{2}:[0-9]{2}Z", respond(steward, "dev-1 B", time.time()))
+    assert fleet.ask(cfg) == "dev-2"

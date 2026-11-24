@@ -1088,12 +1088,38 @@ def dev_fleet_declare(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(declare)
 
 
+@command("dev-fleet ask", "have the fixture steward ask its question again under the next id, or with --drop close "
+         "its open question as a drop does",
+         (("--drop",), {"action": "store_true",
+                        "help": "close the steward's open question as a drop closes it, typed into no pane, and ask "
+                                "nothing"}),
+         (("words",), {"nargs": "*", "metavar": "WORD", "help": "none: any word is refused"}))
+def dev_fleet_ask(args: argparse.Namespace, cfg: Config) -> int:
+    """Have the fixture steward ask its question again (`devfleet.fleet.ask`; C4.6), under the next id, `dev-<n>`, n
+    one more than the highest it has asked, with the same two options. Print the id and return 0; while a question
+    of the steward's is open, say `the steward has a question still open: answer it first` on stderr and return 1,
+    with nothing written. With `--drop`, close the steward's open question as a drop closes it
+    (`devfleet.fleet.drop_question`), print the id it closed and return 0, or with none open print nothing and return
+    0. Any other word, with `--drop` or without, is refused before anything is read, `dev-fleet ask takes --drop or
+    nothing`, exit 1, as whatever else the fleet refuses is."""
+    def ask() -> int:
+        if args.words:
+            raise fleet.FleetError("dev-fleet ask takes --drop or nothing")
+        q = fleet.drop_question(cfg) if args.drop else fleet.ask(cfg)
+        if q is not None:
+            print(q)
+        return 0
+    return _dev_fleet(ask)
+
+
 @command("dev-fleet set", "change the fixture fleet while the app watches: a session's row, the remote's reach, or "
          "hera's mail pause",
          (("words",), {"nargs": "*", "metavar": "WORD",
                        "help": "a session's title, then its changes: status=<s>, substate=<s> (none for no substate), "
                                "detail=<text> (empty for none), background=<kind>[:<task>] or background=none, "
-                               "archived=<true or false>; then, last, hold=<reason> or hold=none, the key "
+                               "archived=<true or false>, and for a session that has a pane queue=<on or off>, "
+                               "whether it queues what it is sent as a working Claude session does; then, last, "
+                               "hold=<reason> or hold=none, the key "
                                "withheld from a session of hera's, every word after it the reason's; with "
                                "--remote, reachable=<true or false> alone; with --mail, paused=<true or false> "
                                "alone"}),
@@ -1101,10 +1127,11 @@ def dev_fleet_declare(args: argparse.Namespace, cfg: Config) -> int:
          (("--mail",), {"action": "store_true", "help": "hera's mail, in place of a session"}))
 def dev_fleet_set(args: argparse.Namespace, cfg: Config) -> int:
     """Change the fixture fleet as the words say (`devfleet.fleet.set_words`; C4.6), fleet.json written whole: a
-    session's row, of hera's or the remote's, and with `hold=`, the key withheld from a session of hera's (C8.10);
-    with `--remote`, whether that remote can be reached; with `--mail`, whether hera's mail is paused. Print what was
-    written as one line of JSON, the row, `{"session", "hold"}` for a line with `hold=`, `{"name", "reachable"}` or
-    `{"paused"}`, and return 0, or say why not on stderr and return 1."""
+    session's row, of hera's or the remote's, with `queue=`, whether a session that has a pane queues what it is sent,
+    and with `hold=`, the key withheld from a session of hera's (C8.10); with `--remote`, whether that remote can be
+    reached; with `--mail`, whether hera's mail is paused. Print what was written as one line of JSON, the row,
+    `{"session", "hold"}` for a line with `hold=`, `{"session", "queue"}` for one with `queue=`, `{"name",
+    "reachable"}` or `{"paused"}`, and return 0, or say why not on stderr and return 1."""
     return _dev_fleet(lambda: _print_json(fleet.set_words(cfg, args.words, remote=args.remote, mail=args.mail)))
 
 

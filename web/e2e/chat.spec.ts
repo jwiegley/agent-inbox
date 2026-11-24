@@ -24,13 +24,15 @@
 // unless it undoes, and on a device of its own (ownDevice).
 //
 // What the file types and leaves, in a project (web/README.md, "A whole run
-// with W3 in it"). Typed operations: ten to thirteen in a phone project and
-// sixteen to nineteen in a desktop one, as its three sends that hera
+// with W3 in it"). Typed operations: eleven to fourteen in a phone project
+// and seventeen to twenty in a desktop one, as its three sends that hera
 // refuses with a 422 are counted or not; the four more of a desktop project
 // are the held presses, an answer of dev-menu's menu, a chip's word, a Send
-// again and a message that is undone. Into dev-prose's pane two lines are
-// typed, row 7's message and the chip's word, and in a desktop project the
-// held chip's word besides; into dev-menu's pane one, row 10's Send again.
+// again and a message that is undone. Into dev-prose's pane three lines are
+// typed, row 7's message, row 8's and the chip's word, and in a desktop
+// project the held chip's word besides; into dev-menu's pane one, row 10's
+// Send again. Row 8 sets dev-prose to queue and ends the queue itself, so
+// that its message has the session's reply as row 7's has.
 // It leaves dev-menu at an open menu, with messages of John's held in its
 // chat under their Send again; dev-prose's chat in the stream; dev-limited's
 // chat out of it and no hold on that session; the steward's question open;
@@ -38,15 +40,13 @@
 // with the session's reply.
 import type { Locator, Page, Request } from "@playwright/test";
 import { isUuid } from "../src/core/wire/ids";
-import { formatWireTime, parseWireTime } from "../src/core/wire/time";
-import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { agentIds, agentsAfter, box, chatRow, message, openChat, openSessionChat, own, ownDevice, recordLines, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
-import { declare, fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import {
-  alter, dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS,
-} from "./support/page";
+  declare, fleet, later, laterSoon, MENU_OPEN, openForm, paneHolds, paneText, queueOff, queueOn, scan, STRICT_TAKEN, times, typedIn, typedOnce,
+} from "./support/fleet";
+import { dump, HAND_MS, HOLD_S, itemWrites, member, open, openItem, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The sessions of the fleet that these tests chat with, by their titles, and the pane of the steward's.
@@ -57,8 +57,9 @@ const STEWARD_PANE = "conductor-dev-steward";
 // The steward's question, which the fleet asks once.
 const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 
-// What John writes: row 7's message, row 9's, the first message of an empty chat, a command, a steward's control, and a draft.
+// What John writes: row 7's message, row 8's, row 9's, the first message of an empty chat, a command, a steward's control, and a draft.
 const ROW7_TEXT = "Append speed matters more here.";
+const ROW8_TEXT = "Keep the buffered path while you work.";
 const ROW9_TEXT = "Which policy did the last run use?";
 const EMPTY_TEXT = "Are you there?";
 const COMMAND = "/status";
@@ -92,8 +93,6 @@ const AFTER_UNDO_MS = 8_000;
 const LEFT_IN_HOLD_MS = 2_000;
 // A test that waits for the fleet more than once: a pass, a hold's end, a pane and a reply.
 const LONG_TEST_MS = 240_000;
-// Every read of a page of a chat's messages.
-const MESSAGES = "**/v1/chats/*/messages*";
 // How long a held press stays down between its down and its up: a hand's press, and several of the frames in which
 // the page draws what a blur or a press began. A press that Playwright's `click()` makes is down and up at once,
 // before any such drawing, and shows nothing of what a drawing between the two does to the control under it.
@@ -240,32 +239,6 @@ function madeAChat(seen: Watched): boolean {
   return seen.responses("POST", "/v1/chats").some((answer) => member(answer.json, "created") === true);
 }
 
-// The sample of a message that a working session queued (test/fixtures/wire/chat-messages.json): John's, `sent`,
-// with hera's line for it and no Send again.
-function queuedSample(): Record<string, unknown> {
-  const messages: unknown = member(JSON.parse(fixture("chat-messages")), "messages");
-  const found: unknown = (Array.isArray(messages) ? messages : []).find((one: unknown) => member(member(one, "delivery"), "line") === QUEUED_LINE);
-  if (typeof found !== "object" || found === null) throw new Error("the sample chat-messages holds no message that reads: " + QUEUED_LINE);
-  return { ...found };
-}
-
-// `sample` as the last message of the chat whose page of messages `heras` is, which must hold one: of that chat, a
-// second after hera's newest, and under a seq below hera's lowest, so that the chat's mark of the last message
-// seen stays what it would be without it.
-function asTheLast(sample: Record<string, unknown>, heras: readonly unknown[]): Record<string, unknown> {
-  const chatId = member(heras[0], "chat_id");
-  let newest = -Infinity, lowest = Infinity;
-  for (const one of heras) {
-    const at = member(one, "at"), seq = member(one, "seq");
-    const time = typeof at === "string" ? parseWireTime(at) : null;
-    if (time === null || typeof seq !== "number") continue;
-    newest = Math.max(newest, time);
-    lowest = Math.min(lowest, seq);
-  }
-  if (typeof chatId !== "string" || lowest === Infinity) throw new Error("hera's page of messages holds none whose chat, time and seq can be read");
-  return { ...sample, chat_id: chatId, at: formatWireTime(newest + 1_000), seq: Math.max(0, lowest - 1) };
-}
-
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
@@ -293,28 +266,29 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
 });
 
 test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {
-  // The fleet's stand-in for agent-deck queues nothing: the row is drawn from a sample, put on hera's own page of
-  // the chat's messages as John's last. It is made once, so that a page read again brings the same message.
-  const sample = queuedSample();
-  expect(member(sample, "from")).toBe("john");
-  expect(member(sample, "delivery")).toEqual(expect.objectContaining({ state: "sent", line: QUEUED_LINE, resend: false }));
-  const id = String(member(sample, "message_id"));
-  let put: Record<string, unknown> | null = null;
-  const { page } = await ownDevice(fresh, 0);
-  const restore = await alter(page, MESSAGES, (json) => {
-    const heras = member(json, "messages");
-    if (typeof json !== "object" || json === null || !Array.isArray(heras)) return json;
-    put ??= asTheLast(sample, heras);
-    return { ...json, messages: [put, ...heras] };
-  });
+  test.setTimeout(LONG_TEST_MS);
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const typed = typedIn(PROSE);
+  // dev-prose is set to queue, as a Claude session whose turn is running: agent-deck's stand-in takes the message
+  // into the pane, answers that the session queued it, and the session says nothing while the queue stands.
+  queueOn(PROSE);
+  let id: string;
   try {
-    await openChat(page, PROSE);
-    await expect(own(page)).toHaveAttribute("data-message-id", id);
-    await expect(message(page, id).getByTestId("delivery-line")).toHaveText(QUEUED_LINE);
+    id = await said(page, seen, ROW8_TEXT);
+    await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    // hera's own line for it, which stands while the session works, with no Send again; and the line was typed.
+    await expect(message(page, id).getByTestId("delivery-line")).toHaveText(QUEUED_LINE, { timeout: RECORDED_WAIT_MS });
     await expect(message(page, id).getByTestId("send-again")).toHaveCount(0);
+    await typedOnce(PROSE, typed, "> " + ROW8_TEXT);
+    expect(await agentsAfter(page, id), "the session has said nothing after the message while it queues").toBe(0);
+    await expect(own(page)).toHaveAttribute("data-message-id", id);
   } finally {
-    await restore();
+    queueOff(PROSE);
   }
+  // The queue ended, the session's turn ends with it: its reply joins after the message, as after any sent message.
+  await expect.poll(() => agentsAfter(page, id), { message: "an agent message joins after John's", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
+  expect(posted(seen)).toHaveLength(1);
 });
 
 test("row9AMessageIntoASessionAtItsMenuIsNotSent", async ({ fresh }) => {

@@ -556,7 +556,18 @@ answered stays answered for the next. Its limits:
   answer it first` to mean that the form is there.
 - The steward's question, `dev-1`, is asked once for each fleet: its
   accepted answer, its condition and its receipt can be proved in one
-  project of a run, and in no other after it.
+  project of a run, and in no other after it. The steward asks again only
+  where a test has it ask, under the next id (`askSteward`; below, "The
+  steward's question in a run").
+- A session that has a pane takes a message as submitted and replies at
+  once, unless a test sets it to queue (`queueOn`): the fleet's stand-in
+  for agent-deck then answers each send to it as agent-deck answers for a
+  working Claude session, the line typed into the pane and no reply said,
+  and hera's line for the message is `Queued; the session is working`,
+  until `queueOff` ends that turn and each queued message has its reply. A
+  test that sets a session to queue ends the queue in a `finally`, so that
+  no message is left without the reply that hera reads for it at every
+  tick.
 - The fleet's loop scans every 60 s. `scan` makes a pass by hand beside it
   (`dev-fleet scan`), so that a test need not wait for the loop's own. The
   gateway's README does not say that a pass by hand is safe beside the loop;
@@ -587,13 +598,34 @@ the lines a session's pane shows as typed into it, and
 typed after those, and that line (below, "A pane shows some eighteen typed
 lines");
 `answerMenuInThePane()` answers `dev-menu`'s question in its pane, where it
-still stands, and scans; and `fleetFile(name)` says whether the fleet's
+still stands, and scans; `fleetFile(name)` says whether the fleet's
 directory holds a file, as `ALWAYS-ALLOW-CHOSEN`, which no test may find
-there. **A test never
+there; `askSteward()` has the steward ask its question again (`dev-fleet
+ask`), scans, and gives the new question's id, `dev-<n>`, or throws the
+fleet's own words where a question of the steward's is still open;
+`dropSteward()` closes the steward's open question as a drop closes it
+(`dev-fleet ask --drop`), scans, and gives the id it closed, or null where
+none was open; and `queueOn(title)` and `queueOff(title)` set a session
+that has a pane to queue what it is sent, and end that (`dev-fleet set
+<title> queue=on`, `queue=off`). **A test never
 types into a pane but through `paneKeys`**, and reads one through
 `paneText`: both run tmux with `TMUX` removed and `TMUX_TMPDIR` the run's
 own, and refuse where that directory is not there, so that no test reaches
 another tmux server than the fleet's.
+
+**The steward's question in a run.** A fresh fleet asks its steward's one
+question, `dev-1`, and four specs name it by its id
+(`stq:dev-steward:dev-1` in `chat.spec.ts`, `fleet-detail.spec.ts`,
+`item.spec.ts` and `zz-steward.spec.ts`). It stays open in every project
+until `theStewardsQuestionFromMoreToApplied` of `zz-steward.spec.ts` spends
+it in `chromium-desktop`. `dev-fleet ask` is refused while a question of
+the steward's is open, so a case that calls `askSteward()` runs in
+`chromium-desktop` alone, stands in `zz-steward.spec.ts` after
+`theStewardsDecisionIsUndoneForReal` or in a spec that sorts after that
+file, and closes the question it asked in a `finally` with `dropSteward()`,
+so that the next such case finds none open. A case that only opens a sheet
+or a confirmation on `dev-1` and closes nothing may run in both desktop
+projects, before `theStewardsQuestionFromMoreToApplied`.
 
 **What a test does to a page** (`e2e/support/page.ts`). `setVisibility(page,
 "hidden" | "visible")` tells the page that it is hidden or shown.
@@ -1212,7 +1244,7 @@ open decision 3; W7 takes them should one engine not be enough).
 | Test | Spec | The row it stands for | Projects |
 |---|---|---|---|
 | `row7AProseQuestionsChat` | chat | row 7: `dev-prose`'s chat shows its question set apart, in bold; a message sent there has `Message to dev-prose` on the strip, reads one of hera's lines for a message on its way, and the session's reply joins after it; it names the newest agent message that the document listed at the tap | all four |
-| `row8AQueuedMessageReadsHerasLine` | chat | row 8, drawn from a sample: the fleet's stand-in for agent-deck queues nothing, so John's queued message of the wire sample `chat-messages` is put on hera's own page of the chat's messages, as his last, by interception; it reads `Queued; the session is working` and offers no Send again | all four |
+| `row8AQueuedMessageReadsHerasLine` | chat | row 8, for real since W7: `dev-prose` is set to queue (`queueOn`), so that the fleet's stand-in for agent-deck answers the send as agent-deck answers for a working Claude session; a message sent there reads hera's own line `Queued; the session is working`, with no Send again, its line typed into the pane once and nothing said by the session after it; the queue ended (`queueOff`, in a `finally`), the session's reply joins after the message | all four |
 | `row9AMessageIntoASessionAtItsMenuIsNotSent` | chat | row 9: Chat with the session on `dev-menu` while its menu is open; the chat shows the menu's question pinned over the composer, with its options; a message reads `Not sent: a menu or a draft is open in the session`, with Send again, and nothing is typed into the pane | all four |
 | `row10AnsweredInThePinnedBarThenSentAgain` | chat | row 10: the menu answered in the pinned bar, by the path `screen`; then Send again on row 9's message: `Message to dev-menu` with Undo on the strip, a new message of John's that reads `Sent; no reply matched yet`, the session's reply after it, and no Send again under the first; the one Send again carries its own id, the hold and what the document listed at its tap | all four |
 | `row11ChatWithTheSessionOpensAChatWithNextAndLeavingWritesNothing` | chat | row 11: Chat with the session from the menu of a notice of `dev-limited`'s: a chat that lists no agent message, with Next; Back sends no Done for now. Then a message in it, which hera holds unsent, and the chat left out of the stream | all four |
@@ -3933,19 +3965,20 @@ invocation with the look's other tests left out by `-g`.
 
 Of hera's typed operations, which it paces by device and counts across
 devices for its breaker (30 in a minute, 300 in an hour), W3's ordinary
-files make some 32 to 35 in a phone project and 38 to 41 in a desktop one:
+files make some 33 to 36 in a phone project and 39 to 42 in a desktop one:
 one of `chat-harness`, four of `chat-positron`, nine of `chat-scroll`,
-eight of `handover`, and ten to thirteen of `chat` in a phone project and
-sixteen to nineteen in a desktop one, as its three sends that hera refuses
-with a 422 are counted or not. The four of a desktop project that the fix
+eight of `handover`, and eleven to fourteen of `chat` in a phone project and
+seventeen to twenty in a desktop one (row 8's real message, which W7 added,
+is one of them), as its three sends that hera refuses with a 422 are
+counted or not. The four of a desktop project that the fix
 wave added are its held presses: an answer of `dev-menu`'s menu, a chip's
 word, a Send again and a message that is undone; the Send again's case
 sends a message of its own besides where the chat holds none that was not
 sent, as in a run of that case alone. The budget of a project's ordinary
 W3 files, 40 by the pre-flight's D18, is 44 in the two desktop projects by
 the fix wave's ruling W21.
-`zzz-handover-rows` makes ten more in `chromium-desktop`. That is some 150
-to 162 in a whole run, each test on a device of its own where it makes more
+`zzz-handover-rows` makes ten more in `chromium-desktop`. That is some 154
+to 166 in a whole run, each test on a device of its own where it makes more
 than two in ten seconds. W2's own count has not been measured, so the
 margin under the hour's 300 is an estimate, and the breaker's reading at
 the end of a whole run is the coordinator's to take.
@@ -4007,9 +4040,10 @@ parked by name):
   - A browser case with the stopped clock for the bottom's wait: a chip and
     a pinned option that take no tap for the settle time after the bottom
     changed. Unit tests in core hold it.
-  - A working fixture session for phase 2A's row 8 (`Queued; the session is
-    working`), which is drawn from a sample until then; and the handover's
-    runbook rows in WebKit, should one engine not be enough.
+  - The handover's runbook rows in WebKit, should one engine not be enough.
+    (The working fixture session for phase 2A's row 8, `Queued; the session
+    is working`, which was parked here, is built: `dev-fleet set <title>
+    queue=on`, and `row8AQueuedMessageReadsHerasLine` sends a real message.)
   - Folding the tick's reads of the outbox into one transaction: the
     reading now also feeds the messages that wait and the expiry of
     messages, at no new transaction.

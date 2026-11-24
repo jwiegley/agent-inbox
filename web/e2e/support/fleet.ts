@@ -8,7 +8,9 @@
 // answered where it stands. And what the chat's specs ask beside: a session
 // bound a discussion, a session that says more with no prompt before it,
 // awaited or while the test's next line runs, the fleet's loop held still,
-// and the fleet started again as new.
+// and the fleet started again as new. And the two things the fleet does for
+// the parity pass: the steward's question asked again and dropped, and a
+// session set to queue what it is sent.
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -97,6 +99,53 @@ export function bind(title: string, options: { channel?: boolean } = {}): void {
 export function later(title: string, text: string, options: { unposted?: boolean } = {}): void {
   const done = fleet(["later", ...(options.unposted === true ? ["--unposted"] : []), title, text]);
   if (done.status !== 0) throw new Error("dev-fleet later " + title + " failed: " + done.stderr.trimEnd());
+}
+
+// The fixture steward asks its question again, under the next id (`dev-fleet
+// ask`; the contracts' C4.6), and then a pass is made: the new question's
+// id, `dev-<n>`, whose item is `stq:dev-steward:dev-<n>`. The fleet refuses
+// while a question of the steward's stands open, and that refusal is thrown
+// with the command's own words, so that a case which asks while one is open
+// fails by name. A case that asks runs in `chromium-desktop` alone, after the
+// tests that spend `dev-1`, and closes what it asked in a `finally`
+// (dropSteward), so that the next such case finds none open (README.md,
+// "The steward's question in a run").
+export function askSteward(): string {
+  const done = fleet(["ask"]);
+  if (done.status !== 0) throw new Error("dev-fleet ask failed: " + done.stderr.trimEnd());
+  scan();
+  return done.stdout.trim();
+}
+
+// The steward's open question closed as a drop closes it (`dev-fleet ask
+// --drop`), by the fleet's own act, typed into no pane, and then a pass: the
+// id it closed, or null where none was open, which is no failure.
+export function dropSteward(): string | null {
+  const done = fleet(["ask", "--drop"]);
+  if (done.status !== 0) throw new Error("dev-fleet ask --drop failed: " + done.stderr.trimEnd());
+  scan();
+  const closed = done.stdout.trim();
+  return closed === "" ? null : closed;
+}
+
+// The session `title`, one that has a pane, set to queue what it is sent
+// (`dev-fleet set <title> queue=on`): the fleet's stand-in for agent-deck
+// then answers each send to it as agent-deck answers for a working Claude
+// session, the text typed into the pane and no reply said, so that hera's
+// line for the message is `Queued; the session is working`. queueOff ends
+// that turn: each message queued meanwhile then has the session's reply, as
+// any sent message has. A test that sets a session to queue ends the queue
+// in a `finally`. A refusal throws what the fleet wrote on its standard
+// error.
+export function queueOn(title: string): void {
+  queue(title, "on");
+}
+export function queueOff(title: string): void {
+  queue(title, "off");
+}
+function queue(title: string, to: "on" | "off"): void {
+  const done = fleet(["set", title, "queue=" + to]);
+  if (done.status !== 0) throw new Error("dev-fleet set " + title + " queue=" + to + " failed: " + done.stderr.trimEnd());
 }
 
 // `dev-fleet` and `args`, begun and not awaited: thrown, once it has ended, where it failed.
