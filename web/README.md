@@ -296,10 +296,16 @@ variable the setup refuses, naming it and `INBOX_E2E_NO_FLEET`; with
 serves the tests that need no fleet. The teardown stops `serve`, the fleet's fake push service and the fleet's loop (SIGTERM, then
 SIGKILL after 10 s), brings the fleet's tmux server down and removes the
 state directory, the browsers' profiles under it included. It reads the
-run's file again before it stops the loop, since a test may have started the
+run's file again before it stops anything, since a test may have started the
 fleet again with a loop of its own (below, "The chat's harness"), and it
 stops that one, by its process id and only while `ps` shows that process to
-be this run's loop. After a run no
+be this run's loop. In the same way it first stops the `serve` that the
+file names then, which is another than the setup's once a test restarted
+the gateway, and the fleet's fake Home Assistant where a test left one
+running (below, "The specs that restart the gateway"): each by the process
+id of the file and only while `ps -p` shows that process to be this run's
+own, the `serve` by SIGTERM and the fake by SIGINT, with SIGKILL after 60 s.
+After a run no
 process of it is left and no `/tmp/aiw-*`: `pgrep -f 'aiw-'` prints nothing.
 
 **What the teardown leaves for the acceptance run.** Where
@@ -308,7 +314,10 @@ teardown writes two files into it before it stops anything
 (`leaveForAcceptance` of `e2e/global-teardown.ts`), and the acceptance run
 reads those two and nothing else of a run: `run.json`, a copy of the run's
 file as `readEnv()` reads it at that moment, whose process ids are the ones
-the teardown is about to stop; and `loop`, one line and a line feed, exactly
+the teardown is about to stop, the `serve` that a test restarted and a fake
+Home Assistant left running among them (`servePid`, and `haPid` with
+`haPort`, each `null` for none), since the copy is made from the one reading
+that the stops go by; and `loop`, one line and a line feed, exactly
 `alive <pid>` where `ps` shows the process that the run's file names to be
 this run's loop, and exactly `gone <pid>` where it does not, which is
 `gone 0` for a run with no fleet. No other value is written. A write that
@@ -347,7 +356,8 @@ fixed port: 7446, the fake's own without `--port`, may be held by anything
 else on the machine, a build session's fake among them, and the rule is one
 run for a state directory. The fake Home Assistant, which the setup
 does not start, takes a port of its own in the same way, `dev-fleet ha
---port <n>` (`gateway/README.md`, "The fake Home Assistant"). The setup
+--port <n>` (`gateway/README.md`, "The fake Home Assistant"), where a spec
+starts one (`startFakeHa`; below, "The specs that restart the gateway"). The setup
 fails aloud, and starts nothing more, where `vapid new` prints no key, where
 the port it found was taken before the fake bound it (it then stops nothing
 that holds it) and where the fake does not answer within 30 s. No real push
@@ -670,6 +680,105 @@ file, and closes the question it asked in a `finally` with `dropSteward()`,
 so that the next such case finds none open. A case that only opens a sheet
 or a confirmation on `dev-1` and closes nothing may run in both desktop
 projects, before `theStewardsQuestionFromMoreToApplied`.
+
+**The specs that restart the gateway** (`e2e/support/restart.ts`,
+`notifier.ts` and `log.ts`; their proof is `e2e/zzzz-harness.spec.ts`). A
+run has one gateway, and hera reads `gateway.toml` and `ha-webhook-url` at
+its start alone: a case that needs the gateway stopped, started on another
+configuration or posting to the fleet's fake Home Assistant restarts it.
+Such a case stands in a file whose name sorts after
+`zzz-handover-rows.spec.ts`: `zzzz-harness.spec.ts`, and behind it the
+files that the parity pass names for the notifier, a restart, the review
+and the log (`zzzz-notifier.spec.ts`, `zzzz-restart.spec.ts`,
+`zzzz-review-approve.spec.ts` and `zzzzz-gateway-log.spec.ts`). Each is
+serial and begins, in a `beforeEach`, with
+`test.skip(test.info().project.name !== "chromium-desktop", "restarts the
+run's one gateway")`.
+
+- **Why they sort last.** A restart ends every stream that is open and
+  drops what hera keeps in memory alone, the counts of its limits and each
+  device's presence among it, and what was in flight at the stop is
+  settled as not sent (`Not sent: gateway restarted`). The `serve` it
+  leaves is a child of the worker that started it, where the setup's was
+  the runner's. No spec written against the gateway as the setup started
+  it may find that in the middle of its work, so these files stand behind
+  every other file that blocks the service worker.
+- **Why one project.** One worker runs the four projects one after another,
+  and a project's files run in the order of their names: `chromium-desktop`
+  is the configuration's last project (`chromiumDesktopIsTheLastProject`).
+  In an earlier project the same file would restart the gateway before
+  the next project's first spec.
+- **They are not the run's last files.** The eight files that allow the
+  service worker run in a worker of their own after the others of their
+  project (above, "No service worker over a test's page"): in
+  `chromium-desktop` `harness-app`, `install`, `look`, `offline`, `policy`,
+  `push`, `update` and `worker` run behind these files, on a gateway that a
+  test restarted, and they are what a whole run ends with. So a restart
+  leaves the gateway as the setup had it, the same `gateway.toml` and no
+  fake Home Assistant running, and nothing is read "after the whole run"
+  by a file of this kind: the eight come after it. Seen on 2026-11-23 in
+  `chromium-desktop`, in four runs that each began with a file that blocks
+  the worker, as a whole run does: behind `zzzz-harness.spec.ts`'s two
+  restarts, one of them over a start that failed, the eight files passed,
+  50 tests, with the screenshot matrix skipped.
+- **A test that changes `gateway.toml` puts it back in an `afterAll`**, by
+  a restart of its own (`restartGateway(withoutHa)` after
+  `restartGateway(withHa(...))`), so that the spec after it starts from the
+  file as the setup wrote it, whatever became of the test. A changed file
+  that hera refuses is put back by `restartGateway` itself, and the gateway
+  started on the earlier text, before the error is thrown
+  (`aFileThatHeraRefusesIsPutBack`).
+
+`restart.ts`: `stopServing()` sends SIGTERM to the `serve` that the run's
+file names (`readEnv().servePid`) and waits until `ps -p` no longer shows
+it, at most 60 s, then SIGKILL to that id; `startServing()` starts `serve`
+as the setup does (`startServe`, awaited until `/build.json` answers with
+the run's bundle) and writes the new process id into the run's file;
+`restartGateway(change?)` is the two with `gateway.toml` replaced in
+between by what `change` makes of its text, or left as it stands; and
+`tomlNow()` is that file's text. A process is found by the id in the run's
+file alone and signalled only while `ps -p <pid>` shows its command line to
+be this run's `serve`: nothing is looked for or ended by a name or a
+pattern.
+
+`notifier.ts`: `startFakeHa(port?)` starts `dev-fleet ha --port <n>` with
+`TMUX` removed, on a port found free or on the one given, waits until it
+has printed its lines and answers there, and gives `{ lines, port, stop }`:
+the five lines that `gateway.toml` takes as they stand (`ha_host`,
+`ha_secret_sha256`, `ha_user_id`, `ha_watch_id`, `ha_webhook_http`), none
+of which names the port, which the fake itself writes into
+`<state directory>/ha-webhook-url` with the id that file held. Its process
+and its port are in the run's file meanwhile (`readEnv().haPid`, `haPort`),
+and `stop()` sends it SIGINT, waits until it is gone and sets both to
+`null`. It restarts no gateway and writes nothing into `gateway.toml`: a
+spec calls `restartGateway(withHa(fake.lines, phone.name))` after it, where
+`withHa(lines, phoneName)` removes any `ha_` line and appends the five and
+`ha_iphone = "<phoneName>"`, the phone's pairing by its name
+(`gateway/README.md`, "In the web mode"), and `withoutHa(toml)` removes
+them all. `phoneProfile()` is that phone: a Chromium profile of its own,
+paired under `uniqueName("phone")` with its page then closed, as
+`{ deviceId, name, close }`, whose `close()` revokes the device. The phone
+is read and tapped through `dev-fleet tap`, which needs no running fake and
+posts to the run's gateway in plain HTTP: `standing()` is the notifications
+that stand, each a `Card` (`tag`, `level`, `title`, `body`, `buttons`);
+`untilCard(titleHolds, seconds = 90)` waits for the first whose title holds
+a text; `tap(tag, button, flags)` taps a button and gives `{ exit, http,
+code, reason, out, err }`, the command's status, the status of hera's
+answer, a refusal's code and reason, and what the command printed (the link
+for `open`; `needs unlock` on `err` for a button that asks for the unlock
+without `--unlocked`); `report(kind, detail?)` posts the package's failure
+report; and `haCalls()` is the fake's record, `fleet/ha/calls.jsonl`, oldest
+first. Seen once on 2026-11-23, in a run of their own against the run's
+gateway and outside the suite: a menu's card stood some 20 s after its
+question, `open` printed `<origin>/item/<tag>`, an option's tap was
+answered 202, the same tap with `--stale` 409 `nonce_used`, and a report
+200.
+
+`log.ts`: `logLines()` is every line of `<state directory>/gateway.log` and
+of the files it was rotated into that parses as a JSON object, oldest first;
+`logEvents(event, sinceMs?)` those whose `event` is the one named, from a
+time on where one is given; and `logText()` the text whole. A restart goes
+on in the same file, so a run's log holds every start's lines.
 
 **What a test does to a page** (`e2e/support/page.ts`). `setVisibility(page,
 "hidden" | "visible")` tells the page that it is hidden or shown.
