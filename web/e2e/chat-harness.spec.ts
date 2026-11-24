@@ -8,17 +8,24 @@
 // by the state of its process; and a chat is made long enough to scroll, by
 // hera's own page with messages of the test's put beside hera's, and is then
 // scrolled as John scrolls it, by the wheel in the desktop projects and by a
-// touch in the phone ones.
+// touch in the phone ones. And, of the run itself (the parity plan's Task 6):
+// a loop that is gone fails the test that meets it, by the line of the
+// fixtures' check, and the two files that the teardown leaves for the
+// acceptance run are a copy of the run's file and the loop's one line.
 //
 // The run has one fleet, which the four projects use one after another: the
 // one message this file sends, in each project, is typed into dev-prose's
 // pane, and the test that sends it ends once the pane holds it.
-import { expect, test } from "./fixtures";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { expect, loopMustRun, test } from "./fixtures";
+import { leaveForAcceptance } from "./global-teardown";
 import {
   agentIds, BEFORE_FROM, box, capabilities, chatRow, listTop, longChat, openChat, own, recordTaps, say, taps, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
 import { loopState, pauseLoop, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
+import { endLoop, startLoop } from "./support/gateway";
 import { ACT_WAIT_MS, openStream, ROW_WAIT_MS } from "./support/page";
 
 // The line of the first test where the approved copy lacks the handover (the chat plan's row X9).
@@ -33,6 +40,16 @@ const SCROLLED_PX = 400;
 const LOOP_STATE_WAIT_MS = 5_000;
 // The first letter of a process's state in `ps` while a signal holds it stopped.
 const STOPPED = /^T/;
+
+// What `act` threw, as its message; null where it threw nothing.
+function thrownBy(act: () => void): string | null {
+  try {
+    act();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -89,6 +106,47 @@ test("theLoopHoldsStillAndGoesOn", async () => {
   }
   await expect.poll(loopState, { message: "the loop's process goes on", timeout: LOOP_STATE_WAIT_MS }).not.toMatch(STOPPED);
   scan();
+});
+
+// The check is the automatic fixture's own (`loopAlive` of fixtures.ts), called here as the fixture calls it before
+// each test: with the loop ended it throws the line that names the process, and with a loop started again, whose
+// process the run's file then names, it throws nothing. The loop is started again in a `finally`: a throw before it
+// would leave the run without a loop for every file after this one.
+test("aDeadLoopFailsTheTestThatMeetsItByName", async () => {
+  const before = readEnv().loopPid;
+  expect(thrownBy(loopMustRun), "the loop runs, as the fixture found before this test").toBeNull();
+  try {
+    await endLoop();
+    expect(thrownBy(loopMustRun)).toBe("the fixture fleet's loop is gone (pid " + String(before) + "): every later test of this run would fail for it");
+  } finally {
+    startLoop();
+  }
+  expect(readEnv().loopPid, "the run's file names the new loop").not.toBe(before);
+  expect(thrownBy(loopMustRun), "the new loop runs").toBeNull();
+});
+
+// What the teardown leaves where INBOX_ACCEPTANCE_OUT names a directory, written here by the teardown's own function
+// into a directory of the test's: `run.json`, which parses to the run's file as readEnv() reads it, and `loop`, one
+// line, `alive <pid>` while `ps` shows the loop of that file and `gone <pid>` once it is ended.
+test("theTeardownsTwoFilesAreACopyOfTheRunsFileAndTheLoopsOneLine", async () => {
+  const env = readEnv();
+  const out = mkdtempSync(join(env.stateDir, "e2e-acceptance-"));
+  const read = (name: string): string => readFileSync(join(out, name), "utf8");
+  try {
+    leaveForAcceptance(out);
+    expect(JSON.parse(read("run.json"))).toEqual(env);
+    expect(read("loop")).toBe("alive " + String(env.loopPid) + "\n");
+    try {
+      await endLoop();
+      leaveForAcceptance(out);
+      expect(JSON.parse(read("run.json")), "the run's file still names the loop that is gone").toEqual(env);
+      expect(read("loop")).toBe("gone " + String(env.loopPid) + "\n");
+    } finally {
+      startLoop();
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 });
 
 test("aLongChatScrolls", async ({ page }, info) => {

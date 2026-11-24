@@ -259,8 +259,12 @@ async function stop(child: ChildProcess | null): Promise<void> {
 // or stopped by a signal: `ps` shows its command line, which names the state
 // directory and then the loop. A loop that has ended, a process that has
 // ended and waits for its parent, and another process that was since given
-// the same id are each no.
-function isLoop(pid: number, stateDir: string): boolean {
+// the same id are each no. It is read by `ps -p <pid>`'s exit status and the
+// line it prints, never by the letter of a state: for a process that sleeps
+// one build of `ps` prints no letter at all (loopState, below). The
+// fixtures' watch of the loop before each test and the teardown's line for
+// the acceptance run ask it too (fixtures.ts, global-teardown.ts).
+export function isLoop(pid: number, stateDir: string): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   const shown = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: COMMAND_WAIT_MS });
   if (shown.error !== undefined) throw shown.error;
@@ -285,8 +289,8 @@ function signalled(pid: number, signal: NodeJS.Signals): boolean {
 // `stateDir` still: continued first, since a test may have left it stopped,
 // then SIGTERM, and SIGKILL after 10 s. The loop need be no child of this
 // process: a test's worker starts one, and the teardown ends it. A loop ends
-// by itself on a pass that fails, so one that is gone by the time a signal
-// is sent has ended, and nothing is thrown for it.
+// by itself at its fifth failed pass in a row, so one that is gone by the
+// time a signal is sent has ended, and nothing is thrown for it.
 async function stopLoop(pid: number, stateDir: string): Promise<void> {
   if (!isLoop(pid, stateDir)) return;
   if (!signalled(pid, "SIGCONT") || !signalled(pid, "SIGTERM")) return;
@@ -332,9 +336,10 @@ export async function stopGateway(stateDir: string, fleet: boolean, loopPid: num
 }
 
 // The process id of the fleet's loop as the run's file names it, where that
-// process is the loop still. A loop ends by itself on a pass that fails
-// (gateway/README.md, "The development gateway", step 3), and then nothing
-// is signalled: the tail of what it printed is thrown.
+// process is the loop still. A loop says a pass that fails and goes on, and
+// ends by itself at the fifth in a row (gateway/README.md, "The development
+// gateway", step 3); then nothing is signalled: the tail of what it printed
+// is thrown.
 function runningLoop(): number {
   const env = readEnv();
   if (!isLoop(env.loopPid, env.stateDir))

@@ -57,7 +57,7 @@ def test_fleet_comes_up_on_its_own_socket(tmp_path):
 # launcher's four subcommands, the stand-in for agent-deck, its wrapper, the fleet and the dev-fleet commands, and does
 # not test there. Those that need tmux run a stub copy on a server of their own; the one that needs hera runs the
 # conductor's own.
-import dataclasses, hashlib, sqlite3, stat, sys, textwrap, time
+import dataclasses, functools, hashlib, sqlite3, stat, sys, textwrap, time
 from contextlib import closing
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -644,7 +644,10 @@ def test_every_fleet_call_refuses_production_s_configuration_and_writes_nothing(
     assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
 
 
-@pytest.mark.parametrize("call", [fleet.up, fleet.register, fleet.scan, fleet.tick, fleet.run,
+# Amended for Task 6 of the parity plan: the loop goes on past a failed pass and ends at the fifth in a row, so `run`
+# is given no wait between its ticks here, and what it raises is the fifth refusal.
+@pytest.mark.parametrize("call", [fleet.up, fleet.register, fleet.scan, fleet.tick,
+                                  lambda cfg: fleet.run(cfg, tick_s=0.0, said=lambda line: None),
                                   lambda cfg: fleet.bind_discussion(cfg, "dev-prose"),
                                   lambda cfg: fleet.bind_discussion(cfg, "dev-prose", channel=True),  # Task 7's two
                                   lambda cfg: fleet.later(cfg, "dev-prose", "One more thing.")])
@@ -1907,6 +1910,8 @@ def test_a_pass_in_which_nothing_asks_still_names_every_session_for_the_health_a
 from tests.test_e2e import begun  # the catalog read, the startup and one tick, as a serving gateway begins
 
 NEW_COMMANDS = (["scan"], ["worker"], ["run"], ["bind", "dev-prose"], ["reset"])
+# What the loop says of a pass that failed, before the error's own words (Task 6 of the parity plan).
+GOES_ON = "dev-fleet run: a pass failed and the loop goes on: "
 
 
 def test_dev_fleet_commands_refuse_production(tmp_path, capsys):
@@ -1920,11 +1925,18 @@ def test_dev_fleet_commands_refuse_production(tmp_path, capsys):
     assert (tmp_path / "fleet/keep").read_text() == "kept"
 
 
-def test_the_dev_fleet_commands_that_run_the_copy_refuse_until_one_is_approved(tmp_path, capsys):
+def test_the_dev_fleet_commands_that_run_the_copy_refuse_until_one_is_approved(tmp_path, capsys, monkeypatch):
     dev(tmp_path)
+    # Amended for Task 6 of the parity plan: the loop goes on past a failed pass, so `dev-fleet run` refuses by its
+    # fifth in a row, the scan and four ticks, and it is given no wait between its ticks here: the first four are
+    # said as passes the loop goes on past, and the fifth is the refusal that ends it.
+    monkeypatch.setattr(fleet, "run", functools.partial(fleet.run, tick_s=0.0))
     for sub in NEW_COMMANDS:
         assert main(["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", *sub]) == 1
-        assert "approve-router" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "approve-router" in err
+        if sub == ["run"]:
+            assert [line.startswith(GOES_ON) for line in err.splitlines()] == [True] * 4 + [False]
     assert not (tmp_path / "fleet").exists()
 
 
@@ -1954,14 +1966,84 @@ def test_run_s_own_clock_and_wait_are_the_system_s(tmp_path, monkeypatch):
     assert calls[0] == "scan" and calls[1] == "tick" and calls[-1] == "scan" and calls.count("scan") == 2
 
 
-def test_run_ends_on_a_scan_that_fails(tmp_path, monkeypatch):
+# Task 6 of the parity plan: the loop outlives a pass that fails, a scan's or a tick's, and says so; five failed passes
+# in a row end it by the last one's error, and a pass that succeeds begins the count again. It took the place of
+# `test_run_ends_on_a_scan_that_fails`, which held the rule before it: the first failed pass ended the loop.
+
+
+def test_the_loop_goes_on_past_a_failed_pass_and_says_so(tmp_path, monkeypatch, capsys):
+    # A first scan that fails and the tick at 10 s that fails, on a clock of the test's own: each is said once, in the
+    # error's own words, the tick of the failed scan's turn is still made, and the schedule is what it was. The scan
+    # that failed is none of the `passes`: the loop ends on its second scan that was made, the third it began.
     cfg = dev(tmp_path)
-    def fails(got):
-        raise fleet.FleetError("the approved copy's dev-scan failed (exit 1)")
-    monkeypatch.setattr(fleet, "scan", fails)
-    monkeypatch.setattr(fleet, "tick", lambda got: pytest.fail("no tick before the first scan"))
-    with pytest.raises(fleet.FleetError, match="dev-scan failed"):
-        fleet.run(cfg, scan_s=0.1, tick_s=0.05)
+    now, calls, waits, lines = [1000.0], [], [], []
+    def wait(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+    def scans(got):
+        calls.append(("scan", now[0] - 1000.0))
+        if now[0] == 1000.0:
+            raise fleet.FleetError("the approved copy's dev-scan failed (exit 1)")
+        return []
+    def ticks(got):
+        calls.append(("tick", now[0] - 1000.0))
+        if now[0] == 1010.0:
+            raise fleet.FleetError("the approved copy's dev-tick failed (timed out)")
+    monkeypatch.setattr(fleet, "scan", scans)
+    monkeypatch.setattr(fleet, "tick", ticks)
+    fleet.run(cfg, scan_s=60.0, tick_s=5.0, passes=2, clock=lambda: now[0], sleep=wait, said=lines.append)
+    assert lines == [GOES_ON + "the approved copy's dev-scan failed (exit 1)",
+                     GOES_ON + "the approved copy's dev-tick failed (timed out)"]
+    assert calls == [("scan", 0.0), *(("tick", 5.0 * n) for n in range(12)), ("scan", 60.0),
+                     *(("tick", 5.0 * n) for n in range(12, 24)), ("scan", 120.0)]
+    assert waits == [5.0] * 24 and capsys.readouterr().err == ""
+    # Told nowhere else, the loop says it on stderr, a line for each.
+    now[0], failed = 1000.0, []
+    def once(got):
+        failed.append(got)
+        if len(failed) == 1:
+            raise fleet.FleetError("the fixture fleet is not up: run dev-fleet up first")
+        return []
+    monkeypatch.setattr(fleet, "scan", once)
+    monkeypatch.setattr(fleet, "tick", lambda got: None)
+    fleet.run(cfg, scan_s=60.0, tick_s=5.0, passes=1, clock=lambda: now[0], sleep=wait)
+    assert capsys.readouterr().err == GOES_ON + "the fixture fleet is not up: run dev-fleet up first\n"
+
+
+def test_five_failed_passes_in_a_row_end_the_loop(tmp_path, monkeypatch):
+    cfg = dev(tmp_path)
+    assert fleet.FAILED_PASSES_MOST == 5
+    now, waits, lines, made = [1000.0], [], [], []
+    def wait(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+    def fails(kind):
+        def one(got):
+            made.append(kind)
+            raise fleet.FleetError(f"{kind} failed, pass {len(made)}")
+        return one
+    monkeypatch.setattr(fleet, "scan", fails("dev-scan"))
+    monkeypatch.setattr(fleet, "tick", fails("dev-tick"))
+    with pytest.raises(fleet.FleetError) as ended:
+        fleet.run(cfg, scan_s=60.0, tick_s=5.0, clock=lambda: now[0], sleep=wait, said=lines.append)
+    # The scan and the tick of the first turn, then a tick every 5 s: the fifth failure in a row is the loop's end,
+    # raised as it stands and not said as one the loop goes on past.
+    assert str(ended.value) == "dev-tick failed, pass 5" and made == ["dev-scan", *["dev-tick"] * 4]
+    assert lines == [GOES_ON + "dev-scan failed, pass 1", *(GOES_ON + f"dev-tick failed, pass {n}" for n in (2, 3, 4))]
+    assert waits == [5.0] * 3
+    # A pass that succeeds begins the count again: four ticks that fail, one that is made, four more that fail, and
+    # the loop runs on to its second scan.
+    now[0], ticked = 1000.0, []
+    del waits[:], lines[:]
+    def ticks(got):
+        ticked.append(now[0] - 1000.0)
+        if len(ticked) % 5:
+            raise fleet.FleetError(f"dev-tick failed at {now[0] - 1000.0:g} s")
+    monkeypatch.setattr(fleet, "scan", lambda got: [])
+    monkeypatch.setattr(fleet, "tick", ticks)
+    fleet.run(cfg, scan_s=60.0, tick_s=5.0, passes=2, clock=lambda: now[0], sleep=wait, said=lines.append)
+    assert ticked == [5.0 * n for n in range(12)] and waits == [5.0] * 12
+    assert lines == [GOES_ON + f"dev-tick failed at {5 * n} s" for n in range(12) if (n + 1) % 5]
 
 
 def test_dev_fleet_run_stops_on_ctrl_c(tmp_path, monkeypatch, capsys):

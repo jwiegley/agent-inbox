@@ -995,7 +995,9 @@ def dev_fleet_worker(args: argparse.Namespace, cfg: Config) -> int:
          "pass every 5 s")
 def dev_fleet_run(args: argparse.Namespace, cfg: Config) -> int:
     """The fixture fleet's loop (`devfleet.fleet.run`), in the foreground: a scan at once and every 60 s, a worker
-    pass every 5 s. Return 0 at Ctrl-C, or say on stderr why a pass failed, which ends the loop, and return 1."""
+    pass every 5 s. A pass that fails is said on stderr by the loop itself, `dev-fleet run: a pass failed and the
+    loop goes on: <error>`, and the loop goes on. Return 0 at Ctrl-C; where five passes in a row have failed, or the
+    configuration is not development's, say the last error on stderr, which ends the loop, and return 1."""
     def loop() -> int:
         try:
             fleet.run(cfg)

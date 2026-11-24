@@ -113,6 +113,7 @@ DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up
 DRAWN_POLL_S = 0.1
 SCAN_S = 60.0  # the fleet's loop: a scan every minute, as the scanner's pass (C8.7)
 TICK_S = 5.0  # and a tick every 5 s, as the discussion worker's
+FAILED_PASSES_MOST = 5  # the loop's passes, scans and ticks alike, that may fail in a row: the last of them ends it
 # What tmux says when no server runs on the fleet's socket: none listens on it, or the socket is not there.
 _NO_SERVER = ("no server running on", "(No such file or directory)")
 # `tools/inbox-declare`, by its path in the checkout (C8.12): `declare` loads it, and no production module does.
@@ -514,28 +515,56 @@ def tick(cfg: Config) -> None:
     _launch(cfg, _approved(cfg), "dev-tick", None)
 
 
+def _on_stderr(line: str) -> None:
+    """A line of the loop's, for the terminal that runs it or the file its stderr was given, written at once."""
+    print(line, file=sys.stderr, flush=True)
+
+
 def run(cfg: Config, *, scan_s: float = SCAN_S, tick_s: float = TICK_S, passes: int | None = None,
-        clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
+        clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+        said: Callable[[str], None] = _on_stderr) -> None:
     """The fleet's loop, in the foreground: a `scan` at once and then every `scan_s`, and a `tick` every `tick_s`,
-    each counted from when the last began, a scan first when both are due. It ends after its `passes`th scan when
-    `passes` is given, else only when interrupted, as by Ctrl-C, or on a scan or a tick that fails, by its FleetError.
+    each counted from when the last began, a scan first when both are due. It ends after its `passes`th scan that
+    was made when `passes` is given, else only when interrupted, as by Ctrl-C, or by its failed passes.
+
+    A pass is a scan or a tick. One that fails, by its FleetError, is told to `said` in one line, `dev-fleet run: a
+    pass failed and the loop goes on: <error>`, and the loop goes on by its schedule: a scan that failed is none of
+    `passes`, and the tick of its turn is still made. The failures are counted while they follow one another, a
+    pass that is made beginning the count again, and the FAILED_PASSES_MOST'th in a row is not told: it ends the
+    loop, raised as it stands. A configuration that is not development's is refused before any pass.
+
     `clock` and `sleep` are the monotonic clock it reads and the wait it makes between passes, a test's own where it
-    checks the schedule."""
+    checks the schedule; `said` writes a line on stderr at once unless a caller takes the lines itself."""
     _development(cfg)
     due_scan = due_tick = clock()
-    scans = 0
+    scans = failed = 0
+
+    def made(one: Callable[[Config], object]) -> bool:
+        """Whether the pass `one` was made; where it failed, told and counted, or raised as the last in a row."""
+        nonlocal failed
+        try:
+            one(cfg)
+        except FleetError as error:
+            failed += 1
+            if failed >= FAILED_PASSES_MOST:
+                raise
+            said(f"dev-fleet run: a pass failed and the loop goes on: {error}")
+            return False
+        failed = 0
+        return True
+
     while True:
         now = clock()
         if now >= due_scan:
             due_scan = now + scan_s
-            scan(cfg)
-            scans += 1
-            if passes is not None and scans >= passes:
-                return
+            if made(scan):
+                scans += 1
+                if passes is not None and scans >= passes:
+                    return
         now = clock()
         if now >= due_tick:
             due_tick = now + tick_s
-            tick(cfg)
+            made(tick)
         sleep(max(0.0, min(due_scan, due_tick) - clock()))
 
 

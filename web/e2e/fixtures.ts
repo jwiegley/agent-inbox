@@ -8,16 +8,18 @@
 // one clock that paces the loads of a run against the gateway's limit by
 // address, the waits, and the trial of a markup sink with the report that the
 // guard keeps of it. And two things that keep one test's pairings out of the
-// next: a profile of a test's own has its devices revoked when it is closed,
-// and the alarm of a new device that stands on the worker's profile, and no
-// other alarm, is acknowledged before each test's page runs the client.
+// next: a profile has its devices revoked when it is closed, a test's own
+// and the worker's alike, and the alarm of a new device that stands on the
+// worker's profile, and no other alarm, is acknowledged before each test's
+// page runs the client. And the watch of the fixture fleet's loop: a test of
+// a run with a fleet begins only while the loop's process is there.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, ViewportSize } from "@playwright/test";
 import { ALARM_STORE, acknowledgeNewDevices } from "./support/alarms";
 import { readEnv } from "./support/env";
-import { revoke, startPair, uniqueName } from "./support/gateway";
+import { isLoop, revoke, startPair, uniqueName } from "./support/gateway";
 
 export interface Profile { context: BrowserContext; deviceId: string }
 // `console` holds every message of the console whose type is `error`, in the
@@ -35,9 +37,10 @@ let current: Guard | null = null;
 // neither the call nor the limit: the call, hera's own answer, which says
 // the limit by its code and the wait it asks, and what the worker's contexts
 // had asked of hera in the minute before, since hera gives a device 30 reads
-// of an item a minute, the rows on screen among them, and an address 300
-// requests (gateway/agent_inbox/limits.py). A note changes no verdict: the
-// test fails by the guard's lists, as before.
+// of an item a minute, the rows on screen among them, and the run's gateway
+// an address 3,000 requests (gateway/agent_inbox/limits.py; the setup's
+// `address_per_minute`). A note changes no verdict: the test fails by the
+// guard's lists, as before.
 interface Refused { call: string; before: string; said: string }
 let refused: Refused[] = [];
 // Each request of each context of the worker in the last minute: when, by which context, and what.
@@ -175,14 +178,16 @@ export function cutByLoads(): readonly string[] {
   return cut;
 }
 
-// The gateway gives one address 300 requests a minute, with bursts of 60
+// A gateway gives one address 300 requests a minute, with bursts of 60
 // (gateway/README.md, "Limits"), and answers 429 beyond them; a page that was
 // loaded then is hera's refusal as text. Every test of a run comes from one
-// address. A load of the page is six requests at the most: the page, its
-// script, its style sheet, the sync, the stream and the worker's script. So a
-// load that is one of many in a row waits until 1,500 ms have passed since
-// the load before it, in which the address earns 7.5 requests, more than the
-// load spends.
+// address, so the run's own gateway is given ten times that by its
+// gateway.toml, 3,000 a minute with bursts of 600 (`address_per_minute`,
+// which the development gateway alone reads; global-setup.ts). A load of the
+// page is six requests at the most: the page, its script, its style sheet,
+// the sync, the stream and the worker's script. So a load that is one of
+// many in a row waits until 150 ms have passed since the load before it, in
+// which the address earns 7.5 requests, more than the load spends.
 //
 // The clock is one for the worker, and the run has one worker
 // (playwright.config.ts): a worker loads this module once, whichever specs it
@@ -195,11 +200,11 @@ export function cutByLoads(): readonly string[] {
 // than six requests: the worker installs then, and its install asks for the
 // build's list, the index and every file of the list, some fifteen requests
 // with the manifest and the icon that such a page asks for. So that load
-// moves the clock on by the 3 s in which the address earns fifteen, and
+// moves the clock on by the 300 ms in which the address earns fifteen, and
 // pairIn's own load is a paced one: a spec that pairs profile after profile
 // under the worker keeps inside the limit by that alone.
-const BETWEEN_LOADS_MS = 1_500;
-const WORKER_INSTALL_MS = 3_000;
+const BETWEEN_LOADS_MS = 150;
+const WORKER_INSTALL_MS = 300;
 let lastLoadAt = 0;
 
 // Before a load of `page` (`goto` or `reload`) that is one of many in a row:
@@ -496,8 +501,8 @@ export function assignMarkup(): string {
 // The path of the gateway's origin at which a page reaches the origin's
 // database with none of the client's code: the build's list, which is JSON.
 const BARE_PATH = "/build.json";
-// What one request earns back of the gateway's limit by address, 300 a minute.
-const ONE_REQUEST_MS = 200;
+// What one request earns back of the run's gateway's limit by address, 3,000 a minute.
+const ONE_REQUEST_MS = 20;
 
 // WebKit's report of its own viewer: it shows a file that is no page as text,
 // in an element that it styles by an attribute of its own making, and the
@@ -532,11 +537,33 @@ async function quiet(page: Page, engine: string, guard: Guard): Promise<void> {
   lastLoadAt = Math.max(before, Date.now() - BETWEEN_LOADS_MS + ONE_REQUEST_MS);
 }
 
-export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profile: Profile; pageWorker: PageWorker }>({
+// The line a test fails by where the fixture fleet's loop is gone: it names the process that the run's file names.
+function loopGone(pid: number): string {
+  return "the fixture fleet's loop is gone (pid " + String(pid) + "): every later test of this run would fail for it";
+}
+
+// The watch of the fixture fleet's loop, which the automatic fixture
+// `loopAlive` makes before each test of a run with a fleet: the loop's
+// process is looked for by the process id that the run's file names and by
+// nothing else (`ps -p <pid>`, isLoop of support/gateway.ts, which reads the
+// exit status and the command line and no letter of a state), and where it
+// is gone this throws the line that names it. A loop says a pass that fails
+// and goes on, and ends by itself at the fifth in a row (gateway/README.md,
+// step 3); a fleet without its loop asks nothing and types nothing, so that
+// every test after its end would fail for it, or pass against a fleet that
+// stands still. A run without a fleet has no loop, and nothing is looked for.
+export function loopMustRun(): void {
+  const env = readEnv();
+  if (env.fleet && !isLoop(env.loopPid, env.stateDir)) throw new Error(loopGone(env.loopPid));
+}
+
+export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void }, { profile: Profile; pageWorker: PageWorker }>({
   // No worker over a page, unless the spec's file allows it (PageWorker, above).
   pageWorker: ["block", { option: true, scope: "worker" }],
 
-  // The worker's own profile, paired once, before the first test that uses it.
+  // The worker's own profile, paired once, before the first test that uses it. The devices that were paired in it,
+  // the worker's own by its id among them, are revoked once it is closed, as a test's own profile's are (`fresh`,
+  // below), whatever became of the worker and of the close: no worker leaves an active device in hera's roster.
   profile: [async ({ playwright, browserName, pageWorker }, use, worker) => {
     const opened = await open(playwright[browserName], worker.project.use, "profile", pageWorker);
     try {
@@ -544,9 +571,19 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profi
       await paired.page.close();
       await use({ context: opened.context, deviceId: paired.deviceId });
     } finally {
-      await opened.close();
+      try {
+        await opened.close();
+      } finally {
+        for (const deviceId of pairedIn.get(opened.context) ?? []) revoke(deviceId);
+      }
     }
   }, { scope: "worker" }],
+
+  // On every test, before it begins: in a run with a fleet, the fleet's loop must be there (loopMustRun).
+  loopAlive: [async ({}, use) => {
+    loopMustRun();
+    await use();
+  }, { auto: true }],
 
   // On every test. Whatever is left in one of the four lists fails the test,
   // unless the test emptied the list itself after asserting on it.

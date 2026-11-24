@@ -222,7 +222,7 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     db = open_store(cfg.store_path, cfg.env)
     switches = Switches(db, cfg)
     ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, pin=pin, switches=switches,
-                  addresses=AddressLimiter())
+                  addresses=AddressLimiter.of(cfg))
     ctx.copy = CopyGuard(db, cfg, switches)
     ctx.catalog = Catalog(cfg, clock)
     director = data_dir(cfg)

@@ -281,8 +281,9 @@ The global setup (`e2e/global-setup.ts`) then makes a development gateway of
 the run's own, as the gateway's README has it ("The web mode in development"):
 a new state directory `/tmp/aiw-<random>`, whose `gateway.toml` says
 `listen = "loopback"` and a port found free, `web_root`, the run's own copy
-of the bundle, and `push_contact` (below, "The bundle a run serves, and web
-push"); the fixture fleet, on the commit
+of the bundle, `push_contact` (below, "The bundle a run serves, and web
+push") and `address_per_minute = 3000`, the run's own limit by address
+(below, "The gateway's limit by address"); the fixture fleet, on the commit
 of the conductor's repository that `AGENT_INBOX_DIALOG_COMMIT` names by its
 full id (`approve-router <id>`, `dev-fleet up`, then `dev-fleet run` left
 running), the same variable and the same commit as the gateway's own tests
@@ -300,6 +301,26 @@ fleet again with a loop of its own (below, "The chat's harness"), and it
 stops that one, by its process id and only while `ps` shows that process to
 be this run's loop. After a run no
 process of it is left and no `/tmp/aiw-*`: `pgrep -f 'aiw-'` prints nothing.
+
+**What the teardown leaves for the acceptance run.** Where
+`INBOX_ACCEPTANCE_OUT` names a directory, which is there already, the
+teardown writes two files into it before it stops anything
+(`leaveForAcceptance` of `e2e/global-teardown.ts`), and the acceptance run
+reads those two and nothing else of a run: `run.json`, a copy of the run's
+file as `readEnv()` reads it at that moment, whose process ids are the ones
+the teardown is about to stop; and `loop`, one line and a line feed, exactly
+`alive <pid>` where `ps` shows the process that the run's file names to be
+this run's loop, and exactly `gone <pid>` where it does not, which is
+`gone 0` for a run with no fleet. No other value is written. A write that
+fails, a directory that is not there among them, is told on stderr, `the
+teardown could not leave the acceptance run's two files in <directory>:
+<error>`, and stops no teardown. Without the variable nothing is written.
+`theTeardownsTwoFilesAreACopyOfTheRunsFileAndTheLoopsOneLine` of
+`e2e/chat-harness.spec.ts` calls that function with a directory of its own,
+with the loop running and with it ended. Seen on 2026-11-23 through the
+teardown itself, in three short runs: `alive <pid>` after a run with the
+fleet, `gone 0` after one without, and the line on stderr for a directory
+that was not there, the state directory removed all the same.
 
 **The bundle a run serves, and web push.** The setup copies `dist` whole to
 `<state directory>/web` and names that directory to the gateway as its
@@ -385,7 +406,8 @@ answer, whose `error` says the limit by its `code` and the wait by its
 `retry_after_s`, and what the minute before held, the requests of the page's
 context, its reads of an item whole and of the rows on screen among them,
 and the requests of every context of the worker, since hera gives a device
-30 reads of an item a minute and an address 300 requests. The note changes
+30 reads of an item a minute and the run's gateway an address 3,000
+requests. The note changes
 no verdict: a test fails by the guard's four lists, as before. That each list holds what
 was planted, and so fails a test that leaves it there, is proved in every
 project: `e2e/smoke.spec.ts` plants a request to another origin (a second
@@ -458,13 +480,35 @@ notes its own (`noteDevice(context, deviceId)`), and `fresh` revokes what
 was noted for it once the profile is closed, so that none of its pages hears
 of it. A device that reads active raises an alarm on every other browser
 that has not acknowledged it (the design, 5.5), which would stand in the
-freshness line of a later test's page. **The worker's own profile is the
-exception**: its device, paired once for the worker's life, is never
-revoked, and stays active in hera's roster to the run's end, one for each
-worker of each project and one more for each worker that Playwright starts
-again after a failed test. No alarm comes of it, a new profile taking the
-devices that read active on its first roster as acknowledged; a case that
-counted the roster's active devices would meet them. And **every test's page begins with no standing
+freshness line of a later test's page. **The worker's own profile leaves
+none either**: its device, paired once for the worker's life, is revoked by
+its id in the worker fixture's teardown, once the profile is closed, with
+whatever else was noted for that context, so that hera's roster holds no
+active device of a worker that has ended, whether its project is over or
+Playwright starts a worker again after a failed test. While a worker lives
+its device reads active, and no alarm comes of it, a new profile taking
+the devices that read active on its first roster as acknowledged. **The
+fleet's loop is watched**: the automatic fixture `loopAlive` is on every
+test without being named, as `guard` is, and before each test of a run
+with a fleet it looks for the loop's process by the process id that the
+run's file names and by nothing else (`loopMustRun`, which asks `isLoop` of
+`e2e/support/gateway.ts`: `ps -p <pid>`, read by its exit status and the
+command line it prints, never by a state's letter, since one build of `ps`
+prints no letter for a process that sleeps). Where the process is gone the
+test fails with `the fixture fleet's loop is gone (pid <n>): every later
+test of this run would fail for it`, and so does each test after it, until
+a loop is started again: a fleet without its loop asks nothing and types
+nothing, and a project that ran against one would pass or fail for the
+wrong reason. The loop itself says a pass that fails and goes on, and
+ends only at the fifth in a row (`gateway/README.md`, "The development
+gateway", step 3); what it said is in `e2e-fleet-run.out` of the state
+directory. `aDeadLoopFailsTheTestThatMeetsItByName` of
+`e2e/chat-harness.spec.ts` ends the loop by its id, calls the check and
+reads that line, and starts a loop again in a `finally`; it and the
+teardown's test were each seen to fail in `chromium-desktop` on 2026-11-23
+with its rule taken out and put back, the check throwing nothing and the
+line reading `alive` for a loop that was gone. A run without a fleet has no
+loop, and nothing is looked for. And **every test's page begins with no standing
 alarm of a new device**: before `page` hands its page to a test, it loads
 the page at `/build.json`, a path of the origin that runs nothing of the
 client, and there acknowledges each alarm of the kind `newDevice` that
@@ -747,8 +791,8 @@ What the chat's specs meet in the fleet, beside its limits above:
 - **The loop is held still by a signal.** `pauseLoop()` and `resumeLoop()`
   send SIGSTOP and SIGCONT to the loop's process, as the run's file names it
   (`loopPid`) and only while `ps` shows that process to be the run's loop: a
-  loop ends by itself on a pass that fails, and its id may be another
-  process's later. Held, the loop begins no pass and no tick; the signal
+  loop ends by itself at its fifth failed pass in a row, and its id may be
+  another process's later. Held, the loop begins no pass and no tick; the signal
   stops the loop's own process and no child of it, so a pass or a tick that
   it had begun (the launcher's `dev-scan`, `dev-tick`) runs on to its end.
   `loopState()` is that process's state as `ps` gives it (`ps -o stat= -p
@@ -2930,25 +2974,43 @@ it").
 | 49 | An item's menu open, the page hidden or the pane pushed, then shown: no menu is open and a digit answers | W7 |
 
 **The gateway's limit by address.** Every test of a run comes from one
-address, which the gateway gives 300 requests a minute with bursts of 60
+address. A gateway gives an address 300 requests a minute with bursts of 60
 (`gateway/README.md`, "Limits"); a request beyond them is answered 429, and a
 page that was loaded then is hera's refusal as text and no page of the client.
+**The run's own gateway is given ten times that**: the setup writes
+`address_per_minute = 3000` into its `gateway.toml`, a key that the
+development gateway alone reads, a whole number from 60 to 6,000 with bursts
+of a fifth of it, here 600, and that production's configuration refuses by
+its name (the contracts' C3.1 and C4.6). At 300 the loads of a run kept
+1,500 ms apart, in a suite that runs past an hour; that the limit holds
+at 300, and at the number it is given, is the gateway's own pytest's to
+prove (`test_addresses_have_a_bucket_each_of_300_a_minute_bursts_of_60` and
+`test_the_address_limit_is_the_number_it_is_given` of
+`gateway/tests/test_limits.py`,
+`test_requests_per_address_are_limited_before_any_signature` of
+`test_app.py`), and no spec asserts on it.
 A load of the page is six requests at the most. A spec that loads the page
 many times in a row calls `paced(page)` of `e2e/fixtures.ts` before each load,
 a `goto` or a `reload`, as `e2e/policy.spec.ts` and
-`e2e/spikes/s4-policy.spec.ts` do: it waits until 1,500 ms have passed since
-the last load. That clock is one for the run's one worker and lives in the
-fixtures alone, so no spec keeps an interval or a clock of its own. Every load
+`e2e/spikes/s4-policy.spec.ts` do: it waits until 150 ms have passed since
+the last load, in which the address earns 7.5 requests. That clock is one
+for the run's one worker and lives in the fixtures alone, so no spec keeps
+an interval or a clock of its own. Every load
 of a page in a profile of the fixtures moves it, paced or not, in whichever
 spec, the pairing of the worker's profile among them. A load that is not paced
 waits for nothing, and a context that a spec launches itself is not seen.
 The first load of a profile whose pages may register the worker costs more
 than six requests, since the worker installs then and its install asks for
 the build's list, the index and every file of the list: that load moves the
-clock on by another 3 s, in which the address earns fifteen requests, and
+clock on by another 300 ms, in which the address earns fifteen requests, and
 `pairIn`'s own load is a paced one, so a spec that pairs profile after
 profile under the worker keeps inside the limit by that alone (the proof of
-W5's harness, which pairs four in a row, was answered 429 before it did). The
+W5's harness, which pairs four in a row, was answered 429 at production's
+number before it did). What the limit by address does not loosen is each
+device's own: 600 signed requests a minute with bursts of 120, 30 reads of
+an item a minute, and the other paced reads (`gateway/README.md`, "Limits"),
+which a spec that reloads one device's page many times in a row still
+meets. The
 fixtures also hold what more than one spec needs of the policy's trials: the
 waits (`LIVE_WAIT_MS`, `WORKER_WAIT_MS`), the markup sink given a string
 (`assignMarkup`), and the guard's reports awaited and taken out

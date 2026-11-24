@@ -12,7 +12,7 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from agent_inbox import cli, limits
+from agent_inbox import cli, limits, server
 from agent_inbox.audit import append_audit, verify_chain
 from agent_inbox.clock import ts
 from agent_inbox.limits import BUCKETS_MOST, AddressLimiter, ReadPacer, make_kill_switch
@@ -134,6 +134,28 @@ def test_addresses_have_a_bucket_each_of_300_a_minute_bursts_of_60():
     assert all(a.take("192.168.1.30", T0) for _ in range(60)) and not a.take("192.168.1.30", T0)
     assert a.take("10.6.0.2", T0)
     assert not a.take("192.168.1.30", T0 + 0.199) and a.take("192.168.1.30", T0 + 0.2)
+
+
+def test_the_address_limit_is_the_number_it_is_given(tmp_path):
+    # Task 6 of the parity plan (C3.1's Caps): the limit by address is the configuration's `address_per_minute`, 300
+    # in production and by default, with bursts of a fifth of it; a development gateway's gateway.toml may give
+    # another, as the end-to-end run's does, and the gateway's one context is made with it.
+    def cfg_of(text):
+        (tmp_path / "gateway.toml").write_text(f'listen = "loopback"\nconductor_dir = "{tmp_path / "c"}"\n' + text)
+        return load_config("dev", state_dir=tmp_path)
+    usual = AddressLimiter.of(cfg_of(""))
+    assert (usual.per_minute, usual.burst) == (300, 60)
+    given = AddressLimiter.of(cfg_of("address_per_minute = 3000\n"))
+    assert (given.per_minute, given.burst) == (3000, 600)
+    assert all(given.take("127.0.0.1", T0) for _ in range(600)) and not given.take("127.0.0.1", T0)
+    assert not given.take("127.0.0.1", T0 + 0.019) and given.take("127.0.0.1", T0 + 0.02)   # 50 a second
+    odd = AddressLimiter.of(cfg_of("address_per_minute = 64\n"))
+    assert (odd.per_minute, odd.burst) == (64, 12)                                           # a fifth, in whole requests
+    ctx = server.build_context(cfg_of("address_per_minute = 3000\n"))
+    try:
+        assert (ctx.addresses.per_minute, ctx.addresses.burst) == (3000, 600)
+    finally:
+        ctx.db.close()
 
 
 def test_the_address_buckets_stay_bounded_by_dropping_those_that_are_full_again():
