@@ -276,7 +276,7 @@ export class SecurityWatch {
         if (floor === null || held === null) write.floor = change.audit.head;
         else {
           const name = this.#name ?? L.thisBrowser;
-          raise.push(...strangers(change.audit.records, deviceId, held, Math.max(floor, from)).map((found) => stranger(found.id, name, at)));
+          raise.push(...strangers(change.audit.records, deviceId, held.ids, Math.max(floor, from), held.writes).map((found) => stranger(found.id, name, at)));
         }
       }
     }
@@ -345,13 +345,18 @@ export class SecurityWatch {
 
   // The journal's answer for the ids that the page's records above the floor
   // name in this device's name, an answer's, a message's and a write's
-  // (`auditIds`): what the page is held to (`strangers` of journal.ts, the
-  // one place that says which records are). The journal is read only where a
-  // record names this device and an id.
-  async #held(page: AuditPage, floor: number): Promise<ReadonlySet<string>> {
+  // (`auditIds`): those it keeps (`ids`), and those of them it keeps as a
+  // write's (`writes`), since an id vouches only for a record that names it
+  // as what it was signed as. It is what the page is held to (`strangers` of
+  // journal.ts, the one place that says which records are). The journal is
+  // read only where a record names this device and an id; a row is written
+  // before the request that carries its id is signed, so both reads find the
+  // row of every record this browser signed.
+  async #held(page: AuditPage, floor: number): Promise<{ ids: ReadonlySet<string>; writes: ReadonlySet<string> }> {
     const { journal, deviceId } = this.#deps;
     const ids = page.records.filter((record) => record.device_id === deviceId && record.seq > floor).flatMap(auditIds);
-    return ids.length === 0 ? new Set<string>() : journal.holding(ids);
+    if (ids.length === 0) return { ids: new Set<string>(), writes: new Set<string>() };
+    return { ids: await journal.holding(ids), writes: await journal.writes(ids) };
   }
 
   // Shows what the store gave as standing, unless the watch has stopped.

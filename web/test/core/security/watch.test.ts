@@ -428,6 +428,28 @@ describe("the watch's own (the design's 5.5 and 7.8)", () => {
     expect([standing(), await seqOf()]).toEqual([[], 3]);
   });
 
+  // The first review of W7's Task 8 (C2.4): the ids of this device's own
+  // records are served to whoever holds its key, and the journal keeps every
+  // one of them. So an id vouches only for a record that names it as what
+  // this browser signed it as: an answer's id under a router approval, and a
+  // write's id under an answer, each raise the stranger's alarm.
+  it("aWriteUnderAnIdThisDeviceSignedAsAnAnswersRaisesItsAlarmAndAnAnswerUnderAWritesToo", async () => {
+    const MARKED = "cccccccc-0000-4000-8000-000000000003";
+    watch.took(change({ audit: auditPage(await chain(1, 2)), roster: [dev(OWN, { name: "Phone Safari" })] })); await watch.idle();     // the floor is 2
+    await journal.record(SIGNED, "answer", T0); await journal.record(MARKED, "write", T0);
+    const next = (await chain(3, 8)).map((r) => ({ ...r, device_id: OWN }));
+    // What this browser signed: an answer, its hold, and a Mark read. Then what it did not: a router approval under the answer's id, and an
+    // answer under the mark's id; and the answer's id as a write's in another device's name, which is no record of this device's.
+    next[0] = { ...next[0]!, op: "answer", answer_id: SIGNED }; next[1] = { ...next[1]!, op: "hold-place", answer_id: SIGNED };
+    next[2] = { ...next[2]!, op: "read", write_id: MARKED };
+    next[3] = { ...next[3]!, op: "router-approve", write_id: SIGNED }; next[4] = { ...next[4]!, op: "answer", answer_id: MARKED };
+    next[5] = { ...next[5]!, op: "read", device_id: "0123456789ab", write_id: SIGNED };
+    watch.took(change({ audit: auditPage(next) })); await watch.idle();
+    const line = "An answer was recorded in your Phone Safari's name that it did not send";
+    expect(watch.alarms.get().map((a) => [a.id, a.text])).toEqual([["stranger:" + SIGNED, line], ["stranger:" + MARKED, line]]);
+    expect([await state.floor(), await seqOf()]).toEqual([2, 8]);
+  });
+
   it("answersFromBeforeTheJournalExistedRaiseNothing", async () => {
     const records = (await chain(1, 3)).map((r) => ({ ...r, device_id: OWN, answer_id: STRANGE }));
     await take({ audit: auditPage(records, { head: 5, more: true }) });

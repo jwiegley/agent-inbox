@@ -298,11 +298,46 @@ describe("the journal and the strangers, this client's own cases (5.5, S12.9)", 
     // A record in this device's name is a stranger by its write's id where the journal lacks it, and by no id where it names none.
     const records = [rec(1, { op: "read", device: OWN, write: A }), rec(2, { op: "router-approve", device: OWN, write: B }), rec(3, { op: "hold-apply", device: OWN }),
       rec(4, { op: "read", device: OTHER, write: B }), rec(5, { op: "hold-cancel", device: OWN, answer: ANSWERED, write: UNKNOWN })];
-    const found = (held: string[]): string[] => strangers(records, OWN, new Set(held), 0).map((one) => String(one.record.seq) + " " + one.id);
-    expect(found([A, ANSWERED])).toEqual(["2 " + B, "5 " + UNKNOWN]);
+    // `held` is what the journal keeps of the ids, and `writes` those of them it keeps as a write's (the first review of Task 8).
+    const found = (held: string[], writes: string[]): string[] =>
+      strangers(records, OWN, new Set(held), 0, new Set(writes)).map((one) => String(one.record.seq) + " " + one.id);
+    expect(found([A, ANSWERED], [A])).toEqual(["2 " + B, "5 " + UNKNOWN]);
     // The id named is the first the journal lacks: the answer's, then the message's, then the write's.
-    expect(found([A, B, UNKNOWN])).toEqual(["5 " + ANSWERED]);
-    expect(found([A, B, UNKNOWN, ANSWERED])).toEqual([]);
+    expect(found([A, B, UNKNOWN], [A, B, UNKNOWN])).toEqual(["5 " + ANSWERED]);
+    expect(found([A, B, UNKNOWN, ANSWERED], [A, B, UNKNOWN])).toEqual([]);
+  });
+
+  // The first review of W7's Task 8 (C2.4, C3.1): a sync serves a device the
+  // ids of its own records, so a holder of a copied key reads them there.
+  // hera refuses a write under an id that a record names as a write's
+  // already; and here an id vouches only for what it was signed as, so that
+  // an answer's or a message's id sent as a write's, and a write's sent as an
+  // answer's or a message's, is a stranger though the journal keeps the id.
+  it("anIdVouchesOnlyForARecordThatNamesItAsWhatItWasSignedAs", async () => {
+    await journal.record(A, "write", T0); await journal.record(ANSWERED, "answer", T0); await journal.record(SENT, "message", T0);
+    await plant(B, { kind: "resend", at: T0 });               // a row no call here wrote says nothing of what was signed
+    const ids = [A, ANSWERED, SENT, B, UNKNOWN];
+    const held = await journal.holding(ids), writes = await journal.writes(ids);
+    expect([[...held], [...writes]]).toEqual([[A, ANSWERED, SENT, B], [A]]);
+    expect([(await journal.writes([])).size, (await journal.writes([UNKNOWN, A.toUpperCase()])).size]).toEqual([0, 0]);
+    const records = [
+      rec(1, { op: "read", device: OWN, write: A }), rec(2, { op: "hold-place", device: OWN, write: A }),          // the write and its hold, as signed
+      rec(3, { device: OWN, answer: ANSWERED }), rec(4, { op: "message", device: OWN, message: SENT }),
+      rec(5, { op: "hold-place", device: OWN, answer: SENT }),                // a reply's hold names its message's id as its answer's
+      rec(6, { op: "hold-cancel", device: OWN, answer: ANSWERED, write: A }), // the undo of an answer's hold: each id as it was signed
+      rec(7, { op: "router-approve", device: OWN, write: ANSWERED }),         // an answer's id, sent as a write's
+      rec(8, { op: "digest", device: OWN, write: SENT }),                     // a message's
+      rec(9, { device: OWN, answer: A }),                                     // a write's id, sent as an answer's
+      rec(10, { op: "message", device: OWN, message: A }),                    // and as a message's
+      rec(11, { op: "read", device: OWN, answer: B, write: B }),              // the row no call wrote is held as before, and as no write's
+    ];
+    const found = strangers(records, OWN, held, 0, writes);
+    expect(found.map((one) => String(one.record.seq) + " " + one.id)).toEqual(["7 " + ANSWERED, "8 " + SENT, "9 " + A, "10 " + A, "11 " + B]);
+    // With no row signed as a write's, as before the writes had ids, an id held vouches for an answer and a message as it did.
+    expect(strangers(records.slice(2, 5), OWN, held, 0)).toEqual([]);
+    // A journal that cannot be read gives no verdict on the kind either.
+    db.close();
+    await expect(journal.writes([A])).rejects.toBeInstanceOf(JournalError);
   });
 
   // C7.7: an answer from a notification is recorded under the pseudo device

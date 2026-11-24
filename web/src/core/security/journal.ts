@@ -7,6 +7,16 @@
 // stranger, a write in the device's name that it did not send, which is how
 // the use of a copied key shows (5.1).
 //
+// An id vouches for a record only as what it was signed as (C2.4). A sync
+// serves a device the ids of its own records, so whoever holds its key reads
+// them there, and every one of them is an id this journal keeps. hera
+// refuses a write under a `write_id` that a record names already (C3.1);
+// what is left to this check is an id of the other kind: an answer's or a
+// message's sent as a write's, and a write's sent as an answer's or a
+// message's. So a record's `write_id` is held to a row signed as a write's
+// alone, and its `answer_id` and `message_id` to a row signed as anything
+// else (`strangers`).
+//
 // A row is the record `{ kind, at }` under its id in the store `journal`
 // (7.3): what the id was signed as, and the time of its latest signing, in
 // milliseconds since the epoch. The client writes a row before it signs the
@@ -117,6 +127,20 @@ export class Journal {
     });
   }
 
+  // Those of `ids` whose row says the id was signed as a write's (C3.1's
+  // `write_id`), in the order asked, from one read of the store: what a
+  // record is held to beside `holding`, since an id vouches only as what it
+  // was signed as (`strangers`). A row that no call here wrote says nothing
+  // of what was signed, and is no write's. Ids are compared as written.
+  writes(ids: readonly string[]): Promise<Set<string>> {
+    return journalled(async () => {
+      const store = this.#db.transaction(STORE).objectStore(STORE);
+      // Every read is asked for at once, in the one transaction, and then waited for.
+      const rows = await Promise.all(ids.map((id) => requested(store.get(id))));
+      return new Set(ids.filter((_, index) => rowOf(rows[index])?.kind === "write"));
+    });
+  }
+
   // Deletes every row that is more than JOURNAL_MAX_AGE_MS old at `nowMs`
   // and was signed more than JOURNAL_SLACK_MS before `verifiedAuditAtMs`,
   // hera's time on the last sync page whose audit the device verified to its
@@ -157,10 +181,18 @@ export class Journal {
 // device's name that it did not sign (S12.9; C2.4): the records of `records`,
 // one sync's `audit.records`, in their order, whose `device_id` is
 // `ownDeviceId`, whose `seq` is above `floorSeq`, and of whose `answer_id`,
-// `message_id` and `write_id` one is an id that `held` lacks. `held` is the
-// journal's answer for the ids the records name (`holding`). `id` is the
-// first id the journal lacks, the answer's before the message's and the
-// message's before the write's.
+// `message_id` and `write_id` one is an id that the journal does not vouch
+// for. `held` is the journal's answer for the ids the records name
+// (`holding`), and `writes` those of them it keeps as a write's (`writes`);
+// left out, it keeps none as a write's. `id` is the first id not vouched
+// for, the answer's before the message's and the message's before the
+// write's.
+//
+// An id vouches only as what it was signed as (the head of this file): a
+// record's `write_id` wants a row signed as a write's, and its `answer_id`
+// and `message_id` a row that is no write's. An answer's and a message's are
+// not told apart: they share one id space (C3.1), and hera records a reply's
+// and a held chat's hold with its message's id as the hold's `answer_id`.
 //
 // A record that names none of the three, a pairing for one, and what hera
 // records by itself of a hold's end, has nothing to check.
@@ -179,12 +211,17 @@ export function strangers(
   ownDeviceId: string,
   held: ReadonlySet<string>,
   floorSeq: number,
+  writes: ReadonlySet<string> = new Set<string>(),
 ): { record: AuditSummary; id: string }[] {
   const found: { record: AuditSummary; id: string }[] = [];
   for (const record of records) {
     if (record.device_id !== ownDeviceId || record.seq <= floorSeq) continue;
-    const id = auditIds(record).find((one) => !held.has(one));
-    if (id !== undefined) found.push({ record, id });
+    // Each id with whether the record names it as a write's, in the order they are judged (`auditIds`).
+    for (const [id, asWrite] of [[record.answer_id, false], [record.message_id, false], [record.write_id, true]] as const) {
+      if (id === null || (asWrite ? writes.has(id) : held.has(id) && !writes.has(id))) continue;
+      found.push({ record, id });
+      break;
+    }
   }
   return found;
 }

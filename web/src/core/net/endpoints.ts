@@ -25,7 +25,12 @@
 // in the query, and that the journal records before the call is signed, as
 // it does an answer's and a message's id. hera keeps it in the audit, and
 // the device holds every write recorded in its name to its journal (the
-// design, 5.5; security/journal.ts). There are fourteen: More, Drop, Mark
+// design, 5.5; security/journal.ts). An id is spent by its first record:
+// hera refuses a write under one that a record of this device's names
+// already, a refusal's among them, since a sync serves those ids to whoever
+// holds the device's key (C3.1). So a call built here is sent once, and a
+// write tried again is built again, under a new id, which is what every
+// caller's `() => Endpoint` does. There are fourteen: More, Drop, Mark
 // read with Not a question and Mark unread, the batch, the Undo of a hold,
 // Done for now, Digest, a decision's undo, the router's approval, and web
 // push's subscription put, its removal and its test.
@@ -317,7 +322,8 @@ function journalOf(journalId: string, bodyId: string, kind: "answer" | "message"
 
 // The id of a write that is no answer and no message (C3.1's `write_id`): a
 // lowercase UUID v4, or the call is refused. Each constructor of such a call
-// makes a new one unless it is handed one.
+// makes a new one unless it is handed one, and an id handed in is one call's
+// alone: hera refuses the second write under it.
 function writeIdOf(id: string): string {
   if (!isUuid(id)) throw new RangeError("a write id out of form");
   return id;
