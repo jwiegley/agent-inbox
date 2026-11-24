@@ -4,10 +4,9 @@
 // the loop held still, stopped and started again by a test, `pair` driven
 // through its pipes, and the gateway's own check of a raw signature. Every
 // child runs with TMUX removed, so that the fixture fleet's tmux is its own,
-// under the run's state directory, and never the caller's. The gateway's port
-// is named nowhere here: it is the free one that the global setup found, and a
-// spec reads it from readEnv(). The one port that is named is the fake push
-// service's, which the gateway's own code fixes (PUSH_PORT, below).
+// under the run's state directory, and never the caller's. No port is named
+// here: the gateway's and the fake push service's are the free ones that the
+// global setup found, and a spec reads each from readEnv().
 //
 // A process is signalled by its own id alone, never by a name: serve's, the
 // loop's and the fake push service's, as the setup's own children or, the
@@ -172,10 +171,11 @@ export async function startServe(stateDir: string, origin: string, bundle: strin
     + tail(stateDir, "gateway.log", 20) + tail(stateDir, SERVE_OUTPUT, 20));
 }
 
-// The fleet's fake push service listens on one port of hera's loopback, which
-// the gateway's own code fixes (gateway/agent_inbox/devfleet/fakepush.py,
-// PORT): every subscription it issues names it, so a run cannot move it.
-export const PUSH_PORT = 7446;
+// How long the fleet's fake push service has to answer on the port it was
+// given. The port is the run's own (`dev-fleet push --port`, startPush below):
+// a free one of hera's loopback that the setup found, which every
+// subscription of the run then names (support/push.ts), so that a run holds
+// no port that another run needs.
 const PUSH_WAIT_MS = 30_000;
 // The file of the run's VAPID key, and the address that a push service is
 // told (C7.10): the development gateway reads the first from its state
@@ -207,23 +207,23 @@ export function writeVapidKey(stateDir: string): void {
   writeFileSync(join(stateDir, VAPID_FILE), made.stdout, { mode: 0o600 });
 }
 
-// The fleet's fake push service, `dev-fleet push`, left running: its process
-// id, once it answers on its port. It fails aloud, and nothing of it is left
-// running: where the port is taken already, by another run's fake or by
-// anything else, which this run then neither uses nor stops; where the
-// process ends; and where it does not answer within 30 s. What is asked of
-// it to see that it answers is a GET, which its one route refuses and its
-// record does not hold.
-export async function startPush(stateDir: string): Promise<number> {
-  if (!(await portIsFree(PUSH_PORT)))
-    throw new Error("the fake push service needs port " + String(PUSH_PORT) + " of 127.0.0.1, which is taken: another run's fake, or another process, holds it. Nothing was stopped.");
-  const push = leftRunning(stateDir, ["dev-fleet", "push"], PUSH_OUTPUT);
+// The fleet's fake push service, `dev-fleet push --port <port>`, left
+// running on `port` of 127.0.0.1: its process id, once it answers there. It
+// fails aloud, and nothing of it is left running: where the port was taken
+// since it was found free, by anything at all, which this run then neither
+// uses nor stops; where the process ends; and where it does not answer
+// within 30 s. What is asked of it to see that it answers is a GET, which
+// its one route refuses and its record does not hold.
+export async function startPush(stateDir: string, port: number): Promise<number> {
+  if (!(await portIsFree(port)))
+    throw new Error("the fake push service was to take port " + String(port) + " of 127.0.0.1, which was free a moment ago and is taken now: another process holds it. Nothing was stopped.");
+  const push = leftRunning(stateDir, ["dev-fleet", "push", "--port", String(port)], PUSH_OUTPUT);
   running.push = push;
   const until = Date.now() + PUSH_WAIT_MS;
   let last = "it never answered";
   while (Date.now() < until && !ended(push)) {
     try {
-      const answer = await fetch("http://127.0.0.1:" + String(PUSH_PORT) + "/push/none", { signal: AbortSignal.timeout(5_000) });
+      const answer = await fetch("http://127.0.0.1:" + String(port) + "/push/none", { signal: AbortSignal.timeout(5_000) });
       if (answer.status === 405 && !ended(push) && push.pid !== undefined) return push.pid;
       last = "GET /push/none answered " + String(answer.status);
     } catch (error) {
@@ -233,7 +233,7 @@ export async function startPush(stateDir: string): Promise<number> {
   }
   const why = ended(push) ? ": it ended" : " within 30 s";
   await stopPush();
-  throw new Error("the fake push service did not answer on port " + String(PUSH_PORT) + why + " (" + last + ")\n" + tail(stateDir, PUSH_OUTPUT, 20));
+  throw new Error("the fake push service did not answer on port " + String(port) + why + " (" + last + ")\n" + tail(stateDir, PUSH_OUTPUT, 20));
 }
 
 // The fake push service stopped, where this process started one.

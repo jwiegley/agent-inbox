@@ -5,6 +5,8 @@ push service is ever called from development.
 - **Its subscriptions** (`new_subscription`) are its own, in the shape a browser's `PushSubscription` has: an
   endpoint on the fake, `http://127.0.0.1:<port>/push/<token>`, which a development gateway takes (C7.10's Hosts),
   and the two keys a message is encrypted to. A test stubs a browser's `PushManager.subscribe` with one.
+- **Its port** is `PORT`, or the one it is given (`serve`, `dev-fleet push --port`): a subscription names the port
+  it was made for, and the fake opens it on whatever port it is served.
 - **Its three files**, under `<state>/fleet/push/`, each mode 0600 in a directory 0700, each written by this module
   alone: `subscriptions.json`, by token the private key and the `auth` of each subscription it has made, so that it
   can open what is sent to one; `answer.json`, `{"status", "retry_after"}`, what it answers from now on
@@ -50,7 +52,7 @@ from agent_inbox.devfleet.fleet import FleetError
 from agent_inbox.notify.pushcall import Answer, Endpoint, answered
 from agent_inbox.notify.webpush import AUTH_LEN, POINT_LEN, SALT_LEN, b64u, unb64u
 
-PORT = 7446  # the fake's one listener, on hera's loopback alone (C4.6)
+PORT = 7446  # the fake's one listener where it is given no other, on hera's loopback alone (C4.6)
 RECORD = Path("fleet") / "push" / "calls.jsonl"  # under the state directory, as the two below
 KEYS = Path("fleet") / "push" / "subscriptions.json"
 ANSWER = Path("fleet") / "push" / "answer.json"
@@ -98,6 +100,14 @@ def _point(key: ec.EllipticCurvePrivateKey) -> bytes:
     return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
 
 
+def _a_port(port: int) -> int:
+    """`port`, where it is one that a listener can have and an endpoint can name, 1 to 65535; a FleetError for any
+    other."""
+    if not 1 <= port <= _PORT_MOST:
+        raise FleetError(f"a port is 1 to {_PORT_MOST}, not {port}")
+    return port
+
+
 def new_subscription(cfg: Config, *, port: int = PORT) -> dict:
     """A subscription of the fake's own, as a browser's `PushSubscription` gives one: `{"endpoint", "p256dh",
     "auth"}`, the endpoint `http://127.0.0.1:<port>/push/<token>` with a token of 22 random characters of base64url,
@@ -105,8 +115,7 @@ def new_subscription(cfg: Config, *, port: int = PORT) -> dict:
     half and the `auth` are kept in `KEYS` under the token, so that the fake opens what is sent to it, on whatever
     port it is then served. A FleetError for a port that is not 1 to 65535, which no endpoint names."""
     fleet._development(cfg)
-    if not 1 <= port <= _PORT_MOST:
-        raise FleetError(f"a port is 1 to {_PORT_MOST}, not {port}")
+    _a_port(port)
     key, auth = ec.generate_private_key(ec.SECP256R1()), secrets.token_bytes(AUTH_LEN)
     token = b64u(secrets.token_bytes(_TOKEN_BYTES))
     kept = _read(cfg, KEYS) or {}
@@ -316,12 +325,16 @@ def poster(cfg: Config, clock: Clock) -> Callable[[Endpoint, bytes, Mapping[str,
     return post
 
 
-async def serve(cfg: Config) -> None:
-    """Serve the fake on 127.0.0.1's `PORT` until cancelled, as `dev-fleet push` does until Ctrl-C."""
+async def serve(cfg: Config, port: int | None = None) -> None:
+    """Serve the fake on 127.0.0.1's `port` until cancelled, as `dev-fleet push` does until Ctrl-C: the port it is
+    given, or with none the module's `PORT` as it stands at the call. A FleetError, with nothing served, for a port
+    that is not 1 to 65535."""
+    fleet._development(cfg)
+    listen = _a_port(PORT if port is None else port)
     runner = web.AppRunner(app(cfg))
     await runner.setup()
     try:
-        await web.TCPSite(runner, "127.0.0.1", PORT).start()
+        await web.TCPSite(runner, "127.0.0.1", listen).start()
         await asyncio.Event().wait()
     finally:
         await runner.cleanup()

@@ -10,13 +10,14 @@ reads nothing of production and takes no commit from the live conductor. The fak
 (`build_app`); where no `post` is given, to a stand-in that presents the test's own development certificate on a
 port the test's configuration names, or for a configuration in `loopback` mode to one in plain HTTP on such a port,
 never the development gateway's 7444. Nothing here binds 7445 either: `serve` is run on a free port that the test
-finds."""
+finds, given to it or, in the tests that were written before it took one, set as the module's `PORT`."""
 import ast
 import asyncio
 import dataclasses
 import functools
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -805,6 +806,162 @@ def test_a_body_of_the_notifiers_own_that_the_served_fake_refuses_ends_failed(tm
     assert [entry["problems"] for entry in fakeha.calls(served)] == [["level"]] and fakeha.standing(served) == {}
 
 
+def two_free_ports():
+    """Two ports of 127.0.0.1 that nothing held a moment ago, each another than the other and than the fake's own."""
+    with socket.socket() as one, socket.socket() as other:
+        one.bind(("127.0.0.1", 0))
+        other.bind(("127.0.0.1", 0))
+        found = one.getsockname()[1], other.getsockname()[1]
+    assert fakeha.PORT not in found
+    return found
+
+
+def webhook_line(cfg):
+    """The one line of `ha-webhook-url` as the file holds it, which is what the development gateway reads."""
+    lines = (cfg.state_dir / "ha-webhook-url").read_text().splitlines()
+    assert len(lines) == 1
+    return lines[0]
+
+
+async def taken_while_serving(cfg, port, address):
+    """The status that a POST of C7.2's example to `address` gets while `fakeha.serve(cfg, port)` runs."""
+    serving = asyncio.create_task(fakeha.serve(cfg, port))
+    try:
+        async with aiohttp.ClientSession() as session:
+            await listening(serving, session, address)
+            async with session.post(address, data=encode(EXAMPLE), headers=JSON) as reply:
+                return reply.status
+    finally:
+        serving.cancel()
+        with suppress(asyncio.CancelledError):
+            await serving
+
+
+def test_the_fake_serves_on_the_port_it_is_given_and_writes_it_into_its_webhook_file(tmp_path):
+    cfg = dev(tmp_path)
+    port, _ = two_free_ports()
+    secret, address = fakeha.prepare(cfg, port)
+    assert re.fullmatch(rf"http://127\.0\.0\.1:{port}/api/webhook/[A-Za-z0-9_-]{{32,}}", address)
+    assert webhook_line(cfg) == address and (cfg.state_dir / "ha-webhook-url").read_text() == address + "\n"
+    assert stat.S_IMODE((cfg.state_dir / "ha-webhook-url").stat().st_mode) == 0o600
+    assert parse_webhook((cfg.state_dir / "ha-webhook-url").read_text()).port == port   # as the gateway reads it
+    assert run(taken_while_serving(cfg, port, address)) == 200
+    assert [entry["problems"] for entry in fakeha.calls(cfg)] == [[]] and list(fakeha.standing(cfg)) == [TAG]
+    with socket.socket() as again:                                          # and that port is free once it has stopped
+        again.bind(("127.0.0.1", port))
+    for no_port in (0, 65536):                                              # a port that no listener has is refused,
+        with pytest.raises(FleetError, match="1 to 65535"):                 # with nothing served and nothing rewritten
+            run(fakeha.serve(cfg, no_port))
+        with pytest.raises(FleetError, match="1 to 65535"):
+            fakeha.prepare(cfg, no_port)
+    assert fakeha.prepare(cfg) == (secret, address) and webhook_line(cfg) == address
+
+
+def test_a_kept_file_that_names_another_port_is_rewritten_with_its_id(tmp_path):
+    cfg = dev(tmp_path)
+    port, other = two_free_ports()
+    secret, address = fakeha.prepare(cfg, port)
+    kept_secret = (cfg.state_dir / "ha-secret").read_bytes()
+    hook_id = address.rpartition("/")[2]
+    assert fakeha.prepare(cfg, other) == (secret, f"http://127.0.0.1:{other}/api/webhook/{hook_id}")
+    assert webhook_line(cfg) == f"http://127.0.0.1:{other}/api/webhook/{hook_id}"
+    assert stat.S_IMODE((cfg.state_dir / "ha-webhook-url").stat().st_mode) == 0o600
+    assert (cfg.state_dir / "ha-secret").read_bytes() == kept_secret
+    assert sorted(path.name for path in cfg.state_dir.iterdir() if path.name.startswith("ha-")) == [
+        "ha-secret", "ha-webhook-url"]                                      # written whole: nothing is left beside it
+    assert parse_webhook((cfg.state_dir / "ha-webhook-url").read_text()).port == other
+    # a file that today's code made, on the fake's own port, is taken to a given port in the same way
+    (cfg.state_dir / "ha-webhook-url").unlink()
+    made = fakeha.prepare(cfg)[1]
+    assert made.startswith(f"http://127.0.0.1:{fakeha.PORT}/api/webhook/")
+    assert fakeha.prepare(cfg, port)[1] == f"http://127.0.0.1:{port}/api/webhook/{made.rpartition('/')[2]}"
+
+
+def test_a_kept_file_that_names_the_port_is_left_as_it_is(tmp_path):
+    cfg = dev(tmp_path)
+    port, other = two_free_ports()
+    file = cfg.state_dir / "ha-webhook-url"
+
+    def as_it_was(text):
+        """`text` written as the file, with a time of long ago: what a rewrite of it would change."""
+        file.write_text(text)
+        file.chmod(0o600)
+        os.utime(file, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+        return file.read_bytes(), file.stat().st_mtime_ns, file.stat().st_ino
+
+    address = fakeha.prepare(cfg, port)[1]
+    before = as_it_was(address + "\n")
+    assert fakeha.prepare(cfg, port)[1] == address
+    assert (file.read_bytes(), file.stat().st_mtime_ns, file.stat().st_ino) == before
+    assert fakeha.prepare(cfg)[1] == address                                # and with no port given, whatever it names
+    assert (file.read_bytes(), file.stat().st_mtime_ns, file.stat().st_ino) == before
+    before = as_it_was("not an address\n")                                  # one out of form is `app`'s to refuse
+    assert fakeha.prepare(cfg, other)[1] == "not an address"
+    assert (file.read_bytes(), file.stat().st_mtime_ns, file.stat().st_ino) == before
+    with pytest.raises(FleetError, match="ha-webhook-url"):
+        fakeha.app(cfg, report=None)
+
+
+def test_the_lines_name_no_port(tmp_path):
+    cfg = dev(tmp_path)
+    port, _ = two_free_ports()
+    secret, address = fakeha.prepare(cfg, port)
+    lines = fakeha.toml_lines(cfg)
+    assert lines == ['ha_host = "127.0.0.1"', f'ha_secret_sha256 = "{hashlib.sha256(secret.encode()).hexdigest()}"',
+                     'ha_user_id = "devuser"', 'ha_watch_id = "dev-watch"', "ha_webhook_http = true",
+                     'ha_iphone = "<the paired iPhone\'s device id>"']
+    assert webhook_line(cfg) == address                                     # and the lines rewrote nothing
+
+
+def test_the_lines_the_app_and_the_serving_leave_a_given_port_in_the_file(tmp_path):
+    cfg = dev(tmp_path)
+    port, _ = two_free_ports()
+    assert port != fakeha.PORT
+    secret, address = fakeha.prepare(cfg, port)
+    assert address.startswith(f"http://127.0.0.1:{port}/api/webhook/")
+    fakeha.toml_lines(cfg)
+    assert webhook_line(cfg) == address
+    fakeha.app(cfg, report=None)
+    assert webhook_line(cfg) == address
+    assert fakeha.prepare(cfg) == (secret, address) and webhook_line(cfg) == address
+    assert run(taken_while_serving(cfg, port, address)) == 200              # the serving listens there, at that id,
+    assert webhook_line(cfg) == address                                     # and puts no other port into the file
+    assert [entry["problems"] for entry in fakeha.calls(cfg)] == [[]] and list(fakeha.standing(cfg)) == [TAG]
+
+
+def test_ha_with_a_port_leaves_that_port_in_the_file_after_its_lines(tmp_path, capsys, monkeypatch):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    port, other = two_free_ports()
+    served = []
+
+    async def serve(cfg, port=None):
+        served.append((cfg.state_dir, port, webhook_line(cfg)))             # the file as the serving finds it
+        raise KeyboardInterrupt                                             # Ctrl-C
+
+    monkeypatch.setattr(fakeha, "serve", serve)
+    ha = ["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", "ha"]
+    assert main([*ha, "--port", str(port)]) == 0
+    said = capsys.readouterr()
+    address = webhook_line(cfg)
+    assert re.fullmatch(rf"http://127\.0\.0\.1:{port}/api/webhook/[A-Za-z0-9_-]{{32,}}", address)
+    assert said.out.splitlines() == fakeha.toml_lines(cfg) and len(said.out.splitlines()) == 6 and said.err == ""
+    assert address not in said.out and served == [(tmp_path, port, address)]
+    assert webhook_line(cfg) == address                                     # after its lines, the port it was given
+    hook_id = address.rpartition("/")[2]
+    assert main([*ha, "--port", str(other)]) == 0 and capsys.readouterr().out == said.out
+    moved = f"http://127.0.0.1:{other}/api/webhook/{hook_id}"               # a second start's port wins over the file,
+    assert served[1:] == [(tmp_path, other, moved)] and webhook_line(cfg) == moved   # and the id is the one it held
+    for no_port in ("0", "65536"):
+        assert main([*ha, "--port", no_port]) == 1
+        refused = capsys.readouterr()
+        assert "1 to 65535" in refused.err and refused.out == "" and webhook_line(cfg) == moved
+    assert len(served) == 2
+    assert main(ha) == 0 and capsys.readouterr().out == said.out            # and with none, the fake's own 7445
+    own = f"http://127.0.0.1:{fakeha.PORT}/api/webhook/{hook_id}"
+    assert served[2:] == [(tmp_path, fakeha.PORT, own)] and webhook_line(cfg) == own
+
+
 def test_without_the_package_a_tap_and_a_report_say_so_and_post_nothing(tmp_path, monkeypatch):
     cfg = dev(tmp_path)
     fakeha.prepare(cfg)
@@ -852,7 +1009,7 @@ def test_the_two_commands_refuse_production_and_ha_prints_its_lines_then_serves(
     assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
     served = []
 
-    async def serve(cfg):
+    async def serve(cfg, port=None):
         served.append(cfg.state_dir)
         raise KeyboardInterrupt                                             # Ctrl-C
 

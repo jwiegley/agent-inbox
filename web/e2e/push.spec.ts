@@ -59,7 +59,7 @@ import { answered, keepRecorded, openHealth, openSettings, PROSE, takeSettingsRe
 import { readEnv } from "./support/env";
 import { declare, scan, typedIn } from "./support/fleet";
 import { TOO_MANY_LINE } from "./support/fleetPage";
-import { PUSH_PORT, uniqueName } from "./support/gateway";
+import { uniqueName } from "./support/gateway";
 import { ACT_WAIT_MS, HOLD_S, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { answerWith, cards, deliver, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
@@ -78,8 +78,11 @@ const STATE = "/v1/push";
 const SUBSCRIPTION = "/v1/push/subscription";
 const TEST = "/v1/push/test";
 
-// A subscription of the fake's, as hera and the page name it: its endpoint on the fake's one port, and the lengths of its two keys in base64url.
-const FAKE_ENDPOINT = new RegExp("^http://127\\.0\\.0\\.1:" + String(PUSH_PORT) + "/push/[A-Za-z0-9_-]{22}$");
+// A subscription of the fake's, as hera and the page name it: its endpoint on the port that the run's fake listens on,
+// which a worker reads from the run's file and no spec names, and the lengths of its two keys in base64url.
+function fakeEndpoint(): RegExp {
+  return new RegExp("^http://127\\.0\\.0\\.1:" + String(readEnv().pushPort) + "/push/[A-Za-z0-9_-]{22}$");
+}
 const P256DH_CHARS = 87;
 const AUTH_CHARS = 22;
 // The host hera says of such an endpoint, and a VAPID public key's length.
@@ -184,7 +187,7 @@ function inForce(page: Page): Promise<FakeSubscription | null> {
 async function subscribed(page: Page): Promise<FakeSubscription> {
   const mine = await inForce(page);
   if (mine === null) throw new Error("the browser holds no subscription");
-  expect(mine.endpoint).toMatch(FAKE_ENDPOINT);
+  expect(mine.endpoint).toMatch(fakeEndpoint());
   expect([mine.p256dh.length, mine.auth.length]).toEqual([P256DH_CHARS, AUTH_CHARS]);
   return mine;
 }

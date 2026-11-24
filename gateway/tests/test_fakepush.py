@@ -239,6 +239,36 @@ def test_serving_listens_on_the_fakes_port_until_it_is_cancelled(tmp_path, monke
         again.bind(("127.0.0.1", fakepush.PORT))
 
 
+def test_serve_listens_on_the_port_it_is_given(tmp_path):
+    cfg, vapid, port = dev(tmp_path), a_vapid(), free_port()
+    assert port != fakepush.PORT                            # a port of the test's own: the module's stands as it is
+    home = f"http://127.0.0.1:{port}"
+    sub = fakepush.new_subscription(cfg, port=port)
+    body, headers = sealed(sub, vapid, audience=home, now=fakepush.time.time())
+
+    async def go():
+        serving = asyncio.create_task(fakepush.serve(cfg, port))
+        try:
+            async with aiohttp.ClientSession() as http:
+                for _ in range(6000):                       # until it listens: a positive wait
+                    assert not serving.done(), serving.exception()
+                    with suppress(aiohttp.ClientConnectionError):
+                        async with http.post(sub["endpoint"], data=body, headers=headers) as reply:
+                            return reply.status
+                    await asyncio.sleep(0.01)
+        finally:
+            serving.cancel()
+            with suppress(asyncio.CancelledError):
+                await serving
+    assert run(go()) == 201 and told(cfg) == (201, None, PAYLOAD) and len(fakepush.calls(cfg)) == 1
+    with socket.socket() as again:                          # and that port is free once it has stopped
+        again.bind(("127.0.0.1", port))
+    for no_port in (0, 65536):                              # a port that no listener has is refused, and nothing served
+        with pytest.raises(FleetError, match="1 to 65535"):
+            run(fakepush.serve(cfg, no_port))
+    assert len(fakepush.calls(cfg)) == 1
+
+
 ENTRIES = [fakepush.new_subscription, fakepush.calls, fakepush.app, lambda cfg: fakepush.answer_with(cfg, 201),
            lambda cfg: fakepush.take(cfg, "A" * 22, {}, b"", audience=HOME, now=CTX_NOW),
            lambda cfg: run(fakepush.serve(cfg))]
@@ -263,15 +293,14 @@ def test_the_push_command_makes_a_subscription_sets_the_answer_and_prints_the_re
     assert json.loads((tmp_path / fakepush.ANSWER).read_text()) == {"status": 429, "retry_after": 30}
     assert main([*command, "--calls"]) == 0 and capsys.readouterr().out == ""              # nothing was sent yet
     for words, why in ((["--new", "--calls"], "takes one of --new, --answer and --calls"),
-                       (["--retry-after", "3"], "--retry-after goes with --answer"),
-                       (["--port", "1"], "--port goes with --new")):
+                       (["--retry-after", "3"], "--retry-after goes with --answer")):
         assert main([*command, *words]) == 1
         said = capsys.readouterr()
         assert why in said.err and said.out == ""
     with pytest.raises(SystemExit):
         main([*command, "--answer", "500"])                 # argparse's own: not one of the four
     served = []
-    async def serve(cfg):
+    async def serve(cfg, port=None):
         served.append(cfg.state_dir)
         raise KeyboardInterrupt
     monkeypatch.setattr(fakepush, "serve", serve)
@@ -280,3 +309,37 @@ def test_the_push_command_makes_a_subscription_sets_the_answer_and_prints_the_re
     (tmp_path / "prod" / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
     assert main(["--env", "prod", "--state-dir", str(tmp_path / "prod"), "dev-fleet", "push", "--new"]) == 1
     assert "--env dev" in capsys.readouterr().err
+
+
+def push_command(tmp_path, monkeypatch):
+    """`dev-fleet push` on a development state directory of the test's own, its serving stubbed: the command's
+    words, and the list that takes each start's state directory and the port it was given, None for none."""
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    served = []
+
+    async def serve(cfg, port=None):
+        served.append((cfg.state_dir, port))
+        raise KeyboardInterrupt                             # Ctrl-C
+
+    monkeypatch.setattr(fakepush, "serve", serve)
+    return ["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", "push"], served
+
+
+def test_port_without_new_serves_there(tmp_path, capsys, monkeypatch):
+    command, served = push_command(tmp_path, monkeypatch)
+    port = free_port()
+    assert main([*command, "--port", str(port)]) == 0 and served == [(tmp_path, port)]
+    said = capsys.readouterr()
+    assert (said.out, said.err) == ("", "")
+    assert main(command) == 0 and served[1:] == [(tmp_path, None)]     # and with no port given, on the fake's own
+    assert not (tmp_path / "fleet").exists()                # no subscription was made: --port alone is not --new
+
+
+def test_port_with_answer_or_calls_is_refused(tmp_path, capsys, monkeypatch):
+    command, served = push_command(tmp_path, monkeypatch)
+    for words in (["--answer", "429", "--port", "50123"], ["--calls", "--port", "50123"],
+                  ["--answer", "429", "--retry-after", "30", "--port", "50123"]):
+        assert main([*command, *words]) == 1
+        said = capsys.readouterr()
+        assert said.err == "dev-fleet push: --port goes with --new\n" and said.out == ""
+    assert served == [] and not (tmp_path / fakepush.ANSWER).exists()  # nothing served, and no answer set

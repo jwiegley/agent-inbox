@@ -1109,17 +1109,30 @@ def dev_fleet_set(args: argparse.Namespace, cfg: Config) -> int:
 
 
 @command("dev-fleet ha", "serve the fixture fleet's fake Home Assistant in the foreground until Ctrl-C, after printing "
-         "the lines gateway.toml takes for it")
+         "the lines gateway.toml takes for it",
+         (("--port",), {"type": _whole, "metavar": "N",
+                        "help": "the port of hera's loopback it serves on, written into ha-webhook-url, where 7445 "
+                                "is the default"}))
 def dev_fleet_ha(args: argparse.Namespace, cfg: Config) -> int:
     """The fleet's fake Home Assistant (`devfleet.fakeha`; C4.6), in a terminal of its own: its two files made in the
     state directory where they are absent, the six lines that gateway.toml takes printed, and its webhook served on
-    127.0.0.1:7445 until Ctrl-C. Return 0 then. Without jinja2, PyYAML or the package file, say so on stderr, with
-    nothing made, printed or served, and return 1; where the port is taken, say so after the lines and return 1."""
+    127.0.0.1's `--port`, or else on 7445, until Ctrl-C. Return 0 then.
+
+    The port reaches the gateway by the file the gateway reads at its start: before the lines, an `ha-webhook-url`
+    that names another port than the one served is written again with that port and the id it held
+    (`fakeha.prepare` with the port, which this command alone calls so), so that a start's port wins over a kept
+    file. A gateway that was running then still posts to the address it read, until it is started again.
+
+    Without jinja2, PyYAML or the package file, and for a port that is not 1 to 65535, say so on stderr, with
+    nothing made, rewritten, printed or served, and return 1; where the port is taken, say so after the lines and
+    return 1."""
     def ha() -> int:
         fakeha.ready(cfg)
+        port = fakeha.PORT if args.port is None else args.port
+        fakeha.prepare(cfg, port)
         print("\n".join(fakeha.toml_lines(cfg)), flush=True)
         with suppress(KeyboardInterrupt):
-            asyncio.run(fakeha.serve(cfg))
+            asyncio.run(fakeha.serve(cfg, port))
         return 0
     return _dev_fleet(ha)
 
@@ -1201,7 +1214,8 @@ def dev_fleet_tap(args: argparse.Namespace, cfg: Config) -> int:
                        "help": "print a new subscription of the fake's as one line of JSON, to stub a browser's "
                                "PushManager.subscribe with, and serve nothing"}),
          (("--port",), {"type": _whole, "metavar": "N",
-                        "help": "with --new, the port its endpoint names, where 7446 is the default"}),
+                        "help": "with --new, the port its endpoint names, and with none of the three flags the port "
+                                "the fake serves on, where 7446 is the default"}),
          (("--answer",), {"type": _whole, "metavar": "STATUS", "choices": fakepush.ANSWERS,
                           "help": "what the fake answers from now on, until it is told otherwise: 201, 404, 410 or "
                                   "429"}),
@@ -1211,22 +1225,24 @@ def dev_fleet_tap(args: argparse.Namespace, cfg: Config) -> int:
                          "help": "print what the fake took, one line of JSON for each call, oldest first"}))
 def dev_fleet_push(args: argparse.Namespace, cfg: Config) -> int:
     """The fleet's fake push service (`devfleet.fakepush`; C4.6, CC-92). With none of its three flags it serves the
-    fake on 127.0.0.1:7446, in a terminal of its own until Ctrl-C, and returns 0 then; where the port is taken it
-    says so on stderr and returns 1. With one of them it serves nothing, needs no running fake, and returns 0:
+    fake on 127.0.0.1's `--port`, or else on 7446, in a terminal of its own until Ctrl-C, and returns 0 then; where
+    the port is taken, or is not 1 to 65535, it says so on stderr and returns 1. With one of them it serves nothing,
+    needs no running fake, and returns 0:
     - `--new` prints a new subscription of the fake's (`fakepush.new_subscription`) as one line of JSON,
       `{"endpoint", "p256dh", "auth"}`, its endpoint on `--port` or else on 7446;
     - `--answer STATUS` sets what the fake answers from now on (`fakepush.answer_with`), with `--retry-after S` the
       seconds that a 429 carries, and prints nothing;
     - `--calls` prints the fake's record (`fakepush.calls`), one line of JSON for each call, nothing where none.
-    Two of the three together, `--retry-after` without `--answer` and `--port` without `--new` are each said on
-    stderr, and the return is 1; production's configuration is refused before the flags are looked at."""
+    Two of the three together, `--retry-after` without `--answer` and `--port` with `--answer` or with `--calls`
+    are each said on stderr, and the return is 1; production's configuration is refused before the flags are looked
+    at."""
     def push() -> int:
         fleet._development(cfg)
         if sum((args.new, args.answer is not None, args.calls)) > 1:
             raise fleet.FleetError("dev-fleet push takes one of --new, --answer and --calls")
         if args.retry_after is not None and args.answer is None:
             raise fleet.FleetError("dev-fleet push: --retry-after goes with --answer")
-        if args.port is not None and not args.new:
+        if args.port is not None and (args.answer is not None or args.calls):
             raise fleet.FleetError("dev-fleet push: --port goes with --new")
         if args.new:
             return _print_json(fakepush.new_subscription(cfg, port=fakepush.PORT if args.port is None else args.port))
@@ -1237,7 +1253,7 @@ def dev_fleet_push(args: argparse.Namespace, cfg: Config) -> int:
                 print(json.dumps(call))
         else:
             with suppress(KeyboardInterrupt):
-                asyncio.run(fakepush.serve(cfg))
+                asyncio.run(fakepush.serve(cfg, args.port))
         return 0
     return _dev_fleet(push)
 

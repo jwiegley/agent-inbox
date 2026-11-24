@@ -314,13 +314,23 @@ mode 0600, puts `push_contact = "mailto:inbox-e2e@example.invalid"` into
 `gateway.toml`, and starts the fleet's fake push service, `dev-fleet push`,
 which it leaves running beside the loop (`startPush` and `stopPush` of
 `e2e/support/gateway.ts`). `readEnv().push` says that push is set up, true in
-every run, and `readEnv().pushPid` is the fake's process. **The fake listens
-on one fixed port, 7446 of hera's loopback**, which the gateway's own code
-fixes and every subscription of the fake names: so a machine runs one
-end-to-end run at a time. The setup fails aloud, and starts nothing more,
-where `vapid new` prints no key, where the port is taken (it then stops
-nothing that holds it) and where the fake does not answer within 30 s.
-No real push service is ever called.
+every run, `readEnv().pushPid` is the fake's process and
+`readEnv().pushPort` its port. **The fake listens on a free port of hera's
+loopback that the setup found**, as it finds the gateway's (`freePort()`),
+and gave it as `dev-fleet push --port <n>`; every subscription of the run
+names that port, since `newFakeSubscription()` asks for `dev-fleet push
+--new --port <n>`, and no spec names a port of its own. So a run takes two
+free loopback ports, the gateway's and the fake's, and the state directory
+`/tmp/aiw-<random>` with the fleet's tmux server under it, and it holds no
+fixed port: 7446, the fake's own without `--port`, may be held by anything
+else on the machine, a build session's fake among them, and the rule is one
+run for a state directory. The fake Home Assistant, which the setup
+does not start, takes a port of its own in the same way, `dev-fleet ha
+--port <n>` (`gateway/README.md`, "The fake Home Assistant"). The setup
+fails aloud, and starts nothing more, where `vapid new` prints no key, where
+the port it found was taken before the fake bound it (it then stops nothing
+that holds it) and where the fake does not answer within 30 s. No real push
+service is ever called.
 
 Every page a test opens is `http://127.0.0.1:<port>` of that gateway, which
 answers under no other name, and no test reaches anything else, with one
@@ -487,8 +497,8 @@ directory, the bundle's id, the gallery's directory, whether the fleet is up
 fleet's own tmux server), which are there only while the fleet is up,
 `loopPid`, the process of the fleet's loop as it runs now, 0 without a
 fleet: the setup's, until a test starts the fleet again and writes its new
-loop's there (`writeEnv`), and `webRoot`, `push` and `pushPid` (above, "The
-bundle a run serves, and web push").
+loop's there (`writeEnv`), and `webRoot`, `push`, `pushPid` and `pushPort`
+(above, "The bundle a run serves, and web push").
 
 **No service worker over a test's page.** The contexts of the fixtures,
 `profile` and `fresh`, are opened with Playwright's `serviceWorkers: "block"`,
@@ -2189,13 +2199,15 @@ does by hand for the day-to-day development gateway (`gateway/README.md`,
   sent, and a page's question is refused 409 `push_off`, `Web push is not
   set up on hera.`
 - **`dev-fleet push`**, the fleet's fake push service, left running: it
-  listens on `http://127.0.0.1:7446` alone, takes what a push service takes
+  listens on `http://127.0.0.1:7446` alone, or with `--port <n>` on that
+  port, as a run's does (`readEnv().pushPort`), takes what a push service takes
   (a call to a subscription it knows, under a VAPID token that verifies),
   and then opens the body with the subscription's own keys, as no push
   service can, and records the payload in the clear. Its three flags serve
   nothing and need no running fake: `--new` prints a subscription of the
-  fake's as one line of JSON, `{"endpoint", "p256dh", "auth"}`
-  (`newFakeSubscription()`); `--answer 201|404|410|429` sets what it answers
+  fake's as one line of JSON, `{"endpoint", "p256dh", "auth"}`, its endpoint
+  on the port that `--port <n>` names beside it (`newFakeSubscription()`,
+  with the run's); `--answer 201|404|410|429` sets what it answers
   from then on (`answerWith`); and `--calls` prints what it took, a line of
   JSON for each call, oldest first (`pushCalls()`).
 
