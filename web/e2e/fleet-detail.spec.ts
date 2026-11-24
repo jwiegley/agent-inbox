@@ -9,7 +9,9 @@
 // from which the title of that item's panel is the way back to it. Each test
 // is named for its row. And, in one column, a double click on a low row of
 // the Fleet's list, whose second click falls where the detail's foot stands:
-// it opens the detail and no chat. Rows 1 to 4, 9, 13, 14 and 17 are
+// it opens the detail and no chat; and no line that comes and goes over a
+// detail moves its panels' options or a steward's Digest (W7's Task 17).
+// Rows 1 to 4, 9, 13, 14 and 17 are
 // fleet.spec.ts's, and the decision John gave the steward is read at the end
 // of zz-steward.spec.ts, behind the one test that gives it.
 //
@@ -29,13 +31,14 @@
 // into, and dev-permission's dialog, which row 15 opens and leaves open.
 import type { Locator, Page } from "@playwright/test";
 import { ROWS_PACE_MS } from "../src/core/side/visible";
-import { expect, LIVE_WAIT_MS, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
 import { conductorRow, lastFleet, openFleet, openSession, sessionRow } from "./support/fleetPage";
-import { ACT_WAIT_MS, HOLD_S, member, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, watch, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, HOLD_S, itemWrites, member, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
+import { movedSince, outsideTheWindow, refuse, standsAtRest, STILL_PX, whatStands } from "./support/parity";
 
 // The nine words of C3.8, each by the status hera serves: the test's own table, which no file of the client is read for.
 const WORDS: Readonly<Record<string, string>> = {
@@ -62,6 +65,16 @@ const SHARED_LEAST_PX = 12;
 const NUDGE_PX = 24, NUDGES_MOST = 80;
 // How long past the pace of the rows' read a list that was moved is given for its rows' lines to come, and how often a row is sought.
 const LINES_ROOM_MS = 1_500, TRIES_MOST = 3;
+// hera's refusal of a chat it cannot open, by its code and its line (C11), and the browser's own line in the console for that status
+// as a test's route answers with it, whose words for 422 are Playwright's and not hera's server's.
+const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session in the pane for now." };
+const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
+// How long the page's passing notice has to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
+const NOTICE_GONE_MS = 8_000;
+// The controls of a detail that start a write: every option of its open items' panels, and a steward's Digest.
+const WRITING = '[data-testid="detail-panel"] [data-testid="option"], [data-testid="steward-digest"]';
+// A detail's scroller, by its class: it has no test id of its own.
+const DETAIL_SCROLLER = ".side-scroll";
 
 // What the entry in front holds.
 function state(page: Page): Promise<unknown> {
@@ -385,4 +398,73 @@ test("aDoubleClickOnALowRowOpensItsDetailAndNoChat", async ({ page, profile }, i
   await expect(page.getByTestId("chat")).toHaveCount(0);
   await expect(detail).toHaveAttribute("data-session", low.session);
   expect(new URL(page.url()).pathname).toBe("/fleet");
+});
+
+// Under 700 no line that comes and goes over a detail moves its panels (W7's Task 17; the fleet plan's ruling E15,
+// which the undo strip's room already held to). The frame pins the freshness line, the notice and a failed
+// pairing's line in the one pane, over the detail, and each took a row of the detail's grid there: the notice's
+// coming took its height from the scroller, whose panels' options and a steward's Digest, each of which starts a
+// write, then stood elsewhere under the finger. The notice is laid over the top of the scroller now and takes no
+// row. On dev-menu's detail and on the steward's, the foot's Chat is refused by the test in hera's own form: its
+// line is the page's passing notice, which comes with the refusal and is gone 2 s on, and the options of the
+// detail's panel, and on the steward's its Digest, are read before, while and after it stands.
+test("noLineMovesADetailsPanels", async ({ page, profile, guard }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one pane, in which the lines stand over the detail");
+  openForm(MENU);
+  const seen = watch(profile.context);
+  await openStream(page);
+  const asked = question(page, MENU);
+  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
+  const item = (await asked.getAttribute("data-item")) ?? "";
+  await expect(question(page, STEWARD), "the steward's question is open: the fleet asks it once, and only zz-steward.spec.ts lets an answer go").toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("nav-fleet").click();
+  await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions").toContainText("hera ", { timeout: LIVE_WAIT_MS });
+  const notice = page.getByTestId("stream-line"), chat = page.getByTestId("detail-chat");
+
+  // The foot's Chat of the detail in front, refused: what stands before the press, under the notice and once it has gone.
+  const refusedOver = async (names: readonly string[], about: string): Promise<void> => {
+    await expect(chat).toBeEnabled();
+    const before = await standsAtRest(page, WRITING, DETAIL_SCROLLER);
+    expect(Object.keys(before.boxes), about + ": its controls that write, of " + JSON.stringify(before)).toEqual(expect.arrayContaining([...names]));
+    expect(outsideTheWindow(before), about + ": the controls that reach outside the window").toEqual([]);
+    expect([before.notice, before.noticeHeight], about + ": no notice stands yet").toEqual(["", 0]);
+    await chat.click();
+    await expect(notice, about).toHaveText(CHAT_REFUSED.line);
+    const under = await whatStands(page, WRITING, DETAIL_SCROLLER);
+    expect([under.notice, under.noticeHeight > 0], about + ": the notice stands, with its height, in the reading of the controls").toEqual([CHAT_REFUSED.line, true]);
+    // It is laid over the top of the detail's scroller, which is where it stood.
+    expect(Math.abs(under.noticeTop - under.scrollerTop), about + ": how far the notice's top stands from the scroller's, of " + JSON.stringify(under)).toBeLessThanOrEqual(STILL_PX);
+    expect(under.scrollerTop, about + ": the scroller's top under the notice").toBe(before.scrollerTop);
+    expect(movedSince(before, under), about + ": the controls that moved as the notice came, from " + JSON.stringify(before)).toEqual([]);
+    await expect(notice, about).toHaveText("", { timeout: NOTICE_GONE_MS });
+    await expect(chat).toBeEnabled();
+    expect(movedSince(before, await whatStands(page, WRITING)), about + ": the controls that moved as the notice went, from " + JSON.stringify(before)).toEqual([]);
+  };
+
+  const lift = await refuse(page, "POST", "/v1/chats", CHAT_REFUSED.status, CHAT_REFUSED.code, CHAT_REFUSED.line);
+  try {
+    // dev-menu's detail: the panel of its menu, with the menu's options, and its last response under them.
+    await openSession(page, MENU);
+    const session = page.getByTestId("session-detail");
+    for (const key of ["1", "2"]) await expect(optionOf(panelOf(session, item), key)).toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(session.getByTestId("last-response-heading")).toBeVisible({ timeout: ACT_WAIT_MS });
+    await refusedOver(["option:1", "option:2"], "dev-menu's detail");
+    await page.getByTestId("detail-back").click();
+    await expect(session).toHaveCount(0);
+
+    // The steward's detail: its Digest, and the panel of its question, with the letters.
+    await conductorRow(page, STEWARD).getByTestId("row-open").click();
+    const steward = page.getByTestId("steward-detail");
+    await expect(steward).toHaveAttribute("data-steward", STEWARD);
+    for (const key of ["A", "B"]) await expect(optionOf(panelOf(steward, STEWARD_QUESTION), key)).toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(steward.getByTestId("steward-digest")).toBeEnabled({ timeout: ACT_WAIT_MS });
+    await refusedOver(["option:A", "option:B", "steward-digest"], "the steward's detail");
+  } finally {
+    await lift();
+  }
+  // Each Chat was refused by the test and reached hera in no form; nothing was written to any item; and the
+  // browser wrote one line for each refusal.
+  expect(seen.responses("POST", "/v1/chats").map((answer) => answer.status), "the two Chats, which the test refused").toEqual([CHAT_REFUSED.status, CHAT_REFUSED.status]);
+  expect(itemWrites(seen), "the writes to items").toEqual([]);
+  expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's lines for the staged refusals").toBe(2);
 });

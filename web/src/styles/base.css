@@ -455,6 +455,61 @@ time {
   scroll-padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
 }
 
+/* A detail's one pane under 700, the frame's own and a whole pane's, an
+   item's screen, a chat's, a side screen and the review: its controls
+   write, so nothing that comes and goes may take room above them, as
+   nothing does above the list's rows (.col--list, above). The frame hands
+   such a pane the freshness line in a room and, last of what is pinned,
+   one part that holds the notice line and a failed pairing's line
+   (Frame.tsx). Both work in a pane that is a column, as the frame's own is
+   and an item's screen with its context in front, and in a screen that is a
+   grid, which says the row of each (chat.css, side.css, item.css).
+
+   The room is one height always, the freshness line's one line, which is a
+   control's least height. A line whose words wrap is taller than its room,
+   and then lies over what stands under it, on the pane's own ground, and
+   takes the pointer there as the control it is; it takes nothing from the
+   scroller. Its layer is over what scrolls, and under a bar, the menu that
+   hangs from one, and the undo strip, which keeps its Undo over the line's
+   last words where both stand. */
+.freshness-room {
+  flex: none;
+  height: 2.75rem;
+  z-index: var(--z-sticky);
+}
+
+.freshness-room > .freshness {
+  background-color: var(--bg);
+}
+
+/* The part that is laid over the scroller's top: it has no height, so the
+   notice and a failed pairing's line, one under the other inside it, take
+   no room from the scroller, with words or without. It stands directly
+   before the scroller, under the strip's room where the pane has one, and
+   in a grid in the scroller's own cell, at its top. Each of its two lines
+   takes the pointer by its own box, on the pane's own ground and with a
+   rule under it, so that it reads whatever is under it; the part itself has
+   no box to press. */
+.laid-over {
+  flex: none;
+  height: 0;
+  z-index: var(--z-notice);
+}
+
+.laid-over > .notice,
+.laid-over > .failed {
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+/* A failed pairing's line there has the measures it has as a pane's own
+   part (.col > .failed, below). */
+.laid-over > .failed {
+  margin: 0;
+  padding-block: var(--s-2);
+  padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
+}
+
 /* A bar: Back where the screen was pushed, the heading or the title, then
    the actions. Its 3rem is its content's, and the top inset is added to it. */
 .bar {
@@ -1081,7 +1136,9 @@ time {
    keeps its height over the pane's scroller, and so stands over the
    navigation at the foot: the root's grid has no place for it. In the
    list's own pane it is laid over the list's top, and takes no room from
-   the rows (.col--list, above). */
+   the rows (.col--list, above); and in a detail's one pane it stands in
+   the part that is laid over the scroller, and takes none there either
+   (.laid-over, above). */
 .col > .failed {
   flex: none;
   margin: 0;
@@ -1181,7 +1238,8 @@ time {
    thing on screen, a pinned part of the list under the freshness line. It is
    in the page from the start and takes no room while it is empty; in the
    list's pane it is laid over the list, and takes no room there with words
-   either (.col--list, above). At most four lines of its text, then it
+   either (.col--list, above), and neither does it over a detail under 700
+   (.laid-over, above). At most four lines of its text, then it
    scrolls in itself: its box is measured without its padding, so that the
    four lines are the text's. */
 .notice {
@@ -1261,9 +1319,9 @@ time {
    a chat and the list's scroller keep for it: the strip is laid at the
    room's top, and none of its steps moves a control. A strip whose line
    wraps is taller than the room, and then lies over the scroller's head and
-   takes nothing from it. The freshness line, the notice and a failed
-   pairing's line, which the frame pins here in the one pane, keep their
-   rows above it. */
+   takes nothing from it. In the one pane the freshness line's room stands
+   over this one, and what is laid over the scroller under it
+   (.freshness-room and .laid-over, above). */
 .strip-room {
   flex: none;
   display: flex;

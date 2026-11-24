@@ -3,7 +3,8 @@
 // line with its dot, and the cover; and the button (4.1), which every later
 // screen's controls are; the theme's setting (2.2, 4.7); and the pairing
 // screens and this device, drawn with the classes of the look (4.3 to 4.5);
-// the notice line (4.9), which the frame places under the freshness line;
+// the notice line (4.9), which the frame places under the freshness line,
+// and in a detail's one pane lays over the scroller;
 // the anatomy of a sheet (4.6); and a time (5), which every later screen's
 // times, ages and dates are.
 // Each is a function of its props that calls no hook, read through `expand`;
@@ -149,11 +150,14 @@ describe("the frame (3.2)", () => {
     expect(two.map((pane) => [pane.props.class, pane.props["data-testid"]])).toEqual([["col col--list", "list"], ["col col--detail", "detail"]]);
     expect(two.map(parts)).toEqual([["bar", "freshness", "notice", "scroll scroll--last"], ["bar", "strip-room", "scroll scroll--last"]]);
 
-    // In one column the one pane is the route's, and has the heading, the freshness line and the notice line whichever it is.
+    // In one column the one pane is the route's, and has the heading, the freshness line and the notice line whichever it is: the
+    // list's as its own parts, and a detail's with the line in its room and the notice in the part laid over the scroller
+    // (inADetailsOnePaneTheFreshnessLineHasARoomAndTheLinesThatPassAreLaidOverTheScroller).
     for (const [route, which] of [[{ name: "fleet" }, "list"], [{ name: "stream" }, "list"], [{ name: "health" }, "detail"], [{ name: "item", tag: "t-1" }, "detail"]] as const) {
       const one = frame("one", route);
       expect(one.map((pane) => [pane.props.class, pane.props["data-testid"]]), route.name).toEqual([["col col--" + which, which]]);
-      expect(one.map(parts), route.name).toEqual([which === "detail" ? ["bar", "freshness", "notice", "strip-room", "scroll scroll--last"] : ["bar", "freshness", "notice", "scroll scroll--last"]]);
+      expect(one.map(parts), route.name).toEqual([which === "detail" ? ["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"] : ["bar", "freshness", "notice", "scroll scroll--last"]]);
+      expect(all(one, (el) => el.props["data-testid"] === "stream-line"), route.name).toHaveLength(1);
     }
     // The line is the one the app handed over, and no pane has two scrollers.
     for (const drawn of [three, two, frame("one", { name: "fleet" })]) {
@@ -170,10 +174,12 @@ describe("the frame (3.2)", () => {
   // own under the navigation, in the home indicator's zone on a phone. So the
   // line is a pinned part of the list pane, and of the one pane under 700:
   // inside a column, over its scroller, and so over the navigation at the foot.
+  // In a detail's one pane it stands in the part that is laid over the
+  // scroller, after the notice, and is not the pane's own child.
   it("aFailedPairingsLineIsPinnedInTheListPaneOverItsScroller", () => {
     const WITH = ["bar", "freshness", "notice", "quote failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
-    // The frame's own detail pane has the strip's room after what is pinned, and the line stands before it.
-    const DETAIL = ["bar", "strip-room", "scroll scroll--last"], WITH_ROOM = ["bar", "freshness", "notice", "quote failed", "strip-room", "scroll scroll--last"];
+    // The frame's own detail pane has the strip's room after the freshness line's, and the line stands after both, in the part laid over the scroller.
+    const DETAIL = ["bar", "strip-room", "scroll scroll--last"], WITH_ROOM = ["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"];
     expect(failedFrame("three", { name: "fleet" }).map(parts)).toEqual([WITHOUT, WITH, DETAIL]);
     expect(failedFrame("two", { name: "fleet" }).map(parts)).toEqual([WITH, DETAIL]);
     // In one column the one pane has it, whichever pane the route's is.
@@ -189,8 +195,15 @@ describe("the frame (3.2)", () => {
         const alert = byTestId(drawn, "pair-failed");
         expect([alert.tag, alert.props.class, alert.props["data-tone"], alert.props.role, textOf(alert)], layout).toEqual(["p", "quote failed", "danger", "alert", FAILED]);
         // Its pane is the list, or the one pane there is; and it is the pane's own child, not a thing that scrolls away.
+        // In a detail's one pane it is the second child of the pane's part that is laid over the scroller, after the notice.
         const pane = layout === "one" ? drawn[0]! : byTestId(drawn, "list");
-        expect(pane.children.indexOf(alert), layout + " " + route.name).toBe(3);
+        const over = all([pane], (el) => el.props.class === "laid-over");
+        if (layout === "one" && route.name === "settings") {
+          expect(over.map((part) => [pane.children.indexOf(part), part.children.indexOf(alert)]), layout + " " + route.name).toEqual([[3, 1]]);
+        } else {
+          expect(over, layout + " " + route.name).toEqual([]);
+          expect(pane.children.indexOf(alert), layout + " " + route.name).toBe(3);
+        }
         expect(all(all(drawn, (el) => String(el.props.class).split(" ").includes("scroll")), (el) => el === alert), layout).toEqual([]);
       }
     }
@@ -206,8 +219,9 @@ describe("the frame (3.2)", () => {
   // write (W5's fix wave, X13): the strip is handed there inside a room, a
   // part that is always drawn, with a strip or without, so that the sheet
   // can keep it one height and no step of the strip moves a control. Under
-  // 700 the room is the last of what is pinned, after the freshness line,
-  // the notice and a failed pairing's line. The list's pane keeps the strip
+  // 700 the room stands after the freshness line's own room and before the
+  // part that is laid over the scroller, which holds the notice and a failed
+  // pairing's line. The list's pane keeps the strip
   // as its own child, which the sheet lays over its foot, and a whole pane,
   // an item's screen, a side screen or the review, is handed the strip as it
   // is and keeps its own room.
@@ -217,9 +231,9 @@ describe("the frame (3.2)", () => {
     const drawn = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, failed, strip, ...more })) as El[];
     const rooms = (nodes: El[]): El[] => all(nodes, (el) => el.props.class === "strip-room");
     for (const route of [{ name: "settings" }, { name: "health" }] as const) {
-      // In one column: the bar, what is pinned, the room, the scroller.
+      // In one column: the bar, the freshness line's room, the strip's, what is laid over the scroller, the scroller.
       const one = drawn("one", route);
-      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "notice", "quote failed", "strip-room", "scroll scroll--last"]]);
+      expect(one.map(parts), route.name).toEqual([["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"]]);
       // Beside a list: the bar, the room, the scroller; and the list has neither a room nor the strip.
       for (const layout of ["two", "three"] as const) {
         const panes = drawn(layout, route);
@@ -262,6 +276,62 @@ describe("the frame (3.2)", () => {
         expect(parts(detail), layout + " " + route.name).toEqual(["whole"]);
         expect(all([byTestId([detail], "whole")], (el) => el.props["data-testid"] === "strip"), layout + " " + route.name).toHaveLength(1);
       }
+    }
+  });
+
+  // Under 700 the one pane has all that the frame pins, and a detail's pane
+  // holds controls that write under it: an item's options, a chat's list, a
+  // detail's panels, Health's Acknowledge, Settings' own. So nothing that
+  // comes and goes may stand in flow above them (W7's Task 17). The frame
+  // hands a detail's one pane, its own or a whole pane's, three parts in
+  // this order: the freshness line in a room, which the sheet keeps one
+  // height, the line's one line, so that a line whose words wrap lies over
+  // what is under it; the strip, in its room in the frame's own pane; and
+  // one part that the sheet gives no height, which holds the notice and then
+  // a failed pairing's line, laid over the top of the pane's scroller. The
+  // list's pane has the three lines as its own parts, which the sheet lays
+  // out itself, and from 700 a detail is handed none of them.
+  it("inADetailsOnePaneTheFreshnessLineHasARoomAndTheLinesThatPassAreLaidOverTheScroller", () => {
+    const strip = h("div", { "class": "strip", "data-testid": "strip" });
+    const drawn = (layout: Layout, route: Route, more: object = {}): El[] => expand(Frame({ notices, layout, route, freshness: line, strip, ...more })) as El[];
+    const named = (nodes: El[], name: string): El[] => all(nodes, (el) => el.props.class === name);
+    const screen = (pinned: unknown): unknown => h("div", { "data-testid": "whole" }, pinned as never);
+    const failed = h(PairFailed, { line: FAILED });
+    const details = [[{ name: "settings" }, {}], [{ name: "health" }, {}], [{ name: "item", tag: "0123456789abcdef" }, { item: screen }], [{ name: "fleet" }, { side: screen }],
+      [{ name: "stream" }, { side: screen }], [{ name: "health" }, { review: screen }]] as const;
+    for (const [route, more] of details) {
+      const about = route.name + " " + Object.keys(more).join("");
+      const whole = Object.keys(more).length > 0;
+      const [pane, ...others] = drawn("one", route, { ...more, failed });
+      expect(others, about).toEqual([]);
+      // The frame's own pane has them between its bar and its scroller; a whole pane is handed them, for its screen to place under its own bar.
+      const holder = whole ? byTestId([pane!], "whole") : pane!;
+      expect(parts(holder), about).toEqual(whole ? ["freshness-room", "strip", "laid-over"] : ["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"]);
+      // The room is a part of its own, with the class and no more, and holds the line the app handed and nothing else.
+      const [room, ...rooms] = named([pane!], "freshness-room");
+      expect(rooms, about).toEqual([]);
+      expect([room!.tag, room!.props, room!.children], about).toEqual(["div", { class: "freshness-room" }, [byTestId([pane!], "freshness")]]);
+      // What is laid over the scroller is one part, with the class and no more: the notice, and after it a failed pairing's line.
+      const [over, ...overs] = named([pane!], "laid-over");
+      expect(overs, about).toEqual([]);
+      expect([over!.tag, over!.props, (over!.children as El[]).map((child) => child.props["data-testid"])], about).toEqual(["div", { class: "laid-over" }, ["stream-line", "pair-failed"]]);
+      // With no failure the part holds the notice alone, which is in the page while it has nothing to say.
+      for (const nothing of [false, null, undefined]) {
+        const [bare] = named(drawn("one", route, { ...more, failed: nothing }), "laid-over");
+        expect((bare!.children as El[]).map((child) => [child.props.class, child.children]), about + " " + String(nothing)).toEqual([["notice", []]]);
+      }
+      // From 700 the three lines are the list's, and a detail has neither part.
+      for (const layout of ["two", "three"] as const) {
+        const panes = drawn(layout, route, { ...more, failed });
+        expect([named(panes, "freshness-room"), named(panes, "laid-over")], layout + " " + about).toEqual([[], []]);
+        expect(parts(byTestId(panes, "list")), layout + " " + about).toEqual(["bar", "freshness", "notice", "quote failed", "scroll scroll--last"]);
+      }
+    }
+    // The list's one pane has neither part: the sheet lays its own notice and a failed pairing's line over its scroller (base.css, `.col--list`).
+    for (const route of [{ name: "stream" }, { name: "fleet" }, { name: "history" }] as const) {
+      const one = drawn("one", route, { failed });
+      expect([named(one, "freshness-room"), named(one, "laid-over")], route.name).toEqual([[], []]);
+      expect(one.map(parts), route.name).toEqual([["bar", "freshness", "notice", "quote failed", "strip", "scroll scroll--last"]]);
     }
   });
 
@@ -527,8 +597,9 @@ describe("the notice line (4.9)", () => {
     expect(readText("src/ui/look/Notice.tsx")).not.toMatch(/useState|useEffect|useRef|useSignal|style=/);
   });
 
-  // The frame draws the board's notice directly under the freshness line: in
-  // the list pane, and in the one pane under 700, whichever the route's is.
+  // The frame draws the board's notice directly under the freshness line in
+  // the list pane; in a detail's one pane under 700 it is the first of the
+  // part laid over the scroller, which is the last of what is pinned there.
   // It is there with nothing to say, and says what the board shows.
   it("theFrameDrawsTheBoardsNoticeDirectlyUnderTheFreshnessLine", async () => {
     const clock = new TestClock();
@@ -541,10 +612,17 @@ describe("the notice line (4.9)", () => {
       const notice = byTestId(panes, "stream-line");
       expect([notice.tag, notice.props, notice.children], layout + " " + route.name).toEqual([
         "div", { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line" }, []]);
-      // It is the pane's own child, directly after the freshness line, and no pane scrolls it away.
+      // In the list it is the pane's own child, directly after the freshness line; in a detail's one pane it is the first
+      // child of the part laid over the scroller, which stands directly before the scroller; and no pane scrolls it away.
       const pane = byTestId(panes, which);
-      expect(pane.children.indexOf(notice), layout + " " + route.name).toBe(2);
-      expect((pane.children[1] as El).props["data-testid"], layout + " " + route.name).toBe("freshness");
+      if (which === "list") {
+        expect(pane.children.indexOf(notice), layout + " " + route.name).toBe(2);
+        expect((pane.children[1] as El).props["data-testid"], layout + " " + route.name).toBe("freshness");
+      } else {
+        const over = pane.children.at(-2) as El;
+        expect([over.props.class, over.children.indexOf(notice), (pane.children.at(-1) as El).props.class], layout + " " + route.name).toEqual(["laid-over", 0, "scroll scroll--last"]);
+      }
+      expect(all(all(panes, (el) => String(el.props.class).split(" ").includes("scroll")), (el) => el === notice), layout + " " + route.name).toEqual([]);
     }
     board.show("No item for that link.", "neutral");
     for (const [layout, route] of cases) expect(textOf(byTestId(drawn(layout, route), "stream-line")), layout + " " + route.name).toBe("No item for that link.");

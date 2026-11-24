@@ -5,16 +5,17 @@
 // the alarm of a device paired elsewhere, raised while the page is live and
 // while it is hidden, kept through a reload until Acknowledge and never
 // raised again (Review Focus 5); a double click on Acknowledge with two
-// alarms standing, which acknowledges one; the alarm of an answer that the
+// alarms standing, which acknowledges one; Reload's coming, which moves no
+// Acknowledge (W7's Task 17); the alarm of an answer that the
 // audit records in this device's name and its journal lacks (Review Focus
 // 3); and the alarm of an audit record that does not link, past which
 // nothing is verified.
 //
 // The alarms of a pairing are raised on the worker's profile, by a second
 // browser paired in the test's own (`secondProfile`), which the test's end
-// revokes; the alarm that the second test leaves standing, and the one that
-// the double click's test leaves, is a new device's, which the fixtures
-// acknowledge before the next test's page runs. The stranger's alarm and
+// revokes; the alarm that the second test leaves standing, the one that the
+// double click's test leaves and the one that Reload's test leaves, is a new
+// device's, which the fixtures acknowledge before the next test's page runs. The stranger's alarm and
 // the chain's are raised on a device of the test's own, so that neither
 // stands on the worker's profile for a later test, whatever became of this
 // one.
@@ -29,12 +30,14 @@ import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import {
   alarmIds, answered, declaredPoll, HEX64, markWindow, openHealth, PROSE, sameWindow, secondProfile, STORAGE_LINES, syncNow, SYNCS, toTheStream,
 } from "./support/appPage";
+import { backToFirstBundle, secondBundle, serveBundle } from "./support/bundle";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { ACT_WAIT_MS, alter, live, member, openStream, setVisibility, watch } from "./support/page";
 import type { Watched } from "./support/page";
+import { movedSince, standsAtRest } from "./support/parity";
 
 // The router copy's capabilities as Health reads them (C11.7), for a copy that takes No, then chat and for one that does not (web/README.md, "The two router copies").
 const CAPABILITIES = "R1 R2 R6 R8 Handover";
@@ -66,6 +69,8 @@ const NOTHING_SENT_MS = 2_000;
 const DOUBLE_CLICK_MS = 150;
 // A test that pairs a browser, waits for the fleet and ends once a pane holds its answer.
 const HEALTH_TEST_MS = 300_000;
+// Every Acknowledge that Health draws.
+const ACKNOWLEDGES = '[data-testid="alarm-ack"]';
 
 // The value of the row `row` of Health's section `section`, by the keys the screen gives them.
 function valueOf(page: Page, section: string, row: string): Locator {
@@ -297,6 +302,56 @@ test("aDoubleClickOnAcknowledgeLeavesTheNextAlarmStanding", async ({ page, fresh
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(await alarmIds(page), "the alarm that stands a while after the double click").toEqual([lower]);
   await expect(line).toHaveAttribute("data-alarms", "1");
+});
+
+// Reload's coming moves no Acknowledge (W7's Task 17; the design, section 8: no control moves under a finger but by
+// a drawing of its own list). Health draws Reload in its head, over the alarms, only while an update is ready: its
+// coming put a row into the head and moved every alarm, with its Acknowledge, down by a control's height, with no
+// change of the list of alarms and so no wait of its buttons. The head keeps Reload's row always now, a control
+// tall, with the button or without. An alarm stands, a browser's paired elsewhere; the run's second bundle is
+// served while the page is put away, so that the page's next sync and every frame of its stream name it, and
+// Health, which a page reloads for nothing by itself, offers Reload: Acknowledge is where it stood. And once
+// the first bundle is served again and the page has been loaded on it, with no Reload, it is there still.
+test("reloadsComingMovesNoAcknowledge", async ({ page, fresh }) => {
+  test.setTimeout(HEALTH_TEST_MS);
+  const second = secondBundle();
+  await openStream(page);
+  const line = page.getByTestId("freshness"), reload = page.getByTestId("health-reload"), acknowledge = page.getByTestId("alarm-ack");
+  await expect(line).toHaveAttribute("data-alarms", "0");
+  // A browser paired elsewhere raises the one alarm; its own page is closed, so that it does nothing about the bundle it would hear of.
+  const paired = await secondProfile(fresh);
+  await paired.page.close();
+  await expect(line).toHaveAttribute("data-alarms", "1", { timeout: ALARM_WAIT_MS });
+  await openHealth(page);
+  expect(await alarmIds(page)).toEqual(["device:" + paired.deviceId]);
+  await expect(acknowledge).toBeEnabled();
+  await expect(line).toHaveAttribute("data-update", "current");
+  await expect(reload).toHaveCount(0);
+  const before = await standsAtRest(page, ACKNOWLEDGES);
+  expect(Object.keys(before.boxes), "the one Acknowledge, of " + JSON.stringify(before)).toEqual(["alarm-ack"]);
+  try {
+    // The second bundle is served while the page is away, and its sync names it: Health offers Reload, and the alarm stands as it stood.
+    await setVisibility(page, "hidden");
+    await expect(line).toHaveAttribute("data-state", "hidden");
+    await serveBundle(second.dir);
+    await setVisibility(page, "visible");
+    await live(page);
+    await expect(line).toHaveAttribute("data-update", "ready", { timeout: ACT_WAIT_MS });
+    await expect(reload).toBeVisible();
+    await expect(acknowledge).toBeEnabled();
+    expect(await alarmIds(page)).toEqual(["device:" + paired.deviceId]);
+    const offered = await standsAtRest(page, ACKNOWLEDGES);
+    expect(movedSince(before, offered), "the Acknowledge that moved as Reload came, from " + JSON.stringify(before)).toEqual([]);
+  } finally {
+    await backToFirstBundle(page);
+  }
+  // The page was loaded again on the first bundle: Health stands with the alarm and no Reload, and Acknowledge is where it stood.
+  await expect(page.getByTestId("health")).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await live(page);
+  await expect(line).toHaveAttribute("data-update", "current");
+  await expect(reload).toHaveCount(0);
+  await expect(acknowledge).toBeEnabled();
+  expect(movedSince(before, await standsAtRest(page, ACKNOWLEDGES)), "the Acknowledge that moved as Reload went, from " + JSON.stringify(before)).toEqual([]);
 });
 
 test("aStrangersAnswerRaisesTheAlarmInHealth", async ({ fresh }, info) => {

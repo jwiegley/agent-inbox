@@ -293,11 +293,11 @@ describe("where the frame places the review (section 8; the pre-flight's F9)", (
       expect([textOf(byTestId([list], "root-title")), withId(list, "freshness").length, scrolled(list)], layout).toEqual(["Health", 1, []]);
       expect(withId(drawn, "health"), layout).toEqual([]);
     }
-    // In one column it has the one pane, with all that is pinned: the freshness line, the notice line, and the strip the last of it.
+    // In one column it has the one pane, with all that is pinned: the freshness line, in its room, the strip, and the notice line, in the part laid over the scroller.
     handed.length = 0;
     const one = frame("one", { name: "health" });
     expect(one.map((pane) => [pane.props["data-testid"], pane.props.class, (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([["detail", "col col--detail", ["the-review"]]]);
-    expect(handed).toEqual([["freshness", "stream-line", "strip"]]);
+    expect(handed).toEqual([["freshness", "strip", "stream-line"]]);
     expect([withId(one, "health"), withId(one, "root-title")]).toEqual([[], []]);
   });
 

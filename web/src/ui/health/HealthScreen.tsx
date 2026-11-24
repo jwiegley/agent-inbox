@@ -1,10 +1,11 @@
 // Health's screen (S5.3, C10.1, C10.2; the design, section 8): the
 // freshness line with every segment whole, where the list's pane cuts it;
-// when hera's snapshot was made; Reload, while an update is ready; the
-// device's own alarms, first, each with its Acknowledge; one section for
-// each block of the snapshot, the router copy's with `Review router`; and
-// this device at the foot. It stands in the detail's pane, under the root's
-// heading, which is the frame's. What is drawn is core's, as one value
+// when hera's snapshot was made; Reload, while an update is ready, in a row
+// that the head keeps with the button or without; the device's own alarms,
+// first, each with its Acknowledge; one section for each block of the
+// snapshot, the router copy's with `Review router`; and this device at the
+// foot. It stands in the detail's pane, under the root's heading, which is
+// the frame's. What is drawn is core's, as one value
 // (core/health/screen.ts) of the app's cells at a `now` that a second
 // moves; the screen asks hera nothing. Hera's own values, an environment, a
 // source's state, a cause, a mode, are text nodes as they were served.
@@ -60,11 +61,13 @@ export interface HealthViewProps {
 }
 
 // Health, drawn of core's one value, in its order: the line whole, the time
-// of the snapshot and Reload; the alarms; `Review router` alone, where the
-// snapshot has no router copy to stand it in; each section as a card under
-// its title, a row its label over or beside its value, with its note under
-// it, a commit in the mono face; and this device. A function of its props,
-// which calls no hook.
+// of the snapshot and Reload's row, which is drawn always and holds Reload
+// while one is handed, so that the sheet can keep it one height and Reload's
+// coming moves no Acknowledge under it; the alarms; `Review router` alone,
+// where the snapshot has no router copy to stand it in; each section as a
+// card under its title, a row its label over or beside its value, with its
+// note under it, a commit in the mono face; and this device. A function of
+// its props, which calls no hook.
 export function HealthView({ screen, waits, reload, device, onAck, onReview }: HealthViewProps): VNode {
   const place = reviewPlace(screen.sections);
   const review = (
@@ -77,7 +80,7 @@ export function HealthView({ screen, waits, reload, device, onAck, onReview }: H
       <div class="health-head">
         <p data-testid="health-freshness">{screen.freshness}</p>
         {screen.asOf !== null && <p class="row-mark" data-testid="health-as-of">{screen.asOf}</p>}
-        {reload}
+        <div class="health-reload">{reload}</div>
       </div>
       <Alarms alarms={screen.alarms} waits={waits} onAck={onAck} />
       {place === null && review}

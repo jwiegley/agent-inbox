@@ -4,7 +4,10 @@
 // a body of the test's; a call held back on its way to hera and let go; the
 // two surveys of the controls a screen draws, those that have no name and
 // those that Tab never reaches; and a fault of the page's own raised while
-// hera is heard.
+// hera is heard. And what the cases of the lines that pass over a pane need
+// (W7's Task 17): where the controls of a screen stand and what the lines
+// read, in one reading; and the freshness line made longer by two segments
+// and short again, under one state of the connection.
 //
 // The four routes stand on the page's whole context, every page of its
 // profile, as goOffline's cut does, from the call that makes one until the
@@ -23,8 +26,11 @@
 // src/core/item/answerFlow.ts). A send lost at the proxy is staged by
 // `lose`, never by `refuse`.
 import type { BrowserContext, Page, Route } from "@playwright/test";
+import { expect, LIVE_WAIT_MS } from "../fixtures";
 import { ALARM_STORE } from "./alarms";
-import { syncNow } from "./appPage";
+import { SYNCS, syncNow } from "./appPage";
+import { objectOf } from "./digest";
+import { alter, setVisibility } from "./page";
 
 // From now on each request of the context of `page` by `method` to a path
 // that ends with `pathEnds` is given to `answer`, and a request to such a
@@ -267,4 +273,164 @@ export async function provokeFault(page: Page): Promise<void> {
   }, FAULTS);
   if (!armed) throw new Error("armFaults was not called before this page loaded");
   await syncNow(page);
+}
+
+// How far an edge of a control may stand from where it stood and still count as not moved, in CSS pixels.
+export const STILL_PX = 0.5;
+
+// What stands in the page at one moment, read in one pass in the page, so
+// that a line and the controls under it are of the same moment.
+export interface Stands {
+  // The words of the page's passing notice, empty while it shows none; where its top stands in the window and how tall it is drawn, in CSS pixels.
+  notice: string;
+  noticeTop: number;
+  noticeHeight: number;
+  // The words of a failed pairing's line, empty where none stands; where its top stands and how tall it is drawn.
+  failed: string;
+  failedTop: number;
+  failedHeight: number;
+  // How tall the freshness line is drawn.
+  freshnessHeight: number;
+  // Where the top of the pane's scroller stands, the first element that `scroller` names; 0 where none was named.
+  scrollerTop: number;
+  // How wide the window is.
+  width: number;
+  // Where each element that the selector names stands in the window, as its left, its top, its width and its
+  // height, by a name of its own: its test id, with its `data-key` after a colon where it has one, and
+  // `#2`, `#3` and so on after a name that an earlier element has.
+  boxes: Record<string, number[]>;
+}
+
+// In the page: the reading that whatStands gives.
+function standsIn(asked: { selector: string; scroller: string | null }): Stands {
+  const { selector } = asked;
+  const heightOf = (found: Element | null): number => found?.getBoundingClientRect().height ?? 0;
+  const topOf = (found: Element | null): number => found?.getBoundingClientRect().top ?? 0;
+  const notice = document.querySelector('[data-testid="stream-line"]'), failed = document.querySelector('[data-testid="pair-failed"]');
+  const boxes: Record<string, number[]> = {}, met = new Map<string, number>();
+  for (const control of document.querySelectorAll(selector)) {
+    const key = control.getAttribute("data-key");
+    const base = (control.getAttribute("data-testid") ?? control.tagName.toLowerCase()) + (key === null ? "" : ":" + key);
+    const count = (met.get(base) ?? 0) + 1;
+    met.set(base, count);
+    const at = control.getBoundingClientRect();
+    boxes[count === 1 ? base : base + "#" + String(count)] = [at.left, at.top, at.width, at.height];
+  }
+  return {
+    notice: notice?.textContent ?? "", noticeTop: topOf(notice), noticeHeight: heightOf(notice),
+    failed: failed?.textContent ?? "", failedTop: topOf(failed), failedHeight: heightOf(failed),
+    freshnessHeight: heightOf(document.querySelector('[data-testid="freshness"]')),
+    scrollerTop: asked.scroller === null ? 0 : topOf(document.querySelector(asked.scroller)), width: window.innerWidth, boxes,
+  };
+}
+
+// The page as it stands: the passing notice's words, top and height, a
+// failed pairing's line's, the freshness line's height, the top of the
+// pane's scroller where `scroller` names it, the window's width, and the box
+// of every element that `selector` names, whether or not its scroller shows
+// it. All of it is read in one pass in the page: a case that reads the
+// controls while a line stands asserts the line's words in the same reading.
+export function whatStands(page: Page, selector: string, scroller: string | null = null): Promise<Stands> {
+  return page.evaluate(standsIn, { selector, scroller });
+}
+
+// The controls of `stands` that reach outside the window, to its left or
+// its right, by more than half a CSS pixel, each as `<name>: <box>`: a pane
+// whose parts were laid side by side instead of over one another would hold
+// its controls still and off the screen.
+export function outsideTheWindow(stands: Stands): string[] {
+  return Object.entries(stands.boxes).flatMap(([name, [left = 0, , width = 0]]) => (left < -STILL_PX || left + width > stands.width + STILL_PX ? [name + ": " + String(left) + " " + String(width)] : []));
+}
+
+// The controls of `before` that stand elsewhere in `now`, or have another
+// size, by more than half a CSS pixel, each as `<name>: <box before> ->
+// <box now>`; and each that `now` does not hold, as `<name>: gone`. A
+// control that only `now` holds is none of them.
+export function movedSince(before: Stands, now: Stands): string[] {
+  return Object.entries(before.boxes).flatMap(([name, was]) => {
+    const is = now.boxes[name];
+    if (is === undefined) return [name + ": gone"];
+    return was.every((edge, at) => Math.abs((is[at] ?? Number.NaN) - edge) <= STILL_PX) ? [] : [name + ": " + was.join(" ") + " -> " + is.join(" ")];
+  });
+}
+
+// whatStands, once the page has come to rest: read every REST_MS until two
+// readings in a row are the same, REST_TRIES times at the most. For the
+// first reading of a screen whose parts come one after another as hera
+// answers.
+const REST_MS = 150;
+const REST_TRIES = 40;
+export async function standsAtRest(page: Page, selector: string, scroller: string | null = null): Promise<Stands> {
+  let last = await whatStands(page, selector, scroller);
+  for (let tries = 0; tries < REST_TRIES; tries += 1) {
+    await page.waitForTimeout(REST_MS);
+    const now = await whatStands(page, selector, scroller);
+    if (JSON.stringify(now) === JSON.stringify(last)) return now;
+    last = now;
+  }
+  throw new Error("the page did not come to rest in " + String(REST_TRIES * REST_MS) + " ms: " + JSON.stringify(last));
+}
+
+// Every opening of a page's stream.
+const STREAMS = "**/v1/stream*";
+// For how many seconds the scanner is said to have been silent, and the words that the freshness line then begins that segment with (C10.2).
+const SILENT_S = 720;
+export const SCANNER_SILENT = "Scanner silent " + String(SILENT_S / 60) + " min";
+
+// The freshness line of `page` under one state of the connection, for a case
+// that reads what the line's own length does to a pane. A sync's health is
+// replaced by the first frame of the stream that follows it, so the stream's
+// opening is held unanswered from this call on: the page syncs and does not
+// hear its stream, and its line reads `Offline`, with the time of its last
+// sync, throughout. A screen that says so of itself, as an item's bar does,
+// says it in every reading of the case. The page is told that it is hidden
+// and shown again at each step, which has it sync anew.
+//
+// - `longer()`: from the next sync on, hera's health says the scanner silent
+//   and the notifications down, and the line has gained those two segments,
+//   which is awaited.
+// - `shorter()`: hera's own health again, and the two segments gone.
+// - `end()`: the stream is let through again, and the page is live.
+export interface FreshnessStage { longer(): Promise<void>; shorter(): Promise<void>; end(): Promise<void> }
+export async function unheardFreshness(page: Page): Promise<FreshnessStage> {
+  const line = page.getByTestId("freshness");
+  const held = (): undefined => undefined;
+  let endSyncs: (() => Promise<void>) | null = null;
+  const syncedAnew = async (): Promise<void> => {
+    await setVisibility(page, "hidden");
+    await expect(line).toHaveAttribute("data-state", "hidden");
+    await setVisibility(page, "visible");
+    await expect(line, "the page syncs, and does not hear its stream").toHaveText(/^Offline \u00B7 last synced /, { timeout: LIVE_WAIT_MS });
+  };
+  const shorter = async (): Promise<void> => {
+    if (endSyncs !== null) await endSyncs();
+    endSyncs = null;
+    await syncedAnew();
+    await expect(line).not.toContainText(SCANNER_SILENT, { timeout: LIVE_WAIT_MS });
+  };
+  await page.route(STREAMS, held);
+  await syncedAnew();
+  return {
+    longer: async () => {
+      endSyncs ??= await alter(page, SYNCS, (answer) => {
+        const sync = objectOf(answer), health = objectOf(sync["health"]);
+        return {
+          ...sync,
+          health: { ...health, scanner: { ...objectOf(health["scanner"]), silent_s: SILENT_S }, notifier: { state: "down", since: sync["server_time"], sent_today: 0, limit: 0, mode: "normal" } },
+        };
+      });
+      await syncedAnew();
+      await expect(line).toContainText(SCANNER_SILENT, { timeout: LIVE_WAIT_MS });
+    },
+    shorter,
+    end: async () => {
+      if (endSyncs !== null) await endSyncs();
+      endSyncs = null;
+      await page.unroute(STREAMS, held);
+      await setVisibility(page, "hidden");
+      await expect(line).toHaveAttribute("data-state", "hidden");
+      await setVisibility(page, "visible");
+      await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    },
+  };
 }

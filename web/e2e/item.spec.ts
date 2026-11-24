@@ -9,7 +9,10 @@
 // rows", names the row each test stands for. And the item's wait (S6.5; the
 // design, section 8): for SETTLE_MS after what can be answered on the screen
 // changed, its first drawing among them, neither a tap nor a key answers
-// (web/README.md, "The waits a spec respects").
+// (web/README.md, "The waits a spec respects"). And, on a phone, that no line
+// which comes and goes over the item moves an option under a finger: the
+// passing notice, and the freshness line as its words grow past one line
+// (W7's Task 17).
 //
 // The run has one fleet, which the four projects use one after another: the
 // steward's question is asked once for each fleet, so no test here lets an
@@ -26,6 +29,7 @@ import {
   openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch,
   WRITE_WAIT_MS,
 } from "./support/page";
+import { movedSince, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness, whatStands } from "./support/parity";
 
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
@@ -46,6 +50,18 @@ const WAIT_TEST_MS = 240_000;
 const KEPT = "> Keep", LET_GO = "> Let go";
 // Every read of a declared question, whole: the path ends with the item's id, so no write to the item is named.
 const ASK_READS = "**/v1/items/ask:*";
+// How tall a window is in which the item's panel stands with the context behind its button: a pixel under the
+// client's own measure of a short window (src/ui/item/ItemScreen.tsx).
+const SHORT_WINDOW_PX = 479;
+// hera's refusal of a Chat it cannot open, by its code and its line (C11), and the browser's own line in the console for that status
+// as a test's route answers with it, whose words for 422 are Playwright's and not hera's server's.
+const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session in the pane for now." };
+const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
+// How long the page's passing notice has to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
+const NOTICE_GONE_MS = 8_000;
+// Every option of the item's screen; and its panel, which with the context behind is the pane's scroller.
+const OPTIONS = '[data-testid="option"]';
+const PANEL = '[data-testid="panel"]';
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -419,4 +435,77 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   guard.violations.splice(0, guard.violations.length, ...guard.violations.filter((line) => line !== differs));
   expect(takeLines(guard, differs)).toBeGreaterThan(0);
   await takeSelectReports(guard, browserName, 1);
+});
+
+// Under 700 no line that comes and goes over an item moves an option (W7's Task 17; the design, section 8: no
+// control moves under a finger but by a drawing of its own screen). The frame pins the freshness line, the notice
+// and a failed pairing's line in the one pane, over the item, and each took a row of its own there: with the
+// context behind its button, where the panel flows from the pane's top, the notice's coming pushed the question
+// and every option down, its going let them up again, and so did a freshness line whose words wrapped. The notice
+// is laid over the top of the panel now and takes no row, and the freshness line keeps a row of one height, over
+// which a line that wraps lies. In a window 479 px tall, dev-menu's question open: Chat about this is refused by
+// the test in hera's own form, whose line the page shows as its passing notice for 2 s; and the page's syncs are
+// given a health that says the scanner silent and the notifications down, by which the freshness line gains two
+// segments and wraps. Every option is read before, while and after each line stands.
+test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one pane, in which the lines stand over the item");
+  openForm("dev-menu");
+  const seen = watch(profile.context);
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the window has no size");
+  await page.setViewportSize({ width: size.width, height: SHORT_WINDOW_PX });
+  await openStream(page);
+  const id = await openItem(page, "dev-menu");
+  const item = page.getByTestId("item"), notice = page.getByTestId("stream-line"), chat = page.getByTestId("escape-chat");
+  await expect(item).toHaveAttribute("data-context-behind", "true");
+  // Chat is brought into the panel's view before anything is read, so that the press on it scrolls nothing.
+  await chat.scrollIntoViewIfNeeded();
+  await expect(chat).toBeEnabled();
+  const before = await standsAtRest(page, OPTIONS, PANEL);
+  expect(Object.keys(before.boxes).length, "the options of dev-menu's question, of " + JSON.stringify(before)).toBeGreaterThan(1);
+  expect(outsideTheWindow(before), "the options that reach outside the window").toEqual([]);
+  expect([before.notice, before.noticeHeight], "no notice stands yet").toEqual(["", 0]);
+
+  // The passing notice: hera's refusal of the Chat, staged by the test, comes and is gone 2 s on.
+  const lift = await refuse(page, "POST", "/v1/items/" + id + "/chat", CHAT_REFUSED.status, CHAT_REFUSED.code, CHAT_REFUSED.line);
+  try {
+    await chat.click();
+    await expect(notice).toHaveText(CHAT_REFUSED.line);
+    const under = await whatStands(page, OPTIONS, PANEL);
+    expect([under.notice, under.noticeHeight > 0], "the notice stands, with its height, in the reading of the options").toEqual([CHAT_REFUSED.line, true]);
+    // It is laid over the top of the panel, which with the context behind is the pane's scroller, and the panel is where it stood.
+    expect(Math.abs(under.noticeTop - under.scrollerTop), "how far the notice's top stands from the panel's, of " + JSON.stringify(under)).toBeLessThanOrEqual(STILL_PX);
+    expect(under.scrollerTop, "the panel's top under the notice").toBe(before.scrollerTop);
+    expect(movedSince(before, under), "the options that moved as the notice came, from " + JSON.stringify(before)).toEqual([]);
+    await expect(notice).toHaveText("", { timeout: NOTICE_GONE_MS });
+    await expect(chat).toBeEnabled();
+    expect(movedSince(before, await whatStands(page, OPTIONS)), "the options that moved as the notice went, from " + JSON.stringify(before)).toEqual([]);
+  } finally {
+    await lift();
+  }
+  // The Chat was refused by the test and reached hera in no form, and the item stands as it stood.
+  expect(seen.responses("POST", "/chat").map((answer) => answer.status), "the one Chat, which the test refused").toEqual([CHAT_REFUSED.status]);
+  await expect(item).toHaveAttribute("data-item", id);
+
+  // The freshness line: two segments more, and its words wrap. The page does not hear its stream throughout, which
+  // the item's bar says of itself in each of the three readings.
+  const stage = await unheardFreshness(page);
+  try {
+    await expect(item).toHaveAttribute("data-item", id);
+    const short = await standsAtRest(page, OPTIONS);
+    await stage.longer();
+    await expect(page.getByTestId("freshness")).toContainText(SCANNER_SILENT);
+    const long = await standsAtRest(page, OPTIONS);
+    expect(long.freshnessHeight, "the line's words wrap: it is drawn taller than its one line, of " + JSON.stringify([short, long])).toBeGreaterThan(short.freshnessHeight);
+    expect(movedSince(short, long), "the options that moved as the freshness line grew, from " + JSON.stringify(short)).toEqual([]);
+    await stage.shorter();
+    const again = await standsAtRest(page, OPTIONS);
+    expect(again.freshnessHeight, "the line is one line again").toBe(short.freshnessHeight);
+    expect(movedSince(short, again), "the options that moved as the freshness line shrank, from " + JSON.stringify(short)).toEqual([]);
+  } finally {
+    await stage.end();
+  }
+  // Nothing was written to any item but the Chat that the test refused, and the browser wrote its one line for that refusal.
+  expect(itemWrites(seen), "the writes to items").toEqual(["/v1/items/" + id + "/chat"]);
+  expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for the staged refusal").toBe(1);
 });

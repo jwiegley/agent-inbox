@@ -949,7 +949,10 @@ Both engines write the browser's line for such an answer of 503 or 502 to
 the console, as an error, once for each (`Failed to load resource: the
 server responded with a status of 503 (Service Unavailable)`, and `502 (Bad
 Gateway)`): a test takes exactly as many out of the guard as its route
-answered (`takeLines`). hera's log has no line for a read, its access log
+answered (`takeLines`). The words after the number are Playwright's own for
+the status a route answers with, and not hera's server's: a staged 422
+reads `422 (Unprocessable Entity)` in both engines, where hera's own 422
+reads `422 (Unprocessable Content)`. hera's log has no line for a read, its access log
 being off (the system design's 12.9), so that a call did not reach hera is
 told by the answer the page received: every answer of the run's gateway
 carries the page's policy (`Content-Security-Policy`), and an answer of a
@@ -972,6 +975,32 @@ anything a second is made by Option-Tab, and a control counts as reached
 that either reached. It is for the desktop projects, and for a screen with
 nothing over it: every control behind a modal sheet is out of the
 keyboard's way while the sheet is open, and would be named.
+
+The cases of the lines that pass over a pane (the parity pass's Task 17;
+below, "The waits a spec respects") read a page in one pass.
+`whatStands(page, selector, scroller?)` gives, of one moment: the passing
+notice's words, its top and its height; a failed pairing's line's; the
+freshness line's height; the top of the pane's scroller, where `scroller`
+names it; the window's width; and the box of every element that `selector`
+names, by its test id, with its `data-key` after a colon where it has one.
+A case that reads the controls while a line stands asserts the line's
+words in the same reading, so that a notice which went a moment before
+cannot pass for one that stood. `standsAtRest` is that reading once two in
+a row agree, for a screen whose parts come as hera answers.
+`movedSince(before, now)` names each control that stands elsewhere, or has
+another size, by more than half a CSS pixel, and each that is gone; and
+`outsideTheWindow(stands)` each that reaches past the window's sides, which
+a pane whose parts were laid side by side would hold still and off the
+screen. `unheardFreshness(page)` stages the freshness line's own length
+under one state of the connection. A sync's health is replaced by the first
+frame of the stream that follows it, so the stream's opening is held
+unanswered from the call on, and the line reads `Offline`, with the time
+of its last sync, in every reading: a screen that says so of itself, as an
+item's bar does, says it throughout, and what differs between two readings
+is the line's length alone. `longer()` has the page's syncs say the scanner
+silent and the notifications down, by which the line gains two segments
+(`SCANNER_SILENT`), `shorter()` gives hera's own health back, and `end()`
+lets the stream through and awaits a live page.
 
 `armFaults(context)` and `provokeFault(page)` raise a fault of the page's
 own while hera is heard. Nothing in `e2e/support/alarms.ts` or in the specs
@@ -1411,7 +1440,7 @@ for a phone project and eight for a desktop one.
 | `aPositronRowsAnswersTakeNoPressAimedAtItsOpen` | stream | C1.6 on the list: when a Positron row's text comes, here once the page is shown again, an answer stands where its Open stood; a press there from a pointer at rest answers nothing, and after a real move one press answers | desktop |
 | `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress` | stream | the ruling Q8b, on two declared polls, the list filtered to its polls and the window made so short that the list, at its end, comes back by its last row's height: the last row's answer brings the row above under the pointer at rest, where it waits, and it takes no press inside the list's settle time, nor after it from a pointer at rest; after a real move one press answers it | desktop |
 | `theUndoStripMovesNoRowWhateverBecomesOfIt` | stream | the ruling Q25 for the undo strip, on dev-menu's question and a declared poll beside the steward's, the list filtered to its polls: two answers under the stopped clock, by a full swipe on a phone and by the row's own button under a pointer, the hold ended by hera's word and by the page's tick before hera's receipt; read after every change of the document, no row and no option of an open item moves but by the answered row's own leaving, the strip goes through each of its steps, on a phone it is never taller than the room at the scroller's foot, a press where it stands over a row reaches neither the row nor a button of it, and the list's end stands clear of it; and the empty strip is a status with no height | all four |
-| `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind` | stream | the ruling Q29, in a window 479 px tall, where the item's panel offers its Context button and flows from the pane's top, under the stopped clock: dev-menu's question answered on the item's screen, after which the pass is on a declared poll under the strip of the answer just made, and dev-menu's next question answered by its row's own button while the poll's item is open beside the list; read after every change of the document, the panel, its question and each option stand where they stood through every step of the strip, its coming among them | desktop |
+| `theUndoStripMovesNoOptionWhileTheItemsContextIsBehind` | stream | the ruling Q29, in a window 479 px tall, where the item's panel offers its Context button and flows from the pane's top, under the stopped clock: dev-menu's question answered on the item's screen, after which the pass is on a declared poll under the strip of the answer just made, and dev-menu's next question answered by its row's own button while the poll's item is open beside the list; read after every change of the document, the panel, its question and each option stand where they stood through every step of the strip, its coming among them. On a phone, 390 by 479, the item is the one pane: the first answer alone is made, and at every state that draws the strip its foot stands no lower than the panel's top (the parity pass's Task 17) | all four: both answers in the desktop projects, the first in the phone ones |
 | `theNoticeLineMovesNoRowAsItComesAndGoes` | stream | the ruling Q25 for the notice line: a link that names no item brings the stream with `No item for that link.`, hera's answer for the tag held back until the page is watched; each row stands where it stands in the stream with no notice, while the line is there and once it has gone | all four |
 | `theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow` | stream | the ruling Q28, the list filtered to its polls: under the longest words the fleet can be made to give (a sync whose health says the scanner silent and the notifications down and whose counts name three hosts out of reach, the stream's opening held so that the line reads Offline besides) and under the shortest, the heading and the freshness line are one line of one height, cut at their end with their words whole in the page, and no row stands anywhere else; the empty notice is a status with no height; and a failed pairing's line stands over the list and takes no room from it | phone |
 | `aSwipeBegunInsideTheListsSettleTimeSendsNothing` | stream | the rulings Q8, Q8b and Q26, on dev-menu's question and a declared poll, the list filtered to the two, under the stopped clock: the first row answered by a full swipe; the same swipe at once on the row that came up, released inside the list's settle time, sends nothing; begun inside it and lifted once the row waits no more, it sends nothing either; neither shows a label; and a swipe begun after it answers the row once, by the path `swipe` | phone |
@@ -1424,6 +1453,7 @@ for a phone project and eight for a desktop one.
 | `thePaneTheChatAndTheSessionOpenTheirLaterScreens` | item | the session's pane and the session's detail, which W4 built, each pushed over the item and left by its own way back, and the chat's own screen, which W3 built; and what the history's state holds of each | all four |
 | `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` | item | S6.5, the item's wait: at an item's first drawing, and on the item the pass moves on to, the options are drawn disabled and busy, a tap where one stands sends nothing, and one tap answers once the wait is over | phone |
 | `aKeyAtOnceAfterTheScreenChangedAnswersNothing` | item | the same wait for the keys: a digit at once after Show new version, and at once after J, answers nothing, and the same digit answers once the wait is over | desktop |
+| `noLineMovesAnOptionAsItComesAndGoes` | item | the parity pass's Task 17, in a window 390 by 479 with `dev-menu`'s question open and its context behind: Chat about this is refused by the test in hera's own form (`refuse`, 422 `chat_unavailable`), and its line is the page's passing notice, laid over the top of the panel and gone 2 s on; then, with the stream's opening held, the page's syncs are given a health that says the scanner silent and the notifications down, and the freshness line, two segments longer, wraps past its one line. Every option is read before, while and after each line stands, in one reading with the line's own words, and stands where it stood; the one write to an item is the Chat that the test refused | phone |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
 | `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
 | `row4ChatAboutThis` | dialog | row 4, as far as the item goes: the strip, the chat's screen, the pane's question | all four |
@@ -2040,10 +2070,11 @@ What the tests found of the page, of hera and of the engines:
 
 **Health, the alarms, the review and Settings, end to end**
 (`e2e/health.spec.ts`, `e2e/review.spec.ts`, `e2e/settings.spec.ts`; the
-design's 5.3 to 5.5, section 8 and 10.2; S12.1). Twenty-one tests against
-the fixture fleet: nineteen in the four projects, the double click on
-Acknowledge in the two desktop projects, and the strip over Settings in
-`chromium-desktop` and `webkit-phone`.
+design's 5.3 to 5.5, section 8 and 10.2; S12.1). Twenty-three tests against
+the fixture fleet: twenty in the four projects, the double click on
+Acknowledge in the two desktop projects, the strip over Settings in
+`chromium-desktop` and `webkit-phone`, and the lines over Settings in the
+two phone projects.
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/health.spec.ts
 e2e/review.spec.ts e2e/settings.spec.ts --project=<name>` runs the three
 files for one project, in a little over two minutes.
@@ -2055,6 +2086,7 @@ files for one project, in a little over two minutes.
 | `pairingASecondBrowserRaisesTheAlarmHere` | Review Focus 5. With the worker's page live, a second browser is paired in the test's own profile: the line reads `data-alarms="1"` and `1 alarm` with no sync made for it, by the roster's event on the open stream; Health shows `New device paired: pw2-... (web), HH:MM`; a reload keeps it; Acknowledge takes the section away and the line back to 0, and hera is asked nothing for it but to note the touch; a reload and a sync do not bring it back |
 | `aDevicePairedWhileThisPageWasHiddenAlarmsWhenItReturns` | the same pairing while the page is hidden: it hears nothing, and shown again its sync's roster raises the alarm |
 | `aDoubleClickOnAcknowledgeLeavesTheNextAlarmStanding` | the desktop projects. Two browsers paired one after the other in the test's own profile, each a device of its own: the line reads `data-alarms="2"`, and Health draws both alarms. A double click on the upper alarm's Acknowledge, each press held 150 ms with 150 ms between: one alarm is acknowledged, the lower one stands in its place, the line reads 1, and 2 s on it stands still |
+| `reloadsComingMovesNoAcknowledge` | the parity pass's Task 17, in the four projects. A browser paired elsewhere raises the one alarm, and Health draws it with its Acknowledge and no Reload. The run's second bundle is served while the page is put away (`secondBundle`, `serveBundle`), so that the page's next sync and every frame of its stream name it: the line reads `data-update="ready"`, Health offers Reload, and Acknowledge stands where it stood. With the first bundle served again and the page loaded on it (`backToFirstBundle`), no Reload is offered and Acknowledge is there still. The alarm is left standing, a new device's, which the fixtures acknowledge before the next test's page |
 | `aStrangersAnswerRaisesTheAlarmInHealth` | Review Focus 3. A device of the test's own answers a declared poll: a sync serves the record of that answer under the id the device signed, and nothing is raised. Then every audit record in the device's name that names an answer is served under another id (`alter`), and the same flow raises one alarm, `stranger:<that id>`, reading `An answer was recorded in your <the device's name>'s name that it did not send` |
 | `aLinkThatDoesNotVerifyRaisesItsAlarmAndIsNotVerifiedPast` | one audit record is served with a hash of 64 `a`: `chain:<seq>`, `The audit chain broke at record <seq>.`; the sync that was served it asked `audit_after=<seq - 1>`, and so does the next |
 | `theReviewReadsAsHeraServesIt` (review) | `Review router` on Health: the review, at Health's own path, with as many commits and files as `GET /v1/router` served and no line of a failed read; its way back shows Health |
@@ -2071,6 +2103,7 @@ files for one project, in a little over two minutes.
 | `theInstallHintShowsInATab` | a test's page is a tab: `Install: Add to Home Screen, Add to Dock, or the browser's Install` |
 | `theTimeLogIsAFileMadeInThePage` | a notice opened and left is a record of the log; `Export time log` downloads `agent-inbox-times.json`, an array that is the store's records, whose first has exactly the twelve keys, and no request is made between the press and the file |
 | `theStripsStepsMoveNoControlOfSettings` | `chromium-desktop` and `webkit-phone`, on a device of the test's own with the hold at 5 s, doubled, and one quick reply. A notice of `dev-limited`'s is marked read by its item's menu, its body carrying `"hold_ms":10000`, and Settings is opened within the hold, the strip standing over it with `Marked read \u00B7 dev-limited` and Undo: the tops of `open-key-map` and of the quick reply's Remove are read. Undo: hera cancels the hold, the strip holds nothing, and neither top has moved by more than half a pixel. The one mark was undone, and the notice stands in the stream |
+| `noLineMovesSettingsControls` | the parity pass's Task 17, in the two phone projects, on the worker's device, which changes no setting. Every control of Settings is read at rest. With the stream's opening held, the page's syncs are given a health that says the scanner silent and the notifications down: the freshness line, two segments longer, is drawn taller than its one line, and no control has moved; nor has one once the line is short again. Then a link that is no pairing link is opened in the paired page, and Settings after it: `Not a pairing link.` stands over the top of the pane's scroller, which is where it stood, and so is every control; and after the next load, with the line gone, they are there still. Settings is drawn three times |
 
 What the tests found of the page, of hera and of the engines:
 
@@ -3031,8 +3064,57 @@ number of its own:
   panel's box never changes. With the context in front the panel stands at
   the pane's foot, and the strip takes its room from the item's scroller,
   which holds no control that writes. Under 700 the notice and a failed
-  pairing's line still stand in flow above such a panel: that is the parity
-  pass's.
+  pairing's line stood in flow above such a panel until the parity pass,
+  which laid them over it (below, "Under 700 nothing that comes and goes").
+  The case runs in the four projects since then: on a phone, 390 by 479,
+  the item is the one pane, the first answer alone is made, and the
+  strip's foot is held never to stand below the panel's top.
+- **Under 700 nothing that comes and goes stands in flow above a control of
+  a detail's pane** (the parity pass's Task 17). In one column the one pane
+  has all that the frame pins, and a detail's pane holds controls that
+  write under it: an item's options with its context behind, a chat's list
+  with Undo and Send again, a detail's panels and a steward's Digest,
+  Health's Acknowledge, Settings' own. Each of the three lines took a row
+  there: the notice's coming and going, a failed pairing's line, and a
+  freshness line whose words wrapped each moved those controls, with no
+  drawing of the screen's own and so no wait. Now the frame hands such a
+  pane two parts (`Frame.tsx`; two classes of `base.css`, layout and the
+  pane's own ground, the same in every such pane). The freshness line
+  stands in a room (`freshness-room`) of one height, its one line's: a
+  line that wraps is taller than its room and lies over what is under it,
+  under the undo strip where one stands, so that Undo is never under the
+  line's last words, and under a bar's menu. And the notice and a failed
+  pairing's line stand in one part of no height (`laid-over`), the last of
+  what is pinned, so that they are laid over the top of the pane's
+  scroller, as over the list, each taking the pointer by its own box. A
+  screen that is a grid, a chat, a side screen, an item's with the context
+  behind, gives the room a row and puts that part in its scroller's own
+  cell, each of the two by its row and its column: named by the row alone
+  they are placed side by side, the scroller in a column of its own that
+  takes the pane's width from every other part, which the builder met and
+  the sheets' pins now hold. And Health's head keeps a row for Reload
+  always, a control tall, with the button or without (`health-reload`), so
+  that Reload's coming moves no Acknowledge. So none of those lines is a
+  reason for a wait, and a spec may read where a control of such a screen
+  stands across them. Held, on the phones, by
+  `noLineMovesAnOptionAsItComesAndGoes` (item),
+  `noLineAboveTheChatsListMovesIt` (chat-scroll),
+  `noLineMovesADetailsPanels` (fleet-detail) and
+  `noLineMovesSettingsControls` (settings), and in the four projects by
+  `reloadsComingMovesNoAcknowledge` (health). What stays as it was: a
+  failed pairing's line stands until the next load, and for that long
+  covers the head of what the scroller holds, as it does over the list
+  since Q28; and Health's own copy of the line, whole in its head, still
+  wraps where its words are longer than the pane is wide, so that a
+  segment which comes, `Update ready` with Reload among them, can add a
+  line over the alarms on a narrow phone.
+- **Two movements are kept, by default and pending John's Q32**, and
+  nothing is built for either. The composer growing by rows under John's
+  own typing moves the panels pinned over it, on a chat and on a detail:
+  his hands are on the keyboard, and D4 holds nothing under his own
+  typing; a sheet's composer over a detail is modal, so it moves nothing
+  he can press. And a change of text zoom, which moves a detail's panels,
+  is his own act.
 - **Nothing over the list moves a row** (the ruling Q25). The undo strip,
   under 700, and the notice line, in every layout, take no room from the
   list: the notice is laid over the top of the list's scroller and the
@@ -4294,6 +4376,7 @@ on a loaded machine.
 | `thePlaceIsKeptWhenEarlierMessagesComeAbove` | chat-scroll | scrolled by the project's gesture to within 200 CSS pixels of its top, the list asks for the page before its oldest message; once that page's twenty messages are drawn above, the message that stood first stands where it stood, within 1 CSS pixel | all four |
 | `aShowMoreWhereJohnReadsLeavesTheReadingInPlace` | chat-scroll | a folded message of twenty lines opened by Show more where John reads: its top and the list's offset are what they were. No delivery line changes under it in this case | all four |
 | `theUndoStripMovesNoSendAgainOfTheList` | chat-scroll | the pre-flight ruling D5, under the stopped clock and a hold, with the list away from its end and Send again in view: the session's question is answered on the panel pinned over the composer, and through every step of the strip, its coming with Undo, the bar of its hold, Undo gone, the outcome and its emptying, each read at the change of the document, Send again and the list's offset stand where they stood | all four |
+| `noLineAboveTheChatsListMovesIt` | chat-scroll | the parity pass's Task 17, in `dev-menu`'s chat made long, at its end, with the session's question pinned over the composer: Chat about this on that question, which in the session's own chat opens nothing, is refused by the test in hera's own form (`refuse`, 422 `chat_unavailable`), and its line is the page's passing notice, laid over the top of the list and gone 2 s on; then, with the stream's opening held, the freshness line gains two segments and wraps. The list's box and its last message's are read before, while and after each line stands, and stand where they stood | phone |
 | `theChatIsLaidOutAtTheThreeWidths` | chat-scroll | section 8's widths: in one column the chat is the window above the bottom navigation, and no stream is drawn; at 800 the list and the detail, the chat in the detail; at 1,440 the sidebar beside them; at each the pinned bottom ends within the window, the list ends where the bottom begins, and the document is no wider than the window | all four: one column in the phone projects, two and three in the desktop ones |
 | `aChatOpensInASecondTabByItsTag` | chat-scroll | 7.8 and D14: `Open in New Window` is an anchor at the chat's own address, `/item/` and its tag, opened apart; a second tab at that address lists the same chat, and a message sent in the first shows in the second; after Done for now in the first, a third tab at the address reads the chat still, by its tag, with Next; and the session's next question brings the chat's row back | all four |
 | `noTextOfAPositronChatOutlivesItsScreen` | chat-positron | P9, extended to a chat, in `dev-positron`'s chat, opened from the menu of a question declared for the session: the screen and the page are titled `Positron item` and the screen says the chat is a Positron one; a message of John's shows with one of hera's lines under it, and the session's reply joins under the session's title; with half a message left in the composer, the history's entry holds the chat's id and the client's own word `from` alone, and nothing the page keeps holds a word; after a reload the chat lists nothing, reads `Positron item` and has an empty composer until its text is read again, and the dump holds no word of the messages, of the half-written one, of the question, of its options, of the session or of that session's pane, no text of a message of the agent's that the list drew before the reload, the session's `Noted.` among them, and no id of a message it drew, under a URL that is `/item/` and 16 hex, with no draft and no waiting message of the chat; read again, the chat lists its messages, and of the chat the page keeps the mark of the last message seen, a seq and a time | all four |
@@ -4960,6 +5043,7 @@ focuses in a browser where the unit tests hold them in core:
 | `aPhoneHasNoInspectorAndNoSort` | fleet-wide | in one column the inspector's button, the inspector and the table's sort are absent on the stream, where I does nothing, on an item and on the Fleet | phone |
 | `backInOneColumnReturnsToTheRowJohnOpened` | fleet | the list's last session's row brought on screen, so that the list stands below its top, and opened: after the detail's own way back the row is in the viewport, selected, and the list is not at its top; and the same through the detail's Pane, the pane's way back and the detail's | phone |
 | `aDoubleClickOnALowRowOpensItsDetailAndNoChat` | fleet-detail | a double click at a point that is on a session's row of the list and, once that row's detail is drawn, on the foot's Chat: the detail of that session opens, Chat takes a press within a second, hera is asked for no chat, and the page stands on the detail at `/fleet` | phone |
+| `noLineMovesADetailsPanels` | fleet-detail | the parity pass's Task 17, on `dev-menu`'s detail and on the steward's: the foot's Chat is refused by the test in hera's own form (`refuse` on `POST /v1/chats`, 422 `chat_unavailable`), and its line is the page's passing notice, laid over the top of the detail's scroller and gone 2 s on; the options of the detail's panel, and on the steward's its Digest, are read before, while and after it stands, in one reading with the notice's words, and stand where they stood; nothing is written to any item | phone |
 | `aPositronSessionsDetailAndPaneLeaveNothingBehind` | positron | P9 for a session's detail and its pane, the plan's Review Focus 5, on `dev-positron`: the detail and the pane are titled `Positron item`; the pane's entry of the history holds the session's id and the client's word `pane` alone; after a reload on the pane the title reads so before any text shows; with the text read again, nothing the page keeps holds the session's title, the head of its last response's first block or a line of its pane that the page drew, under the address `/fleet`; hidden, the page is covered and the pane's text is gone, and shown again the view passes through `away` to `reading`, the text read anew; back on the detail, hidden and shown, the last response is absent until the detail is read again | all four |
 | `hostilePaneTextIsDrawnAsTextAndThePageStillAnswers` | hostile | P1 and the plan's Review Focus 4, on hera's own answer to each read of `dev-menu`'s pane with the hostile text as the pane's: markup, an escape sequence, a link that would run code, and one line of two million characters: the `pre` holds one text and no element; the markup and the link are their characters, the escape character is U+FFFD before its letters, and the text is cut, of no more than 1,002,000 characters; nothing ran; a click on Copy is taken and handled within 2 s; and the guard's lists are empty | all four |
 | `aHostileTitleReasonAndLastResponseAreDrawnAsText` | hostile | P1 and P3 on the dashboard: markup as the title and as hera's reason of the snapshot's first session that has a row of its own is exactly those characters on its row, the Fleet draws no picture, and the page's title stays the Inbox's; that session's last response as W2's hostile context, in Markdown, is drawn in the parser's elements alone, with exactly three links and no handler, and nothing ran | all four |
@@ -5394,9 +5478,16 @@ geometry itself is the browser case's
 (`theStripsStepsMoveNoControlOfSettings` of `e2e/settings.spec.ts`). Left as
 built and parked for W7 by name, `the stillness of the frame's own detail
 pane beyond the strip`: under 700 the notice, a failed pairing's line and a
-freshness line that wraps still take their rows there, as they do in a chat,
-a detail and an item, and on Health Reload and the snapshot's time stand
+freshness line that wraps still took their rows there, as they did in a chat,
+a detail and an item, and on Health Reload and the snapshot's time stood
 above the alarms, whose buttons wait only after the list of alarms changed.
+The parity pass's Task 17 built it: under 700 the freshness line keeps a
+room of one height in every detail's pane, the notice and a failed
+pairing's line are laid over the scroller, and Health's head keeps Reload's
+row (above, "The waits a spec respects", "Under 700 nothing that comes and
+goes"). The room under the frame's own detail pane's bar is then the
+freshness line's and, under it, the strip's. The snapshot's time stands as
+it stood: it comes once, with hera's first answer, and does not go.
 
 **The three checks** (`src/core/security`; C2.4, C4.5, S12.9; the design's
 5.5) are the audit chain, the answer journal and the roster watch, made at
@@ -5964,7 +6055,8 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
     - `the stillness of the frame's own detail pane beyond the strip`: the
       notice, a failed pairing's line and a wrapped freshness line still move
       Health's and Settings' controls under 700, and Health's Reload and `as
-      of` stand above the alarms.
+      of` stand above the alarms. (Built by the parity pass's Task 17, but
+      for `as of`, which comes once and stays.)
     - `a personal letter sheet's condition kept in the store drafts`: Reload
       asks for it now; the browser's own reload still loses it.
     - `the History's owed read follows the engine turning live`: today it is

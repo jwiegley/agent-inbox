@@ -27,13 +27,21 @@
 }
 
 /* The head: the freshness line whole, which wraps and is never cut, then
-   when hera's snapshot was made, then Reload, each at the start of its own
-   line. */
+   when hera's snapshot was made, then Reload's row, each at the start of its
+   own line. */
 .health-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   row-gap: var(--s-3);
+}
+
+/* Reload's row: drawn always, with the button or without, and a control's
+   least height, which is the button's own. Reload comes while an update is
+   ready and stands over the alarms, whose Acknowledge takes a press at
+   once: with its row kept, its coming and its going move none of them. */
+.health-reload {
+  min-height: 2.75rem;
 }
 
 /* The alarms: one under another, under their heading. */

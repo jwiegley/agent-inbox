@@ -470,8 +470,9 @@ describe("where the frame places the Fleet (section 8; the ruling E28)", () => {
     const one = frame("one", { name: "fleet" }, { side });
     expect(one.map((pane) => [pane.props.class, pane.props["data-testid"], (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([
       ["col col--detail", "detail", ["side-screen"]]]);
-    // In the one pane it is handed everything pinned, the strip the last of it; and the list under it is not drawn.
-    expect((byTestId(one, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness", "notice", "strip"]);
+    // In the one pane it is handed everything pinned: the freshness line's room, the strip, and the part that is laid over its scroller,
+    // which holds the notice; and the list under it is not drawn.
+    expect((byTestId(one, "side-screen").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness-room", "strip", "laid-over"]);
     expect(withId(one, "fleet")).toEqual([]);
     // With none handed over, the detail is the frame's own empty pane and the one pane the list.
     for (const none of [false, null, undefined] as const) {

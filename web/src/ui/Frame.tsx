@@ -11,9 +11,9 @@
 // and takes no room while it is empty; and under that, the line of a pairing
 // that failed on this paired page, while there is one. The undo strip (4.11)
 // is on every paired screen, and takes no room while it is empty: under 700
-// it is the last of what is pinned in the one pane, which on an item is the
-// top of the item; from 700 it stands at the top of the detail column, under
-// that column's bar, and the list has none.
+// it is among what is pinned in the one pane, which on an item is the top of
+// the item; from 700 it stands at the top of the detail column, under that
+// column's bar, and the list has none.
 //
 // In the frame's own detail pane, where Health and Settings stand, the strip
 // is handed inside a room (`strip-room`), a part that is drawn always, with
@@ -21,10 +21,11 @@
 // screens' controls write, a quick reply's Remove and Move at once and with
 // no undo, and a strip that took its own room above their scroller would
 // move each of them under the finger as it came, stepped and went, with no
-// drawing of the screen's own (W5's fix wave, X13). Under 700 the room is
-// the last of what is pinned there. A whole pane, an item's screen, a side
-// screen or the review, is handed the strip as it is and keeps a room in its
-// own sheet; the list's pane keeps the strip as its own child (below).
+// drawing of the screen's own (W5's fix wave, X13). Under 700 the room
+// stands there under the freshness line's (below). A whole pane, an item's
+// screen, a side screen or the review, is handed the strip as it is and
+// keeps a room in its own sheet; the list's pane keeps the strip as its own
+// child (below).
 //
 // In the list's pane neither of the two takes room from the list, with
 // words or without, and neither does a failed pairing's line: the sheet lays
@@ -37,7 +38,26 @@
 // good, its bar with the heading and the freshness line, the sheet holds to
 // one line whatever its words. So the frame puts no part between the list's
 // bar and its scroller whose height can change while the list stands, but
-// through that sheet. The roots' entries
+// through that sheet.
+//
+// Under 700 a detail's pane is the one pane, and has all that the frame
+// pins: the frame's own detail pane, where Health and Settings stand, and a
+// whole pane, an item's screen, a chat's, a side screen or the review. Each
+// holds controls that write under what is pinned, an item's options with its
+// context behind, a chat's list, a detail's panels, Health's Acknowledge,
+// Settings' own; and the notice comes and goes by itself, a failed pairing's
+// line comes with a link, and the freshness line's words grow and shrink
+// with each thing that goes amiss. In flow above such a screen each of those
+// would move its controls under the finger with no drawing of the screen's
+// own. So in a detail's one pane the frame hands them in two parts, and the
+// sheet keeps each from taking room that can change (base.css): the
+// freshness line in a room (`freshness-room`), one height always, the
+// line's one line, over which a line that wraps lies; then the strip, in its
+// own room in the frame's own pane; and last, directly over the scroller,
+// one part of no height (`laid-over`) that holds the notice and a failed
+// pairing's line, which are so laid over the scroller's top. The list's pane
+// keeps the three as its own parts, which its sheet lays out itself, and
+// from 700 a detail is handed the strip alone. The roots' entries
 // are not here: they are the one navigation's (Nav.tsx), which the app draws
 // beside the frame, so the sidebar holds only what a root puts there, which
 // is nothing yet. The list's scroller holds the stream on the routes
@@ -80,7 +100,7 @@ import { Notice } from "./look/Notice";
 import { RootHeading } from "./look/RootHeading";
 
 export interface FrameProps {
-  // The page's one notice board, whose notice the frame draws under the freshness line.
+  // The page's one notice board, whose notice the frame draws under the freshness line, and in a detail's one pane over the scroller.
   notices: NoticeBoard;
   layout: Layout;
   route: Route;
@@ -88,8 +108,9 @@ export interface FrameProps {
   freshness: ComponentChildren;
   // The line of a pairing that failed on this paired page, which the app
   // draws and the frame places; nothing while there is none. It is pinned in
-  // the list, and in the one pane under 700, over the scroller: the root's
-  // grid has no place for it, and would put it under the navigation at the foot.
+  // the list, and in the one pane under 700, over the scroller, after the
+  // notice: the root's grid has no place for it, and would put it under the
+  // navigation at the foot.
   failed?: ComponentChildren;
   // The undo strip, which the app draws and the frame places: once, in the
   // one pane under 700 and in the detail from there.
@@ -103,10 +124,10 @@ export interface FrameProps {
   streamTitle?: string | null;
   // The item's screen, on the route `item`: the app draws it, around what the
   // frame pins under a bar, and the frame gives it the detail's pane whole.
-  // It is handed `pinned`: the freshness line, the notice, a failed
-  // pairing's line and the strip in the one pane under 700, and the strip
-  // alone beside a list, which has the others. Nothing while no pairing's
-  // session stands.
+  // It is handed `pinned`: in the one pane under 700 the freshness line in
+  // its room, the strip, and the part that holds the notice and a failed
+  // pairing's line; and the strip alone beside a list, which has the others.
+  // Nothing while no pairing's session stands.
   item?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
   // The Fleet's list, which the app draws and the frame places in the list's
   // scroller on the Fleet's route; nothing while no pairing's session stands.
@@ -156,7 +177,8 @@ const IN_DETAIL: readonly Route["name"][] = ["item", "health", "settings"];
 // pinned part says its row. The detail's pane is the base's plain column,
 // in which each pinned part takes its own height: so the strip is handed to
 // it inside its room (`roomed`, below), whose height no step of the strip
-// changes, and never as the pane's own child.
+// changes, and never as the pane's own child; and so are, in the one pane,
+// the freshness line and the lines that pass (`overADetail`, below).
 function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?: ComponentChildren; pinned?: ComponentChildren; children?: ComponentChildren }): VNode {
   return (
     <section class={"col col--" + props.which} data-testid={props.testid}>
@@ -180,12 +202,14 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
     : <RootHeading name={label} />;
   // What the detail holds: on Settings, Settings' screen; on Health, Health's.
   const detail = route.name === "settings" ? settings : route.name === "health" ? health : null;
-  // What is pinned under the bar of the list, and of the one pane under 700:
-  // the freshness line, directly under it the notice line, and then a failed pairing's.
+  // The notice line, which the frame draws once, in the pane that has what is pinned.
+  const notice = <Notice view={signalOf(notices.view).value} />;
+  // What is pinned under the bar of the list, in every layout: the freshness
+  // line, directly under it the notice line, and then a failed pairing's.
   const pinned = (
     <>
       {freshness}
-      <Notice view={signalOf(notices.view).value} />
+      {notice}
       {failed}
     </>
   );
@@ -206,20 +230,27 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
   // always, with a strip or without, and holds the strip and nothing else.
   const roomed = <div class="strip-room">{strip}</div>;
   if (layout === "one") {
-    // The one pane has all that is pinned, and the strip the last of it: as
-    // it is in the list's pane and in a whole pane, in its room in the
-    // frame's own detail pane.
-    const all = (room: boolean): ComponentChildren => (
+    // The one pane has all that is pinned. Over a detail, whose controls
+    // write: the freshness line in its room; the strip, as it is in a whole
+    // pane and in its room in the frame's own detail pane; and the notice
+    // and a failed pairing's line in the part that is laid over the
+    // scroller, which stands directly before it.
+    const overADetail = (room: boolean): ComponentChildren => (
       <>
-        {pinned}
+        <div class="freshness-room">{freshness}</div>
         {room ? roomed : strip}
+        <div class="laid-over">
+          {notice}
+          {failed}
+        </div>
       </>
     );
-    if (whole !== null) return wholePane(whole, all(false));
-    const inDetail = IN_DETAIL.includes(route.name);
+    if (whole !== null) return wholePane(whole, overADetail(false));
+    if (IN_DETAIL.includes(route.name)) return <Pane which="detail" testid="detail" head={heading} pinned={overADetail(true)}>{detail}</Pane>;
+    // The list's one pane has the three lines as its own parts, and the strip the last of what is pinned.
     return (
-      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all(inDetail)}>
-        {inDetail ? detail : route.name === "stream" ? stream : onFleet ? fleet : onHistory ? history : null}
+      <Pane which="list" testid="list" head={heading} pinned={<>{pinned}{strip}</>}>
+        {route.name === "stream" ? stream : onFleet ? fleet : onHistory ? history : null}
       </Pane>
     );
   }

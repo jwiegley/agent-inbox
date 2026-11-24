@@ -126,6 +126,31 @@ describe("Health's view (section 8; C10.1)", () => {
       "reconciliation"]);
   });
 
+  // Reload is drawn only while an update is ready, over the alarms, whose Acknowledge takes a press at once: so
+  // the head keeps Reload's row always, the last of its parts, with the button in it or with nothing, and the
+  // sheet keeps that row a control tall, so that Reload's coming and its going move no alarm (W7's Task 17).
+  it("theHeadKeepsReloadsRowWithTheButtonAndWithout", () => {
+    const reload = h("div", { "data-testid": "the-reload" });
+    const rowOf = (more: Partial<HealthViewProps>): El => {
+      const [head] = all(viewOf(model(HEALTH, TWO), more).nodes, (el) => el.props.class === "health-head");
+      const parts = head!.children as El[];
+      expect(parts.map((part) => part.props["data-testid"] ?? part.props.class)).toEqual(["health-freshness", "health-as-of", "health-reload"]);
+      return parts[2]!;
+    };
+    const offered = rowOf({ reload });
+    expect([offered.tag, offered.props, ids(offered.children)]).toEqual(["div", { class: "health-reload" }, ["the-reload"]]);
+    // With none handed, and with what a Reload that is not offered draws, which is nothing, the row stands empty.
+    for (const nothing of [undefined, null, false]) {
+      const bare = rowOf({ reload: nothing });
+      expect([bare.tag, bare.props, bare.children], String(nothing)).toEqual(["div", { class: "health-reload" }, []]);
+    }
+    expect(Reload({ testid: "health-reload", offered: false, busy: false, onReload: () => undefined })).toBeNull();
+    // The row is a control's least height, whatever it holds; and no rule gives it another under a condition.
+    const laid = rules(readText("src/styles/health.css")).filter((rule) => /\.health-reload(?![\w-])/.test(rule.selector));
+    expect(laid.map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([[".health-reload", null, { "min-height": "2.75rem" }]]);
+    expect(decl(readText("src/styles/base.css"), ".btn", "min-height")).toBe("2.75rem");
+  });
+
   it("theLineStandsWholeAndTheTimeOfTheSnapshotUnderIt", () => {
     const screen = model(HEALTH, TWO, true);
     const { nodes } = viewOf(screen);
@@ -406,7 +431,7 @@ describe("Health's sheet (section 8; the addendum, 12.2)", () => {
     // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
     const drawn = ["src/ui/health/HealthScreen.tsx", "src/ui/health/Alarms.tsx"].map((file) => readText(file)).join("\n");
     const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(health[\w-]*)/g)].map((match) => match[1]!)))].sort();
-    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-head", "health-note", "health-row", "health-value"]);
+    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-head", "health-note", "health-reload", "health-row", "health-value"]);
     for (const name of laid) expect(drawn, name).toMatch(new RegExp("[\"\\s]" + name + "[\"\\s]"));
     // The commit's face is the base's class, not a face named here.
     expect(decl(sheet, ".health-value", "font-family")).toBeNull();

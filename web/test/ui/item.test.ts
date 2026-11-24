@@ -47,7 +47,7 @@ import { itemKey, keyDown, pressOf, takerOf } from "../../src/ui/keys";
 import { SheetShell } from "../../src/ui/look/SheetShell";
 import { Markdown } from "../../src/ui/markdown/Markdown";
 import { TestClock } from "../support/clock";
-import { rules } from "../support/css";
+import { decl, rules } from "../support/css";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../support/keys";
 import { TestChannel, TestLocks } from "../support/locks";
 import { fixture, readText } from "../support/node";
@@ -595,7 +595,7 @@ describe("the frame's place for the item (3.2)", () => {
     const one = frame("one", "item");
     expect(one.map((pane) => [pane.tag, pane.props.class, pane.props["data-testid"], (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([
       ["section", "col col--detail", "detail", ["item"]]]);
-    expect((byTestId(one, "item").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness", "notice"]);
+    expect((byTestId(one, "item").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness-room", "laid-over"]);
     expect(withId(one, "stream-title")).toEqual([]);
     for (const layout of ["two", "three"] as const) {
       const wide = frame(layout, "item");
@@ -691,9 +691,9 @@ describe("the frame's place for the item (3.2)", () => {
       for (const [property, value] of Object.entries(rule.decls))
         if (/color$|^border(?:-top)?$|^background/.test(property)) expect(value, rule.selector + " { " + property + " }").toMatch(/^(?:0|(?:1px solid )?var\(--[a-z0-9-]+\))$/);
     expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
-      '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness',
-      '.item[data-context-behind="true"] > .notice', '.item[data-context-behind="true"] > .failed', '.item[data-context-behind="true"] > .strip',
-      '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
+      '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
+      '.item[data-context-behind="true"] > .strip', '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
+      '.item[data-context-behind="true"] > .laid-over',
       '.item[data-context-front="true"] > .panel > :not(.item-bar)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
     for (const rule of sheet.filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(rule.decls["overscroll-behavior"], rule.selector).toBe("contain");
@@ -708,16 +708,29 @@ describe("the frame's place for the item (3.2)", () => {
   // list's scroller keeps at its foot for it under 700 (base.css): the strip
   // stands in that room and the panel's box never changes. With the context
   // in front nothing of this applies: the panel stands at the pane's foot.
+  // Under 700 the frame pins the freshness line, the notice and a failed
+  // pairing's line here too, over that panel (W7's Task 17): the line's room
+  // has a row, and the part that holds the other two stands in the panel's
+  // row, at its top, with no height, so that neither takes a row above the
+  // panel. And the strip, in its room or in flow, stands over a freshness
+  // line whose words wrap, in the layer of that line's room, which is under
+  // the bar's and so under the menu that hangs from the bar.
   it("withTheContextBehindTheStripStandsInARoomOfOneHeightOverThePanel", () => {
     const sheet = readText("src/styles/item.css"), behind = '.item[data-context-behind="true"]';
     const room = "3 * var(--s-3) + 2.75rem + 0.25rem";
     expect(rules(sheet).find((rule) => rule.selector === behind)?.decls).toEqual({
-      "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto auto auto calc(" + room + ") minmax(0, 1fr)" });
+      "display": "grid", "grid-template-columns": "minmax(0, 1fr)", "grid-template-rows": "auto auto calc(" + room + ") minmax(0, 1fr)" });
     const rowOf = (part: string): string | undefined => rules(sheet).find((rule) => rule.selector === behind + " > " + part)?.decls["grid-row"];
-    expect([".bar", ".freshness", ".notice", ".failed", ".strip", ".panel"].map(rowOf)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect([".bar", ".freshness-room", ".strip"].map(rowOf)).toEqual(["1", "2", "3"]);
     // The strip keeps to the top of its room, and gives the row no height of its own: the row's height is the track's.
-    expect(rules(sheet).find((rule) => rule.selector === behind + " > .strip")?.decls).toEqual({ "grid-row": "5", "align-self": "start" });
-    expect(rules(sheet).find((rule) => rule.selector === behind + " > .panel")?.decls).toEqual({ "grid-row": "6", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .strip")?.decls).toEqual({ "grid-row": "3", "align-self": "start" });
+    // The panel and what is laid over it share the one cell, each by its row and its column: a part that named the row alone would be
+    // placed in a column of its own beside the other.
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .panel")?.decls).toEqual({ "grid-area": "4 / 1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expect(rules(sheet).find((rule) => rule.selector === behind + " > .laid-over")?.decls).toEqual({ "grid-area": "4 / 1", "align-self": "start" });
+    // The strip's layer is the freshness line's room's, after which it stands in the page: under the bar's, whose menu hangs over both.
+    expect(rules(sheet).filter((rule) => rule.selector === ".item > .strip").map((rule) => [rule.media, rule.decls])).toEqual([[null, { "z-index": "var(--z-sticky)" }]]);
+    expect([decl(readText("src/styles/base.css"), ".freshness-room", "z-index"), decl(readText("src/styles/base.css"), ".bar", "z-index")]).toEqual(["var(--z-sticky)", "var(--z-bar)"]);
     // The room is the list's own measure of the strip at its tallest.
     const base = rules(readText("src/styles/base.css"));
     expect(base.find((rule) => rule.selector === ".col--list > .scroll--last" && rule.media === null)?.decls["scroll-padding-bottom"]).toContain(room);
@@ -817,12 +830,13 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     const frame = (layout: "one" | "two" | "three", name: "item" | "stream" | "settings" | "fleet"): El[] => expand(Frame({ notices, layout,
       route: name === "item" ? { name, tag: "0123456789abcdef" } : { name }, freshness: line, strip, item: screen as never })) as El[];
     const parts = (el: El): unknown[] => (el.children as El[]).map((child) => child.props.class ?? child.props["data-testid"]);
-    // Under 700: one pane, the strip the last of what is pinned, over the scroller; in an item's screen, the last of what it is handed.
+    // Under 700: one pane. In the list's, the strip is the last of what is pinned, over the scroller. In a detail's, the frame's own and an
+    // item's screen, it stands between the freshness line's room and the part that is laid over the scroller, which holds the notice.
     expect(parts(byTestId(frame("one", "stream"), "list"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
     expect(parts(byTestId(frame("one", "fleet"), "list"))).toEqual(["bar", "freshness", "notice", "strip", "scroll scroll--last"]);
-    expect(parts(byTestId(frame("one", "settings"), "detail"))).toEqual(["bar", "freshness", "notice", "strip-room", "scroll scroll--last"]);
+    expect(parts(byTestId(frame("one", "settings"), "detail"))).toEqual(["bar", "freshness-room", "strip-room", "laid-over", "scroll scroll--last"]);
     expect(parts(all([byTestId(frame("one", "settings"), "detail")], (el) => el.props.class === "strip-room")[0]!)).toEqual(["strip"]);
-    expect(parts(byTestId(frame("one", "item"), "item"))).toEqual(["freshness", "notice", "strip"]);
+    expect(parts(byTestId(frame("one", "item"), "item"))).toEqual(["freshness-room", "strip", "laid-over"]);
     for (const layout of ["two", "three"] as const) {
       // From 700: the detail's, under its bar; an item's screen is handed the strip alone. The list has none.
       for (const name of ["stream", "settings", "fleet"] as const) {

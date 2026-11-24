@@ -29,6 +29,14 @@
   max-width: calc(100% - var(--s-5) - var(--s-5));
 }
 
+/* The undo strip stands over a freshness line whose words wrap past its
+   room (base.css, .freshness-room), in that room's own layer, after which
+   it stands in the page: so its Undo is never under the line's last words.
+   The layer is under the bar's, whose menu hangs over both. */
+.item > .strip {
+  z-index: var(--z-sticky);
+}
+
 /* What scrolls: the header, the context and the Options block, one under
    another, no wider than a column of reading. */
 .item-scroll {
@@ -318,34 +326,33 @@
    and the strip's row is a room of one height always, the strip at its
    tallest (the room the list's scroller keeps at its foot for it under 700,
    base.css): the strip stands in that room, covers neither the question nor
-   an option, and the panel's box never changes. The freshness line, the
-   notice and a failed pairing's line, which the frame pins here under 700,
-   keep their rows above it. With the context in front the panel is the
-   pane's last, at its foot, and none of this applies. */
+   an option, and the panel's box never changes. What the frame pins here
+   besides under 700 takes no room that can change either (base.css,
+   .freshness-room and .laid-over): the freshness line's room has the row
+   over the strip's, one height always, and the part that holds the notice
+   and a failed pairing's line stands in the panel's own row, at its top,
+   with no height, so that the two are laid over the panel's head and move
+   neither the question nor an option. Beside a list the frame hands the
+   strip alone, and the room's row is empty and has no height. With the
+   context in front the panel is the pane's last, at its foot, the pane is
+   the column it is, in which the same two parts take no room that can
+   change, and none of the grid applies. */
 .item[data-context-behind="true"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr);
+  grid-template-rows: auto auto calc(3 * var(--s-3) + 2.75rem + 0.25rem) minmax(0, 1fr);
 }
 
 .item[data-context-behind="true"] > .bar {
   grid-row: 1;
 }
 
-.item[data-context-behind="true"] > .freshness {
+.item[data-context-behind="true"] > .freshness-room {
   grid-row: 2;
 }
 
-.item[data-context-behind="true"] > .notice {
-  grid-row: 3;
-}
-
-.item[data-context-behind="true"] > .failed {
-  grid-row: 4;
-}
-
 .item[data-context-behind="true"] > .strip {
-  grid-row: 5;
+  grid-row: 3;
   align-self: start;
 }
 
@@ -354,10 +361,18 @@
 }
 
 .item[data-context-behind="true"] > .panel {
-  grid-row: 6;
+  grid-area: 4 / 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* What is laid over the panel: in the panel's own cell, at its top. Each of
+   the two says its column with its row: two parts that named a row alone
+   would be placed side by side, the second in a column of its own. */
+.item[data-context-behind="true"] > .laid-over {
+  grid-area: 4 / 1;
+  align-self: start;
 }
 
 .item[data-context-front="true"] > .panel > :not(.item-bar),
