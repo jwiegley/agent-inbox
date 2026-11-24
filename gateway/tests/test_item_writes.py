@@ -1147,3 +1147,75 @@ def test_each_signed_write_is_recorded_with_its_device_and_its_id(tmp_path, name
         assert body.get("verdict", "accepted") == "accepted"  # a subscription's records name no verdict (C7.10)
         # and no record of the call names another id: each names the write's, or none
         assert {r["write_id"] for r in served} <= {WRITE, None} and all(r["device_id"] == d for r in served)
+
+
+# The first review of Task 8 (C3.1, "The write's id"; C2.4): an id is new for each write, and hera holds a device to
+# it. A sync serves a device the ids of its own records, so a holder of a copied key reads one there, which the
+# device's journal holds, and would write under it unseen: so an id that a record already names in the device's name,
+# an accepted write's or a refusal's, is spent, and a write under it is `malformed` with the body's shape, whatever
+# the write. The page makes a new id for every call it builds and never sends one twice.
+
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.ids import new_uuid
+
+THEIRS = "5d3c1b2a-4f6e-4a8b-9c0d-1e2f3a4b5c6d"
+OTHER_DEVICE = "0123456789ab"
+
+
+@pytest.mark.parametrize("name", WRITES)
+def test_a_write_under_an_id_its_device_named_before_is_refused(tmp_path, name):
+    ctx, d, call = staged(tmp_path, name)
+    now = ctx.clock.now()
+    # an earlier request of this device's whose record names WRITE, a refusal's; and one of another device's, THEIRS
+    append_audit(ctx.db, audit_body("read", now, device_id=d, write_id=WRITE, target=QNA, verdict="refused",
+                                    code="not_found"), now)
+    append_audit(ctx.db, audit_body("read", now, device_id=OTHER_DEVICE, write_id=THEIRS, target=QNA,
+                                    verdict="accepted"), now)
+    before, head = stood(ctx), audit_summaries(ctx.db, 0)["head"]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            spent = await refusal(await write(c, ctx, d, call, WRITE))
+            left = stood(ctx), since(ctx, head)
+            first = await write(c, ctx, d, call, THEIRS)  # another device's id is this device's to name, once
+            taken = first.status, await first.json()
+            return spent, left, taken, await refusal(await write(c, ctx, d, call, THEIRS))
+    with closing(ctx.db) if WRITES[name][0] == "review" else nullcontext():
+        spent, (after, refused), (status, answer), again = run(go())
+        assert spent == (400, "malformed") and after == before  # nothing held, marked, approved, subscribed or queued
+        # the refusal's record names the device and the id, as any refusal's does; web push's calls record none (C7.10)
+        assert [(r["verdict"], r["code"], r["device_id"], r["write_id"]) for r in refused] == (
+            [] if WRITES[name][0] == "push" else [("refused", "malformed", d, WRITE)])
+        assert status in (200, 202), answer
+        assert again == (400, "malformed")  # and that call's own record spent it
+
+
+def test_a_write_under_the_id_of_another_write_that_a_sync_served_is_refused(tmp_path):
+    # The finding's own case: John marks an item read; the id of that write is served to his device by a sync, in
+    # its name; and a write of another kind is sent under it, as a holder of a copied key would send one.
+    ctx, d, mark = staged(tmp_path, "mark read")
+    lost = "7e6d5c4b-3a29-4180-9f0e-1d2c3b4a5968"
+    calls = [("POST", "/v1/stewards/nix-steward/digest", HELD), ("POST", f"/v1/items/{STQ}/more", HELD),
+             ("POST", "/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, **HELD}),
+             ("POST", "/v1/items/read", {"ids": [PAGE], **HELD})]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            marked = await write(c, ctx, d, mark, WRITE)
+            assert marked.status == 202
+            hold = (await marked.json())["hold_id"]
+            # a Mark read that hera refused, of an item it does not hold: its refusal's record names its id too
+            assert await refusal(await write(c, ctx, d, ("POST", "/v1/items/qna:ffffffffffff/read", mark[2]), lost)) == (
+                404, "not_found")
+            served = {r["write_id"] for r in audit_summaries(ctx.db, 0)["records"] if r["device_id"] == d} - {None}
+            assert served == {WRITE, lost}  # what a sync serves the device, and so the holder of its key
+            before = stood(ctx)
+            got = [await refusal(await write(c, ctx, d, call, spent)) for call in calls for spent in (WRITE, lost)]
+            # nor is the mark undone under its own id: the Undo is a write, and names an id of its own
+            got.append(await refusal(await write(c, ctx, d, ("DELETE", f"/v1/holds/{hold}", None), WRITE)))
+            assert stood(ctx) == before
+            # each of them is taken under an id of its own
+            fresh = [(await write(c, ctx, d, call, new_uuid())).status for call in calls]
+            undone = (await write(c, ctx, d, ("DELETE", f"/v1/holds/{hold}", None), new_uuid())).status
+            return got, fresh, undone
+    got, fresh, undone = run(go())
+    assert got == [(400, "malformed")] * 9
+    assert (fresh, undone) == ([202, 202, 202, 202], 200)

@@ -134,6 +134,18 @@ def audit_summaries(db: sqlite3.Connection, after: int, limit: int = 1000) -> di
             "more": len(rows) > limit, "base": {"seq": base[0], "hash": base[1]}}
 
 
+def write_named(db: sqlite3.Connection, device_id: str, write_id: str) -> bool:
+    """Whether a record names `write_id` as a write's id in `device_id`'s name (C3.1, "The write's id"): any record,
+    whatever its op and its verdict, the write's own, its hold's or a refusal's, so that an id is spent by the first
+    record made of it and `api.writes.signed_write` refuses a write under it. An id is its device's: the same id in
+    another device's record spends nothing here. It reads the audit by the index of its `write_id` column
+    (`audit_write`), and goes back as far as the audit does, which prune cuts after a year. An id that a record
+    names as an answer's or a message's is none of these: those are bound in `answers` (CC-18), and the device holds
+    a record to the kind its journal signed the id as (C2.4)."""
+    return db.execute("SELECT 1 FROM audit WHERE write_id = ? AND device_id = ? LIMIT 1",
+                      (write_id, device_id)).fetchone() is not None
+
+
 @dataclass(frozen=True)
 class Call:
     """The newest call of R1 or R2 that the audit records for an answer or a message (§12.9): when it began, the time

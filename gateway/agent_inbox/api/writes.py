@@ -76,7 +76,11 @@ web push's three writes (`api.push`) name theirs. One that names none, or one ou
 check of the body's shape, and nothing is bound to the id: it is no idempotency key. It is kept with the request's
 signature in every record made of the request (`signed_write`, `audit.audit_body`), and a refusal's record names it
 where the request names one in its form, so that a sync's summary serves it (C2.4) and the device holds each write
-recorded in its name to its journal of what it signed, as it holds an answer and a message.
+recorded in its name to its journal of what it signed, as it holds an answer and a message. An id is new for each
+write, and the first record that names it in its device's name spends it: a write under an id that such a record
+names already is `malformed` too, at that same first check (`signed_write`, `audit.write_named`), since a sync serves
+a device the ids of its own records, and a holder of a copied key who wrote under one of them would write under an
+id that the device's journal holds, unseen (the first review of the parity pass's Task 8).
 """
 import base64
 import copy
@@ -89,7 +93,7 @@ from aiohttp import web
 from agent_inbox import ids
 from agent_inbox.api.app import BODY, DEVICE, _refusal_recorded, json_body, json_response, request_sig
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
-from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.audit import append_audit, audit_body, write_named
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
@@ -167,14 +171,15 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         "target"}`, and the same again for a hold cancelled already. 404 `hold_not_found` for an unknown hold, another
         device's, and one the gateway dropped, which never took effect and leaves nothing to undo; 409 `hold_applied`
         once it has taken effect. The body says nothing, and is not read: the undo's own `write_id` is its query's
-        (`query_write`), and one that names none in its form is `malformed` before the hold is looked for. Each is
-        recorded as `hold-cancel`, with the device, the hold and the undo's id, each where the request names one in
-        its form."""
+        (`query_write`), and one that names none in its form, or one that is spent (`signed_write`), is `malformed`
+        before the hold is looked for, so that an undo sent again names a new id. Each is recorded as `hold-cancel`,
+        with the device, the hold and the undo's id, each where the request names one in its form."""
         device_id, hold_id = request[DEVICE]["device_id"], request.match_info["hold_id"]
         named = hold_id if ids.UUID4.fullmatch(hold_id) else None  # any other text names no hold, and is no record's
         write_id = query_write(request)
         with _refusal_recorded(ctx, request, "hold-cancel", device_id=device_id, hold_id=named, write_id=write_id):
-            body = ctx.holds.cancel(hold_id, device_id, ctx.clock.now(), request_sig=signed_write(request, write_id))
+            sig = signed_write(ctx, request, write_id)
+            body = ctx.holds.cancel(hold_id, device_id, ctx.clock.now(), request_sig=sig)
         return json_response(body)
 
     async def read(request: web.Request) -> web.Response:
@@ -302,16 +307,27 @@ def query_write(request: web.Request) -> str | None:
     return named_write(given[0]) if len(given) == 1 else None
 
 
-def signed_write(request: web.Request, write_id: object) -> dict:
+def signed_write(ctx: Context, request: web.Request, write_id: object) -> dict:
     """What a record keeps of the request of a signed write that is no answer and no message (C3.1, C4.5): the
     request's signature (`api.app.request_sig`) and, with it, the device that signed it and `write_id`, the id of the
     device's making that the write names, which `audit.audit_body` keeps in every record made with it, the write's
     own and its hold's, so that a summary serves the id in the device's name (C2.4). A `write_id` that is not a
     lowercase UUID v4 is `malformed`, a write that names none among them, since a key the body lacks reads as null
-    (CC-3): the first check of the write's shape, before anything of it is read."""
-    if named_write(write_id) is None:
+    (CC-3): the first check of the write's shape, before anything of it is read.
+
+    And so is one that is spent: an id that a record of the audit names already in the signing device's name
+    (`audit.write_named`), whatever that record tells of, an accepted write, its hold or a refusal, since an id is
+    new for each write (C3.1). So a write under an id that a sync has served the device, which its journal holds, is
+    refused, whoever signs it, and where the call records its refusals that refusal's record names the id once more.
+    An id that no record names is not spent, and no sync serves one: that of a write refused before its id was read
+    in its form, and those of web push's calls that record nothing (C7.10). The audit is read here, once, and
+    nothing reserves the id until the request's first record is written: two requests under one id that are both
+    under way before either is recorded both pass this check. Only a sender that knows an id before any record
+    names it can do that, which is the device that made it, and the app makes a new id for every call."""
+    device_id = request[DEVICE]["device_id"]
+    if named_write(write_id) is None or write_named(ctx.db, device_id, write_id):
         raise GatewayError("malformed")
-    return {**request_sig(request), "device_id": request[DEVICE]["device_id"], "write_id": write_id}
+    return {**request_sig(request), "device_id": device_id, "write_id": write_id}
 
 
 def _hold_ms(body: dict) -> int:
@@ -776,7 +792,7 @@ def _mark(ctx: Context, request: web.Request, device_id: str, item_id: str, body
     for a read of an item in its run, open, uncertain, not applied or refused, the item `held`, out of the stream while
     the undo strip shows (C1.4), and of one marked read already, nothing written (`_takes`); and the record, with the
     request's signature. It takes no typed-operation token (§13.9). C3.1's 202 body."""
-    sig = signed_write(request, body.get("write_id"))
+    sig = signed_write(ctx, request, body.get("write_id"))
     read, reason, hold_ms = _read_given(body)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
@@ -869,7 +885,7 @@ def _mark_batch(ctx: Context, request: web.Request, device_id: str, body: dict) 
     the first's included, since its applier passes over each notice that left it (`Applier.drop_when_resolved`), with
     each notice's state and reason as its `prior_state`; every notice in its run `held`, and one marked read already
     left as it is (`_takes`); and the record. C3.1's 202 body."""
-    sig = signed_write(request, body.get("write_id"))
+    sig = signed_write(ctx, request, body.get("write_id"))
     targets, hold_ms = _batch_given(body)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
@@ -1036,7 +1052,7 @@ async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str
     question (`_steward_question`), whatever its steward's state, since `more` answers nothing (C3.3); the steward's
     conductor session, `chat_unavailable` when the catalog names none; and last the device's rate, a typed operation.
     Accepted, the hold that types `<q-id> more` once it falls due (`place_typed`). C3.1's 202 body."""
-    sig = signed_write(request, body.get("write_id"))
+    sig = signed_write(ctx, request, body.get("write_id"))
     hold_ms = _hold_ms(body)
     _, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
@@ -1057,7 +1073,7 @@ async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str
     (§13.9; M5 of the whole-branch review); the steward's conductor session, `chat_unavailable` when the catalog names
     none; and last the device's rate. Accepted, the hold that types `<q-id> drop` once it falls due (`place_typed`).
     C3.1's 202 body."""
-    sig = signed_write(request, body.get("write_id"))
+    sig = signed_write(ctx, request, body.get("write_id"))
     digest = body.get("display_digest")
     if not isinstance(digest, str):
         raise GatewayError("malformed")

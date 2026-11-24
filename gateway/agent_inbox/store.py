@@ -68,7 +68,8 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # row of the three holds a word of an item. Version 12 adds the audit's `write_id`, last in its table: the id of the
 # device's making that a signed write names which is no answer and no message (C3.1), copied from the record's body as
 # its `answer_id` and `message_id` are, null in a record that names none and in every record of a version 11 store,
-# so that a sync's summary serves it beside the two (C2.4) and a device holds each such write to its journal.
+# so that a sync's summary serves it beside the two (C2.4) and a device holds each such write to its journal; and an
+# index on it, of the records that name one, by which a write's id is found spent (`audit.write_named`; C3.1).
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -111,6 +112,7 @@ CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL,
   answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL,
   write_id TEXT);
 CREATE INDEX audit_op ON audit (op);
+CREATE INDEX audit_write ON audit (write_id) WHERE write_id IS NOT NULL;
 CREATE TABLE ha_nonces (hash TEXT PRIMARY KEY, item_id TEXT NOT NULL, tag TEXT NOT NULL, choice TEXT NOT NULL,
   kind TEXT NOT NULL, auth INTEGER NOT NULL, destructive INTEGER NOT NULL, display_digest TEXT NOT NULL,
   issued_at REAL NOT NULL, expires_at REAL NOT NULL, state TEXT NOT NULL);
@@ -176,9 +178,10 @@ _ADDED_IN_10 = (("pair_codes", "name", "TEXT"),)
 _ADDED_IN_11 = tuple(statement.strip() for statement in SCHEMA.split(";")
                      if any(f"CREATE TABLE {table} (" in statement
                             for table in ("push_subscriptions", "push_queue", "push_cards")))
-# What version 12 adds to a version 11 store: the audit's `write_id`, as SCHEMA declares it, last in its table
-# (`_migrate_from_11`).
+# What version 12 adds to a version 11 store: the audit's `write_id`, as SCHEMA declares it, last in its table, and
+# that column's index (`_migrate_from_11`).
 _ADDED_IN_12 = (("audit", "write_id", "TEXT"),)
+_INDEXED_IN_12 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX audit_write" in statement)
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -465,10 +468,15 @@ def _migrate_from_10(db: sqlite3.Connection) -> None:
 
 def _migrate_from_11(db: sqlite3.Connection) -> None:
     """Bring a version 11 store to version 12, inside the caller's transaction: add each column of `_ADDED_IN_12` that
-    its table lacks (`_add_columns`), then record version 12. An audit record of version 11 keeps its row, its body,
-    its digest and its hash, so that the chain links as it did and a device's checkpoint stands; its `write_id` is
-    null, as its body names none, which is what the verify holds the column to (`audit_record_whole`)."""
+    its table lacks (`_add_columns`) and make that column's index, as SCHEMA declares it, where the store lacks it
+    as well, then record version 12. An audit record of version 11 keeps its row, its body, its digest and its hash,
+    so that the chain links as it did and a device's checkpoint stands; its `write_id` is null, as its body names
+    none, which is what the verify holds the column to (`audit_record_whole`), so the index holds none of them."""
     _add_columns(db, _ADDED_IN_12)
+    made = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    for statement in _INDEXED_IN_12:
+        if statement.split()[2] not in made:  # CREATE INDEX <name>: as a column is added only where it is lacking
+            db.execute(statement)
     meta_set(db, "schema_version", "12")
 
 

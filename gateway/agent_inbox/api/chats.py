@@ -738,7 +738,7 @@ def _done(ctx: Context, request: web.Request, device_id: str, chat_id: str, body
     Accepted, in one transaction: its hold, op `done`, due `hold_ms` from now; an open chat `held`, out of the stream
     while the undo strip shows (C1.4), and a chat in another state of its run left as it is; and the record, with the
     request's signature. It takes no typed-operation token (§13.9). C3.1's 202 body."""
-    sig = signed_write(request, body.get("write_id"))
+    sig = signed_write(ctx, request, body.get("write_id"))
     hold_ms = _hold_ms(body)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
@@ -803,7 +803,7 @@ async def _digest(ctx: Context, request: web.Request, device_id: str, name: str,
     (`executors.conductor.steward_note`), that types `digest` once it falls due into that session, while it is still
     that steward's conductor (`place_typed`). C3.1's 202 body. Nothing is awaited from the switches on, so that the look
     for a hold that waits and the placing of one see one state of the store."""
-    sig = signed_write(request, body.get("write_id"))
+    sig = signed_write(ctx, request, body.get("write_id"))
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, name)
     now = ctx.clock.now()
@@ -845,7 +845,7 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
     Accepted, the hold, on the steward's chat, with the steward and the decision in its `note`
     (`executors.conductor.steward_note`), which types the text once it falls due into that session, while it is still
     that steward's conductor (`place_typed`). C3.1's 202 body."""
-    sig = signed_write(request, body.get("write_id"))
+    sig = signed_write(ctx, request, body.get("write_id"))
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, steward)
     now = ctx.clock.now()

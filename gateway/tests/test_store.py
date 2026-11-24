@@ -830,7 +830,10 @@ def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_
     assert [row[1] for row in store.execute("PRAGMA table_info(devices)")][-3:] == ["build", "judged_build",
                                                                                    "roster_guard"]
     assert [row[1] for row in store.execute("PRAGMA table_info(conductor_sends)")][-1] == "created_at"
-    assert audit_indexes(store) == [("audit_op", "CREATE INDEX audit_op ON audit (op)")]
+    # amended for the first review of the parity pass's Task 8: version 12 adds the index of the audit's write_id too
+    assert audit_indexes(store) == [
+        ("audit_op", "CREATE INDEX audit_op ON audit (op)"),
+        ("audit_write", "CREATE INDEX audit_write ON audit (write_id) WHERE write_id IS NOT NULL")]
     plan = " ".join(row[3] for row in store.execute("EXPLAIN QUERY PLAN " + APPROVALS, ("build-approve",)))
     assert "USING INDEX audit_op" in plan and "TEMP B-TREE" not in plan
 
@@ -1326,8 +1329,10 @@ def test_a_version_11_store_gains_the_audits_write_id_at_version_12(tmp_path):
     path = tmp_path / "inbox.sqlite3"
     device, answer = "7c1e2b9a40d3", "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
     with closing(open_store(path)) as new:
-        made = (meta_get(new, "schema_version"), columns(new))
+        made = (meta_get(new, "schema_version"), columns(new), audit_indexes(new))
         assert made[0] == "12" == SCHEMA_VERSION
+        # the column's index, by which a write's id is found spent (`audit.write_named`; C3.1)
+        assert made[2][-1] == ("audit_write", "CREATE INDEX audit_write ON audit (write_id) WHERE write_id IS NOT NULL")
         assert [row["name"] for row in new.execute("PRAGMA table_info(audit)")] == [
             "seq", "at", "op", "device_id", "answer_id", "message_id", "body", "body_sha256", "hash", "write_id"]
         append_audit(new, audit_body("pair-confirm", 1.0, device_id=device), 1.0)
@@ -1335,11 +1340,12 @@ def test_a_version_11_store_gains_the_audits_write_id_at_version_12(tmp_path):
         kept = [tuple(row) for row in new.execute("SELECT seq, at, op, device_id, answer_id, message_id, body, "
                                                   "body_sha256, hash FROM audit ORDER BY seq")]
         with txn(new):                                       # a version 11 store: the column gone, two records in it
+            new.execute("DROP INDEX audit_write")            # with its index, which a column's drop needs gone first
             new.execute("ALTER TABLE audit DROP COLUMN write_id")
             meta_set(new, "schema_version", "11")
     for _ in range(2):                                       # and opened again, at version 12 now, left as it is
         with closing(open_store(path)) as db:
-            assert (meta_get(db, "schema_version"), columns(db)) == made
+            assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
             assert [tuple(row) for row in db.execute("SELECT seq, at, op, device_id, answer_id, message_id, body, "
                                                      "body_sha256, hash FROM audit ORDER BY seq")] == kept
             assert [row["write_id"] for row in db.execute("SELECT write_id FROM audit ORDER BY seq")] == [None, None]

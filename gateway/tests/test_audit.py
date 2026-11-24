@@ -1,7 +1,7 @@
 # gateway/tests/test_audit.py
 from agent_inbox.store import open_store
 from agent_inbox.audit import (chain_link, append_audit, audit_body, verify_chain, audit_summaries, approvals,
-                               Call, last_call)
+                               Call, last_call, write_named)
 from agent_inbox.cli import main
 import sqlite3
 import pytest
@@ -597,3 +597,25 @@ def test_a_body_keeps_the_device_and_the_write_id_that_the_requests_signature_ca
                       by="device:" + DEVICE) == {**plain, **carried}
     assert audit_body("router-approve", T0, request_sig=sig, commit=COMMIT_A,
                       by="device:" + DEVICE) == {**plain, **sig}  # a signature that carries neither adds neither
+
+
+# The first review of Task 8 (C3.1, "The write's id"): an id is new for each write, so one that a record already
+# names in its device's name is spent, whatever that record's op and verdict, and `api.writes.signed_write` refuses a
+# write under it. What says so is the audit itself, read by the index of its `write_id` column.
+def test_a_write_id_is_spent_by_any_record_of_its_device_and_by_no_other_devices(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    other, unnamed = "0123456789ab", "5d3c1b2a-4f6e-4a8b-9c0d-1e2f3a4b5c6d"
+    assert not write_named(db, DEVICE, WRITE)  # an empty audit names none
+    append_audit(db, audit_body("read", T0, device_id=DEVICE, write_id=WRITE, verdict="refused", code="not_found"), T0)
+    append_audit(db, audit_body("answer", T0 + 1, device_id=DEVICE, answer_id=ANSWER, verdict="accepted"), T0 + 1)
+    append_audit(db, audit_body("send", T0 + 2, device_id=DEVICE, message_id=MESSAGE), T0 + 2)
+    assert write_named(db, DEVICE, WRITE)  # a refusal's record spends it as an accepted write's does
+    assert not write_named(db, other, WRITE)  # an id is its device's: another's record of it spends nothing here
+    assert not write_named(db, DEVICE, unnamed)
+    # an answer's and a message's id are no write's: the page holds a record to the kind its journal signed (C2.4)
+    assert not write_named(db, DEVICE, ANSWER) and not write_named(db, DEVICE, MESSAGE)
+    append_audit(db, audit_body("hold-place", T0 + 3, device_id=DEVICE, write_id=WRITE), T0 + 3)  # one request, two records
+    assert write_named(db, DEVICE, WRITE)
+    plan = " ".join(row[3] for row in db.execute(
+        "EXPLAIN QUERY PLAN SELECT 1 FROM audit WHERE write_id = ? AND device_id = ? LIMIT 1", (WRITE, DEVICE)))
+    assert "USING INDEX audit_write" in plan and "SCAN" not in plan
