@@ -54,14 +54,19 @@
 // listed or not, so that the screen draws its controls free again.
 //
 // A steward's Digest is sent once. It marks no item and moves nothing the
-// detail draws, and hera places a hold at every POST and types `digest` for
-// each, so three things hold its button, each of which alone leaves a hole:
-// the hold's life, which the flow keeps (its `digests`: no second Digest for
-// a steward while one of this tab's is on its way or in its hold); the
-// detail's clock, which a Digest's answer moves, whatever the answer was;
-// and the click's count, by which the later clicks of a double click start
-// nothing. The settle time is shorter than a system's double click, and a
-// hold may be of no time at all.
+// detail draws, and hera types `digest` for each Digest it is asked once
+// the one before has fallen due (C3.4), so three things hold its button,
+// each of which alone leaves a hole: the hold's life, which the flow keeps
+// (its `digests`: no second Digest for a steward while one of this tab's is
+// on its way or in its hold); the detail's clock, which a Digest's answer
+// moves, whatever the answer was; and the click's count, by which the later
+// clicks of a double click start nothing. The settle time is shorter than a
+// system's double click, and a hold may be of no time at all.
+//
+// The Digest names its steward's session, as the conductor's row of the
+// fleet's snapshot holds it (`digest`): hera's hold of a Digest names that
+// session's chat (C3.4), by which the flow knows the hold of a Digest whose
+// 202 was lost.
 //
 // Nothing here is stored (C1.6, S13.13): the ids are of items the session
 // holds, and the key of what stands over the panels is a sum that holds no
@@ -70,6 +75,7 @@ import { OpenQuestions, pinnedBar } from "../chat/questions";
 import type { PinnedQuestion, QuestionsSession } from "../chat/questions";
 import { BottomStill } from "../chat/still";
 import type { AnswerBar, TypeSize } from "../item/answerBar";
+import type { InboxSession } from "../app/session";
 import type { FlowResult } from "../item/answerFlow";
 import type { ShownScreen } from "../item/itemScreen";
 import { Cell } from "../observe";
@@ -135,14 +141,16 @@ export interface DetailPanel extends PinnedQuestion {
   next: PanelNext | null;
 }
 
-// What the panels are given: the session; the page's clock; the zone the
-// panels' times are shown in; the size of type the screen lays out for, read
-// at each drawing; whether hera is heard; the browser's timers, by which the
-// view is set again once the controls have waited their time; and where a
-// throw of a listener of `view`, or of a watcher of `still`, is handed, so
-// that it stops neither a drawing nor the wait.
+// What the panels are given: the session, of which they read what the list
+// of questions reads and, for a steward's session, the fleet's model; the
+// page's clock; the zone the panels' times are shown in; the size of type
+// the screen lays out for, read at each drawing; whether hera is heard; the
+// browser's timers, by which the view is set again once the controls have
+// waited their time; and where a throw of a listener of `view`, or of a
+// watcher of `still`, is handed, so that it stops neither a drawing nor the
+// wait.
 export interface PanelsDeps {
-  session: QuestionsSession;
+  session: QuestionsSession & Pick<InboxSession, "fleet">;
   now: () => number;
   timeZone: string;
   size: () => TypeSize;
@@ -231,14 +239,20 @@ export class DetailPanels {
   // out for the steward, on its way or in its hold (the flow's `digests`),
   // so that one Undo is the whole of a Digest.
   //
+  // The write names the steward's session, the `session_id` of its
+  // conductor as the fleet's snapshot lists it at the press (C3.2), and none
+  // for a steward the snapshot does not list or lists with no session: by
+  // its chat the flow knows the hold of a Digest whose 202 was lost.
+  //
   // Whatever the write's answer was, held, refused or uncertain, the
   // detail's clock is told of a move when it comes: every write control of
   // the detail waits the settle time from a Digest's answer, a refused one's
   // too, which leaves no hold to wait by.
   async digest(steward: string, clicks: number): Promise<FlowResult | null> {
-    if (this.#closed || this.still.waits() || !(clicks <= 1) || this.#deps.session.flow.digests.get().has(steward)) return null;
+    const session = this.#deps.session;
+    if (this.#closed || this.still.waits() || !(clicks <= 1) || session.flow.digests.get().has(steward)) return null;
     try {
-      return await this.#deps.session.flow.write({ type: "digest", steward }, null);
+      return await session.flow.write({ type: "digest", steward, sessionId: session.fleet.conductor(steward)?.session_id ?? null }, null);
     } finally {
       if (!this.#closed) this.#guarded(() => this.still.moved());
     }

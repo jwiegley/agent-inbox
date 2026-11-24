@@ -96,6 +96,9 @@
 // tab knows only its own writes. So what another tab may have done is never
 // guessed at in the answer's favour: a hold is an answer's only where its
 // item's answer names it under the answer's own id, never by the hold alone;
+// a write that is no answer takes no hold it got no 202 for, since a hold
+// names no write, but a Digest's, of which hera keeps one for a steward, on
+// the chat of that steward's session (`places`);
 // an answer queued at the tap is undone only where its entry was taken out
 // with no send of it tried, and is otherwise one hera may hold; and a write
 // whose entry has left the outbox another way is let go (`holdsChanged`,
@@ -226,7 +229,11 @@ export type OpenedChat = { type: "opened"; chatId: string } | { type: "refused";
 //   no version shown, and the write carries no digest.
 // - digest: a steward's Digest (S10.6), which has hera type `digest` into
 //   the steward's session. It names the steward, acts on no item, and
-//   carries nothing of a version shown.
+//   carries nothing of a version shown. `sessionId` is the id of the
+//   steward's session as the fleet's snapshot names it (C3.2's conductor),
+//   whose chat hera's hold of the Digest names (C3.4): by it a Digest whose
+//   202 was lost knows its hold (`places`). Null where the snapshot names
+//   none: such a Digest is known by the hold its 202 names alone.
 // - unread: Mark unread, from the history (S5.4). It names the item as the
 //   history holds it, a snapshot and no version shown, so that its line can
 //   be worded again for the item withheld at a purge; the write carries no
@@ -238,7 +245,7 @@ export type OpenedChat = { type: "opened"; chatId: string } | { type: "refused";
 //   answer led to the decision, which the strip names until hera's 202 does;
 //   it carries nothing of a version shown.
 export type WriteOp = { type: "read" } | { type: "noise" } | { type: "more" } | { type: "drop" } | { type: "readBatch"; ids: string[] }
-  | { type: "done"; chat: Item } | { type: "digest"; steward: string } | { type: "unread"; item: Item }
+  | { type: "done"; chat: Item } | { type: "digest"; steward: string; sessionId: string | null } | { type: "unread"; item: Item }
   | { type: "undoDecision"; itemId: string; steward: string; decision: string };
 
 // What an open chat's composer is handed (`chatOpened`): a text of John's
@@ -263,9 +270,9 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // What the flow is given. `holdMs` and `offline` are read at every tap; `now`
 // stamps `given_at` and times the strip; `timeZone` is the zone of the clock
 // times its lines show; `deviceId` is this device's, which a hold it placed
-// names, and with null the flow takes no hold for the own of a write other
-// than an answer, a Reply or a held Chat, which never take one by the hold
-// alone, whatever the device; `newId` makes an answer's id
+// names, and with null the flow takes no hold a frame reports for a
+// Digest's own, the one write that is known by a hold alone (`places`);
+// `newId` makes an answer's id
 // and a message's, a new UUID unless given; `drafts` keeps the text of a
 // personal item's sheet under the item's id; `onUndo` is told of each write
 // an Undo takes, at the tap and before anything waits: its answer's id, a
@@ -293,6 +300,11 @@ const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confi
 // its item, shown without that answer, to say hera never took it: a sync
 // served sooner may come before hera took a slow request. The bound compares
 // hera's `server_time` with the request's start by the device's clock.
+//
+// And how long a write with no `due_at` to go by, one whose 202 has not come
+// or never will, stays in its window by the device's clock alone
+// (`inWindow`): a call gives up after 15 s and hera's longest hold is 10 s
+// (C3.1), so whatever hera made of the request is over well within it.
 const LOST_BOUND_MS = 60_000;
 
 // The line of an Undo that hera could not be asked, or whose answer waits
@@ -333,6 +345,12 @@ const BATCH_OP = "read-batch";
 // or of its Send again (`track`), whatever word hera's 202 gives it: such a
 // write settles by its hold's end.
 const MESSAGE_OP = "message";
+
+// The op a Digest's hold names (C2.3), and what the id of a session's own
+// chat begins with (C0.5): hera's hold of a Digest names the chat of the
+// steward's session, `chat:` and the session's id (C3.4).
+const DIGEST_OP = "digest";
+const CHAT_OF = "chat:";
 
 // How many ends of holds that named no write of the flow's are kept, the
 // newest of them, once nothing waits for a 202 (`keepEarlyEnd`): the hold of
@@ -430,21 +448,24 @@ class TrackedWrite {
   answerId: string | null;
   // The answer's option key, for an answer: the bar's `Sending {key}` while it is on its way.
   readonly key: string | null;
-  // The op its hold names (C2.3), and the ids it names: the item, or a
-  // batch's ids; none for a Digest or a `D-n undo`, whose hold names a chat
-  // the device is not told at the tap.
+  // The op its hold names (C2.3).
   readonly op: string;
-  readonly opTargets: readonly string[];
   // What the strip names for it: the item or a batch's first notice at the tap, then the 202's `target` (C3.1).
   target: string;
   // For a Digest, the steward it was pressed for, which `target` names only
   // until the 202 names the chat of the steward's session in its place; null
   // for any other write.
   steward: string | null = null;
+  // For a Digest whose op named its steward's session, the chat of that
+  // session, which hera's hold of the Digest names (C3.4): the one thing by
+  // which a hold it got no 202 for can be known as its own (`places`). Null
+  // for a Digest whose op named none, and for any other write.
+  chat: string | null = null;
   // For a write that marks no item and is sent once while it is out, the
-  // word it is known by: `unread:<item id>` for a Mark unread, and
-  // `undo:<steward>:<decision>` for a `D-n undo`; null for every other
-  // write. A Digest keeps its own `steward`.
+  // word it is known by: `unread:<item id>` for a Mark unread,
+  // `undo:<steward>:<decision>` for a `D-n undo`, and `more:<item id>` and
+  // `drop:<item id>` for a steward question's More and Drop; null for every
+  // other write. A Digest keeps its own `steward`.
   again: string | null = null;
   // hera's hold and its end, once the 202 is back.
   holdId: string | null = null;
@@ -468,8 +489,9 @@ class TrackedWrite {
   holdUnknown = false;
   // For a write waiting for the reply to its call: the hold hera has
   // meanwhile reported for it, by the item's answer under its answer id for
-  // an answer, a Reply and a held Chat, and by the hold itself for any other
-  // write. An Undo that then waits for a sync takes it at once.
+  // an answer, a Reply and a held Chat, and by the hold on its steward's
+  // chat for a Digest (`places`); never for any other write. A call that
+  // then gets no answer takes it at once.
   heldBeforeReply: { holdId: string; dueAtMs: number | null } | null = null;
   // When its request began, by the device's clock; null for an answer queued
   // at the tap, which never left the device.
@@ -501,14 +523,13 @@ class TrackedWrite {
   // Positron text is purged. Null for any other write.
   message: { onCancel: (() => void) | null; positron: boolean } | null = null;
 
-  // An answer unless `op` says otherwise, on the items it marks unless `opTargets` names others.
-  constructor(marks: readonly string[], answerId: string | null, key: string | null, target: string, op: string = "answer", opTargets: readonly string[] = marks) {
+  // An answer unless `op` says otherwise.
+  constructor(marks: readonly string[], answerId: string | null, key: string | null, target: string, op: string = "answer") {
     this.marks = marks;
     this.answerId = answerId;
     this.key = key;
     this.target = target;
     this.op = op;
-    this.opTargets = opTargets;
   }
 
   // Whether it settles by its answer's receipt: an answer, a Reply or a held Chat. Any other write settles by its hold's end.
@@ -529,30 +550,37 @@ class TrackedWrite {
   }
 
   // Whether Undo can still take it back at `nowMs`: a queued answer while
-  // its strip shows, a hold before its `due_at`, and a write whose 202 has
-  // not come back.
+  // its strip shows, a hold before its `due_at`, and a write with no
+  // `due_at`, whose 202 has not come back or never will, for 60 s from its
+  // request by the device's clock (LOST_BOUND_MS). Past that minute no hold
+  // of hera's for it can still wait, so it is out of its window whether or
+  // not a sync ever says what became of it: a write whose Undo waits for a
+  // sync that a live stream never brings holds nothing back for longer.
   inWindow(nowMs: number): boolean {
     if (this.outboxId !== null) return this.queuedUntilMs !== null && nowMs < this.queuedUntilMs;
-    return this.dueAtMs === null || nowMs < this.dueAtMs;
+    if (this.dueAtMs !== null) return nowMs < this.dueAtMs;
+    return this.requestedAtMs === null || nowMs < this.requestedAtMs + LOST_BOUND_MS;
   }
 
   // Whether `hold`, a held hold the flow has not learned is its own, can be
-  // this write's. Never for a write that settles by its receipt, an answer, a
-  // Reply or a held Chat: a hold names no answer id, and every window of the
-  // browser is this device (the design, 7.8), so a hold on its item placed
-  // by this device may be the hold of an answer John gave in another window.
-  // Such a write learns its hold from its item's answer, which names the
-  // answer id beside the hold (`itemsChanged`). For any other write: of its
-  // op, placed by `deviceId`, this device, whose id the flow must know, on
-  // its item, or naming the same ids for a batch, in any order. Never for a
-  // Digest or a `D-n undo`, which name no id: each is known by the hold its
-  // 202 names alone.
+  // this write's: only for a Digest that knows the chat of its steward's
+  // session, of a hold of the op `digest` on that chat, placed by `deviceId`,
+  // this device. hera keeps one held Digest for a steward (C3.4): a Digest
+  // asked while one waits is answered with that hold, so the held Digest of
+  // this device on that chat is the one hold this Digest's call can have
+  // been given.
+  //
+  // Never for any other write. A hold names no write, and every window of
+  // the browser is this device (the design, 7.8), so a hold of a write's op
+  // on its item, placed by this device, may be the hold of the same write
+  // John made in another window, which a lost write must neither adopt nor
+  // cancel. An answer, a Reply and a held Chat learn their hold from their
+  // item's answer, which names the answer id beside the hold
+  // (`itemsChanged`); a Mark read, a Not a question, a More, a Drop, a batch
+  // read, a Done for now, a Mark unread, a `D-n undo` and a Digest that
+  // names no session are each known by the hold their 202 names alone.
   places(hold: Hold, deviceId: string | null): boolean {
-    if (this.byReceipt || hold.op !== this.op) return false;
-    if (deviceId === null || hold.device_id !== deviceId) return false;
-    if (this.op !== BATCH_OP) return this.opTargets.includes(hold.target);
-    const named = new Set(hold.targets ?? [hold.target]);
-    return named.size === new Set(this.opTargets).size && this.opTargets.every((id) => named.has(id));
+    return this.chat !== null && hold.op === DIGEST_OP && hold.device_id === deviceId && hold.target === this.chat;
   }
 }
 
@@ -674,11 +702,13 @@ export class AnswerFlow {
   // here. Set whole, once for a change, as the other cells are.
   readonly waitingMessages = new Cell<ReadonlySet<string>>(new Set());
   // The stewards a Digest of this flow's is out for (`digestOut`): on its
-  // way to hera, or in its hold. No second Digest is begun for one of them,
-  // and the screen that offers a steward's Digest draws it waiting
-  // meanwhile. Set whole, once for a change, as the other cells are; a tick
-  // is a change, so a Digest whose hold's end the stream never told leaves
-  // at the first tick at or after its `due_at`.
+  // way to hera, in its hold, or its call lost less than a minute ago. No
+  // second Digest is begun for one of them, and the screen that offers a
+  // steward's Digest draws it waiting meanwhile. Set whole, once for a
+  // change, as the other cells are; a tick is a change, so a Digest whose
+  // hold's end the stream never told leaves at the first tick at or after
+  // its `due_at`, and one whose call was lost, undone or not, at the first
+  // tick 60 s or more after its request, whether or not a sync came.
   readonly digests = new Cell<ReadonlySet<string>>(new Set());
 
   readonly #deps: FlowDeps;
@@ -1329,11 +1359,11 @@ export class AnswerFlow {
   // A closed flow refuses with `This device was revoked.` and no strip. A
   // Digest for a steward for which one of this flow's is out, on its way or
   // in its hold (`digests`), is refused with that one's line, and the strip
-  // stays as it is: hera places a hold at every POST and types `digest` for
-  // each, and one Undo is the whole of a Digest. So is a second Mark unread
-  // of an item, and a second `D-n undo` of one steward's one decision, while
-  // this flow's first is out: hera would place a second hold, and one Undo
-  // takes back only the latest. While hera cannot be
+  // stays as it is: one Undo is the whole of a Digest. So is a second Mark
+  // unread of an item, a second `D-n undo` of one steward's one decision,
+  // and a second More or a second Drop of an item, while this flow's first
+  // is out: hera would place a second hold, and one Undo takes back only the
+  // latest. While hera cannot be
   // reached the write is refused with `Offline`. An op that
   // needs the item it acts on and is given none, and a Drop, which is bound
   // to the version shown, of an item the device cannot act on or digest, are
@@ -1346,8 +1376,13 @@ export class AnswerFlow {
   // shows `Offline`, for 2 s either way: nothing about a write is silent.
   // When John asked to undo the write before a reply that never came, hera
   // may hold it all the same: the Undo waits for a sync, as an answer's does.
-  // A 2xx that cannot be read settles uncertain. A write that was never sent
-  // is refused at once.
+  // No hold a frame reports is taken for such a write, whose own it cannot
+  // be known to be (`places`): a sync served a minute on lets go of it. The
+  // one exception is a Digest that names its steward's session: hera may
+  // hold it under the one hold it keeps for that steward's chat, so one
+  // whose call got no answer stays tracked for that hold, asked to be undone
+  // or not (`lostDigest`). A 2xx that cannot be read settles uncertain. A
+  // write that was never sent is refused at once.
   async write(op: WriteOp, shown: Shown<Item> | null): Promise<FlowResult> {
     const tap = this.#changing(() => this.#writeTap(op, shown?.item ?? null));
     if (tap.type === "done") return tap.result;
@@ -1378,6 +1413,8 @@ export class AnswerFlow {
         return this.#changing(() => {
           // hera may have taken it: an Undo John asked for meanwhile waits for a sync, as an answer's does.
           if (write.undoRequested) return this.#awaitSync(write, OFFLINE_LINE, "neutral");
+          // A Digest that knows its steward's chat is known by the one hold hera keeps there, should hera have taken it.
+          if (write.chat !== null) return this.#lostDigest(write);
           this.#end(write);
           return this.#refuse(OFFLINE_LINE, target);
         });
@@ -1578,18 +1615,30 @@ export class AnswerFlow {
   // next after the hold's. A cancelled end of a hold kept for a write whose
   // call is out lets go of it.
   //
-  // Every other held write learns its hold here: a held hold of the write's
-  // op on its item, or naming the ids of its batch, placed by this device, is
-  // the write's own, kept while its call is out and taken, its DELETE going
-  // at once, once its Undo waits for a sync. A hold the flow has learned is
-  // its own is never taken again for a later write, and other holds the flow
-  // did not place are passed over. No reported hold is taken for a Digest,
-  // which names no item: its 202 alone names its hold. A sync served at
-  // least 60 s after the request of such a write whose Undo waits,
-  // `serverTime` as `itemsChanged` takes it, that has brought no such hold
-  // drops it, since no answer on an item says its fate. An answer, a Reply
-  // and a held Chat are dropped by what their item says, never by their
-  // holds.
+  // Nor is one taken for any other write but a Digest (`places`): a held
+  // hold of a write's op on its item, placed by this device, names no write,
+  // and may be the hold of the same write made in another window. So a Mark
+  // read, a Not a question, a More, a Drop, a batch read, a Done for now, a
+  // Mark unread and a `D-n undo` are each known by the hold their 202 names
+  // alone, and one whose call was lost offers no Undo and sends no DELETE.
+  //
+  // A Digest that names its steward's session learns its hold here: hera
+  // keeps one held Digest for a steward (C3.4), so a held hold of `digest`
+  // on the chat of that session, placed by this device, is the one its call
+  // was given. It is kept while the call is out, and taken once the call has
+  // got no answer: its DELETE goes at once where John asked to undo it, and
+  // otherwise the strip offers its Undo until the hold is due (`takeHold`).
+  // Only while the Digest is in its window: a minute after its request no
+  // hold of hera's can still be its own, and a hold reported then is a later
+  // Digest's. A hold the flow has learned is its own is never taken again
+  // for a later write, and other holds the flow did not place are passed
+  // over.
+  //
+  // A sync served at least 60 s after the request of a write that is no
+  // answer and whose hold is unknown, `serverTime` as `itemsChanged` takes
+  // it, drops it, since no answer on an item says its fate. An answer, a
+  // Reply and a held Chat are dropped by what their item says, never by
+  // their holds.
   holdsChanged(holds: readonly Hold[], serverTime: string | null): void {
     const serverMs = serverTime === null ? null : parseWireTime(serverTime);
     const deviceId = this.#deps.deviceId;
@@ -1600,8 +1649,8 @@ export class AnswerFlow {
           this.#ended(own, hold);
         } else if (hold.state === "held") {
           if (this.#ownHolds.has(hold.hold_id)) continue;
-          const dueAtMs = parseWireTime(hold.due_at);
-          const waiting = this.#writes.find((write) => write.holdUnknown && write.places(hold, deviceId));
+          const dueAtMs = parseWireTime(hold.due_at), nowMs = this.#deps.now();
+          const waiting = this.#writes.find((write) => write.holdUnknown && write.inWindow(nowMs) && write.places(hold, deviceId));
           if (waiting !== undefined) this.#takeHold(waiting, hold.hold_id, dueAtMs);
           else for (const write of this.#writes) if (write.mayBeHeldUnseen && write.places(hold, deviceId)) write.heldBeforeReply = { holdId: hold.hold_id, dueAtMs };
         } else {
@@ -1941,6 +1990,24 @@ export class AnswerFlow {
     return { type: "uncertain", line: L.uncertain };
   }
 
+  // The call of `write`, a Digest that knows the chat of its steward's
+  // session and that John has not asked to undo, got no answer: hera may
+  // hold it all the same, under the one hold it keeps for a steward's Digest
+  // (C3.4). Where a frame reported that hold while the call was out, the
+  // Digest is held under it, with its Undo on the strip (`takeHold`). Else
+  // it stays tracked with its hold unknown, for the frame that names the
+  // hold, and the strip says `Offline` for 2 s, the lost call's line, unless
+  // another write's Undo strip is live; its steward takes no second Digest
+  // while it is in its window, a minute at most (`inWindow`), and a sync
+  // served a minute on lets go of it (`dropUnheld`).
+  #lostDigest(write: TrackedWrite): FlowResult {
+    write.holdUnknown = true;
+    const reported = write.heldBeforeReply;
+    if (reported === null) return this.#showUncertain(OFFLINE_LINE, "neutral", write.target, write);
+    this.#takeHold(write, reported.holdId, reported.dueAtMs);
+    return { type: "held", holdId: reported.holdId };
+  }
+
   // `write` was never sent, as `why` says: it is over, and the strip says for
   // 2 s that the device could not answer it, or that the journal could not
   // keep its id (`unsentLine`), unless John asked to undo it meanwhile.
@@ -2179,20 +2246,28 @@ export class AnswerFlow {
 
   // `write`, whose hold the device did not know, learns the hold hera keeps
   // it under, which is the flow's own from now on; a write whose Undo waits
-  // is undone at once, as it would have been when its 202 came back.
+  // is undone at once, as it would have been when its 202 came back. A
+  // Digest, whose hold a frame named on the chat of its steward's session,
+  // names that chat from now on, as after its 202; and one John has not
+  // asked to undo is held as its 202 would have said: the strip offers its
+  // Undo until the hold is due, under the Digest's own line, unless the hold
+  // is past its window already or another write's Undo strip is live.
   #takeHold(write: TrackedWrite, holdId: string, dueAtMs: number | null): void {
     if (!write.holdUnknown) return;
     write.holdUnknown = false;
     write.holdId = holdId;
     write.dueAtMs = dueAtMs;
     this.#ownHolds.add(holdId);
+    if (write.chat !== null) write.target = write.chat;
     if (write.undoRequested) void this.#cancel(write);
+    else if (write.chat !== null && write.inWindow(this.#deps.now()) && !this.#undoStripIsLive(write))
+      this.#show({ text: write.line, undoable: true, tone: "neutral", target: write.target, untilMs: dueAtMs, holdId }, write);
   }
 
   // Drops each write other than an answer, a Reply or a held Chat whose
-  // Undo waits for a sync, once a sync served at `serverMs`, at least 60 s
-  // after its request began, has brought no hold of it: hera holds nothing
-  // of it, and the drop shows nothing new.
+  // hold is unknown, one whose Undo waits for a sync or a lost Digest, once
+  // a sync is served at `serverMs`, at least 60 s after its request began:
+  // hera holds nothing of it any more, and the drop shows nothing new.
   #dropUnheld(serverMs: number): void {
     for (const write of [...this.#writes]) {
       if (!write.holdUnknown || write.byReceipt) continue;
@@ -2768,8 +2843,9 @@ export class AnswerFlow {
 
   // The Digest of this flow's that is out for `steward`: tracked, and one
   // Undo can still take back (`inWindow`): on its way to hera with no 202
-  // yet, or held and before its `due_at`. Null once none is. The write keeps
-  // the steward's name, since the 202 puts a chat in its `target`.
+  // yet, held and before its `due_at`, or its call lost and its request less
+  // than a minute old. Null once none is. The write keeps the steward's
+  // name, since the 202 puts a chat in its `target`.
   #digestOut(steward: string): TrackedWrite | null {
     const nowMs = this.#deps.now();
     return this.#writes.find((write) => write.steward === steward && write.inWindow(nowMs)) ?? null;
@@ -2777,8 +2853,9 @@ export class AnswerFlow {
 
   // The write of this flow's that is out under the word `word` (`again` of
   // TrackedWrite): tracked, and one Undo can still take it back (`inWindow`):
-  // on its way to hera with no 202 yet, or held and before its `due_at`.
-  // Null once none is.
+  // on its way to hera with no 202 yet, held and before its `due_at`, or its
+  // Undo waiting for a sync and its request less than a minute old. Null
+  // once none is.
   #sameOut(word: string): TrackedWrite | null {
     const nowMs = this.#deps.now();
     return this.#writes.find((write) => write.again === word && write.inWindow(nowMs)) ?? null;
@@ -2798,13 +2875,15 @@ export class AnswerFlow {
       if (out !== null) return done(refused(out.line));
     }
     // Mark unread and a decision's undo are sent once too (the fix wave's
-    // X11): a second for the same item, or the same decision of the same
-    // steward, while one of this flow's is out is refused with the first
-    // one's line, in the same way and at the same place, before hera's
-    // reach is judged. A History row stays, with its control live, from
+    // X11), and so are a steward question's More and Drop: a second for the
+    // same item, or the same decision of the same steward, while one of
+    // this flow's is out is refused with the first one's line, in the same
+    // way and at the same place, before hera's reach is judged. A History
+    // row, and an item on its own screen, stays with its control live from
     // hera's 202 until the hold falls due, and hera places a hold at every
     // POST: two holds, of which one Undo takes back only the second.
-    const again = op.type === "unread" ? "unread:" + op.item.id : op.type === "undoDecision" ? "undo:" + op.steward + ":" + op.decision : null;
+    const again = op.type === "unread" ? "unread:" + op.item.id : op.type === "undoDecision" ? "undo:" + op.steward + ":" + op.decision
+      : (op.type === "more" || op.type === "drop") && item !== null ? op.type + ":" + item.id : null;
     if (again !== null) {
       const out = this.#sameOut(again);
       if (out !== null) return done(refused(out.line));
@@ -2831,13 +2910,16 @@ export class AnswerFlow {
       return { type: "begun", write, covered: null, call: () => chatDone(chat.id, holdMs) };
     }
     if (op.type === "digest") {
-      // hera's hold of a Digest names the chat of the steward's session,
-      // which the op does not carry. So the write marks no item and names no
-      // target a reported hold could be taken for (`places`): it is known by
-      // the hold its 202 names, and by nothing else.
+      // hera's hold of a Digest names the chat of the steward's session
+      // (C3.4). The write marks no item and names none; where the op names
+      // that session, and the flow knows its device, it keeps the chat's id,
+      // by which a hold it gets no 202 for is known as its own (`places`),
+      // and otherwise it is known by the hold its 202 names, and by nothing
+      // else.
       const steward = op.steward;
-      const write = new TrackedWrite([], null, null, steward, "digest", []);
+      const write = new TrackedWrite([], null, null, steward, DIGEST_OP);
       write.steward = steward;
+      write.chat = op.sessionId === null || this.#deps.deviceId === null ? null : CHAT_OF + op.sessionId;
       this.#begin(write, L.digestHeld(steward));
       return { type: "begun", write, covered: null, call: () => typeDigest(steward, holdMs) };
     }
@@ -2847,7 +2929,7 @@ export class AnswerFlow {
       // at a purge. It marks no item: hera's hold of `unread` names the item,
       // which stays marked read until the hold is applied (C3.3).
       const unread = op.item, line = (of: Item): string => L.markedUnread(shownTitle(of));
-      const write = new TrackedWrite([], null, null, unread.id, "unread", [unread.id]);
+      const write = new TrackedWrite([], null, null, unread.id, "unread");
       write.again = again;
       write.withheldLine = withheldLineOf(unread, line);
       this.#begin(write, line(unread));
@@ -2855,12 +2937,10 @@ export class AnswerFlow {
     }
     if (op.type === "undoDecision") {
       // hera's hold of a `D-n undo` names the chat of the steward's session
-      // (C3.4), which the op does not carry, as a Digest's does. So the write
-      // marks no item and names no target a reported hold could be taken for
-      // (`places`): it is known by the hold its 202 names, and by nothing
-      // else.
+      // (C3.4), which the op does not carry. The write marks no item, and is
+      // known by the hold its 202 names, and by nothing else (`places`).
       const { steward, decision } = op;
-      const write = new TrackedWrite([], null, null, target, "undo-decision", []);
+      const write = new TrackedWrite([], null, null, target, "undo-decision");
       write.again = again;
       this.#begin(write, L.decisionUndo(decision, steward));
       return { type: "begun", write, covered: null, call: () => undoDecision(steward, decision, holdMs) };
@@ -2882,13 +2962,18 @@ export class AnswerFlow {
         return read(L.markedRead, "read");
       case "noise":
         return read(L.noise, "noise");
-      case "more":
-        return begun(new TrackedWrite([], null, null, id, "more", [id]), L.moreHeld(qId), null, () => moreCall(id, holdMs));
+      case "more": {
+        const write = new TrackedWrite([], null, null, id, "more");
+        write.again = again;
+        return begun(write, L.moreHeld(qId), null, () => moreCall(id, holdMs));
+      }
       case "drop": {
         // A Drop is bound to the version shown: the device must be able to act on it and to digest it.
         const covered = deviceCanAct(item) ? digestDocument(item) : null;
         if (covered === null) return done(this.#refuse(L.answerInThePane, target));
-        return begun(new TrackedWrite([], null, null, id, "drop", [id]), L.dropHeld(qId), covered, (digest) => {
+        const write = new TrackedWrite([], null, null, id, "drop");
+        write.again = again;
+        return begun(write, L.dropHeld(qId), covered, (digest) => {
           if (digest === null) throw new Error("a Drop goes with the digest of the version shown");
           return dropCall(id, digest, holdMs);
         });
@@ -3491,7 +3576,7 @@ export class AnswerFlow {
   #trackMessage(accepted: HoldAccepted, line: string, withheldLine: string | null, positron: boolean, onCancel: () => void, takesStrip: boolean): void {
     if (this.#closed) return;
     this.#changing(() => {
-      const write = new TrackedWrite([], null, null, accepted.target, MESSAGE_OP, [accepted.target]);
+      const write = new TrackedWrite([], null, null, accepted.target, MESSAGE_OP);
       write.withheldLine = withheldLine;
       write.message = { onCancel, positron };
       this.#begin(write, line, takesStrip && !this.#earlyEnds.has(accepted.hold_id));

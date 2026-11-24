@@ -461,7 +461,10 @@ export class ItemScreenModel {
 
   // A steward question's More (S6.4), where the bar on screen enables it,
   // the screen's controls do not wait and nothing covers the item. It answers
-  // nothing, and leaves the item where it is.
+  // nothing, and leaves the item where it is, its control live: so a second
+  // press while the first More of the item is on its way or in its hold is
+  // the flow's to refuse, with the first one's line and nothing sent
+  // (`AnswerFlow.write`), and one Undo is the whole of a More.
   more(): Promise<FlowResult | null> {
     const view = this.view.get(), bar = view.screen?.bar;
     const version = view.id === null ? null : this.#copies.versionOf(view.id);
@@ -472,7 +475,9 @@ export class ItemScreenModel {
 
   // A steward question's Drop, once John has confirmed it (S6.9): bound to
   // the version on screen, as an answer is, and leaving the item where it
-  // is. Null when the item on screen offers none.
+  // is. Null when the item on screen offers none. A second Drop confirmed
+  // while the first is on its way or in its hold is the flow's to refuse, as
+  // a second More is.
   drop(): Promise<FlowResult | null> {
     const shown = this.view.get().shown;
     if (shown === null || shown.item.source !== "steward" || shown.item.escapes.drop?.enabled !== true) return Promise.resolve(null);

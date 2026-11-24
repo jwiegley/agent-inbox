@@ -438,7 +438,7 @@ describe("the plan's own cases", () => {
     // A Digest held and undone.
     f.on("POST", NIX_DIGEST, accepted(H, "digest", NIX_CHAT));
     f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
-    expect(await session.flow.write({ type: "digest", steward: NIX }, null)).toEqual({ type: "held", holdId: H });
+    expect(await session.flow.write({ type: "digest", steward: NIX, sessionId: IDS.steward }, null)).toEqual({ type: "held", holdId: H });
     expect(await session.flow.undo()).toEqual({ type: "undone" });
     // A frame taken.
     f.on("GET", FLEET, { status: 200, json: revision(13) });

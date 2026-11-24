@@ -35,6 +35,7 @@ import { offersNext, pinnedBar } from "../../../src/core/chat/questions";
 import type { PinnedQuestion } from "../../../src/core/chat/questions";
 import { digestOfItem } from "../../../src/core/digest";
 import type { AnswerBar, EscapeButton, TypeSize } from "../../../src/core/item/answerBar";
+import type { WriteOp } from "../../../src/core/item/answerFlow";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { openItemsOf } from "../../../src/core/side/detailScreens";
 import { DetailPanels, detailBar, panelIds, panelNext, panelsDrawn } from "../../../src/core/side/panels";
@@ -561,6 +562,48 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     await b.clock.advance(SETTLE_MS);
     expect(await panels.digest("nix-steward", 1)).toEqual({ type: "refused", line: "No such steward." });
     expect(b.session.flow.strip.get()).toMatchObject({ text: "No such steward.", undoable: false });
+    panels.close();
+  });
+
+  // W7's Task 13 (W4's residue: a hold's frame adopting a Digest whose 202
+  // was lost). The Digest a detail asks names its steward's session, the one
+  // the conductor's row of the fleet's snapshot holds, so that the flow knows
+  // the Digest by the chat hera's hold of it names (C3.4): one whose call got
+  // no answer is then taken from its hold's frame, with its Undo. A steward
+  // the snapshot does not list names no session, and its Digest is known by
+  // its 202 alone, as every Digest was before.
+  it("digestNamesItsStewardsSession", async () => {
+    const DIGEST = "/v1/stewards/nix-steward/digest", NIX_SESSION = "5e6f7a8b-1794003600", NIX_CHAT = "chat:" + NIX_SESSION;
+    const b = await synced([]);
+    scriptFleet(b.f);
+    await b.session.fleet.refresh();
+    expect([b.session.fleet.conductor("nix-steward")?.session_id, b.session.fleet.conductor("mail-steward")]).toEqual([NIX_SESSION, null]);
+    // Each write the panels ask of the flow, as they hand it over.
+    const asked: WriteOp[] = [], flow = b.session.flow, write = flow.write.bind(flow);
+    flow.write = (op, shown) => {
+      asked.push(op);
+      return write(op, shown);
+    };
+    b.f.on("POST", DIGEST, { fail: true });
+    b.f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
+    const panels = panelsOver(b);
+    panels.setListed([]);
+    await b.clock.advance(SETTLE_MS);
+    expect(await panels.digest("nix-steward", 1)).toEqual({ type: "uncertain", line: "Offline" });
+    expect(asked).toEqual([{ type: "digest", steward: "nix-steward", sessionId: NIX_SESSION }]);
+    expect([flow.strip.get()?.undoable, [...flow.digests.get()]]).toEqual([false, ["nix-steward"]]);
+    // hera holds it all the same, as a frame of the stream says: this device's hold on the chat of that session is the Digest's, with its Undo.
+    await b.session.changed(change({ holds: [hold(H, "digest", NIX_CHAT, "held")] }));
+    expect(flow.strip.get()).toMatchObject({ text: "Digest \u00B7 nix-steward \u00B7 Undo", undoable: true, target: NIX_CHAT, holdId: H });
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(b.f), [...flow.digests.get()]]).toEqual([[holdOf(H)], []]);
+    // A steward the snapshot does not list: its Digest names no session, a lost one is over, and no hold a frame names is taken for it.
+    b.f.on("POST", "/v1/stewards/mail-steward/digest", { fail: true });
+    await b.clock.advance(SETTLE_MS);
+    expect(await panels.digest("mail-steward", 1)).toEqual({ type: "refused", line: "Offline" });
+    expect(asked.slice(1)).toEqual([{ type: "digest", steward: "mail-steward", sessionId: null }]);
+    await b.session.changed(change({ holds: [hold(H2, "digest", "chat:6f7a8b9c-1794003700", "held")] }));
+    expect([flow.strip.get()?.undoable, [...flow.digests.get()], deletes(b.f)]).toEqual([false, [], [holdOf(H)]]);
     panels.close();
   });
 
