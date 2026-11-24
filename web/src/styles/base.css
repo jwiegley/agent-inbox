@@ -449,10 +449,21 @@ time {
    a strip or without: as tall as the strip at its tallest, which is its
    padding, a control's least height, the space under it and the bar of the
    hold. So the list's last rows can be scrolled clear of the strip, and a
-   row that is brought into view is brought clear of it. */
+   row that is brought into view is brought clear of it.
+
+   And at its top, at every width, a row that is brought into view from
+   above is brought clear of the heading that stays there (.run-head, below):
+   a run's of the stream, a section's of the Fleet, a day's of the History.
+   The measure is that heading's height, made of what the heading is made
+   of, its padding twice and one line of the label style, 1.3 of its size of
+   type; and a pixel, since a scroller stands at whole pixels where a row's
+   place is a fraction of one, and without it a row could stand half a pixel
+   under the heading. The scroller keeps no room there: it is only where a
+   row is brought to. */
 .col--list > .scroll--last {
   padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
   scroll-padding-bottom: calc(var(--inset-b) + 3 * var(--s-3) + 2.75rem + 0.25rem);
+  scroll-padding-top: calc(2 * var(--s-3) + 1.3 * var(--fs-2) + 1px);
 }
 
 /* A detail's one pane under 700, the frame's own and a whole pane's, an
@@ -1301,6 +1312,25 @@ time {
   border: 0;
   padding: 0;
   pointer-events: none;
+}
+
+/* Held, the place is the strip's still (Strip.tsx; stripHolds of
+   core/item/strip.ts): for a settle time after its Undo went, the strip
+   keeps the box it had with the Undo, which is the strip at its tallest,
+   with a line in it or with nothing, and takes the pointer there. So a
+   press aimed at the Undo as the hold ends is the strip's, and reaches no
+   row of a list the strip is laid over. Empty, it has the padding and the
+   edge that the rule above takes from an empty strip, and its pointer. The
+   height is the room's that every pane keeps for the strip, so a held strip
+   moves nothing that a strip with its Undo did not. */
+.strip[data-holding="true"] {
+  min-height: calc(3 * var(--s-3) + 2.75rem + 0.25rem);
+}
+
+.strip[data-holding="true"]:empty {
+  border-inline-start: 3px solid var(--line-strong);
+  padding: var(--s-3) var(--s-5);
+  pointer-events: auto;
 }
 
 .strip[data-tone="success"] {

@@ -7,7 +7,9 @@
 // steward's; a topic; what section 8 asks of the dashboard's controls and of
 // what is grey; the Fleet left alone, which asks only for its snapshot and
 // its rows on screen; in one column, the way back from a detail and from a
-// pane, which returns to the row John opened and not to the list's top; and,
+// pane, which returns to the row John opened and not to the list's top; a
+// row that K brings into view from above, which stands clear of its
+// section's heading (the parity pass, Task 18); and,
 // last, that nothing of the fleet is in any store. Each test is named for
 // its row. Rows 8, 10 to 12 and 15 are fleet-detail.spec.ts's.
 //
@@ -70,6 +72,10 @@ const TARGET = 44;
 const TEXT_FLOOR = 4.5;
 // The longest transition that runs for a reader who asked for less motion, in milliseconds: the look's --t-1.
 const REDUCED_MOST_MS = 100;
+// A window short enough that the Fleet's list is taller than its scroller, in CSS pixels; and how many rows, at
+// the least, K must have brought into view from above under a heading that stays.
+const SHORT_WINDOW_PX = 480;
+const BROUGHT_LEAST = 2;
 
 // What only the fleet's reads can bring a page: the titles of sessions that
 // ask nothing and have no chat, so that the stream never carries them, three
@@ -561,6 +567,83 @@ test("backInOneColumnReturnsToTheRowJohnOpened", async ({ page }, info) => {
   expect(await scrollTop(), "how far the list stands from its top after Back from the pane and the detail").toBeGreaterThan(0);
   // One opening of a pane, by the test's one page: hera served every read of it that was answered.
   expect(seen.statuses.filter((status) => status !== 200), "the reads of a pane that hera did not serve").toEqual([]);
+});
+
+// The list's selected row against the heading of its own section, at one moment: what the row opens; how far the
+// list's scroller is scrolled; where the row's box begins and where its section's heading ends, in the window,
+// which for a host's heading is where its row of the table ends, the rule under its cell with it, since that row
+// is what stays; whether the heading stands at the scroller's top, where it stays while its section is under it;
+// and whether a press a pixel under the row's top edge, at the row's middle, reaches the row. Null while no row
+// under a heading is selected.
+interface Selected { row: string; scrolled: number; top: number; headFoot: number; headStays: boolean; reached: boolean }
+function selectedStands(page: Page): Promise<Selected | null> {
+  return page.evaluate(() => {
+    const row = document.querySelector('[data-testid="fleet"] tr[data-row][data-selected="true"]');
+    const scroller = row?.closest(".scroll") ?? null, title = row?.closest('[data-testid="fleet-section"]')?.querySelector('[data-testid="fleet-section-title"]') ?? null;
+    if (row === null || scroller === null || title === null) return null;
+    const head = title.closest("tr") ?? title;
+    const box = row.getBoundingClientRect(), over = head.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + 1);
+    return {
+      row: row.getAttribute("data-row") ?? "", scrolled: scroller.scrollTop, top: box.top, headFoot: over.bottom,
+      headStays: Math.abs(over.top - scroller.getBoundingClientRect().top) < 1, reached: hit !== null && row.contains(hit),
+    };
+  });
+}
+
+// A row that K brings into view from above stands clear of its section's heading (the parity pass, Task 18; W4's
+// record). A section's heading stays at the top of the list's scroller while its section is under it, and a row
+// brought into view was brought flush with the scroller's top, under that heading: the keys counted it as seen,
+// and Return, C or P then acted on a row whose first line John could not read. The scroller brings a row to
+// under the heading's height now. In a window so short that the list is taller than its scroller: the list's last
+// row is given the focus, which selects it and brings the list to its end; then K, a row at a time, to the
+// list's first row, and every row that was brought into view from above while its section's heading stayed at
+// the scroller's top stands clear of that heading. And a section that the sidebar's entry brings to the top
+// stands at the very top still.
+test("aRowBroughtIntoViewFromAboveIsClearOfItsSectionHead", async ({ page }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  await openFleet(page);
+  const rows = page.locator('[data-testid="fleet"] tr[data-row]');
+  await expect(rows.first()).toBeVisible();
+  const size = page.viewportSize();
+  if (size === null) throw new Error("the window has no size");
+  await page.setViewportSize({ width: size.width, height: SHORT_WINDOW_PX });
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(SHORT_WINDOW_PX);
+  // The rows the keys move over, top to bottom, each by what it opens: a row that the list draws twice is one row to the keys, at its first place.
+  const order = await rows.evaluateAll((all) => [...new Set(all.map((row) => row.getAttribute("data-row") ?? ""))]);
+  await rows.last().locator("button").first().focus();
+  await expect(rows.last()).toHaveAttribute("data-selected", "true");
+  const last = await selectedStands(page);
+  if (last === null) throw new Error("no row under a heading is selected");
+  expect(last.scrolled, "how far the list stands from its top with its last row selected").toBeGreaterThan(0);
+  const brought: Selected[] = [];
+  for (let place = order.indexOf(last.row); place > 0; place -= 1) {
+    const before = await selectedStands(page);
+    if (before === null) throw new Error("no row under a heading is selected");
+    await page.keyboard.press("k");
+    await expect.poll(async () => (await selectedStands(page))?.row, "the row K selects after " + before.row).toBe(order[place - 1]);
+    const now = await selectedStands(page);
+    if (now !== null && now.scrolled < before.scrolled && now.headStays) brought.push(now);
+  }
+  const said = "of " + JSON.stringify(brought);
+  expect(brought.length, "the rows K brought into view from above under a heading that stays, " + said).toBeGreaterThanOrEqual(BROUGHT_LEAST);
+  for (const one of brought) {
+    expect(one.top, "where the row of " + one.row + " begins, against its section's heading's foot, " + said).toBeGreaterThanOrEqual(one.headFoot);
+    expect(one.reached, "a press at the top of the row of " + one.row + " reaches it, " + said).toBe(true);
+  }
+
+  // The room a row is brought clear of is none of a section's: a section that the sidebar's entry brings to the
+  // top stands at the scroller's very top, as it did, its own heading being what stays there.
+  const topics = page.locator('[data-testid="fleet-section"][data-section="topics"]').getByTestId("fleet-section-title");
+  await page.getByTestId("fleet-nav-topics").click();
+  await expect(topics).toBeFocused();
+  const stands = await topics.evaluate((head) => {
+    const scroller = head.closest(".scroll");
+    if (scroller === null) throw new Error("the list has no scroller");
+    return { head: head.getBoundingClientRect().top, top: scroller.getBoundingClientRect().top, scrolled: scroller.scrollTop, most: scroller.scrollHeight - scroller.clientHeight };
+  });
+  expect(stands.scrolled, "the list can be brought as far as its section of topics, of " + JSON.stringify(stands)).toBeLessThan(stands.most);
+  expect(stands.scrolled, "the list moved to its section of topics, of " + JSON.stringify(stands)).toBeGreaterThan(0);
+  expect(Math.abs(stands.head - stands.top), "how far the section's heading stands from the scroller's top, of " + JSON.stringify(stands)).toBeLessThan(1);
 });
 
 test("theDashboardMeetsSectionEightsRulesForControlsAndGrey", async ({ page }) => {

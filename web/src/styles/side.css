@@ -162,6 +162,22 @@
   z-index: var(--z-sticky);
 }
 
+/* What is brought into view in the list's scroller, which brings a row
+   clear of the heading that stays at its top (base.css, .col--list >
+   .scroll--last). A section that the sidebar's entry brings to the top
+   (FleetNav.tsx) stands at the very top, as it did: its own heading is what
+   stays there, so the room a row is brought clear of is taken off again,
+   by the same measure. And a row of a table is brought a pixel further: a
+   host's heading stays as its row, whose cell has under it the rule that
+   the table draws under every cell from 700. */
+.fleet [data-section] {
+  scroll-margin-top: calc(-1 * (2 * var(--s-3) + 1.3 * var(--fs-2) + 1px));
+}
+
+.fleet-table tr[data-row] {
+  scroll-margin-top: 1px;
+}
+
 /* A grey row is grey whole. The table mutes the words of a grey row's cells
    (base.css); a row's control, its name and its lines say their own colours,
    and here take their cell's instead, as a grey last line's does its own

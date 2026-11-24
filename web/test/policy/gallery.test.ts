@@ -212,7 +212,7 @@ describe("the gallery's states", () => {
     const ids = (component: string): string[] => STATES.filter((s) => s.component === component).map((s) => s.id);
     expect(ids("sheet")).toEqual(["sheet-foot", "sheet-with-actions", "sheet-long"]);
     expect(ids("notice")).toEqual(["notice-neutral", "notice-success", "notice-warning", "notice-six-lines"]);
-    expect(ids("strip")).toEqual(["strip-undoable", "strip-success", "strip-warning", "strip-empty"]);
+    expect(ids("strip")).toEqual(["strip-undoable", "strip-success", "strip-warning", "strip-empty", "strip-holding"]);
     expect(ids("panel")).toEqual(["panel-two-options", "panel-three-options", "panel-risky", "panel-option-with-reason", "panel-offline", "panel-proposal-reserved"]);
     expect(ids("replies")).toEqual(["replies-row", "replies-empty"]);
   });
@@ -301,7 +301,9 @@ describe("the gallery's states", () => {
       const outcome = strip("strip-" + tone);
       expect([outcome.props["data-tone"], outcome.props["data-undoable"], classes(outcome), textOf(outcome).length > 0], tone).toEqual([tone, undefined, ["strip-line"], true]);
     }
-    expect(strip("strip-empty").children).toEqual([]);
+    expect([strip("strip-empty").props["data-holding"], strip("strip-empty").children]).toEqual([undefined, []]);
+    // Its place held for the settle time after its Undo went (the parity pass, Task 18): empty, and it says so, by which the sheet gives it its box.
+    expect([strip("strip-holding").props["data-holding"], strip("strip-holding").children]).toEqual(["true", []]);
 
     // The panel. Each state is one panel, whose parts stand in the one order:
     // the question, the command, the default line, the step, the proposal slot, the options.

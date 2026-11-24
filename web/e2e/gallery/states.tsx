@@ -312,10 +312,11 @@ const STRIP_OUTCOMES = { success: "\u2713 Recorded", warning: "Item changed: loo
 // The undo strip: in the page from the start, a status that is read out when
 // it changes, and empty while there is nothing. `line` is what it says;
 // while its write is held it has the Undo button at its end and, under them,
-// the bar of the hold, at `held` of its length.
-function strip(tone: Tone, line: string | null, held?: number): VNode {
+// the bar of the hold, at `held` of its length. With `holding`, its place is
+// held for the settle time after its Undo went: it keeps its box.
+function strip(tone: Tone, line: string | null, held?: number, holding: boolean = false): VNode {
   return (
-    <div class="strip" role="status" aria-live="polite" data-tone={tone} data-undoable={held === undefined ? undefined : "true"}>
+    <div class="strip" role="status" aria-live="polite" data-tone={tone} data-undoable={held === undefined ? undefined : "true"} data-holding={holding ? "true" : undefined}>
       {line !== null && <p class="strip-line">{line}</p>}
       {held !== undefined && <Button icon="undo">Undo</Button>}
       {held !== undefined && <progress value={held} max={1} />}
@@ -914,6 +915,7 @@ export const STATES: readonly GalleryState[] = [
   { id: "strip-success", component: "strip", render: () => strip("success", STRIP_OUTCOMES.success) },
   { id: "strip-warning", component: "strip", render: () => strip("warning", STRIP_OUTCOMES.warning) },
   { id: "strip-empty", component: "strip", render: () => strip("neutral", null) },
+  { id: "strip-holding", component: "strip", render: () => strip("neutral", null, undefined, true) },
 
   {
     id: "panel-two-options", component: "panel", render: () => (

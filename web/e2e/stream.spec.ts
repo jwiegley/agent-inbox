@@ -13,6 +13,10 @@
 // More (web/README.md, "The waits a spec respects"). And that nothing over
 // the list moves a row under a finger or a pointer (the ruling Q25): the
 // undo strip's coming, its changes and its going, and the notice line's.
+// And what the parity pass's Task 18 owed: a press aimed at the strip's Undo
+// as the hold ends, and a press on the notice where it stands over a row,
+// each of which reaches no row; and a row that K brings into view from
+// above, which stands clear of its run's heading.
 //
 // The run has one fleet, which the four projects use one after another, and
 // a question that one test answered stays answered. So each test that needs
@@ -23,12 +27,13 @@ import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { TOO_MANY_LINE } from "./support/fleetPage";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass, LIST_SETTLE_MS, live, member, middleOf,
-  open, openItem, openStream, option, pressAtRest, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, setVisibility, stopClock, takeSelectReports,
-  waitedOut, watch, WRITE_WAIT_MS,
+  alter, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, HAND_MS, HOLD_S, holdPointer, itemWrites, letPass, LIST_SETTLE_MS, live, longStream, member,
+  middleOf, open, openItem, openStream, option, pressAtRest, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, stopClock,
+  takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
 // In the page: every state of the row of the item `id` from now on, in
@@ -1238,6 +1243,339 @@ test("theNoticeLineMovesNoRowAsItComesAndGoes", async ({ page, guard }) => {
     // being at its top, where the Filter's row is under it: what a press under the notice reaches is held by no case.
     expect(moved(plain.rows, state.rows), about + ", its rows").toEqual([]);
   });
+});
+
+// How many rows the long list of a test is given (support/page.ts, longStream), and how many of them, one after
+// another, K must have brought into view from above before the case of the section heads is content.
+const LONG_ROWS = 30;
+const BROUGHT = 3;
+// The id of an item of the long list (support/page.ts, longStream).
+const LONG_ROW = /^page:0{16}[0-9a-f]{16}$/;
+// How far above a row's foot a test taps the row, in CSS pixels: under the row's own buttons, which lie over the end of its head.
+const ROW_FOOT_PX = 6;
+// The reason of a refusal of the test's own (C0.6), longer than the four lines a notice shows on a phone: the
+// notice of it is taller than a run's heading by more than a finger's reach.
+const TALL_LINE = "Too many requests: wait 30 s. The fixture's own refusal goes on from here for as long as the four lines of a notice are, "
+  + "and then for a little longer, so that the notice over the list stands taller than a run's heading, and a row of the list stands under it alone.";
+// How far inside the notice, at the least, the tap that must be the notice's is made, in CSS pixels: WebKit gave a
+// tap that far inside no click at all, where one a pixel and a half inside went to the control nearest the finger.
+// And how far inside the notice's lower edge the tap of that finding is made.
+const REACH_PX = 16;
+const EDGE_PX = 1.5;
+// The stream's route, and an item's, under its tag.
+const STREAM_URL = /\/stream$/;
+const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
+// For how many steps of FRAMES_MS a test moves the stopped clock towards the end of a hold of HOLD_S: the hold's
+// length, the second by which the stopped clock stands ahead of hera's, and the session's tick, a second, that ends it.
+const HOLD_STEPS = (HOLD_S + 3) * 1_000 / FRAMES_MS;
+
+// What the strip's place holds at one moment: what `data-holding` says of the strip, null for no word; whether it
+// holds a line; and what a press at the point `at` of the window would reach, `strip` for the strip or a part of
+// it, the id of the item whose row it is, or `other`.
+interface Place { holding: string | null; line: boolean; reached: string }
+function placeAt(page: Page, at: { x: number; y: number }): Promise<Place> {
+  return page.evaluate((point) => {
+    const strip = document.querySelector('[data-testid="strip"]'), hit = document.elementFromPoint(point.x, point.y);
+    const row = hit?.closest('[data-testid="row"][data-item]') ?? null;
+    return {
+      holding: strip?.getAttribute("data-holding") ?? null, line: (strip?.querySelector('[data-testid="strip-line"]') ?? null) !== null,
+      reached: hit !== null && strip?.contains(hit) === true ? "strip" : row?.getAttribute("data-item") ?? "other",
+    };
+  }, at);
+}
+
+// The row of the list whose box holds the point `at` of the window, whatever is laid over it there: its item's id, null where none does.
+function rowUnder(page: Page, at: { x: number; y: number }): Promise<string | null> {
+  return page.getByTestId("row").evaluateAll((rows, point) => rows.find((row) => {
+    const box = row.getBoundingClientRect();
+    return point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom;
+  })?.getAttribute("data-item") ?? null, at);
+}
+
+// In the page, from now on: what took each press, in order, as `<event>@<what>`, for a pointer or a finger coming
+// down and for a click: the test id of what the event landed on or in, after the id of the item whose row that
+// stands in, where it stands in one, and before what `data-action` says of it, where it is one of a row's own
+// buttons. The function given back takes what was noted so far out of the list.
+async function notePresses(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const taken: string[] = [];
+    Reflect.set(window, "e2ePressesTaken", taken);
+    for (const type of ["pointerdown", "touchstart", "mousedown", "click"]) window.addEventListener(type, (event) => {
+      const on = event.target instanceof Element ? event.target.closest("[data-testid]") : null;
+      const row = on?.closest('[data-testid="row"][data-item]')?.getAttribute("data-item") ?? null, action = on?.getAttribute("data-action") ?? null;
+      taken.push(type + "@" + (row === null ? "" : row + "/") + (on?.getAttribute("data-testid") ?? "nothing") + (action === null ? "" : "/" + action));
+    }, true);
+  });
+  return () => page.evaluate(() => {
+    const kept: unknown = Reflect.get(window, "e2ePressesTaken");
+    return Array.isArray(kept) ? kept.splice(0).map(String) : [];
+  });
+}
+
+// A press aimed at the strip's Undo as the hold ends reaches no row (the parity pass, Task 18; the first of the
+// plan's failure modes). On a phone the strip is laid over the foot of the list, and its Undo goes by the page's
+// clock or by hera's word, never by John's hand: the strip emptied, an empty strip has no box, and a press that
+// came a moment late landed on the row under it, and opened it; a second one could then land on an option. The
+// place is the strip's for SETTLE_MS longer: the strip keeps its box and takes the press. The list is long, so
+// that rows stand under the strip at the pane's foot, and a declared poll at its head is answered by a swipe; the
+// stopped clock is moved to the hold's end; a tap at the Undo's point lands on the strip, writes nothing and opens
+// no row; and once the place is free, and the outcome has come and gone, a tap at the same point opens the row
+// that stands there. The list is moved first until that row stands under the Undo with its foot: a row's own
+// buttons lie unseen over the end of its head, and Chromium shows them once the row has the focus, so that a tap
+// there lands between the row's control and a button, and opens nothing (gallery.spec.ts).
+test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: the strip is laid over the list's foot");
+  test.setTimeout(STILLNESS_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("ends"));
+  const end = await longStream(page, LONG_ROWS);
+  try {
+    const typed = typedIn("dev-prose");
+    // A routine poll of the test's own, with an option that a full swipe commits.
+    const asked = "ask:" + declare("dev-prose", ["--ask", "Keep the fixture press off the rows?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
+    scan();
+    await openStream(page, HOLD_S);
+    const rows = page.getByTestId("row"), answered = rowOf(page, asked);
+    await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    await expect(answered).toBeVisible({ timeout: ROW_WAIT_MS });
+    const strip = page.getByTestId("strip"), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo"), item = page.getByTestId("item");
+
+    // The page's clock stands, every row having stood at its place for the list's settle time, and the poll is answered by a full swipe.
+    await stopClock(page);
+    await letPass(page, LIST_SETTLE_MS);
+    const lift = await swipe(answered, 40, Math.ceil(((await answered.boundingBox())?.width ?? 0) * 0.6) + 8);
+    await expect(answered.getByTestId("swipe-label")).toBeVisible();
+    await lift();
+    await expect(answered).toHaveCount(0);
+    // The strip stands with its Undo and the bar of its hold, hera having taken the answer; and under the Undo's
+    // middle stands a row of the long list, which a press there does not reach while the Undo does.
+    await expect(undo).toBeVisible();
+    await expect(strip.locator("progress")).toBeVisible({ timeout: WRITE_WAIT_MS });
+    const at = await middleOf(undo), under = (await rowUnder(page, at)) ?? "";
+    expect(under, "the row under the strip's Undo is one of the long list's").toMatch(LONG_ROW);
+    await rowOf(page, under).evaluate((row, point) => {
+      const scroller = row.closest(".scroll");
+      if (scroller === null) throw new Error("the list has no scroller");
+      scroller.scrollTop += row.getBoundingClientRect().bottom - point.foot - point.y;
+    }, { y: at.y, foot: ROW_FOOT_PX });
+    expect(await rowUnder(page, at), "the row under the strip's Undo, the list moved").toBe(under);
+    expect(await buttonAt(rowOf(page, under), at), "the row's own button under the strip's Undo").toBeNull();
+    expect(await placeAt(page, at), "the strip with its Undo").toEqual({ holding: null, line: true, reached: "strip" });
+
+    // The hold ends: the clock is moved, a tenth of a second at a time, until the Undo has gone, by the page's own
+    // tick or, where the machine was slow, by hera's word. Whichever ended it, less than SETTLE_MS of the page's
+    // clock have passed since: a step at the most.
+    const taken = await notePresses(page);
+    for (let step = 0; step < HOLD_STEPS && (await undo.count()) > 0; step += 1) await letPass(page, FRAMES_MS);
+    await expect(undo).toHaveCount(0);
+    // A tap at the Undo's point; then the time in which the page takes it, which is the machine's and none of
+    // the page's clock, and the frames in which an opened item would show: the page is at the stream, no item's
+    // screen stands, nothing was written but the one answer, the strip took the tap, and the place is the
+    // strip's still, which the tap came inside the time of.
+    await page.touchscreen.tap(at.x, at.y);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await letPass(page, FRAMES_MS);
+    await expect(page, "a tap at the Undo's point as the hold ended opened a row").toHaveURL(STREAM_URL);
+    await expect(item).toHaveCount(0);
+    expect(itemWrites(seen), "a tap at the Undo's point as the hold ended").toEqual([write(asked, "answer")]);
+    const inside = await taken();
+    expect(inside.length, "the page took the tap").toBeGreaterThan(0);
+    expect(inside.filter((one) => !one.endsWith("@strip")), "what took the tap besides the strip, of " + JSON.stringify(inside)).toEqual([]);
+    expect(await placeAt(page, at), "the strip's place inside its settle time").toEqual(expect.objectContaining({ holding: "true", reached: "strip" }));
+
+    // The settle time has had its rest: the place says so no longer, and where the strip holds no line, the
+    // outcome not having come yet, a press at the point reaches the row.
+    await letPass(page, SETTLE_MS);
+    const free = await placeAt(page, at);
+    expect(free.holding, "the strip's place after its settle time").toBeNull();
+    if (!free.line) expect(free.reached, "what a press at the Undo's point reaches after the settle time").toBe(under);
+    // The outcome comes, by hera's word, and goes, which holds nothing: a line with no Undo leaves nothing a
+    // press was aimed at. A tap at the same point then opens the row under it, and writes nothing.
+    await expect(line).toBeVisible({ timeout: RECORDED_WAIT_MS });
+    await untilTheStripIsEmpty(page);
+    expect(await placeAt(page, at), "the strip's place once the outcome has gone").toEqual({ holding: null, line: false, reached: under });
+    await page.touchscreen.tap(at.x, at.y);
+    await expect(page, "a tap at the same point once the place is free").toHaveURL(ITEM_URL);
+    await letPass(page, FRAMES_MS);
+    await expect(item).toHaveAttribute("data-item", under);
+    expect(itemWrites(seen)).toEqual([write(asked, "answer")]);
+    expect(seen.bodies("POST", write(asked, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "swipe" })]);
+    await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+
+    // The poll's session takes its one answer in its pane.
+    await page.clock.resume();
+    await typedOnce("dev-prose", typed, KEPT);
+  } finally {
+    await end();
+  }
+});
+
+// A press on the notice line where it stands over a row reaches neither the row nor a button of it (the ruling
+// Q25; the parity pass, Task 18). The notice is laid over the top of the list's scroller and takes the pointer by
+// its sheet, which no case staged: with the list at its top the Filter's row is under it. Here the list is long
+// and scrolled until a row stands at the scroller's top, under the notice. A run's heading stays at the
+// scroller's top too, over the row and under the notice, and a notice of one line is the taller by three pixels:
+// so the notice is a link's that hera refuses for its rate, in the test's own words, long enough for the four
+// lines a notice shows, and the tap is made in the middle of what it covers of the row beyond the heading, where
+// the notice alone stands over the row and a notice that took no pointer would let the tap through. The refusal
+// waits until the page's clock stands, so that the line stands for as long as the test needs.
+//
+// And a finding of this case, measured at its end and held only to what holds in both engines: a tap a pixel and
+// a half inside the notice's lower edge. Chromium gives its click to the notice. WebKit, as Playwright builds
+// it, gives a tap's click to the control nearest the finger where what the finger is on is no control, a control
+// under the notice among them, and so opens the row; a tap sixteen pixels inside the notice makes no click at
+// all there. No button of a row takes either tap, and nothing is written.
+test("aPressOnTheNoticeReachesNoRow", async ({ fresh, guard }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
+  test.setTimeout(STILLNESS_TEST_MS);
+  // The clock is the test's own from before the first page of the profile.
+  await fresh.clock.install();
+  const seen = watch(fresh);
+  const { page } = await pairIn(fresh, uniqueName("notice"));
+  const end = await longStream(page, LONG_ROWS);
+  const byTag = (url: URL): boolean => url.pathname === "/v1/items" && url.searchParams.has("tag");
+  try {
+    await openStream(page);
+    const rows = page.getByTestId("row"), notice = page.getByTestId("list").getByTestId("stream-line");
+    await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    // The link: the refusal of its tag's read, in hera's own form (C0.6), waits until the clock stands. A wait of
+    // 30 s is past the few seconds after which the page would ask once more, so the one refusal is the link's end.
+    let letGo: () => void = () => undefined;
+    const heldBack = new Promise<void>((resolve) => { letGo = resolve; });
+    await page.route(byTag, async (route) => {
+      await heldBack;
+      await route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: { code: "rate_limited", reason: TALL_LINE, args: {}, retry_after_s: 30 } }) });
+    });
+    await paced(page);
+    await page.goto("/item/" + NO_SUCH_TAG);
+    await live(page);
+    await stopClock(page);
+    letGo();
+    await expect(notice).toHaveText(TALL_LINE, { timeout: LIVE_WAIT_MS });
+    await expect(page).toHaveURL(STREAM_URL);
+    await letPass(page, FRAMES_MS);
+    await expect.poll(() => rows.count(), { message: "the rows of the long list under the notice", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    // The refusal is the test's own doing.
+    await expect.poll(() => guard.console, "the browser's line for the refusal").toContain(TOO_MANY_LINE);
+    expect(takeLines(guard, TOO_MANY_LINE)).toBe(1);
+
+    // A row from the middle of the list is brought to the top of the scroller, under the notice.
+    const under = rows.nth(Math.floor(LONG_ROWS / 2)), underId = (await under.getAttribute("data-item")) ?? "";
+    const stood = await under.evaluate((row) => {
+      const scroller = row.closest(".scroll"), head = row.closest(".stream-run")?.querySelector(".run-head") ?? null;
+      const over = document.querySelector('[data-testid="list"] [data-testid="stream-line"]');
+      if (scroller === null || head === null || over === null) throw new Error("the list is not drawn");
+      scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      const box = row.getBoundingClientRect(), noticeBox = over.getBoundingClientRect();
+      return {
+        row: { top: box.top, bottom: box.bottom }, head: head.getBoundingClientRect().bottom,
+        notice: { top: noticeBox.top, bottom: noticeBox.bottom, middle: noticeBox.left + noticeBox.width / 2 },
+      };
+    });
+    const said = "of " + JSON.stringify(stood);
+    // What the notice covers of the row beyond the run's heading, and the middle of it: a finger's reach inside the notice.
+    const top = Math.max(stood.row.top, stood.head, stood.notice.top), bottom = Math.min(stood.row.bottom, stood.notice.bottom);
+    const at = { x: stood.notice.middle, y: (top + bottom) / 2 };
+    expect(Math.min(at.y - stood.notice.top, stood.notice.bottom - at.y), "how far inside the notice the tap is made, beyond the run's heading, " + said).toBeGreaterThanOrEqual(REACH_PX);
+    expect(await rowUnder(page, at), "the row under the notice, " + said).toBe(underId);
+    const standsAt = (point: { x: number; y: number }): Promise<string | null> =>
+      page.evaluate((one) => document.elementFromPoint(one.x, one.y)?.closest("[data-testid]")?.getAttribute("data-testid") ?? null, point);
+    expect(await standsAt(at), "what stands at the point of the tap, " + said).toBe("stream-line");
+
+    // The tap; then the time in which the page takes it, which is the machine's and none of the page's clock, and
+    // the frames in which an opened item would show: the notice took it, no row and no button of one; the page is
+    // at the stream, no item's screen stands, nothing was written, and no item was read whole.
+    const reads = seen.paths("GET").filter((path) => path.startsWith("/v1/items/")).length, taken = await notePresses(page);
+    await page.touchscreen.tap(at.x, at.y);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await letPass(page, FRAMES_MS);
+    const landed = await taken();
+    expect(landed.length, "the page took the tap").toBeGreaterThan(0);
+    expect(landed.filter((one) => !one.endsWith("@stream-line")), "what took the tap besides the notice, of " + JSON.stringify(landed) + ", " + said).toEqual([]);
+    await expect(page, "a tap on the notice over a row opened the row").toHaveURL(STREAM_URL);
+    await expect(page.getByTestId("item")).toHaveCount(0);
+    await expect(notice).toHaveText(TALL_LINE);
+    expect(itemWrites(seen), "a tap on the notice over a row").toEqual([]);
+    expect(seen.paths("GET").filter((path) => path.startsWith("/v1/items/")).length, "the items read whole after the tap").toBe(reads);
+
+    // The finding: a tap at the notice's lower edge, still on the notice and over the row. Where its click landed
+    // is measured, and what holds in both engines is held: no button of a row took it, and nothing was written.
+    const edge = { x: at.x, y: bottom - EDGE_PX };
+    expect([await standsAt(edge), await rowUnder(page, edge)], "what stands at the notice's lower edge, and the row under it, " + said).toEqual(["stream-line", underId]);
+    await page.touchscreen.tap(edge.x, edge.y);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await letPass(page, FRAMES_MS);
+    const atTheEdge = await taken(), opened = ITEM_URL.test(page.url());
+    info.annotations.push({ type: "measured", description: "a tap " + String(EDGE_PX) + " px inside the notice's lower edge: " + JSON.stringify(atTheEdge)
+      + (opened ? "; it opened the row under the notice" : "; it opened nothing") });
+    expect(atTheEdge.filter((one) => one.includes("-action")), "the buttons of a row that took the tap at the notice's edge, of " + JSON.stringify(atTheEdge)).toEqual([]);
+    expect(itemWrites(seen), "a tap at the notice's lower edge").toEqual([]);
+
+    // The clock runs again.
+    await page.clock.resume();
+  } finally {
+    await page.unroute(byTag);
+    await end();
+  }
+});
+
+// The list's selected row against the heading of its own run, at one moment: the row's item; how far the list's
+// scroller is scrolled; where the row's box begins and where its run's heading ends, in the window; whether that
+// heading stands at the scroller's top, where it stays while its run is under it; and whether a press a pixel
+// under the row's top edge reaches the row. Null while no row of a run is selected.
+interface Selected { item: string; scrolled: number; top: number; headFoot: number; headStays: boolean; reached: boolean }
+function selectedStands(page: Page): Promise<Selected | null> {
+  return page.evaluate(() => {
+    const row = document.querySelector('[data-testid="stream"] [data-testid="row"][data-selected="true"]');
+    const scroller = row?.closest(".scroll") ?? null, head = row?.closest(".stream-run")?.querySelector(".run-head") ?? null;
+    if (row === null || scroller === null || head === null) return null;
+    const box = row.getBoundingClientRect(), over = head.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + 1);
+    return {
+      item: row.getAttribute("data-item") ?? "", scrolled: scroller.scrollTop, top: box.top, headFoot: over.bottom,
+      headStays: Math.abs(over.top - scroller.getBoundingClientRect().top) < 1, reached: hit !== null && row.contains(hit),
+    };
+  });
+}
+
+// A row that K brings into view from above stands clear of its run's heading (the parity pass, Task 18; W4's
+// record for the Fleet, as parked for the stream). A run's heading stays at the top of the list's scroller while
+// its run is under it, and a row brought into view was brought flush with the scroller's top, under that heading:
+// the keys counted it as seen, and a digit then answered a row whose first line John could not read. The scroller
+// brings a row to under the heading's height now. A long list, its last row given the focus, which selects it and
+// brings the list to its end; then K, a row at a time, until three rows in turn were brought into view from above.
+test("aRowBroughtIntoViewFromAboveIsClearOfItsSectionHead", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  test.setTimeout(STILLNESS_TEST_MS);
+  const { page } = await pairIn(fresh, uniqueName("clear"));
+  const end = await longStream(page, LONG_ROWS);
+  try {
+    await openStream(page);
+    const rows = page.getByTestId("row");
+    await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
+    await rows.last().getByTestId("row-open").focus();
+    await expect(rows.last()).toHaveAttribute("data-selected", "true");
+    expect((await selectedStands(page))?.scrolled ?? 0, "how far the list stands from its top with its last row selected").toBeGreaterThan(0);
+    const brought: Selected[] = [];
+    for (let press = 0; press < LONG_ROWS && brought.length < BROUGHT; press += 1) {
+      const before = await selectedStands(page);
+      if (before === null) throw new Error("no row of the list is selected");
+      await page.keyboard.press("k");
+      await expect.poll(async () => (await selectedStands(page))?.item ?? before.item, "the row K selects after " + before.item).not.toBe(before.item);
+      const now = await selectedStands(page);
+      if (now !== null && now.scrolled < before.scrolled) brought.push(now);
+    }
+    const said = "of " + JSON.stringify(brought);
+    expect(brought.length, "the rows K brought into view from above, " + said).toBe(BROUGHT);
+    for (const one of brought) {
+      expect(one.headStays, "the run's heading stays at the scroller's top over " + one.item + ", " + said).toBe(true);
+      expect(one.top, "where the row of " + one.item + " begins, against its run's heading's foot, " + said).toBeGreaterThanOrEqual(one.headFoot);
+      expect(one.reached, "a press at the top of the row of " + one.item + " reaches it, " + said).toBe(true);
+    }
+  } finally {
+    await end();
+  }
 });
 
 // On a phone the second press is a second swipe (the rulings Q8, Q8b and Q26; the closing review's n1 and n6). The

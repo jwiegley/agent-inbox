@@ -14,8 +14,9 @@
 // "\u00B7", the check mark "\u2713".
 import { describe, expect, it } from "vitest";
 import { holdMs } from "../../../src/core/item/hold";
-import { OUTCOME_MS, offersUndoOfHold, stripLine, withoutUndo } from "../../../src/core/item/strip";
-import type { Strip } from "../../../src/core/item/strip";
+import { FREE_PLACE, OUTCOME_MS, offersUndoOfHold, stripHeldMs, stripHolds, stripLine, stripPlace, withoutUndo } from "../../../src/core/item/strip";
+import type { Strip, StripPlace } from "../../../src/core/item/strip";
+import { SETTLE_MS } from "../../../src/core/settle";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
 import { T0 } from "../../support/keys";
 
@@ -119,5 +120,74 @@ describe("the hold and the strip, beyond the Swift's tests", () => {
     expect(offersUndoOfHold({ ...held, holdId: null }, null)).toBe(false);
     expect(offersUndoOfHold({ ...held, undoable: false, tone: "success" }, "h1")).toBe(false);
     expect(offersUndoOfHold(held, "h1")).toBe(true);
+  });
+});
+
+// The strip's place (the parity pass, Task 18). Where the strip is laid over
+// a list's foot, a press aimed at its Undo as the hold ends fell through to
+// the row under it: the strip had emptied, and an empty strip has no box.
+// The place is the strip's for a settle time longer, by the page's clock.
+describe("the strip's place after its Undo went", () => {
+  // A write held for 3 s from T0, its outcome, and when the hold ended.
+  const HELD: Strip = { ...strip("Answered 1 \u00B7 ares-pipeline \u00B7 Undo", true), untilMs: T0 + 3_000, holdId: "h1" };
+  const OUTCOME: Strip = { ...strip("\u2713 Recorded", false), tone: "success", untilMs: T0 + 5_000 };
+  const ENDED = T0 + 3_000;
+  // The place after each of `drawings`, a strip and the clock at its drawing, from a place that never held a strip.
+  const after = (...drawings: readonly (readonly [Strip | null, number])[]): StripPlace =>
+    drawings.reduce((place, [drawn, nowMs]) => stripPlace(place, drawn, nowMs), FREE_PLACE);
+  // Whether the place holds at each of `afterMs`, counted from the hold's end.
+  const holds = (place: StripPlace, ...afterMs: readonly number[]): boolean[] => afterMs.map((ms) => stripHolds(place, ENDED + ms));
+
+  it("theStripsPlaceTakesThePointerForASettleTimeAfterItsUndoWent", () => {
+    expect(SETTLE_MS).toBe(300);
+    // With no strip yet, and while the strip offers its Undo, the place holds nothing of its own: the strip has its box.
+    expect([stripHolds(FREE_PLACE, T0), stripHolds(after([null, T0]), T0), ...holds(after([HELD, T0]), -3_000, -1, 0, 299, 300)]).toEqual([false, false, false, false, false, false, false]);
+    // The hold ended and the strip emptied: the place is held from that drawing on, for the settle time.
+    const emptied = after([HELD, T0], [null, ENDED]);
+    expect(emptied).toEqual({ undoable: false, leftAtMs: ENDED });
+    expect(holds(emptied, 0, 1, 150, 299)).toEqual([true, true, true, true]);
+    expect([stripHeldMs(emptied, ENDED), stripHeldMs(emptied, ENDED + 1), stripHeldMs(emptied, ENDED + 299)]).toEqual([300, 299, 1]);
+    // The Undo went and a line took its place, an outcome or a refusal: held as well, the line's box being shorter than the Undo's.
+    const answered = after([HELD, T0], [OUTCOME, ENDED]);
+    expect([answered.leftAtMs, ...holds(answered, 0, 299)]).toEqual([ENDED, true, true]);
+    // A drawing that changes nothing begins nothing anew, and hands back the place it was given.
+    expect(stripPlace(emptied, null, ENDED + 100)).toBe(emptied);
+    expect(stripPlace(answered, { ...OUTCOME }, ENDED + 100)).toBe(answered);
+    // What comes into the place inside the time, and what goes from it with no Undo, ends nothing of it and begins
+    // nothing anew: an outcome that comes and goes, and another write's Undo.
+    const outcomeCame = stripPlace(emptied, OUTCOME, ENDED + 100);
+    expect([outcomeCame, stripPlace(outcomeCame, null, ENDED + 200)]).toEqual([emptied, emptied]);
+    expect(holds(outcomeCame, 100, 299)).toEqual([true, true]);
+    const another = stripPlace(emptied, { ...HELD, holdId: "h2" }, ENDED + 100);
+    expect([another.leftAtMs, ...holds(another, 100, 299)]).toEqual([ENDED, true, true]);
+    // And that Undo's going begins the time anew.
+    const anotherWent = stripPlace(another, null, ENDED + 250);
+    expect([anotherWent.leftAtMs, ...holds(anotherWent, 250, 549)]).toEqual([ENDED + 250, true, true]);
+  });
+
+  it("andLetsItGoAfterIt", () => {
+    // Each way of the Undo's going, with what stands in the place after it.
+    for (const standing of [null, OUTCOME]) {
+      const place = after([HELD, T0], [standing, ENDED]);
+      expect(holds(place, 300, 301, 2_000, 60_000)).toEqual([false, false, false, false]);
+      expect([stripHeldMs(place, ENDED + 300), stripHeldMs(place, ENDED + 60_000)]).toEqual([0, 0]);
+      // A later drawing of what stands there holds nothing again, and neither does that line's own going.
+      expect(holds(stripPlace(place, standing, ENDED + 300), 300)).toEqual([false]);
+      expect(holds(stripPlace(place, null, ENDED + 2_000), 2_000)).toEqual([false]);
+    }
+    // No Undo went: a strip that came, an Undo that another write's Undo follows, a line that another line follows,
+    // a line that an Undo follows, and a line with no Undo that goes, which leaves nothing a press was aimed at.
+    expect(after([null, T0], [HELD, ENDED]).leftAtMs).toBeNull();
+    expect(after([HELD, T0], [{ ...HELD, holdId: "h2", untilMs: ENDED + 3_000 }, ENDED]).leftAtMs).toBeNull();
+    expect(after([OUTCOME, T0], [{ ...OUTCOME, text: "Item changed: look again.", tone: "warning" }, ENDED]).leftAtMs).toBeNull();
+    expect(after([OUTCOME, T0], [HELD, ENDED]).leftAtMs).toBeNull();
+    const lineWent = after([OUTCOME, T0], [null, ENDED]);
+    expect([lineWent.leftAtMs, ...holds(lineWent, 0, 1, 299)]).toEqual([null, false, false, false]);
+    // A clock that reads before the going was set back: the place holds nothing by that reading alone, and the next
+    // drawing begins the time anew from what the clock reads then, so that it never lasts longer than its time.
+    const emptied = after([HELD, T0], [null, ENDED]);
+    expect(holds(emptied, -1, -60_000)).toEqual([false, false]);
+    const setBack = stripPlace(emptied, null, ENDED - 60_000);
+    expect([setBack.leftAtMs, ...holds(setBack, -60_000, -59_701, -59_700, 0)]).toEqual([ENDED - 60_000, true, true, false, false]);
   });
 });
