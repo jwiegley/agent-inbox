@@ -378,7 +378,10 @@ describe("WireModelsContractTests.swift", () => {
                     "op": "answer", "device_id": "7c1e2b9a40d3", "answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10",
                     "message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"},
                    {"seq": 906, "body_sha256": "${hex("4", 64)}", "hash": "${hex("5", 64)}",
-                    "op": "message", "device_id": null, "answer_id": null, "message_id": "m-1046"}],
+                    "op": "message", "device_id": null, "answer_id": null, "message_id": "m-1046"},
+                   {"seq": 907, "body_sha256": "${hex("6", 64)}", "hash": "${hex("7", 64)}", "op": "read",
+                    "device_id": "7c1e2b9a40d3", "answer_id": null, "message_id": null,
+                    "write_id": "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b"}],
                  "head": 910, "more": true, "base": {"seq": 800, "hash": "${hex("3", 64)}"}},
        "roster": [${DEVICE_JSON}],
        "counts": {"unread": 5, "blocking": 3, "rest": 2, "badge": 4, "check": 1, "unreachable": {"clio": 2}},
@@ -389,10 +392,14 @@ describe("WireModelsContractTests.swift", () => {
     expect(r.health).toEqual(health());
     expect(r.audit).toEqual({
       records: [
+        // A summary names the id of a signed write that is no answer and no message (C2.4, C3.1; W7's Task 8), and null
+        // where it names none: a record whose summary lacks the key among them.
         { seq: 905, body_sha256: hex("1", 64), hash: hex("2", 64), op: "answer", device_id: "7c1e2b9a40d3",
-          answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d" },
+          answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", write_id: null },
         { seq: 906, body_sha256: hex("4", 64), hash: hex("5", 64), op: "message", device_id: null, answer_id: null,
-          message_id: "m-1046" },
+          message_id: "m-1046", write_id: null },
+        { seq: 907, body_sha256: hex("6", 64), hash: hex("7", 64), op: "read", device_id: "7c1e2b9a40d3", answer_id: null,
+          message_id: null, write_id: "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b" },
       ],
       head: 910, more: true, base: { seq: 800, hash: hex("3", 64) },
     });
@@ -638,7 +645,7 @@ function damageAudit(): AuditPage {
   return {
     records: [{ seq: 905, body_sha256: "b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6",
       hash: "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b", op: "answer", device_id: "7c1e2b9a40d3",
-      answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: null }],
+      answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: null, write_id: null }],
     head: 905, more: false, base: { seq: 0, hash: hex("0", 64) },
   };
 }

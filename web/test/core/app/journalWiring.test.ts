@@ -5,6 +5,8 @@
 // are one table, WRITES: an answer, a Reply, a held Chat, a message, a Send
 // again, and an answer and a message of the outbox as its flush sends them.
 // In each the id the journal holds is the id read off the body hera was sent.
+// The writes that are neither an answer nor a message are a second table,
+// OTHER_WRITES, fourteen calls, each under the `write_id` it names.
 //
 // Every test has an app of its own, paired as the device 7c1e2b9a40d3 over a
 // database of its own and the scripted hera (test/support/app.ts), visible
@@ -27,7 +29,9 @@ import { AnswerFlow, unsentLine } from "../../../src/core/item/answerFlow";
 import type { CallResult, FlowResult, HeldChat } from "../../../src/core/item/answerFlow";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
-import { cancelHold, markRead } from "../../../src/core/net/endpoints";
+import { approveRouter, cancelHold, chatDone, deletePushSubscription, drop, markRead, markReadBatch, more, pushTest, putPushSubscription, typeDigest,
+  undoDecision } from "../../../src/core/net/endpoints";
+import type { Endpoint } from "../../../src/core/net/endpoints";
 import { JournalError } from "../../../src/core/security/journal";
 import { openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
@@ -278,7 +282,73 @@ const WRITES: Write[] = [
   },
 ];
 
+// The writes that are no answer and no message (John's decision J54; W7's
+// Task 8; C3.1's `write_id`): each names an id of the device's making, in its
+// body or, for a DELETE, in its query, and the one door journals it as a
+// write's before it signs. Each is made by its constructor of endpoints.ts
+// and sent through the flow's own door (`call`), which is the session's
+// client: what the flows and the models that make these calls send them by.
+const STQ = "stq:nix-steward:nix-4", NOTICE = "page:0123456789abcdef0123456789abcdef";
+const DIGEST = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a", COMMIT = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d";
+const PUSH_STATE = { vapid_public_key: "k".repeat(87), subscription: null };
+interface OtherWrite {
+  name: string;
+  make: () => Endpoint<unknown>;
+  // What hera answers it with.
+  answer: { status: number; json: unknown };
+}
+const heldAs = (op: string, target: string): { status: number; json: unknown } => ({ status: 202, json: held(op, target, {}) });
+const OTHER_WRITES: OtherWrite[] = [
+  { name: "more", make: () => more(STQ, 3_000), answer: heldAs("more", STQ) },
+  { name: "drop", make: () => drop(STQ, DIGEST, 3_000), answer: heldAs("drop", STQ) },
+  { name: "notAQuestion", make: () => markRead(POLL, true, "noise", 3_000), answer: heldAs("read", POLL) },
+  { name: "markRead", make: () => markRead(POLL, true, "read", 3_000), answer: heldAs("read", POLL) },
+  { name: "markReadBatch", make: () => markReadBatch([NOTICE], 3_000), answer: heldAs("read-batch", NOTICE) },
+  { name: "markUnread", make: () => markRead(POLL, false, null, 3_000), answer: heldAs("unread", POLL) },
+  { name: "undoDecision", make: () => undoDecision("nix-steward", "D-3", 3_000), answer: heldAs("undo-decision", ARCHIVE) },
+  { name: "chatDone", make: () => chatDone(ARCHIVE, 3_000), answer: heldAs("done", ARCHIVE) },
+  { name: "typeDigest", make: () => typeDigest("nix-steward", 3_000), answer: heldAs("digest", ARCHIVE) },
+  { name: "cancelHold", make: () => cancelHold(H), answer: { status: 200, json: { hold_id: H, state: "cancelled", op: "read", target: POLL } } },
+  { name: "approveRouter", make: () => approveRouter(COMMIT), answer: { status: 200, json: { commit: COMMIT, approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 7 } } },
+  { name: "putPushSubscription", make: () => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }),
+    answer: { status: 200, json: PUSH_STATE } },
+  { name: "deletePushSubscription", make: () => deletePushSubscription(), answer: { status: 200, json: { subscription: null } } },
+  { name: "pushTest", make: () => pushTest(), answer: { status: 202, json: { queued: true } } },
+];
+
+// The id a write's request carries as its own: its body's, or its query's for a DELETE, which sends no body.
+function writeIdOf(request: SentRequest): string {
+  return request.method === "DELETE" ? String(new URLSearchParams(request.query).get("write_id")) : idUnder("write_id")(request);
+}
+
 describe("the journal in the one door (5.5, 7.8; Review Focus 3)", () => {
+  it.each(OTHER_WRITES)("anIdIsInTheJournalBeforeItsRequestLeaves: $name", async (w) => {
+    const call = w.make();
+    let arrived: { id: string; held: boolean } | null = null;
+    // The scripted answer reads the database when the request arrives.
+    b.f.on(call.method, call.path, async (request) => {
+      const id = writeIdOf(request);
+      arrived = { id, held: await app.journal.contains(id) };
+      return w.answer;
+    });
+    const before = b.f.requests.length;
+    expect((await flow.call(() => call)).type).toBe("accepted");
+    expect(b.f.requests.slice(before).map((request) => request.method + " " + request.path)).toEqual([call.method + " " + call.path]);
+    // The id hera was sent is the call's own, a write's row held it as the request arrived, and it is the one row the write left.
+    expect(arrived).toEqual({ id: call.journal?.id, held: true });
+    expect([await rowOf(call.journal!.id), await journalled()]).toEqual([{ kind: "write", at: START }, [call.journal!.id]]);
+  });
+
+  it.each(OTHER_WRITES)("aWritesIdTheJournalCouldNotKeepIsNeverSent: $name", async (w) => {
+    const journal = theJournalKeepsNothing();
+    const call = w.make();
+    b.f.on(call.method, call.path, w.answer);
+    const before = b.f.requests.length;
+    expect(await flow.call(() => call)).toEqual({ type: "unsent", cause: "journal" });
+    // The journal was asked once, of this write, and nothing left the device.
+    expect([journal.tried(), b.f.requests.slice(before), await journalled()]).toEqual([1, [], []]);
+  });
+
   it.each(WRITES)("anIdIsInTheJournalBeforeItsRequestLeaves: $name", async (w) => {
     let heldWhenItArrived: boolean | null = null;
     // The scripted answer reads the database when the request arrives.
@@ -532,8 +602,9 @@ describe("a failed call is read in one place, the journal's failure too (the pre
   });
 
   it("everyOtherReaderOfACallThatWasNeverSentShowsTheStoresLineForThatCause", async () => {
-    // The calls below sign under no id of their own, so the client asks the journal nothing for them: a client that
-    // rejected so all the same is read alike, by the one function.
+    // Of the calls below a chat opened without a hold signs under no id of its own, so the client asks the journal
+    // nothing for it; a Mark read and an Undo each name a write's id since W7's Task 8. Whichever it is, a client that
+    // rejected so is read alike, by the one function.
     const refusing = flowOver(journalFails);
     expect(await refusing.write({ type: "read" }, shown(POLL))).toEqual({ type: "refused", line: STORE });
     expect(refusing.strip.get()).toMatchObject({ text: STORE, undoable: false });

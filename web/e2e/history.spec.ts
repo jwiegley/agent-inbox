@@ -44,7 +44,7 @@ import { readEnv } from "./support/env";
 import { answerMenuInThePane, openForm, typedIn } from "./support/fleet";
 import {
   ACT_WAIT_MS, alter, dump, goOffline, goOnline, HOLD_S, letPass, member, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, stopClock, takeCutLines,
-  waitedOut, WRITE_WAIT_MS,
+  waitedOut, WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -375,7 +375,7 @@ test("markUnreadPutsTheItemBackInItsRun", async ({ fresh }, info) => {
     await expect(line).toHaveText(MARKED_UNREAD);
     await expect(undo).toBeVisible();
     await expect.poll(() => seen.responses("POST", marks).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
-    expect(seen.bodies("POST", marks)[1]).toEqual({ read: false, reason: null, hold_ms: HOLD_S * 1_000 });
+    expect(seen.bodies("POST", marks)[1]).toEqual({ read: false, reason: null, hold_ms: HOLD_S * 1_000, write_id: expect.stringMatching(WRITE_ID) });
     const hold = String(member(seen.responses("POST", marks)[1]?.json, "hold_id"));
     await undo.click();
     await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { timeout: WRITE_WAIT_MS })
@@ -518,7 +518,7 @@ test("theDecisionsUndoAsksFirstAndSendsOnlyAfterTheAnswer", async ({ fresh, guar
   await confirm.click();
   await expect.poll(() => seen.responses("POST", UNDO_PATH), { timeout: WRITE_WAIT_MS })
     .toEqual([{ status: 404, json: expect.objectContaining({ error: expect.objectContaining({ code: "unknown_decision", reason: NO_SUCH_DECISION }) }) }]);
-  expect(seen.bodies("POST", UNDO_PATH)).toEqual([{ confirmed: true, hold_ms: HOLD_S * 1_000 }]);
+  expect(seen.bodies("POST", UNDO_PATH)).toEqual([{ confirmed: true, hold_ms: HOLD_S * 1_000, write_id: expect.stringMatching(WRITE_ID) }]);
   expect(undone()).toEqual([UNDO_PATH]);
   await expect(page.getByTestId("strip-line")).toHaveText(NO_SUCH_DECISION);
   await expect(asked).toHaveCount(0);

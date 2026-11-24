@@ -47,7 +47,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -1281,7 +1281,7 @@ describe("the questions a caller lists by a source of its own", () => {
       await settle();
       await clock.advance(SETTLE_MS);
       expect(await questions.markRead(NOTICE)).toEqual({ type: "held", holdId: H });
-      expect([posts().map((r) => r.path), new TextDecoder().decode(posts()[0]!.body)]).toEqual([[READ], "{\"hold_ms\":3000,\"read\":true,\"reason\":\"read\"}"]);
+      expect([posts().map((r) => r.path), withoutWriteId(new TextDecoder().decode(posts()[0]!.body))]).toEqual([[READ], "{\"hold_ms\":3000,\"read\":true,\"reason\":\"read\"}"]);
       expect(session.flow.strip.get()).toMatchObject({ text: "Marked read \u00B7 director \u00B7 Undo", undoable: true });
     });
 

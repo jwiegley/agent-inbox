@@ -68,7 +68,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -386,7 +386,7 @@ describe("Reply, the held Chat and the other writes: the plan's own cases", () =
     f.on("POST", DIGEST, accepted(H, "digest", NIX_CHAT));
     f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
     expect(await flow.write({ type: "digest", steward: "nix-steward" }, null)).toEqual({ type: "held", holdId: H });
-    expect(f.requests.map((request) => [request.method, request.path, textOf(request)])).toEqual([["POST", DIGEST, "{\"hold_ms\":3000}"]]);
+    expect(f.requests.map((request) => [request.method, request.path, withoutWriteId(textOf(request))])).toEqual([["POST", DIGEST, "{\"hold_ms\":3000}"]]);
     expect(flow.strip.get()).toMatchObject({ text: "Digest \u00B7 nix-steward \u00B7 Undo", undoable: true, holdId: H });
     expect(await flow.undo()).toEqual({ type: "undone" });
     expect([deletes(f), flow.strip.get()]).toEqual([[holdOf(H)], null]);
@@ -406,7 +406,8 @@ describe("Reply, the held Chat and the other writes: the plan's own cases", () =
     const read = item("history-read"), READ = "/v1/items/" + read.id + "/read";
     f.on("POST", READ, refuses(409, "item_changed", "Item changed: look again."));
     expect(await flow.write({ type: "unread", item: read }, null)).toEqual({ type: "refused", line: "Item changed: look again." });
-    expect(f.requests.map((request) => [request.method, request.path, textOf(request)])).toEqual([["POST", READ, "{\"hold_ms\":3000,\"read\":false,\"reason\":null}"]]);
+    expect(f.requests.map((request) => [request.method, request.path, withoutWriteId(textOf(request))]))
+      .toEqual([["POST", READ, "{\"hold_ms\":3000,\"read\":false,\"reason\":null}"]]);
     expect(flow.strip.get()).toEqual({ text: "Item changed: look again.", undoable: false, tone: "neutral", target: read.id, untilMs: T0 + 2000, holdId: null });
     expect([[...flow.marks.get().sending], await flow.undo()]).toEqual([[], { type: "nothing" }]);
     // The undo of a decision hera does not know, and of one whose session is a chat that Done for now closes.
@@ -1551,7 +1552,8 @@ describe("AnswerFlowContractTests.swift", () => {
       w.f.on("POST", path, accepted(H, holdOp, heldTarget, op.type === "readBatch" ? { targets: notices } : {}));
       expect(await w.flow.write(op, target === null ? null : show(target)), op.type).toEqual({ type: "held", holdId: H });
       const request = w.f.requests[0]!;
-      expect([request.method, request.path, textOf(request)], op.type).toEqual(["POST", path, sent]);
+      // Each body is the Swift's and, since W7's Task 8, the write's own id beside it (C3.1's `write_id`).
+      expect([request.method, request.path, withoutWriteId(textOf(request))], op.type).toEqual(["POST", path, sent]);
       // The held strip names its hold.
       expect(w.flow.strip.get(), op.type).toEqual({ text: line, undoable: true, tone: "neutral", target: heldTarget, untilMs: w.clock.now() + 3000, holdId: H });
       expect(sending(w), op.type).toEqual(marks);

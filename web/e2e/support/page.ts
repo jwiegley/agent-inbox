@@ -317,6 +317,13 @@ export function itemWrites(seen: Watched): string[] {
   return seen.paths("POST").filter((path) => path.startsWith("/v1/items/"));
 }
 
+// The form of the id that a signed write which is no answer and no message
+// names (C3.1's `write_id`): a lowercase UUID v4 that the page makes anew
+// for each such write, a mark, an undo, a steward's call, an approval and a
+// change of the push subscription among them. A spec that reads such a
+// body names the key by `expect.stringMatching(WRITE_ID)`.
+export const WRITE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 // The waits and the times that the specs of the stream and the item share.
 // How long one action of a test's page may take: a control that never comes
 // fails its own step, and not the whole test.

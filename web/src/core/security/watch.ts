@@ -1,8 +1,8 @@
 // The device's three checks, made at every change of the sync engine (C2.4;
 // the design's 5.5): the audit chain, link by link from the checkpoint the
-// store keeps (security/audit.ts); the answers and messages the audit
-// attributes to this device, against the journal of what it signed
-// (security/journal.ts); and the roster, against the devices this browser
+// store keeps (security/audit.ts); the answers, the messages and the other
+// signed writes the audit attributes to this device, against the journal of
+// what it signed (security/journal.ts); and the roster, against the devices this browser
 // has acknowledged (security/rosterWatch.ts). What one change's checks come
 // to is written in one transaction (security/state.ts), and the alarms that
 // stand are held in a cell for the screens.
@@ -48,7 +48,7 @@ import { chainBroken, chainPruned, chainRewound, newDevice, stranger } from "./a
 import type { DeviceAlarm } from "./alarms";
 import { verify } from "./audit";
 import type { AuditCheckpoint, AuditVerdict } from "./audit";
-import { strangers } from "./journal";
+import { auditIds, strangers } from "./journal";
 import type { Journal } from "./journal";
 import { unacknowledged } from "./rosterWatch";
 import type { SecurityState, StateWrite } from "./state";
@@ -344,14 +344,13 @@ export class SecurityWatch {
   }
 
   // The journal's answer for the ids that the page's records above the floor
-  // name in this device's name, an answer's and a message's: what the page is
-  // held to (`strangers` of journal.ts, the one place that says which records
-  // are). The journal is read only where a record names this device and an
-  // id.
+  // name in this device's name, an answer's, a message's and a write's
+  // (`auditIds`): what the page is held to (`strangers` of journal.ts, the
+  // one place that says which records are). The journal is read only where a
+  // record names this device and an id.
   async #held(page: AuditPage, floor: number): Promise<ReadonlySet<string>> {
     const { journal, deviceId } = this.#deps;
-    const ids = page.records.filter((record) => record.device_id === deviceId && record.seq > floor)
-      .flatMap((record) => [record.answer_id, record.message_id]).filter((id) => id !== null);
+    const ids = page.records.filter((record) => record.device_id === deviceId && record.seq > floor).flatMap(auditIds);
     return ids.length === 0 ? new Set<string>() : journal.holding(ids);
   }
 

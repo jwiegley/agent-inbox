@@ -1432,7 +1432,8 @@ export function auditEndsBeforeCheckpoint(seq: number): string {
   return "The audit ends before this device's checkpoint at record " + seq + ".";
 }
 
-// S12.9, C11.8 (`answer-unsigned`); Lines.swift. An answer recorded in this device's name that its journal lacks. `deviceName` is shown as it stands.
+// S12.9, C11.8 (`answer-unsigned`); Lines.swift. An answer recorded in this device's name that its journal lacks, and since John's decision
+// J54 any other signed write so recorded, in the same words (C2.4). `deviceName` is shown as it stands.
 export function strangerAnswer(deviceName: string): string {
   return "An answer was recorded in your " + deviceName + "'s name that it did not send";
 }

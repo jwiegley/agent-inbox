@@ -60,7 +60,7 @@ import { readEnv } from "./support/env";
 import { declare, scan, typedIn } from "./support/fleet";
 import { TOO_MANY_LINE } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
-import { ACT_WAIT_MS, HOLD_S, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, HOLD_S, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { answerWith, cards, deliver, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
 import type { FakeSubscription, PushCall, ShownCard } from "./support/push";
@@ -192,6 +192,12 @@ async function subscribed(page: Page): Promise<FakeSubscription> {
   return mine;
 }
 
+// The body of a registration of `mine` (C7.10's `PUT`): its three values, flat, and the put's own id (C3.1's
+// `write_id`), new at each put, and nothing else.
+function putOf(mine: FakeSubscription): unknown {
+  return { ...mine, write_id: expect.stringMatching(WRITE_ID) };
+}
+
 // hera's row of a subscription (C7.10's `subscription`), as much as a test compares of it.
 interface HerasRow { endpoint_sha256: string; created_at: string; state: string }
 
@@ -307,10 +313,11 @@ test("turningItOnRegistersTheBrowsersSubscriptionWithHera", async ({ fresh, guar
     expect(await inForce(page)).toBeNull();
     await turnOn(page);
 
-    // What the page put is the three values of the browser's subscription, flat, and nothing else; and hera's row of it.
+    // What the page put is the three values of the browser's subscription, flat, with the put's own id, and nothing
+    // else; and hera's row of it.
     const mine = await subscribed(page);
     const [put] = await answers(seen, "PUT", SUBSCRIPTION, 1);
-    expect(seen.bodies("PUT", SUBSCRIPTION)).toEqual([mine]);
+    expect(seen.bodies("PUT", SUBSCRIPTION)).toEqual([putOf(mine)]);
     const first = rowIn(put, mine, "ok");
     expect(member(member(put?.json, "subscription"), "last_ok_at")).toBeNull();
 
@@ -332,7 +339,7 @@ test("turningItOnRegistersTheBrowsersSubscriptionWithHera", async ({ fresh, guar
     expect(await inForce(page)).toEqual(mine);
     const bodies = seen.bodies("PUT", SUBSCRIPTION);
     expect(bodies.length).toBeGreaterThan(puts);
-    expect(bodies).toEqual(bodies.map(() => mine));
+    expect(bodies).toEqual(bodies.map(() => putOf(mine)));
     const again = await answers(seen, "PUT", SUBSCRIPTION, bodies.length);
     expect(again.map((answer) => rowIn(answer, mine, "ok"))).toEqual(again.map(() => first));
     const read = (await answers(seen, "GET", STATE, 1)).at(-1);
@@ -453,7 +460,7 @@ test("aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen", async ({ fresh,
     const put = (await answers(seen, "PUT", SUBSCRIPTION, puts + 1))[puts];
     const second = await subscribed(page);
     expect(second.endpoint).not.toBe(first.endpoint);
-    expect(seen.bodies("PUT", SUBSCRIPTION)[puts]).toEqual(second);
+    expect(seen.bodies("PUT", SUBSCRIPTION)[puts]).toEqual(putOf(second));
     const made = rowIn(put, second, "ok");
     expect(made.endpoint_sha256).not.toBe(gone.endpoint_sha256);
     expect(made.created_at >= gone.created_at, "the new row was made after the one that expired").toBe(true);
@@ -464,7 +471,7 @@ test("aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen", async ({ fresh,
     await expect(page.getByTestId("push-state")).toHaveText(SUBSCRIBED_OK);
     await expect(page.getByTestId("push-toggle")).toBeEnabled();
     const since = seen.bodies("PUT", SUBSCRIPTION).slice(puts);
-    expect(since).toEqual(since.map(() => second));
+    expect(since).toEqual(since.map(() => putOf(second)));
 
     await turnOff(page, seen);
     await takeSettingsReports(guard, browserName, 2);

@@ -40,9 +40,10 @@ beforeAll(async () => {
 });
 
 // Record `seq` of that chain, as the gateway attributes it. `strangers` reads
-// the seq, the device and the two ids of a record, and none of its hashes.
-function rec(seq: number, p: { op?: string; device?: string; answer?: string; message?: string } = {}): AuditSummary {
-  return { ...links[seq - 1]!, op: p.op ?? "answer", device_id: p.device ?? null, answer_id: p.answer ?? null, message_id: p.message ?? null };
+// the seq, the device and the three ids of a record, and none of its hashes.
+function rec(seq: number, p: { op?: string; device?: string; answer?: string; message?: string; write?: string } = {}): AuditSummary {
+  return { ...links[seq - 1]!, op: p.op ?? "answer", device_id: p.device ?? null, answer_id: p.answer ?? null, message_id: p.message ?? null,
+    write_id: p.write ?? null };
 }
 
 // Every id the records name, the answers' and the messages'.
@@ -281,6 +282,27 @@ describe("the journal and the strangers, this client's own cases (5.5, S12.9)", 
     expect(idsWith([A])).toEqual(["1 " + B, "2 " + B]);
     expect(idsWith([B])).toEqual(["1 " + A]);
     expect(idsWith([A, B])).toEqual([]);
+  });
+
+  // John's decision J54 (W7's Task 8; C2.4, C3.1): a signed write that is no
+  // answer and no message names its own id, which the journal keeps as a
+  // write's and a record is held to as it is to an answer's and a message's.
+  it("aWritesIdIsARowOfItsOwnKindAndARecordIsHeldToIt", async () => {
+    const journal = new Journal(db);
+    await journal.record(A, "write", T0);
+    expect([await rowOf(A), await journal.contains(A), await journal.holding([B, A])]).toEqual([{ kind: "write", at: T0 }, true, new Set([A])]);
+    // Signed again later, the row keeps its kind and takes the later time, as any row does; and it goes as any row goes.
+    await journal.record(A, "answer", T0 + 5_000);
+    expect(await rowOf(A)).toEqual({ kind: "write", at: T0 + 5_000 });
+    expect([await journal.prune(T0 + 5_000 + JOURNAL_MAX_AGE_MS + 1, T0 + 5_000 + JOURNAL_SLACK_MS + 1), await kept()]).toEqual([1, []]);
+    // A record in this device's name is a stranger by its write's id where the journal lacks it, and by no id where it names none.
+    const records = [rec(1, { op: "read", device: OWN, write: A }), rec(2, { op: "router-approve", device: OWN, write: B }), rec(3, { op: "hold-apply", device: OWN }),
+      rec(4, { op: "read", device: OTHER, write: B }), rec(5, { op: "hold-cancel", device: OWN, answer: ANSWERED, write: UNKNOWN })];
+    const found = (held: string[]): string[] => strangers(records, OWN, new Set(held), 0).map((one) => String(one.record.seq) + " " + one.id);
+    expect(found([A, ANSWERED])).toEqual(["2 " + B, "5 " + UNKNOWN]);
+    // The id named is the first the journal lacks: the answer's, then the message's, then the write's.
+    expect(found([A, B, UNKNOWN])).toEqual(["5 " + ANSWERED]);
+    expect(found([A, B, UNKNOWN, ANSWERED])).toEqual([]);
   });
 
   // C7.7: an answer from a notification is recorded under the pseudo device

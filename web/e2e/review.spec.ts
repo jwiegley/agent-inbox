@@ -25,7 +25,7 @@ import { expect, takeLines, test } from "./fixtures";
 import { openHealth } from "./support/appPage";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { ACT_WAIT_MS, alter, member, openStream, watch, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, alter, member, openStream, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The review's one read, and its approval.
@@ -146,7 +146,7 @@ test("approveNamesTheHeadAndSendsItOnlyAfterTheAnswer", async ({ page, profile, 
   await confirm.click();
   await expect.poll(() => seen.responses("POST", APPROVE_PATH), { timeout: WRITE_WAIT_MS })
     .toEqual([{ status: 422, json: expect.objectContaining({ error: expect.objectContaining({ code: "unknown_commit", reason: UNKNOWN_COMMIT }) }) }]);
-  expect(seen.bodies("POST", APPROVE_PATH)).toEqual([{ commit: HEAD }]);
+  expect(seen.bodies("POST", APPROVE_PATH)).toEqual([{ commit: HEAD, write_id: expect.stringMatching(WRITE_ID) }]);
   await expect(page.getByTestId("review-line")).toHaveText(UNKNOWN_COMMIT);
   await expect(asked).toHaveCount(0);
   expect(approvals(seen)).toEqual([APPROVE_PATH]);

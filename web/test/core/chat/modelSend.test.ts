@@ -83,7 +83,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -2818,7 +2818,7 @@ describe("ChatModelContractTests.swift", () => {
     const chat = await open(item("chat-discussion"));
     await settled();
     await chat.leave();
-    expect([posts().at(-1)!.path, sentBody(-1)]).toEqual(["/v1/chats/" + TALK + "/done", { hold_ms: 3000 }]);
+    expect([posts().at(-1)!.path, sentBody(-1)]).toEqual(["/v1/chats/" + TALK + "/done", { hold_ms: 3000, write_id: A_WRITE_ID }]);
     expect(flow.strip.get()?.text).toBe("Done for now \u00B7 ingest-worker-3 \u00B7 Undo");
     const pageModel = await open(item("prose-page"));
     await settled();

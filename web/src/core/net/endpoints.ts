@@ -16,8 +16,19 @@
 // steward's name and a decision in the path of the decision's undo (the
 // history's calls), and the commit that an approval names in its body (the
 // router review's calls). The client proves each target again before it
-// sends it (client.ts). Web push's four calls, last, name no id: each is of
-// the signing device's own subscription.
+// sends it (client.ts). Web push's four calls, last, name no id of hera's:
+// each is of the signing device's own subscription.
+//
+// A write that is no answer and no message names an id of its own all the
+// same, `write_id` (C3.1; John's decision J54): a lowercase UUID v4 that
+// this file makes for each call it builds, in the body or, for a DELETE,
+// in the query, and that the journal records before the call is signed, as
+// it does an answer's and a message's id. hera keeps it in the audit, and
+// the device holds every write recorded in its name to its journal (the
+// design, 5.5; security/journal.ts). There are fourteen: More, Drop, Mark
+// read with Not a question and Mark unread, the batch, the Undo of a hold,
+// Done for now, Digest, a decision's undo, the router's approval, and web
+// push's subscription put, its removal and its test.
 //
 // The digest that a body carries is the one the page computed from what it
 // showed (the design, 7.6). Its key on the wire is spelt in this file alone,
@@ -31,9 +42,9 @@ import { decodeFleetSnapshot, decodePane, decodeSessionDetail, decodeSessionsRea
 import type { FleetSnapshot, PaneResponse, SessionDetail, SessionsRead, StewardDetail } from "../wire/fleet";
 import { decodeHistory } from "../wire/history";
 import type { HistoryResponse } from "../wire/history";
-import { isAgentMessageId, isCommit, isDecision, isItemId, isSessionId, isStewardName, isTag, isUuid } from "../wire/ids";
+import { isAgentMessageId, isCommit, isDecision, isItemId, isSessionId, isStewardName, isTag, isUuid, newUuid } from "../wire/ids";
 import { isChatId } from "../wire/item";
-import type { JsonValue } from "../wire/json";
+import type { JsonObject, JsonValue } from "../wire/json";
 import { decodePushState } from "../wire/push";
 import type { PushState } from "../wire/push";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
@@ -62,10 +73,11 @@ export interface Endpoint<R> {
   body: JsonValue | null;
   signWith: SignWith;
   // The id of its own under which the device signs this call, and what it
-  // names (C0.5). The client records it in the journal before it signs, so
-  // that the audit never shows one of the device's own answers as a
-  // stranger's (the design, 5.5).
-  journal: { id: string; kind: "answer" | "message" } | null;
+  // names (C0.5): an answer's, a message's, or that of a write which is
+  // neither (C3.1's `write_id`). The client records it in the journal before
+  // it signs, so that the audit never shows one of the device's own writes
+  // as a stranger's (the design, 5.5).
+  journal: { id: string; kind: "answer" | "message" | "write" } | null;
   // Reads the answer's document; it is given null for an empty 2xx body. It
   // throws a DecodeError for a document that is not the call's answer.
   decode: (body: JsonValue | null) => R;
@@ -303,10 +315,30 @@ function journalOf(journalId: string, bodyId: string, kind: "answer" | "message"
   return { id: journalId, kind };
 }
 
+// The id of a write that is no answer and no message (C3.1's `write_id`): a
+// lowercase UUID v4, or the call is refused. Each constructor of such a call
+// makes a new one unless it is handed one.
+function writeIdOf(id: string): string {
+  if (!isUuid(id)) throw new RangeError("a write id out of form");
+  return id;
+}
+
+// What the journal records for such a write: its own id, as a write's.
+function writeJournal(writeId: string): { id: string; kind: "write" } {
+  return { id: writeIdOf(writeId), kind: "write" };
+}
+
+// The body of such a write: `body`, the keys its call names, and its id
+// under `write_id`. The journal's entry is made from the same id
+// (writeJournal), so the row the journal keeps is the id hera records.
+function written(body: JsonObject, writeId: string): JsonObject {
+  return { ...body, write_id: writeIdOf(writeId) };
+}
+
 // A held write of an item (C3.1): `POST /v1/items/{item_id}/<verb>` with
 // `body`, whose 202 says where the hold ends. `journal` is the id of its own
-// the call signs under, for the three writes that have one.
-function heldWrite(itemId: string, verb: string, body: JsonValue, journal: Endpoint<HoldAccepted>["journal"] = null): Endpoint<HoldAccepted> {
+// the call signs under, which every held write of an item has.
+function heldWrite(itemId: string, verb: string, body: JsonValue, journal: Endpoint<HoldAccepted>["journal"]): Endpoint<HoldAccepted> {
   return {
     method: "POST",
     path: "/v1/items/" + itemIdOf(itemId) + "/" + verb,
@@ -355,48 +387,54 @@ export function openChat(itemId: string): Endpoint<ChatOpened> {
   };
 }
 
-// `POST /v1/items/{item_id}/more` (C3.3): a steward question's More.
-export function more(itemId: string, holdMs: number): Endpoint<HoldAccepted> {
-  return heldWrite(itemId, "more", { hold_ms: holdMs });
+// `POST /v1/items/{item_id}/more` (C3.3): a steward question's More, under
+// its own `writeId` (C3.1).
+export function more(itemId: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
+  return heldWrite(itemId, "more", written({ hold_ms: holdMs }, writeId), writeJournal(writeId));
 }
 
 // `POST /v1/items/{item_id}/drop` (C3.3): a steward question's Drop, which
-// John has confirmed. `digest` is the digest of the version he confirmed it on.
-export function drop(itemId: string, digest: string, holdMs: number): Endpoint<HoldAccepted> {
-  return heldWrite(itemId, "drop", { confirmed: true, display_digest: digest, hold_ms: holdMs });
+// John has confirmed, under its own `writeId` (C3.1). `digest` is the digest
+// of the version he confirmed it on.
+export function drop(itemId: string, digest: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
+  return heldWrite(itemId, "drop", written({ confirmed: true, display_digest: digest, hold_ms: holdMs }, writeId), writeJournal(writeId));
 }
 
 // `POST /v1/items/{item_id}/read` (C3.3): Mark read, with `reason` `read` or
 // `noise` (Not a question); or Mark unread, with `read` false and no reason.
-export function markRead(itemId: string, read: boolean, reason: "read" | "noise" | null, holdMs: number): Endpoint<HoldAccepted> {
-  return heldWrite(itemId, "read", { read, reason, hold_ms: holdMs });
+// Each goes under its own `writeId` (C3.1).
+export function markRead(itemId: string, read: boolean, reason: "read" | "noise" | null, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
+  return heldWrite(itemId, "read", written({ read, reason, hold_ms: holdMs }, writeId), writeJournal(writeId));
 }
 
-// `POST /v1/items/read` (C3.3): at most 200 notices marked read under one hold, with one undo.
-export function markReadBatch(ids: readonly string[], holdMs: number): Endpoint<HoldAccepted> {
+// `POST /v1/items/read` (C3.3): at most 200 notices marked read under one
+// hold, with one undo, and under one `writeId` (C3.1).
+export function markReadBatch(ids: readonly string[], holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
   if (ids.length > BATCH_LIMIT) throw new RangeError("at most " + BATCH_LIMIT + " ids are marked read at once");
   return {
     method: "POST",
     path: "/v1/items/read",
     query: [],
-    body: { ids: [...ids], hold_ms: holdMs },
+    body: written({ ids: [...ids], hold_ms: holdMs }, writeId),
     signWith: "sig",
-    journal: null,
+    journal: writeJournal(writeId),
     decode: (answer) => decodeHoldAccepted(answer),
   };
 }
 
-// `DELETE /v1/holds/{hold_id}` (C3.3): Undo, within the hold. The id is the
-// 202's, a lowercase UUID v4.
-export function cancelHold(holdId: string): Endpoint<HoldCancelled> {
+// `DELETE /v1/holds/{hold_id}?write_id=` (C3.3): Undo, within the hold. The
+// hold's id is the 202's, a lowercase UUID v4. The call sends no body, so
+// the Undo's own `writeId` (C3.1) goes in its query, and is signed there.
+export function cancelHold(holdId: string, writeId: string = newUuid()): Endpoint<HoldCancelled> {
   if (!isUuid(holdId)) throw new RangeError("a hold id out of form");
+  const journal = writeJournal(writeId);
   return {
     method: "DELETE",
     path: "/v1/holds/" + holdId,
-    query: [],
+    query: [["write_id", journal.id]],
     body: null,
     signWith: "sig",
-    journal: null,
+    journal,
     decode: (answer) => decodeHoldCancelled(answer),
   };
 }
@@ -543,9 +581,10 @@ export function resendMessage(chatId: string, messageId: string, body: ResendBod
   return heldChatWrite(chatId, "messages/" + messageId + "/resend", { ...sent }, journalOf(journalId, sent.resend_id, "message"));
 }
 
-// `POST /v1/chats/{chat_id}/done` (C3.4): Done for now, which types nothing into the session.
-export function chatDone(chatId: string, holdMs: number): Endpoint<HoldAccepted> {
-  return heldChatWrite(chatId, "done", { hold_ms: holdMs }, null);
+// `POST /v1/chats/{chat_id}/done` (C3.4): Done for now, which types nothing
+// into the session, under its own `writeId` (C3.1).
+export function chatDone(chatId: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
+  return heldChatWrite(chatId, "done", written({ hold_ms: holdMs }, writeId), writeJournal(writeId));
 }
 
 // The fleet's calls (C3.2's snapshot, on-screen read and pane; C3.4's Digest;
@@ -647,15 +686,15 @@ export function pane(sessionId: string): Endpoint<PaneResponse> {
 // `POST /v1/stewards/{name}/digest` (C3.4): Digest, which has hera type
 // `digest` into the steward's session once the hold ends. A held write, whose
 // 202 says where the hold ends; it names no answer and no message, so it
-// signs under no id of its own.
-export function typeDigest(name: string, holdMs: number): Endpoint<HoldAccepted> {
+// signs under its own `writeId` (C3.1).
+export function typeDigest(name: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
   return {
     method: "POST",
     path: "/v1/stewards/" + stewardNameOf(name) + "/digest",
     query: [],
-    body: { hold_ms: holdMs },
+    body: written({ hold_ms: holdMs }, writeId),
     signWith: "sig",
-    journal: null,
+    journal: writeJournal(writeId),
     decode: (answer) => decodeHoldAccepted(answer),
   };
 }
@@ -698,17 +737,17 @@ export function history(q: { since?: string; q?: string; limit?: number; cursor?
 // steward's decision, which John has confirmed, and which has hera type
 // `D-n undo` into the steward's session once the hold ends. A held write,
 // whose 202 says where the hold ends; it names no answer and no message, so
-// it signs under no id of its own. The decision is C0.5's, D- and its
-// number, or the call is refused.
-export function undoDecision(steward: string, decision: string, holdMs: number): Endpoint<HoldAccepted> {
+// it signs under its own `writeId` (C3.1). The decision is C0.5's, D- and
+// its number, or the call is refused.
+export function undoDecision(steward: string, decision: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
   if (!isDecision(decision)) throw new RangeError("a decision out of form");
   return {
     method: "POST",
     path: "/v1/decisions/" + stewardNameOf(steward) + "/" + decision + "/undo",
     query: [],
-    body: { confirmed: true, hold_ms: holdMs },
+    body: written({ confirmed: true, hold_ms: holdMs }, writeId),
     signWith: "sig",
-    journal: null,
+    journal: writeJournal(writeId),
     decode: (answer) => decodeHoldAccepted(answer),
   };
 }
@@ -734,24 +773,27 @@ export function routerReview(): Endpoint<RouterReview> {
 // `POST /v1/router/approve` (C3.5): the approval of `commit`, the head of
 // the review that hera served, which John has confirmed. It is not held:
 // hera answers 200 once the copy is taken. It names no answer and no
-// message, so it signs under no id of its own. The commit is C0.5's, 40
-// lowercase hex digits, or the call is refused.
-export function approveRouter(commit: string): Endpoint<RouterApproved> {
+// message, so it signs under its own `writeId` (C3.1): an approval made in
+// this device's name that it did not sign is how a copied key would show
+// (the design, 5.5). The commit is C0.5's, 40 lowercase hex digits, or the
+// call is refused.
+export function approveRouter(commit: string, writeId: string = newUuid()): Endpoint<RouterApproved> {
   if (!isCommit(commit)) throw new RangeError("a commit out of form");
   return {
     method: "POST",
     path: "/v1/router/approve",
     query: [],
-    body: { commit },
+    body: written({ commit }, writeId),
     signWith: "sig",
-    journal: null,
+    journal: writeJournal(writeId),
     decode: (answer) => decodeRouterApproved(answer),
   };
 }
 
 // Web push's calls (C7.10; the design, 10.2), each of the signing device's
-// own subscription and of no other's. None names an answer or a message, so
-// each signs under no id of its own.
+// own subscription and of no other's. None names an answer or a message: the
+// read signs under no id of its own, and each of the three writes under its
+// own `writeId` (C3.1).
 
 // `GET /v1/push`: the key a browser subscribes under, and what hera holds
 // of this device's subscription. One answer, whose whole document is
@@ -765,29 +807,32 @@ export function pushState(): Endpoint<PushState> {
 // the browser's subscription gives, each as the browser spelt it: the
 // endpoint, and its two keys in base64url. Nothing else the caller holds
 // beside them goes. The same subscription put again changes nothing at
-// hera, so a page puts its own at each open.
-export function putPushSubscription(body: { endpoint: string; p256dh: string; auth: string }): Endpoint<PushState> {
+// hera, so a page puts its own at each open, each time under a `writeId` of
+// its own, which hera records only where the put changed something.
+export function putPushSubscription(body: { endpoint: string; p256dh: string; auth: string }, writeId: string = newUuid()): Endpoint<PushState> {
   return {
     method: "PUT",
     path: "/v1/push/subscription",
     query: [],
-    body: { endpoint: body.endpoint, p256dh: body.p256dh, auth: body.auth },
+    body: written({ endpoint: body.endpoint, p256dh: body.p256dh, auth: body.auth }, writeId),
     signWith: "sig",
-    journal: null,
+    journal: writeJournal(writeId),
     decode: (answer) => decodePushState(answer),
   };
 }
 
-// `DELETE /v1/push/subscription`: removes the device's subscription. hera
+// `DELETE /v1/push/subscription?write_id=`: removes the device's
+// subscription. It sends no body, so its `writeId` goes in its query. hera
 // answers 200 whether or not it held one, and its body says nothing the
 // status does not, so it is not read.
-export function deletePushSubscription(): Endpoint<null> {
-  return { method: "DELETE", path: "/v1/push/subscription", query: [], body: null, signWith: "sig", journal: null, decode: () => null };
+export function deletePushSubscription(writeId: string = newUuid()): Endpoint<null> {
+  const journal = writeJournal(writeId);
+  return { method: "DELETE", path: "/v1/push/subscription", query: [["write_id", journal.id]], body: null, signWith: "sig", journal, decode: () => null };
 }
 
 // `POST /v1/push/test`: queues the one notification by which the browser
-// shows that web push reaches it, at most one a minute. Its body is an empty
-// object, and its 202's body is not read.
-export function pushTest(): Endpoint<null> {
-  return { method: "POST", path: "/v1/push/test", query: [], body: {}, signWith: "sig", journal: null, decode: () => null };
+// shows that web push reaches it, at most one a minute. Its body holds its
+// `writeId` and nothing else, and its 202's body is not read.
+export function pushTest(writeId: string = newUuid()): Endpoint<null> {
+  return { method: "POST", path: "/v1/push/test", query: [], body: written({}, writeId), signWith: "sig", journal: writeJournal(writeId), decode: () => null };
 }

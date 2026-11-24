@@ -84,8 +84,9 @@ export interface ClientDeps {
   nonce?: () => string;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
-  // Records the ids the device signs under; null, or left out, keeps no journal.
-  journal?: { record(id: string, kind: "answer" | "message", at: number): Promise<void> } | null;
+  // Records the ids the device signs under, an answer's, a message's and
+  // that of a write which is neither; null, or left out, keeps no journal.
+  journal?: { record(id: string, kind: "answer" | "message" | "write", at: number): Promise<void> } | null;
 }
 
 // The functions of ClientDeps, each to be called with no receiver.

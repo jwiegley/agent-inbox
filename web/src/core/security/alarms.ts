@@ -23,8 +23,8 @@ import { parseWireTime } from "../wire/time";
 // - `chainRewound`: the audit ends before the checkpoint. Its kind is its
 //   own, and so is its id, since John's acknowledgement of it, and of no
 //   other alarm, resets the checkpoint (C2.4).
-// - `strangerAnswer`: an answer or a message in this device's name that its
-//   journal lacks.
+// - `strangerAnswer`: an answer, a message or another signed write in this
+//   device's name that its journal lacks.
 // - `newDevice`: a device that reads active and that this browser has not
 //   acknowledged (5.5).
 export type AlarmKind = "chainBroken" | "chainRewound" | "strangerAnswer" | "newDevice";
@@ -69,8 +69,10 @@ export function chainRewound(seq: number, at: string): DeviceAlarm {
   return chain("rewind:" + seq, "chainRewound", L.auditEndsBeforeCheckpoint(seq), at);
 }
 
-// The audit attributes `id`, an answer's or a message's, to this device, and
-// its journal lacks it. `deviceName` is this device's name, as it stands.
+// The audit attributes `id`, an answer's, a message's or that of another
+// signed write (C3.1's `write_id`), to this device, and its journal lacks
+// it: one alarm and one line for the three, the lines having no other.
+// `deviceName` is this device's name, as it stands.
 export function stranger(id: string, deviceName: string, at: string): DeviceAlarm {
   return { id: "stranger:" + id, kind: "strangerAnswer", text: L.strangerAnswer(deviceName), raised_at: at, acknowledged_at: null, device_id: null };
 }

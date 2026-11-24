@@ -48,6 +48,7 @@ import { settle } from "../../support/clock";
 import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
 import { fixture } from "../../support/node";
 import { itemEvent } from "../../support/pages";
+import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { H, H2, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
   sentTo, wholeOf } from "../../support/session";
@@ -430,7 +431,7 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     expect([only(panels).next, only(panels).waits, await panels.questions.markRead(NOTICE)]).toEqual(["markRead", true, null]);
     await b.clock.advance(SETTLE_MS);
     expect(await panels.questions.markRead(NOTICE)).toEqual({ type: "held", holdId: H });
-    expect(bodiesTo(b.f, readOf(NOTICE))).toEqual([{ hold_ms: 3000, read: true, reason: "read" }]);
+    expect(bodiesTo(b.f, readOf(NOTICE))).toEqual([{ hold_ms: 3000, read: true, reason: "read", write_id: A_WRITE_ID }]);
     expect(b.session.flow.strip.get()).toMatchObject({ text: "Marked read \u00B7 director \u00B7 Undo", undoable: true });
     panels.close();
   });
@@ -551,7 +552,7 @@ describe("a detail's open items as panels: the pre-flight's rulings", () => {
     expect([await panels.digest("nix-steward", 1), posts(b)]).toEqual([null, []]);
     await b.clock.advance(1);
     expect(await panels.digest("nix-steward", 1)).toEqual({ type: "held", holdId: H });
-    expect(bodiesTo(b.f, DIGEST)).toEqual([{ hold_ms: 3000 }]);
+    expect(bodiesTo(b.f, DIGEST)).toEqual([{ hold_ms: 3000, write_id: A_WRITE_ID }]);
     expect(b.session.flow.strip.get()).toMatchObject({ text: "Digest \u00B7 nix-steward \u00B7 Undo", undoable: true, holdId: H });
     await b.session.flow.undo();
     expect(deletes(b.f)).toEqual([holdOf(H)]);

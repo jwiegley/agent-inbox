@@ -69,7 +69,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -1081,7 +1081,8 @@ describe("AnswerFlowContractTests.swift", () => {
     f.on("POST", doneOf(TALK), accepted(H, "done", TALK));
     expect(await flow.write({ type: "done", chat: sample(TALK) }, null)).toEqual({ type: "held", holdId: H });
     const request = f.requests[0]!;
-    expect([request.method, request.path, textOf(request)]).toEqual(["POST", doneOf(TALK), "{\"hold_ms\":3000}"]);
+    // The body is the Swift's and, since W7's Task 8, the write's own id beside it (C3.1's `write_id`).
+    expect([request.method, request.path, withoutWriteId(textOf(request))]).toEqual(["POST", doneOf(TALK), "{\"hold_ms\":3000}"]);
     // The held strip names its hold.
     expect(flow.strip.get()).toEqual({ text: "Done for now \u00B7 ingest-worker-3 \u00B7 Undo", undoable: true, tone: "neutral", target: TALK, untilMs: clock.now() + 3000,
       holdId: H });

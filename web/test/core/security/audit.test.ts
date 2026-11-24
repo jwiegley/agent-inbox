@@ -22,7 +22,7 @@ const B4 = "ff8ceda1b50bddc5921e6c4b26c7513487cac705c69816f90f22fc39fa5f4860";
 const H4 = "dbc9d78b131b41274fd322326cef371895a9c606948f8defd8ba42599fb524ec";
 
 function rec(seq: number, body: string, hash: string, op = "answer"): AuditSummary {
-  return { seq, body_sha256: body, hash, op, device_id: null, answer_id: null, message_id: null };
+  return { seq, body_sha256: body, hash, op, device_id: null, answer_id: null, message_id: null, write_id: null };
 }
 
 function ok(seq: number, hash: string): unknown {

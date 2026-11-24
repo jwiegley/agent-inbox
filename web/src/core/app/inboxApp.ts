@@ -9,8 +9,9 @@
 // while the page keeps an active key and `unpaired` while it keeps none.
 //
 // The pairing in force has one client, which signs as its key and writes
-// each answer's and each message's id to the app's journal before it signs
-// it (the design, 5.5), and one engine over that client, which syncs while
+// each answer's and each message's id, and the id of every other write it
+// signs (C3.1's `write_id`), to the app's journal before it signs it (the
+// design, 5.5), and one engine over that client, which syncs while
 // the page is visible and fills the cells. They are made when an active key
 // is read, at the start or once hera has taken a pairing, and they end
 // together:
@@ -278,8 +279,9 @@ export class InboxApp {
   readonly session: Cell<InboxSession | null> = new Cell<InboxSession | null>(null);
   // The answer journal (the design, 5.5; security/journal.ts), over the
   // page's database: the one object every client of a pairing in force
-  // records under before it signs an answer's or a message's id. The store
-  // is the browser's, so a row another tab wrote is held here too (7.8).
+  // records under before it signs an answer's, a message's or another
+  // write's id. The store is the browser's, so a row another tab wrote is
+  // held here too (7.8).
   readonly journal: Journal;
   // The watch of the pairing in force, which makes the device's three checks
   // at each change of the engine (5.5; security/watch.ts); null without a

@@ -491,7 +491,7 @@ describe("a page (C2.4)", () => {
 
   it("the page's audit goes to its change, and each page is asked from the audit seq the device gives", async () => {
     const audit = {
-      records: [{ seq: 905, body_sha256: "b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6", hash: "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b", op: "answer", device_id: OWN, answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: null }],
+      records: [{ seq: 905, body_sha256: "b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6", hash: "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b", op: "answer", device_id: OWN, answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: null, write_id: null }],
       head: 905, more: false, base: { seq: 0, hash: "0".repeat(64) },
     };
     let verified = 904;

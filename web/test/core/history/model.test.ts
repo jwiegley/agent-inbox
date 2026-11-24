@@ -45,7 +45,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
-import { ScriptedFetch } from "../../support/scriptedFetch";
+import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
@@ -449,11 +449,11 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     b.f.on("POST", "/v1/items/" + READ + "/read", accepted(H, "unread", READ));
     b.f.on("POST", "/v1/decisions/nix-steward/D-3/undo", accepted(H2, "undo-decision", NIX_CHAT));
     expect(await b.model.markUnread(sample("history-read"))).toEqual({ type: "held", holdId: H });
-    expect(lastBody(b, "/v1/items/" + READ + "/read")).toEqual({ read: false, reason: null, hold_ms: 3000 });
+    expect(lastBody(b, "/v1/items/" + READ + "/read")).toEqual({ read: false, reason: null, hold_ms: 3000, write_id: A_WRITE_ID });
     expect(b.flow.strip.get()!.text).toBe("Marked unread \u00B7 director \u00B7 Undo");
     expect(await b.model.undoDecision(sample("history-decision"))).toEqual({ type: "held", holdId: H2 });
     expect(posts(b, "/v1/decisions/nix-steward/D-3/undo")).toHaveLength(1);
-    expect(lastBody(b, "/v1/decisions/nix-steward/D-3/undo")).toEqual({ confirmed: true, hold_ms: 3000 });
+    expect(lastBody(b, "/v1/decisions/nix-steward/D-3/undo")).toEqual({ confirmed: true, hold_ms: 3000, write_id: A_WRITE_ID });
     expect(b.flow.strip.get()!.text).toBe("D-3 undo \u00B7 nix-steward \u00B7 Undo");
   });
 

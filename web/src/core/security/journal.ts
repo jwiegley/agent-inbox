@@ -1,9 +1,11 @@
 // The answer journal (S12.9; the design's 5.5): the ids this device signed
-// under, an answer's `answer_id` and a message's `message_id` (C0.5), and the
-// check each sync's audit records are held to. The gateway attributes every
-// answer and message it records to a device; one attributed to this device
-// whose id the journal lacks is a stranger, an answer in the device's name
-// that it did not send, which is how the use of a copied key shows (5.1).
+// under, an answer's `answer_id`, a message's `message_id` and, since John's
+// decision J54, the `write_id` of every other write it signs (C0.5, C3.1),
+// and the check each sync's audit records are held to. The gateway
+// attributes every answer, message and other signed write it records to a
+// device; one attributed to this device whose id the journal lacks is a
+// stranger, a write in the device's name that it did not send, which is how
+// the use of a copied key shows (5.1).
 //
 // A row is the record `{ kind, at }` under its id in the store `journal`
 // (7.3): what the id was signed as, and the time of its latest signing, in
@@ -17,8 +19,11 @@
 import { committed, requested } from "../store/db";
 import type { AuditSummary } from "../wire/sync";
 
-// What an id was signed as. Send again's id becomes the new message's id, and is a message's (C3.4).
-export type JournalKind = "answer" | "message";
+// What an id was signed as. Send again's id becomes the new message's id, and
+// is a message's (C3.4). A write's is the id of a signed write that is no
+// answer and no message: a mark, an undo, a steward's call, an approval, a
+// change of the push subscription (C3.1).
+export type JournalKind = "answer" | "message" | "write";
 
 // The journal could not be read or written: `cause` is what the database
 // threw or rejected with. The message holds no id and nothing hera sent.
@@ -42,11 +47,11 @@ const STORE = "journal";
 interface Row { kind: JournalKind; at: number }
 
 // The row a record of the store is, or null for no record and for one that
-// no call here wrote: a kind of the two, and a time that is a finite number.
+// no call here wrote: a kind of the three, and a time that is a finite number.
 function rowOf(kept: unknown): Row | null {
   if (typeof kept !== "object" || kept === null || !("kind" in kept) || !("at" in kept)) return null;
   const { kind, at } = kept;
-  if ((kind !== "answer" && kind !== "message") || typeof at !== "number" || !Number.isFinite(at)) return null;
+  if ((kind !== "answer" && kind !== "message" && kind !== "write") || typeof at !== "number" || !Number.isFinite(at)) return null;
   return { kind, at };
 }
 
@@ -148,18 +153,27 @@ export class Journal {
   }
 }
 
-// The answers and messages recorded in this device's name that it did not
-// sign (S12.9): the records of `records`, one sync's `audit.records`, in
-// their order, whose `device_id` is `ownDeviceId`, whose `seq` is above
-// `floorSeq`, and of whose `answer_id` and `message_id` one is an id that
-// `held` lacks. `held` is the journal's answer for the ids the records name
-// (`holding`). `id` is the first id the journal lacks, the answer's before
-// the message's.
+// The answers, the messages and the other signed writes recorded in this
+// device's name that it did not sign (S12.9; C2.4): the records of `records`,
+// one sync's `audit.records`, in their order, whose `device_id` is
+// `ownDeviceId`, whose `seq` is above `floorSeq`, and of whose `answer_id`,
+// `message_id` and `write_id` one is an id that `held` lacks. `held` is the
+// journal's answer for the ids the records name (`holding`). `id` is the
+// first id the journal lacks, the answer's before the message's and the
+// message's before the write's.
 //
-// A record that names neither id, a pairing for one, has nothing to check.
+// A record that names none of the three, a pairing for one, and what hera
+// records by itself of a hold's end, has nothing to check.
 // One attributed to any other device is never a stranger here, an answer
 // from a notification among them, which the gateway records under the pseudo
 // device `ha` and never under an enrolled device (C7.7).
+// The ids of a device's own making that an audit record names, in the order
+// they are judged: its answer's, its message's, and its write's. What the
+// journal is asked for (security/watch.ts), and what `strangers` holds to it.
+export function auditIds(record: AuditSummary): string[] {
+  return [record.answer_id, record.message_id, record.write_id].filter((one) => one !== null);
+}
+
 export function strangers(
   records: readonly AuditSummary[],
   ownDeviceId: string,
@@ -169,7 +183,7 @@ export function strangers(
   const found: { record: AuditSummary; id: string }[] = [];
   for (const record of records) {
     if (record.device_id !== ownDeviceId || record.seq <= floorSeq) continue;
-    const id = [record.answer_id, record.message_id].find((one): one is string => one !== null && !held.has(one));
+    const id = auditIds(record).find((one) => !held.has(one));
     if (id !== undefined) found.push({ record, id });
   }
   return found;

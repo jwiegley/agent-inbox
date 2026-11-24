@@ -30,7 +30,8 @@ import { paneHolds, paneText, typedIn, typedOnce } from "./support/fleet";
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, takeSelectReports, watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, dump, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, takeSelectReports, watch, WRITE_ID,
+  WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -386,7 +387,7 @@ test("theStewardsDecisionIsUndoneForReal", async ({ fresh }, info) => {
   await expect(page.getByTestId("strip-line")).toHaveText(decision + " undo \u00B7 " + STEWARD);
   await expect(page.getByTestId("strip-undo")).toBeVisible();
   await expect.poll(() => seen.responses("POST", path).map((answer) => answer.status), { message: "hera took the undo, and holds it", timeout: WRITE_WAIT_MS }).toEqual([202]);
-  expect(seen.bodies("POST", path)).toEqual([{ confirmed: true, hold_ms: HOLD_S * 1_000 }]);
+  expect(seen.bodies("POST", path)).toEqual([{ confirmed: true, hold_ms: HOLD_S * 1_000, write_id: expect.stringMatching(WRITE_ID) }]);
 
   // Once the hold has passed, the steward's pane was typed the undo, and no other line.
   await typedOnce(STEWARD_PANE, typed, "> " + decision + " undo");
