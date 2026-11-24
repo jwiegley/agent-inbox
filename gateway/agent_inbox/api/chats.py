@@ -117,7 +117,9 @@ hold's op and target and the steward and, for D-n undo, the decision kept in its
 `conductor` path, its copy checked as the call is accepted, that change no item, their replies landing in the steward's
 chat. A name that no steward's directory has is `not_a_steward`, and a decision that the steward's DECISIONS.md does not
 hold `unknown_decision` (404s); D-n undo needs `confirmed: true`, and its text goes through the steward's own grammar,
-as a chat message to it would, the confirmation naming its control (C8.6, C11.6).
+as a chat message to it would, the confirmation naming its control (C8.6, C11.6). A steward has one held Digest (C3.4):
+a Digest asked while one still waits on that steward's chat passes the same checks, places no second hold, counts no
+typed operation, and is answered with the body of the hold that waits, whichever device asks (`_standing_digest`).
 
 Every one of these calls is recorded under its op, `chat`, `message`, `resend`, `done`, `digest` or `undo-decision`,
 accepted or refused, with the request's signature."""
@@ -780,9 +782,11 @@ async def _digest(ctx: Context, request: web.Request, device_id: str, name: str,
     """The checks of Digest from the steward `name`, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the
     steward's files, read off the event loop; the kill switch, the breaker, the copy and the `conductor` path's pause
     (`executors.router.writable_copy`); a name that no steward's directory has, `not_a_steward`; the steward's conductor
-    session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold, on the
-    steward's chat, with the steward in its `note` (`executors.conductor.steward_note`), that types `digest` once it
-    falls due into that session, while it is still that steward's conductor (`place_typed`). C3.1's 202 body."""
+    session, `chat_unavailable` when the catalog names none; a Digest that still waits on that steward's chat, which
+    answers this one (`_standing_digest`); and last the device's rate. Accepted, the hold, on the steward's chat, with
+    the steward in its `note` (`executors.conductor.steward_note`), that types `digest` once it falls due into that
+    session, while it is still that steward's conductor (`place_typed`). C3.1's 202 body. Nothing is awaited from the
+    switches on, so that the look for a hold that waits and the placing of one see one state of the store."""
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, name)
     now = ctx.clock.now()
@@ -790,9 +794,27 @@ async def _digest(ctx: Context, request: web.Request, device_id: str, name: str,
     if files is None:
         raise GatewayError("not_a_steward")
     session = steward_route(ctx, name)
+    target = f"chat:{session.id}"
+    standing = ctx.holds.standing("digest", target)
+    if standing is not None:
+        return _standing_digest(ctx, request, device_id, name, standing, now)
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "digest", f"chat:{session.id}", hold_ms, now, note=steward_note(name),
-                       steward=name)
+    return place_typed(ctx, request, device_id, "digest", target, hold_ms, now, note=steward_note(name), steward=name)
+
+
+def _standing_digest(ctx: Context, request: web.Request, device_id: str, name: str, standing: dict,
+                     now: float) -> dict:
+    """A Digest from the steward `name` asked while one still waits on its chat, the hold `standing`
+    (`Holds.standing`; C3.4): one held Digest for a steward. No second hold is placed and no typed operation is
+    counted, so that `digest` is typed once; the call is answered with C3.1's 202 body of the hold that waits, as the
+    call that placed it was, its due time that hold's own and never this call's `hold_ms`, whichever device asks. Its
+    `digest` record is the asking device's, accepted, with the request's signature and the id of the hold it was
+    given, and `replayed`, as the record of a call that placed nothing new reads (`writes.replay_bound`). Who may undo
+    the hold is the hold manager's rule, unchanged: the device that placed it (`Holds.cancel`)."""
+    append_audit(ctx.db, audit_body("digest", now, request_sig=request_sig(request), device_id=device_id,
+                                    target=standing["target"], hold_id=standing["hold_id"], verdict="accepted",
+                                    replayed=True, steward=name), now)
+    return _hold_body(standing["hold_id"], standing["due_at"], "digest", standing["target"])
 
 
 async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str, decision: str, body: dict) -> dict:
