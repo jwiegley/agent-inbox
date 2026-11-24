@@ -20,7 +20,6 @@
   "FreshnessAndBuildTests.swift": 3,
   "GatewayClientTests.swift": 5,
   "HandoverFakeGatewayTests.swift": 11,
-  "HeraAsFixedContractTests.swift": 22,
   "HistoryContractTests.swift": 2,
   "InboxAppTests.swift": 3,
   "InboxStoreTests.swift": 3,
