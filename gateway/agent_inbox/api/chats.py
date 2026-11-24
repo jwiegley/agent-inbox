@@ -122,7 +122,8 @@ a Digest asked while one still waits on that steward's chat passes the same chec
 typed operation, and is answered with the body of the hold that waits, whichever device asks (`_standing_digest`).
 
 Every one of these calls is recorded under its op, `chat`, `message`, `resend`, `done`, `digest` or `undo-decision`,
-accepted or refused, with the request's signature."""
+accepted or refused, with the request's signature. Done for now, Digest and D-n undo, which name no answer and no
+message, each name a `write_id` in their body, which their records keep (C3.1; `writes.signed_write`)."""
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable
@@ -133,11 +134,12 @@ from agent_inbox import copycaps, ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
 # The writes' own helpers, each kept in one copy there: C3.1's `hold_ms` and its 202, the binding tuple's hash, an id
 # bound in `answers` and its replay, the states in which a write's hold or send is its pending write, the item a
-# record names, a write that holds an item out of the stream, C3.1's 409 with its winner, and the steward calls' own:
-# a steward's conductor session and files, and the hold that a steward call places.
+# record names, a write that holds an item out of the stream, C3.1's 409 with its winner, the id that a write which is
+# no answer and no message names and what its records keep of its request, and the steward calls' own: a steward's
+# conductor session and files, and the hold that a steward call places.
 from agent_inbox.api.writes import (_IN_FLIGHT, _already_answered, _held_by_write, _hold_body, _hold_ms, _named_item,
-                                    _steward_files, bind_write, binding_sha256, place_typed, replay_bound,
-                                    steward_route)
+                                    _steward_files, bind_write, binding_sha256, named_write, place_typed,
+                                    replay_bound, signed_write, steward_route)
 from agent_inbox.api.dialog import held_chat_of, steward_of
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
@@ -210,30 +212,43 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 
     async def done(request: web.Request) -> web.Response:
         """C3.4: Done for now, held for `hold_ms`: 202 with C3.1's body, or the first refusal of `_done`. Each is
-        recorded as `done`, with the device and the chat, where the request names it in its form."""
+        recorded as `done`, with the device, the write's id and the chat, each where the request names it in its
+        form."""
         device_id, chat_id = request[DEVICE]["device_id"], request.match_info["chat_id"]
-        with _refusal_recorded(ctx, request, "done", device_id=device_id, target=_named_item(chat_id)):
-            accepted = _done(ctx, request, device_id, chat_id, json_body(request))
+        named = {"device_id": device_id, "write_id": None, "target": _named_item(chat_id)}
+        with _refusal_recorded(ctx, request, "done", **named):
+            body = json_body(request)
+        named["write_id"] = named_write(body.get("write_id"))
+        with _refusal_recorded(ctx, request, "done", **named):
+            accepted = _done(ctx, request, device_id, chat_id, body)
         return json_response(accepted, 202)
 
     async def digest(request: web.Request) -> web.Response:
         """C3.4: Digest from a steward, held for `hold_ms`: 202 with C3.1's body, or the first refusal of `_digest`.
-        Each is recorded as `digest`, with the device and the steward, where the request names it in its form."""
+        Each is recorded as `digest`, with the device, the write's id and the steward, each where the request names
+        it in its form."""
         device_id, name = request[DEVICE]["device_id"], request.match_info["name"]
-        with _refusal_recorded(ctx, request, "digest", device_id=device_id, steward=_steward_name(name)):
-            accepted = await _digest(ctx, request, device_id, name, json_body(request))
+        named = {"device_id": device_id, "write_id": None, "steward": _steward_name(name)}
+        with _refusal_recorded(ctx, request, "digest", **named):
+            body = json_body(request)
+        named["write_id"] = named_write(body.get("write_id"))
+        with _refusal_recorded(ctx, request, "digest", **named):
+            accepted = await _digest(ctx, request, device_id, name, body)
         return json_response(accepted, 202)
 
     async def undo(request: web.Request) -> web.Response:
         """C3.4: D-n undo of a steward's decision, confirmed, held for `hold_ms`: 202 with C3.1's body, or the first
-        refusal of `_undo`. Each is recorded as `undo-decision`, with the device, the steward and the decision, each
-        where the request names it in its form."""
+        refusal of `_undo`. Each is recorded as `undo-decision`, with the device, the write's id, the steward and the
+        decision, each where the request names it in its form."""
         device_id, steward, decision = (request[DEVICE]["device_id"], request.match_info["steward"],
                                         request.match_info["decision"])
-        named = {"device_id": device_id, "steward": _steward_name(steward),
+        named = {"device_id": device_id, "write_id": None, "steward": _steward_name(steward),
                  "decision": decision if ids.DECISION.fullmatch(decision) else None}
         with _refusal_recorded(ctx, request, "undo-decision", **named):
-            accepted = await _undo(ctx, request, device_id, steward, decision, json_body(request))
+            body = json_body(request)
+        named["write_id"] = named_write(body.get("write_id"))
+        with _refusal_recorded(ctx, request, "undo-decision", **named):
+            accepted = await _undo(ctx, request, device_id, steward, decision, body)
         return json_response(accepted, 202)
 
     return [web.post("/v1/chats", chat),
@@ -717,12 +732,13 @@ def _resend_dropped(ctx: Context, hold: dict) -> None:
 # Done for now (C3.4, §7.3, UX-9).
 
 def _done(ctx: Context, request: web.Request, device_id: str, chat_id: str, body: dict) -> dict:
-    """The checks of Done for now, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the kill switch and the
-    breaker, but no path's pause, since it types nothing; and the chat: `not_found`, and one out of the unread stream,
-    held or being sent among them, `already_answered` with the winner. Accepted, in one transaction: its hold, op
-    `done`, due `hold_ms` from now; an open chat `held`, out of the stream while the undo strip shows (C1.4), and a chat
-    in another state of its run left as it is; and the record, with the request's signature. It takes no
-    typed-operation token (§13.9). C3.1's 202 body."""
+    """The checks of Done for now, in their order, and its acceptance: the write's id (`writes.signed_write`), then
+    `hold_ms` (`_hold_ms`); the kill switch and the breaker, but no path's pause, since it types nothing; and the chat:
+    `not_found`, and one out of the unread stream, held or being sent among them, `already_answered` with the winner.
+    Accepted, in one transaction: its hold, op `done`, due `hold_ms` from now; an open chat `held`, out of the stream
+    while the undo strip shows (C1.4), and a chat in another state of its run left as it is; and the record, with the
+    request's signature. It takes no typed-operation token (§13.9). C3.1's 202 body."""
+    sig = signed_write(request, body.get("write_id"))
     hold_ms = _hold_ms(body)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
@@ -731,7 +747,6 @@ def _done(ctx: Context, request: web.Request, device_id: str, chat_id: str, body
         raise GatewayError("not_found")
     if chat["stream"] is None:
         raise _chat_taken(ctx, chat, now)
-    sig = request_sig(request)
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, "done", chat_id, hold_ms, now, request_sig=sig)
         if chat["state"] == "open":
@@ -779,14 +794,16 @@ def close_done(ctx: Context, chat: dict, now: float) -> None:
 # Digest and D-n undo (C3.4, C8.6).
 
 async def _digest(ctx: Context, request: web.Request, device_id: str, name: str, body: dict) -> dict:
-    """The checks of Digest from the steward `name`, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the
-    steward's files, read off the event loop; the kill switch, the breaker, the copy and the `conductor` path's pause
-    (`executors.router.writable_copy`); a name that no steward's directory has, `not_a_steward`; the steward's conductor
-    session, `chat_unavailable` when the catalog names none; a Digest that still waits on that steward's chat, which
-    answers this one (`_standing_digest`); and last the device's rate. Accepted, the hold, on the steward's chat, with
-    the steward in its `note` (`executors.conductor.steward_note`), that types `digest` once it falls due into that
-    session, while it is still that steward's conductor (`place_typed`). C3.1's 202 body. Nothing is awaited from the
-    switches on, so that the look for a hold that waits and the placing of one see one state of the store."""
+    """The checks of Digest from the steward `name`, in their order, and its acceptance: the write's id
+    (`writes.signed_write`), then `hold_ms` (`_hold_ms`); the steward's files, read off the event loop; the kill switch,
+    the breaker, the copy and the `conductor` path's pause (`executors.router.writable_copy`); a name that no steward's
+    directory has, `not_a_steward`; the steward's conductor session, `chat_unavailable` when the catalog names none; a
+    Digest that still waits on that steward's chat, which answers this one (`_standing_digest`); and last the device's
+    rate. Accepted, the hold, on the steward's chat, with the steward in its `note`
+    (`executors.conductor.steward_note`), that types `digest` once it falls due into that session, while it is still
+    that steward's conductor (`place_typed`). C3.1's 202 body. Nothing is awaited from the switches on, so that the look
+    for a hold that waits and the placing of one see one state of the store."""
+    sig = signed_write(request, body.get("write_id"))
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, name)
     now = ctx.clock.now()
@@ -797,37 +814,38 @@ async def _digest(ctx: Context, request: web.Request, device_id: str, name: str,
     target = f"chat:{session.id}"
     standing = ctx.holds.standing("digest", target)
     if standing is not None:
-        return _standing_digest(ctx, request, device_id, name, standing, now)
+        return _standing_digest(ctx, sig, device_id, name, standing, now)
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "digest", target, hold_ms, now, note=steward_note(name), steward=name)
+    return place_typed(ctx, sig, device_id, "digest", target, hold_ms, now, note=steward_note(name), steward=name)
 
 
-def _standing_digest(ctx: Context, request: web.Request, device_id: str, name: str, standing: dict,
-                     now: float) -> dict:
-    """A Digest from the steward `name` asked while one still waits on its chat, the hold `standing`
-    (`Holds.standing`; C3.4): one held Digest for a steward. No second hold is placed and no typed operation is
-    counted, so that `digest` is typed once; the call is answered with C3.1's 202 body of the hold that waits, as the
-    call that placed it was, its due time that hold's own and never this call's `hold_ms`, whichever device asks. Its
-    `digest` record is the asking device's, accepted, with the request's signature and the id of the hold it was
-    given, and `replayed`, as the record of a call that placed nothing new reads (`writes.replay_bound`). Who may undo
-    the hold is the hold manager's rule, unchanged: the device that placed it (`Holds.cancel`)."""
-    append_audit(ctx.db, audit_body("digest", now, request_sig=request_sig(request), device_id=device_id,
+def _standing_digest(ctx: Context, sig: dict, device_id: str, name: str, standing: dict, now: float) -> dict:
+    """A Digest from the steward `name` asked while one still waits on its chat, the hold `standing` (`Holds.standing`;
+    C3.4): one held Digest for a steward. No second hold is placed and no typed operation is counted, so that `digest`
+    is typed once; the call is answered with C3.1's 202 body of the hold that waits, as the call that placed it was, its
+    due time that hold's own and never this call's `hold_ms`, whichever device asks. Its `digest` record is the asking
+    device's, accepted, with `sig`, the request's signature and its own write's id (`writes.signed_write`), and the id
+    of the hold it was given, and `replayed`, as the record of a call that placed nothing new reads
+    (`writes.replay_bound`). Who may undo the hold is the hold manager's rule, unchanged: the device that placed it
+    (`Holds.cancel`)."""
+    append_audit(ctx.db, audit_body("digest", now, request_sig=sig, device_id=device_id,
                                     target=standing["target"], hold_id=standing["hold_id"], verdict="accepted",
                                     replayed=True, steward=name), now)
     return _hold_body(standing["hold_id"], standing["due_at"], "digest", standing["target"])
 
 
 async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str, decision: str, body: dict) -> dict:
-    """The checks of D-n undo, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the steward's files, read
-    off the event loop; the kill switch, the breaker, the copy and the `conductor` path's pause
-    (`executors.router.writable_copy`); a name that no steward's directory has, `not_a_steward`; a decision of C0.5's
-    form that a line of the steward's DECISIONS.md holds, else `unknown_decision` (the reader keeps the steward's
-    topic's own lines); `confirmed: true`, else `needs_confirmation`; the text, `D-<n> undo`, through the steward's own
-    grammar as a chat message to it would go, the confirmation naming its control (C8.6); the steward's conductor
-    session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold, on the
-    steward's chat, with the steward and the decision in its `note` (`executors.conductor.steward_note`), which types
-    the text once it falls due into that session, while it is still that steward's conductor (`place_typed`). C3.1's
-    202 body."""
+    """The checks of D-n undo, in their order, and its acceptance: the write's id (`writes.signed_write`), then
+    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop; the kill switch, the breaker, the copy and the
+    `conductor` path's pause (`executors.router.writable_copy`); a name that no steward's directory has,
+    `not_a_steward`; a decision of C0.5's form that a line of the steward's DECISIONS.md holds, else `unknown_decision`
+    (the reader keeps the steward's topic's own lines); `confirmed: true`, else `needs_confirmation`; the text, `D-<n>
+    undo`, through the steward's own grammar as a chat message to it would go, the confirmation naming its control
+    (C8.6); the steward's conductor session, `chat_unavailable` when the catalog names none; and last the device's rate.
+    Accepted, the hold, on the steward's chat, with the steward and the decision in its `note`
+    (`executors.conductor.steward_note`), which types the text once it falls due into that session, while it is still
+    that steward's conductor (`place_typed`). C3.1's 202 body."""
+    sig = signed_write(request, body.get("write_id"))
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, steward)
     now = ctx.clock.now()
@@ -843,7 +861,7 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
                        tz=ctx.cfg.tz)
     session = steward_route(ctx, steward)
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "undo-decision", f"chat:{session.id}", hold_ms, now,
+    return place_typed(ctx, sig, device_id, "undo-decision", f"chat:{session.id}", hold_ms, now,
                        note=steward_note(steward, decision), steward=steward, decision=decision)
 
 

@@ -1003,3 +1003,147 @@ def test_an_uncertain_item_with_an_old_answer_held_by_a_mark_read_names_the_read
     (placed,) = [row["created_at"] for row in ctx.db.execute("SELECT created_at FROM holds")]
     assert (status, body["winner"]) == (
         409, {"by": "app", "device_id": d, "via": None, "choice": None, "at": ts(placed)})
+
+
+# The parity pass's Task 8 (John's J54; C2.4, C3.1): every signed write that is no answer and no message names an id
+# of the device's making, `write_id`, a lowercase UUID v4, in its body or, for a DELETE, in its query. A write that
+# names none is `malformed`, and the record of one that names it keeps it with the device, in the audit's own column,
+# which a sync's summary serves, so that the device holds each write recorded in its name to its journal as it holds
+# an answer and a message. The cases are the writes the page makes: More, Drop, Not a question, Mark read and its
+# batch, Mark unread, a decision's undo, Done for now, Digest, the Undo of a hold, the router's Approve, and web push's
+# three writes, the subscription put, the subscription removed and the test. `GET /v1/push` writes nothing and names
+# none.
+
+from contextlib import closing, nullcontext
+from agent_inbox.audit import audit_summaries
+from agent_inbox.context import Context
+from agent_inbox.clock import FakeClock
+from agent_inbox.devfleet import fakepush, review
+from agent_inbox.executors.conductor import conductor_session, new_chat
+from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.store import open_store
+from tests.helpers import push_ctx
+from tests.test_conductor_route import setup as steward_ctx
+from tests.test_devfleet_review import approved
+from tests.test_routercopy import PIN
+
+WRITE = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b"
+READ_ITEM = "qna:000000000002"
+HELD = {"hold_ms": 3000}
+WRITES = {  # each write, by the name John knows it by: how it is staged, and the op its record takes
+    "more": ("steward", "more"), "drop": ("steward", "drop"), "not a question": ("steward", "read"),
+    "mark read": ("steward", "read"), "mark read, a batch": ("steward", "read-batch"),
+    "mark unread": ("steward", "unread"), "a decision's undo": ("steward", "undo-decision"),
+    "done for now": ("steward", "done"), "digest": ("steward", "digest"),
+    "the undo of a hold": ("steward", "hold-cancel"), "approve": ("review", "router-approve"),
+    "a push subscription put": ("push", "push-subscribe"),
+    "a push subscription removed": ("push", "push-unsubscribe"), "a push test": ("push", "push-test")}
+
+
+def staged(tmp_path, name):
+    """The write `name` of WRITES, staged so that hera takes it: its context, the device that signs it, and its call
+    as hera is to be asked, `(method, path, body)`, the body without its `write_id` and None for a DELETE. A context
+    is closed by its own finalizer, the review's store by the caller (`closing`)."""
+    rig, _ = WRITES[name]
+    if rig == "push":
+        ctx, _, (d,) = push_ctx(tmp_path)
+        return ctx, d, {"a push subscription put": ("PUT", "/v1/push/subscription", fakepush.new_subscription(ctx.cfg)),
+                        "a push subscription removed": ("DELETE", "/v1/push/subscription", None),
+                        "a push test": ("POST", "/v1/push/test", {})}[name]
+    if rig == "review":
+        store = open_store(tmp_path / "inbox.sqlite3")
+        _, _, cfg = approved(tmp_path, store)
+        ctx = Context(cfg=cfg, db=store, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)), pin=PIN,
+                      switches=Switches(store, cfg), addresses=AddressLimiter())
+        d = enrol(ctx)
+        return ctx, d, ("POST", "/v1/router/approve", {"commit": review.change(cfg)["head"]})
+    ctx, d = steward_ctx(tmp_path)
+    add(ctx, QNA, "poll"); add(ctx, PAGE, "notice"); add(ctx, READ_ITEM, "poll")
+    in_state(ctx, d, READ_ITEM, "marked_read")
+    # the steward's chat, open in its run, as Chat on its question makes it (C3.3)
+    put_item(ctx.db, new_chat("nix-steward", conductor_session(ctx, "nix-steward"), None, float(NOW)), float(NOW),
+             ctx.tag_key)
+    if name == "the undo of a hold":
+        return ctx, d, ("DELETE", f"/v1/holds/{ctx.holds.place(d, 'more', STQ, 3000, float(NOW))['hold_id']}", None)
+    return ctx, d, {
+        "more": ("POST", f"/v1/items/{STQ}/more", HELD),
+        "drop": ("POST", f"/v1/items/{STQ}/drop", {"display_digest": get_item(ctx.db, STQ)["display_digest"],
+                                                   "confirmed": True, **HELD}),
+        "not a question": ("POST", f"/v1/items/{QNA}/read", {"read": True, "reason": "noise", **HELD}),
+        "mark read": ("POST", f"/v1/items/{QNA}/read", {"read": True, "reason": "read", **HELD}),
+        "mark read, a batch": ("POST", "/v1/items/read", {"ids": [PAGE], **HELD}),
+        "mark unread": ("POST", f"/v1/items/{READ_ITEM}/read", {"read": False, "reason": None, **HELD}),
+        "a decision's undo": ("POST", "/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, **HELD}),
+        "done for now": ("POST", f"/v1/chats/{STEWARD_CHAT}/done", HELD),
+        "digest": ("POST", "/v1/stewards/nix-steward/digest", HELD)}[name]
+
+
+def write(c, ctx, d, call, write_id, query=None):
+    """`call` of `staged`, signed by `d` and sent as written here (`bare`): its `write_id` in the body, or for a
+    DELETE in the query, and with None no id at all. `query` is a DELETE's query whole, in place of the one made from
+    `write_id`."""
+    method, path, body = call
+    signer = {"keyid": d + ".sig", "scalar": 1, "created": int(ctx.clock.now())}
+    if method == "DELETE":
+        return signed(c, method, path, query=query or ("" if write_id is None else f"write_id={write_id}"), bare=True,
+                      **signer)
+    payload = body if write_id is None else {**body, "write_id": write_id}
+    return signed(c, method, path, body=json.dumps(payload).encode(), bare=True, **signer)
+
+
+def since(ctx, seq):
+    """The bodies of the audit's records after `seq`, oldest first."""
+    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE seq > ? ORDER BY seq",
+                                                              (seq,))]
+
+
+def stood(ctx):
+    """What a refused write must leave as it was: the holds, the items' states and the device's push subscription."""
+    return ([tuple(row) for row in ctx.db.execute("SELECT hold_id, state FROM holds ORDER BY rowid")],
+            [tuple(row) for row in ctx.db.execute("SELECT id, state FROM items ORDER BY id")],
+            [tuple(row) for row in ctx.db.execute("SELECT device_id, endpoint FROM push_subscriptions")],
+            [tuple(row) for row in ctx.db.execute("SELECT device_id, what FROM push_queue")],
+            ctx.db.execute("SELECT value FROM meta WHERE key = 'router_copy'").fetchone()["value"])
+
+
+@pytest.mark.parametrize("name", WRITES)
+def test_a_write_without_its_id_is_refused(tmp_path, name):
+    ctx, d, call = staged(tmp_path, name)
+    before, head = stood(ctx), audit_summaries(ctx.db, 0)["head"]
+    not_ids = (None, WRITE.upper(), WRITE.replace("-4e5f-", "-1e5f-"), WRITE[:-1], 7)  # none, and four out of form
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = [await refusal(await write(c, ctx, d, call, write_id)) for write_id in not_ids]
+            if call[0] == "DELETE":  # a query that names it twice names no one id
+                got.append(await refusal(await write(c, ctx, d, call, None, f"write_id={WRITE}&write_id={WRITE}")))
+            return got
+    with closing(ctx.db) if WRITES[name][0] == "review" else nullcontext():
+        assert set(run(go())) == {(400, "malformed")}
+        assert stood(ctx) == before  # nothing held, marked, approved, subscribed, removed or queued
+        # each refusal that hera records names the device and no id; web push's calls record none (C7.10)
+        refused = since(ctx, head)
+        assert all((r["verdict"], r["code"], r["write_id"]) == ("refused", "malformed", None) for r in refused)
+        assert len(refused) == (0 if WRITES[name][0] == "push" else len(not_ids) + (call[0] == "DELETE"))
+        assert all(r["device_id"] == d for r in refused)
+
+
+@pytest.mark.parametrize("name", WRITES)
+def test_each_signed_write_is_recorded_with_its_device_and_its_id(tmp_path, name):
+    ctx, d, call = staged(tmp_path, name)
+    op, head = WRITES[name][1], audit_summaries(ctx.db, 0)["head"]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await write(c, ctx, d, call, WRITE)
+            return r.status, await r.json()
+    with closing(ctx.db) if WRITES[name][0] == "review" else nullcontext():
+        status, answer = run(go())
+        assert status in (200, 202), answer
+        served = audit_summaries(ctx.db, head)["records"]
+        (record,) = [r for r in served if r["op"] == op]
+        assert (record["device_id"], record["write_id"], record["answer_id"], record["message_id"]) == (
+            d, WRITE, None, None)
+        (body,) = [b for b in since(ctx, head) if b["op"] == op]
+        assert (body["device_id"], body["write_id"], body["keyid"]) == (d, WRITE, d + ".sig")
+        assert body.get("verdict", "accepted") == "accepted"  # a subscription's records name no verdict (C7.10)
+        # and no record of the call names another id: each names the write's, or none
+        assert {r["write_id"] for r in served} <= {WRITE, None} and all(r["device_id"] == d for r in served)

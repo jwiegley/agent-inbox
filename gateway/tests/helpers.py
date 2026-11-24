@@ -121,11 +121,43 @@ def client_for(app: web.Application) -> TestClient:
     return TestClient(TestServer(app))
 
 
+# The signed writes that are no answer and no message (C3.1; the parity pass's Task 8, John's J54): each names a
+# `write_id` of the device's making, a DELETE in its query and any other in its body.
+_NAMES_A_WRITE = {
+    "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read)|chats/[^/]+/done|stewards/[^/]+/digest|"
+                       r"decisions/[^/]+/[^/]+/undo|router/approve|push/test)"),
+    "PUT": re.compile(r"/v1/push/subscription"),
+    "DELETE": re.compile(r"/v1/(?:holds/[^/]+|push/subscription)")}
+
+
+def naming_its_write(method: str, path: str, body: bytes, query: str) -> tuple[bytes, str]:
+    """`body` and `query` as a device sends them to one of the writes that name a `write_id` (C3.1): with a new id, as
+    the app makes one for each write, where the test wrote none, in the query of a DELETE that has no query and in the
+    body of any other whose body is a JSON object without the key. Whatever else a test wrote goes as written: a body
+    that is no JSON object, a query of its own, a `write_id` it named, and every call that names none."""
+    names = _NAMES_A_WRITE.get(method)
+    if names is None or not names.fullmatch(path):
+        return body, query
+    if method == "DELETE":
+        return body, query or f"write_id={new_uuid()}"
+    try:
+        given = json.loads(body)
+    except ValueError:
+        return body, query
+    if not isinstance(given, dict) or "write_id" in given:
+        return body, query
+    return json.dumps({**given, "write_id": new_uuid()}).encode(), query
+
+
 def signed(client: TestClient, method: str, path: str, *, keyid: str, scalar: int, created: int, body: bytes = b"",
-           query: str = "", nonce: str | None = None) -> Awaitable[ClientResponse]:
+           query: str = "", nonce: str | None = None, bare: bool = False) -> Awaitable[ClientResponse]:
     """Send a request signed as the app signs it (C4), by the key whose private scalar is `scalar`, under a fresh
     nonce unless `nonce` is given. `path` and `query` (without its `?`) go out exactly as they were signed: the
-    target is not encoded again on its way."""
+    target is not encoded again on its way. A write that names a `write_id` is given a new one where the test wrote
+    none (`naming_its_write`), as the app gives each write its own; with `bare`, nothing is added, and the request
+    goes as the test wrote it, as a client that names no id sends it."""
+    if not bare:
+        body, query = naming_its_write(method, path, body, query)
     headers = sign_headers(method, path, query, body, keyid, scalar, created, nonce or new_token())
     if body:
         headers["Content-Type"] = "application/json"

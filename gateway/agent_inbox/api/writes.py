@@ -68,6 +68,15 @@ steward call to a question that another write holds, or that is decided, is `alr
 (the coordinator's ruling on Task 29), and one to a steward whose conductor session the catalog does not name is
 `chat_unavailable`, since the route has nowhere to send it. What the steward calls share is here (`_steward_files`,
 `steward_route`, `place_typed`), for Digest and D-n undo as well (`api.chats`).
+
+A write that is no answer and no message names an id of the device's making, `write_id`, a lowercase UUID v4 (C3.1;
+the web app's design, 5.5; John's decision J54): More, Drop, a read, an unread and a batch in their bodies and the undo
+of a hold in its query, as Done for now, Digest and D-n undo (`api.chats`), the router's approval (`api.router`) and
+web push's three writes (`api.push`) name theirs. One that names none, or one out of form, is `malformed`, the first
+check of the body's shape, and nothing is bound to the id: it is no idempotency key. It is kept with the request's
+signature in every record made of the request (`signed_write`, `audit.audit_body`), and a refusal's record names it
+where the request names one in its form, so that a sync's summary serves it (C2.4) and the device holds each write
+recorded in its name to its journal of what it signed, as it holds an answer and a message.
 """
 import base64
 import copy
@@ -157,37 +166,42 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         """C3.3: undo a hold of the signing device's while it is held: 200 with `{"hold_id", "state", "op",
         "target"}`, and the same again for a hold cancelled already. 404 `hold_not_found` for an unknown hold, another
         device's, and one the gateway dropped, which never took effect and leaves nothing to undo; 409 `hold_applied`
-        once it has taken effect. The body says nothing, and is not read."""
+        once it has taken effect. The body says nothing, and is not read: the undo's own `write_id` is its query's
+        (`query_write`), and one that names none in its form is `malformed` before the hold is looked for. Each is
+        recorded as `hold-cancel`, with the device, the hold and the undo's id, each where the request names one in
+        its form."""
         device_id, hold_id = request[DEVICE]["device_id"], request.match_info["hold_id"]
         named = hold_id if ids.UUID4.fullmatch(hold_id) else None  # any other text names no hold, and is no record's
-        with _refusal_recorded(ctx, request, "hold-cancel", device_id=device_id, hold_id=named):
-            body = ctx.holds.cancel(hold_id, device_id, ctx.clock.now(), request_sig=request_sig(request))
+        write_id = query_write(request)
+        with _refusal_recorded(ctx, request, "hold-cancel", device_id=device_id, hold_id=named, write_id=write_id):
+            body = ctx.holds.cancel(hold_id, device_id, ctx.clock.now(), request_sig=signed_write(request, write_id))
         return json_response(body)
 
     async def read(request: web.Request) -> web.Response:
         """C3.3: Mark read, Not a question (`reason` `noise`) or, with `read` false, unread from the history, held for
         `hold_ms`: 202 with C3.1's body, or the first refusal of `_mark`. Each is recorded as `read`, or as `unread`
-        for a body whose `read` is false, with the device, the item and the reason, each where the request names
-        one."""
+        for a body whose `read` is false, with the device, the write's id, the item and the reason, each where the
+        request names one."""
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
-        named = {"device_id": device_id, "target": _named_item(item_id), "reason": None}
+        named = {"device_id": device_id, "write_id": None, "target": _named_item(item_id), "reason": None}
         with _refusal_recorded(ctx, request, "read", **named):
             body = json_body(request)
         op = "unread" if body.get("read") is False else "read"
         reason = body.get("reason")
-        named["reason"] = reason if reason in READ_REASONS else None
+        named.update(write_id=named_write(body.get("write_id")), reason=reason if reason in READ_REASONS else None)
         with _refusal_recorded(ctx, request, op, **named):
             accepted = _mark(ctx, request, device_id, item_id, body)
         return json_response(accepted, 202)
 
     async def read_batch(request: web.Request) -> web.Response:
         """C3.3: notices marked read together, one hold and one undo (UX-11): 202 with C3.1's body, its target the
-        first of them, or the first refusal of `_mark_batch`. Each is recorded as `read-batch`, with the device and the
-        ids, where the request names them in their form."""
+        first of them, or the first refusal of `_mark_batch`. Each is recorded as `read-batch`, with the device, the
+        write's id and the ids, where the request names them in their form."""
         device_id = request[DEVICE]["device_id"]
-        named = {"device_id": device_id, "target": None, "targets": None}
+        named = {"device_id": device_id, "write_id": None, "target": None, "targets": None}
         with _refusal_recorded(ctx, request, "read-batch", **named):
             body = json_body(request)
+        named["write_id"] = named_write(body.get("write_id"))
         given = body.get("ids")
         if (isinstance(given, list) and 1 <= len(given) <= READ_BATCH_MOST
                 and all(isinstance(each, str) and ids.ITEM_ID.fullmatch(each) for each in given)):
@@ -240,19 +254,28 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 
     async def more(request: web.Request) -> web.Response:
         """C3.3: More on a steward question, held for `hold_ms`: 202 with C3.1's body, or the first refusal of
-        `_more`. Each is recorded as `more`, with the device and the item, where the request names it in its form."""
+        `_more`. Each is recorded as `more`, with the device, the write's id and the item, each where the request
+        names it in its form."""
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
-        with _refusal_recorded(ctx, request, "more", device_id=device_id, target=_named_item(item_id)):
-            accepted = await _more(ctx, request, device_id, item_id, json_body(request))
+        named = {"device_id": device_id, "write_id": None, "target": _named_item(item_id)}
+        with _refusal_recorded(ctx, request, "more", **named):
+            body = json_body(request)
+        named["write_id"] = named_write(body.get("write_id"))
+        with _refusal_recorded(ctx, request, "more", **named):
+            accepted = await _more(ctx, request, device_id, item_id, body)
         return json_response(accepted, 202)
 
     async def drop(request: web.Request) -> web.Response:
         """C3.3: Drop on a steward question, confirmed, held for `hold_ms`: 202 with C3.1's body, or the first refusal
-        of `_drop`. Each is recorded as `drop`, with the device and the item, where the request names it in its
-        form."""
+        of `_drop`. Each is recorded as `drop`, with the device, the write's id and the item, each where the request
+        names it in its form."""
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
-        with _refusal_recorded(ctx, request, "drop", device_id=device_id, target=_named_item(item_id)):
-            accepted = await _drop(ctx, request, device_id, item_id, json_body(request))
+        named = {"device_id": device_id, "write_id": None, "target": _named_item(item_id)}
+        with _refusal_recorded(ctx, request, "drop", **named):
+            body = json_body(request)
+        named["write_id"] = named_write(body.get("write_id"))
+        with _refusal_recorded(ctx, request, "drop", **named):
+            accepted = await _drop(ctx, request, device_id, item_id, body)
         return json_response(accepted, 202)
 
     return [web.post("/v1/items/{item_id}/answer", answer), web.delete("/v1/holds/{hold_id}", cancel),
@@ -264,6 +287,31 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 def _named_item(item_id: str) -> str | None:
     """`item_id` for a record to name, when it has C0.5's form; any other text names no item, and is no record's."""
     return item_id if ids.ITEM_ID.fullmatch(item_id) else None
+
+
+def named_write(value: object) -> str | None:
+    """`value` for a record to name as a write's id (C3.1's `write_id`), when it is a lowercase UUID v4 (C0.5);
+    anything else names no write, and is no record's."""
+    return value if isinstance(value, str) and ids.UUID4.fullmatch(value) else None
+
+
+def query_write(request: web.Request) -> str | None:
+    """The `write_id` of a DELETE, which sends no body and names its id in its query (C3.1): the one value of the
+    key, in its form (`named_write`). None for a query that lacks the key, names it twice, or gives it out of form."""
+    given = request.query.getall("write_id", [])
+    return named_write(given[0]) if len(given) == 1 else None
+
+
+def signed_write(request: web.Request, write_id: object) -> dict:
+    """What a record keeps of the request of a signed write that is no answer and no message (C3.1, C4.5): the
+    request's signature (`api.app.request_sig`) and, with it, the device that signed it and `write_id`, the id of the
+    device's making that the write names, which `audit.audit_body` keeps in every record made with it, the write's
+    own and its hold's, so that a summary serves the id in the device's name (C2.4). A `write_id` that is not a
+    lowercase UUID v4 is `malformed`, a write that names none among them, since a key the body lacks reads as null
+    (CC-3): the first check of the write's shape, before anything of it is read."""
+    if named_write(write_id) is None:
+        raise GatewayError("malformed")
+    return {**request_sig(request), "device_id": request[DEVICE]["device_id"], "write_id": write_id}
 
 
 def _hold_ms(body: dict) -> int:
@@ -720,20 +768,21 @@ def _sending(item: dict, receipt: dict) -> dict:
 
 def _mark(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of a Mark read, a Not a question or an unread of `item_id`, in their order, and its acceptance: the
-    body's shape (`_read_given`); the kill switch and the breaker, which refuse every write (§13.10), but no path's
-    pause nor a host's reach, since it types into no session; and the item (`_markable`). Accepted, in one
-    transaction: its hold, op `read` or `unread`, due `hold_ms` from now, a read's carrying its reason, `read` or
-    `noise`, as its `note`, and the item's state and reason as its `prior_state`, which its applier and its end read
-    from the hold, never from the process (the coordinator's ruling on Task 32, in 35c); for a read of an item in its
-    run, open, uncertain, not applied or refused, the item `held`, out of the stream while the undo strip shows (C1.4),
-    and of one marked read already, nothing written (`_takes`); and the record, with the request's signature. It takes
-    no typed-operation token (§13.9). C3.1's 202 body."""
+    write's id (`signed_write`) and the body's shape (`_read_given`); the kill switch and the breaker, which refuse
+    every write (§13.10), but no path's pause nor a host's reach, since it types into no session; and the item
+    (`_markable`). Accepted, in one transaction: its hold, op `read` or `unread`, due `hold_ms` from now, a read's
+    carrying its reason, `read` or `noise`, as its `note`, and the item's state and reason as its `prior_state`, which
+    its applier and its end read from the hold, never from the process (the coordinator's ruling on Task 32, in 35c);
+    for a read of an item in its run, open, uncertain, not applied or refused, the item `held`, out of the stream while
+    the undo strip shows (C1.4), and of one marked read already, nothing written (`_takes`); and the record, with the
+    request's signature. It takes no typed-operation token (§13.9). C3.1's 202 body."""
+    sig = signed_write(request, body.get("write_id"))
     read, reason, hold_ms = _read_given(body)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
     item = get_item(ctx.db, item_id)
     _markable(ctx.db, item, read, now)
-    op, sig = "read" if read else "unread", request_sig(request)
+    op = "read" if read else "unread"
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, op, item_id, hold_ms, now, request_sig=sig, note=reason,
                                prior_state=_prior_states([item]) if read else None)
@@ -812,14 +861,15 @@ def _held_by_write(item: dict) -> dict:
 
 
 def _mark_batch(ctx: Context, request: web.Request, device_id: str, body: dict) -> dict:
-    """The checks of a batch of notices marked read, in their order, and its acceptance: the body's shape
-    (`_batch_given`); the kill switch and the breaker; then the notices, the whole call refused by the first of these
-    that one of them fails: an id that names no stored item, `not_found`; an item that is no notice, `notices_only`
-    (C3.3, UX-11); and one that cannot be marked read (`_markable`). Accepted, in one transaction: one hold, op
-    `read-batch`, its target the first notice and its targets all of them, which no notice's resolving drops, the
-    first's included, since its applier passes over each notice that left it (`Applier.drop_when_resolved`), with
+    """The checks of a batch of notices marked read, in their order, and its acceptance: the write's id (`signed_write`)
+    and the body's shape (`_batch_given`); the kill switch and the breaker; then the notices, the whole call refused by
+    the first of these that one of them fails: an id that names no stored item, `not_found`; an item that is no notice,
+    `notices_only` (C3.3, UX-11); and one that cannot be marked read (`_markable`). Accepted, in one transaction: one
+    hold, op `read-batch`, its target the first notice and its targets all of them, which no notice's resolving drops,
+    the first's included, since its applier passes over each notice that left it (`Applier.drop_when_resolved`), with
     each notice's state and reason as its `prior_state`; every notice in its run `held`, and one marked read already
     left as it is (`_takes`); and the record. C3.1's 202 body."""
+    sig = signed_write(request, body.get("write_id"))
     targets, hold_ms = _batch_given(body)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
@@ -830,7 +880,6 @@ def _mark_batch(ctx: Context, request: web.Request, device_id: str, body: dict) 
         raise GatewayError("notices_only")
     for item in items:
         _markable(ctx.db, item, True, now)
-    sig = request_sig(request)
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, "read-batch", targets[0], hold_ms, now, targets=targets, request_sig=sig,
                                prior_state=_prior_states(items))
@@ -981,12 +1030,13 @@ async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
 # More and Drop (C3.3, §6.4), and the hold that every steward call places.
 
 async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
-    """The checks of More on `item_id`, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the steward's
-    files, read off the event loop (`_evidence`); the kill switch, the breaker, the copy and the `conductor` path's
-    pause (`router.writable_copy`, the coordinator's ruling on Task 34); the question (`_steward_question`), whatever
-    its steward's state, since `more` answers nothing (C3.3); the steward's conductor session, `chat_unavailable` when
-    the catalog names none; and last the device's rate, a typed operation. Accepted, the hold that types `<q-id> more`
-    once it falls due (`place_typed`). C3.1's 202 body."""
+    """The checks of More on `item_id`, in their order, and its acceptance: the write's id (`signed_write`), then
+    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop (`_evidence`); the kill switch, the breaker,
+    the copy and the `conductor` path's pause (`router.writable_copy`, the coordinator's ruling on Task 34); the
+    question (`_steward_question`), whatever its steward's state, since `more` answers nothing (C3.3); the steward's
+    conductor session, `chat_unavailable` when the catalog names none; and last the device's rate, a typed operation.
+    Accepted, the hold that types `<q-id> more` once it falls due (`place_typed`). C3.1's 202 body."""
+    sig = signed_write(request, body.get("write_id"))
     hold_ms = _hold_ms(body)
     _, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
@@ -994,19 +1044,20 @@ async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str
     _steward_question(ctx, item_id, files, now)
     steward_route(ctx, item_id.split(":")[1])  # stq:<steward>:<q-id>, C0.5
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "more", item_id, hold_ms, now)
+    return place_typed(ctx, sig, device_id, "more", item_id, hold_ms, now)
 
 
 async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
-    """The checks of Drop on `item_id`, in their order, and its acceptance: the body's shape, `display_digest` text,
-    else `malformed`, and `hold_ms`; the steward's files, read off the event loop; the kill switch, the breaker, the
-    copy and the `conductor` path's pause (`router.writable_copy`); then the question (`_steward_question`),
-    `confirmed: true`, else `needs_confirmation`, a steward that has read S2 and S3, else `steward_not_ready` (C3.3),
-    and the display digest, `malformed` when it is not of C5.1's form, as the answer call refuses one, with no
-    strike, else `item_changed` for one other than the item's, which counts toward the breaker (§13.9; M5 of the
-    whole-branch review); the steward's conductor session, `chat_unavailable` when the catalog names none; and last
-    the device's rate. Accepted, the hold that types `<q-id> drop` once it falls due (`place_typed`). C3.1's 202
-    body."""
+    """The checks of Drop on `item_id`, in their order, and its acceptance: the body's shape, the write's id
+    (`signed_write`) and `display_digest` text, else `malformed`, and `hold_ms`; the steward's files, read off the event
+    loop; the kill switch, the breaker, the copy and the `conductor` path's pause (`router.writable_copy`); then the
+    question (`_steward_question`), `confirmed: true`, else `needs_confirmation`, a steward that has read S2 and S3,
+    else `steward_not_ready` (C3.3), and the display digest, `malformed` when it is not of C5.1's form, as the answer
+    call refuses one, with no strike, else `item_changed` for one other than the item's, which counts toward the breaker
+    (§13.9; M5 of the whole-branch review); the steward's conductor session, `chat_unavailable` when the catalog names
+    none; and last the device's rate. Accepted, the hold that types `<q-id> drop` once it falls due (`place_typed`).
+    C3.1's 202 body."""
+    sig = signed_write(request, body.get("write_id"))
     digest = body.get("display_digest")
     if not isinstance(digest, str):
         raise GatewayError("malformed")
@@ -1026,7 +1077,7 @@ async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str
         raise GatewayError("item_changed")
     steward_route(ctx, item_id.split(":")[1])  # stq:<steward>:<q-id>, C0.5
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "drop", item_id, hold_ms, now)
+    return place_typed(ctx, sig, device_id, "drop", item_id, hold_ms, now)
 
 
 def _steward_question(ctx: Context, item_id: str, files: StewardFiles | None, now: float) -> dict:
@@ -1053,14 +1104,13 @@ def steward_route(ctx: Context, steward: str) -> Session:
     return session
 
 
-def place_typed(ctx: Context, request: web.Request, device_id: str, op: str, target: str, hold_ms: int, now: float, *,
+def place_typed(ctx: Context, sig: dict, device_id: str, op: str, target: str, hold_ms: int, now: float, *,
                 note: str | None = None, **recorded: object) -> dict:
-    """A steward call accepted: in one transaction, its hold, op `op` on `target`, the steward question or the
-    steward's chat, due `hold_ms` from now, with `note`, the decision of a D-n undo, and its record, with the request's
-    signature, the hold's id and `recorded`. What the hold types is made from its op and its target when it falls due
-    (`executors.conductor.apply_typed`), so that nothing of the call waits in the process (the coordinator's ruling on
-    Task 34). C3.1's 202 body."""
-    sig = request_sig(request)
+    """A steward call accepted: in one transaction, its hold, op `op` on `target`, the steward question or the steward's
+    chat, due `hold_ms` from now, with `note`, the decision of a D-n undo, and its record, with `sig`, the request's
+    signature and the write's id with it (`signed_write`), the hold's id and `recorded`. What the hold types is made
+    from its op and its target when it falls due (`executors.conductor.apply_typed`), so that nothing of the call waits
+    in the process (the coordinator's ruling on Task 34). C3.1's 202 body."""
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, op, target, hold_ms, now, request_sig=sig, note=note)
         append_audit(ctx.db, audit_body(op, now, request_sig=sig, device_id=device_id, target=target,

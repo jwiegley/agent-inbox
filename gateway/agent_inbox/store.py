@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "11"
+SCHEMA_VERSION = "12"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 11. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 12. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -65,7 +65,10 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # `push_queue`, the messages still owed to each device, `ha_queue`'s columns from `tag` to `first_failed_at` with the
 # device before them and, after them, the number of the decision that made the row and whether its acceptance is to
 # count toward the day; and `push_cards`, what stands under each tag on each device, by the device and the tag. No
-# row of the three holds a word of an item.
+# row of the three holds a word of an item. Version 12 adds the audit's `write_id`, last in its table: the id of the
+# device's making that a signed write names which is no answer and no message (C3.1), copied from the record's body as
+# its `answer_id` and `message_id` are, null in a record that names none and in every record of a version 11 store,
+# so that a sync's summary serves it beside the two (C2.4) and a device holds each such write to its journal.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -105,7 +108,8 @@ CREATE TABLE conductor_sends (send_id TEXT PRIMARY KEY, session_id TEXT NOT NULL
 CREATE TABLE refresh_requests (request_id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
   requested_at REAL NOT NULL, state TEXT NOT NULL);
 CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL, device_id TEXT,
-  answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL);
+  answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL,
+  write_id TEXT);
 CREATE INDEX audit_op ON audit (op);
 CREATE TABLE ha_nonces (hash TEXT PRIMARY KEY, item_id TEXT NOT NULL, tag TEXT NOT NULL, choice TEXT NOT NULL,
   kind TEXT NOT NULL, auth INTEGER NOT NULL, destructive INTEGER NOT NULL, display_digest TEXT NOT NULL,
@@ -172,6 +176,9 @@ _ADDED_IN_10 = (("pair_codes", "name", "TEXT"),)
 _ADDED_IN_11 = tuple(statement.strip() for statement in SCHEMA.split(";")
                      if any(f"CREATE TABLE {table} (" in statement
                             for table in ("push_subscriptions", "push_queue", "push_cards")))
+# What version 12 adds to a version 11 store: the audit's `write_id`, as SCHEMA declares it, last in its table
+# (`_migrate_from_11`).
+_ADDED_IN_12 = (("audit", "write_id", "TEXT"),)
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -192,7 +199,9 @@ DECLARATIONS_KEPT_S = 30 * DAY  # C8.12: a declaration's row is pruned 30 days a
 NONCES_KEPT_S = 600.0  # C4.3: the nonce cache keeps entries 10 minutes
 HA_NONCES_KEPT_S = 30 * DAY  # C7.5: a notification's nonce keeps its row 30 days after it expires
 
-AUDIT_ID_COLUMNS = ("device_id", "answer_id", "message_id")  # the ids a body may name, its record's columns too
+# The ids a body may name, its record's columns too: the device, and the id of its own under which the device signed
+# what the record tells of, an answer's, a message's, or that of a write which is neither (C3.1's `write_id`).
+AUDIT_ID_COLUMNS = ("device_id", "answer_id", "message_id", "write_id")
 
 # The audit records that prune keeps whatever their age (the coordinator's ruling on Task 10, carried to Tasks 36 and
 # 38): each active device's newest `pair-confirm`, the terminal's confirmation that its pairing passed, which the
@@ -270,9 +279,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
     4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`), a version 6 store
     to version 7 (`_migrate_from_6`), a version 7 store to version 8 (`_migrate_from_7`), a version 8 store to
-    version 9 (`_migrate_from_8`), a version 9 store to version 10 (`_migrate_from_9`) and a version 10 store to
-    version 11 (`_migrate_from_10`), one step after another, in the transaction that reads its version; a store of any
-    other version is refused with a RuntimeError.
+    version 9 (`_migrate_from_8`), a version 9 store to version 10 (`_migrate_from_9`), a version 10 store to
+    version 11 (`_migrate_from_10`) and a version 11 store to version 12 (`_migrate_from_11`), one step after another,
+    in the transaction that reads its version; a store of any other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -325,6 +334,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_9(db)
             if meta_get(db, "schema_version") == "10":
                 _migrate_from_10(db)
+            if meta_get(db, "schema_version") == "11":
+                _migrate_from_11(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -450,6 +461,15 @@ def _migrate_from_10(db: sqlite3.Connection) -> None:
     for statement in _ADDED_IN_11:
         db.execute(statement)
     meta_set(db, "schema_version", "11")
+
+
+def _migrate_from_11(db: sqlite3.Connection) -> None:
+    """Bring a version 11 store to version 12, inside the caller's transaction: add each column of `_ADDED_IN_12` that
+    its table lacks (`_add_columns`), then record version 12. An audit record of version 11 keeps its row, its body,
+    its digest and its hash, so that the chain links as it did and a device's checkpoint stands; its `write_id` is
+    null, as its body names none, which is what the verify holds the column to (`audit_record_whole`)."""
+    _add_columns(db, _ADDED_IN_12)
+    meta_set(db, "schema_version", "12")
 
 
 def _kind_in_version_2(item: dict) -> str | None:
@@ -894,7 +914,7 @@ def _prune_audit(db: sqlite3.Connection, now: float) -> None:
     value = meta_get(db, "audit_base_seq")
     old = 0 if value is None else int(value)
     named = audit_kept(db)
-    left = [row["seq"] for row in db.execute("SELECT seq, op, device_id, answer_id, message_id, CAST(body AS BLOB) "
+    left = [row["seq"] for row in db.execute(f"SELECT seq, op, {', '.join(AUDIT_ID_COLUMNS)}, CAST(body AS BLOB) "
                                              "AS body, body_sha256 FROM audit WHERE seq <= ?", (old,))
             if left_by_prune(row, named)]
     lost = {seq: digest for seq, digest in named.items() if seq <= old and seq not in left}

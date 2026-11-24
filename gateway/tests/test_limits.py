@@ -749,8 +749,9 @@ RECORD_FAILURES = {  # how the record fails, with the store open beside the comm
     # amended for phase 2D: version 8 adds steward_lines, and version 9 declarations
     # amended for the web plan: version 10 adds pair_codes.name
     # amended for web push: version 11 adds the three push tables
+    # amended for the parity pass's Task 8: version 12 adds audit.write_id
     "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
-                "the store has schema version 0; this gateway reads version 11"),
+                "the store has schema version 0; this gateway reads version 12"),
 }
 
 
