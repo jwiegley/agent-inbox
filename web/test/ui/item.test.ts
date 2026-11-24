@@ -399,9 +399,11 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(model.view.get().waits).toBe(false);
     expect(controls()).toEqual([["1", undefined, undefined], ["2", undefined, undefined], ["3", undefined, undefined]]);
     model.close();
-    // The screen draws the panel, the options past four and the menu from the view's wait and its own write under way, and keeps no wait of its own.
+    // The screen draws the panel, the options past four and the menu from the view's wait and its own write under way (waitDrawn of ui/keys.ts, held by keys.test.ts), and
+    // keeps no wait of its own.
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("const holds = busy.value || view?.waits === true;");
+    expect(text).toContain("const holds = waitDrawn(busy.value, view?.waits === true);");
+    expect(text).not.toMatch(/busy\.value \|\|/);
     expect(text.match(/busy=\{holds\}/g)).toHaveLength(3);
     expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
   });
@@ -670,7 +672,9 @@ describe("the frame's place for the item (3.2)", () => {
     expect(shell).toContain("pushScreen(history, route.value, state);");
     // What a push comes to is core's to say (pushStep, held by routes.test.ts): the root writes the entry it names, and counts the new pass it names, on which the item's screen makes its model anew.
     expect(shell).toContain("const step = pushStep(route.value, to, state, inFront.value, entry.value);\n    if (step.entry) pushScreen(history, to, state);\n    if (step.newPass) pass.value += 1;");
-    expect(shell).toContain("tag={shownTag} pass={pass.value}");
+    // The count of those passes and what the entry in front holds are handed to the item's screen as they stand (passCounted of ui/keys.ts, held by keys.test.ts).
+    expect(shell).toContain("const handed = passCounted(pass.value, entry.value);");
+    expect(shell).toContain("tag={shownTag} pass={handed.pass} state={handed.state} hidden={covered.value}");
     expect(text).toContain("}, [app, session, tag, pass, now, timeZone, model]);");
     expect(shell).toContain('replaceWithPath(history, routePath({ name: "stream" }));');
     expect(shell).toContain("(inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));");
@@ -857,7 +861,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // or a topic, the last two of which the state names by no word.
     expect(text).toContain("const covering = sideScreenOf(props.state);\n  const covered = covering !== null;");
     expect(text).not.toMatch(/state\.view/);
-    expect(text).toContain("const stands = (): ItemScreenState => ({ model: current !== null, covered, chat: view?.screen?.item.kind === \"chat\", busy: busy.value });");
+    // What it hands is plain code too (itemKeyState, held by keys.test.ts): the write of its own that is under way, and whether an answer is armed.
+    expect(text).toContain("const stands = (): ItemKeyState => itemKeyState({ model: current !== null, covered, chat: view?.screen?.item.kind === \"chat\", busy: busy.value,\n"
+      + "    armedKey: view?.armedKey ?? null });");
     expect(text).toContain("const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {");
     expect(text).not.toMatch(/itemKey\(|busy\.value \? undefined/);
     expect(text).toContain("keys.current = taker;");
@@ -874,7 +880,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // A screen pushed over the item covers it: the model is told, and takes no key and no write of its own screen's meanwhile (screenModel.test.ts, under a screen pushed
     // over the item). The screen hands it none either, by itemScreenKey above, and says of no answer that it is armed while it takes no key of its row.
     expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covered\);\n\s+\}, \[current, covered\]\);/);
-    expect(text).toContain("armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };");
+    expect(text).toContain("taking.current = { onKey, armed: stands().armed };");
+    expect(text).not.toMatch(/takesItsKeys|armedKey !==/);
     // Escape lets the model's armed answer go before it goes back.
     expect(text).toContain("disarm: () => current?.disarm() === true,");
     // What stands over the item, its sheet and its menu, is core's record (item/over.ts, held by screenModel.test.ts): the screen makes one over the session's purges, asks it in
@@ -886,7 +893,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("const open = stood.sheet;\n    if (open === null || current === null || screen === null) return null;");
     expect(text).toContain("const menuShown = stood.menu;");
     expect(text).not.toMatch(/sheetStands|useSignal<OpenSheet|menuOpen\.value|sheet\.value|purges\.subscribe\(\(\)/);
-    expect(shell).toContain("state={entry.value} hidden={covered.value}");
+    expect(shell).toContain("state={handed.state} hidden={covered.value}");
     // The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by the case above): the screen spells no sheetOpen. It is the detail's one taker
     // (detailTaker, held by keys.test.ts): while a chat's screen stands in this one's place, which puts itself where this screen handed it, the keys are that screen's.
     expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
@@ -918,6 +925,14 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("box?.scrollBy({ top: pages * box.clientHeight });");
     // After the pass moves on, the focus goes to the new item's question, which can take it (thePanelHoldsItsPartsInTheOneOrder).
     expect(text).toContain("root.current?.querySelector<HTMLElement>('[data-testid=\"panel-question\"]')?.focus({ preventScroll: true });");
+    // W7's Task 16. Once the menu has shut, the control that opened it takes the focus back only where core's rule gives it (stream/over.ts's focusGoesBack, on where
+    // the focus stands as the screen comes to it, focusAtShut: both held by over.test.ts), as the stream's does, and never whatever has the focus.
+    expect(text).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();\n      opener.current = null;");
+    expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
+    // And the context's scroller is its item's own, a new element for each item by its key, which opens at its own top: the screen moves no scroller to its top, so no
+    // item is first drawn at the offset of the one before, and none is told of a depth that was the other's (N15; its case in a browser is Task 33's).
+    expect(text).toContain('<div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>');
+    expect(text).not.toMatch(/scrollTo\(|scrollTop\s*=/);
   });
 
   // An answer that a key arms moves no focus. With an answer armed, Return confirms the armed option whatever has

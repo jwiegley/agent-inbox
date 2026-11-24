@@ -37,6 +37,7 @@ import { Sheet } from "../../src/ui/item/Sheet";
 import { TestClock } from "../support/clock";
 import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
+import { drawnInOrder } from "../support/parsed";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
@@ -400,7 +401,50 @@ describe("the History's screen: its wiring", () => {
   it("theRowsAreToldOfTheDrawingInTheDrawingAndTheQuestionIsAskedOfCoreUnderTheCover", () => {
     expect(screen).toContain("writes.drew(view);");
     expect(screen).toContain("void signalOf(undo.changes).value;\n  const asked = undo.drawn(hidden);");
-    expect(screen.indexOf("writes.drew(view);")).toBeLessThan(screen.indexOf("const asked = undo.drawn(hidden);"));
+    // The order is read from the parsed source (drawnInOrder), of the screen's own function: a comment that names either call holds neither.
+    const drawn = drawnInOrder(screen, "HistoryScreen");
+    expect([drawn.filter((name) => name === "writes.drew").length, drawn.filter((name) => name === "undo.drawn").length]).toEqual([1, 1]);
+    expect(drawn.indexOf("writes.drew")).toBeLessThan(drawn.indexOf("undo.drawn"));
+  });
+
+  // What the pins of a screen's order read (test/support/parsed.ts; W7's Task 16): of one function of a source, by its name, the calls and the elements it
+  // writes, in the order of the source. A call is named by its whole dotted callee, and an element by its tag in angle brackets, so that a call and an
+  // element of one name are told apart. What a comment says is no part of it, and neither is what another function of the file writes.
+  it("drawnInOrderGivesCallsAndElementsAndIgnoresAComment", () => {
+    const source = [
+      "// acks.drew(early) is told below; <HealthView /> is drawn last.",
+      "function Other() {",
+      "  acks.drew(0);",
+      "  return <HealthView />;",
+      "}",
+      "export function Screen({ view }: { view: View }) {",
+      "  /* acks.drew(view) in a block comment, and <HealthView /> there too */",
+      "  const acks = useMemo(() => new AlarmAcks(now), [now]);",
+      "  acks.drew(view.alarms.map((alarm) => alarm.id)); // acks.drew(again)",
+      "  acks.drew([]);",
+      "  HealthView(view);",
+      "  return (",
+      "    <div class=\"health\">",
+      "      <HealthView screen={view} onAck={(id) => void acks.run(id)} />",
+      "      <Look.Button>{label(view)}</Look.Button>",
+      "    </div>",
+      "  );",
+      "}",
+    ].join("\n");
+    expect(drawnInOrder(source, "Screen")).toEqual(["useMemo", "acks.drew", "view.alarms.map", "acks.drew", "HealthView", "<div>", "<HealthView>", "acks.run", "<Look.Button>", "label"]);
+    // The comment's call is left out, each of the two calls is listed, and the element stands after them under its own name.
+    const drawn = drawnInOrder(source, "Screen");
+    expect(drawn.filter((name) => name === "acks.drew")).toHaveLength(2);
+    expect(drawn.lastIndexOf("acks.drew")).toBeLessThan(drawn.indexOf("<HealthView>"));
+    expect(drawn.indexOf("HealthView")).not.toBe(drawn.indexOf("<HealthView>"));
+    // Another function of the file is read by its own name, and a component written as a constant as one written as a function.
+    expect(drawnInOrder(source, "Other")).toEqual(["acks.drew", "<HealthView>"]);
+    expect(drawnInOrder("const Row = ({ row }: Props) => <li>{line(row)}</li>;\nconst Bare = function () {\n  return a.b.c();\n};", "Row")).toEqual(["<li>", "line"]);
+    expect(drawnInOrder("const Row = ({ row }: Props) => <li>{line(row)}</li>;\nconst Bare = function () {\n  return a.b.c();\n};", "Bare")).toEqual(["a.b.c"]);
+    // A callee that is no chain of names is named as far as its names go: a call in the chain is `()`, and an optional step a plain one.
+    expect(drawnInOrder("function f() {\n  session.resolveTag(tag).then(done);\n  current?.refresh();\n  list[0]();\n}", "f")).toEqual(["session.resolveTag().then", "session.resolveTag", "current.refresh", "list[0]"]);
+    // A name the source does not hold is an error, and no empty list: a pin on a function that was renamed fails for that reason.
+    expect(() => drawnInOrder(source, "Gone")).toThrow("no function Gone");
   });
 
   it("theSearchFieldsWordsGoToTheModelAndNowhereElse", () => {

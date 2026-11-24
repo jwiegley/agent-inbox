@@ -36,7 +36,7 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { formatWireTime } from "../../src/core/wire/time";
-import { frontOf, keyDown, pressOf, takerOf } from "../../src/ui/keys";
+import { frontOf, keyDown, pickedBatch, picksAfter, pressOf, takerOf } from "../../src/ui/keys";
 import { EndLine } from "../../src/ui/stream/EndLine";
 import { FilterBar } from "../../src/ui/stream/FilterBar";
 import { FilterForm } from "../../src/ui/stream/FilterSheet";
@@ -1439,22 +1439,75 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("const fullSwipe = signalOf(session.fullSwipe).value;");
   });
 
+  // Select (C3.3; W7's Task 16 and its plan's decision 11). The notices picked go to hera in one write, and what becomes of the picks is said once that write
+  // has its answer (pickedBatch and picksAfter of ui/keys.ts, which the screen's readPicked calls): Select ends only once hera holds the write. A batch hera
+  // refuses, or one that never reached it, leaves every pick as it was and Select open, under the line the flow shows for the refusal.
+  it("aRefusedBatchKeepsItsPicks", () => {
+    const first = item("notice-stall", { id: "page:" + "a".repeat(32) }), second = item("notice-stall", { id: "page:" + "b".repeat(32) }), poll = item("c17-poll");
+    const rows = [first, poll, second];
+    const picked = new Set([second.id, first.id]);
+    // The batch is the picked notices in the list's order.
+    const sent = pickedBatch(picked, rows);
+    expect(sent).toEqual([first.id, second.id]);
+    // Refused: the picks are the very ones that stood, so that Mark read can be pressed again or Select ended by hand.
+    expect(picksAfter(picked, rows, sent ?? [], false)).toBe(picked);
+    expect([...picked]).toEqual([second.id, first.id]);
+    // Held: nothing is left picked, and Select ends.
+    expect(picksAfter(picked, rows, sent ?? [], true)).toBeNull();
+    // Held, with the notices already gone from the stream: the same.
+    expect(picksAfter(picked, [poll], sent ?? [], true)).toBeNull();
+    // A notice picked while the write was out was not sent with it: it stays picked, and Select with it.
+    const third = item("notice-stall", { id: "page:" + "c".repeat(32) });
+    expect(picksAfter(new Set([...picked, third.id]), [...rows, third], sent ?? [], true)).toEqual(new Set([third.id]));
+    // Select that John ended while the write was out stays ended, held or refused.
+    expect([picksAfter(null, rows, sent ?? [], true), picksAfter(null, rows, sent ?? [], false)]).toEqual([null, null]);
+    // No batch is made of no pick, of a pick whose row is no longer drawn, or of a row that is no notice: nothing is sent, and the button says so.
+    expect([pickedBatch(new Set(), rows), pickedBatch(new Set(["page:" + "d".repeat(32)]), rows), pickedBatch(new Set([poll.id]), rows)]).toEqual([null, null, null]);
+  });
+
+  // hera takes at most 200 ids in a batch. Of more picks than that the first 200 in the list's order are sent, and once hera holds them the rest stay picked
+  // with Select open, so that a second press sends them: no pick is dropped, and no word is needed for it.
+  it("picksPastTwoHundredStayPicked", () => {
+    const rows = Array.from({ length: 203 }, (_, at) => item("notice-stall", { id: "page:" + String(at).padStart(32, "0") }));
+    const ids = rows.map((row) => row.id);
+    // Picked in the reverse of the list's order: the batch is the list's first 200 all the same.
+    const picked = new Set([...ids].reverse());
+    const sent = pickedBatch(picked, rows);
+    expect([sent?.length, sent]).toEqual([200, ids.slice(0, 200)]);
+    const rest = picksAfter(picked, rows, sent ?? [], true);
+    expect(rest).toEqual(new Set(ids.slice(200)));
+    // Refused, all 203 stay picked.
+    expect(picksAfter(picked, rows, sent ?? [], false)).toBe(picked);
+    // The second press sends the three that were left, and Select ends once hera holds them. The 200 are in the stream no more by then, or still are: the same.
+    for (const left of [rows.slice(200), rows]) {
+      const again = pickedBatch(rest ?? new Set(), left);
+      expect(again).toEqual(ids.slice(200));
+      expect(picksAfter(rest, left, again ?? [], true)).toBeNull();
+    }
+    // Exactly 200 picks are one batch, with nothing left.
+    const even = new Set(ids.slice(0, 200));
+    expect([pickedBatch(even, rows)?.length, picksAfter(even, rows, pickedBatch(even, rows) ?? [], true)]).toEqual([200, null]);
+  });
+
   it("theScreenFiltersReviewsAndMarksPickedNoticesReadTogether", () => {
     // The filter's choices are the stream's own whatever the filter hides, and each choice is the model's filter at once.
     expect(text).toContain("choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)}");
     expect(text).toContain("<FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />");
     expect(text).toContain("{reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}");
     expect(text).toContain("<ReviewRow key={row.key} row={row} onReview={review} />");
-    // Select: the notices picked, in the stream's order, at most a batch's most, under one write. The batch's rule is
-    // core's (history/noticeActions.ts, held by test/core/history/days.test.ts): the screen reads its limit and its test,
-    // for the button and for the write, and holds neither.
-    expect(text).toContain('import { MOST_IN_A_BATCH, canBatch } from "../../core/history/noticeActions";');
-    expect(text).not.toContain("BATCH_MOST");
+    // Select: the notices picked, in the stream's order, at most a batch's most, under one write. Which ids make the batch, and what becomes of the picks once the
+    // write has its answer, is plain code (pickedBatch and picksAfter of ui/keys.ts, held by aRefusedBatchKeepsItsPicks and picksPastTwoHundredStayPicked above), over
+    // the batch's rule, which is core's (history/noticeActions.ts, held by test/core/history/days.test.ts): the screen reads neither the limit nor the test, asks the
+    // one function for the button and for the write, waits for the write, and only then says what stays picked. The button waits, drawn so, while the write is out.
+    expect(text).not.toMatch(/MOST_IN_A_BATCH|canBatch|BATCH_MOST|pickedNotices/);
     expect(text).not.toMatch(/\b200\b/);
-    expect(text).toContain('stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).slice(0, MOST_IN_A_BATCH);');
-    expect(text).toContain("disabled={!canBatch(pickedNotices())}");
-    expect(text).toMatch(/const notices = pickedNotices\(\);\n\s+if \(!canBatch\(notices\)\) return;\n\s+const ids = notices\.map\(\(item\) => item\.id\);/);
-    expect(text).toContain('void session.flow.write({ type: "readBatch", ids }, null);');
+    expect(readText("src/ui/keys.ts")).toContain('import { MOST_IN_A_BATCH, canBatch } from "../core/history/noticeActions";');
+    expect(readText("src/ui/keys.ts")).not.toMatch(/\b200\b/);
+    expect(text).toContain("disabled={pickedBatch(picked, stream.rows) === null} busy={reading.value} onClick={() => void readPicked()}>");
+    expect(text).toMatch(/const ids = picked === null \? null : pickedBatch\(picked, stream\.rows\);\n\s+if \(ids === null \|\| reading\.value\) return;\n\s+reading\.value = true;\n\s+try \{\n\s+const result = await session\.flow\.write\(\{ type: "readBatch", ids \}, null\);\n\s+picking\.value = picksAfter\(picking\.value, stream\.rows, ids, result\.type === "held"\);\n\s+\} finally \{\n\s+reading\.value = false;\n\s+\}/);
+    expect(text.match(/flow\.write\(/g)).toHaveLength(2);                        // a row's own writes, through core's rows, and the batch
+    // Escape closes what is in front first, by core's record of what stands over the list at the press and the one order (escapeOrder, held by keys.test.ts).
+    expect(text).toMatch(/const kind = over\.kind\(layout\);\n\s+switch \(escapeOrder\(\{ sheet: kind === "sheet", menu: kind === "menu", panel: kind === "panel", select: picking\.value !== null \}\)\) \{/);
     // A touch of the list, by a pointer or by a key, is one for the filter's idle clock.
     expect(text.match(/stream\.touched\(now\(\)\);/g)).toHaveLength(2);
     // The test ids of the screen's own controls.
@@ -1464,8 +1517,19 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(sheet).toContain('if (layout === "one") return <FilterDialog');
     expect(sheet).toContain('<div class="menu" role="dialog" aria-label={L.filter}>');
     expect(sheet).toContain('<SheetShell kind="filter" title={L.filter} onClose={props.onDone} dialogRef={dialog}>');
-    expect(sheet).toMatch(/if \(!el\.open\) el\.showModal\(\);/);
-    expect(sheet).toContain('el.addEventListener("cancel", cancelled);');
+    // A sheet's dialog is opened, heard and closed by the one hook (ui/look/useModal.ts; the screens' review, N6): the filter's sheet, the review's and the item's
+    // own sheet each hand it the dialog and their close, and none of the three opens a dialog or listens on one itself.
+    const modal = readText("src/ui/look/useModal.ts"), itemSheet = readText("src/ui/item/Sheet.tsx");
+    expect(modal).toContain("export function useModal(ref: RefObject<HTMLDialogElement>, onClose: () => void): void {");
+    for (const once of [/if \(!el\.open\) el\.showModal\(\);/g, /el\.addEventListener\("cancel", cancelled\);/g, /el\.addEventListener\("click", clicked\);/g, /if \(el\.open\) el\.close\(\);/g,
+      /el\.removeEventListener\("cancel", cancelled\);/g, /el\.removeEventListener\("click", clicked\);/g]) expect(modal.match(once), String(once)).toHaveLength(1);
+    expect(sheet).toContain("useModal(dialog, props.onDone);");
+    expect(reviewed).toContain("useModal(dialog, onClose);");
+    expect(itemSheet).toContain("useModal(dialog, props.onClose);");
+    for (const [name, file] of [["FilterSheet.tsx", sheet], ["ReviewSheet.tsx", reviewed], ["Sheet.tsx", itemSheet]] as const) {
+      expect(file.match(/useModal\(/g), name).toHaveLength(1);
+      expect(file, name).not.toMatch(/showModal|addEventListener|removeEventListener|\.close\(\)|getBoundingClientRect/);
+    }
     expect(sheet + reviewed).not.toMatch(/<dialog|style=|\.style\./);
     // The review is core's (stream/review.ts, held by review.test.ts): the sheet makes one over the flow and the browser's timers, opens it,
     // tells it when it goes, draws its state, and hands it each Send and Discard. Its close is the latest drawing's.
@@ -1517,8 +1581,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/row\?\.querySelector\("button"\)\?\.focus\(\);\n\s+row\?\.scrollIntoView\(\{ block: "nearest" \}\);/);
     // The control that opened what stood over the list takes the focus back only where core's rule gives it (stream/over.ts's focusGoesBack, held by over.test.ts),
     // on where the focus stands as the screen comes to it, read off the page there: nowhere while no element has it, or the page's body.
-    expect(text).toContain('const active = document.activeElement, where = active === null || active === document.body ? "nowhere" : "elsewhere";');
-    expect(text).toContain("if (focusGoesBack(where)) opener.current?.focus();\n      opener.current = null;");
+    expect(text).toContain("if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();\n      opener.current = null;");
+    expect(text).not.toMatch(/"nowhere"|"elsewhere"/);
     expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
     // A row that takes the focus takes the selection.
     expect(text).toContain("if (id !== null) selection.focused(id, stream, openGroups.value);");

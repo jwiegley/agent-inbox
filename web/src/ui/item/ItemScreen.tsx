@@ -26,10 +26,13 @@
 // - a chat, which is an item and opens at this route too: the chat's own
 //   screen is drawn in this one's place (ui/chat/ChatScreen.tsx), under this
 //   screen's model and in its pass;
-// - how far the context was scrolled, for the time log, and the context's
-//   own top at each new item;
+// - how far the context was scrolled, for the time log. The context's
+//   scroller is its item's own, a new element for each item by its key, so
+//   that each opens at its own top and is told of no depth but its own;
 // - the focus's way into the menu and back, and the control that opened
-//   the menu or a sheet. Which sheet is open over the item, and whether the
+//   the menu or a sheet, which takes the focus back only where the shutting
+//   left it nowhere (focusGoesBack of core/stream/over.ts, as on the
+//   stream). Which sheet is open over the item, and whether the
 //   menu is, is core's own record (item/over.ts), which the screen opens and
 //   closes and reads in each drawing: a Reply's or a No, then chat's text, a
 //   steward's letter and condition, every option of an item with more than
@@ -98,13 +101,14 @@ import * as L from "../../core/lines";
 import { detailAskedBy } from "../../core/side/detailScreens";
 import { screenOf, sideScreenOf, stateFor } from "../../core/side/screens";
 import type { SideScreen } from "../../core/side/screens";
+import { focusAtShut, focusGoesBack } from "../../core/stream/over";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
 import { ChatScreen } from "../chat/ChatScreen";
-import { detailTaker, itemScreenKey, takerOf, takesItsKeys } from "../keys";
-import type { ChatTaker, ItemScreenState, KeyTaker } from "../keys";
+import { detailTaker, itemKeyState, itemScreenKey, takerOf, waitDrawn } from "../keys";
+import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -277,7 +281,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const covering = sideScreenOf(props.state);
   const covered = covering !== null;
 
-  // The page is told what is in front, and that it is none once the screen has gone.
+  // The page is told what is in front, and that it is none once the screen
+  // has gone: what no drawing of the page can know, the item this screen's
+  // pass has come to, by its id and its tag, each null once the pass has
+  // ended, and whether it is a Positron item. Until this has said, the page
+  // takes the item its own entry names as the one the inspector follows
+  // (inFrontOf of ui/keys.ts), which so waits on no effect of this screen's
+  // to know which item opened.
   useEffect(() => {
     page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
   }, [current, shownId, positron, session]);
@@ -298,25 +308,31 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   void signalOf(over.changes).value;
   const stood = over.drawn(view, covered || props.hidden);
 
-  // Each item that shows: it is opened, on this device alone; its context
-  // opens at its top; and the context's button is as at first. That its
+  // Each item that shows: it is opened, on this device alone, and the
+  // context's button is as at first. Its context opens at its own top by
+  // being a new element (the scroller's key, below), and no scroller is
+  // moved here: moved in an effect, a new item was first drawn at the offset
+  // of the one before, and was told of that depth as its own. That its
   // controls wait a moment is the model's, in the view itself, and that the
   // menu is shut is the record's.
   useEffect(() => {
     if (shownId === null) return;
     void session.markOpened(shownId);
-    scroller.current?.scrollTo({ top: 0 });
     contextFront.value = false;
   }, [shownId, session, contextFront]);
 
   // The menu takes the focus as it opens, on the entry its bar marks for it,
   // one that starts no write (ItemBar's menuFocus), and is shut by a press
   // anywhere but in it and on the control that opened it; once it has shut,
-  // that control has the focus again.
+  // that control has the focus again, where the shutting left the focus
+  // nowhere (over.ts's focusGoesBack, as the stream's menus): this effect
+  // runs once the page is painted, a frame after the shut, and a control
+  // that was pressed to shut the menu keeps the focus, as does the
+  // confirmation that the menu's Drop opened in the drawing that shut it.
   const menuShown = stood.menu;
   useEffect(() => {
     if (!menuShown) {
-      opener.current?.focus();
+      if (focusGoesBack(focusAtShut(document.activeElement, document.body))) opener.current?.focus();
       opener.current = null;
       return undefined;
     }
@@ -428,15 +444,18 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // with a Send is.
   //
   // The controls that start a write are drawn waiting while such a write is
-  // under way, and while the model says they wait.
-  const holds = busy.value || view?.waits === true;
+  // under way, and while the model says they wait (waitDrawn of keys.ts).
+  // And what the screen hands its keys of this drawing is plain code's too
+  // (itemKeyState): the write under way, and whether an answer is armed.
+  const holds = waitDrawn(busy.value, view?.waits === true);
   const press = (which: "reply" | "chat" | "pane"): boolean => {
     const control = root.current?.querySelector<HTMLButtonElement>('button[data-testid="' + PRESSED[which] + '"]') ?? null;
     if (control === null || control.disabled) return false;
     control.click();
     return true;
   };
-  const stands = (): ItemScreenState => ({ model: current !== null, covered, chat: view?.screen?.item.kind === "chat", busy: busy.value });
+  const stands = (): ItemKeyState => itemKeyState({ model: current !== null, covered, chat: view?.screen?.item.kind === "chat", busy: busy.value,
+    armedKey: view?.armedKey ?? null });
   const onKey = (action: KeyAction): boolean => itemScreenKey(action, stands(), {
     input: () => current?.touched(),
     answer: (key) => void current?.key(key),
@@ -466,7 +485,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // one's place the taker is that screen's (detailTaker): the keys are a
   // chat's, and what lies over the screen is what stands over the chat.
   const taking = useRef({ onKey, armed: false });
-  taking.current = { onKey, armed: takesItsKeys(stands()) && view?.armedKey !== null && view?.armedKey !== undefined };
+  taking.current = { onKey, armed: stands().armed };
   const keys = props.keys;
   useEffect(() => {
     const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);
@@ -666,7 +685,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} />
       {props.pinned}
-      <div class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
+      <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} />}
         {screen === null && endLine !== null && (
           <div class="item-end">

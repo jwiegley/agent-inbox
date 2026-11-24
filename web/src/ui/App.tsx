@@ -28,7 +28,9 @@
 // the room for it beside the detail; while it is on there it draws the
 // inspector, of the item the detail shows or else of the stream's selected
 // row, for the frame to place as a fourth pane, and says so on the root, by
-// which the sheet gives that pane its column. On the History's route it
+// which the sheet gives that pane its column; which item the detail shows it
+// knows in the drawing that opens the item, of the entry in front, and from
+// the item's screen only what that screen alone can know. On the History's route it
 // draws the History's list, for the frame to place, and hands the key
 // listener that list's taker. On Health's route it draws Health's screen,
 // for the frame to place; it hands the navigation the count of the device's
@@ -88,8 +90,8 @@ import { ReviewScreen } from "./health/ReviewScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
-import { actOn, frontOf, keyEvent, reviewTaker, rootTaker, sheetStands, undoTaker } from "./keys";
-import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker } from "./keys";
+import { actOn, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker, rootTaker, saidUnder, sheetStands, undoTaker } from "./keys";
+import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker, SaidUnder } from "./keys";
 import { KeyMapSheet } from "./keys/KeyMapSheet";
 import { Palette } from "./keys/Palette";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
@@ -201,7 +203,11 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // What the item's screen shows, as it says: the id and the tag of the item
   // in front, which its pass moves on from the one the route names, and
   // whether that item is a Positron item. Null while no such screen stands.
-  const inFront = useSignal<{ id: string | null; tag: string | null; positron: boolean } | null>(null);
+  // It is said in an effect, a drawing after the root's own, so it is kept
+  // with the route's tag and the count of passes it was said under (`under`):
+  // by them a drawing tells what was said of the item's screen as it stands
+  // from what was said of the one before (saidUnder of ui/keys.ts).
+  const inFront = useSignal<{ id: string | null; tag: string | null; positron: boolean; under: SaidUnder } | null>(null);
   // Counts the passes begun anew at the item the route already names: the
   // item's screen makes a new model when it moves.
   const pass = useSignal(0);
@@ -593,11 +599,15 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // detail pane's on the stream's.
   const inspectorToggle = framed && inspectorOffered(layout.value, shown, fits.value) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;
   // The screen of the item the route names, which the frame gives the detail
-  // to, around what it pins there.
+  // to, around what it pins there. It is handed the count of passes and the
+  // entry's state as they stand (passCounted of ui/keys.ts), and what it says
+  // it shows is kept with the tag and the count of this drawing, which are
+  // the ones that screen stood under when it said so.
+  const handed = passCounted(pass.value, entry.value);
   const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
-    <ItemScreen app={app} session={session} tag={shownTag} pass={pass.value} state={entry.value} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
+    <ItemScreen app={app} session={session} tag={shownTag} pass={handed.pass} state={handed.state} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
       onShows={(shown) => {
-        inFront.value = shown;
+        inFront.value = shown === null ? null : { ...shown, under: { tag: shownTag, pass: handed.pass } };
       }} pinned={pinned} keys={itemKeys} size={type.value} inspector={inspectorToggle} />
   ));
   // The Fleet's list, which the frame places in the list on the Fleet's
@@ -636,11 +646,16 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // The inspector, while its switch is on where it is offered (inspectorDrawn
   // of core). The inspected item is the one the detail shows, else the
   // stream's selected row's, by the rule that marks one row of the stream as
-  // selected (selectedRow), as the session holds it. The selection is read
-  // only while the inspector is drawn, so that a move of it draws the root
-  // again only then.
+  // selected (selectedRow), as the session holds it. Which item the detail
+  // shows is known in this drawing (inFrontOf of ui/keys.ts): what the item's
+  // screen has said of this route and this pass, and until it has, the item
+  // the entry in front names, so that the drawing that opens an item
+  // inspects that item and not, for a drawing, the row selected before it.
+  // The selection is read only while the inspector is drawn, so that a move
+  // of it draws the root again only then.
   const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);
-  const inspectedId = inspects ? selectedRow(inFront.value === null ? null : inFront.value.id, selected.value) : null;
+  const front = inFrontOf(route.value, entry.value, saidUnder(inFront.value, shownTag, pass.value));
+  const inspectedId = inspects ? selectedRow(front.itemId, selected.value) : null;
   const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;
   // What stands over the app in this drawing, as core's record says: the
   // key map's sheet or the palette, and neither under the root's cover nor

@@ -6,7 +6,8 @@
 // there, are the look's (SheetShell, base.css); this file is what a sheet
 // does:
 //
-// - it is opened as a modal dialog for as long as its component stands, so
+// - it is opened as a modal dialog for as long as its component stands, by
+//   the one hook every sheet of the app uses (ui/look/useModal.ts), so
 //   that the browser gives it the dialog's role, draws the scrim behind it
 //   and keeps everything behind it out of reach: under an open sheet no
 //   control and no key of the page behind takes anything;
@@ -27,10 +28,13 @@
 //
 // It opens in the commit that draws it, before the browser paints and inside
 // the press that asked for it, so that a phone raises its keyboard for the
-// field.
+// field: the hook opens it there, and the focus is put in the same commit,
+// in the effect written after the hook, which runs after it and is undone
+// after it.
 import type { ComponentChildren, VNode } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { SheetShell } from "../look/SheetShell";
+import { useModal } from "../look/useModal";
 
 // The sheets of an item, a chat's confirmation, and the two that stand over
 // the app whatever screen is in front, the key map's and the command palette
@@ -55,30 +59,15 @@ export interface SheetProps {
 
 export function Sheet(props: SheetProps): VNode {
   const dialog = useRef<HTMLDialogElement>(null);
-  // The latest of what the caller gave, for the listeners made once.
+  // The latest of what the caller gave, for the effect made once.
   const latest = useRef(props);
   latest.current = props;
+  useModal(dialog, props.onClose);
+  // The dialog is open by now, and closed by the time this is undone.
   useLayoutEffect(() => {
-    const el = dialog.current;
-    if (el === null) return undefined;
-    const cancelled = (event: Event): void => {
-      event.preventDefault();
-      latest.current.onClose();
-    };
-    const clicked = (event: MouseEvent): void => {
-      const box = el.getBoundingClientRect();
-      const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-      if (event.target === el && !inside) latest.current.onClose();
-    };
-    el.addEventListener("cancel", cancelled);
-    el.addEventListener("click", clicked);
-    if (!el.open) el.showModal();
     const first = latest.current.focus;
-    if (first !== undefined) el.querySelector<HTMLElement>('[data-testid="' + first + '"]:not(:disabled)')?.focus();
+    if (first !== undefined) dialog.current?.querySelector<HTMLElement>('[data-testid="' + first + '"]:not(:disabled)')?.focus();
     return () => {
-      el.removeEventListener("cancel", cancelled);
-      el.removeEventListener("click", clicked);
-      if (el.open) el.close();
       const opener = latest.current.opener;
       if (opener !== null && opener.isConnected) opener.focus();
     };

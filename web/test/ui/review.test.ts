@@ -37,6 +37,7 @@ import { TestClock } from "../support/clock";
 import { expectDecls, rules } from "../support/css";
 import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
+import { drawnInOrder } from "../support/parsed";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
@@ -380,7 +381,10 @@ describe("the review's screen: its wiring", () => {
     expect(screen).toContain("onApprove={(opener) => void asked.ask(opener instanceof HTMLElement ? opener : null)}");
     expect(screen).toContain("<ApproveConfirm asked={question} onApprove={() => void asked.confirm()} onCancel={() => void asked.cancel()} />");
     // The record is told of the drawing before anything is drawn of it, and no approval is named in the screen's file.
-    expect(screen.indexOf("asked.drawn(hidden)")).toBeLessThan(screen.indexOf("<ReviewDrawn "));
+    // The order is read from the parsed source (drawnInOrder), of the screen's own function, where the asking is a call and the review an element.
+    const drawn = drawnInOrder(screen, "ReviewScreen");
+    expect([drawn.filter((name) => name === "asked.drawn").length, drawn.filter((name) => name === "<ReviewDrawn>").length]).toEqual([1, 1]);
+    expect(drawn.indexOf("asked.drawn")).toBeLessThan(drawn.indexOf("<ReviewDrawn>"));
     expect(screen).not.toMatch(/\.approve\(/);
     expect(screen.match(/asked\.confirm\(/g)).toHaveLength(1);
   });

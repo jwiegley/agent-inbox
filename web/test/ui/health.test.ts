@@ -42,6 +42,7 @@ import { TestClock } from "../support/clock";
 import { decl, expectDecls, rules } from "../support/css";
 import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
+import { drawnInOrder } from "../support/parsed";
 import { CONNECTION, COUNTS, HEALTH } from "../support/session";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
@@ -432,7 +433,10 @@ describe("Health's screen and its Reload: their wiring", () => {
     expect(screen).toContain("void signalOf(acks.busy).value;");
     expect(screen).toContain("onAck={(id, clicks) => void acks.run(id, clicks, (alarm) => app.acknowledge(alarm))}");
     // The record is told in the drawing, before anything is drawn of it, and nothing else acknowledges.
-    expect(screen.indexOf("acks.drew(")).toBeLessThan(screen.indexOf("<HealthView "));
+    // The order is read from the parsed source (drawnInOrder), of the screen's own function, where the telling is a call and the view an element.
+    const drawn = drawnInOrder(screen, "HealthScreen");
+    expect([drawn.filter((name) => name === "acks.drew").length, drawn.filter((name) => name === "<HealthView>").length]).toEqual([1, 1]);
+    expect(drawn.indexOf("acks.drew")).toBeLessThan(drawn.indexOf("<HealthView>"));
     expect(screen.match(/app\.acknowledge\(/g)).toHaveLength(1);
     expect(screen).toContain("const left = acks.waitsFor();");
   });

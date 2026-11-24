@@ -9,7 +9,8 @@
 // answers at once.
 //
 // The list is one function of its props; the sheet around it is the look's
-// shell opened as a modal dialog, and draws what core's review holds
+// shell opened as a modal dialog, by the one hook of every sheet
+// (ui/look/useModal.ts), and draws what core's review holds
 // (stream/review.ts): the answers that wait, whether the sheet's buttons
 // wait, and the line. That review reads the outbox through the flow, sends
 // and discards through it, and keeps the whole sheet waiting from a press
@@ -24,7 +25,7 @@ import { Review } from "../../core/stream/review";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
 import { SheetShell } from "../look/SheetShell";
-import { useModal } from "./FilterSheet";
+import { useModal } from "../look/useModal";
 
 export interface ReviewListProps {
   // The answers that wait, oldest first.
@@ -76,7 +77,8 @@ export interface ReviewSheetProps {
 }
 
 export function ReviewSheet({ flow, lines, onClose }: ReviewSheetProps): VNode {
-  const dialog = useModal(onClose);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useModal(dialog, onClose);
   // The newest `onClose`, which the review asks once nothing is left in it.
   const close = useRef(onClose);
   close.current = onClose;

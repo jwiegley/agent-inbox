@@ -29,15 +29,27 @@
 // their own keys while one of them stands over the app, and leaves every key
 // to a modal dialog that no taker speaks for. An action takes effect in one
 // place, for a key and for the palette alike (actOn).
+//
+// And what a screen decided in a line of its own, which no test could run
+// (W7's Task 16), each as the screen had it: what an item's screen hands its
+// keys (itemKeyState) and when its controls are drawn waiting (waitDrawn);
+// what the root hands the item's screen of the pass and the entry
+// (passCounted) and which item is in front in a drawing (saidUnder,
+// inFrontOf); and on the stream, what Escape closes first (escapeOrder),
+// which picks Select sends (pickedIds, pickedBatch) and what becomes of them
+// once their write has its answer (picksAfter).
 import { SCROLL_REGION, keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyContext, KeyPress } from "../core/app/keyMap";
 import type { AppSheet } from "../core/app/over";
 import type { Layout } from "../core/app/layout";
+import type { HistoryState, Route } from "../core/app/routes";
+import { MOST_IN_A_BATCH, canBatch } from "../core/history/noticeActions";
 import type { HistoryKeyEffect } from "../core/history/screen";
 import type { FleetKeyEffect } from "../core/side/keys";
 import type { SideScreen } from "../core/side/screens";
 import type { FleetRowTarget } from "../core/side/sections";
 import type { FleetShown } from "../core/side/shown";
+import type { Item } from "../core/wire/item";
 
 // The press a `keydown` event is, under the key map's names: its key, the
 // four modifiers, the keyboard's automatic repeat, and whether the key is a
@@ -689,6 +701,76 @@ export function itemScreenKey(action: KeyAction, state: ItemScreenState, hands: 
   return itemKey(action, state.busy ? { ...hands, answer: () => undefined, markRead: () => undefined } : hands);
 }
 
+// What an item's screen hands its keys in a drawing: the state itemScreenKey
+// judges by, and `armed`, whether the screen says that an answer is armed.
+export interface ItemKeyState extends ItemScreenState { armed: boolean }
+
+// What an item's screen hands its keys, of what its drawing knows: whether
+// it has its model, whether a screen is pushed over the item, whether the
+// item is a chat, whether a write of its own is under way (`busy`), each
+// carried as it stands, and the key of the option the view says is armed,
+// `armedKey`, null for none. An answer is armed while the view names one and
+// the screen takes the keys of its row (takesItsKeys): under a pushed
+// screen, on a chat and before its model it says of no answer that it is
+// armed, so that Return there confirms nothing.
+export function itemKeyState(p: ItemScreenState & { armedKey: string | null }): ItemKeyState {
+  const state: ItemScreenState = { model: p.model, covered: p.covered, chat: p.chat, busy: p.busy };
+  return { ...state, armed: takesItsKeys(state) && p.armedKey !== null };
+}
+
+// Whether the controls of an item's screen that start a write are drawn
+// waiting: while a write of the screen's own that leaves its item on screen
+// is under way (`busy`), and while the view says its controls wait
+// (`viewWaits`: the model's own fact, for a moment after what can be answered
+// changed).
+export function waitDrawn(busy: boolean, viewWaits: boolean): boolean {
+  return busy || viewWaits;
+}
+
+// What the root hands the item's screen of the pass and of the entry in
+// front, each as it stands: `pass`, the count of the passes the root began
+// anew at the item the route names, on which that screen makes its model
+// again, and `entry`, what the entry's state holds (cleanHistoryState), of
+// which that screen reads the screen pushed over the item. Nothing is added
+// and nothing judged here.
+export function passCounted(pass: number, entry: HistoryState): { pass: number; state: HistoryState } {
+  return { pass, state: entry };
+}
+
+// The route's tag and the count of passes an item's screen stood under when
+// it said what it shows.
+export interface SaidUnder { tag: string; pass: number }
+
+// What the item's screen has said it shows, `said`, where it was said of the
+// item's screen as it stands now, under the route's tag `tag` (null on every
+// route but an item's) and the count of passes `pass`; null where it has
+// said nothing of it. That screen says what it shows in an effect, a drawing
+// after the root has drawn: what it said under another tag, or under an
+// earlier pass at this one, is of an item that is in front no more.
+export function saidUnder<S extends { under: SaidUnder }>(said: S | null, tag: string | null, pass: number): S | null {
+  return said !== null && said.under.tag === tag && said.under.pass === pass ? said : null;
+}
+
+// What is in front on the route `route`, whose entry in front holds `entry`
+// (cleanHistoryState), in a drawing of the root: `itemId`, the item the
+// detail shows, and `sessionId`, the session whose screen the entry names
+// over that item, a pane's or a session's detail's. `shown` is what the
+// item's screen has said it shows under this route and pass (saidUnder), its
+// id null once its pass has ended; null while it has said nothing.
+//
+// Until the item's screen has said, the item is the one the entry names,
+// which the drawing that opens an item already holds: a row's open, a
+// panel's and a chat's each push the item's id with its path. From then it
+// is what that screen says, since its pass moves on from the entry's item
+// and ends, which no drawing of the root can know. An entry that names no
+// item, as one opened by its link, gives none until the screen says. On
+// every other route nothing is in front, whatever a screen that is going
+// said last.
+export function inFrontOf(route: Route, entry: HistoryState, shown: { id: string | null } | null): { itemId: string | null; sessionId: string | null } {
+  if (route.name !== "item") return { itemId: null, sessionId: null };
+  return { itemId: shown === null ? entry.item_id ?? null : shown.id, sessionId: entry.session_id ?? null };
+}
+
 // What a chat's screen does for its keys, each hand one thing the screen
 // already does for a press on a control of its own.
 export interface ChatHands {
@@ -960,4 +1042,59 @@ export function historyKey(effect: HistoryKeyEffect, hands: HistoryHands): boole
     default:
       return false;
   }
+}
+
+// What Escape closes first on the stream (section 8), of what stands there
+// at the press: a sheet over the list, the review's or in one column the
+// filter's; a row's menu; the filter's panel beside a detail; and Select,
+// while notices are being picked. The first of the four that stands is
+// closed, in that order; one of the first three stands at a time
+// (stream/over.ts). With none of them the key is not the stream's: `back`,
+// and it is left to what lies behind.
+export function escapeOrder(p: { sheet: boolean; menu: boolean; panel: boolean; select: boolean }): "sheet" | "menu" | "panel" | "select" | "back" {
+  if (p.sheet) return "sheet";
+  if (p.menu) return "menu";
+  if (p.panel) return "panel";
+  return p.select ? "select" : "back";
+}
+
+// The ids Select's write names (C3.3): the picks, `picked`, in the list's
+// order, `rows` being the ids of the rows a pick is of as the list holds
+// them now. A pick whose row is no longer drawn is left out.
+export function pickedIds(picked: ReadonlySet<string>, rows: readonly string[]): string[] {
+  return rows.filter((id) => picked.has(id));
+}
+
+// The notices among the stream's items, by id: the rows a pick is of.
+function noticeIds(rows: readonly Item[]): string[] {
+  return rows.flatMap((item) => (item.kind === "notice" ? [item.id] : []));
+}
+
+// The batch the picks make, of the stream's items `rows` in the list's
+// order: the ids one write names, the picked notices' (pickedIds), a batch's
+// most at the most (C3.3); null where they make none, which core says of the
+// items themselves (canBatch). Of more picks than a batch takes, the first
+// in the list's order are the batch and the rest wait for the next (the
+// parity plan's decision 11): picksAfter keeps them picked.
+export function pickedBatch(picked: ReadonlySet<string>, rows: readonly Item[]): string[] | null {
+  const ids = new Set(pickedIds(picked, noticeIds(rows)).slice(0, MOST_IN_A_BATCH));
+  return canBatch(rows.filter((item) => ids.has(item.id))) ? [...ids] : null;
+}
+
+// What is picked once the write of the batch `sent` has its answer: `picked`
+// is the picks as they stand then, null where John has ended Select
+// meanwhile, and `rows` the stream's items then. Null ends Select.
+//
+// Select ends only once hera holds the write, `held`. A batch that hera
+// refused, that did not reach it, or whose answer could not be read leaves
+// every pick as it was, under the line the flow shows for it, so that
+// nothing John picked is dropped unsent. Once the write is held, the notices
+// it named are picked no more; what is still picked and still drawn, the
+// picks past a batch's most and any made while the write was out, stays
+// picked with Select open, and with nothing left Select ends.
+export function picksAfter(picked: ReadonlySet<string> | null, rows: readonly Item[], sent: readonly string[], held: boolean): ReadonlySet<string> | null {
+  if (picked === null || !held) return picked;
+  const gone = new Set(sent);
+  const rest = pickedIds(picked, noticeIds(rows)).filter((id) => !gone.has(id));
+  return rest.length === 0 ? null : new Set(rest);
 }

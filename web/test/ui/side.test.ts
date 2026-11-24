@@ -1780,7 +1780,11 @@ describe("the inspector is wired to core and holds no rule (Q24)", () => {
     expect(shell).toContain("keys={itemKeys} size={type.value} inspector={inspectorToggle} />");
     // The pane is drawn while core says so, of the item the detail shows or else the stream's selected row's, as the session holds it.
     expect(shell).toContain("const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);");
-    expect(shell).toContain("const inspectedId = inspects ? selectedRow(inFront.value === null ? null : inFront.value.id, selected.value) : null;");
+    // The item the detail shows is known in the drawing that opens it (inFrontOf of ui/keys.ts, held by keys.test.ts: W7's Task 16), of what the item's screen said of
+    // this route and this pass (saidUnder) and else of what the entry in front names.
+    expect(shell).toContain("const front = inFrontOf(route.value, entry.value, saidUnder(inFront.value, shownTag, pass.value));");
+    expect(shell).toContain("const inspectedId = inspects ? selectedRow(front.itemId, selected.value) : null;");
+    expect(shell).toContain("inFront.value = shown === null ? null : { ...shown, under: { tag: shownTag, pass: handed.pass } };");
     expect(shell).toContain("const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;");
     expect(shell.match(/<Inspector /g)).toHaveLength(1);
     // The item's screen says which item is in front by its id, and the stream's screen which row the keys act on, each null once it has gone.

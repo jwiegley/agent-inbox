@@ -93,6 +93,8 @@ const TALLER_BY_PX = 2;
 const MINUTE_MS = 60_000;
 // The name, on a page's `window`, of what the recorder of the inspected session keeps.
 const INSPECTED = "e2eInspectedSteps";
+// And the name under which it keeps what the inspector showed in the drawing that opened an item.
+const OPENED = "e2eInspectedAtTheOpen";
 
 function isPhone(info: TestInfo): boolean {
   return info.project.name.endsWith("-phone");
@@ -228,6 +230,21 @@ function noteInspected(name: string): void {
   };
   new MutationObserver(note).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-session"] });
   note();
+}
+
+// In the page: the session the inspector says it shows in the drawing that
+// brings the page to an item's route, noted once, in the turn the root says
+// that route (`data-route`), which is before the item's screen has told the
+// page anything: that screen says what it shows in an effect, after the
+// drawing is painted. A read of the test's own comes later than both.
+function noteTheOpen(name: string): void {
+  const app = document.querySelector('[data-testid="app"]');
+  const noted: (string | null)[] = [];
+  Reflect.set(window, name, noted);
+  if (app === null) return;
+  new MutationObserver(() => {
+    if (noted.length === 0 && app.getAttribute("data-route") === "item") noted.push(document.querySelector('[data-testid="inspector"]')?.getAttribute("data-session") ?? null);
+  }).observe(app, { attributes: true, attributeFilter: ["data-route"] });
 }
 
 // What the recorder of the inspected session has noted so far.
@@ -408,19 +425,24 @@ test("theInspectorFollowsTheSelectedItem", async ({ page }, info) => {
   expect(asked.filter((id) => passed.some((one) => one.session === id)), "the sessions hera was asked for that the selection only passed").toEqual([]);
   expect(new Set(asked), "hera was asked for the session the selection rested on, and for no other").toEqual(new Set(rested === null ? [] : [rested]));
 
-  // dev-menu's item opened: its status line at once; then its session's word and reason as hera served them, its last response, and its pane.
+  // dev-menu's item opened: its status line and its session at once; then its session's word and reason as hera served them, its last response, and its pane.
+  await page.evaluate(noteTheOpen, OPENED);
   await openItem(page, MENU);
   expect(await inspector.getByTestId("inspector-status").textContent(), "the status line, read at once").toMatch(/\S/);
-  // The inspector follows the item a drawing after the item's screen has said what it shows (ItemScreen's
-  // `onShows`, told in an effect), and until then still names the session of the stream's selected row: so the
-  // session is not read off the inspector at once, but awaited there, and it is dev-menu's own, by its title in
-  // the snapshot hera served.
+  // The inspector names the item's session in the drawing that opens the item (inFrontOf of ui/keys.ts: the
+  // root knows the item its entry names, and waits for no effect of the item's screen), and no longer the session
+  // of the stream's selected row for a drawing: so the session is read off the inspector at once, and not awaited
+  // there, and what the page itself noted in the drawing that opened the item is that session too. It is
+  // dev-menu's own, by its title in the snapshot hera served, which is hera's to list and is awaited.
+  const shown = await inspector.getAttribute("data-session");
+  const atTheOpen: unknown = await page.evaluate((name): unknown => Reflect.get(window, name), OPENED);
   let session = "";
   await expect(async () => {
     session = (await lastFleet(page)).sessions.find((one) => one.title === MENU)?.id ?? "";
     expect(session, "the snapshot lists dev-menu").toMatch(SESSION_ID);
-    expect(await inspector.getAttribute("data-session"), "the session the inspector shows").toBe(session);
-  }, "the inspector comes to show the session of the item the detail shows").toPass({ timeout: INSPECTED_WITHIN_MS });
+  }, "the snapshot hera served lists dev-menu").toPass({ timeout: INSPECTED_WITHIN_MS });
+  expect(shown, "the session the inspector shows, read at once").toBe(session);
+  expect(atTheOpen, "the session the inspector showed in the drawing that opened the item").toEqual([session]);
   await expect(async () => {
     const served = (await lastFleet(page)).sessions.find((one) => one.id === session);
     expect(served, "the snapshot lists the session").toBeDefined();
