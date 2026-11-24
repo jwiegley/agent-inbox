@@ -14,13 +14,16 @@
 // tests read the characters after its inline Markdown was rendered; that half
 // is the inline reader's (inline.ts), and foldedLines gives the lines with
 // their inline Markdown as written, so `**both**` stands where the Swift
-// reads `both`.
+// reads `both`, each line saying whether it is a fenced block's (`code`),
+// which is never read as Markdown: the lines that are not code, read by the
+// inline reader, are the Swift's characters.
 //
 // Every character outside ASCII, and every control character, is written as
 // its escape: the folded bullet's dot is "\u2022".
 import { describe, expect, it } from "vitest";
 import { foldedLines, parseBlocks } from "../../../src/core/markdown/blocks";
 import type { MarkdownBlock } from "../../../src/core/markdown/blocks";
+import { inlineText, parseInline } from "../../../src/core/markdown/inline";
 
 const paragraph = (text: string): MarkdownBlock => ({ type: "paragraph", text });
 const heading = (level: number, text: string): MarkdownBlock => ({ type: "heading", level, text });
@@ -32,6 +35,16 @@ const table = (header: string[], rows: string[][]): MarkdownBlock => ({ type: "t
 
 // What stands before a folded bullet's text: U+2022 and a space.
 const BULLET = String.fromCodePoint(0x2022) + " ";
+
+// The texts of a folded text's lines, in order.
+function foldedTexts(text: string): string[] {
+  return foldedLines(text).map((line) => line.text);
+}
+
+// A folded text's characters as they are drawn: a line of code as it stands, and every other as the inline reader reads it.
+function foldedDrawn(text: string): string {
+  return foldedLines(text).map((line) => (line.code ? line.text : inlineText(parseInline(line.text)))).join("\n");
+}
 
 // The seven types a tree may hold.
 const TYPES = ["paragraph", "heading", "code", "bullet", "quote", "rule", "table"];
@@ -500,12 +513,16 @@ describe("ItemTextContractTests.swift: any text", () => {
 
 describe("ItemTextContractTests.swift: a folded text", () => {
   // The Swift reads "Plan\nRun both steps:\n\u2022 one\n\u2022 two\nmake *all*\ndone" and one bold run, `both`: the
-  // same lines once the inline reader has rendered each but the fenced one.
+  // same lines once the inline reader has rendered each but the fenced one, which says that it is code.
   it("aFoldedMarkdownTextRunsItsBlocksTogetherOneLineEach", () => {
-    const folded = foldedLines("# Plan\n\nRun **both** steps:\n- one\n- `two`\n\n---\n```sh\nmake *all*\n```\n> done");
+    const text = "# Plan\n\nRun **both** steps:\n- one\n- `two`\n\n---\n```sh\nmake *all*\n```\n> done";
+    const folded = foldedTexts(text);
     expect(folded).toEqual(["Plan", "Run **both** steps:", "\u2022 one", "\u2022 `two`", "make *all*", "done"]);
     expect(folded.join("\n")).toBe("Plan\nRun **both** steps:\n\u2022 one\n\u2022 `two`\nmake *all*\ndone");
-    expect(foldedLines("one line")).toEqual(["one line"]);
+    expect(foldedDrawn(text)).toBe("Plan\nRun both steps:\n\u2022 one\n\u2022 two\nmake *all*\ndone");
+    expect(foldedLines(text).flatMap((line) => (line.code ? [] : parseInline(line.text))).filter((span) => span.type === "strong"))
+      .toEqual([{ type: "strong", children: [{ type: "text", text: "both" }] }]);
+    expect(foldedLines("one line")).toEqual([{ text: "one line", code: false }]);
     expect(foldedLines("")).toEqual([]);
   });
 });
@@ -593,7 +610,7 @@ describe("MarkdownTableTests.swift", () => {
       // The rule's own line is read as before: an escaped pipe is none of its four characters.
       ["| a |\n|-\\|-|", [paragraph("| a |\n|-\\|-|")]],
     ]);
-    expect(foldedLines("| a \\| b |\n|---|\n| 1 |")).toEqual(["a | b", "1"]);
+    expect(foldedTexts("| a \\| b |\n|---|\n| 1 |")).toEqual(["a | b", "1"]);
   });
 
   // The same ruling: a row's cells past the header's count are kept in its last cell as written, never dropped, so no
@@ -627,9 +644,12 @@ describe("MarkdownTableTests.swift", () => {
     ]);
   });
 
-  // The Swift reads "a | b\n1 | 2", its inline Markdown rendered: `**b**` stands here as written.
+  // The Swift reads "a | b\n1 | 2", its inline Markdown rendered: `**b**` stands here as written, in a line that is
+  // no code, and the inline reader reads it as the Swift does.
   it("aFoldedTableIsOneLineForEachRow", () => {
-    expect(foldedLines("| a | **b** |\n|---|---|\n| 1 | 2 |")).toEqual(["a | **b**", "1 | 2"]);
+    const text = "| a | **b** |\n|---|---|\n| 1 | 2 |";
+    expect(foldedLines(text)).toEqual([{ text: "a | **b**", code: false }, { text: "1 | 2", code: false }]);
+    expect(foldedDrawn(text)).toBe("a | b\n1 | 2");
   });
 });
 
@@ -644,11 +664,33 @@ describe("the block reader: this plan's own", () => {
   // feed, and joined with LF they are the text MarkdownBlocks.folded runs
   // together.
   it("a folded block of several lines gives a line for each", () => {
-    const folded = foldedLines("first\nsecond\n\n- item\n  continued\n> one\n> two\n```\na\n\nb\n```\n***\n| h |\n|---|\n| 1 |\n| 2 | 3 |");
+    const folded = foldedTexts("first\nsecond\n\n- item\n  continued\n> one\n> two\n```\na\n\nb\n```\n***\n| h |\n|---|\n| 1 |\n| 2 | 3 |");
     expect(folded).toEqual(["first", "second", "\u2022 item", "  continued", "one", "two", "a", "", "b", "h", "1", "2 | 3"]);
     expect(folded.some((line) => line.includes("\n"))).toBe(false);
     // An empty fenced block is one empty line, as the Swift runs it in.
-    expect(foldedLines("a\n```\n```\nb")).toEqual(["a", "", "b"]);
+    expect(foldedTexts("a\n```\n```\nb")).toEqual(["a", "", "b"]);
+  });
+
+  // W7's Task 15 (M19, decision 10): whoever draws a folded line must know a
+  // fenced block's line from a line of Markdown, since the one is drawn as it
+  // stands and the other through the inline reader. Every line of a fenced
+  // block is code, an empty one and the one line of an empty block among
+  // them, and no other line is: not a paragraph's, a heading's, a bullet's,
+  // a quote's or a table's, and not one that holds a code span. Read as
+  // Markdown, the fenced lines here would lose their stars to emphasis.
+  it("aFoldedFencedLineIsCodeAndTheRestAreInline", () => {
+    const text = "# Plan\n\nRun **both** steps:\n- `two`\n```sh\nmake *all*\n\nrm build/*.o lib/*.a\n```\n> *done*\n\n| a | **b** |\n|---|---|\n| 1 | 2 |";
+    expect(foldedLines(text)).toEqual([
+      { text: "Plan", code: false }, { text: "Run **both** steps:", code: false }, { text: "\u2022 `two`", code: false },
+      { text: "make *all*", code: true }, { text: "", code: true }, { text: "rm build/*.o lib/*.a", code: true },
+      { text: "*done*", code: false }, { text: "a | **b**", code: false }, { text: "1 | 2", code: false },
+    ]);
+    expect(foldedLines("a\n```\n```\nb")).toEqual([{ text: "a", code: false }, { text: "", code: true }, { text: "b", code: false }]);
+    // A fence that the text never closes is code to its end.
+    expect(foldedLines("```\n**x**\n- y")).toEqual([{ text: "**x**", code: true }, { text: "- y", code: true }]);
+    // As it is drawn: the fenced lines as they stand, the others with their marks read.
+    expect(foldedDrawn(text)).toBe("Plan\nRun both steps:\n\u2022 two\nmake *all*\n\nrm build/*.o lib/*.a\ndone\na | b\n1 | 2");
+    for (const fenced of ["make *all*", "rm build/*.o lib/*.a"]) expect(inlineText(parseInline(fenced)), fenced).not.toBe(fenced);
   });
 
   // A block may be as long as a text is: its lines are not handed to a function as its arguments, which have a limit.
@@ -657,7 +699,7 @@ describe("the block reader: this plan's own", () => {
     for (const [text, first] of [[lines, "x"], ["- " + lines, BULLET + "x"], ["```\n" + lines, "x"]] as const) {
       const folded = foldedLines(text);
       expect(folded).toHaveLength(400_000);
-      expect([folded[0], folded[399_999]]).toEqual([first, "x"]);
+      expect([folded[0]?.text, folded[399_999]?.text]).toEqual([first, "x"]);
     }
   });
 });

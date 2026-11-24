@@ -60,7 +60,7 @@ function row(key: string, label: string | null, value: string, note: string | nu
 
 // The members of a dictionary of the snapshot, by the order of their keys.
 function byKey<T>(members: { [key: string]: T }): [string, T][] {
-  return Object.entries(members).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.entries(members).sort(([a], [b]) => L.byCodeUnit(a, b));
 }
 
 // The gateway itself; its `proxy`, a key of the snapshot's own, only while the snapshot has one.

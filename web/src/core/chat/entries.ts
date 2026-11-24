@@ -11,6 +11,7 @@
 // gives a new one.
 import * as L from "../lines";
 import { foldedLines } from "../markdown/blocks";
+import type { FoldedLine } from "../markdown/blocks";
 import type { ChatMessage } from "../wire/events";
 import { parseWireTime } from "../wire/time";
 
@@ -127,10 +128,14 @@ export function firstUnread(messages: readonly ChatMessage[], seenSeq: number | 
 
 // What a folded message shows of `text`, at most FOLDED_LINES lines, none of
 // which holds a line feed. For the format `markdown`, the first lines of its
-// blocks run together, their inline Markdown as written (`foldedLines`); for
-// any other, the text's first lines, cut at LF, their characters as sent.
-export function foldedPreview(text: string, format: string): string[] {
-  return format === "markdown" ? foldedLines(text).slice(0, FOLDED_LINES) : text.split("\n", FOLDED_LINES);
+// blocks run together (`foldedLines`): a line that is not `code` is drawn
+// with its inline Markdown read, and a fenced block's line as it stands. For
+// any other format, the text's first lines, cut at LF, their characters as
+// sent: each is drawn as it stands, so each says `code`, and none of it is
+// read as Markdown.
+export function foldedPreview(text: string, format: string): FoldedLine[] {
+  if (format === "markdown") return foldedLines(text).slice(0, FOLDED_LINES);
+  return text.split("\n", FOLDED_LINES).map((line) => ({ text: line, code: true }));
 }
 
 // Where the question a message ends with, its `ask`, is set apart (C2.2):

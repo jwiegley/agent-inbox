@@ -885,6 +885,15 @@ export class SyncEngine {
   // event, and the change names the item, among its `unread` too, as for a
   // snapshot that could not be read (#event). One that moves no cursor, the engine having taken its
   // seq already, marks nothing.
+  //
+  // Nor does one whose `id:` spells no seq, the frame having no `id:` line
+  // or one that is no whole number (seqOf): nothing says where the cursor
+  // would go, and a mark is written only with the cursor, so such a frame is
+  // passed over, counted like any event that cannot be read, with what the
+  // cache keeps of its item left as it was. That is accepted: hera's gateway
+  // writes `id:` with the seq on every event of the log it streams (C2.4;
+  // gateway/agent_inbox/api/reads.py), so a frame without one is not hera's,
+  // and an item's next event, or the next sync, brings its later state.
   async #unreadable(message: SseMessage): Promise<void> {
     const itemId = unreadItemOf(message);
     const taken = await this.#advanceTo(message.id, itemId);

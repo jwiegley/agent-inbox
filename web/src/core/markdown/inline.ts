@@ -35,7 +35,9 @@
 //    label, brackets and all, and what it holds is read as any text of the
 //    label is: were it a link, the words of one link would open another. A
 //    label with nothing to read, whose spans hold no character or none but
-//    white space, makes no link: an anchor needs words to be tapped, and a
+//    white space and format characters (Unicode's category Cf: a zero-width
+//    space, a word joiner, a byte order mark and the like, which draw no
+//    word), makes no link: an anchor needs words to be tapped, and a
 //    link that the link rule refuses is drawn as its label alone, which
 //    would be nothing. A `!` directly before a link is dropped: an image is
 //    a link, and is never fetched. Anything else leaves the `[`, and the
@@ -72,11 +74,13 @@
 // and outside the source of a link that is none for its label: it holds one
 // text and nothing is read inside it.
 //
-// White space is Unicode's (White_Space), a letter is \p{L} and a digit
-// \p{Nd}. Every mark is a character of ASCII, and a string is read here by
-// its UTF-16 units, which is the same reading as by code point: a unit that
-// equals a mark is that code point. The characters about a run, which are
-// judged for what they are, are taken whole, a pair of surrogates as one.
+// White space is Unicode's (White_Space), a format character is one of its
+// category Cf, a letter is \p{L} and a digit \p{Nd}. A format character is
+// no white space to any rule: only a label's words are judged by it. Every
+// mark is a character of ASCII, and a string is read here by its UTF-16
+// units, which is the same reading as by code point: a unit that equals a
+// mark is that code point. The characters about a run, which are judged for
+// what they are, are taken whole, a pair of surrogates as one.
 //
 // Time. Each search remembers what it found, for every place it passed (the
 // maps of Reader below), and a text is read again only as a label or a
@@ -90,8 +94,9 @@
 // - strong, em: their content's spans.
 // - link: `dest` is the destination as the text wrote it, unjudged, and the
 //   children are the label's spans, none of them a link at any depth and
-//   one of them at least with a character that is not white space; an
-//   address in angle brackets has itself for its one text child.
+//   one of them at least with a character that is neither white space nor a
+//   format character; an address in angle brackets has itself for its one
+//   text child.
 export type InlineSpan =
   | { type: "text"; text: string }
   | { type: "code"; text: string }
@@ -121,8 +126,8 @@ const ESCAPABLE = "\\`*_[]()<>!";
 // What an address in angle brackets begins with.
 const ADDRESS_OPENS = "<https://";
 const WHITE_SPACE = /\p{White_Space}/u;
-// A character to read: any that is not white space.
-const TO_READ = /\P{White_Space}/u;
+// A character to read: any that is neither white space nor a format character (Cf), which draws no word.
+const TO_READ = /[^\p{White_Space}\p{Cf}]/u;
 const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 
 // The character that begins at `at`, a pair of surrogates being one; none at the text's end.

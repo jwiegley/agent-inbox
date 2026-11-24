@@ -150,15 +150,16 @@ export interface ItemView {
 
 // What the model is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
-// drawing; whether hera is heard; and when it was last heard, which the line
-// of a clear stream reads; and the browser's timers, by which the model looks
-// again once its controls have waited their time.
+// drawing; whether hera is heard; when a sync last ended, which the line of a
+// clear stream reads while the session says that one ended on what the
+// stream shows; and the browser's timers, by which the model looks again
+// once its controls have waited their time.
 export interface ScreenDeps {
   now: () => number;
   timeZone: string;
   size: () => TypeSize;
   live: () => boolean;
-  lastHeardMs: () => number | null;
+  lastSyncedMs: () => number | null;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
 }
@@ -341,7 +342,7 @@ export class ItemScreenModel {
       id, title: item === null ? "" : navigationTitle(item),
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread),
       loading: id !== null && this.#reading.has(id), screen, shown, armedKey: armed, ahead: this.#pager.ahead(walk),
-      endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#deps.lastHeardMs(), this.#deps.timeZone),
+      endLine: this.#pager.endLine(walk, (of) => this.#session.stored(of), this.#syncedMs(), this.#deps.timeZone),
       positron: item?.positron === true, waits,
     });
     // The view is made anew once the wait has had its time: by one timer, which is set again while the wait still runs.
@@ -359,6 +360,16 @@ export class ItemScreenModel {
   // item covers it, and while its controls wait.
   #holds(): boolean {
     return this.#covered || this.#waiting();
+  }
+
+  // The time of the sync that ended on what the stream shows, which the line
+  // of a clear stream reads (ItemPager.endLine); null while none has: while
+  // the session's `synced` is false, as from a resync that replaced or
+  // emptied the cache until the next sync reaches hera's head, and while no
+  // sync's time is known. The stream's own screen takes the two for the same
+  // line (streamScreen of stream/screen.ts).
+  #syncedMs(): number | null {
+    return this.#session.synced.get() ? this.#deps.lastSyncedMs() : null;
   }
 
   // Whether the controls that start a write wait now: what can be answered

@@ -91,6 +91,7 @@ import type { ShownAtTap } from "../chat/drawn";
 import { digestOfItem } from "../digest";
 import { deviceCanAct } from "../item/canAct";
 import type { Shown } from "../item/copies";
+import { byCodeUnit } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
 import { runOf } from "../stream/local";
 import type { Run } from "../stream/local";
@@ -251,8 +252,7 @@ export function entriesOf(records: readonly unknown[], deviceId: string): Outbox
     const entry = isOf(record, deviceId) ? entryOf(record) : null;
     if (entry !== null) entries.push(entry);
   }
-  const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  return entries.sort((a, b) => order(a.given_at, b.given_at) || order(a.id, b.id));
+  return entries.sort((a, b) => byCodeUnit(a.given_at, b.given_at) || byCodeUnit(a.id, b.id));
 }
 
 // Whether the entry goes by itself at `nowMs`: it was given less than 600 s

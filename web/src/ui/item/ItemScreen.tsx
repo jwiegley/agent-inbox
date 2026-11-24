@@ -221,7 +221,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         now, timeZone,
         size: () => page.current.size,
         live: () => app.syncState.get().name === "live",
-        lastHeardMs: () => app.connection.get().lastHeardMs,
+        lastSyncedMs: () => app.connection.get().lastSyncedMs,
         setTimeout: (fn, ms) => window.setTimeout(fn, ms),
         clearTimeout: (id) => {
           if (typeof id === "number") window.clearTimeout(id);
@@ -237,12 +237,14 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     };
   }, [app, session, tag, pass, now, timeZone, model]);
 
-  // The model's signals.
+  // The model's signals. Whether a sync has ended on what the stream shows is
+  // one of them: the line of a clear stream stands and goes with it.
   const current = model.value;
   useEffect(() => {
     if (current === null) return undefined;
     const refresh = (): void => current.refresh();
-    const ends = [session.stream.view.subscribe(refresh), session.local.subscribe(refresh), session.purges.subscribe(refresh), app.syncState.subscribe(refresh)];
+    const ends = [session.stream.view.subscribe(refresh), session.local.subscribe(refresh), session.purges.subscribe(refresh), app.syncState.subscribe(refresh),
+      session.synced.subscribe(refresh)];
     const minute = window.setInterval(refresh, AGE_TICK_MS);
     return () => {
       for (const end of ends) end();

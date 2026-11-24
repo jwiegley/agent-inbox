@@ -22,7 +22,7 @@
 // Each move, John's or the stream's, is asked for with `go`, which says
 // whether it shows at once or waits one update for its direction to be drawn,
 // and never lets the stream's move take the place of John's.
-import { Pass, advanceNext, advancePrevious, endLine } from "../stream/pass";
+import { Pass, advanceNext, advancePrevious, endLine, unreachableHosts } from "../stream/pass";
 import type { Item } from "../wire/item";
 
 // The stream as the pass walks it now (S5.7).
@@ -62,9 +62,9 @@ export type PagerStep = { type: "now"; id: string | null } | { type: "waits" } |
 // which no move the stream calls for replaces.
 type Waiting = { to: string | null; byJohn: boolean };
 
-// The hosts the gateway counts items on as unreachable.
+// The hosts the gateway counts items on as unreachable, as the pass has them (unreachableHosts).
 function downHosts(walk: Walk): Set<string> {
-  return new Set(Object.entries(walk.unreachable).filter(([, count]) => count > 0).map(([host]) => host));
+  return new Set(unreachableHosts(walk.unreachable).map(([host]) => host));
 }
 
 export class ItemPager {
@@ -174,19 +174,24 @@ export class ItemPager {
   // The line the pass ends on while it has ended (endLine of pass.ts over the
   // walk): the askers that still wait are the questions John marked read in
   // the pass that are not notices and whose stored item (`stored`) is still
-  // `marked_read`, and a clear stream reads the time hera was last heard.
-  // Null while the pass goes on, and while the order is empty and hera has
-  // never been heard, since the stream is then not known to be clear.
-  endLine(walk: Walk, stored: (id: string) => Item | null, lastHeardMs: number | null, timeZone: string): string | null {
-    if (!this.hasEnded(walk) || (walk.order.length === 0 && lastHeardMs === null)) return null;
+  // `marked_read`, and a clear stream reads the time of the sync that ended
+  // on what the stream shows (`syncedMs`), which is null while no sync has:
+  // before the first on a cache no sync confirmed, and from a resync that
+  // replaced or emptied the cache until the next sync reaches hera's head
+  // (the session's `synced`). Null while the pass goes on, and while the
+  // order is empty and no such sync has ended: the stream is then not known
+  // to be clear, however lately hera was heard, and `Stream clear` is never
+  // read off a cache that was just emptied (the design, 7.4).
+  endLine(walk: Walk, stored: (id: string) => Item | null, syncedMs: number | null, timeZone: string): string | null {
+    if (!this.hasEnded(walk) || (walk.order.length === 0 && syncedMs === null)) return null;
     let stillWaiting = 0;
     for (const id of this.#pass.markedRead) {
       const item = stored(id);
       if (item !== null && item.kind !== "notice" && item.state === "marked_read") stillWaiting += 1;
     }
-    // The time is read only for an empty order, and hera has been heard then.
+    // The time is read only for an empty order, and a sync has ended then.
     return endLine({ order: walk.order, items: walk.items, pass: this.#pass, unreachable: walk.unreachable, stillWaiting,
-      syncedAtMs: lastHeardMs ?? 0, timeZone });
+      syncedAtMs: syncedMs ?? 0, timeZone });
   }
 
   // What John does, and the moves

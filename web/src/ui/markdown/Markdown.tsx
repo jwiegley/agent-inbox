@@ -15,6 +15,10 @@
 // and the host it goes to stands after it, so that what is drawn names what
 // is opened. A link the rule refuses is drawn as the text of its label.
 //
+// A text that is one line of a block, as a folded chat message's line is
+// (`inlineOnly`), is read for its spans alone and drawn as the inline
+// elements, in no block element: its caller gives the element it stands in.
+//
 // It is a function of its props and keeps nothing.
 import type { ComponentChildren, VNode } from "preact";
 import { parseBlocks } from "../../core/markdown/blocks";
@@ -28,6 +32,8 @@ export interface MarkdownProps {
   text: string;
   // The page's own origin (`location.origin`), which no link may go to.
   origin: string;
+  // Whether the text is one line of a block, read for its inline Markdown alone and drawn in no block element.
+  inlineOnly?: boolean;
 }
 
 // The spans of a block's text, as nodes.
@@ -105,6 +111,6 @@ function drawn(blocks: readonly MarkdownBlock[], origin: string): VNode[] {
   return out;
 }
 
-export function Markdown({ text, origin }: MarkdownProps): VNode {
-  return <>{drawn(parseBlocks(text), origin)}</>;
+export function Markdown({ text, origin, inlineOnly }: MarkdownProps): VNode {
+  return <>{inlineOnly === true ? inline(parseInline(text), origin) : drawn(parseBlocks(text), origin)}</>;
 }

@@ -80,8 +80,19 @@ export function navigationTitle(item: Item): string {
   return item.positron ? positronItem : item.asker.title ?? gatewayTitle;
 }
 
-// Every line break of Unicode's, CR LF as one.
+// Every line break of Unicode's, CR LF as one: the one expression of it, for
+// the lines a row draws (withoutBlankLines) and for a text's first line
+// (firstLine).
 const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/g;
+
+// `text` up to its first line break, the break left out. What stands before
+// it is kept as it is. An option's description is drawn by its first line
+// (answerBar.ts).
+export function firstLine(text: string): string {
+  // A search begins at the text's start whatever the expression last matched.
+  const end = text.search(LINE_BREAK);
+  return end === -1 ? text : text.slice(0, end);
+}
 
 // A line that is empty or of white space alone.
 const BLANK = /^\p{White_Space}*$/u;

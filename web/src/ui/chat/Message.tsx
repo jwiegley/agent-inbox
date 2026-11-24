@@ -9,8 +9,10 @@
 //   that keeps its line breaks for `plain` or a format this build does not
 //   know. The question it ends with on a line of its own, its `ask`, stands
 //   after the rest in bold, and is never read as Markdown. A folded message
-//   that John has not opened draws its first lines, each as one line of
-//   text, and Show more.
+//   that John has not opened draws its first lines, each as one line, and
+//   Show more: a line of Markdown with its inline Markdown read, as the
+//   whole message's is, and a fenced block's line, like every line of
+//   another format, as it stands.
 // - A message from a sender this build does not know runs the same way,
 //   under its time alone.
 // - John's is the tinted block at the end, his words as he wrote them, never
@@ -31,7 +33,9 @@
 // writes the elements. The blocks that Markdown draws are styled where the
 // item's context is (item.css, `item-context`), and an agent's text carries
 // that class beside its own, so that a message's Markdown reads as an item's
-// context does.
+// context does. A folded line that is read as Markdown carries the class on
+// its own paragraph: its code and its links then read as the context's do,
+// and the lines keep their own spacing.
 //
 // It is a function of its props and keeps nothing.
 import type { VNode } from "preact";
@@ -96,12 +100,17 @@ function whole(text: string, message: ChatMessage, origin: string): VNode {
   );
 }
 
-// A folded message's first lines: pane text in the pane's element, any other one paragraph a line.
-function preview(text: string, format: string): VNode {
+// A folded message's first lines: pane text in the pane's element, any other
+// one paragraph a line. A line that core marks as code is drawn as it
+// stands; every other is a line of Markdown, drawn with its inline Markdown
+// read (core/chat/entries.ts, `foldedPreview`).
+function preview(text: string, format: string, origin: string): VNode {
   const lines = foldedPreview(text, format);
   return (
     <div class="msg-text" data-testid="message-text">
-      {format === "pane" ? <pre>{lines.join("\n")}</pre> : lines.map((line, at) => <p key={at}>{line}</p>)}
+      {format === "pane" ? <pre>{lines.map((line) => line.text).join("\n")}</pre> : lines.map((line, at) => (
+        line.code ? <p key={at}>{line.text}</p> : <p key={at} class="item-context"><Markdown text={line.text} origin={origin} inlineOnly /></p>
+      ))}
     </div>
   );
 }
@@ -143,7 +152,7 @@ export function Message(props: MessageProps): VNode {
         </span>
         {message.after_other_input && <span class="msg-time" data-testid="message-mark">{L.afterOtherInput}</span>}
       </p>
-      {text !== null && (folded ? preview(text, message.format) : whole(text, message, props.origin))}
+      {text !== null && (folded ? preview(text, message.format, props.origin) : whole(text, message, props.origin))}
       {folded && <Button variants={["quiet"]} icon="disclose" expanded={false} testid="show-more" onClick={props.onShowMore}>{L.showMore}</Button>}
     </article>
   );

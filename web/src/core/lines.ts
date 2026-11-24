@@ -14,6 +14,17 @@
 // Stopped group's mark: this file is ASCII like every other.
 import type { RouterCapabilities } from "./wire/health";
 
+// The order of names
+
+// The order of every list of names the client draws, and of the records it
+// lists by a text: by UTF-16 code unit, whatever the browser's locale, so
+// that a list reads the same in every browser. Negative when `a` comes
+// first, positive when `b` does, zero for the same text. A list sorted by
+// name takes this comparison, and writes none of its own.
+export function byCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 // The freshness line (C10.2)
 
 // C11.7, C10.2. `secondsAgo` is the {n} of C11.0.
@@ -192,7 +203,7 @@ export function itemsCouldNotBeRead(n: number): string {
 // S5.3, C2.6; Lines.swift. The list's heading from the gateway's counts: each unreachable host by its name, in code unit order, and the word alone before the first sync.
 export function inboxTitle(unread: number | null, unreachable: Readonly<Record<string, number>>): string {
   if (unread === null) return inbox;
-  const hosts = Object.entries(unreachable).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const hosts = Object.entries(unreachable).sort(([a], [b]) => byCodeUnit(a, b));
   return hosts.reduce((title, [name, n]) => title + " \u00B7 " + n + " on " + name, inbox + " " + unread);
 }
 
@@ -508,9 +519,27 @@ export function headerFirstLine(kindTag: string, bang: boolean, title: string, h
   return [bang ? kindTag + " !" : kindTag, title, host, age, shortId].join(" \u00B7 ");
 }
 
-// S6.2; Lines.swift. The status segment of an item waiting at a dialog of its session's; `place` is the dialog's name.
+// S6.2; Lines.swift. The status segment of an item waiting at a dialog of its session's; `place` is the dialog's name (waitingPlace).
 export function waitingAt(place: string, age: string): string {
   return "Waiting at a " + place + " for " + age;
+}
+
+// S6.2; HeaderLine.swift's words, carried. The dialog of its session's that
+// an item of the source `source` waits at, as waitingAt names it: a `menu`,
+// a `review`, a `goal draft`, a `prompt` or a `permission dialog`. A
+// `declared` item, a poll its session asked in prose, reads as a
+// `prose-yesno` one does (C8.12). Null for a source that waits at no dialog,
+// one this build does not know among them.
+export function waitingPlace(source: string): string | null {
+  switch (source) {
+    case "menu": return "menu";
+    case "review": return "review";
+    case "goal-draft": return "goal draft";
+    case "prose-yesno":
+    case "declared": return "prompt";
+    case "permission": return "permission dialog";
+    default: return null;
+  }
 }
 
 // S6.2; Lines.swift. The status segment of a chat or a page's question, whose asker waits on John.

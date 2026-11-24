@@ -249,9 +249,25 @@ describe("a message in each of its forms (4.13)", () => {
     const [block] = drawn(entryOf(long, true), hands) as [El];
     expect([block.props["data-folded"], ids([block])]).toEqual(["true", ["message", "message-name", "message-time", "message-text", "show-more"]]);
     const preview = foldedPreview(long.text!, long.format);
-    expect(preview).toHaveLength(3);
-    // One line each, as text: nothing of a preview is read as Markdown.
-    expect((byTestId([block], "message-text").children as El[]).map((el) => [el.tag, el.children])).toEqual(preview.map((line) => ["p", [line]]));
+    expect(preview.map((line) => line.code)).toEqual([false, false, false]);
+    // One paragraph a line. A line of Markdown is drawn with its inline Markdown read, as the whole message's is (W7's Task 15, decision 10): its marks are
+    // not shown, a link is an anchor with its host after it, and the paragraph carries the context's class, by which its code and its links are styled.
+    const lines = byTestId([block], "message-text").children as El[];
+    expect(lines.map((el) => [el.tag, el.props.class])).toEqual([["p", "item-context"], ["p", "item-context"], ["p", "item-context"]]);
+    expect(lines.map(textOf)).toEqual(["Two layouts would work for the archive: day segments or one file per source. See archive layoutsexample.com.",
+      "Day segments:", "\u2022 appends stay cheap"]);
+    expect(all(lines, (el) => el.tag !== "p").map((el) => [el.tag, el.props.class, textOf(el)])).toEqual([["strong", undefined, "day segments"],
+      ["strong", undefined, "one file per source"], ["a", undefined, "archive layouts"], ["span", "md-host", "example.com"]]);
+    // A fenced block's line is drawn as it stands, never read as Markdown: its stars stay.
+    const fenced = { ...long, ask: null, text: "Run *this*:\n```sh\nmake *all*\nrm build/*.o lib/*.a\n```\n" + "more\n".repeat(12) };
+    expect((byTestId(drawn(entryOf(fenced, true)), "message-text").children as El[]).map((el) => [el.tag, el.props.class, textOf(el)]))
+      .toEqual([["p", "item-context", "Run this:"], ["p", undefined, "make *all*"], ["p", undefined, "rm build/*.o lib/*.a"]]);
+    // A line of plain text, and of a format this build does not know, is drawn as it stands too.
+    for (const format of ["plain", "rich-text"]) {
+      const plain = { ...long, ask: null, format, text: "**a** [b](https://example.com/b)\n*c*\n`d`\ne" };
+      expect((byTestId(drawn(entryOf(plain, true)), "message-text").children as El[]).map((el) => [el.tag, el.props.class, el.children]), format)
+        .toEqual([["p", undefined, ["**a** [b](https://example.com/b)"]], ["p", undefined, ["*c*"]], ["p", undefined, ["`d`"]]]);
+    }
     const more = byTestId([block], "show-more");
     expect([more.tag, more.props.class, more.props["aria-expanded"], textOf(more)]).toEqual(["button", "btn btn--quiet", "false", "Show more"]);
     press(more);

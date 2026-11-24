@@ -7,6 +7,7 @@
 import { sameServedDigest } from "../digest";
 import * as L from "../lines";
 import type { LocalState } from "../stream/local";
+import { firstLine } from "../stream/row";
 import { hasUnknownValues } from "../wire/item";
 import type { Answer, Escape, Item, ItemOption } from "../wire/item";
 import { deviceCanAct, isRefusing } from "./canAct";
@@ -88,15 +89,6 @@ export type AnswerBar =
 export function optionButton(option: ItemOption, detail: string | null): OptionButton {
   return { key: option.key, label: option.label ?? option.key, detail, recommended: option.recommended, enabled: option.enabled,
     disabledReason: option.disabled_reason };
-}
-
-// Any line break of Unicode's, CR LF as one.
-const LINE_BREAK = /\r\n|[\n\r\u000B\u000C\u0085\u2028\u2029]/;
-
-// `text` up to its first line break, the break left out. What stands before it is kept as it is.
-function firstLine(text: string): string {
-  const end = text.search(LINE_BREAK);
-  return end === -1 ? text : text.slice(0, end);
 }
 
 // `option` as the bar and its sheet show it: its description cut to the first line (S6.3).

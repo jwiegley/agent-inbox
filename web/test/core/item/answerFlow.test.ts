@@ -1636,7 +1636,10 @@ describe("SettledAnswerContractTests.swift", () => {
 
   // An answer given from a notification, or on another device, shows the
   // winner's line on the bar, and nothing on this device's strip, whose write
-  // it was not.
+  // it was not. The Swift also reads the closed item's receipt back from its
+  // store after the sync; here the closed snapshot is the test's own, handed
+  // to the flow, so that line would hold nothing and is not carried (W7's
+  // Task 15, M32).
   it("anAnswerGivenElsewhereShowsItsWinnersLineAndNoReceipt", async () => {
     const theirs = "0d1e2f3a-4b5c-4d6e-8f70-112233445566";
     const rows: { by: string; device: string | null; via: string | null; path: string; closed: string }[] = [
@@ -1653,7 +1656,6 @@ describe("SettledAnswerContractTests.swift", () => {
       const closed = applied(theirs, row.closed, given);
       w.flow.itemsChanged([closed], syncedAfter(w, 0));
       expect(w.flow.strip.get(), row.by).toBeNull();
-      expect(closed.answer?.receipt.text, row.by).toBe("\u2713 Applied");
       expect(bar(w, closed, read), row.by).toEqual({ type: "resolved", line: row.closed });
     }
   });

@@ -15,7 +15,7 @@ import * as L from "../../../src/core/lines";
 import { ageLong, ageShort, ageShortSeconds, ageSpoken, ageSpokenSeconds, ageWithin } from "../../../src/core/stream/ages";
 import { NO_MARKS, runOf } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
-import { markText, navigationTitle, presentRow } from "../../../src/core/stream/row";
+import { firstLine, markText, navigationTitle, presentRow } from "../../../src/core/stream/row";
 import type { RowMark, RowPresentation } from "../../../src/core/stream/row";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Asker, Item, Marks } from "../../../src/core/wire/item";
@@ -418,6 +418,21 @@ describe("the row's dimming", () => {
     const chat = item(CHAT);
     const both = { ...chat, chat: { ...chat.chat!, turn: "agent" }, marks: marks(CHAT, { rereading: true }) };
     expect(row(both).dimmed).toBe("waiting on agent");
+  });
+});
+
+// W7's Task 15 (M9): the line breaks a row reads its lines by are the ones a
+// text's first line ends at, one expression for both (row.ts); an option's
+// description is drawn by that first line (answerBar.ts).
+describe("a text's first line", () => {
+  it("aTextsFirstLineEndsAtItsFirstLineBreakOfAnyKind", () => {
+    for (const end of ["\n", "\r\n", "\r", "\u000B", "\u000C", "\u0085", "\u2028", "\u2029"])
+      expect(firstLine("one" + end + "two" + end + "three"), JSON.stringify(end)).toBe("one");
+    expect([firstLine(""), firstLine("one"), firstLine("\nx"), firstLine("a\tb c"), firstLine(" a \n")]).toEqual(["", "one", "", "a\tb c", " a "]);
+    // Each reading begins at its text's start, whatever was read before it, the row's own reading of a text's lines among them.
+    expect([firstLine("ab\ncd"), firstLine("a\nb"), firstLine("a\nb")]).toEqual(["ab", "a", "a"]);
+    expect(presentRow(poll({ ask: "first\n\nsecond\nthird" }), NO_MARKS, T0, LA).line).toBe("first\nsecond\nthird");
+    expect(firstLine("x\ny")).toBe("x");
   });
 });
 

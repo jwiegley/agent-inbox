@@ -2133,6 +2133,33 @@ describe("an update that cannot be read (C0.2)", () => {
     expect([engine.state.get().name, faults]).toEqual(["live", []]);
   });
 
+  // W7's Task 15 (W2's record): the same update, its envelope not to be read,
+  // on a frame whose `id:` spells no seq: none at all, an empty one, and text
+  // that is no whole number. Nothing says where the cursor would go, so such
+  // a frame is passed over: the cursor stays, what the cache keeps of the
+  // item it names is not marked, and the change names nothing; it is counted,
+  // as every event of the log that cannot be read is. hera's gateway writes
+  // `id:` on every event of the log (reads.py), so such a frame is not
+  // hera's, and the item's next event marks or replaces what is kept: here
+  // the same data under the id that spells its seq.
+  it("aLiveFrameWhoseIdSpellsNoSeqIsPassedOver", async () => {
+    await goLive(1001, [itemEvent(1001, "c17-poll"), itemEvent(1000, "prose-yesno")]);
+    expect(await keptItems()).toEqual([[POLL, false], [YESNO, false]]);
+    const data = "data: " + JSON.stringify({ ...(itemEvent(1002, "c17-poll", { stream: null, state: "answered" }) as object), at: "2026-11-07 22:20:05" });
+    const frames = [frame("event: item", data), frame("id: ", "event: item", data), frame("id: 1002x", "event: item", data), frame("id: -1002", "event: item", data),
+      frame("id: 1e3", "event: item", data), frame("id: 9007199254740993", "event: item", data)];
+    for (const text of frames) s.push(text);
+    await settle();
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1001, 6, [[POLL, false], [YESNO, false]]]);
+    expect(changes.slice(-6)).toEqual([change(), change(), change(), change(), change(), change()]);
+    expect([engine.state.get().name, faults]).toEqual(["live", []]);
+    // Under the id that spells its seq the same data moves the cursor, marks the kept poll and names it.
+    s.push(frame("id: 1002", "event: item", data));
+    await settle();
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1002, 7, [[POLL, true], [YESNO, false]]]);
+    expect(changes.at(-1)).toEqual(change({ items: [POLL], unread: [POLL] }));
+  });
+
   // SR2: the same in a page, where such an event was null, and named no item.
   it("aPagesUpdateWhoseEnvelopeCannotBeReadLeavesTheKeptItemNeedingThePane", async () => {
     await stored(10, { item: item("c17-poll") });

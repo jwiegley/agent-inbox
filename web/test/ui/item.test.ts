@@ -383,7 +383,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
       deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
-    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
+    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastSyncedMs: () => null,
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     model.refresh();
     const { actions } = recorder();
@@ -423,7 +423,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(), channel: new TestChannel().port(),
       deviceId: identity.deviceId, timeZone: "UTC", now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await session.start({ cursor: 0, items: [poll], counts: null, health: null, roster: null, syncedAt: null });
-    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastHeardMs: () => null,
+    const model = new ItemScreenModel(session, poll.id, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => false, lastSyncedMs: () => null,
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     model.refresh();
     await clock.advance(SETTLE_MS);
@@ -626,7 +626,10 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text.match(/new ItemScreenModel\(/g)).toHaveLength(1);
     expect(text).toContain("made?.close();");
     for (const signal of ["session.stream.view.subscribe(refresh)", "session.local.subscribe(refresh)", "session.purges.subscribe(refresh)", "app.syncState.subscribe(refresh)",
-      "window.setInterval(refresh, AGE_TICK_MS)"]) expect(text, signal).toContain(signal);
+      "session.synced.subscribe(refresh)", "window.setInterval(refresh, AGE_TICK_MS)"]) expect(text, signal).toContain(signal);
+    // The line of a clear stream reads the time of a sync, and the model asks the session whether one ended on what the stream shows (W7's Task 15).
+    expect(text).toContain("lastSyncedMs: () => app.connection.get().lastSyncedMs,");
+    expect(text).not.toContain("lastHeardMs");
     // The way back is the root's, by what the entry's state holds (wayBack, held by routes.test.ts): the browser's Back, or the stream in the place of an entry that is the page's first.
     expect(text).toContain("const back = (): void => page.current.onBack();");
     expect(text).not.toMatch(/history\./);

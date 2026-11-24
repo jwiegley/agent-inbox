@@ -120,7 +120,7 @@ async function synced(items: Item[]): Promise<void> {
   session.connectionChanged("live", CONNECTION);
   await session.changed(page(items));
   await settle();
-  deps = { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, lastHeardMs: () => T0, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
+  deps = { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, lastSyncedMs: () => T0, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
 }
 
 // A model on a new pass at `id`, read whole, whose first item has stood for the settle time: its controls wait no more.
@@ -285,6 +285,30 @@ describe("the item screen's model: the plan's own cases", () => {
     // The up chevron comes back from the end, to the order's last.
     m.previous();
     expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
+  });
+
+  // W7's Task 15 (M7; Review Focus 3): `Stream clear` is never read off a
+  // cache that was just emptied. The item screen stands at the end of a pass
+  // when a resync replaces the cache under the engine with nothing: hera is
+  // heard, the order is empty, and no sync has ended on what the stream shows
+  // (the session's `synced`), so the screen reads no line. Once the catch-up
+  // reaches hera's head on a stream that is empty still, the line, with the
+  // time of that sync.
+  it("theItemScreensStreamClearWaitsForASyncToHaveEnded", async () => {
+    await synced([item("c17-poll", { context: null })]);
+    let lastSynced = T0;
+    const m = new ItemScreenModel(session, POLL, { ...deps, lastSyncedMs: () => lastSynced }); m.refresh(); await settle();
+    m.skip();
+    expect([m.view.get().id, m.view.get().endLine]).toEqual([null, "End of stream \u00B7 1 skipped"]);
+    await session.changed(change({ resynced: true }));
+    m.refresh();
+    expect([session.stream.orderedIds, session.synced.get(), live, m.view.get().endLine]).toEqual([[], false, true, null]);
+    lastSynced = T0 + 4_000;
+    await session.changed(change({ counts: decodeCounts(parseJson(JSON.stringify({ unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} }))),
+      serverTime: formatWireTime(T0 + 4_000) }));
+    m.refresh();
+    expect([session.synced.get(), m.view.get().endLine]).toEqual([true, "Stream clear \u00B7 synced 22:20:09"]);
+    m.close();
   });
 
   // Review Focus 4.

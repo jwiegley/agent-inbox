@@ -28,6 +28,14 @@
 //   one for later, ChatModel's send, sendQuickReply and resend and
 //   Outbox.enqueueMessage, each three under the same call with the tap
 //   itself: three for the type and three for each of the four functions.
+// - linkTarget.typetest.ts, 2: anObjectLiteralIsNoLinkTarget (P3; W7's Task
+//   15, M18). Where an anchor goes is a LinkTarget, which the link rule
+//   makes (links.ts): an object literal that only looks like one is none,
+//   for the type and for setLinkTarget, the one function that assigns an
+//   address; above each stands the rule's own result, which compiles. The
+//   mark is a member of the type, so a spread of a judged target carries it
+//   and compiles: what the compile refuses is a target written with no
+//   judged one in hand.
 import { describe, expect, it } from "vitest";
 import { nodePath, readText, run, webRoot } from "../support/node";
 
@@ -41,5 +49,6 @@ describe("what must not compile", () => {
     expect(readText("test/types/shown.typetest.ts").split("@ts-expect-error").length - 1).toBe(21);
     expect(readText("test/types/messageBody.typetest.ts").split("@ts-expect-error").length - 1).toBe(3);
     expect(readText("test/types/tap.typetest.ts").split("@ts-expect-error").length - 1).toBe(15);
+    expect(readText("test/types/linkTarget.typetest.ts").split("@ts-expect-error").length - 1).toBe(2);
   }, 180000);
 });

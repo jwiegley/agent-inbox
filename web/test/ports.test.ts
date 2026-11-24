@@ -122,11 +122,20 @@ describe("the browser's channel as a port (7.8)", () => {
     expect(heard).toHaveLength(2);
   });
 
+  // What the port gives where the browser has no BroadcastChannel (W7's Task
+  // 15, M32): a post that goes to no one, says nothing and throws nothing,
+  // and a subscription whose listener is never called, by a post of the same
+  // port among others, and whose end may be called more than once.
   it("aBrowserWithoutBroadcastChannelPostsToNoOneAndHearsNothing", () => {
     const port = browserChannel(null);
-    port.post({ t: "touch", at: 1794090005000 });
-    const end = port.subscribe(() => { throw new Error("nothing is heard"); });
-    end();
+    const heard: unknown[] = [];
+    const end = port.subscribe((message) => { heard.push(message); });
+    expect(typeof end).toBe("function");
+    expect(port.post({ t: "touch", at: 1794090005000 })).toBeUndefined();
+    expect(port.post([null, true, 1, "one", { nested: [] }])).toBeUndefined();
+    expect([end(), end()]).toEqual([undefined, undefined]);
+    expect(port.post({ t: "touch", at: 1794090015000 })).toBeUndefined();
+    expect(heard).toEqual([]);
   });
 });
 

@@ -9,6 +9,7 @@ import { ageLong, ageShort, ageShortSeconds, ageSpoken, ageSpokenSeconds, ageWit
 import { STATUS_PRECEDENCE } from "../../src/core/wire/fleet";
 import { parseWireTime } from "../../src/core/wire/time";
 import { T0 } from "../support/keys";
+import { readText } from "../support/node";
 
 // The zone of every case that reads a clock time: T0 is 14:20:05 there, on Saturday 7 November 2026.
 const LA = "America/Los_Angeles";
@@ -340,6 +341,42 @@ describe("the lines this client composes", () => {
     expect([L.kindSpoken("yesno"), L.kindSpoken("survey")]).toEqual(["Yes or no", "survey"]);
     expect(L.rowSpoken("Poll", true, null, "ares-pipeline", "hera", "11 minutes ago", ["Write the migration?", "queued"]))
       .toBe("Poll, blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration?. queued");
+  });
+
+  // W7's Task 15 (M9): the one comparison of two names, by UTF-16 code unit
+  // whatever the browser's locale: capitals before small letters, a digit by
+  // its character, an accented letter after every letter of ASCII, and a
+  // character written as a pair of units by its first unit.
+  it("aListOfNamesIsOrderedByCodeUnitWhateverTheLocale", () => {
+    expect([L.byCodeUnit("a", "a"), L.byCodeUnit("a", "b"), L.byCodeUnit("b", "a"), L.byCodeUnit("", "a")]).toEqual([0, -1, 1, -1]);
+    expect(["b", "a", "B", "\u00E9", "z", "10", "9", "", "a"].sort(L.byCodeUnit)).toEqual(["", "10", "9", "B", "a", "a", "b", "z", "\u00E9"]);
+    expect(["\uFFFD", "\u{1F600}", "\uD7FF"].sort(L.byCodeUnit)).toEqual(["\uD7FF", "\u{1F600}", "\uFFFD"]);
+    expect(L.inboxTitle(7, { zeta: 1, Clio: 3, clio: 2 })).toBe("Inbox 7 \u00B7 3 on Clio \u00B7 2 on clio \u00B7 1 on zeta");
+  });
+
+  // W7's Task 15 (M10): the dialog an item waits at, as the status line names
+  // it in `Waiting at a {place} for {age}` (S6.2; HeaderLine.swift's words,
+  // carried). Each source that waits at a dialog has its row; a `declared`
+  // item reads as a `prose-yesno` one does (C8.12); and a source that waits
+  // at none has no word. headerLine.ts takes the word from here and holds
+  // none of the five itself.
+  it("thePlaceWordsOfTheStatusLineAreLinesMembers", () => {
+    const places: [string, string][] = [
+      ["menu", "menu"],
+      ["review", "review"],
+      ["goal-draft", "goal draft"],
+      ["prose-yesno", "prompt"],
+      ["declared", "prompt"],
+      ["permission", "permission dialog"],
+    ];
+    for (const [source, place] of places) expect(L.waitingPlace(source), source).toBe(place);
+    expect(new Set(places.map(([, place]) => place)).size).toBe(5);
+    for (const source of ["steward", "discussion", "conductor", "page", "pipeline", "gateway", "", "Menu", "goal draft", "toString", "constructor", "__proto__"])
+      expect(L.waitingPlace(source), source).toBeNull();
+    expect(L.waitingAt(L.waitingPlace("goal-draft") ?? "", "11 min")).toBe("Waiting at a goal draft for 11 min");
+    const header = readText("src/core/item/headerLine.ts");
+    for (const [, place] of places) expect(header, place).not.toContain('"' + place + '"');
+    expect(header).toContain("L.waitingPlace(item.source)");
   });
 
   it("the strip's lines", () => {

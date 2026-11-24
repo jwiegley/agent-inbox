@@ -103,7 +103,7 @@ function bySinceThenId(a: Item, b: Item): number {
 // end, hosts by name, and a run with answers not sent is headed by their row.
 function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
-  const downHosts = [...new Set(down.map((host) => host.host))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
   const inStream = items.filter((item) => item.stream !== null);
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(bySinceThenId);
 
