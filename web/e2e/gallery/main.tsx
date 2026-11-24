@@ -20,10 +20,16 @@
 // its component and whether it is a page. A spec learns the states from it,
 // and imports nothing of the gallery.
 
-// The sheets, in the app's order: the tokens before what is written on them.
+// The sheets, in the app's order: the tokens before what is written on them,
+// the look's two, and those of the screens whose states the gallery holds
+// (an item's, for the context a last response is drawn as; a side screen's
+// and the inspector's; the key map's and the palette's).
 import "../../src/styles/tokens.css";
 import "../../src/styles/base.css";
 import "../../src/styles/chat.css";
+import "../../src/styles/item.css";
+import "../../src/styles/side.css";
+import "../../src/styles/keys.css";
 import "./gallery.css";
 import { render } from "preact";
 import type { VNode } from "preact";

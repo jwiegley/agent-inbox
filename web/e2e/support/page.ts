@@ -557,7 +557,7 @@ export async function chatNeedsThePane(page: Page): Promise<void> {
 // (`style-src-attr`), though no source of the client writes a style: the
 // engine's doing, as Playwright's build of it has it, and a finding against
 // the filter's form, which draws four selects. Chromium reports none.
-const SELECT_REPORT = "style-src-attr inline";
+export const SELECT_REPORT = "style-src-attr inline";
 const FILTER_SELECTS = 4;
 
 // The engine's reports for the filter's selects, the filter drawn `drawings`

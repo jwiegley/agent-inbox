@@ -7,8 +7,9 @@
 // window's width; every control is 44 by 44; the phone's keyboard hides the
 // bar and keeps the field in view; a sheet rides the foot on a phone and is
 // centred from 700; only a pane scrolls; a field keeps its focus through a
-// redraw beside it; hostile text stays text; and for a reader who asked for
-// less motion nothing moves.
+// redraw beside it; hostile text stays text; for a reader who asked for
+// less motion nothing moves; and a row under a pointer that hovers takes no
+// fill on its control, the fill being the selected row's.
 //
 // The gallery is a page of the tests' own, handed to the browser under the
 // gateway's own origin and headers (e2e/support/gallery.ts). A test learns the
@@ -498,6 +499,41 @@ test("theHoldsBarShowsItsValueOnItsTrackInBothThemes", async ({ page, guard, bro
   if (browserName === "webkit") {
     const lines = await takeViolations(guard, THEMES.map(() => SHOT_REFUSAL.report));
     expect(lines).toEqual(THEMES.map(() => SHOT_REFUSAL.line));
+  }
+});
+
+// On a row the soft fill says that it is the selected one, the row the keys
+// act on (4.3), and the soft fill is also what any button takes under a
+// pointer that hovers (4.1): so a row's own control is the one button that
+// takes none there (base.css, `.row > .btn--row:hover`), and a row under the
+// pointer is told from the selected one. Case 8 of the cases the reviews'
+// fixes owe (web/README.md). Under the pointer the control of a row that is
+// not selected has the computed background of its row, which is none; the
+// selected row's is another; and a row button that stands in no row, under
+// the same pointer, takes the fill the selected row has, which is why the
+// exception is the row's.
+test("aHoveredRowThatIsNotSelectedHasNoFillOnItsControl", async ({ page }, info) => {
+  test.skip(phone(info.project.name), "a pointer that hovers is the desktop projects': a phone's finger does not");
+  await openGallery(page);
+  expect(await page.evaluate(() => matchMedia("(hover: hover)").matches), "a desktop's pointer hovers").toBe(true);
+  const row = inState("row-rest", ".row"), control = inState("row-rest", ".row > .btn--row");
+  const selected = inState("row-selected", ".row"), outside = inState("button-row", "button");
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    // The fill of the selected row, with the pointer away from every row.
+    await page.mouse.move(0, 0);
+    const fill = await computed(page, selected, "background-color");
+    expect(alpha(fill), theme + ": the selected row has a fill").toBeGreaterThan(0);
+    // The pointer over the row that is not selected: on its control, which says so.
+    await page.locator(control).hover();
+    expect(await page.locator(control).evaluate((element) => element.matches(":hover")), theme + ": the pointer is over the row's control").toBe(true);
+    const own = await computed(page, row, "background-color"), under = await computed(page, control, "background-color");
+    expect(under, theme + ": the control's background is its row's own").toBe(own);
+    expect(alpha(under), theme + ": and that is no fill").toBe(0);
+    expect(fill, theme + ": the selected row's differs").not.toBe(under);
+    // A row button in no row takes the hover's fill, which is the selected row's.
+    await page.locator(outside).hover();
+    expect(await computed(page, outside, "background-color"), theme + ": a row button outside a row, under the pointer").toBe(fill);
   }
 });
 

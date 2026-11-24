@@ -3163,7 +3163,8 @@ and the phase's last fix round the three that were owed before this branch
 is merged into the first-use line (6, 7 and the focus half of 14), whose
 deciding input is read off the page and whose refusing branch nothing else
 ran. `W7` is the parity pass, which takes the case; until then its rule is
-held by its unit tests in core.
+held by its unit tests in core. The parity pass's Task 11 built the first of
+those, case 8.
 
 Six more cases of that last round are of no number: they hold its own
 rulings. `theUndoStripMovesNoRowWhateverBecomesOfIt` and
@@ -3204,7 +3205,7 @@ it").
 | 5 | Cmd-Return in the Reply's field sends exactly one POST | Built: `row13TheKeys` (dialog) |
 | 6 | J, the selected row wheeled out of view, `1` sends nothing and brings the row back; the second `1` answers | Built, by the last fix round: `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` (stream) |
 | 7 | J, Tab to the next row, `1`: nothing goes to the first row; with the focus on Filter, `1` only selects | Built, by the last fix round: the same test |
-| 8 | The gallery: a hovered row that is not selected has no fill on its control | W7 |
+| 8 | The gallery: a hovered row that is not selected has no fill on its control | Built, by W7's Task 11: `aHoveredRowThatIsNotSelectedHasNoFillOnItsControl` (gallery), in the two desktop projects and both themes; with the row's exception taken out of `base.css` it fails, the control then drawn in the selected row's fill |
 | 9 | Y arms, Escape leaves the item with nothing armed and no request; a second Escape goes back | W7 |
 | 10 | A row selected by J with its menu, the filter's panel or the review open: a digit, Y and E send nothing; after Escape the digit answers | W7 |
 | 11 | More options or Drop's confirmation open: a digit and E send nothing; Escape closes the sheet and leaves the item | W7 |
@@ -3299,7 +3300,8 @@ it without a browser is said by the unit tests under `test/policy` (the
 tokens' contrast from a declared table, the sheets' pinned declarations, the
 scans). What only a browser can say is measured on the gallery, in WebKit and
 in Chromium, by `e2e/gallery.spec.ts`, and on the app's own screens by
-`e2e/look.spec.ts`.
+`e2e/look.spec.ts`: every screen, since the parity pass (W7's Task 11),
+and not the roots alone.
 
 **The gallery** (`e2e/gallery/`) is a page of the tests' own: one entry of
 `states.tsx` for each state of each component, drawn by the app's own
@@ -3311,6 +3313,23 @@ as the whole viewport (the frame, the navigation, a sheet, the pane);
 element the page always draws its index, a hidden list of every state's id,
 component and whether it is a page, so that a spec learns the states from
 the page and imports nothing of the gallery.
+
+**The later screens have states too** (W7's Task 11): a session's detail, a
+steward's and a topic (`detail-session`, `detail-steward`, `detail-topic`),
+the inspector (`inspector-shown`), the key map's sheet (`key-map-sheet`) and
+the command palette (`palette-sheet`), each a `page` state drawn by the
+screen's own component that calls no hook (`SessionDetailDrawn`,
+`StewardDetailDrawn`, `TopicScreenDrawn`, `InspectorDrawn`, `KeyHelp`,
+`PaletteView`) of fixture values in core's own shapes; the key map's is
+core's own help, asked of the key map, so the gallery holds no list of keys.
+For them the gallery's page loads three sheets of the app's screens after
+the look's two, in the app's order: `item.css`, for the context a last
+response is drawn as, `side.css` and `keys.css`. The app draws an inspector
+from 1,100 alone, so under that the gallery's own sheet gives its
+inspector the place of the pane it would stand beside, and it is measured
+at a phone's width too. And one state of a button that a screen showed and
+the gallery lacked: `button-pressed-quiet`, the inspector's own button
+while the inspector is shown (below, `contrast`).
 
 **It is no part of the bundle.** `npm run build` never makes it and
 `vite.config.ts` does not name it. It has a configuration of its own
@@ -3351,7 +3370,7 @@ it stands, the gallery's or the app's:
 
 | Helper | What it does |
 |---|---|
-| `contrast(page)` | In one synchronous pass in the page: every visible text that matches `TEXT_SELECTORS`, its colour over the backgrounds from the root down to it, must be 4.5:1 or more; every boundary that matches `BOUNDARY_SELECTORS`, its border over what lies outside it (or its fill, where it draws no border), must be 3:1 or more. A disabled control and what is faded are left out. It gives `{ measured, failures }`, each failure named by its element's test id or class and its text |
+| `contrast(page)` | In one synchronous pass in the page: every visible text that matches `TEXT_SELECTORS`, its colour over the backgrounds from the root down to it, must be 4.5:1 or more; every boundary that matches `BOUNDARY_SELECTORS`, its border over what lies outside it (or its fill, where it draws no border), must be 3:1 or more. A disabled control and what is faded are left out. A boundary with no border that draws a ring inside its own edge, as a pressed button does (the addendum's 4.1: the soft fill and the inset ring), is held by that ring, laid over its fill, as another is by its border: a quiet button that is pressed has nothing else to end at. The inspector's button is the one such control, and until W7's Task 11 opened the inspector under this helper none was measured: read by its fill alone it came to 1.28:1 on the item's bar and 1.2:1 in the gallery, light, where its ring is the line colour every button's border has. It gives `{ measured, failures }`, each failure named by its element's test id or class and its text |
 | `ring(page, target)` | The focus ring of the element `target` as the page draws it now, read by the same in-page function as `contrast`, which holds the one copy of the colour arithmetic: `{ visible, style, width, ratio }`, whether the element matches `:focus-visible`, its outline's style and width, and the ratio of the outline's colour, laid over the backgrounds from the root down to the element (the look draws the ring inside the element's edge), to those backgrounds. A caller holds the ratio to `BOUNDARY_FLOOR`, 3 |
 | `backgroundAlpha(page, target)` | The alpha of the computed background colour of `target`, read by that same function: 1 where the element's own fill lets nothing through |
 | `ratioOf(page, one, other)` | WCAG's ratio of two opaque colours given as text, `rgb(122 74 5)`, by that same function: for a colour that no computed style gives, as a pixel of a picture is. A caller holds it to its floor |
@@ -3359,13 +3378,14 @@ it stands, the gallery's or the app's:
 | `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
 | `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
 | `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
-| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. Its rows are the five roots, `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label and its own screen stands, the History only once its first page is read; and, before `settings`, `review`, the router review, which is no root: Health's own button pushes it over Health, and it is ready once hera has answered its one read, awaited from before the press, and the screen has drawn the copy's files or hera's line, or, for a review with nothing to compare (hera's answer before any copy is approved, and so in every run without the fixture fleet), neither. All are quiet but `fleet`, which reads its snapshot and its rows' lines while it is shown. What the review shows is the conductor repository's own commits and diffs on the day, so no row and no assertion reads a commit, a file's name or a diff's text |
+| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`; and, on the rows that need them, `desktopOnly`, for a screen that only a wide window shows, and `fleet`, for a screen of a session of the fixture fleet. Fifteen rows. The five roots, `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label and its own screen stands, the History only once its first page is read; `review`, the router review, which is no root: Health's own button pushes it over Health, and it is ready once hera has answered its one read, awaited from before the press, and the screen has drawn the copy's files or hera's line, or, for a review with nothing to compare (hera's answer before any copy is approved, and so in every run without the fixture fleet), neither. And the nine of W7's Task 11, none of which has a path a page could be loaded at whole, so each is opened as John opens it, from a paced load of the stream: `item`, `dev-menu`'s question from its row (the fleet asked for the menu first, `openForm`); `chat`, `dev-prose`'s chat from its row, ready once a page of its messages has come; `session`, `dev-menu`'s detail from its row of the Fleet, ready once its own read has brought its last response; `steward`, `dev-steward`'s detail from its row, ready once its two digests are offered; `topic`, `+dev-fleet` from its row; `pane`, `dev-menu`'s pane by Pane on its detail, ready once this view reads it and its text is drawn; `inspector` (`desktopOnly`), shown by its key beside `dev-menu`'s item and ready once it has rested on the item's session and drawn that session's word and its pane; `keys`, the key map's sheet, by `?` over the stream; and `palette`, by Cmd-K over the stream, ready once hera has answered the one read of the fleet's snapshot it makes as it opens. The two sheets are opened by their keys in the phone projects too, and not from Settings: no row but `settings` draws a `select`. The nine stand before `settings`, which stays the last row: two tests of `look.spec.ts` open every row in order and then read Settings as the screen in front. Each row's comment says what its screen reads while it stands, and `quiet` follows: the four other roots, `review`, `item`, `chat`, `keys` and `palette` are quiet, each reading once at the most as it is shown; `fleet` reads its snapshot and its rows' lines, and `session`, `steward`, `topic`, `pane` and `inspector` read on over it (a detail every 30 s, a pane every 2 s). A row that pressed a control with the pointer takes the pointer off it, to the window's corner, before it returns: a screen is read at rest, and under a pointer that hovers a button's soft fill is the pointer's state and no boundary of the screen's. What the review shows is the conductor repository's own commits and diffs on the day, so no row and no assertion reads a commit, a file's name or a diff's text |
+| `screensFor(project)` | The rows of `SCREENS` that a project of this run can show, in the table's order: every row but a `desktopOnly` one in a phone project, and but the `fleet` rows in a run without the fixture fleet (`INBOX_E2E_NO_FLEET=1`). Every test of `look.spec.ts` that opens every screen opens these. The inspector is offered from 1,436 CSS pixels (`inspectorFits` of `src/core/side/inspector.ts`); the desktop projects' window is 1,440 wide, four over |
 | `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
 | `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
 | `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |
 | `consoleIs(guard, expected)` | The guard holds no violation and no error thrown in the page, and the console's error lines are exactly `expected`, in order; the three lists are then emptied, so that the lines a test named do not fail it at its end |
 | `cssomAdmitted(page, guard, field)` | With `field` focused, `--vvh` on the root reads a whole number of pixels and the guard holds no violation: the policy admits the one write of the CSSOM |
-| `shoot(page, name, whole?)` | Nothing unless `INBOX_SHOTS` is `1`. Else the page as it stands is drawn into four files of `e2e/screenshots/`, `<name>-<width>-<theme>.png`: in a window of 390 by 844 and in one of 1,440 by 900 (`SHOT_WINDOWS`, the projects' own two), under `light` and under `dark` (`SHOT_THEMES`), a motion drawn at its end. A shot is the window; `whole` names the one box whose content the shot must hold entire, as the gallery's box of every state is, and the window is then made as much taller as that box holds more than it shows. The page is given back its window and its theme. For the eye: never compared by pixel |
+| `shoot(page, name, whole?)` | Nothing unless `INBOX_SHOTS` is `1`. Else the page as it stands is drawn into four files of `e2e/screenshots/`, `<name>-<width>-<theme>.png`: in a window of 390 by 844 and in one of 1,440 by 900 (`SHOT_WINDOWS`, the projects' own two), under `light` and under `dark` (`SHOT_THEMES`), a motion drawn at its end. A shot is the window; `whole` names the one box whose content the shot must hold entire, as the gallery's box of every state is, and the window is then made as much taller as that box holds more than it shows. The window the page stands in is drawn first, where it is one of the two: the inspector is gone from a narrow window and rests a second before it reads again, so its own window's pictures are made before the window is changed. The page is given back its window and its theme. For the eye: never compared by pixel |
 
 `e2e/gallery.spec.ts` holds the gallery to: the floors in both themes, over
 the whole gallery and each page state, and under the pointer on a risky
@@ -3380,7 +3400,17 @@ and centred from 700; only a pane scrolling; a field's focus and selection
 kept through a redraw beside it; hostile text staying text; nothing moving
 for a reader who asked for less motion; the bar of the undo strip's hold
 showing its value on its track in both themes, in the two desktop projects;
-and a tap on the end of a row being the row's, and no hidden button's.
+a tap on the end of a row being the row's, and no hidden button's; and, in
+the two desktop projects and both themes, a row under a pointer that hovers
+taking no fill on its control
+(`aHoveredRowThatIsNotSelectedHasNoFillOnItsControl`, case 8 of the cases
+the reviews' fixes owe, above): the control's computed background is its
+row's own, which is none, the selected row's is another, and a row button
+that stands in no row takes, under the same pointer, the very fill the
+selected row has, which is why the exception is the row's
+(`.row > .btn--row:hover` of `base.css`). The six `page` states of the later
+screens are held with every other, to the floors in both themes and to 44 by
+44.
 
 The bar of the hold is the one thing of the look that is read off a picture.
 It is a native `progress`, whose track and value are the engine's own
@@ -3393,9 +3423,10 @@ Nothing is stored and no picture is compared with another.
 
 `e2e/look.spec.ts` holds the app's own screens to the helpers, in the four
 projects, on the worker's paired page and on the unpaired screen of a profile
-of its own: each quiet screen left alone for 30 s asks for nothing; every
-screen and the pairing screen fit at the five widths; the one navigation is a
-bar at the foot at 390, a rail of 76 pixels at 800 and the head of the
+of its own: each quiet screen left alone for 30 s asks for nothing, nine of
+them with the fixture fleet, its time counted from the rows it idles; every
+screen its project can show (`screensFor`) and the pairing screen fit at the
+five widths; the one navigation is a bar at the foot at 390, a rail of 76 pixels at 800 and the head of the
 sidebar, 220 wide, at 1,200, and is the same node throughout, the first child
 of the app's root; a click on an entry names it alone the current one and
 loads nothing, and the focus goes to the root's heading at 700 or wider and
@@ -3408,14 +3439,35 @@ browser shows the choice at its next load; the stores hold what `stores`
 lists after every route was visited; the unpaired screen's field admits the
 CSSOM write; the cover is opaque, the window's size and over everything while
 the page is told it is hidden; the focus and its ring survive the freshness
-line's tick; the console holds nothing after the six screens and a reload; and
+line's tick; the console holds nothing after every screen and a reload; and
 the table of the screenshot matrix (below) names every screen and every page
-state of the gallery.
+state of the gallery. A test that opens every screen is given 30 s for each
+row, and a minute.
+
+**What the nine rows of W7's Task 11 found**, held to these assertions for
+the first time, in the four projects at the five widths (2026-11-24): no
+width scrolled a page, no control was under 44 by 44, no quiet screen asked
+for anything, and the console held no line of the page's own. Two things
+failed `contrast`, and neither was mended in a sheet. The inspector's
+button, pressed, was read by its fill alone and not by its ring: the
+helper's arithmetic, now taught the ring (above, `contrast`), with the
+state added to the gallery. And a session's detail beside the Fleet's list
+was read with the pointer still on the row that had opened it, whose
+control then has the hover's soft fill over the selected row's own, 1:1 by
+the helper: the pointer's state, so a row now takes the pointer away. That
+second one leaves a question that is the design's and not a test's: in the
+Fleet's table a row's control under the pointer takes the soft fill, which
+on a row of the stream says `selected` and is the one exception case 8
+holds; whether a row of the Fleet's table should take none either is not
+ruled, and nothing was changed for it.
 
 **A screen added to the app adds its row to `SCREENS`, in the same task**
-(the addendum's 12.2, rule 11): `look.spec.ts` then holds it to `idle`,
-`fits`, `contrast` and the console with no further line. A screen that polls
-says `quiet: false`, and its own test gives its reads to `idle` as `allowed`.
+(the addendum's 12.2, rule 11), before the row `settings`: `look.spec.ts`
+then holds it to `idle`, `fits`, `contrast` and the console with no further
+line. A screen that polls says `quiet: false`, and its own test gives its
+reads to `idle` as `allowed`; its row's comment says what it reads. A screen
+that a phone cannot show says `desktopOnly`, and one of a session of the
+fixture fleet `fleet`.
 The same task gives the screen its row in the table of
 `e2e/screenshots/README.md`, with the sentence on what its shot must show:
 `theShotsTableNamesEveryPageStateOfTheGallery` fails until it is there. A
@@ -3491,23 +3543,26 @@ INBOX_SHOTS=1 AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/look.spec.ts -g 
 
 `theScreenshotMatrix` removes the pictures of the run before, opens each row
 of the table of `e2e/screenshots/README.md` in turn (a screen of `SCREENS`,
-once it is live; the pairing screen of an unpaired profile, before its button
-is pressed and while hera waits with the code, by a pairing of the test's own
+once it is live, a `desktopOnly` one in the wider of the two windows
+whatever the project's own; the pairing screen of an unpaired profile,
+before its button is pressed and while hera waits with the code, by a pairing of the test's own
 that is never confirmed; the gallery whole; each `page` state of the
 gallery), calls `shoot` on it, and then holds every link of that file to
 naming a file that is there. A row is four pictures: 390 and 1,440 wide,
 light and dark. The gallery's shot is as tall as the gallery is, many
-windows at 390. The `fleet` shot needs the fixture fleet, whose sections its
-row of that table must show, so the matrix is made with the director's
-commit, as the command above carries it. The `review` shot is the review
-of the router copy that the setup approved for the fleet, and needs it too.
-No other row needs the fleet: under `INBOX_E2E_NO_FLEET=1` each of them is
-the picture it would be, and two shots are not their rows': `fleet`, a
-dashboard with no section, and `review`, its bar with no commit, no file
-and no foot, since no copy is approved and hera has nothing to compare. The other tests
-of the spec that open every row of `SCREENS` hold without the fleet as with
-it: the `review` row is ready on hera's answer to its read, whatever that
-answer gives the screen to draw.
+windows at 390. The table has thirty-five rows since W7's Task 11: the
+fifteen screens, the two of the pairing, the gallery, and its seventeen
+`page` states. The matrix needs the fixture fleet, and is made with the
+director's commit, as the command above carries it: seven of its rows are
+screens of the fleet's sessions (`item`, `chat`, `session`, `steward`,
+`topic`, `pane` and `inspector`), the `fleet` shot must show the fleet's
+sections, and the `review` shot is the review of the router copy that the
+setup approved for the fleet. Under `INBOX_E2E_NO_FLEET=1` the matrix is
+skipped. The other tests of the spec that open every screen hold without
+the fleet as with it, on the rows such a run can show (`screensFor`): the
+`review` row is ready on hera's answer to its read, whatever that answer
+gives the screen to draw, and the two sheets stand over a stream with no
+row.
 
 Each project that runs makes the same files anew, so what is left is the last
 project's, `chromium-desktop`'s; `--project=webkit-phone`, or another, after
@@ -3521,7 +3576,14 @@ element as it refuses any, and nothing of the page is changed. So each
 picture is one report, `style-src-elem inline`, and one line of the console
 (`SHOT_REFUSAL` of `e2e/support/look.ts`), and the test asks the guard for
 exactly as many of each as it made pictures, with `takeViolations`: a
-violation of the page's own among them would still fail it.
+violation of the page's own among them would still fail it. With them it
+asks for the engine's three reports of Settings' one select
+(`SELECT_REPORT` of `e2e/support/page.ts`), in their places among the
+pictures' own: as the `settings` row opens it, as the second window draws
+it anew, and as the window that is given back draws it anew. Until W7's
+Task 11 the matrix asked for the pictures' reports alone, and since
+Settings has had its select it could not end green in WebKit; it was seen
+green there, in `webkit-phone`, on 2026-11-24.
 
 **The pictures are reviewed by eye and never compared by pixel**: open
 `e2e/screenshots/README.md`, and read each row's four pictures against its
