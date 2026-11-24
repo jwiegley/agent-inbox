@@ -10,7 +10,8 @@
 // failure here is the spike's finding: README.md, "Spikes".
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect, FORBIDDEN_LINE, noteDevice, pairCode, takeLines, test } from "../fixtures";
-import { pauseGateway, resumeGateway, startPair, uniqueName } from "../support/gateway";
+import { readEnv } from "../support/env";
+import { pauseGateway, pauseLoop, resumeGateway, resumeLoop, startPair, uniqueName } from "../support/gateway";
 
 // The name on `window` under which the page keeps what its reader read.
 const READING = "spikeS2";
@@ -34,11 +35,13 @@ const KEEPALIVE_LEAST_MS = 14_000;
 const KEEPALIVE_MOST_MS = 16_000;
 // How long two keepalive chunks in a row are waited for. A round of the stream sends the comment only when it sent
 // nothing else, so two in a row take 30 s in which hera has no frame for the page, and the fleet of a run is not
-// that still at any moment a test chooses: its scanner's pass moves `health` once a minute, and what the tests
-// before left goes on arriving, a session's reply as a chat's message, the item drawn anew at the next pass. Read
-// so in one run after item.spec.ts: a `message` 1.3 s in, an `item` and a `health` at 40.6 s, and the two comments
-// at 55.6 s and 70.6 s. The wait is long enough for a few such frames, and the rule is held as it was: two comments
-// in a row, 14 to 16 s apart, each a chunk of its own.
+// that still by itself at any moment a test chooses: its scanner's pass moves `health` once a minute, and what the
+// tests before left goes on arriving, a session's reply as a chat's message, the item drawn anew at the next pass.
+// Read so in one run after item.spec.ts: a `message` 1.3 s in, an `item` and a `health` at 40.6 s, and the two
+// comments at 55.6 s and 70.6 s. So the test holds the fleet's loop still for this wait (pauseLoop), which begins
+// no pass and no tick meanwhile, and lets it go on after: what a pass or a tick had begun before the stop still
+// arrives, and hera's own reads of the fleet go on, so the wait keeps its room for a few such frames. The rule is
+// held as it was: two comments in a row, 14 to 16 s apart, each a chunk of its own.
 const KEEPALIVE_WAIT_MS = 150_000;
 
 // An aborted request's read rejects within a second.
@@ -246,14 +249,21 @@ test("framesArriveOneByOneWithinASecond", async ({ page, profile, fresh, guard }
   expect(pendingAfterMs, "ms from the response to POST /v1/pair to its roster frame").toBeLessThanOrEqual(FRAME_WITHIN_MS);
   expect(activeAfterMs, "ms from the terminal's `paired` to its roster frame").toBeLessThanOrEqual(TERMINAL_FRAME_WITHIN_MS);
 
-  // The comment line every 15 s: two in a row, each a chunk of its own.
+  // The comment line every 15 s: two in a row, each a chunk of its own. The fleet's loop, where the run has a fleet,
+  // is held still for the wait, so that the two need no fleet that happens to be still, and goes on after it.
   let gaps: number[] = [];
   const inTime = (gap: number): boolean => gap >= KEEPALIVE_LEAST_MS && gap <= KEEPALIVE_MOST_MS;
-  await expect(async () => {
-    chunks = (await readingOf(page)).chunks;
-    gaps = keepaliveGaps(chunks);
-    expect(gaps.filter(inTime), "of the gaps between two keepalive chunks in a row, " + JSON.stringify(gaps) + " ms, those of 14 to 16 s; the chunks read were " + kindsOf(chunks)).not.toEqual([]);
-  }).toPass({ timeout: KEEPALIVE_WAIT_MS, intervals: [1_000] });
+  const fleetRuns = readEnv().fleet;
+  if (fleetRuns) pauseLoop();
+  try {
+    await expect(async () => {
+      chunks = (await readingOf(page)).chunks;
+      gaps = keepaliveGaps(chunks);
+      expect(gaps.filter(inTime), "of the gaps between two keepalive chunks in a row, " + JSON.stringify(gaps) + " ms, those of 14 to 16 s; the chunks read were " + kindsOf(chunks)).not.toEqual([]);
+    }).toPass({ timeout: KEEPALIVE_WAIT_MS, intervals: [1_000] });
+  } finally {
+    if (fleetRuns) resumeLoop();
+  }
   note("measured", "two keepalive chunks in a row came " + String(gaps.find(inTime)) + " ms apart");
   expect(chunks.filter((chunk) => /^: keepalive/m.test(chunk.text) && !KEEPALIVE.test(chunk.text)), "keepalive comments that share a chunk").toEqual([]);
   expect((await readingOf(page)).end, "the stream has not ended").toBeNull();

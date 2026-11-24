@@ -1,16 +1,17 @@
 // What a test does to a page of the client, and reads of it, beyond what the
 // fixtures give: the page told that it is hidden or shown; the page cut off
 // from hera and let back; one answer of hera's lost on its way to the page;
-// an answer of hera's changed on its way; the calls of a context as they were
-// made and answered; the page brought to the stream, live; a row of the
-// stream found and opened; the hold set; the engine's own reports for the
-// filter's selects taken out of the guard; everything the page keeps, as
-// one text, and the records of its outbox read from it; and what several
-// specs find and do on the item's screen and a row: an option by its key, a
-// row's mark `queued` and the answers it offers, the way back to the stream,
-// and a pointer held down. And the waits of the page that a test respects,
-// by the client's own constants, with the page's clock stopped and let pass
-// for the tests that act inside one.
+// an answer of hera's changed on its way; items that hera does not hold
+// joined to the page's syncs, and a long list made of them; the calls of a
+// context as they were made and answered; the page brought to the stream,
+// live; a row of the stream found and opened; the hold set; the engine's own
+// reports for the filter's selects taken out of the guard; everything the
+// page keeps, as one text, and the records of its outbox read from it; and
+// what several specs find and do on the item's screen and a row: an option
+// by its key, a row's mark `queued` and the answers it offers, the way back
+// to the stream, and a pointer held down. And the waits of the page that a
+// test respects, by the client's own constants, with the page's clock
+// stopped and let pass for the tests that act inside one.
 //
 // Every interception here rests on the fixtures' rule that a page of an
 // ordinary spec is controlled by no service worker (fixtures.ts,
@@ -23,8 +24,10 @@ import { expect } from "@playwright/test";
 import type { BrowserContext, Locator, Page, Request, Route } from "@playwright/test";
 import { SETTLE_MS } from "../../src/core/settle";
 import { CHANGED_SETTLE_MS, LIST_SETTLE_MS } from "../../src/core/stream/stillness";
+import { fixture } from "../../test/support/node";
 import { LIVE_WAIT_MS, paced, takeViolations, VISIBILITY } from "../fixtures";
 import type { Guard } from "../fixtures";
+import { digestOf, objectOf } from "./digest";
 
 // Every call of the client to hera, the sync and the stream among them.
 const CALLS = "**/v1/**";
@@ -172,6 +175,90 @@ export async function alter(page: Page, urlGlob: string, change: (json: unknown)
   };
   await page.route(urlGlob, answer);
   return () => page.unroute(urlGlob, answer);
+}
+
+// Every sync of a page, whatever its query; and where an item is read whole: its id follows.
+const SYNCS = "**/v1/sync*";
+const ITEM_PATH = "/v1/items/";
+
+// A member of hera's answer that must be a list, or a number.
+function listOf(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error("hera's answer holds no list where a test reads one");
+  const list: unknown[] = value;
+  return list;
+}
+function numberOf(value: unknown): number {
+  if (typeof value !== "number") throw new Error("hera's answer holds no number where a test reads one");
+  return value;
+}
+
+// From now on `items` are joined to every sync of the page, as
+// states.spec.ts's `join` joins a wire sample, here for items of a host in
+// reach: each as an `item` event after hera's own, under a seq above the
+// page's `next`, which is above the request's `after`, so that the page
+// keeps it as it keeps any; in its snapshot form, without its context
+// (C2.1); and counted in the page's `counts` in its run, a blocking one in
+// the badge too (C2.6). And hera, which holds none of them, is not asked for
+// one whole: the read of each is answered here, with the item, as hera
+// answers a read (C3.2). The page keeps what it was given in its cache, so a
+// test that joins items pairs a profile of its own. The function that is
+// given back ends both routes.
+async function join(page: Page, items: readonly Record<string, unknown>[]): Promise<() => Promise<void>> {
+  const inRun = (run: string): number => items.filter((item) => item["stream"] === run).length;
+  const endSyncs = await alter(page, SYNCS, (answer) => {
+    const sync = objectOf(answer), next = numberOf(sync["next"]), had = objectOf(sync["counts"]);
+    const events = [
+      ...listOf(sync["events"]),
+      ...items.map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...item, seq: next + 1 + place, context: null } })),
+    ];
+    const counts = {
+      ...had, unread: numberOf(had["unread"]) + items.length, blocking: numberOf(had["blocking"]) + inRun("blocking"), rest: numberOf(had["rest"]) + inRun("rest"),
+      badge: numberOf(had["badge"]) + inRun("blocking"),
+    };
+    return { ...sync, events, counts };
+  });
+  const byId = new Map(items.map((item) => [String(item["id"]), item]));
+  const named = (url: URL): Record<string, unknown> | undefined => (url.pathname.startsWith(ITEM_PATH) ? byId.get(url.pathname.slice(ITEM_PATH.length)) : undefined);
+  const joined = (url: URL): boolean => named(url) !== undefined;
+  const whole = (route: Route): Promise<void> => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ item: named(new URL(route.request().url())) }),
+  });
+  await page.route(joined, whole);
+  return async () => {
+    await page.unroute(joined, whole);
+    await endSyncs();
+  };
+}
+
+// The wire sample that a long list's rows are made of: a notice, which offers no answer.
+const NOTICE = "history-read";
+// How far apart the rows' `since` stand, so that the list keeps them in the order they were made.
+const BETWEEN_ROWS_MS = 1_000;
+
+// From now on the page's syncs bring `rows` notices beside hera's own items
+// (`join`), so that the stream's list is as long: each the wire sample
+// `history-read` as an open notice in the run `rest`, where the sample
+// itself is one that was marked read and stands in no run, with an id, a
+// tag and a dedupe key of its own, numbered from 1, a `since` a second after
+// the one before it, and the digest that is its own by the client's own
+// function (C5.1). They are items of the host `hera`, which a gateway
+// without the fixture fleet reports as out of reach, their rows then
+// gathered under its group and not drawn: a test of them needs the fleet.
+// hera holds none of them, so a test sends no write for one. The function
+// that is given back ends it; the page keeps the rows it was given, in its
+// cache, so the test pairs a profile of its own.
+export async function longStream(page: Page, rows: number): Promise<() => Promise<void>> {
+  const read: unknown = JSON.parse(fixture(NOTICE));
+  const sample = objectOf(read), since = Date.parse(String(sample["since"]));
+  const notices = await Promise.all(Array.from({ length: rows }, async (_, place) => {
+    const number = (place + 1).toString(16);
+    const item = {
+      ...sample, id: "page:" + number.padStart(32, "0"), tag: number.padStart(16, "0"), since: new Date(since + place * BETWEEN_ROWS_MS).toISOString(),
+      native: { ...objectOf(sample["native"]), dedupe_key: number.padStart(64, "0") }, state: "open", stream: "rest", reason: null,
+    };
+    return { ...item, display_digest: await digestOf({ item }) };
+  }));
+  return join(page, notices);
 }
 
 export interface Watched {

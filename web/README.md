@@ -627,8 +627,14 @@ answered stays answered for the next. Its limits:
   gateway's README does not say that a pass by hand is safe beside the loop;
   none has failed for it so far, and a test whose `scan` throws for the
   loop's sake waits for the loop's pass instead, 60 s at the most.
-- The fleet has no form of more than one step and no menu of more than four
-  options: a test draws those from a wire sample, by interception (`alter`).
+- `dev-menu`'s own menu has one step and two options. The fleet opens two
+  other forms of it, each in the menu's place and each only once the call
+  before it is answered: a form of two questions, a tab for each and then
+  its review, and a menu of seven options (`menuOf`). A test that leaves
+  either open brings `dev-menu` back to its own menu (`settleMenu`), which
+  the specs after it expect. A state that no pane shows, as an item that
+  needs the pane or a steward that has not read its labels, is still drawn
+  from a wire sample, by interception (`alter`).
 - No call of the gateway returns a device's presence: a test reads what the
   page reported (`watch`).
 - With `INBOX_E2E_NO_FLEET=1` there is no fleet at all: a test that needs
@@ -652,11 +658,28 @@ the lines a session's pane shows as typed into it, and
 typed after those, and that line (below, "A pane shows some eighteen typed
 lines");
 `answerMenuInThePane()` answers `dev-menu`'s question in its pane, where it
-still stands, and scans; `fleetFile(name)` says whether the fleet's
-directory holds a file, as `ALWAYS-ALLOW-CHOSEN`, which no test may find
-there; `askSteward()` has the steward ask its question again (`dev-fleet
-ask`), scans, and gives the new question's id, `dev-<n>`, or throws the
-fleet's own words where a question of the steward's is still open;
+still stands, and scans; `menuOf("form" | "seven")` opens `dev-menu`'s
+two-question form or its menu of seven options in place of its menu
+(`dev-fleet menu dev-menu --form`, `--seven`) and scans, and throws the
+fleet's refusal where the call before is still open, so a test answers that
+one first; `settleMenu()` brings `dev-menu` back to its own menu, open and
+paged, whatever stands in its pane: up to five times it asks for a fresh
+menu (`dev-fleet menu dev-menu`) and, where the fleet refuses, types Return
+into the pane, which takes the selected row there (a form's tab, its
+review's Submit, a menu's first option), and waits a second, so a form is
+through after three, and it throws if the fifth try is refused;
+`reviewChange()` makes one commit more for the router review to show
+(`dev-fleet review`) and gives what the command printed, `{ repo, base,
+parent, head, file, line }`: every page of the run shows that commit from
+then on, so a case that calls it stands in a spec that sorts last, and
+`e2e/parity-harness.spec.ts` does not call it (seen once on 2026-11-23, in
+a run of its own: `base` and `parent` the approved commit, `head` a new
+one, `file` `director/notify_discord.py`); `fleetFile(name)` says whether
+the fleet's directory holds a file, as `ALWAYS-ALLOW-CHOSEN`, which no test
+may find there; `askSteward()` has the steward ask its question again
+(`dev-fleet ask`), scans, and gives the new question's id, `dev-<n>`, or
+throws the fleet's own words where a question of the steward's is still
+open;
 `dropSteward()` closes the steward's open question as a drop closes it
 (`dev-fleet ask --drop`), scans, and gives the id it closed, or null where
 none was open; and `queueOn(title)` and `queueOff(title)` set a session
@@ -796,6 +819,16 @@ function, the request still signed and still hera's to judge; the function
 gives the changed JSON or a promise of it, where what it puts in is computed
 first, as a digest is; it gives back the function that ends the route, and a
 glob is held against the whole URL, so the sync's is `**/v1/sync*`.
+`longStream(page, rows)` joins that many notices to every sync of the page,
+so that the stream's list is as long: each the wire sample `history-read`
+as an open notice in the run `rest`, with an id (`page:` and its number as
+32 hex digits, from 1), a tag and a dedupe key of its own, a `since` a
+second after the one before it, and the digest that is its own; hera holds
+none of them, so each one's whole read is answered by the test, and no test
+sends a write for one. It gives back the function that ends it. The page
+keeps the rows in its cache, so such a test pairs a profile of its own, and
+it needs the fleet, without which hera reports the samples' host out of
+reach and their rows are gathered under its group.
 `watch(context)` notes every request and
 answer of a context from then on: `bodies(method, pathEnds)` and
 `responses(method, pathEnds)`, the second filled a moment after each answer,
@@ -863,6 +896,118 @@ page goes offline and comes back; a hidden page stops its stream and shows
 its cover; a test's clock is its own; and the dump of a paired page names
 the nine stores, the key by its type, the title and the URL, while a page
 without the database gets none.
+
+**What the parity pass's cases need of a page** (`e2e/support/parity.ts`,
+with `menuOf`, `settleMenu` and `longStream` above; its proof is
+`e2e/parity-harness.spec.ts`, in the four projects). Four routes answer or
+hold a call in hera's place. Each takes the page, a method and the end of a
+path, stands on the page's whole context, every page of its profile, as
+`goOffline`'s cut does, and lasts until the function it gives back is
+called: a test ends it in a `finally`, since the worker's profile outlives
+the test. A request by another method to such a path goes on untouched,
+and a request that one of them answers reaches hera in no form.
+
+- `refuse(page, method, pathEnds, status, code, reason, { retry_after_s })`
+  answers with that status and hera's own form of a refusal (C0.6),
+  `{"error": {"code", "reason", "args": {}, "retry_after_s"}}`, the last
+  null unless it is named. **It is hera's own word**: a body that carries a
+  code is hera's refusal to the page whatever its status (`isHerasOwn` of
+  `src/core/wire/refusal.ts`), so it is honest only for a case in which
+  hera itself refuses, and the code and the line are C11's as they stand.
+- `lose(page, method, pathEnds, status = 502)` answers with that status,
+  `text/html` and `<html><body>Bad Gateway</body></html>`. **It is a
+  proxy's word**, for a gateway it cannot reach or whose reply it lost: a
+  status of 500 or more with no code, which the page reads as a call that
+  was lost and may have gone through (`call` of
+  `src/core/item/answerFlow.ts`), so that an answer the outbox may take
+  waits there under `Queued: sends when hera answers` and goes again. A
+  case that stages a send lost at the proxy uses `lose`, never `refuse`:
+  under a refusal the page would end the write where a real proxy's page
+  has it kept.
+- `holdBack(page, method, pathEnds)` holds the next such request on its way
+  to hera and gives `{ asked, release }`: `asked` resolves when the request
+  was made, and `release()` lets it go on to hera as the page made it and
+  ends the route. hera takes a signature made within 60 s of its own clock,
+  so a request is held for seconds.
+- `answerFrom(page, method, pathEnds, body, status = 200)` answers with a
+  body of the test's, as JSON. It is honest where hera cannot be asked and
+  what it would say is in hand: the read that follows an idle purge is
+  answered so, from a body hera served before, since a page whose clock was
+  moved ten minutes signs outside hera's 60 s (the parity plan's decision
+  12).
+
+Both engines write the browser's line for such an answer of 503 or 502 to
+the console, as an error, once for each (`Failed to load resource: the
+server responded with a status of 503 (Service Unavailable)`, and `502 (Bad
+Gateway)`): a test takes exactly as many out of the guard as its route
+answered (`takeLines`). hera's log has no line for a read, its access log
+being off (the system design's 12.9), so that a call did not reach hera is
+told by the answer the page received: every answer of the run's gateway
+carries the page's policy (`Content-Security-Policy`), and an answer of a
+test's route carries none.
+
+Two surveys read the controls of a screen as it stands: every visible
+`button`, `a[href]`, `input`, `select`, `textarea`, `summary` and element
+with the role `button`, `link`, `checkbox`, `switch` or `tab`, visible
+meaning that it has a box and is not hidden by `visibility`.
+`unnamedControls(page)` gives the first 120 characters of the markup of
+each that has no name, a name being the first that is not empty of
+`aria-labelledby`'s text, `aria-label`, its `label`'s text, its own text
+and `title`. `tabStops(page, limit = 400)` lets whatever holds the focus
+go, presses Tab until the focus is back at the first stop it came to, or
+`limit` times, and gives `{ reached, missed }`: each element that held the
+focus, in order, and each enabled control of that list that never held it
+and has no `tabindex="-1"`. WebKit on a Mac passes a link over on Tab and
+reaches one with the Option key held, so where a round by Tab missed
+anything a second is made by Option-Tab, and a control counts as reached
+that either reached. It is for the desktop projects, and for a screen with
+nothing over it: every control behind a modal sheet is out of the
+keyboard's way while the sheet is open, and would be named.
+
+`armFaults(context)` and `provokeFault(page)` raise a fault of the page's
+own while hera is heard. Nothing in `e2e/support/alarms.ts` or in the specs
+of the security checks stages a store's failed write, so it has two parts.
+`armFaults` adds a script that runs at each load of a page of the context,
+before the page's own: it wraps the write of a record to an object store
+(`IDBObjectStore.prototype.put`) so that, once the page's flag is set, the
+next write to the store `audit` throws `QuotaExceededError`, as a store
+that is full refuses one, and the flag is taken down. Such a script runs
+only at a load and cannot be taken away again, so it is called before the
+page that is to fault is loaded: in a profile of the test's own before
+`pairIn`, or on the worker's profile with a reload after it, where the
+wrapper then stands at every later load and does nothing until a flag is
+set. `provokeFault` sets the flag and has the page sync anew (`syncNow`:
+the page is told that it is hidden and then that it is shown, with all
+that a hidden page does). The device's check of that sync's audit page
+writes the store `audit`, the write is refused, and the check ends there
+(`src/core/security/watch.ts`): the page writes `sync fault (internal):
+QuotaExceededError` to its console, as an error, which the test takes out
+of the guard's `console`, nothing being thrown in the page; and the
+freshness line reads `This page stopped on an error. Reload it.` while its
+state stays `live`, until the page is loaded again. It throws `armFaults
+was not called before this page loaded` for a page without the wrapper.
+The store is `audit` and not `timing`: a write to the time log that fails
+is passed over by every caller of it, and raises no fault. No file of the
+product is changed by either.
+
+| Test | What it holds |
+|---|---|
+| `aRefusalIsStagedAndThenLifted` | under `refuse`, the Fleet's read is answered 503 with hera's code and line as given, `retry_after_s` null; the route ended and the page loaded again, the read is 200 and the Fleet is drawn; the browser's lines for 503 are as many as the refusals |
+| `anAnswerIsHeldBackAndThenLetGo` | under `holdBack`, an option of `dev-menu`'s menu tapped: the request was made, and 1.5 s later it has no answer and the strip does not read `Recorded`; released, it is answered 202, the strip reads `Recorded` and the pane took the option |
+| `anAnswerIsServedByTheTest` | under `answerFrom` with a snapshot that hera served the page before, the page loaded anew at `/fleet` draws the Fleet; each read begun under the route was answered 200 with no header of hera's, and none with one |
+| `theFormAndTheSevenOpenAndSettleBack` | with `dev-menu`'s menu answered in its pane, `menuOf("form")`: the pane holds `Which lanes should the evaluation cover?`; `settleMenu()`: it holds `Which policy should be used for this`; the same for `menuOf("seven")` and `Which lane should the evaluation run first?` |
+| `thirtyRowsStandInTheList` | under `longStream(page, 30)` the list holds at least 30 rows, exactly 30 of them the long list's own by their ids, and the thirtieth row begins below the viewport |
+| `aSendIsLostAtTheProxyAndNotRefused` | under `lose`, an option of `dev-menu`'s menu tapped: the page received 502 and a body that is no JSON, the strip reads `Queued: sends when hera answers` (`queued` of `src/core/lines.ts`) and the outbox holds the answer; the route ended and the page synced anew, the answer goes again, hera takes it 202, the pane took the option and the outbox is empty |
+| `aFaultIsRaisedWhileHeraIsHeard` | `provokeFault` refuses a page that was loaded before `armFaults`, by name; on a profile armed before its pairing, the freshness line's first part reads `This page stopped on an error. Reload it.` while the line's state is `live`, and the guard's `console` holds the page's one report of the fault, which the test takes out |
+| `aControlWithoutANameIsFound` | on the unpaired screen `unnamedControls` is empty and, in the desktop projects, `tabStops` misses nothing; a button planted with no text and no label is the one control `unnamedControls` names; named, and with a second button planted in a part that is `inert`, `tabStops` misses that second one alone and reached the first |
+
+Each survey is held there to a fault planted for it, so that a helper which
+always answers with an empty list fails in this spec and not in the case
+that trusts it. With each helper changed to do nothing (a refusal that lets
+the request through, a proxy's answer in hera's own form, a hold that holds
+nothing, a body that goes on to hera, a flag never set, one row too few,
+and each survey answering with an empty list) the test of that helper
+failed by its own assertion, in `chromium-desktop` on 2026-11-23.
 
 **The chat's harness** (`e2e/support/chat.ts`, and what
 `e2e/support/fleet.ts` gained for the chat's specs; its proof is
@@ -2782,18 +2927,29 @@ leave:
   it, and so does a control that was pressed to shut a panel. The case
   presses J at once after Done, with nothing awaited between, which failed
   in both desktop projects before the change.
-- **Two keepalives in a row need a fleet that is still for 30 s.** Spike
-  S2's `framesArriveOneByOneWithinASecond` waits for two comment chunks one
+- **Two keepalives in a row need 30 s with no frame, and the test holds the
+  fleet's loop still for them.** Spike S2's
+  `framesArriveOneByOneWithinASecond` waits for two comment chunks one
   after the other, and a round of hera's stream sends the comment only
   when it sent nothing else. A run's fleet is not still whenever a test
   asks: the scanner's pass moves `health` once a minute, and what the
   specs before left goes on arriving, a session's reply as a chat's
   `message`, its item drawn anew at the next pass. In a whole run the case
   failed once, in the last project, with no two comments in a row in 75 s;
-  after `item.spec.ts` alone it passed with 4.4 s to spare. It waits 150 s
-  now, for the same two comments 14 to 16 s apart, and a failure's line
-  names every chunk it read and when. What the whole run's frames were
-  was not read: a run that fails there again says it.
+  after `item.spec.ts` alone it passed with 4.4 s to spare. Since the
+  parity pass it no longer needs a fleet that happens to be still: where
+  the run has a fleet, the test stops the fleet's loop (`pauseLoop`) for
+  that wait and lets it go on in a `finally` (`resumeLoop`), so that no
+  pass and no tick is begun meanwhile. What a pass or a tick had begun
+  before the stop still arrives, and so does what hera reads of the fleet
+  by itself, so the wait keeps its 150 s, for the same two comments 14 to
+  16 s apart, and a failure's line names every chunk it read and when. In
+  `chromium-desktop` on 2026-11-23, behind `e2e/parity-harness.spec.ts`,
+  whose cases leave a menu answered and a session's reply on its way, the
+  test passed three times of three, in 48.4 s, 96 s and 49.6 s; a fourth
+  run, with its chunks printed, read `counts` and `health` at the open,
+  the two `roster` frames at 1.3 s and 16.3 s, and the two comments at
+  31.3 s and 46.3 s. What the run of 96 s read between was not printed.
 - **The slid-row case raced the page's own resize.** Run alone in
   `chromium-desktop`, `aRowThatSlidUnderAPointerAsTheListsLastRowLeftTakesNoPress`
   of `e2e/stream.spec.ts` failed two times of four where it makes its window
@@ -3021,7 +3177,7 @@ failed: the digit's case, which showed a real fault one frame wide, the
 panel's opener taking the focus back after a key had moved it (mended in
 66d0322; above, "A J in the frame after a panel shut lost the focus"), and
 spike S2's two keepalives in a row, not reproduced since (above, "Two
-keepalives in a row need a fleet that is still for 30 s"). The breaker's
+keepalives in a row need 30 s with no frame"). The breaker's
 reading was taken at neither run's end. What this section says of how many
 lines a pane is typed in a whole run is still read from the specs, and was
 counted in no run. W3's own whole run is the coordinator's again, after

@@ -8,9 +8,10 @@
 // answered where it stands. And what the chat's specs ask beside: a session
 // bound a discussion, a session that says more with no prompt before it,
 // awaited or while the test's next line runs, the fleet's loop held still,
-// and the fleet started again as new. And the two things the fleet does for
-// the parity pass: the steward's question asked again and dropped, and a
-// session set to queue what it is sent.
+// and the fleet started again as new. And what the fleet does for the
+// parity pass: the steward's question asked again and dropped, a session
+// set to queue what it is sent, dev-menu's form and its menu of seven opened
+// and settled back to its own menu, and a commit made for the router review.
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -65,6 +66,69 @@ export function openForm(title: "dev-menu" | "dev-permission", options: { esc?: 
   if (done.status !== 0 && done.stderr.trimEnd() !== stillOpen)
     throw new Error("dev-fleet menu " + title + " failed; it printed:\n" + said(done));
   scan();
+}
+
+// dev-menu's two-question form, or its menu of seven options, opened in
+// place of its menu (`dev-fleet menu dev-menu --form`, `--seven`), and then
+// a pass, so that it is paged: the form's first step, a tab for each of its
+// two questions and then the review, or the seven's one question. The fleet
+// opens either only once dev-menu's call before it is answered, and here its
+// refusal is thrown with what it printed: the form that the test asked for
+// is not the one that stands.
+export function menuOf(kind: "form" | "seven"): void {
+  const done = fleet(["menu", "dev-menu", "--" + kind]);
+  if (done.status !== 0) throw new Error("dev-fleet menu dev-menu --" + kind + " failed; it printed:\n" + said(done));
+  scan();
+}
+
+// How often settleMenu asks for dev-menu's own menu, and how long it waits after each Return it types.
+const SETTLE_TRIES = 5;
+const SETTLE_WAIT_MS = 1_000;
+
+// dev-menu brought back to its own menu, open and paged, whatever form
+// stands in its pane: up to five times the fleet is asked for a fresh menu
+// (`dev-fleet menu dev-menu`), and where it opens one, a pass is made and
+// that is all; where it refuses, the call before being still open, Return is
+// typed into the pane, which takes the selected row of whatever stands there
+// (a form's tab, its review's Submit, a menu's first option), and a second
+// is waited. A form of two questions is through after three. It throws what
+// the fleet printed if the fifth try is refused too.
+export function settleMenu(): void {
+  let refused = "";
+  for (let tries = 0; tries < SETTLE_TRIES; tries += 1) {
+    const done = fleet(["menu", "dev-menu"]);
+    if (done.status === 0) {
+      scan();
+      return;
+    }
+    refused = said(done);
+    paneKeys("dev-menu", ["Enter"]);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SETTLE_WAIT_MS);
+  }
+  throw new Error("dev-menu did not come back to its own menu in " + String(SETTLE_TRIES) + " tries; the last refusal:\n" + refused);
+}
+
+// What `dev-fleet review` made: the stand-in's path, the approved commit, the new commit's parent and its id, and the file and the line it changed.
+export interface ReviewChange { repo: string; base: string; parent: string; head: string; file: string; line: string }
+
+// One commit more for the router review to show (`dev-fleet review`; the
+// contracts' C4.6): made on what is approved, in development's own stand-in
+// for the conductor's repository under the run's state directory, and
+// nothing is written in the conductor's own. What the command printed, its
+// one line of JSON. The review of every page of the run shows the commit
+// from then on, so a case that makes one stands in a spec that sorts last.
+// A refusal throws what the fleet printed, and so does a line that is not
+// in that form.
+export function reviewChange(): ReviewChange {
+  const done = fleet(["review"]);
+  if (done.status !== 0) throw new Error("dev-fleet review failed; it printed:\n" + said(done));
+  const made: unknown = JSON.parse(done.stdout);
+  const read = (key: keyof ReviewChange): string => {
+    const value: unknown = typeof made === "object" && made !== null ? Reflect.get(made, key) : undefined;
+    if (typeof value !== "string") throw new Error("dev-fleet review printed no " + key + ":\n" + done.stdout);
+    return value;
+  };
+  return { repo: read("repo"), base: read("base"), parent: read("parent"), head: read("head"), file: read("file"), line: read("line") };
 }
 
 // A question declared for the session `title`, by inbox-declare's own
