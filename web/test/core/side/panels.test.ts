@@ -967,4 +967,108 @@ describe("a detail's open items as panels: the reads of an item (the fix wave of
     expect([wholeReads(b), panels.view.get().map((panel) => panel.screen.content.question)]).toEqual([[...ids, ...ids].map(wholeOf).sort(), ids.map(() => text.ask)]);
     panels.close();
   });
+
+  // W7's Task 14 (Q9: what a detail's Positron panels cost of the device's
+  // 30 reads of an item a minute). The text a whole read brought is held by
+  // the session, in memory only and until the next purge (C1.6;
+  // positron/textCache.ts), and a panel draws nothing that text lacks: so a
+  // detail opened while the session holds its item's text is served from
+  // there, and hera is asked once for each Positron item of a pass over
+  // details, however often a detail is opened again.
+  it("detailsOpenedInTurnSpendOneReadForEachPositronItem", async () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    const ids = [1, 2, 3].map((n) => "qna:7d0e4b1c9a" + String(n) + "0");
+    const b = await synced(ids.map((id) => served("c17-positron", { id })));
+    for (const id of ids)
+      b.f.on("GET", wholeOf(id), whole("c17-positron", "SHARD CONTEXT WORDS", { id, withheld: false, ask: text.ask, options: text.options, asker: { ...sample.asker, title: text.title } }));
+    // Three details, each of one Positron item, opened and closed in turn, and the first opened again.
+    for (const id of [...ids, ids[0]!]) {
+      const panels = panelsOver(b);
+      panels.setListed([id]);
+      await settle();
+      expect([only(panels).id, only(panels).screen.content.question, only(panels).screen.bar.type, only(panels).shown?.item.withheld]).toEqual([id, text.ask, "options", false]);
+      await b.clock.advance(5_000);
+      panels.close();
+    }
+    expect(wholeReads(b), "three whole reads, and no fourth for the detail opened again").toEqual(ids.map(wholeOf));
+    // The panel served from memory answers the version it shows: the digest sent is of the words John read, the item's text among them.
+    b.f.on("POST", answerOf(ids[0]!), accepted(H, "answer", ids[0]!));
+    const again = panelsOver(b);
+    await drawn(b, again, [ids[0]!]);
+    const read = only(again).shown!.item;
+    expect([read.ask, read.withheld]).toEqual([text.ask, false]);
+    expect(await again.questions.tapOption(ids[0]!, "1")).toEqual({ type: "held", holdId: H });
+    expect(bodiesTo(b.f, answerOf(ids[0]!))).toMatchObject([{ path: "screen", choice: "1", display_digest: await digestOfItem(read) }]);
+    again.close();
+    await settle();
+    // Nothing of it was stored: the text is memory's alone.
+    for (const name of STORES) expect(JSON.stringify(await recordsOf(b.db, name)), name).not.toContain("gpu-7");
+
+    // What memory holds serves only while it is the item as hera holds it: a later version the stream brings is read whole.
+    const later = served("c17-positron", { id: ids[1]!, rev: b.session.stored(ids[1]!)!.rev + 1, seq: 4001 });
+    await b.session.changed(change({ items: [later.id], snapshots: [later] }));
+    const newer = panelsOver(b);
+    newer.setListed([ids[1]!]);
+    await settle();
+    expect(readsOf(b, ids[1]!), "the text held is of the version before").toBe(2);
+    newer.close();
+    // And so is an item whose latest word could not be read: the session let its text go at the mark.
+    await b.session.changed(change({ items: [ids[2]!], unread: [ids[2]!] }));
+    const marked = panelsOver(b);
+    marked.setListed([ids[2]!]);
+    await settle();
+    expect(readsOf(b, ids[2]!)).toBe(2);
+    marked.close();
+  });
+
+  // The purge empties the session's text (C1.6), and with it what a panel
+  // was served from: a detail opened after it is read whole again, once the
+  // page may show Positron text, and nothing is served meanwhile.
+  it("aPurgeEmptiesWhatAPanelWasServedFrom", async () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    const b = await synced([served("c17-positron")]);
+    b.f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options,
+      asker: { ...sample.asker, title: text.title } }));
+    const first = panelsOver(b);
+    first.setListed([POSITRON]);
+    await settle();
+    first.close();
+    const second = panelsOver(b);
+    second.setListed([POSITRON]);
+    await settle();
+    expect([readsOf(b, POSITRON), only(second).screen.content.question], "the second detail is served from memory").toEqual([1, text.ask]);
+    second.close();
+
+    // The page is hidden: the session purges. A detail drawn meanwhile has no text, and asks for none.
+    b.session.setVisible(false);
+    const hidden = panelsOver(b);
+    hidden.setListed([POSITRON]);
+    await settle();
+    expect([readsOf(b, POSITRON), only(hidden).shown, only(hidden).screen.bar.type, only(hidden).screen.content.question]).toEqual([1, null, "loading", null]);
+    expect(JSON.stringify(hidden.view.get())).not.toContain("gpu-7");
+    hidden.close();
+
+    // The return: memory holds nothing of the item, so hera is asked again, once, and that read serves the detail after it.
+    b.session.setVisible(true);
+    const back = panelsOver(b);
+    back.setListed([POSITRON]);
+    await settle();
+    expect([readsOf(b, POSITRON), only(back).screen.content.question]).toEqual([2, text.ask]);
+    back.close();
+    const after = panelsOver(b);
+    after.setListed([POSITRON]);
+    await settle();
+    expect([readsOf(b, POSITRON), only(after).screen.content.question]).toEqual([2, text.ask]);
+    after.close();
+
+    // A purge by itself, the page in front (the ten idle minutes): the same.
+    b.session.purge();
+    const purged = panelsOver(b);
+    purged.setListed([POSITRON]);
+    await settle();
+    expect(readsOf(b, POSITRON)).toBe(3);
+    purged.close();
+  });
 });

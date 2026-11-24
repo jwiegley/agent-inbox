@@ -35,7 +35,10 @@
 // cannot be drawn and answered as it stands: one marked as superseded, and
 // one whose copy hera's refusal marked stale. hera gives a device 30 reads
 // of an item a minute for everything, and a snapshot is the item whole but
-// for its context, which no answer's digest covers (core/digest.ts).
+// for its context, which no answer's digest covers (core/digest.ts). Such a
+// list's Positron question, whose text no snapshot holds, is given the copy
+// the session holds of it in memory, where it holds one that serves, and is
+// read whole only where it does not (`#takeHeldText`).
 //
 // What a write carries. An answer is given the version on screen and
 // nothing else, so what hera is sent is the digest of the words John read
@@ -101,10 +104,10 @@ export interface PinnedQuestion {
 
 // What the list reads of the session: the stream's items and the device's
 // marks of them, the flow, the newest snapshot of an item and how often it
-// was marked as superseded, the read of an item whole, whether the page may
-// hold Positron text, hera's word that an item changed, and the passing
-// line.
-export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | "stored" | "whole" | "onItemChanged" | "marksOf" | "holdsText" | "line">;
+// was marked as superseded, the read of an item whole, the copy with its
+// text that the session holds of a Positron item, whether the page may hold
+// Positron text, hera's word that an item changed, and the passing line.
+export type QuestionsSession = Pick<InboxSession, "stream" | "flow" | "local" | "stored" | "whole" | "heldText" | "onItemChanged" | "marksOf" | "holdsText" | "line">;
 
 // What the list is given beside its session: the page's clock; the zone its
 // times are shown in; the size of type the screen lays out for, read at each
@@ -533,11 +536,14 @@ export class OpenQuestions {
   // answered of the snapshot, as a row of the stream is. A Positron
   // question, whose text only a whole read brings, a marked snapshot, above
   // which only a whole read may bring a version that can be read, and a
-  // stale copy are read as on any list.
+  // stale copy are read as on any list; but a Positron question is first
+  // given the copy the session holds of it in memory, where that serves
+  // (`#takeHeldText`), and is then not asked for.
   #read(stored: Item, holding: boolean): void {
     const id = stored.id;
     this.#heedMarks(id);
     if (this.#deps.snapshotServes === true && !stored.positron && !stored.superseded && !this.#copies.isStale(id)) return;
+    if (this.#deps.snapshotServes === true && holding) this.#takeHeldText(stored);
     if (this.#reading.has(id) || !this.#copies.needsWhole(id, stored) || (stored.positron && !holding)) return;
     const asking = String(stored.rev) + (stored.superseded ? "s" : "") + "|" + String(this.#session.marksOf(id)) + "|" + String(this.#forgotten) + "|" + String(this.#heardAnew);
     if (this.#asked.get(id) === asking) return;
@@ -552,5 +558,26 @@ export class OpenQuestions {
       if (read.refused !== undefined) this.#session.line.set(read.refused);
       this.#draw();
     });
+  }
+
+  // Takes, for the Positron question `stored` of a list whose snapshots
+  // serve, the copy with its text that the session holds in memory, in place
+  // of a whole read (the session's `heldText`): a panel of such a list draws
+  // no context, which is all that copy may lack, and hera gives a device 30
+  // reads of an item a minute, so a detail opened again spends none on what
+  // the session still holds. Only while the page may hold Positron text, the
+  // caller's to say, and only a copy that serves as a whole read's would:
+  // where the question still needs one, none is on its way and hera's
+  // refusal has not marked its copy stale, and the copy held is not behind
+  // the snapshot, nor at the `rev` of one marked as superseded. Nothing is
+  // stored, and the copy goes with the others at a purge
+  // (`forgetPositronText`), as the session's own does.
+  #takeHeldText(stored: Item): void {
+    const id = stored.id;
+    if (!stored.positron || this.#reading.has(id) || this.#copies.isStale(id) || !this.#copies.needsWhole(id, stored)) return;
+    const held = this.#session.heldText(id);
+    if (held === null || held.rev < stored.rev || (stored.superseded && held.rev === stored.rev)) return;
+    // Taken while hera is heard: `#read` is asked for nothing else.
+    this.#copies.took(held, id, true);
   }
 }

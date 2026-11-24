@@ -61,6 +61,17 @@
 // purge the copies go, and each Positron version kept becomes its withheld
 // form (C1.6).
 //
+// A read hera refused for its rate. The session waits a short wait of hera's
+// out and asks once more (app/itemReads.ts); where that is refused too, or
+// the wait is a longer one, the read brought nothing and is owed (`#owes`):
+// it is asked again when the pass comes to its item. And the item John is
+// looking at is not left without its context for as long as he stays on it:
+// it is asked once more by the model's own timer, after the wait hera named
+// with that refusal, where it is one a read waits out, 5 s at the most
+// (`#readLater`). Never a third time by itself, not for a longer wait or for
+// none, when the item keeps hera's line and John's next move reads it, and
+// not once the pass has left the item.
+//
 // The wait. A control that starts a write takes nothing for SETTLE_MS after
 // what can be answered on the screen changed: another item, the screen's
 // first among them, another version of the item, as when John takes the one
@@ -237,6 +248,9 @@ export class ItemScreenModel {
   readonly #owed = new Set<string>();
   // The item the pass stood on when the reads were last looked at; null before the first look and at the pass's end.
   #cameTo: string | null = null;
+  // The timer by which the item shown is asked once more (`#readLater`), null while none waits; and whether one was set at this showing of the item, after which no other is.
+  #later: { id: unknown } | null = null;
+  #laterSet = false;
   // The items John left with a write the flow is still making: their copies and versions are kept meanwhile.
   readonly #writing = new Set<string>();
   // The item John last left with a write of this screen's, which an Undo with no strip to name its item goes back to.
@@ -606,6 +620,7 @@ export class ItemScreenModel {
     this.#unsubscribe();
     if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
     this.#settling = null;
+    this.#dropLater();
   }
 
   // The stream as the pass walks it now: its true order without what the
@@ -712,26 +727,66 @@ export class ItemScreenModel {
       this.#copies.took(read.item, id, read.live);
       if (read.refused === undefined) this.#owed.delete(id);
       else {
-        // hera refused the read for its rate: it is owed, and hera's line is said only for the item John is looking at.
+        // hera refused the read for its rate: it is owed, and hera's line is said only for the item John is looking at, which is asked once more after hera's wait.
         this.#owed.add(id);
-        if (id === this.#pager.current) this.#session.line.set(read.refused);
+        if (id === this.#pager.current) {
+          this.#session.line.set(read.refused);
+          this.#readLater(id, read.waitS ?? null);
+        }
       }
       this.refresh();
     });
+  }
+
+  // The item `id`, the one shown, whose whole read hera refused for its
+  // rate, is asked once more once `waitS` seconds have passed, the wait hera
+  // named with that refusal where it is one a read waits out (the session's
+  // `whole`); for null, a longer wait or none, nothing is set, and the item
+  // is John's next move's to read (`#owes`). By one timer of the model's,
+  // and once for a showing of the item: the read it asks for may be refused
+  // in its turn, and no timer follows that. When it runs, the item is asked
+  // under whatever it would be asked under then, where it still needs a
+  // whole read; the pass leaving the item, and the screen's going, drop it
+  // (`#owes`, `close`).
+  #readLater(id: string, waitS: number | null): void {
+    if (waitS === null || this.#laterSet) return;
+    this.#laterSet = true;
+    const later: { id: unknown } = { id: null };
+    later.id = this.#deps.setTimeout(() => {
+      // A timer that was dropped asks nothing, whether or not the page's own could be cleared.
+      if (this.#later !== later) return;
+      this.#later = null;
+      if (this.#pager.current !== id) return;
+      this.#asked.delete(id);
+      this.refresh();
+    }, waitS * 1_000);
+    this.#later = later;
+  }
+
+  // The item shown is asked once more by no timer set before now: the pass
+  // has left it, or the screen has gone. The item the pass comes to has a
+  // later read of its own to be owed.
+  #dropLater(): void {
+    if (this.#later !== null) this.#deps.clearTimeout(this.#later.id);
+    this.#later = null;
+    this.#laterSet = false;
   }
 
   // A whole read that hera refused for its rate does not spend the asking
   // of its item for good (the review of the item-read mend, F1): when the
   // pass comes to an item whose read is owed, among `slots`, the items
   // drawn, that item is asked once more, under whatever it would be asked
-  // under now. Only the coming asks: an item that stays the one shown is
-  // not asked again by itself, nor is the one read ahead, and no timer asks
-  // either, so that a device past its rate is not asked the more for it.
+  // under now. The coming asks, and for the item that stays the one shown
+  // one read more after hera's wait (`#readLater`), which the pass's leaving
+  // the item drops: the item read ahead is asked by no timer, and no item a
+  // third time by itself, so that a device past its rate is not asked the
+  // more for it.
   #owes(slots: readonly string[]): void {
     for (const id of [...this.#owed]) if (!slots.includes(id)) this.#owed.delete(id);
     const current = this.#pager.current;
     if (current === this.#cameTo) return;
     this.#cameTo = current;
+    this.#dropLater();
     if (current !== null && this.#owed.delete(current)) this.#asked.delete(current);
   }
 

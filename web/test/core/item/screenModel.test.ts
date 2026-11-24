@@ -1446,11 +1446,27 @@ describe("the item screen's model: the reads of a brisk minute", () => {
 // The review of the item-read mend, F1 (the coordinator's ruling of
 // 2026-11-20): a whole read that hera refused for its rate, twice, does not
 // spend the screen's asking of the item. The item is asked again when the
-// pass comes to it, once, and by no timer; and hera's line is said for the
-// item John is looking at, never for the one read ahead.
+// pass comes to it, once; and hera's line is said for the item John is
+// looking at, never for the one read ahead.
+//
+// W7's Task 14 (the plan's Review Focus 3): the item John is looking at is
+// not left without its context for as long as he stays on it. It is read
+// once more by the model's own timer, after the wait hera named with its
+// refusal, where that is one a read waits out (`RETRY_WAIT_MOST_S`, 5 s, at
+// the most); not by itself for a longer wait or for none; never a third time
+// by itself; and not at all once the pass has left the item. The item read
+// ahead is asked by no timer.
 describe("the item screen's model: a read hera refused for its rate", () => {
   const limited = (waitS: number): Scripted => ({ status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait " + String(waitS) + " s.",
     args: { n: waitS }, retry_after_s: waitS } } });
+  // The same refusal with no wait named.
+  const UNTIMED: Scripted = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests.", args: {}, retry_after_s: null } } };
+  // The page's clock moved on by `ms`, and the session's tick of that moment: the model is not asked to draw.
+  const ticked = async (ms: number): Promise<void> => {
+    await clock.advance(ms);
+    session.tick(clock.now());
+    await settle();
+  };
   // The page's clock moved on by `ms`, the session's tick of that moment, and the screen brought into step.
   const later = async (m: ItemScreenModel, ms: number): Promise<void> => {
     await clock.advance(ms);
@@ -1485,38 +1501,140 @@ describe("the item screen's model: a read hera refused for its rate", () => {
     m.close();
   });
 
-  it("theItemShownAndRefusedTwiceSaysHerasLineAndIsNotAskedAgainByItself", async () => {
-    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(1)]);
+  it("anItemShownWithoutItsContextIsReadOnceMoreAfterHerasWait", async () => {
+    // hera refuses the read, and again after its own two seconds, each time asking for two seconds more; then it serves the item.
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(2)]);
     const m = new ItemScreenModel(session, POLL, deps);
     m.refresh();
     await settle();
     expect(session.line.get()).toBeNull();
-    await clock.advance(2_000);
-    session.tick(clock.now());
+    await ticked(2_000);
+    expect([readsOf(POLL), session.line.get(), m.view.get().screen?.item.context], "the item John is looking at: hera's own line, and no context")
+      .toEqual([2, "Too many requests: wait 2 s.", null]);
+    // Not before hera's two seconds are over, whatever ticks and draws meanwhile.
+    await ticked(1_000);
+    m.refresh();
+    await ticked(999);
+    m.refresh();
     await settle();
-    expect([readsOf(POLL), session.line.get()], "the item John is looking at: hera's own line").toEqual([2, "Too many requests: wait 1 s."]);
+    expect([readsOf(POLL), m.view.get().screen?.item.context]).toEqual([2, null]);
+    // Two seconds on by the page's clock: one more read, by the model's own timer, and the item has its context.
+    await clock.advance(1);
+    expect([m.view.get().id, readsOf(POLL), m.view.get().screen?.item.context, m.view.get().loading]).toEqual([POLL, 3, "THE POLL'S CONTEXT", false]);
+    // And nothing after it.
     for (let second = 0; second < 30; second += 1) await later(m, 1_000);
-    expect([readsOf(POLL), m.view.get().screen?.item.context], "it stays the one shown, and is not asked again").toEqual([2, null]);
+    expect(readsOf(POLL)).toBe(3);
     m.close();
+  });
+
+  it("aWaitPastTheCapIsNotWaitedOutByItself", async () => {
+    // A wait a second past the cap, and a refusal that names none: the session waits neither out, and no timer of the model's does.
+    const cases: [Scripted, string][] = [[limited(6), "Too many requests: wait 6 s."], [UNTIMED, "Too many requests."]];
+    for (const [refused, line] of cases) {
+      await synced([item("c17-poll", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+      answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [refused]);
+      const timers = clock.pending;
+      const m = new ItemScreenModel(session, POLL, deps);
+      m.refresh();
+      await settle();
+      expect([readsOf(POLL), session.line.get()], line).toEqual([1, line]);
+      // The one timer the model keeps is its wait's (SETTLE_MS): none is set for a later read.
+      expect(clock.pending, line).toBe(timers + 1);
+      for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+      expect([readsOf(POLL), m.view.get().screen?.item.context], line).toEqual([1, null]);
+      // John's next move reads it: the pass leaves the item and comes to it again.
+      m.next();
+      await settle();
+      m.previous();
+      await settle();
+      expect([m.view.get().id, readsOf(POLL), m.view.get().screen?.item.context], line).toEqual([POLL, 2, "THE POLL'S CONTEXT"]);
+      m.close();
+    }
+  });
+
+  it("andNotAThirdTimeByItself", async () => {
+    // hera refuses every read of the minute: the first asking and its second try, and the one more with its own.
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(2), limited(2), limited(2)]);
+    const m = new ItemScreenModel(session, POLL, deps);
+    m.refresh();
+    await settle();
+    await ticked(2_000);
+    expect([readsOf(POLL), session.line.get()]).toEqual([2, "Too many requests: wait 2 s."]);
+    // The line passes (2 s), and the one more read begins: it is refused, waited out by the session as any read is, and refused again.
+    await ticked(2_000);
+    expect([readsOf(POLL), session.line.get()]).toEqual([3, null]);
+    await ticked(2_000);
+    expect([readsOf(POLL), session.line.get(), m.view.get().screen?.item.context], "the item keeps hera's line, and stays without its context")
+      .toEqual([4, "Too many requests: wait 2 s.", null]);
+    // Half a minute of ticks and drawings: no third asking by itself, though hera would serve it now.
+    for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+    expect([readsOf(POLL), m.view.get().screen?.item.context]).toEqual([4, null]);
+    // John's own move asks, as it always did.
+    m.next();
+    await settle();
+    m.previous();
+    await settle();
+    expect([m.view.get().id, readsOf(POLL), m.view.get().screen?.item.context]).toEqual([POLL, 5, "THE POLL'S CONTEXT"]);
+    m.close();
+  });
+
+  it("theLaterReadIsDroppedWhenThePassLeavesTheItem", async () => {
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(2)]);
+    const m = new ItemScreenModel(session, POLL, deps);
+    m.refresh();
+    await settle();
+    // The wait of the first drawing has had its time, so that the one timer left is the later read's.
+    await clock.advance(SETTLE_MS);
+    const timers = clock.pending;
+    await ticked(2_000 - SETTLE_MS);
+    expect([readsOf(POLL), session.line.get(), clock.pending]).toEqual([2, "Too many requests: wait 2 s.", timers + 1]);
+    // John goes on a second later: the pass has left the item, and its later read with it.
+    await ticked(1_000);
+    m.next();
+    await settle();
+    // The one timer the model keeps now is the wait of the item that came: the later read's was cleared, and not left to find the pass elsewhere.
+    expect([m.view.get().id, clock.pending]).toEqual([PERMISSION, timers + 1]);
+    for (let second = 0; second < 30; second += 1) await later(m, 1_000);
+    expect(readsOf(POLL), "nothing is read for an item the pass has left").toBe(2);
+    m.close();
+
+    // And a screen that goes takes its later read with it.
+    await synced([item("c17-poll", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+    answers(POLL, "c17-poll", "THE POLL'S CONTEXT", [limited(2), limited(2)]);
+    const gone = new ItemScreenModel(session, POLL, deps);
+    gone.refresh();
+    await settle();
+    await clock.advance(SETTLE_MS);
+    const before = clock.pending;
+    await ticked(2_000 - SETTLE_MS);
+    expect([readsOf(POLL), clock.pending]).toEqual([2, before + 1]);
+    gone.close();
+    expect(clock.pending).toBe(before);
+    await ticked(5_000);
+    expect(readsOf(POLL)).toBe(2);
   });
 
   it("anItemReadAheadThatIsRefusedAgainOnceItIsShownSaysHerasLineThenAndNoMore", async () => {
     answers(POLL, "c17-poll", "THE POLL'S CONTEXT", []);
-    answers(PERMISSION, "permission-r8", "THE DIALOG'S CONTEXT", [limited(2), limited(1), limited(2), limited(2)]);
+    answers(PERMISSION, "permission-r8", "THE DIALOG'S CONTEXT", [limited(2), limited(1), limited(2), limited(2), limited(2), limited(2)]);
     const m = new ItemScreenModel(session, POLL, deps);
     m.refresh();
     await settle();
     await later(m, 2_000);
     expect([readsOf(PERMISSION), session.line.get()]).toEqual([2, null]);
+    // Read ahead, it is asked by no timer, though hera named a wait of a second with its refusal.
+    for (let second = 0; second < 10; second += 1) await later(m, 1_000);
+    expect(readsOf(PERMISSION)).toBe(2);
     m.next();
     await settle();
-    await clock.advance(2_000);
-    session.tick(clock.now());
-    await settle();
+    await ticked(2_000);
     expect([m.view.get().id, readsOf(PERMISSION), session.line.get()]).toEqual([PERMISSION, 4, "Too many requests: wait 2 s."]);
-    // One new asking for its becoming the one shown, and none after it.
+    // One new asking for its becoming the one shown; one more after hera's wait, now that John is looking at it, refused as the rest; and none after that.
+    await ticked(2_000);
+    await ticked(2_000);
+    expect([readsOf(PERMISSION), session.line.get()]).toEqual([6, "Too many requests: wait 2 s."]);
     for (let second = 0; second < 30; second += 1) await later(m, 1_000);
-    expect(readsOf(PERMISSION)).toBe(4);
+    expect([readsOf(PERMISSION), m.view.get().screen?.item.context]).toEqual([6, null]);
     m.close();
   });
 });

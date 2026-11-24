@@ -628,7 +628,11 @@ export class InboxApp {
         this.connection.set(told(connection));
         session.connectionChanged(engine.state.get().name, connection);
       }),
-      engine.unreadable.subscribe((count) => this.unreadable.set(count)),
+      engine.unreadable.subscribe((count) => {
+        // The session first, which lets go of every copy it read before an event that could not be read (app/session.ts, `couldNotRead`).
+        session.couldNotRead(count);
+        this.unreadable.set(count);
+      }),
       // What a listener of the app's alarms throws goes back through the watch's own set, to `sessionFault`.
       watch.alarms.subscribe((alarms) => this.alarms.set(alarms)),
     ];

@@ -620,7 +620,9 @@ describe("the frame's place for the item (3.2)", () => {
   it("theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("void session.resolveTag(tag).then((result) => {");
-    expect(text).toContain('session.line.set(result.type === "noItem" ? L.noItemForThatLink : L.offlineThatItemOpens);');
+    // The line of a link that opens nothing is core's (`linkLine`): hera's own where hera refused the link for its rate (W7's Task 14).
+    expect(text).toContain("session.line.set(linkLine(result));");
+    expect(text).not.toContain("L.offlineThatItemOpens");
     expect(text.match(/new ItemScreenModel\(/g)).toHaveLength(1);
     expect(text).toContain("made?.close();");
     for (const signal of ["session.stream.view.subscribe(refresh)", "session.local.subscribe(refresh)", "session.purges.subscribe(refresh)", "app.syncState.subscribe(refresh)",

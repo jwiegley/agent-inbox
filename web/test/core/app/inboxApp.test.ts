@@ -530,6 +530,37 @@ describe("the engine's changes (7.4, 7.6 item 5)", () => {
     expect([app.connection.get().lastHeardMs, app.unreadable.get()]).toEqual([T0 + 5_000, 1]);
   });
 
+  // W7's Task 14 (the read-limit review's minor). An event the engine could
+  // not read may name no item, and then no change says which item hera
+  // changed: the session is told the engine's count at each change of it,
+  // and lets every copy it read before go (app/itemReads.ts, `forget`), so
+  // that the next opening of an item asks hera.
+  it("anEventTheEngineCouldNotReadEndsTheCopiesTheSessionHolds", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    f.on("GET", "/v1/items/" + POLL, { status: 200, json: { item: decodeItem(parseJson(fixture("c17-poll"))) } });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    const reads = (): number => f.requests.filter((sent) => sent.method === "GET" && sent.path === "/v1/items/" + POLL).length;
+    expect([app.syncState.get().name, (await session.whole(POLL)).item?.id, (await session.whole(POLL)).item?.id, reads()], "a copy that landed is given again")
+      .toEqual(["live", POLL, POLL, 1]);
+    // A frame the engine can read ends nothing.
+    streams[0]!.push('event: counts\ndata: {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}\n\n');
+    await settle();
+    await session.whole(POLL);
+    expect(reads()).toBe(1);
+    // An `item` event whose data cannot be read, and which names no item.
+    streams[0]!.push("id: 1002\nevent: item\ndata: {\n\n");
+    await settle();
+    expect(app.unreadable.get()).toBe(1);
+    expect([(await session.whole(POLL)).item?.id, reads()], "the copy read before the event was let go").toEqual([POLL, 2]);
+    await session.whole(POLL);
+    expect(reads()).toBe(2);
+    expect(faults).toEqual([]);
+  });
+
   it("theDigestCheckRunsOnlyAgainstADevelopmentGateway", async () => {
     const wrong = "0".repeat(64);
     const cases: [string | null, string | null, string[]][] = [

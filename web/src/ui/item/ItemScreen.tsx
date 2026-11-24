@@ -7,8 +7,9 @@
 // only a screen has, and tells the model what the screen sees:
 //
 // - the item the route's tag names (D14): the session resolves it, and a tag
-//   that names no item, or none hera can be asked for, goes back to the
-//   stream with its line. Each item is then one model on a new pass, which
+//   that names no item, one hera refuses for its rate, or none hera can be
+//   asked for, goes back to the stream with its line (core's `linkLine`).
+//   Each item is then one model on a new pass, which
 //   ends when the route names another item, when the page begins a new pass
 //   at the same item (`pass`), or when the screen goes;
 // - the model's signals: each change of the stream, of the device's marks,
@@ -82,6 +83,7 @@ import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { HistoryState, Route } from "../../core/app/routes";
+import { linkLine } from "../../core/app/session";
 import type { InboxSession } from "../../core/app/session";
 import { offersContext } from "../../core/item/answerBar";
 import type { TypeSize } from "../../core/item/answerBar";
@@ -211,7 +213,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     void session.resolveTag(tag).then((result) => {
       if (gone) return;
       if (result.type !== "item") {
-        session.line.set(result.type === "noItem" ? L.noItemForThatLink : L.offlineThatItemOpens);
+        session.line.set(linkLine(result));
         page.current.onGone();
         return;
       }

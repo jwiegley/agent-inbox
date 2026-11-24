@@ -206,7 +206,7 @@ import { withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import type { Counts } from "../wire/sync";
-import { ItemReads, onceMoreAfterHerasWait, writeTarget } from "./itemReads";
+import { ItemReads, herasWait, onceMoreAfterHerasWait, writeTarget } from "./itemReads";
 import { reloadDrop } from "./update";
 import type { LoseInputs, ReloadDrop } from "./update";
 
@@ -232,14 +232,32 @@ export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "cal
   checkDigests?: () => boolean; onDigestMismatch?: (itemId: string) => void }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
-// of form and one hera does not hold; or hera could not be asked.
-export type OpenResult = { type: "item"; id: string; tag: string } | { type: "noItem" } | { type: "offline" };
+// of form and one hera does not hold; hera refused the read for its rate, a
+// second time or with a wait past a few seconds, and `line` is its own
+// reason; or hera could not be asked.
+export type OpenResult = { type: "item"; id: string; tag: string } | { type: "noItem" } | { type: "refused"; line: string } | { type: "offline" };
+
+// The line of a link that opens nothing, which the screen it was to open
+// shows: that hera holds no such item; hera's own reason where it refused
+// the link for its rate, since hera was reached and the device is not
+// offline; and else that the item opens when hera answers.
+export function linkLine(result: Exclude<OpenResult, { type: "item" }>): string {
+  switch (result.type) {
+    case "noItem": return L.noItemForThatLink;
+    case "refused": return result.line;
+    case "offline": return L.offlineThatItemOpens;
+  }
+}
 
 // What a whole read of an item came to (`whole`): the item, null where none
 // came; whether hera was heard as it came; and, only where hera refused the
 // read for its rate, twice or with a wait past a few seconds, hera's own
-// line for that, which the asker says where John is looking at the item.
-export interface WholeRead { item: Item | null; live: boolean; refused?: string }
+// line for that, which the asker says where John is looking at the item,
+// and with it `waitS`, the wait hera named with that refusal, in seconds,
+// where it is one a read waits out (`herasWait`), and null for a longer one
+// and for none: the screen that shows the item asks once more after it
+// (item/screenModel.ts).
+export interface WholeRead { item: Item | null; live: boolean; refused?: string; waitS?: number | null }
 
 // What the tag of an item came to (`tagOf`): the tag, or the line that says why none could be had.
 export type TagFound = { tag: string; line: null } | { tag: null; line: string };
@@ -260,6 +278,13 @@ const LINE_MS = 2_000;
 
 // A read of one item that brought nothing while hera was not heard.
 const NOTHING_READ = { item: null, live: false } as const;
+
+// The reason of the refusal `error` where it is one for the rate, a 429, as
+// it stands: the line of a read that hera refused so, for whoever shows it.
+// Null for every other failure.
+function rateLine(error: unknown): string | null {
+  return error instanceof GatewayError && error.kind === "refused" && error.status === 429 ? error.refusal?.error.reason ?? null : null;
+}
 
 // What an open pane shows of the fleet, as the fleet's model counts its
 // views: the snapshot alone, as the Fleet itself, which names no session.
@@ -408,6 +433,8 @@ export class InboxSession {
   #rereading = false;
   // How often each item was marked as superseded since the session began, by id (`marksOf`). Memory only, ids alone.
   readonly #supersessions = new Map<string, number>();
+  // The engine's count of what it could not read, as the session was last told it (`couldNotRead`).
+  #unreadable = 0;
   // The chats open in this tab, by id: one model each, kept while a screen holds it or a hold of a message it sent is pending.
   readonly #chats = new Map<string, OpenChat>();
   // The panes open in this tab, by their session's id: one screen model each, kept while a screen holds it.
@@ -620,6 +647,19 @@ export class InboxSession {
     void this.fleet.reconnected().catch(this.#fault);
   }
 
+  // The engine's count of the events and items it passed over because they
+  // could not be read (net/sync.ts), at each change of it. A rise says that
+  // an event came which could not be read. One that names its item marks it
+  // (`changed`); one that names none says nothing of which item hera
+  // changed, and the count does not tell the two apart: so no copy read
+  // before now is the item as hera holds it for sure, and every copy ends
+  // (itemReads.ts). A count that falls, as a resync sets it, ends nothing by
+  // itself: the resync has ended every copy already.
+  couldNotRead(count: number): void {
+    if (count > this.#unreadable) this.#reads.forget();
+    this.#unreadable = count;
+  }
+
   // What a screen says of a call that got no answer (C11.7): the connection's
   // line as the freshness line would give it out of the state `live`, so the
   // clock's line, hera's refusal or a fault's where one stands, else
@@ -687,11 +727,13 @@ export class InboxSession {
   // caller waiting meanwhile, and once only (`onceMoreAfterHerasWait`; the
   // ruling R2 of 2026-11-20): where the second try is refused too, or hera
   // asked for a longer wait, the read gives null and, as `refused`, hera's
-  // own line for the refusal as it stands. The asker says it where John is
-  // looking at what it asked for, and keeps that the read is owed (the
-  // review's F1): the session says nothing of itself, since an item read
-  // ahead is one John did not ask for. Any other failure, an answer that is
-  // another item's among them, gives null with `live` false.
+  // own line for the refusal as it stands, with the wait that refusal named
+  // where it is one a read waits out (`waitS`). The asker says the line
+  // where John is looking at what it asked for, and keeps that the read is
+  // owed (the review's F1): the session says nothing of itself, and asks no
+  // third time, since an item read ahead is one John did not ask for. Any
+  // other failure, an answer that is another item's among them, gives null
+  // with `live` false.
   //
   // hera is asked once for every asker of one opening (itemReads.ts): a read
   // of the item that is out, begun under this asker's epoch and marks, is
@@ -706,9 +748,9 @@ export class InboxSession {
     } catch (error) {
       if (this.#closed || !(error instanceof GatewayError) || error.kind !== "refused") return NOTHING_READ;
       if (error.status !== 404 && error.status !== 429) return NOTHING_READ;
-      // hera was heard, and said no: for its rate, in its own words, which the asker is given.
-      const reason = error.status === 429 ? error.refusal?.error.reason ?? null : null;
-      return reason === null ? { item: null, live: this.#state === "live" } : { item: null, live: this.#state === "live", refused: reason };
+      // hera was heard, and said no: for its rate, in its own words, which the asker is given, with the wait hera named where a read waits one out.
+      const reason = rateLine(error);
+      return reason === null ? { item: null, live: this.#state === "live" } : { item: null, live: this.#state === "live", refused: reason, waitS: herasWait(error) };
     }
     if (this.#closed) return NOTHING_READ;
     const live = this.#state === "live";
@@ -716,6 +758,22 @@ export class InboxSession {
     if (!fetched.positron) return { item: fetched, live };
     if (this.#mayHoldText()) this.#text.store([fetched], epoch);
     return { item: this.#text.item(id), live };
+  }
+
+  // The copy with its text that the session holds of the Positron item `id`
+  // in memory (positron/textCache.ts), as a whole read or the rows' fetch
+  // last brought it; null where it holds none, and while the page may hold
+  // no Positron text. For a list whose panels draw nothing that copy may
+  // lack, a detail's, which draws no context (chat/questions.ts): hera gives
+  // a device 30 reads of an item a minute, and a detail opened again asks
+  // for nothing the session still holds.
+  //
+  // Nothing is read and nothing is stored for it. The copy is of the text
+  // cache's own epoch, since a purge empties the cache; it went when the
+  // item was last marked as superseded (`#outdate`); and whoever takes it
+  // judges its `rev` against the snapshot, as a row does (item/copies.ts).
+  heldText(id: string): Item | null {
+    return this.#mayHoldText() ? this.#text.item(id) : null;
   }
 
   // The one model of `chat` in this tab, for a screen that shows the chat:
@@ -878,9 +936,11 @@ export class InboxSession {
   // none, and nothing is asked; an item the session or the cache holds under
   // the tag; else `GET /v1/items?tag=`, whose item is kept as a snapshot, in
   // the withheld form for a Positron item, as hera serves it there; hera's
-  // 404 names none; and any other failure leaves the link for when hera
-  // answers. A cache that cannot be read is passed over, and never emptied
-  // here. The caller shows the line of an outcome that opens nothing.
+  // 404 names none; hera's refusal for its rate, a second time or with a
+  // wait past a few seconds (the ruling R2), is `refused`, with hera's own
+  // reason; and any other failure leaves the link for when hera answers. A
+  // cache that cannot be read is passed over, and never emptied here. The
+  // caller shows the line of an outcome that opens nothing (`linkLine`).
   async resolveTag(tag: string): Promise<OpenResult> {
     if (!isTag(tag)) return { type: "noItem" };
     for (const held of [...this.#inStream.values(), ...this.#departed.values()]) if (held.tag === tag) return { type: "item", id: held.id, tag };
@@ -899,7 +959,9 @@ export class InboxSession {
       this.#checkDigests([item]);
       return this.#opens(item, tag);
     } catch (error) {
-      return error instanceof GatewayError && error.kind === "refused" && error.status === 404 ? { type: "noItem" } : { type: "offline" };
+      if (error instanceof GatewayError && error.kind === "refused" && error.status === 404) return { type: "noItem" };
+      const refused = rateLine(error);
+      return refused === null ? { type: "offline" } : { type: "refused", line: refused };
     }
   }
 
@@ -925,8 +987,7 @@ export class InboxSession {
     try {
       return { tag: (await this.#reads.whole(id, String(this.#text.epoch) + "|" + String(this.marksOf(id)))).tag, line: null };
     } catch (error) {
-      const refused = error instanceof GatewayError && error.kind === "refused" && error.status === 429 ? error.refusal?.error.reason ?? null : null;
-      return { tag: null, line: refused ?? L.offlineThatItemOpens };
+      return { tag: null, line: rateLine(error) ?? L.offlineThatItemOpens };
     }
   }
 

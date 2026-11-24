@@ -20,10 +20,15 @@
 // and hera is asked for it whole only where that snapshot cannot be drawn
 // and answered as it stands: one marked as superseded, and one whose copy
 // hera's refusal marked stale. A Positron item's text comes only with a
-// whole read, at each mount and after each purge, since no Positron copy is
-// kept. Every such read is the session's (`whole`), which asks hera once
-// for every asker. A pass over details spends none of the device's 30 reads
-// of an item a minute on a personal item.
+// whole read, and no store keeps it (C1.6): but the session holds what a
+// read brought in memory until the next purge, and a panel draws nothing
+// that copy lacks, so a panel is served from it while the session holds one
+// that is not behind the snapshot (`heldText`), and its item is read whole
+// at a mount only where the session holds none, as after each purge. Every
+// such read is the session's (`whole`), which asks hera once for every
+// asker. A pass over details spends none of the device's 30 reads of an
+// item a minute on a personal item, and one on each Positron item, however
+// often a detail is opened again.
 //
 // Which panels. Those the fleet's model lists for the detail (`setListed`;
 // `openItemsOf` of detailScreens.ts), and while the model cannot say, those

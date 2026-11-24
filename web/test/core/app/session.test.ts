@@ -43,6 +43,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InboxApp } from "../../../src/core/app/inboxApp";
 import { cleanHistoryState, pageTitle } from "../../../src/core/app/routes";
+import { linkLine } from "../../../src/core/app/session";
 import type { InboxSession } from "../../../src/core/app/session";
 import { DrawnList } from "../../../src/core/chat/drawn";
 import type { ShownAtTap } from "../../../src/core/chat/drawn";
@@ -2994,6 +2995,50 @@ describe("one session for a pairing: one read of an item serves every asker (the
     expect(reads(b)).toBe(4);
   });
 
+  // W7's Task 14 (the read-limit review's minor): an event that could not
+  // be read may name no item, and then nothing says which item hera changed.
+  // The engine counts each (net/sync.ts), and the session is told the count
+  // at each change of it (app/inboxApp.ts): a rise ends every copy, and a
+  // read that was out when it came leaves none.
+  it("anEventThatCannotBeReadEndsEveryHeldCopy", async () => {
+    const b = await following();
+    b.f.on("GET", wholeOf(POLL), wholePoll(REV));
+    b.f.on("GET", wholeOf(MENU), { status: 200, json: { item: sample(MENU, { context: "THE MENU'S CONTEXT" }) } });
+    await b.session.whole(POLL);
+    await b.session.whole(MENU);
+    await b.session.whole(POLL);
+    await b.session.whole(MENU);
+    expect([reads(b), reads(b, MENU)], "each copy that landed is given again").toEqual([1, 1]);
+    // The engine passed over one event: every copy ends, since the event names none.
+    b.session.couldNotRead(1);
+    await b.session.whole(POLL);
+    await b.session.whole(MENU);
+    expect([reads(b), reads(b, MENU)]).toEqual([2, 2]);
+    // The same count told again says nothing new, and the copies read since stand.
+    b.session.couldNotRead(1);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(2);
+    // A read that is out when the next comes leaves no copy.
+    b.session.connectionChanged("connecting", CONNECTION);
+    b.session.connectionChanged("live", CONNECTION);
+    const g = gate(b.f, "GET", wholeOf(POLL), wholePoll(REV));
+    const out = b.session.whole(POLL);
+    await settle();
+    b.session.couldNotRead(2);
+    g.open();
+    expect((await out).item?.id).toBe(POLL);
+    await b.session.whole(POLL);
+    expect(reads(b), "the read begun before the event left no copy").toBe(4);
+    // A count that falls, as a resync sets it, ends nothing by itself; the rise after it does.
+    await b.session.whole(POLL);
+    b.session.couldNotRead(0);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(4);
+    b.session.couldNotRead(1);
+    await b.session.whole(POLL);
+    expect(reads(b)).toBe(5);
+  });
+
   // The review of the merge, M1: the two edges of the connection, each by
   // itself, since the case above crosses both before it asks. hera heard no
   // longer: the copies go at that edge, so an asker that comes before hera is
@@ -3136,7 +3181,8 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     await later(b, 2_000);
     // The second try was refused too: the read ends, hera was heard, and the asker is given hera's own words to say
     // where John is looking at what it asked for; the session says nothing by itself (the review's F1).
-    expect(read).toEqual({ item: null, live: true, refused: "Too many requests: wait 2 s." });
+    // With it, hera's wait where it is one a read waits out: the screen that shows the item asks once more after it (item/screenModel.ts).
+    expect(read).toEqual({ item: null, live: true, refused: "Too many requests: wait 2 s.", waitS: 2 });
     expect([reads(b), b.session.line.get()]).toEqual([2, null]);
     await later(b, 10_000);
     expect(reads(b), "no third read follows by itself").toBe(2);
@@ -3149,7 +3195,7 @@ describe("one session for a pairing: a read refused for its rate is asked once m
   it("aWaitPastAFewSecondsIsNotWaitedOutAndHerasLineIsGivenAtOnce", async () => {
     const b = await following();
     b.f.on("GET", wholeOf(POLL), limited(30));
-    expect(await b.session.whole(POLL)).toEqual({ item: null, live: true, refused: "Too many requests: wait 30 s." });
+    expect(await b.session.whole(POLL)).toEqual({ item: null, live: true, refused: "Too many requests: wait 30 s.", waitS: null });
     expect([reads(b), b.session.line.get()]).toEqual([1, null]);
     await later(b, 30_000);
     expect(reads(b)).toBe(1);
@@ -3224,15 +3270,44 @@ describe("one session for a pairing: a read refused for its rate is asked once m
     await settle();
     expect([opened, sentTo(b.f, "GET", ITEMS).length]).toEqual(["out", 1]);
     await later(b, 2_000);
-    // What a link came to has no member for hera's line: it reads as a link whose item opens when hera answers.
-    expect([opened, sentTo(b.f, "GET", ITEMS).length]).toEqual([{ type: "offline" }, 2]);
+    // What the link came to carries hera's line (W7's Task 14): hera was reached, and it is no link of a device that is offline.
+    expect([opened, sentTo(b.f, "GET", ITEMS).length]).toEqual([{ type: "refused", line: "Too many requests: wait 2 s." }, 2]);
     await later(b, 10_000);
     expect(sentTo(b.f, "GET", ITEMS), "no third read follows by itself").toHaveLength(2);
     // A wait past a few seconds is not waited out.
     b.f.on("GET", ITEMS, limited(30));
-    expect(await b.session.resolveTag("ffffffffffffff02")).toEqual({ type: "offline" });
+    expect(await b.session.resolveTag("ffffffffffffff02")).toEqual({ type: "refused", line: "Too many requests: wait 30 s." });
     await later(b, 30_000);
     expect(sentTo(b.f, "GET", ITEMS)).toHaveLength(3);
+  });
+
+  // W7's Task 14 (the plan's Review Focus 3): a link hera refuses for its
+  // rate, a second time, is no link of a device that is offline. What it
+  // came to is `refused`, with hera's own reason for the screen to say; every
+  // other end of a link is what it was.
+  it("aLinkHeraRefusesTwiceForItsRateReadsHerasLine", async () => {
+    const b = await bench();
+    await live(b);
+    b.f.on("GET", ITEMS, limited(2));
+    let opened: unknown = "out";
+    void b.session.resolveTag(STEWARD_TAG).then((came) => {
+      opened = came;
+    });
+    await settle();
+    expect([opened, sentTo(b.f, "GET", ITEMS).length], "the first refusal is waited out").toEqual(["out", 1]);
+    await later(b, 2_000);
+    expect([opened, sentTo(b.f, "GET", ITEMS).length]).toEqual([{ type: "refused", line: "Too many requests: wait 2 s." }, 2]);
+    // Nothing of the link was kept, and the session says nothing by itself: the line is the screen's to show, and it is hera's.
+    expect([b.session.stored(STEWARD), b.session.line.get()]).toEqual([null, null]);
+    expect(linkLine({ type: "refused", line: "Too many requests: wait 2 s." })).toBe("Too many requests: wait 2 s.");
+    // hera's 404 still names no item.
+    b.f.on("GET", ITEMS, { status: 404, json: refusal("unknown_tag", "No item for that link.") });
+    expect(await b.session.resolveTag("ffffffffffffff02")).toEqual({ type: "noItem" });
+    // And hera not answering at all is still a link that opens when it does.
+    b.f.on("GET", ITEMS, { fail: true });
+    expect(await b.session.resolveTag("ffffffffffffff03")).toEqual({ type: "offline" });
+    // Each of the two shows the line it always did.
+    expect([linkLine({ type: "noItem" }), linkLine({ type: "offline" })]).toEqual(["No item for that link.", "Offline: that item opens when hera answers."]);
   });
 
   // The review of the mend, F3: no read is sent once the session has closed, the second try of a read that waited among them.
