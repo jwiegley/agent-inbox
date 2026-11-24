@@ -2632,6 +2632,142 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
       for (const name of STORES) expect(await requested(one.db.transaction(name).objectStore(name).getAll()), name).toEqual([]);
   });
 
+  // W7's Task 13, its first review's I1. A call gives up after 15 s and the
+  // default hold is 3 s: where the 202 alone is lost on a live stream, the
+  // frame `held` of the Digest's hold and the frame of that hold's end both
+  // come while the call is out. So a Digest whose call then gets no answer
+  // takes the hold a frame reported with what is known of its end, as a 202
+  // that came after the end would (`accept`), and offers an Undo only for a
+  // hold that stands: the tap's strip, `Undo` with no end, never outlives
+  // the call. `lose` ends the call with no answer and gives the tap's result.
+  const DIGEST_PATH = "/v1/stewards/nix-steward/digest", DIGEST_LINE = "Digest \u00B7 nix-steward \u00B7 Undo";
+  const digestsOut = (w: World): string[] => [...w.flow.digests.get()];
+  async function aDigestOnItsWay(): Promise<{ w: World; lose: () => Promise<FlowResult> }> {
+    const w = await world();
+    const posted = gate(w.f, "POST", DIGEST_PATH, { fail: true });
+    const writing = w.flow.write(NIX_DIGEST, null);
+    await arrived(w.f, 1);
+    return { w, lose: () => {
+      posted.open();
+      return writing;
+    } };
+  }
+  // The tap's strip, which stands while the call is out: the 202 may yet come.
+  const TAPPED: Strip = { text: DIGEST_LINE, undoable: true, tone: "neutral", target: "nix-steward", untilMs: null, holdId: null };
+
+  // The hold took effect while the call was out: hera has typed the Digest.
+  // The write is over as an applied hold's is: no Undo, no line, nothing
+  // tracked, the steward free, and the result says nothing is held.
+  it("aLostDigestWhoseReportedHoldAppliedMeanwhileIsOverAndOffersNoUndo", async () => {
+    const { w, lose } = await aDigestOnItsWay();
+    w.flow.holdsChanged([hold(w, H, "digest", NIX_CHAT, "held")], null);
+    await w.clock.advance(3000);
+    w.flow.holdsChanged([hold(w, H, "digest", NIX_CHAT, "applied", { due_at: formatWireTime(T0 + 3000) })], null);
+    await w.clock.advance(9000);
+    w.flow.tick(w.clock.now());
+    expect([w.flow.strip.get(), digestsOut(w)]).toEqual([TAPPED, ["nix-steward"]]);
+    expect(await lose()).toEqual({ type: "uncertain", line: OFFLINE });
+    expect([w.flow.strip.get(), digestsOut(w), await w.flow.undo(), deletes(w.f)]).toEqual([null, [], { type: "nothing" }, []]);
+    // Nothing of it comes back: not at a tick, not two minutes on, and not at a sync served past its minute.
+    await w.clock.advance(120_000);
+    w.flow.tick(w.clock.now());
+    w.flow.holdsChanged([], syncedAfter(w, 200));
+    expect([w.flow.strip.get(), digestsOut(w), await w.flow.undo(), deletes(w.f)]).toEqual([null, [], { type: "nothing" }, []]);
+    // The steward takes a Digest again.
+    w.f.on("POST", DIGEST_PATH, accepted(H2, "digest", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect([await w.flow.write(NIX_DIGEST, null), sentTo(w.f, DIGEST_PATH).length]).toEqual([{ type: "held", holdId: H2 }, 2]);
+
+    // A hold of 0 s: both frames at once, and the call lost at once.
+    const z = await aDigestOnItsWay();
+    const due = { due_at: formatWireTime(T0) };
+    z.w.flow.holdsChanged([hold(z.w, H, "digest", NIX_CHAT, "held", due), hold(z.w, H, "digest", NIX_CHAT, "applied", due)], null);
+    expect(await z.lose()).toEqual({ type: "uncertain", line: OFFLINE });
+    expect([z.w.flow.strip.get(), digestsOut(z.w), await z.w.flow.undo(), deletes(z.w.f)]).toEqual([null, [], { type: "nothing" }, []]);
+
+    // John asked to undo it while the call was out: the DELETE goes, as after a 202, and hera's line says it came too late.
+    const u = await aDigestOnItsWay();
+    u.w.f.on("DELETE", holdOf(H), refuses(409, "hold_applied", TOO_LATE));
+    u.w.flow.holdsChanged([hold(u.w, H, "digest", NIX_CHAT, "held")], null);
+    expect(await u.w.flow.undo()).toEqual({ type: "waiting" });
+    await u.w.clock.advance(3000);
+    u.w.flow.holdsChanged([hold(u.w, H, "digest", NIX_CHAT, "applied", { due_at: formatWireTime(T0 + 3000) })], null);
+    expect(await u.lose()).toEqual({ type: "uncertain", line: OFFLINE });
+    await until(() => deletes(u.w.f).length === 1);
+    await settle();
+    expect([deletes(u.w.f), u.w.flow.strip.get(), digestsOut(u.w), await u.w.flow.undo()])
+      .toEqual([[holdOf(H)], outcome(u.w, TOO_LATE, NIX_CHAT), [], { type: "nothing" }]);
+  });
+
+  // hera dropped the hold while the call was out: nothing was typed. The
+  // write is over as a dropped hold's is: hera's reason for 2 s where it
+  // gave one, no Undo and no DELETE for a hold that is gone, the steward
+  // free; and none where John had asked to undo it, which leaves nothing to
+  // undo.
+  it("aLostDigestWhoseReportedHoldWasDroppedMeanwhileSaysWhyAndSendsNoDelete", async () => {
+    const WHY = "Not sent: gateway restarted";
+    const { w, lose } = await aDigestOnItsWay();
+    w.flow.holdsChanged([hold(w, H, "digest", NIX_CHAT, "held")], null);
+    await w.clock.advance(1000);
+    w.flow.holdsChanged([hold(w, H, "digest", NIX_CHAT, "dropped", { due_at: formatWireTime(T0 + 3000), ...because(w, WHY) })], null);
+    expect([w.flow.strip.get(), digestsOut(w)]).toEqual([TAPPED, ["nix-steward"]]);
+    expect(await lose()).toEqual({ type: "uncertain", line: OFFLINE });
+    expect([w.flow.strip.get(), digestsOut(w), await w.flow.undo(), deletes(w.f)]).toEqual([outcome(w, WHY, NIX_CHAT), [], { type: "nothing" }, []]);
+    await w.clock.advance(2000);
+    w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()).toBeNull();
+    w.f.on("POST", DIGEST_PATH, accepted(H2, "digest", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect([await w.flow.write(NIX_DIGEST, null), sentTo(w.f, DIGEST_PATH).length]).toEqual([{ type: "held", holdId: H2 }, 2]);
+
+    // Dropped with no reason given: the strip is empty.
+    const n = await aDigestOnItsWay();
+    n.w.flow.holdsChanged([hold(n.w, H, "digest", NIX_CHAT, "held"), hold(n.w, H, "digest", NIX_CHAT, "dropped")], null);
+    expect(await n.lose()).toEqual({ type: "uncertain", line: OFFLINE });
+    expect([n.w.flow.strip.get(), digestsOut(n.w), await n.w.flow.undo(), deletes(n.w.f)]).toEqual([null, [], { type: "nothing" }, []]);
+
+    // John asked to undo it while the call was out: a dropped hold leaves nothing to undo, and no DELETE goes.
+    const u = await aDigestOnItsWay();
+    u.w.flow.holdsChanged([hold(u.w, H, "digest", NIX_CHAT, "held")], null);
+    expect(await u.w.flow.undo()).toEqual({ type: "waiting" });
+    u.w.flow.holdsChanged([hold(u.w, H, "digest", NIX_CHAT, "dropped", because(u.w, WHY))], null);
+    expect(await u.lose()).toEqual({ type: "uncertain", line: OFFLINE });
+    await settle();
+    expect([u.w.f.requests.length, deletes(u.w.f), u.w.flow.strip.get(), digestsOut(u.w), await u.w.flow.undo()])
+      .toEqual([1, [], outcome(u.w, WHY, NIX_CHAT), [], { type: "nothing" }]);
+  });
+
+  // The reported hold fell due while the call was out, and no frame has said
+  // how it ended: by the device's clock no Undo can take it back. The write
+  // is let go with the lost call's line, `Offline` for 2 s, in the place of
+  // the tap's strip, and the steward is free. To the hold's last millisecond
+  // it is held, with its Undo until the hold is due.
+  it("aLostDigestWhoseReportedHoldFellDueMeanwhileIsLetGoWithTheLostCallsLine", async () => {
+    const { w, lose } = await aDigestOnItsWay();
+    w.flow.holdsChanged([hold(w, H, "digest", NIX_CHAT, "held")], null);
+    await w.clock.advance(3000);
+    w.flow.tick(w.clock.now());
+    expect([w.flow.strip.get(), digestsOut(w)]).toEqual([TAPPED, ["nix-steward"]]);
+    expect(await lose()).toEqual({ type: "uncertain", line: OFFLINE });
+    const offline = outcome(w, OFFLINE, NIX_CHAT);
+    expect([w.flow.strip.get(), digestsOut(w), await w.flow.undo(), deletes(w.f)]).toEqual([offline, [], { type: "nothing" }, []]);
+    // The end's frame, when it comes, is of no write the flow tracks: nothing is shown anew, and the line goes at its 2 s.
+    w.flow.holdsChanged([hold(w, H, "digest", NIX_CHAT, "applied", { due_at: formatWireTime(T0 + 3000) })], null);
+    expect(w.flow.strip.get()).toEqual(offline);
+    await w.clock.advance(2000);
+    w.flow.tick(w.clock.now());
+    expect([w.flow.strip.get(), digestsOut(w), await w.flow.undo(), deletes(w.f)]).toEqual([null, [], { type: "nothing" }, []]);
+    w.f.on("POST", DIGEST_PATH, accepted(H2, "digest", NIX_CHAT, { due_at: formatWireTime(w.clock.now() + 3000) }));
+    expect([await w.flow.write(NIX_DIGEST, null), sentTo(w.f, DIGEST_PATH).length]).toEqual([{ type: "held", holdId: H2 }, 2]);
+
+    // A millisecond before it is due: held, with its Undo for that millisecond, which hera takes.
+    const l = await aDigestOnItsWay();
+    l.w.f.on("DELETE", holdOf(H), cancelled(H, "digest", NIX_CHAT));
+    l.w.flow.holdsChanged([hold(l.w, H, "digest", NIX_CHAT, "held")], null);
+    await l.w.clock.advance(2999);
+    expect(await l.lose()).toEqual({ type: "held", holdId: H });
+    expect(l.w.flow.strip.get()).toEqual({ text: DIGEST_LINE, undoable: true, tone: "neutral", target: NIX_CHAT, untilMs: T0 + 3000, holdId: H });
+    expect([await l.w.flow.undo(), deletes(l.w.f), l.w.flow.strip.get(), digestsOut(l.w)]).toEqual([{ type: "undone" }, [holdOf(H)], null, []]);
+  });
+
   // W7's Task 13 (W2's residue: other held writes take a hold by op, item
   // and device alone; the parity plan's decision 6). Every window of the
   // browser is this device, and a hold names no write. So a held hold of a

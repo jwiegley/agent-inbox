@@ -1381,8 +1381,11 @@ export class AnswerFlow {
   // one exception is a Digest that names its steward's session: hera may
   // hold it under the one hold it keeps for that steward's chat, so one
   // whose call got no answer stays tracked for that hold, asked to be undone
-  // or not (`lostDigest`). A 2xx that cannot be read settles uncertain. A
-  // write that was never sent is refused at once.
+  // or not; and where a frame has reported that hold already, it takes the
+  // hold with what is known of its end, which may leave it over at once,
+  // with the end's own line or none in the place of `Offline`
+  // (`lostDigest`). A 2xx that cannot be read settles uncertain. A write
+  // that was never sent is refused at once.
   async write(op: WriteOp, shown: Shown<Item> | null): Promise<FlowResult> {
     const tap = this.#changing(() => this.#writeTap(op, shown?.item ?? null));
     if (tap.type === "done") return tap.result;
@@ -1628,6 +1631,9 @@ export class AnswerFlow {
   // was given. It is kept while the call is out, and taken once the call has
   // got no answer: its DELETE goes at once where John asked to undo it, and
   // otherwise the strip offers its Undo until the hold is due (`takeHold`).
+  // An end of that hold which comes while the call is out names no write
+  // yet, and is kept as any such end is: the Digest takes it with the hold,
+  // and is then over as that end says, with no Undo (`lostDigest`).
   // Only while the Digest is in its window: a minute after its request no
   // hold of hera's can still be its own, and a hold reported then is a later
   // Digest's. A hold the flow has learned is its own is never taken again
@@ -1993,19 +1999,35 @@ export class AnswerFlow {
   // The call of `write`, a Digest that knows the chat of its steward's
   // session and that John has not asked to undo, got no answer: hera may
   // hold it all the same, under the one hold it keeps for a steward's Digest
-  // (C3.4). Where a frame reported that hold while the call was out, the
-  // Digest is held under it, with its Undo on the strip (`takeHold`). Else
-  // it stays tracked with its hold unknown, for the frame that names the
-  // hold, and the strip says `Offline` for 2 s, the lost call's line, unless
+  // (C3.4). Where no frame reported that hold while the call was out, it
+  // stays tracked with its hold unknown, for the frame that names the hold,
+  // and the strip says `Offline` for 2 s, the lost call's line, unless
   // another write's Undo strip is live; its steward takes no second Digest
   // while it is in its window, a minute at most (`inWindow`), and a sync
   // served a minute on lets go of it (`dropUnheld`).
+  //
+  // Where a frame did report it, the Digest takes that hold with what is
+  // known of its end (`takeHold`), since a call gives up long after a hold
+  // of the default length has ended, and both frames come meanwhile on a
+  // live stream. It is held, with its Undo on the strip, only while the hold
+  // stands and is before its `due_at`. A hold that has ended settles it as
+  // that end settles a write known by its 202: applied, it is over with
+  // nothing said; dropped, hera's reason shows for 2 s. A hold that has
+  // fallen due with no end known can no longer be undone by the device's
+  // clock, and nothing says here what became of it: the write is let go, and
+  // the strip says `Offline` for 2 s as for any lost call. Either way the
+  // tap's strip, an Undo with no end, does not outlive the call, the steward
+  // is free, and the result is the lost call's: nothing is held to undo.
   #lostDigest(write: TrackedWrite): FlowResult {
     write.holdUnknown = true;
     const reported = write.heldBeforeReply;
     if (reported === null) return this.#showUncertain(OFFLINE_LINE, "neutral", write.target, write);
     this.#takeHold(write, reported.holdId, reported.dueAtMs);
-    return { type: "held", holdId: reported.holdId };
+    // Its hold has ended, and the end has shown what there is to show.
+    if (!this.#isTracked(write)) return { type: "uncertain", line: OFFLINE_LINE };
+    if (write.inWindow(this.#deps.now())) return { type: "held", holdId: reported.holdId };
+    this.#end(write);
+    return this.#showUncertain(OFFLINE_LINE, "neutral", write.target, write);
   }
 
   // `write` was never sent, as `why` says: it is over, and the strip says for
@@ -2252,6 +2274,16 @@ export class AnswerFlow {
   // asked to undo is held as its 202 would have said: the strip offers its
   // Undo until the hold is due, under the Digest's own line, unless the hold
   // is past its window already or another write's Undo strip is live.
+  //
+  // A write that settles by its hold's end, and not by a receipt, takes what
+  // is already known of that end with the hold, as it would with its 202
+  // (`accept`): the frame of an end that named no write of the flow's was
+  // kept (`keepEarlyEnd`), and no other will come. The write then settles as
+  // that end says, at once, and its strip offers no Undo; and the Undo John
+  // asked for is sent unless the hold ended dropped or cancelled, which
+  // leaves nothing to undo. Of the writes that take a hold here, that is a
+  // Digest alone: an answer, a Reply and a held Chat settle by their receipt
+  // whatever their hold came to.
   #takeHold(write: TrackedWrite, holdId: string, dueAtMs: number | null): void {
     if (!write.holdUnknown) return;
     write.holdUnknown = false;
@@ -2259,9 +2291,13 @@ export class AnswerFlow {
     write.dueAtMs = dueAtMs;
     this.#ownHolds.add(holdId);
     if (write.chat !== null) write.target = write.chat;
-    if (write.undoRequested) void this.#cancel(write);
-    else if (write.chat !== null && write.inWindow(this.#deps.now()) && !this.#undoStripIsLive(write))
+    const early = write.byReceipt ? null : this.#takeEarlyEnd(holdId);
+    if (early !== null) this.#ended(write, early);
+    if (write.undoRequested) {
+      if (early?.state !== "dropped" && early?.state !== "cancelled") void this.#cancel(write);
+    } else if (write.chat !== null && this.#isTracked(write) && write.inWindow(this.#deps.now()) && !this.#undoStripIsLive(write)) {
       this.#show({ text: write.line, undoable: true, tone: "neutral", target: write.target, untilMs: dueAtMs, holdId }, write);
+    }
   }
 
   // Drops each write other than an answer, a Reply or a held Chat whose
