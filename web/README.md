@@ -3370,7 +3370,7 @@ it stands, the gallery's or the app's:
 
 | Helper | What it does |
 |---|---|
-| `contrast(page)` | In one synchronous pass in the page: every visible text that matches `TEXT_SELECTORS`, its colour over the backgrounds from the root down to it, must be 4.5:1 or more; every boundary that matches `BOUNDARY_SELECTORS`, its border over what lies outside it (or its fill, where it draws no border), must be 3:1 or more. A disabled control and what is faded are left out. A boundary with no border that draws a ring inside its own edge, as a pressed button does (the addendum's 4.1: the soft fill and the inset ring), is held by that ring, laid over its fill, as another is by its border: a quiet button that is pressed has nothing else to end at. The inspector's button is the one such control, and until W7's Task 11 opened the inspector under this helper none was measured: read by its fill alone it came to 1.28:1 on the item's bar and 1.2:1 in the gallery, light, where its ring is the line colour every button's border has. It gives `{ measured, failures }`, each failure named by its element's test id or class and its text |
+| `contrast(page)` | In one synchronous pass in the page: every visible text that matches `TEXT_SELECTORS`, its colour over the backgrounds from the root down to it, must be 4.5:1 or more; every boundary that matches `BOUNDARY_SELECTORS`, its border over what lies outside it (or its fill, where it draws no border), must be 3:1 or more. A disabled control and what is faded are left out. A boundary with no border that draws a ring inside its own edge, as a pressed button does (the addendum's 4.1: the soft fill and the inset ring), is held by that ring, laid over its fill, as another is by its border: a quiet button that is pressed has nothing else to end at. The inspector's button is the one such control, and until W7's Task 11 opened the inspector under this helper none was measured: read by its fill alone it came to 1.28:1 on the item's bar and 1.2:1 in the gallery, light, where its ring is the line colour every button's border has. That the ring is read, and that a ring under the floor fails, is held by `aPressedButtonWithNoBorderIsHeldByItsRingAndARingUnderTheFloorFails` (gallery). It gives `{ measured, failures }`, each failure named by its element's test id or class and its text |
 | `ring(page, target)` | The focus ring of the element `target` as the page draws it now, read by the same in-page function as `contrast`, which holds the one copy of the colour arithmetic: `{ visible, style, width, ratio }`, whether the element matches `:focus-visible`, its outline's style and width, and the ratio of the outline's colour, laid over the backgrounds from the root down to the element (the look draws the ring inside the element's edge), to those backgrounds. A caller holds the ratio to `BOUNDARY_FLOOR`, 3 |
 | `backgroundAlpha(page, target)` | The alpha of the computed background colour of `target`, read by that same function: 1 where the element's own fill lets nothing through |
 | `ratioOf(page, one, other)` | WCAG's ratio of two opaque colours given as text, `rgb(122 74 5)`, by that same function: for a colour that no computed style gives, as a pixel of a picture is. A caller holds it to its floor |
@@ -3389,10 +3389,12 @@ it stands, the gallery's or the app's:
 
 `e2e/gallery.spec.ts` holds the gallery to: the floors in both themes, over
 the whole gallery and each page state, and under the pointer on a risky
-button; no state told by colour alone; every icon inside its grid, in the
-colour of what holds it, at its size; a long label wrapped and a command
-whole, and a short quick reply's chip keeping a chip's height beside one
-whose reply wraps; two options side by side laid out anew at each width the
+button; a pressed button with no border held by the ring inside its edge,
+and failing with a ring under the floor (below); no state told by colour
+alone; every icon inside its grid, in the colour of what holds it, at its
+size; a long label wrapped and a command whole, and a short quick reply's
+chip keeping a chip's height beside one whose reply wraps; two options side
+by side laid out anew at each width the
 window is given, their labels inside them; every control 44 by 44 or more;
 the phone's keyboard, emulated by a viewport shrunk under a focused field,
 hiding the bar and keeping the field in view; a sheet at the foot on a phone
@@ -3411,6 +3413,21 @@ selected row has, which is why the exception is the row's
 (`.row > .btn--row:hover` of `base.css`). The six `page` states of the later
 screens are held with every other, to the floors in both themes and to 44 by
 44.
+
+`aPressedButtonWithNoBorderIsHeldByItsRingAndARingUnderTheFloorFails` is
+the proof that `contrast`'s reading of a ring can fail (above, `contrast`).
+It draws `button-pressed-quiet` alone, in the four projects and both themes,
+holds first that the button is the case (no border drawn, a fill, an inset
+ring), and reads it four times: as the look draws it, which meets the floor;
+with the ring's token, `--line-strong`, set on that one button to the faint
+line's, `--line`; with it set to the soft fill's, `--accent-soft`; and as
+the look draws it again. The second and the third are each the one failure
+of their reading, under 3, and by different ratios, since it is the ring
+that is read (2026-11-24, the same in both engines: 1.4 and 1.2 light, where
+a ring of the fill's colour is the fill alone, and 2.09 and 1.72 dark). The
+write is the test's own, by the CSSOM, under the guard. With the ring's
+reading taken out of `measure` the test fails at its first reading, at
+1.2:1, and with a ring of any colour let pass it fails at its second.
 
 The bar of the hold is the one thing of the look that is read off a picture.
 It is a native `progress`, whose track and value are the engine's own
@@ -3451,7 +3468,11 @@ for anything, and the console held no line of the page's own. Two things
 failed `contrast`, and neither was mended in a sheet. The inspector's
 button, pressed, was read by its fill alone and not by its ring: the
 helper's arithmetic, now taught the ring (above, `contrast`), with the
-state added to the gallery. And a session's detail beside the Fleet's list
+state added to the gallery and a test that a ring under the floor fails.
+That a quiet pressed button ends at its ring is this task's reading of the
+addendum's 4.1, a change of what a shared assertion measures made in the
+task that met it: it is put to the coordinator, whose ruling it is, and is
+no ruling yet. And a session's detail beside the Fleet's list
 was read with the pointer still on the row that had opened it, whose
 control then has the hover's soft fill over the selected row's own, 1:1 by
 the helper: the pointer's state, so a row now takes the pointer away. That
