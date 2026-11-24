@@ -234,6 +234,11 @@ function refusingCommits(real: IDBDatabase, times: number): IDBDatabase {
   });
 }
 
+// pastTheLapseOnlyAnAnswerOfHerasDropsTheKey pairs four times and signs past each lapse: it takes
+// about 17 s by itself at background priority, so the default 20 s is no room for it. Its own
+// limit, as heraAsFixed.test.ts gives its tests of several worlds.
+const FOUR_PAIRINGS_MS = 60_000;
+
 describe("the pairing link (5.2)", () => {
   it("aFragmentIsACodeOrNothing", () => {
     expect(codeFromFragment("#day6-mTEWr8OgGabwfPAjg")).toBe("day6-mTEWr8OgGabwfPAjg");
@@ -567,7 +572,7 @@ describe("the pairing flow (5.2, 5.4)", () => {
     f.on("GET", "/v1/sync", TAKEN);
     await clock.advance(POLL_MS);
     expect([steps, (await keys.active())?.deviceId, await keys.pending(), paired, polls().length, locks.held("pairing")]).toEqual([["paired"], DEVICE, null, [DEVICE], 4, FREE]);
-  });
+  }, FOUR_PAIRINGS_MS);
 
   // L2 of the lapse's minors: past the lapse, silence is a request that hera did not answer. A poll that was
   // never sent is none: hera can answer nothing, and the attempt ends as a POST does that the key could not sign.

@@ -3469,10 +3469,11 @@ failed `contrast`, and neither was mended in a sheet. The inspector's
 button, pressed, was read by its fill alone and not by its ring: the
 helper's arithmetic, now taught the ring (above, `contrast`), with the
 state added to the gallery and a test that a ring under the floor fails.
-That a quiet pressed button ends at its ring is this task's reading of the
-addendum's 4.1, a change of what a shared assertion measures made in the
-task that met it: it is put to the coordinator, whose ruling it is, and is
-no ruling yet. And a session's detail beside the Fleet's list
+That a quiet pressed button ends at its ring is the reading of the
+addendum's 4.1 that the coordinator ruled to stand (2026-11-24): a
+borderless boundary that draws an inset ring of a pixel or more, neither
+moved nor blurred, is held by that ring laid over its fill, and by its
+fill alone where it draws none. And a session's detail beside the Fleet's list
 was read with the pointer still on the row that had opened it, whose
 control then has the hover's soft fill over the selected row's own, 1:1 by
 the helper: the pointer's state, so a row now takes the pointer away. That
