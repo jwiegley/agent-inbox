@@ -437,7 +437,7 @@ describe("the chat's list", () => {
   // the tap is taken; and every Undo on a chat is the session's own.
   it("theListAndTheScreenHandEachPressToCoresOwnHands", () => {
     const list = readText("src/ui/chat/MessageList.tsx"), screen = readText("src/ui/chat/ChatScreen.tsx");
-    expect(list).toContain("sendAgain={(messageId) => atTap(drawn, (tap) => props.onSendAgain(messageId, tap))}");
+    expect(list).toContain("sendAgain={(messageId) => atTap(drawn, (tap) => latest.current.onSendAgain(messageId, tap))} />");
     // The write is begun before the list goes to its end: that move begins the controls' wait anew, which would refuse the very write whose tap brought it.
     expect(screen).toContain("void controls.run(() => model.resend(messageId, tap));\n    toEnd();");
     // Undo under a message is begun through the list's controls, and goes back only while this screen still shows the chat, as the strip's Undo
@@ -466,6 +466,33 @@ describe("the chat's list", () => {
     expect(screen).toContain("<ConfirmDialog prompt={stood.prompt} waits={view.waits}");
     expect(screen).not.toMatch(/offersUndoOfHold|delivery\.resend/);
     expect(list).not.toMatch(/offersUndoOfHold|delivery\.resend/);
+  });
+
+  // W7's Task 23 (the fix wave's minor m6; by default, pending John's Q29):
+  // typing redraws the composer alone. The screen is drawn at each key, and
+  // the list with it; the list's element is made anew only when one of the
+  // values it draws from is another, and for a key none is: the entries are
+  // the model's one array until the messages change (modelSend.test.ts,
+  // aKeystrokeKeepsTheEntriesArrayItself), and the controls core's one map
+  // until the list offers others (listControls.test.ts). An element that is
+  // the one drawn before is not drawn again, nor any message under it. So
+  // the presses it hands on are read at the press, of the latest drawing's
+  // props, and never those of the drawing that made it. Read from the
+  // list's text; that a chat still does all it did is the end-to-end
+  // cases'.
+  it("theListsElementIsMadeAnewOnlyWhenWhatItDrawsFromIsAnother", () => {
+    const list = readText("src/ui/chat/MessageList.tsx");
+    expect(list).toContain("const region = useMemo(() => (\n    <ListRegion entries={entries} ");
+    expect(list).toContain("  ), [entries, liveLine, name, timeZone, origin, atEnd, shown, rows, waits, listRef, drawn, opened]);\n  return region;\n}");
+    // Every value the element is given is one of those, or a hand that reads the latest drawing at the press.
+    const element = list.slice(list.indexOf("const region = useMemo("), list.indexOf("  return region;"));
+    expect(element.match(/\b[a-zA-Z]+=\{/g)).toEqual(["entries={", "liveLine={", "name={", "timeZone={", "origin={", "atEnd={", "opened={", "rows={", "waits={",
+      "onUndo={", "listRef={", "onShowMore={", "sendAgain={"]);
+    expect(element).toContain("opened={shown}");
+    expect(element).toContain("onUndo={() => latest.current.onUndo()}");
+    expect(element).not.toMatch(/props\./);
+    expect(list).toContain("const shown = opened.value;");
+    expect(list.match(/<ListRegion /g)).toHaveLength(1);
   });
 
   // The keeping of a chat's model while a side screen stands in the chat's

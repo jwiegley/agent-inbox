@@ -2970,6 +2970,41 @@ describe("the parity pass's cases: a tap names its chat, and a refetch keeps the
   });
 });
 
+// W7's Task 23, the parity pass (the fix wave's minor m6; by default, pending John's Q29): typing redraws the composer
+// alone. The list's element is made anew only when what it draws from is another value (ui/chat/MessageList.tsx), and of
+// those the entries are the model's: one list until the messages change, the very array in every view between.
+describe("the parity pass's cases: a keystroke leaves the list as it is", () => {
+  it("aKeystrokeKeepsTheEntriesArrayItself", async () => {
+    const model = await open(item("chat-discussion"), rawMessagesOf(TALK));
+    await settled();
+    const first = view(model), listed = first.entries;
+    expect(listed.length).toBeGreaterThan(0);
+    // Each key is another view, the composer's, and the list in it is the one array: a key that grows the composer by a
+    // row, one that empties it, and one typed while the bottom waits, among them.
+    const views = new Set<ChatView>([first]);
+    for (const text of ["S", "Sk", "Skip", "Skip\nthem", "", "a"]) {
+      model.typed(text);
+      views.add(view(model));
+      expect([view(model).draft, view(model).entries === listed], JSON.stringify(text)).toEqual([text, true]);
+    }
+    expect(views.size).toBe(7);
+    // The messages changed: another array, which every key after it keeps in turn.
+    incoming(model, message("m-2099", 99, { text: "Shall I go on?" }));
+    const joined = view(model).entries;
+    expect([joined === listed, joined.length]).toEqual([false, listed.length + 1]);
+    for (const text of ["ab", "abc"]) {
+      model.typed(text);
+      expect([view(model).draft, view(model).entries === joined], text).toEqual([text, true]);
+    }
+    // A chat that is not listed draws no entry, and the one empty list at every key.
+    const unlisted = new ChatModel(item("chat-handover"), deps);
+    const none = view(unlisted).entries;
+    unlisted.typed("x");
+    unlisted.typed("xy");
+    expect([view(unlisted).listed, view(unlisted).draft, none.length, view(unlisted).entries === none]).toEqual([false, "xy", 0, true]);
+  });
+});
+
 describe("ChatModelTests.swift", () => {
   // The send of it, after which the composer is empty and the bottom offers Next; the rest is modelRead.test.ts's and entries.test.ts's.
   it("entriesUnreadAndBottom", async () => {

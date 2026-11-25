@@ -419,7 +419,7 @@ describe("this client's own", () => {
   // time: a scroll event that comes long after it, at the offset the move
   // left, is still John's.
   it("everyKindOfInputMakesAMovesEchoJohnsHoweverLateTheEchoComes", async () => {
-    const kinds: ScrollInput[] = ["wheel", "touchstart", "touchmove", "touchend", "key", "pointer"];
+    const kinds: ScrollInput[] = ["wheel", "touchstart", "touchmove", "touchend", "key", "pointer", "pointerup"];
     for (const kind of kinds) {
       const list = listAtEnd();
       expect(list.laidOut(at(1400, 2100)), kind).toEqual({ type: "end" });
@@ -427,6 +427,7 @@ describe("this client's own", () => {
       list.input(kind);
       expect(list.johnScrolls, kind).toBe(true);
       if (kind === "touchstart") list.input("touchend");
+      if (kind === "pointer") list.input("pointerup");
       await clock.advance(10_000);
       expect(list.johnScrolls, kind).toBe(false);
       expect(list.scrolled(at(1500, 2100)), kind).toBe("johns");
@@ -482,6 +483,69 @@ describe("this client's own", () => {
     expect(list.johnScrolls).toBe(true);
     list.applied(1400, at(1400));
     expect(list.laidOut(at(1400, 2100))).toBeNull();
+  });
+
+  // W7's Task 23, for John's report that the list jumped to its end while he
+  // dragged the scroll bar. A pointer that comes down on the list's own box,
+  // outside what it draws, is on its scroll bar, and a browser tells of
+  // nothing more until the drag's scroll events, which may begin long after
+  // and each come a frame after the offset they tell of. So the pointer is
+  // an input of John's for as long as it is down, however long it rests: a
+  // commit that reads the drag's offset before its scroll event has come,
+  // and draws a message that joined besides, is judged under his scroll,
+  // and asks for no move. And a bar that is held and not dragged holds the
+  // list as a finger does: what joins is not followed, and his own act goes
+  // to the end and leaves him scrolling.
+  //
+  // With no pointer down, that same commit is answered with a move to the
+  // end, by the native rule's own branch: nothing told of the scroll, and
+  // the list is taken to stand at its end still. That is left as built for
+  // a scroll that no input tells of at all, a screen reader's among them.
+  it("aScrollUnderAPointerHeldOnTheScrollersOwnBarIsJohns", async () => {
+    const dragged = at(900, 2100, 600, 13);
+    const list = listAtEnd();
+    list.input("pointer");
+    await clock.advance(60_000);
+    expect(list.johnScrolls).toBe(true);
+    expect(list.laidOut(dragged)).toBeNull();                        // the commit reads the drag's offset first, a message having joined
+    expect(list.standsAtEnd).toBe(false);
+    expect(list.scrolled(dragged)).toBe("johns");
+    expect(list.laidOut(at(900, 2200, 600, 14))).toBeNull();         // and the next message moves nothing either
+    // A bar held and not dragged, at the list's end.
+    const rests = listAtEnd();
+    rests.input("pointer");
+    await clock.advance(60_000);
+    expect(rests.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    expect([rests.standsAtEnd, rests.johnScrolls]).toEqual([false, true]);
+    expect(rests.act()).toEqual({ type: "end" });
+    expect(rests.johnScrolls).toBe(true);
+    // No pointer, and no input at all: the commit that reads the offset first is answered with a move to the end.
+    const untold = listAtEnd();
+    await clock.advance(60_000);
+    expect(untold.laidOut(dragged)).toEqual({ type: "end" });
+  });
+
+  // The lift is his last input: the list may still coast from it, and is
+  // the screen's to move again once the quiet time has passed since.
+  it("andIsTheListsOwnAgainTwoTenthsOfASecondAfterItLifted", async () => {
+    const list = listAtEnd();
+    list.input("pointer");
+    await clock.advance(60_000);
+    expect(list.johnScrolls).toBe(true);
+    list.input("pointerup");
+    expect(list.johnScrolls).toBe(true);
+    await clock.advance(USER_SCROLL_QUIET_MS - 1);
+    expect(list.johnScrolls).toBe(true);
+    await clock.advance(1);
+    expect(list.johnScrolls).toBe(false);
+    expect(list.standsAtEnd).toBe(true);                             // nothing moved the list meanwhile
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toEqual({ type: "end" });   // a message joins: followed
+    // A lift that nothing came down before is an input like any other, and holds nothing.
+    const other = listAtEnd();
+    other.input("pointerup");
+    expect(other.johnScrolls).toBe(true);
+    await clock.advance(USER_SCROLL_QUIET_MS);
+    expect(other.johnScrolls).toBe(false);
   });
 
   it("aMovesOffsetIsItsOwnOnce", () => {

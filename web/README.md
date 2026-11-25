@@ -4141,9 +4141,12 @@ assignments and no other, both in the one adapter (`listScroll.ts`, the one
 file under `src/ui/chat` that assigns `scrollTop`; `scanChatScroll`). A
 move, to the list's end or to the top of a message's row, is made at once,
 in the task that decided it, or not at all: it is refused while John
-scrolls, never kept for later and never animated. And the place kept: when
-content above what John reads changes height, the offset is moved by
-exactly that much, so that what he sees stays where it was. No style of the
+scrolls, never kept for later and never animated. John scrolls for 200 ms
+after each input or scroll event of his, for as long as a finger is down
+on the list, and for as long as a pointer is down on the list's own
+element, which is its scroll bar (the parity pass's Task 23). And the
+place kept: when content above what John reads changes height, the offset
+is moved by exactly that much, so that what he sees stays where it was. No style of the
 chat sets `scroll-behavior`, and the list sets `overflow-anchor: none`, so
 that both engines do the same. The height that an on-screen keyboard leaves
 is `--vvh`, written by `src/ui/viewport.ts`.
@@ -4259,8 +4262,9 @@ over the paragraphs above wherever the two differ:
   controls once where a row drawn before and after stands elsewhere or the
   list's box changed (`placesMoved`, `boxChanged` of `listControls.ts`),
   the browser's own bound of the offset among the causes; a scroll of
-  John's tells nothing but a changed box. They also wait whenever the
-  bottom's clock moves (`follow`).
+  John's tells nothing but a changed box, and since the parity pass's
+  Task 23 a changed height of what the list draws (`changed`). They also
+  wait whenever the bottom's clock moves (`follow`).
 - **Whether John writes is core's** (W11; `src/core/chat/writing.ts`,
   `src/ui/chat/part.ts`). The composer's focus begins it; a press or the
   focus elsewhere ends it; a press or the focus on the bottom or on a
@@ -4368,6 +4372,7 @@ on a loaded machine.
 | `afterAWheelScrollAClickOnSendAgainHitsSendAgain` | chat-scroll | the plan's Review Focus 4, in `dev-menu`'s chat made long, its menu answered in the pane: Send again under a held message is brought to the middle of the list by the wheel; a message sent from a second tab joins at the list's end, typed into the session, and the session's reply after it; the list's offset and Send again's box are what they were, to the pixel; a click at the place noted before the messages joined hits Send again, once; and the list goes to its end by that act of John's and keeps it through the message sent again and its reply | desktop |
 | `afterATouchScrollATapOnSendAgainHitsSendAgain` | chat-scroll | the same by a finger's scroll and a tap | phone |
 | `aScrollByKeyIsJohnsToo` | chat-scroll | PageUp on the focused list scrolls it back, and a message that joins then moves nothing | desktop |
+| `draggingTheScrollBarWhileTheSessionSaysMoreLeavesTheListWhereHePutIt` | chat-scroll | the parity pass's Task 23, in `dev-prose`'s chat made long, at its end: the mouse comes down four CSS pixels inside the list's right edge, near its foot, and is drawn up by 200 with its button down, which scrolls the list where an engine draws a bar there and leaves it at its end where it draws none: neither of Playwright's headless engines draws one (seen in both desktop projects, the list's box as wide as what it holds and the list at its end after the drag), so the press lands on the list's own padding, the pointer is held on the list's element all the same, and that a real bar's press and lift reach the page so is John's to see on the Mac; with the button down the session says more by `dev-fleet later` and a pass pages it: the message joins at the list's end, the list's offset is what it was, and the list no longer says that it stands at its end, which is the chat's sign of it, a chat having no pill; the lift keeps no move for later; and then the composer's focus takes the list to its end and what the session says next is followed, so the lift was heard | desktop |
 | `aMessageThatJoinsUnderJohnsFingerDoesNotMoveTheList` | chat-scroll | a finger comes down on a list at its end and rests: a message joins, and the list's offset is the same while the finger is down and after the lift, no move having been kept for later | phone |
 | `aChatSeenWholeOpensAtItsEndAndKeepsItsEndInSight` | chat-scroll | a chat seen whole opens at its end, and a message that joins is brought into sight; with the composer focused and the window made 480 CSS pixels tall, the on-screen keyboard's stand-in, the root says that a keyboard is open, the list is shorter with its end in sight over the pinned bottom, and the composer, Send and the bottom end within the window; taller again, the list is as tall as it was and at its very end | all four |
 | `aChatOpensAtItsFirstUnreadMessage` | chat-scroll | with the mark of the last message seen set back to the tenth of thirty messages, the chat opens with the first message above the mark at the list's top, within 2 CSS pixels, and not at its end; a message that joins leaves the list there | all four |
@@ -4518,7 +4523,19 @@ parked by name):
     changes what the list draws, is answered with a move to the end, by the
     native rule's own branch. It is brought forward by John's report that
     the list jumped to its end while he dragged the scroll bar, or while a
-    screen reader moved it.
+    screen reader moved it. The parity pass's Task 23 took the scroll bar:
+    a pointer that comes down on the list's element itself is on its bar,
+    and John scrolls for as long as it is down and for 200 ms after its
+    lift (`ChatList.input`, `pointer` and `pointerup`), so that commit
+    moves nothing. The adapter hears the lift on the list's document while
+    the pointer is down, and takes a cancelled pointer, and one that moves
+    with no button down, for lifted. No headless engine of the run draws a
+    scroll bar, so the browser case holds the rule by a press on the list's
+    own padding, and a drag of a real bar is John's to try. Left as built,
+    for John's VoiceOver row: a screen reader's scroll, which no input
+    tells of, is still read as the list's own where a commit reads its
+    offset first (`aScrollUnderAPointerHeldOnTheScrollersOwnBarIsJohns` of
+    `scroll.test.ts` states it in its last lines).
   - Under 700 the freshness line, the notice line and a failed pairing's
     line stand in flow above the chat's list, as above the item's panel
     with the context behind; the strip, the one part that steps while John
@@ -4582,11 +4599,25 @@ parked by name):
     for John's, and the list is left unfollowed, and the list's controls
     are not told: the safe side for the list, pinned by a unit case of
     `scroll.test.ts`. A content shrink whose bound is read first by its
-    scroll event begins no wait of the list's controls.
+    scroll event begins no wait of the list's controls. The parity pass's
+    Task 23 tells the controls: the adapter's measure of where the rows
+    stand carries the height of all the list draws (`Places.contentHeight`),
+    and a scroll event of John's under which that height or the list's box
+    is another begins the wait of Send again and Undo (`changed` of
+    `listControls.ts`; `aJohnsEventUnderWhichTheContentShrankTellsTheControls`
+    of `listScroll.test.ts`). The event is John's still, and the list is
+    left unfollowed, as that unit case of `scroll.test.ts` holds.
   - `the line of a chat that is not listed shows twice, and may be a
     send's`, a matter of wording.
   - `every keystroke draws the whole list again`: to be measured on the
-    phone's row with a long chat.
+    phone's row with a long chat. The parity pass's Task 23 built the mend
+    without the measure, by default and pending John's Q29, since it
+    changes nothing he sees: the list's element is made anew only when a
+    value it draws from is another (`MessageList.tsx`), the entries are
+    the model's one array until the messages change, and the controls are
+    core's one map until the list offers others (`ListControls.drawn`), so
+    a key in the composer draws no message again. The list's effects run
+    after every render still, and measure its rows at each key.
   - `the offline row does not order the flush after the page's learning
     of the newer message`: the handover's offline row and rows 2 and 4 of
     `zzz-handover-rows` share it; unit tests hold the rule.

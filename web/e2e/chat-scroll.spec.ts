@@ -7,7 +7,7 @@
 //   native Mac build put the list back after a scroll by wheel, and a click
 //   then missed Send again);
 // - a scroll by a key is John's too, and so is a finger that rests on the
-//   list;
+//   list, and the mouse held on the list's scroll bar (W7's Task 23);
 // - a chat seen whole opens at its end and keeps its end in sight, as a
 //   message joins and as the window grows shorter, the on-screen keyboard's
 //   stand-in, and taller again;
@@ -39,6 +39,10 @@
 // message is typed and the session's reply, a message of the agent's, joins
 // after it.
 //
+// The case of the scroll bar is staged in dev-prose's chat, made long, where
+// the session says more by the fleet's own act, with nothing typed into a
+// pane and no second tab to press in while the first holds its mouse down.
+//
 // The run has one fleet, which the four projects use one after another: each
 // test asserts requests, ids and where things stand, never a chat's whole
 // content, runs on a device of its own (ownDevice), and ends with its own
@@ -46,9 +50,11 @@
 // messages in dev-menu's chat, of which five are held unsent at its menu and
 // one is typed into its pane, one Send again, typed there too, one answer of
 // its menu by the bar pinned over the composer, and one message in
-// dev-prose's chat, typed into that pane. It leaves dev-menu at an open menu,
-// four messages of John's held in its chat with their Send again, and
-// dev-prose's chat in the stream under a question of the session's.
+// dev-prose's chat, typed into that pane; in a desktop project dev-prose
+// says three things more, each the fleet's own act (`later`). It leaves
+// dev-menu at an open menu, four messages of John's held in its chat with
+// their Send again, and dev-prose's chat in the stream under a question of
+// the session's.
 import type { BrowserContext, Locator, Page, TestInfo } from "@playwright/test";
 import { EARLIER_AT_PX, USER_SCROLL_QUIET_MS } from "../src/core/chat/scroll";
 import { OUTCOME_MS } from "../src/core/item/strip";
@@ -100,6 +106,14 @@ const DRIFT_MOVES = 4;
 const FRAME_MS = 16;
 // The identifier of the finger that rests on the list.
 const FINGER = 43;
+// Where the mouse comes down for the list's scroll bar, in CSS pixels: so
+// far inside the list's right edge, and so far above its foot, where the
+// bar's thumb stands in a list at its end; how far up it is then drawn with
+// its button down, and in how many moves.
+const BAR_INSET_PX = 4;
+const BAR_FOOT_PX = 12;
+const DRAG_PX = 200;
+const DRAG_MOVES = 10;
 
 // How far a thing may stand from where it stood and still count as not
 // moved; how near its place a row is kept when earlier messages come above
@@ -619,6 +633,95 @@ test("aScrollByKeyIsJohnsToo", async ({ fresh, browserName }, info) => {
     await expect(list).not.toHaveAttribute("data-at-end");
   } finally {
     await stage.restore();
+  }
+});
+
+// W7's Task 23, for John's report that the list jumped to its end while he
+// dragged the scroll bar. dev-prose's chat, made long, at its end. The mouse
+// comes down four CSS pixels inside the list's right edge, near its foot,
+// and is drawn up by 200 with its button down. Where an engine draws a bar
+// there the list is scrolled back by it; where it draws none the press
+// lands on the list's own padding and the list stays at its end: either way
+// the pointer is held on the list's element itself, and the list is at rest
+// where the drag put it. Neither of Playwright's headless engines draws one
+// (seen in both desktop projects: the list's box is as wide as what it
+// holds, and the list stood at its end after the drag), so what this case
+// holds in a browser is the pointer held on the list's element; that a real
+// bar's press and lift reach the page so is John's to see on the Mac.
+// With the button still down the session says more, and a pass pages it: the
+// message joins the document, at the list's end; the list's offset is what
+// it was, and the list says that it stands at its end no longer. The lift
+// keeps no move for later. And the lift was heard: the list goes to its end
+// at John's focus in the composer, and what the session says next is
+// followed.
+//
+// The chat has no pill of its own; that the list no longer says `data-at-end`
+// is its sign that a message joined out of sight, as under a finger.
+test("draggingTheScrollBarWhileTheSessionSaysMoreLeavesTheListWhereHePutIt", async ({ fresh }, info) => {
+  test.skip(isPhone(info), DESKTOP_ONLY);
+  test.setTimeout(LONG_TEST_MS);
+  // The chat is brought into the unread stream, by a question of the session's that a pass pages, and opened from its row.
+  later(PROSE, "Which bar do you drag, " + info.project.name + "?", { unposted: true });
+  scan();
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const chatId = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
+  await expect.poll(() => seenMark(page, chatId), "the page keeps the mark of the last message it has seen of the chat").not.toBeNull();
+  const restore = await longChat(page, { before: BEFORE, after: AFTER });
+  try {
+    await paced(page);
+    await page.reload();
+    await expect(listedChat(page, chatId)).toBeVisible({ timeout: LIVE_WAIT_MS });
+    const list = page.getByTestId("chat-list");
+    await expect(list, "a chat seen whole opens at its end").toHaveAttribute("data-at-end", "true");
+    // The session says `words`, once the clock is past the newest message the page has read, so that it is the chat's
+    // newest; a pass pages it, and the page holds it in its document after every message the list held.
+    const says = async (words: string): Promise<void> => {
+      const wait = newestRead(seen) + AFTER_THE_NEWEST_MS - Date.now();
+      if (wait > 0) await page.waitForTimeout(wait);
+      later(PROSE, words, { unposted: true });
+      scan();
+      const joined = page.getByTestId("message").filter({ hasText: words });
+      await expect(joined, "the message joins the list").toHaveCount(1, { timeout: ROW_WAIT_MS });
+      const listed = await order(page);
+      expect(listed.indexOf((await joined.getAttribute("data-message-id")) ?? ""), "the message joined at the list's end").toBeGreaterThan(listed.indexOf(LAST_AFTER));
+    };
+
+    const frame = await box(list);
+    const at = { x: frame.x + frame.width - BAR_INSET_PX, y: frame.y + frame.height - BAR_FOOT_PX };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    let down = true;
+    const lift = async (): Promise<void> => {
+      if (!down) return;
+      down = false;
+      await page.mouse.up();
+    };
+    try {
+      await page.mouse.move(at.x, at.y - DRAG_PX, { steps: DRAG_MOVES });
+      await page.waitForTimeout(AFTER_A_SCROLL_MS);
+      const top = await atRest(page);
+      await says("More while the bar is held, " + info.project.name + "?");
+      expect(await listTop(page), "the list while the mouse is down: where the drag put it").toBe(top);
+      await expect(list, "the message joined under what shows, and the list was not taken to it").not.toHaveAttribute("data-at-end");
+      await lift();
+      await page.waitForTimeout(AFTER_A_SCROLL_MS);
+      expect(await listTop(page), "the list after the lift: no move was kept for later").toBe(top);
+      await expect(list).not.toHaveAttribute("data-at-end");
+    } finally {
+      await lift();
+    }
+
+    // The lift was heard: the list is the screen's to move again.
+    await page.getByTestId("composer").click();
+    await expect(list, "John's own act took the list to its end").toHaveAttribute("data-at-end", "true");
+    await atRest(page);
+    await says("And more once the bar is let go, " + info.project.name + "?");
+    await expect(list, "what the session says next is followed").toHaveAttribute("data-at-end", "true");
+    await expect.poll(() => list.evaluate((element) => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop)), "the list's offset against its end")
+      .toBeLessThanOrEqual(STILL_PX);
+  } finally {
+    await restore();
   }
 });
 

@@ -24,7 +24,8 @@
 // such a move is decided here, of two measures of where the rows stand
 // (`placesMoved`), which the list's adapter takes (ui/chat/listScroll.ts).
 // A scroll of John's is no such move: he put the controls where they are;
-// only a box that changed under it is one (`boxChanged`).
+// only a size that changed under it is one (`changed`), the list's box or
+// the height of what it draws, neither of which his scroll can change.
 //
 // And the bottom. The list's box is what the bottom leaves it, so the
 // controls also follow the clock of the chat's bottom (`follow`): whenever
@@ -52,16 +53,28 @@ import { BottomStill } from "./still";
 export const SAME_PLACE_PX = 0.5;
 
 // Where the list's rows stand, as its scroll measures them at the end of a
-// step: the height of the list that shows, and for each row it draws, by the
-// id of its entry, its top under the top of what shows, which is its top in
-// what the list draws less the list's offset.
-export interface Places { height: number; rows: ReadonlyMap<string, number> }
+// step: the height of the list that shows, the height of all it draws, and
+// for each row it draws, by the id of its entry, its top under the top of
+// what shows, which is its top in what the list draws less the list's
+// offset.
+export interface Places { height: number; contentHeight: number; rows: ReadonlyMap<string, number> }
 
 // Whether the list's box changed from `before` to `after`: another height of
 // it shows. Then rows are uncovered, or covered, where the bottom's edge
 // stood, though no row moved. False where nothing was measured before.
 export function boxChanged(before: Places | null, after: Places): boolean {
   return before !== null && Math.abs(after.height - before.height) >= SAME_PLACE_PX;
+}
+
+// Whether a size of the list changed from `before` to `after`: its box
+// (`boxChanged`), or the height of all it draws. It is what is asked of a
+// scroll of John's, which can change neither. Where the list draws another
+// height under a scroll event taken for his, the browser may have bounded
+// the offset for it, as when content shrank that no layout read first, and
+// the rows then stand where no scroll of his put them; content that grew is
+// told as well, the safe side. False where nothing was measured before.
+export function changed(before: Places | null, after: Places): boolean {
+  return before !== null && (boxChanged(before, after) || Math.abs(after.contentHeight - before.contentHeight) >= SAME_PLACE_PX);
 }
 
 // Whether the step from `before` to `after` left the list's rows elsewhere
@@ -100,7 +113,9 @@ export function rowControls(message: ChatMessage, strip: Strip | null, chatId: s
 }
 
 // What a drawing of the list is told: the controls under each message that
-// has one, by its `message_id`, and whether every one of them waits.
+// has one, by its `message_id`, and whether every one of them waits. The
+// controls are one map for as long as the list offers the same ones, so
+// that a drawing which offers nothing new hands the list nothing new.
 export interface ListDrawn { rows: ReadonlyMap<string, RowControls>; waits: boolean }
 
 // What the record is given: the page's clock, in milliseconds, and its timers.
@@ -117,8 +132,9 @@ export class ListControls {
   readonly #deps: ListControlsDeps;
   // The clock of the wait: the bottom's rule (still.ts), kept for the list.
   readonly #still: BottomStill;
-  // Which message offered which control at the last drawing, as one text.
+  // Which message offered which control at the last drawing, as one text, and as the map every drawing is given until they change.
   #face = "[]";
+  #rows: ReadonlyMap<string, RowControls> = new Map();
   // A write of the list's is under way.
   #busy = false;
   // The timer by which the list is drawn again once the wait has had its time.
@@ -146,6 +162,7 @@ export class ListControls {
     const face = JSON.stringify([...rows].map(([id, offered]) => [id, offered.undo, offered.sendAgain]));
     if (face !== this.#face) {
       this.#face = face;
+      this.#rows = rows;
       if (rows.size > 0) this.#still.moved();
     }
     const settling = rows.size > 0 && this.#still.waits();
@@ -155,7 +172,7 @@ export class ListControls {
         this.#tell();
       }, Math.max(0, this.#still.until - this.#deps.now())) };
     }
-    return { rows, waits: settling || this.#busy };
+    return { rows: this.#rows, waits: settling || this.#busy };
   }
 
   // What the list draws stands elsewhere than a moment ago, or its box is
