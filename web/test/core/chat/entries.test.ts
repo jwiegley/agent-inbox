@@ -21,7 +21,8 @@
 //
 // Every character outside ASCII is written as its escape.
 import { describe, expect, it } from "vitest";
-import { FOLDED_LINES, UNFOLDED_LINES, chatEntries, deliveryTone, entryId, firstUnread, foldedPreview, ordered, showsAHold, splitAsk } from "../../../src/core/chat/entries";
+import { FOLDED_LINES, UNFOLDED_LINES, chatEntries, deliveryTone, entryId, firstUnread, foldedPreview, ordered, placedBefore, showsAHold, splitAsk }
+  from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import { KNOWN } from "../../../src/core/wire/enums";
 import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
@@ -254,6 +255,21 @@ describe("a chat's entries, what the cases above leave open", () => {
     expect(ordered(given).map((one) => one.message_id)).toEqual(["a", "b", "m-10", "m-9"]);
     expect(given.map((one) => one.message_id)).toEqual(["m-9", "b", "a", "m-10"]);
     expect(ordered([])).toEqual([]);
+  });
+
+  // W7's Task 22: the chat's model asks whether a message it holds stands before the oldest of a page, by the one order
+  // the list is in. Whatever `ordered` puts first of two is placed before the other, and nothing is placed before itself.
+  it("a message is placed before another exactly where the list's order puts it first", () => {
+    const at = time(5);
+    const some = [message("m-9", 7, { at }), message("b", 7, { at }), message("m-3", 9, { at: time(4) }), message("m-10", 6, { at }), message("m-1", 1, { at: "yesterday" })];
+    const listed = ordered(some);
+    expect(listed.map((one) => one.message_id)).toEqual(["m-3", "m-10", "b", "m-9", "m-1"]);
+    for (const [i, a] of listed.entries()) for (const [j, b] of listed.entries()) expect(placedBefore(a, b), a.message_id + " before " + b.message_id).toBe(i < j);
+    // By `at` first, whatever the seqs say: a message that changed took a new seq and keeps its place.
+    expect([placedBefore(message("m-3", 9, { at: time(4) }), message("m-10", 6, { at })), placedBefore(message("m-10", 6, { at }), message("m-3", 9, { at: time(4) }))])
+      .toEqual([true, false]);
+    // A newer `rev` of a message stands where the message stands.
+    expect(placedBefore(message("b", 7, { at }), { ...message("b", 7, { at }), rev: 2 })).toBe(false);
   });
 
   // decodeChatMessage refuses such a time, so that no message read from hera

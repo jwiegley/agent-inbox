@@ -8,7 +8,8 @@
 // The chat's own are a row that is there only while the chat has words.
 // They wait together, where core says so (`chipsWait` of
 // core/chat/replies.ts): while the bottom's controls wait, while a send of
-// the bottom's is under way, and through the hold of John's message.
+// the bottom's is under way, through the hold of John's message, and while
+// a message of his waits in the outbox.
 //
 // John's own are a named group that is always there, and holds nothing with
 // no reply, for which the sheet gives it no box. Whether the strip is drawn

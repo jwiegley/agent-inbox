@@ -38,21 +38,36 @@ export const UNFOLDED_LINES = 12;
 // The lines a folded message shows (S7.2).
 export const FOLDED_LINES = 3;
 
-// `messages` oldest first: by `at`, the time each was made, then by `seq`,
-// then by `message_id`, in a new list. A message that changed took a new seq
-// and keeps its place, by its time. A time that cannot be read comes after
-// every time that can: decodeChatMessage refuses one, so that this only keeps
-// the order one order for a list made by hand.
+// A message with the moment it was made, by which it is placed: a time that
+// cannot be read comes after every time that can. decodeChatMessage refuses
+// one, so that this only keeps the order one order for a list made by hand.
+interface Placed { message: ChatMessage; moment: number }
+
+function placed(message: ChatMessage): Placed {
+  return { message, moment: parseWireTime(message.at) ?? Infinity };
+}
+
+// The one order of a chat's messages, oldest first: by `at`, the time each
+// was made, then by `seq`, then by `message_id`. A message that changed took
+// a new seq and keeps its place, by its time.
+function byPlace(a: Placed, b: Placed): number {
+  if (a.moment !== b.moment) return a.moment < b.moment ? -1 : 1;
+  if (a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;
+  if (a.message.message_id === b.message.message_id) return 0;
+  return a.message.message_id < b.message.message_id ? -1 : 1;
+}
+
+// `messages` oldest first, in that order, in a new list.
 export function ordered(messages: readonly ChatMessage[]): ChatMessage[] {
-  return messages
-    .map((message) => ({ message, moment: parseWireTime(message.at) ?? Infinity }))
-    .sort((a, b) => {
-      if (a.moment !== b.moment) return a.moment < b.moment ? -1 : 1;
-      if (a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;
-      if (a.message.message_id === b.message.message_id) return 0;
-      return a.message.message_id < b.message.message_id ? -1 : 1;
-    })
-    .map((placed) => placed.message);
+  return messages.map(placed).sort(byPlace).map((one) => one.message);
+}
+
+// Whether `a` stands before `b` in that order: the chat's model asks it of
+// the messages it holds against the oldest of a page (model.ts), by the rule
+// its list is ordered by. False of a message and itself, by its place and
+// its id.
+export function placedBefore(a: ChatMessage, b: ChatMessage): boolean {
+  return byPlace(placed(a), placed(b)) < 0;
 }
 
 // The lines of `text`, counted at LF, the line ending of every text hera serves (C0.4); 0 for none.

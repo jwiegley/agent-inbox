@@ -19,23 +19,29 @@
 // - next: the same, and under them Next.
 // - needsPane: the chat takes no text. In the composer's place stand the
 //   line, the reason under `Answer in the pane`, the Pane button where the
-//   chat's session has a pane, Not a question where hera takes that mark
-//   (core/chat/bottom.ts), and the leaving.
+//   view says the bottom offers it (`offersPane`: a session asks the chat)
+//   and the screen has the way to open it, Not a question where hera takes
+//   that mark (core/chat/bottom.ts), and the leaving. The button's coming
+//   and going is the view's word, so that it is a move of the bottom, which
+//   the model judges by that same word.
 //
 // The line under the composer is the model's own, about the last send or
 // the connection. It is always there, in the room of one line (chat.css),
 // so that neither the composer nor Send moves when it comes or goes, and a
-// reader's software hears what comes.
+// reader's software hears what comes. It is also where a chat that is not
+// listed says so (the design, 7.3): the one place, since the list above
+// repeats no line of the model's.
 //
 // The controls that start a write wait where core says so, and are drawn
 // waiting: the leaving, Not a question and Next while the bottom's controls
 // wait (`view.waits`); the chat's own chips where core says they do
 // (`chipsWait` of core/chat/replies.ts: then too, while a send of the
-// bottom's is under way, and through the hold of John's message); Send only
-// while such a send is, and while the view says that Send itself waits
-// (`view.sendWaits`: the model has just joined a text to one the composer
-// held). John's own replies take no tap where core's own rule says so (the
-// same file).
+// bottom's is under way, through the hold of John's message, and while one
+// waits in the outbox); Send only while such a send is, and while the view
+// says that Send itself waits (`view.sendWaits`: the model has just joined
+// a text to one the composer held, or this screen's first drawing of the
+// chat armed Send by text John did not type in it). John's own replies take
+// no tap where core's own rule says so (the same file).
 //
 // The bottom's root says that it is the chat's bottom (`data-part`, read by
 // part.ts): a press or the focus on anything in it, while John writes, does
@@ -77,7 +83,7 @@ export interface ChatBottomProps {
   onLeave: () => void;
   onNext: () => void;
   onNotAQuestion: () => void;
-  // Opens the pane of the chat's session; null for a chat with no pane session.
+  // Opens the pane of the chat's session; null for a chat with no pane session. Whether the bottom offers it is the view's.
   onPane: (() => void) | null;
 }
 
@@ -107,7 +113,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
             <p data-testid="chat-reason">{bottom.reason}</p>
           </div>
           <div class="chat-acts">
-            {props.onPane !== null && <Button variants={["primary"]} icon="pane" testid="chat-bottom-pane" onClick={props.onPane}>{L.pane}</Button>}
+            {view.offersPane && props.onPane !== null && <Button variants={["primary"]} icon="pane" testid="chat-bottom-pane" onClick={props.onPane}>{L.pane}</Button>}
             {offersNotAQuestion(view) && <Button variants={["quiet"]} testid="chat-noise" busy={view.waits} onClick={props.onNotAQuestion}>{L.notAQuestionAction}</Button>}
             <Leave view={view} onLeave={props.onLeave} />
           </div>

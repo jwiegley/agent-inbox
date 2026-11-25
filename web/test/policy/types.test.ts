@@ -19,7 +19,7 @@
 //   W3's Review Focus 2). A message's body and a Send again's are no body
 //   without `shown_message_id`, and undefined is no null there; each line
 //   that must not compile stands under one of its type that does.
-// - tap.typetest.ts, 15: aTapIsNoArgumentAnyoneElseCanMake (7.7 point 2; W3's
+// - tap.typetest.ts, 17: aTapIsNoArgumentAnyoneElseCanMake (7.7 point 2; W3's
 //   Review Focus 1). What a send names is a ShownAtTap, which the record of
 //   what the chat's list drew alone makes: an id read from anywhere, an
 //   object that only looks like a tap and a copy of one are none. Above the
@@ -28,6 +28,9 @@
 //   one for later, ChatModel's send, sendQuickReply and resend and
 //   Outbox.enqueueMessage, each three under the same call with the tap
 //   itself: three for the type and three for each of the four functions.
+//   And two for the chat a tap names (W7's Task 22): an object with a chat
+//   and a message's id is no tap, and the chat of a tap is not written;
+//   above them stands the line that reads it, which compiles.
 // - linkTarget.typetest.ts, 2: anObjectLiteralIsNoLinkTarget (P3; W7's Task
 //   15, M18). Where an anchor goes is a LinkTarget, which the link rule
 //   makes (links.ts): an object literal that only looks like one is none,
@@ -48,7 +51,7 @@ describe("what must not compile", () => {
     expect(done.status).toBe(0);
     expect(readText("test/types/shown.typetest.ts").split("@ts-expect-error").length - 1).toBe(21);
     expect(readText("test/types/messageBody.typetest.ts").split("@ts-expect-error").length - 1).toBe(3);
-    expect(readText("test/types/tap.typetest.ts").split("@ts-expect-error").length - 1).toBe(15);
+    expect(readText("test/types/tap.typetest.ts").split("@ts-expect-error").length - 1).toBe(17);
     expect(readText("test/types/linkTarget.typetest.ts").split("@ts-expect-error").length - 1).toBe(2);
   }, 180000);
 });

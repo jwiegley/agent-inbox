@@ -48,6 +48,20 @@
 //   the composer held, a text that came back before what John had typed (the
 //   fix wave's W7): where a test sends straight after such a join, it moves
 //   the clock on first.
+// - Send also waits a settle time where a screen's first drawing of the chat
+//   arms it by text John did not type in that drawing: a stored draft or a
+//   text the flow kept that a load put into an empty composer, a text handed
+//   into an empty composer within the settle time of the first drawing, and
+//   what a kept model's composer holds as another screen takes it (W7's Task
+//   22). A test's clock stands still unless the test moves it, so where a
+//   test hands a text back straight after it opens a chat, it first lets the
+//   first drawing have its time; and where a chat opens or is read again
+//   onto a stored draft and the test then sends, it moves the clock on first.
+// - A page asked as the chat anew keeps the earlier pages it does not
+//   contradict (W7's Task 22): the fix wave's cases that told such a page
+//   from one that only joins by the earlier page's going tell it now by what
+//   the page contradicts, a message from its oldest on that hera lists no
+//   longer.
 // - The connection's line is the session's to compose (D13), and is stubbed.
 // - John's own edit of the composer is `typed`, where the Swift sets `draft`.
 // - A text that stays with John after a send that may have reached hera, and
@@ -60,10 +74,11 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DrawnList } from "../../../src/core/chat/drawn";
 import type { ShownAtTap } from "../../../src/core/chat/drawn";
-import { entryId } from "../../../src/core/chat/entries";
+import { entryId, showsAHold } from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import { ChatModel, LONGEST_TEXT } from "../../../src/core/chat/model";
 import type { ChatDeps, ChatView } from "../../../src/core/chat/model";
+import { chipsWait, ownReplies } from "../../../src/core/chat/replies";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import type { FlowDeps } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
@@ -79,6 +94,7 @@ import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { ChatInfo, Item, Marks } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonValue } from "../../../src/core/wire/json";
+import { formatWireTime } from "../../../src/core/wire/time";
 import { handover, messagesOf, rawMessagesOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
@@ -256,14 +272,14 @@ function listedMessage(of: ChatModel, id: string): ChatMessage | null {
 // the view's entries, and whether the chat was listed, and the value a tap
 // takes of it; null for a chat that is not listed.
 function tap(of: ChatModel): ShownAtTap | null {
-  const drawn = new DrawnList();
+  const drawn = new DrawnList(view(of).id);
   drawn.commit(view(of).entries, view(of).listed);
   return drawn.takeAtTap();
 }
 
 // A record that drew what `of` shows now.
 function drawnOf(of: ChatModel): DrawnList {
-  const drawn = new DrawnList();
+  const drawn = new DrawnList(view(of).id);
   drawn.commit(view(of).entries, view(of).listed);
   return drawn;
 }
@@ -549,6 +565,7 @@ describe("the plan's own cases", () => {
   // The pre-flight's D3 (1): a text that came back out of the outbox goes again under its id, with the new tap's value; an edited one under a new id.
   it("aTextThatCameBackUnderItsIdGoesAgainUnderItWithTheNewTapsValue", async () => {
     const model = await open(item("chat-handover"), rawMessagesOf(CHAT).slice(0, 2));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.takeBack("Migrate tonight.", NOT_SENT, A);
     incoming(model, handover[3]!);
     f.on("POST", POST, refuses(422, "use_answer_bar", "Use the answer bar."));
@@ -706,6 +723,7 @@ describe("the plan's own cases", () => {
   it("aChatThatTurnsPositronTakesBackNoMessageThatHadLeftTheOutbox", async () => {
     offline = true;
     const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.typed("came back");
     await model.send(tap(model));
     expect((await outbox.all()).map((entry) => entry.id)).toEqual([M]);
@@ -963,6 +981,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   // W1: an id that went out before may be bound at hera: its text sent again while offline is entered marked too.
   it("aKeptTextSentAgainOfflineIsEnteredAsTried", async () => {
     const talk = await open(item("chat-discussion"), [message("m-999", 999)]);
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     talk.takeBack("Keep it greppable.", NOT_SENT, A);
     offline = true;
     await talk.send(tap(talk));
@@ -1123,6 +1142,44 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect(view(model).waits).toBe(false);
     await model.sendQuickReply("Yes", tap(model));
     expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "Yes"]);
+  });
+
+  // W7's Task 22 (the parity plan's Review Focus 1): a word that waits in the outbox shows no hold, and the line reads
+  // Queued. From the outbox's keeping of it until hera lists the message, no chip sends another, hera's or John's own:
+  // hera would take the second as readily as the first once it answers.
+  it("aChipTappedWhileItsFirstWordWaitsInTheOutboxSendsNoSecond", async () => {
+    nextIds = [M, A];
+    const chat = item("chat-discussion");
+    const model = await open(chat, [asks()]);
+    await settled();
+    expect([view(model).queued, chipsWait(view(model), false)]).toEqual([false, false]);
+    offline = true;
+    await model.sendQuickReply("Yes", tap(model));
+    const waiting = async (): Promise<unknown[]> => (await outbox.all()).map((entry) => [entry.id, entry.text]);
+    expect([view(model).line, view(model).queued, await waiting()]).toEqual([QUEUED, true, [[M, "Yes"]]]);
+    // The bottom's wait is over, the chips stand, and the list shows no hold: the word waits in the outbox still.
+    await settled();
+    expect([view(model).waits, view(model).quickReplies, showsAHold(view(model).entries)]).toEqual([false, chat.chat!.quick_replies, false]);
+    expect([chipsWait(view(model), false), ownReplies({ ...view(model), quickReplies: [] }, false, ["Go ahead"], false)])
+      .toEqual([true, { words: ["Go ahead"], disabled: true }]);
+    await model.sendQuickReply("Yes", tap(model));
+    await model.sendQuickReply("No", tap(model));
+    expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
+    // A reading of the outbox that shows the word there changes nothing of it.
+    await ticks(flow);
+    await model.sendQuickReply("Yes", tap(model));
+    expect([await waiting(), view(model).queued, view(model).line]).toEqual([[[M, "Yes"]], true, QUEUED]);
+    // hera answers, and this window's flush sends the word: hera lists it, sent on. It is queued no longer, and a chip sends again.
+    offline = false;
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK, { message_id: M }), accepted(G, TALK)));
+    f.on("GET", TALK_POST, page([asks(), sentOn(M, 5, "Yes")]));
+    await flow.flush();
+    await ticks(flow);
+    expect([posts().length, await waiting(), view(model).queued, ids(model)]).toEqual([1, [], false, ["m-2004", M]]);
+    await settled();
+    expect(chipsWait(view(model), false)).toBe(false);
+    await model.sendQuickReply("No", tap(model));
+    expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "No"]);
   });
 
   // W4: a second window is a supported daily mode (the design, 7.8), and both tick and flush: which of them gets the lock
@@ -1332,6 +1389,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settle();
     expect(await held(model)).toEqual(["Keep it greppable.", null, "Keep it greppable."]);
     f.on("POST", TALK_POST, accepted(G, TALK));
+    await settled();                                                  // Send has waited out the first drawing (W7's Task 22)
     await model.send(tap(model));
     expect([sentBodies().map((body) => body.message_id), view(model).draft]).toEqual([[M, A], ""]);
   });
@@ -1364,6 +1422,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   // hera lists its message as undone, as before: the pair goes, and the words stay.
   it("aTextHandedBackKeepsItsLineThoughHeraListsItsMessageAsUndone", async () => {
     const model = await open(item("chat-discussion"), []);
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.takeBack("Keep it greppable.", NOT_SENT, M);
     incoming(model, undone("Keep it greppable."));
     expect([view(model).draft, view(model).line, ids(model)]).toEqual(["Keep it greppable.", NOT_SENT, []]);
@@ -1476,6 +1535,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await settle();
     expect([await held(model), written.mock.calls]).toEqual([["Keep it greppable.", NOT_SENT, "Keep it greppable."], []]);
     f.on("POST", TALK_POST, accepted(H, TALK));
+    await settled();                                                  // Send has waited out the first drawing (W7's Task 22)
     await model.send(tap(model));
     expect([posts().length, sentBody(-1).message_id, view(model).draft]).toEqual([1, M, ""]);
   });
@@ -1601,6 +1661,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   // them again while hera is not heard. The page that comes after that judges no departure of a message that waits.
   it("aMessageQueuedAgainUnderItsIdIsJudgedByNoEarlierDeparture", async () => {
     const model = await queuedAndRead();
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     f.on("GET", TALK_POST, { fail: true });
     await outbox.remove(M);
     await ticks(flow);
@@ -1623,6 +1684,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     const slow = new Slow(db, DEVICE), slowFlow = await flowOver({ outbox: slow });
     offline = true;
     const model = await open(item("chat-discussion"), [], depsOver(slowFlow, slow));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.typed("Keep it greppable.");
     await model.send(tap(model));
     expect([...slowFlow.waitingMessages.get()]).toEqual([M]);
@@ -1656,6 +1718,10 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
   // hera takes at the next flush, this window's own, and lists from then on: the flush reads the outbox again, and that
   // reading shows the departure.
   const LISTED_AFTER = [message("m-2", 2), message("m-3", 3), taken("Keep it greppable.")];
+  // The same once hera lists m-3 no longer: a page asked as the chat anew is the chat from its oldest message on, and m-3
+  // goes under it; a page that only joins leaves m-3 where it stood. Either way the earlier page, m-1, stays, and `more`
+  // with it (W7's Task 22, which turned what these cases told the two pages apart by).
+  const LISTED_ANEW = [message("m-2", 2), taken("Keep it greppable.")];
   async function readBackAndQueued(): Promise<ChatModel> {
     f.on("GET", TALK_POST, (request) => (request.query.includes("before=") ? page([message("m-1", 1)], false) : page(LISTED_AFTER.slice(0, 2), true)));
     const model = await open(item("chat-discussion"), null);
@@ -1678,17 +1744,18 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     await ticks(flow);
     // One page was asked, and it joined: the earlier page's message stands, `more` is as it was, and the message is listed once.
     expect([posts().length, gets() - before, ids(model), view(model).more]).toEqual([1, 1, ["m-1", "m-2", "m-3", M], false]);
-    // A page asked for any other reason is the chat anew, as before.
+    // A page asked for any other reason is the chat anew: from its oldest message on the chat is the page, and the earlier page stays under it.
+    f.on("GET", TALK_POST, page(LISTED_ANEW, true));
     model.changed({ messages: [], resynced: true, unread: false });
     await settle();
-    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-2", "m-3", M], true]);
+    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-1", "m-2", M], false]);
   });
 
   // E6: a page asked for another reason while the judging page is on its way is asked anew, and is the chat: the judging
-  // page joins, and the page after it replaces.
+  // page joins, which leaves m-3, and the page after it is the chat from its oldest message on, under which m-3 goes.
   it("aPageAskedAnewWhileAJudgingPageIsOnItsWayReplacesTheList", async () => {
     const model = await readBackAndQueued();
-    const pages = gate("GET", TALK_POST, page(LISTED_AFTER, true));
+    const pages = gate("GET", TALK_POST, page(LISTED_ANEW, true));
     const before = gets();
     await flow.flush();
     await ticks(flow);
@@ -1696,12 +1763,12 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     model.changed({ messages: [], resynced: true, unread: false });
     pages.open();
     await settle();
-    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-2", "m-3", M], true]);
+    expect([gets() - before, ids(model), view(model).more]).toEqual([2, ["m-1", "m-2", M], false]);
   });
 
   // E6: a fetch that failed runs again once hera is heard, as what it was asked for: the judging page that did not come
-  // joins when it comes, and a page asked anew that did not come replaces. hera is heard by a change of the stream that
-  // names another chat, and by one that names this chat and brings nothing.
+  // joins when it comes, and a page asked anew that did not come is the chat from its oldest message on. hera is heard by
+  // a change of the stream that names another chat, and by one that names this chat and brings nothing.
   for (const [how, heard] of [["heardHera", (model: ChatModel) => model.heardHera()], ["changed", (model: ChatModel) => model.changed(NOTHING)]] as const) {
     it("aJudgingPageThatDidNotComeJoinsWhenItIsReadAgain (" + how + ")", async () => {
       const model = await readBackAndQueued();
@@ -1710,7 +1777,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
       await flow.flush();
       await ticks(flow);
       expect([gets() - before, ids(model), view(model).line]).toEqual([1, ["m-1", "m-2", "m-3"], OFFLINE]);
-      f.on("GET", TALK_POST, page(LISTED_AFTER, true));
+      f.on("GET", TALK_POST, page(LISTED_ANEW, true));
       heard(model);
       await settle();
       expect([gets() - before, ids(model), view(model).more, view(model).line]).toEqual([2, ["m-1", "m-2", "m-3", M], false, null]);
@@ -1723,10 +1790,10 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
       model.changed({ messages: [], resynced: true, unread: false });
       await settle();
       expect([gets() - before, ids(model), view(model).line]).toEqual([1, ["m-1", "m-2", "m-3"], OFFLINE]);
-      f.on("GET", TALK_POST, page(LISTED_AFTER.slice(0, 2), true));
+      f.on("GET", TALK_POST, page(LISTED_ANEW.slice(0, 1), true));
       heard(model);
       await settle();
-      expect([gets() - before, ids(model), view(model).more, view(model).line]).toEqual([2, ["m-2", "m-3"], true, QUEUED]);
+      expect([gets() - before, ids(model), view(model).more, view(model).line]).toEqual([2, ["m-1", "m-2"], false, QUEUED]);
     });
   }
 
@@ -2144,6 +2211,7 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     nextIds = [A];
     const channel = new TestChannel(), tab = channel.port();
     const model = await open(item("chat-discussion"), [], depsOver(await flowOver({ channel: channel.port() }), outbox));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.takeBack("Keep it greppable.", NOT_SENT, M);
     await settle();
     const others: JsonValue[] = [null, "undone", ["undone", TALK, M], { t: "settings" }, { t: "undone" }, { t: "undone", chat: TALK },
@@ -2366,6 +2434,132 @@ describe("the fix wave's cases: what moves the chat's bottom", () => {
     await model.send(tap(model));
     expect(posts()).toHaveLength(1);
   });
+
+  // W7's Task 22: Send armed at a chat's first drawing by text John did not type in that drawing. A chat that opens on
+  // a stored draft shows Send where a moment ago another screen stood, over words he has not read there: the second tap
+  // of a double tap on the chat's row would send them. Send takes no press for a settle time from the moment the text
+  // stands in the composer, and the view says so.
+  it("sendTakesNoPressForItsSettleTimeInAChatThatOpensOnAStoredDraft", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await drafts.set(CHAT, "Skip them and migrate.", { positron: false });
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    expect(view(model)).toMatchObject({ draft: "Skip them and migrate.", bottom: { type: "send" }, sendWaits: true });
+    await model.send(tap(model));
+    expect(await model.sendThenNext(tap(model))).toBe(false);
+    expect(posts(), "neither Send nor its chord takes a press inside the wait").toHaveLength(0);
+    await clock.advance(SETTLE_MS - 1);
+    await model.send(tap(model));
+    expect([posts().length, view(model).sendWaits]).toEqual([0, true]);
+    // The time is over by itself: the view says so, and Send sends the draft, once.
+    await clock.advance(1);
+    expect(view(model).sendWaits).toBe(false);
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text, view(model).draft]).toEqual([1, "Skip them and migrate.", ""]);
+  });
+
+  // His own key makes the words his in this drawing: his hands are on the keys, and Send takes a press at once. A
+  // text the model joins to his own is another matter, and that wait his typing does not end (W7 of the fix wave).
+  it("andTakesOneAtOnceAfterJohnTypes", async () => {
+    nextIds = [M, B];
+    f.on("POST", POST, inTurn({ status: 202, json: ACCEPTED }, accepted(G, CHAT)));
+    await drafts.set(CHAT, "Skip them and migrate.", { positron: false });
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    expect(view(model)).toMatchObject({ draft: "Skip them and migrate.", sendWaits: true });
+    model.typed("Skip them and migrate. Now.");
+    expect(view(model)).toMatchObject({ draft: "Skip them and migrate. Now.", bottom: { type: "send" }, sendWaits: false });
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text]).toEqual([1, "Skip them and migrate. Now."]);
+    // A text that comes back before what he typed is joined to it by the model: Send waits, and a key of his ends nothing of that.
+    await settled();
+    model.typed("And then");
+    model.takeBack("came back", NOT_SENT, A);
+    expect(view(model)).toMatchObject({ draft: "came back\nAnd then", sendWaits: true });
+    model.typed("came back\nAnd then stop");
+    expect(view(model).sendWaits).toBe(true);
+    await model.send(tap(model));
+    expect(posts()).toHaveLength(1);
+    await settled();
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text]).toEqual([2, "came back\nAnd then stop"]);
+  });
+
+  // The same at a first drawing that a text handed back arms: a message whose send was lost waited in the outbox for
+  // its chat's composer, and the chat's next opening takes it, under `Not sent \u00B7 Send`.
+  it("sendTakesNoPressForItsSettleTimeInAChatThatOpensOnATextHandedBack", async () => {
+    f.on("POST", TALK_POST, { fail: true });
+    const talk = await open(item("chat-discussion"), [message("m-999", 999)]);
+    talk.typed("Keep it greppable.");
+    await talk.send(tap(talk));
+    talk.close();
+    await clock.advance(601_000);
+    await flow.moveExpiredMessages(clock.now());
+    await settle();
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    const again = await open(item("chat-discussion"), [message("m-999", 999)]);
+    await settle();
+    expect(view(again)).toMatchObject({ draft: "Keep it greppable.", line: NOT_SENT, bottom: { type: "send" }, sendWaits: true });
+    await again.send(tap(again));
+    expect(posts(), "the lost send and nothing after it").toHaveLength(1);
+    await settled();
+    expect(view(again).sendWaits).toBe(false);
+    await again.send(tap(again));
+    expect([posts().length, sentBody(-1).message_id]).toEqual([2, M]);
+  });
+
+  // And at the first drawing of a screen that takes a model the session kept, with the words its composer holds: they
+  // were typed in an earlier drawing, or came back while no screen drew the model. A kept model whose composer is empty
+  // arms nothing, and holds nothing of Send.
+  it("sendTakesNoPressForItsSettleTimeWhenAnotherScreenTakesAModelThatHoldsText", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    model.undrawn();
+    model.drawnAnew();
+    expect(view(model)).toMatchObject({ draft: "", waits: true, sendWaits: false });
+    await settled();
+    model.typed("half a thought");
+    expect(view(model)).toMatchObject({ bottom: { type: "send" }, sendWaits: false });
+    model.undrawn();
+    await clock.advance(5000);
+    model.drawnAnew();
+    expect(view(model)).toMatchObject({ draft: "half a thought", bottom: { type: "send" }, waits: true, sendWaits: true });
+    await model.send(tap(model));
+    expect(posts()).toHaveLength(0);
+    await settled();
+    expect(view(model)).toMatchObject({ waits: false, sendWaits: false });
+    await model.send(tap(model));
+    expect([posts().length, sentBody(-1).text]).toEqual([1, "half a thought"]);
+  });
+
+  // W7's Task 22 (the fix wave's m25, first half): under a chat that takes no text the bottom offers Pane where a
+  // session asks the chat, before Not a question and the leaving, which stand further along for it. Its coming and its
+  // going follow the item's asker, and each is a move of the bottom: the writes there wait their time.
+  it("thePaneButtonsComingIsAMoveOfTheBottom", async () => {
+    f.on("POST", "/v1/chats/" + CHAT + "/done", accepted(G, CHAT, { op: "done" }));
+    const asked = withMarks(item("chat-handover"), { needs_pane: "Chat with this session in the pane for now." });
+    expect(asked.asker.session_id).not.toBeNull();
+    const unasked: Item = { ...asked, asker: { ...asked.asker, session_id: null } };
+    const model = await open(unasked, rawMessagesOf(CHAT));
+    await settled();
+    expect(view(model)).toMatchObject({ bottom: { type: "needsPane" }, offersPane: false, waits: false });
+    await clock.advance(1000);
+    snapshots.set(CHAT, { ...asked, rev: asked.rev + 1 });
+    model.changed(NOTHING);
+    expect(view(model)).toMatchObject({ bottom: { type: "needsPane" }, offersPane: true, waits: true });
+    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    await model.leave();
+    expect(posts(), "the leaving inside the wait writes nothing").toHaveLength(0);
+    await settled();
+    expect(view(model).waits).toBe(false);
+    // Its going is such a move too.
+    snapshots.set(CHAT, { ...unasked, rev: asked.rev + 2 });
+    model.changed(NOTHING);
+    expect(view(model)).toMatchObject({ offersPane: false, waits: true });
+    expect(model.still.until).toBe(clock.now() + SETTLE_MS);
+    // A chat that takes text has its composer there, and offers no Pane in its bottom, whoever asks it.
+    const talking = await open(item("chat-discussion"), rawMessagesOf(TALK));
+    expect([item("chat-discussion").asker.session_id === null, view(talking).bottom.type, view(talking).offersPane]).toEqual([false, "doneForNow", false]);
+  });
 });
 
 // The residual round's E10: three clauses of the fix wave's W13 and W14 that could be taken out with every test green. Each
@@ -2484,6 +2678,171 @@ describe("the fix wave's cases: a Positron chat's model at its close and at a pu
     await flow.putTextBack("After the close.", CHAT, null, true);
     await settle();
     expect([view(personal).draft, await drafts.get(CHAT)]).toEqual(["Keep it greppable.", "After the close.\nKeep it greppable."]);
+  });
+});
+
+// W7's Task 22, the parity pass: what a tap names, and what a page asked anew keeps.
+describe("the parity pass's cases: a tap names its chat, and a refetch keeps the earlier pages", () => {
+  const gets = (): number => f.requests.filter((request) => request.method === "GET").length;
+
+  // The fix wave's m18 (a): the record of what a chat's list drew names its chat, and so does the tap taken of it. A send,
+  // a chip's word and a Send again that are handed the tap of another chat's record send nothing, keep nothing and say
+  // nothing: the tap is no press on this chat. That the screen hands a model its own chat's record is then no longer
+  // all that stands between a message and a question John did not read.
+  it("aTapOfAnotherChatSendsNothing", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    f.on("POST", POST + "/" + JOHNS + "/resend", accepted(G, CHAT));
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    const other = await open(item("chat-discussion"), rawMessagesOf(TALK));
+    await settled();
+    const foreign = tap(other)!, own = tap(model)!;
+    expect([foreign.chat, own.chat, own.shown_message_id]).toEqual([TALK, CHAT, "m-2004"]);
+    model.typed("Skip them and migrate.");
+    await model.send(foreign);
+    expect(await model.sendThenNext(foreign)).toBe(false);
+    await model.resend(JOHNS, foreign);
+    model.typed("");
+    await model.sendQuickReply("Yes", foreign);
+    model.typed("Skip them and migrate.");
+    expect([posts().length, await outbox.all(), view(model).draft, view(model).line, view(model).bottom, flow.strip.get()])
+      .toEqual([0, [], "Skip them and migrate.", null, { type: "send" }, null]);
+    // Offline nothing of it is kept for later either.
+    offline = true;
+    await model.send(foreign);
+    expect([await outbox.all(), view(model).line]).toEqual([[], null]);
+    offline = false;
+    // The chat's own tap sends, and names what its own list drew.
+    await model.send(own);
+    expect([posts().length, sentBody(-1).text, sentBody(-1).shown_message_id]).toEqual([1, "Skip them and migrate.", "m-2004"]);
+    await model.resend(JOHNS, own);
+    expect(posts().map((request) => request.path)).toEqual([POST, POST + "/" + JOHNS + "/resend"]);
+  });
+
+  // The Swift tests' chat grown long: `count` messages of the agent's, m-1 to m-count, a second apart, oldest first.
+  const long = (count: number): ChatMessage[] =>
+    Array.from({ length: count }, (_, at) => message("m-" + (at + 1), at + 1, { at: formatWireTime(T0 - 3_600_000 + at * 1000) }));
+  // The ids m-from to m-to, in the list's order.
+  const names = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, at) => "m-" + (from + at));
+  // hera lists `listed()`, a page at a time as C3.2 has it: the newest 200, or the newest 200 of those placed before the
+  // message whose seq is asked, newest first, and whether older ones remain.
+  function serves(listed: () => readonly ChatMessage[]): void {
+    f.on("GET", TALK_POST, (request) => {
+      const before = new URLSearchParams(request.query).get("before");
+      const placed = before === null ? listed() : listed().filter((one) => one.seq < Number(before));
+      return page(placed.slice(-200).reverse(), placed.length > 200);
+    });
+  }
+  const resynced = (model: ChatModel, ...messages: ChatMessage[]): void => model.changed({ messages, resynced: true, unread: false });
+
+  // A page asked as the chat anew is the chat from its oldest message on. The pages John read back to, older than that
+  // message, stay, and `more` stays as it was: before, each resync and each withheld message cost him every page but
+  // the newest (the fix wave's parked `a refetch replaces the chat's list, earlier pages included`).
+  it("aRefetchKeepsTheEarlierPagesOfAPersonalChat", async () => {
+    let listed = long(450);
+    serves(() => listed);
+    const model = await open(item("chat-discussion"), null);
+    await model.loadEarlier();
+    expect([ids(model), view(model).more]).toEqual([names(51, 450), true]);
+    // A resync, after which hera lists one message more: one page is asked, m-252 to m-451, and the earlier page stays.
+    listed = long(451);
+    const before = gets();
+    resynced(model);
+    await settle();
+    expect([gets() - before, ids(model), view(model).more]).toEqual([1, names(51, 451), true]);
+    // Read back to the chat's first message, `more` is false, and stays so under a page that says older ones remain.
+    await model.loadEarlier();
+    expect([ids(model), view(model).more]).toEqual([names(1, 451), false]);
+    listed = long(452);
+    resynced(model);
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(1, 452), false]);
+    // A withheld message, which a personal chat never keeps, asks for the page anew too.
+    listed = long(453);
+    incoming(model, withheld(listed.at(-1)!));
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(1, 453), false]);
+    // What the page contradicts goes: from its oldest message on the chat is the page, and hera lists m-400 no longer.
+    listed = long(454).filter((one) => one.message_id !== "m-400");
+    resynced(model);
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(1, 454).filter((id) => id !== "m-400"), false]);
+    // A page that does not reach what the chat held is the chat by itself: 300 messages came while the stream was away,
+    // and those between are in no page the chat has. The newest of them, which the resync itself brings, joins the
+    // list before the page comes, and is no proof that the page reaches.
+    listed = long(754);
+    resynced(model, listed.at(-1)!);
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(555, 754), true]);
+    // And a page that says no older message remains is the whole chat: what was held before its oldest is hera's no longer.
+    await model.loadEarlier();
+    expect([ids(model), view(model).more]).toEqual([names(355, 754), true]);
+    listed = long(754).slice(-150);
+    resynced(model);
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(605, 754), false]);
+  });
+
+  // A resync told while a page is on its way: that page was asked before the resync, and says nothing of what was
+  // missed. It is the chat anew as it was asked, and the resync's note stands for the page asked after it: the newest
+  // message the chat held at the resync, and not the message the resync brought, which joined the list meanwhile.
+  it("aResyncToldWhileAPageIsOnItsWayIsJudgedWithThePageAskedAfterIt", async () => {
+    let listed = long(450);
+    serves(() => listed);
+    const model = await open(item("chat-discussion"), null);
+    await model.loadEarlier();
+    expect([ids(model), view(model).more]).toEqual([names(51, 450), true]);
+    // A page is asked anew, for a withheld message, and held on its way: hera answers it with the 451 it lists by then.
+    let release: () => void = () => {};
+    const waited = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = page(long(451).slice(-200).reverse(), true);
+    let asked = 0;
+    f.on("GET", TALK_POST, (request) => {
+      asked += 1;
+      if (asked === 1) return waited.then(() => first);
+      const placed = request.query.includes("before=") ? [] : listed;
+      return page(placed.slice(-200).reverse(), placed.length > 200);
+    });
+    incoming(model, withheld(long(451).at(-1)!));
+    await settle();
+    expect(asked).toBe(1);
+    // The stream was away meanwhile: a resync, which brings the newest of 303 messages more.
+    listed = long(754);
+    resynced(model, listed.at(-1)!);
+    release();
+    await settle();
+    expect([asked, ids(model), view(model).more]).toEqual([2, names(555, 754), true]);
+  });
+
+  // A Positron chat's messages are held in memory alone, and only while the page may show Positron text (C1.6). The
+  // earlier pages stay under a page asked anew while the model holds their text, and no longer: a copy the stream has
+  // told a newer `rev` of, which the page does not bring, is hera's no longer, and a purge takes them all.
+  it("aRefetchOfAPositronChatKeepsOnlyWhatItStillHolds", async () => {
+    let listed = long(450);
+    serves(() => listed);
+    const model = await open(item("chat-discussion", { positron: true }), null);
+    await model.loadEarlier();
+    expect([view(model).positron, ids(model), view(model).more]).toEqual([true, names(51, 450), true]);
+    // The session's next message comes withheld, as the stream brings a Positron chat's: the chat is fetched anew, and the earlier page stays.
+    listed = long(451);
+    incoming(model, withheld(listed.at(-1)!));
+    await settle();
+    expect([ids(model), view(model).more, listedMessage(model, "m-451")?.text]).toEqual([names(51, 451), true, "text"]);
+    // A newer `rev` of a message of the earlier page, which the newest page does not list: the copy held is not what
+    // hera holds, and nothing earlier is kept under it. The page is the chat, and `more` the page's.
+    listed = listed.map((one) => (one.message_id === "m-60" ? { ...one, rev: 2, text: "said again" } : one));
+    incoming(model, withheld(listed[59]!));
+    await settle();
+    expect([ids(model), view(model).more]).toEqual([names(252, 451), true]);
+    // Read back again, the earlier page is hera's newest copy of it; and a purge takes every page.
+    await model.loadEarlier();
+    expect([ids(model), listedMessage(model, "m-60")?.text]).toEqual([names(52, 451), "said again"]);
+    model.forgetPositronText();
+    expect([view(model).listed, ids(model), view(model).more]).toEqual([false, [], false]);
+    listed = long(452);
+    await model.load();
+    expect([view(model).listed, ids(model), view(model).more]).toEqual([true, names(253, 452), true]);
   });
 });
 
@@ -2792,6 +3151,7 @@ describe("ChatModelContractTests.swift", () => {
     // draft, the text that comes back goes before them.
     const again = await open(item("chat-discussion"));
     expect([view(again).draft, view(again).bottom]).toEqual(["Append speed most.", { type: "send" }]);
+    await settled();                                                  // Send has waited out the first drawing (W7's Task 22)
     await again.send(tap(again));
     again.typed("And keep it greppable.");
     await settle();
@@ -2867,6 +3227,7 @@ describe("ChatModelContractTests.swift", () => {
   it("aMessageRefusedAtTheFlushComesBackToItsOpenChat", async () => {
     offline = true;
     const model = await open(item("chat-discussion"));
+    await settled();                                                  // the first drawing has had its time (W7's Task 22)
     model.typed("Keep it greppable.");
     await model.send(tap(model));
     expect([view(model).line, view(model).draft, posts().length]).toEqual([QUEUED, "", 0]);

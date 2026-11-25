@@ -19,7 +19,7 @@ import { ItemCopies } from "../../src/core/item/copies";
 import { shownScreen } from "../../src/core/item/itemScreen";
 import { NO_MARKS } from "../../src/core/stream/local";
 import type { ChatMessage } from "../../src/core/wire/events";
-import { decodeItem } from "../../src/core/wire/item";
+import { decodeItem, withheldForm } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { ChatBar } from "../../src/ui/chat/ChatBar";
@@ -36,10 +36,11 @@ import { ListRegion } from "../../src/ui/chat/MessageList";
 import type { ListRegionProps } from "../../src/ui/chat/MessageList";
 import { PinnedQuestions } from "../../src/ui/chat/PinnedQuestions";
 import type { PinnedHands } from "../../src/ui/chat/PinnedQuestions";
-import { handover, messagesOf } from "../support/chat";
+import { handover, messagesOf, rawMessagesOf } from "../support/chat";
 import { T0 } from "../support/keys";
 import { fixture, listFiles, readText } from "../support/node";
 import { drawnInOrder } from "../support/parsed";
+import { bench, live, page as syncPage, wholeOf } from "../support/session";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
@@ -360,7 +361,7 @@ describe("the chat's list", () => {
   // The region, drawn for the handover chat's four, nothing opened and no control, unless `over` says otherwise.
   function region(over: Partial<ListRegionProps> = {}): { nodes: Node[]; done: string[] } {
     const done: string[] = [];
-    const nodes = expand(ListRegion({ entries: chatEntries(handover, "UTC"), liveLine: null, unloaded: null, name: "archive-migrate", timeZone: "UTC", origin: ORIGIN, atEnd: false,
+    const nodes = expand(ListRegion({ entries: chatEntries(handover, "UTC"), liveLine: null, name: "archive-migrate", timeZone: "UTC", origin: ORIGIN, atEnd: false,
       opened: new Set(), rows: new Map(), waits: false, onShowMore: (id) => done.push("more:" + id), onUndo: () => done.push("undo"), sendAgain: sendAgain(done), ...over }));
     return { nodes, done };
   }
@@ -397,8 +398,8 @@ describe("the chat's list", () => {
     const children = list.children as El[];
     expect(children.slice(0, entries.length).map((el) => el.props["data-message-id"])).toEqual(entries.map((entry) => entryId(entry)));
     expect(children.slice(entries.length).map((el) => [el.props["data-testid"], el.props["data-message-id"]])).toEqual([["live-line", undefined], ["chat-end", undefined]]);
-    const unloaded = region({ entries: [], unloaded: "Offline: opens when hera answers" });
-    expect(all(unloaded.nodes, (el) => el.props["data-message-id"] !== undefined)).toEqual([]);
+    const unlisted = region({ entries: [] });
+    expect(all(unlisted.nodes, (el) => el.props["data-message-id"] !== undefined)).toEqual([]);
   });
 
   it("eachMessageIsHandedItsOwnControlsItsOwnTapAndWhetherJohnOpenedIt", () => {
@@ -420,12 +421,13 @@ describe("the chat's list", () => {
     expect([withId(open.nodes, "show-more"), withId(open.nodes, "message").map((el) => el.props["data-folded"])]).toEqual([[], [undefined, undefined, undefined, undefined, undefined, undefined]]);
   });
 
-  it("aChatThatCouldNotBeOpenedShowsItsOneLineInTheListsPlace", () => {
-    const { nodes } = region({ entries: [], unloaded: "Offline: opens when hera answers" });
-    expect((nodes[0] as El).children.map((el) => (el as El).props["data-testid"])).toEqual(["chat-unloaded", "chat-end"]);
-    const line = byTestId(nodes, "chat-unloaded");
-    expect([line.tag, line.props.class, textOf(line)]).toEqual(["p", "empty", "Offline: opens when hera answers"]);
-    expect(withId(region().nodes, "chat-unloaded")).toEqual([]);
+  // W7's Task 22 turned `aChatThatCouldNotBeOpenedShowsItsOneLineInTheListsPlace`: the list of a chat that is not listed
+  // draws its end and nothing else. The chat's one line stands under its composer (the design, 7.3), and the bottom's
+  // case `theLineOfAChatNotListedShowsOnce` holds that it stands there alone.
+  it("theListOfAChatThatIsNotListedDrawsItsEndAlone", () => {
+    const { nodes } = region({ entries: [] });
+    expect((nodes[0] as El).children.map((el) => (el as El).props["data-testid"])).toEqual(["chat-end"]);
+    expect(textOf(nodes)).toBe("");
   });
 
   // The list's wiring, read from its text and the screen's: the record is
@@ -454,7 +456,8 @@ describe("the chat's list", () => {
     expect(screen).toContain("if (model === null || !listed || seen.current === model) return;\n    seen.current = model;\n    void model.markSeen();");
     // Before the chat has its model the title is the fixed one, and after it the model's, which is never a Positron chat's own.
     expect(screen).toContain("const title = view?.navigationTitle ?? titleBeforeLoading(chat.positron);");
-    for (const made of ["new DrawnList()", "new ChatList(now)", "new ListControls({"]) expect(screen, made).toContain(made);
+    // The record is made for the chat's id, which every tap taken of it names (W7's Task 22): a model sends under no tap of another chat's record.
+    for (const made of ["new DrawnList(id), [session, id]", "new ChatList(now)", "new ListControls({"]) expect(screen, made).toContain(made);
     // What the list's controls offer and whether they wait is asked in the drawing, of core's record, and the list is handed both as the record
     // gave them: its controls are drawn waiting by core's answer and nothing else (the fix wave's m23).
     expect(screen).toContain("const offered = controls.drawn(entries, strip, id);");
@@ -546,8 +549,8 @@ describe("the chat's pinned bottom", () => {
   // A listed chat that takes text, its composer empty, with the keys of `over` in place of its own.
   function viewOf(over: Partial<ChatView> = {}): ChatView {
     return { id: CHAT, title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false, entries: chatEntries(handover, "UTC"),
-      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false,
-      sendWaits: false, ...over };
+      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", queued: false,
+      offersPane: false, waits: false, sendWaits: false, ...over };
   }
 
   // The bottom drawn for `view`, nothing of John's own to reply with and no write under way unless `over` says otherwise, and what its controls were asked to do.
@@ -706,7 +709,7 @@ describe("the chat's pinned bottom", () => {
 
   it("aChatThatTakesNoTextHasItsLineTheReasonThePaneAndItsLeavingInTheComposersPlace", () => {
     const reason = "Chat with this session in the pane for now.";
-    const { nodes, done } = bottom(viewOf({ bottom: { type: "needsPane", reason }, line: "Answer in the pane." }));
+    const { nodes, done } = bottom(viewOf({ bottom: { type: "needsPane", reason }, offersPane: true, line: "Answer in the pane." }));
     expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "done-for-now"]);
     expect(textOf(byTestId(nodes, "chat-line"))).toBe("Answer in the pane.");
     // The reason is the look's quote, in the attention's tone, under its heading.
@@ -719,12 +722,39 @@ describe("the chat's pinned bottom", () => {
     expect(done).toEqual(["pane", "leave"]);
     // A chat by its id is never marked as no question (C3.3): the control is not there.
     expect(withId(nodes, "chat-noise")).toEqual([]);
-    // A chat with no pane session has no Pane button.
-    expect(withId(bottom(viewOf({ bottom: { type: "needsPane", reason } }), { onPane: null }).nodes, "chat-bottom-pane")).toEqual([]);
+    // A chat with no pane session has no Pane button: the model's view says whether the bottom offers Pane, which its
+    // wait is judged by (W7's Task 22), and the screen has the way to open one.
+    expect(withId(bottom(viewOf({ bottom: { type: "needsPane", reason }, offersPane: true }), { onPane: null }).nodes, "chat-bottom-pane")).toEqual([]);
+    expect(withId(bottom(viewOf({ bottom: { type: "needsPane", reason } })).nodes, "chat-bottom-pane")).toEqual([]);
+    expect(readText("src/ui/chat/ChatBottom.tsx")).toContain("{view.offersPane && props.onPane !== null && <Button");
+  });
+
+  // W7's Task 22 (the fix wave's m5): a chat whose messages the page has not listed reads its one line under its
+  // composer (the design, 7.3; C11.7), where the model's line stands for every chat, the connection's or a send's. The
+  // list's place repeats nothing of it, so the line shows once, and no send's line is ever drawn as why the chat does
+  // not open. The screen's two parts are drawn here as the screen draws them, from one view.
+  it("theLineOfAChatNotListedShowsOnce", () => {
+    const line = "Offline: opens when hera answers";
+    const unlisted = [viewOf({ listed: false, entries: [], line }), viewOf({ listed: false, entries: [], line, draft: "Append speed most.", bottom: { type: "send" } }),
+      viewOf({ listed: false, entries: [], line: "Not sent \u00B7 Send", draft: "Append speed most.", bottom: { type: "send" } }),
+      viewOf({ listed: false, entries: [], line, bottom: { type: "needsPane", reason: "Chat with this session in the pane for now." } })];
+    for (const view of unlisted) {
+      const list = expand(ListRegion({ entries: view.entries, liveLine: view.liveLine, name: view.title, timeZone: "UTC", origin: ORIGIN, atEnd: false, opened: new Set(),
+        rows: new Map(), waits: false, onShowMore: () => undefined, onUndo: () => undefined, sendAgain: () => () => undefined }));
+      const under = bottom(view).nodes;
+      expect([ids(list), textOf(list)], view.bottom.type).toEqual([["chat-list", "chat-end"], ""]);
+      expect(textOf(byTestId(under, "chat-line")), view.bottom.type).toBe(view.line);
+      expect((textOf(list) + textOf(under)).split(String(view.line)), view.bottom.type).toHaveLength(2);
+    }
+    // The wiring: the list is handed no line and has no place for one, and the bottom draws the view's line in each of its two panels.
+    const screen = readText("src/ui/chat/ChatScreen.tsx"), listed = readText("src/ui/chat/MessageList.tsx");
+    for (const text of [screen, listed]) expect(text).not.toMatch(/unloaded/);
+    expect(screen.match(/\.line\b/g)).toBeNull();
+    expect(readText("src/ui/chat/ChatBottom.tsx").match(/<Line line=\{view\.line\} \/>/g)).toHaveLength(2);
   });
 
   it("aPageThatIsAChatByItsKindOffersNotAQuestionAndMarkRead", () => {
-    const page = viewOf({ id: PAGE, listed: false, entries: [], bottom: { type: "needsPane", reason: "Answer in the pane." }, leaveTitle: "Mark read" });
+    const page = viewOf({ id: PAGE, listed: false, entries: [], bottom: { type: "needsPane", reason: "Answer in the pane." }, offersPane: true, leaveTitle: "Mark read" });
     const { nodes, done } = bottom(page);
     expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "chat-line", "chat-reason", "chat-bottom-pane", "chat-noise", "done-for-now"]);
     const noise = byTestId(nodes, "chat-noise"), leave = byTestId(nodes, "done-for-now");
@@ -807,6 +837,10 @@ describe("the chat's pinned bottom", () => {
     // John's own replies are core's to give, of his list as the session's settings hold it; the composer's text is the model's, and its focus says that he writes.
     expect(screen).toContain("const replies = view === null ? NO_REPLIES : ownReplies(view, offersOptions(questions), ownList, sending);");
     expect(screen).toContain("const ownList = signalOf(session.settings).value.quick_replies;");
+    // A change of his list while the chat stands is a move of the bottom, which the model is told as the settings change (W7's Task 22): core
+    // watches the settings for another list (core/chat/replies.ts), for the model drawn, from the drawing that first has it.
+    expect(screen).toContain("useLayoutEffect(() => (model === null ? undefined : watchOwnReplies(session.settings, () => model.ownRepliesChanged())), [session, model]);");
+    expect(screen.match(/ownRepliesChanged\(/g)).toHaveLength(1);
     expect(screen).toContain("model.typed(text);\n            return model.view.get().draft;");
     // Whether John writes is core's record's to say (core/chat/writing.ts; the fix wave's W11): one for a session's chat, asked
     // in each drawing with whether the chat takes text, and told where the focus and each press landed, by the part of the
@@ -979,8 +1013,8 @@ describe("the questions pinned over a chat's composer", () => {
   // with the composer are its siblings, and never in it.
   it("thePinnedQuestionsStandFirstInTheBottomOverTheChips", () => {
     const view: ChatView = { id: "chat:0a1b2c3d-1794000000", title: "ares-pipeline", navigationTitle: "ares-pipeline", positron: false, listed: true, more: false, entries: [],
-      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", waits: false,
-      sendWaits: false };
+      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", queued: false,
+      offersPane: false, waits: false, sendWaits: false };
     const hands: PinnedHands = { answer: () => undefined, showNewVersion: () => undefined, next: () => undefined, reply: () => undefined, chat: () => undefined, pane: () => undefined };
     const nothing = (): void => undefined;
     const [bottom] = expand(ChatBottom({ view, replies: { words: [], disabled: false }, sending: false, pinned: h(PinnedQuestions, { questions: [pinnedOf(card()), pinnedOf(dialog())], sending: false, hands }),
@@ -1042,5 +1076,64 @@ describe("the questions pinned over a chat's composer", () => {
     expect(screen).toContain("pinned={<PinnedQuestions questions={questions} sending={sending} hands={hands} />}");
     // The item's screen hands the chat's screen the app and the size of type.
     expect(readText("src/ui/item/ItemScreen.tsx")).toContain("<ChatScreen app={app} session={session} chat={screen.item} state={props.state} hidden={props.hidden} now={now} timeZone={timeZone} size={props.size}");
+  });
+});
+
+// W7's Task 22 (the fix wave's slice C, W13, which no case had staged): a revocation closes the session, and the
+// session closes each chat's model before the app has left the chat's screen. For as long as that screen still
+// stands it draws the model's last view; and of a Positron chat that view holds nothing hera served and no word of
+// John's (C1.6). The screen's parts are drawn here from that view, as the screen draws them.
+describe("a Positron chat's screen once its session has closed", () => {
+  const ARCHIVE = "chat:e6f7a8b9-1794060000", TAG = "4d1b7e0c93a5f268";
+
+  // The bar, the list and the bottom of the chat's screen for `view`, as ChatScreen hands each its part of the view.
+  function screenOf(view: ChatView): Node[] {
+    const nothing = (): void => undefined;
+    return expand(ChatRegion({ id: view.id, listed: view.listed, positron: view.positron, bottom: view.bottom.type, writing: false, title: view.navigationTitle, tag: TAG,
+      onBack: nothing, onPane: nothing, ...NO_PARTS,
+      children: [
+        h(ListRegion, { entries: view.entries, liveLine: view.liveLine, name: view.title, timeZone: "UTC", origin: ORIGIN, atEnd: true, opened: new Set<string>(),
+          rows: new Map<string, RowControls>(), waits: false, onShowMore: nothing, onUndo: nothing, sendAgain: () => nothing }),
+        h(ChatBottom, { view, replies: { words: [], disabled: false }, sending: false, tapWord: () => nothing, onSend: nothing, onTyped: (text: string) => text,
+          onFocus: nothing, onBlur: nothing, onLeave: nothing, onNext: nothing, onNotAQuestion: nothing, onPane: nothing }),
+      ] }));
+  }
+
+  // Every string the drawn nodes hold: each run of text, and each value of an attribute that is a string.
+  function strings(nodes: Node[]): string[] {
+    return nodes.flatMap((node) => (typeof node === "string" ? [node]
+      : [...Object.values(node.props).filter((value): value is string => typeof value === "string"), ...strings(node.children)]));
+  }
+
+  it("aClosedSessionsPositronChatDrawsNoWordOfIt", async () => {
+    const b = await bench();
+    await live(b);
+    const archive: Item = { ...decodeItem(parseJson(fixture("chat-handover"))), positron: true, seq: 1013 };
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", "/v1/chats/" + ARCHIVE + "/messages", { status: 200, json: { messages: rawMessagesOf(ARCHIVE), more: false } });
+    await b.session.changed(syncPage([withheldForm(archive)]));
+    const model = b.session.openChat(b.session.stored(ARCHIVE)!);
+    await model.load();
+    model.typed("a half thought of mine");
+    // What the chat says while it is open: the asker's title, each message's text, and John's own words in the composer.
+    const words = ["archive-migrate", "a half thought of mine", ...handover.flatMap((message) => (message.text === null ? [] : [message.text]))];
+    expect(words).toHaveLength(6);
+    const open = model.view.get(), before = strings(screenOf(open));
+    expect([open.listed, open.title, open.navigationTitle, open.draft, withId(screenOf(open), "message").length]).toEqual([true, "archive-migrate", "Positron item", "a half thought of mine", 4]);
+    expect(before).toContain("a half thought of mine");
+    expect(before.join("\n")).toContain("archive-migrate");
+    // The pairing ends: the session closes, and with it the model, whose screen still stands.
+    await b.session.close();
+    const view = model.view.get();
+    expect(view).toMatchObject({ id: ARCHIVE, positron: true, listed: false, more: false, entries: [], firstUnreadId: null, title: "Positron item",
+      navigationTitle: "Positron item", draft: "", quickReplies: [], liveLine: null, prompt: null, line: null, queued: false, waits: false, sendWaits: false });
+    const after = screenOf(view);
+    expect(withId(after, "message")).toEqual([]);
+    expect([textOf(byTestId(after, "chat-title")), byTestId(after, "composer").props.value, textOf(byTestId(after, "chat-line")), withId(after, "chip")])
+      .toEqual(["Positron item", "", "", []]);
+    expect((after[0] as El).props["data-listed"]).toBeUndefined();
+    const drawn = strings(after).join("\n");
+    for (const word of words) expect(drawn, word).not.toContain(word);
+    expect(b.faults).toEqual([]);
   });
 });

@@ -55,8 +55,6 @@ export interface ListRegionProps {
   entries: readonly ChatEntry[];
   // The line about the agent's work, hera's own words; null while there is none.
   liveLine: string | null;
-  // The one line of a chat that could not be opened, hera's reason or the offline line; null for a chat that is listed, and while nothing says why it is not.
-  unloaded: string | null;
   // The session's title, over each message of the agent's.
   name: string;
   // The zone of the messages' times.
@@ -89,7 +87,6 @@ function flag(on: boolean): "true" | undefined {
 export function ListRegion(props: ListRegionProps): VNode {
   return (
     <div class="scroll chat-list" data-testid="chat-list" role="log" tabIndex={0} data-at-end={flag(props.atEnd)} ref={props.listRef}>
-      {props.unloaded !== null && <p class="empty" data-testid="chat-unloaded">{props.unloaded}</p>}
       {props.entries.map((entry) => {
         const id = entryId(entry);
         return (
@@ -166,7 +163,7 @@ export function MessageList(props: MessageListProps): VNode {
     scroll.committed();
   });
   return (
-    <ListRegion entries={entries} liveLine={props.liveLine} unloaded={props.unloaded} name={props.name} timeZone={props.timeZone} origin={props.origin} atEnd={props.atEnd}
+    <ListRegion entries={entries} liveLine={props.liveLine} name={props.name} timeZone={props.timeZone} origin={props.origin} atEnd={props.atEnd}
       opened={opened.value} rows={props.rows} waits={props.waits} onUndo={props.onUndo} listRef={listRef}
       onShowMore={(messageId) => {
         opened.value = new Set([...opened.value, messageId]);

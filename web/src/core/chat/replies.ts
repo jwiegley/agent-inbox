@@ -14,17 +14,30 @@
 // Its chips take no tap while the composer holds text, whose control is
 // Send; while a send is on its way, from its tap, which the screen says,
 // through its hold, which the chat's list shows as John's message in its
-// hold; while the bottom's controls wait (still.ts); and while the chat
-// takes no text, one that needs the pane and one that is not listed (the
-// design, 7.3 and 7.7 point 6). The words stand meanwhile: a strip that
-// takes no tap is drawn so, and not taken away, so that nothing moves.
+// hold, and for as long as a message of his waits in the outbox, which the
+// list does not show and the model's view says (`queued`); while the
+// bottom's controls wait (still.ts); and while the chat takes no text, one
+// that needs the pane and one that is not listed (the design, 7.3 and 7.7
+// point 6). The words stand meanwhile: a strip that takes no tap is drawn
+// so, and not taken away, so that nothing moves.
 //
 // The chat's own chips, hera's words, wait by the same rule where it bears
 // on them (`chipsWait`): while the bottom's controls wait, while a send is
-// on its way, and through its hold, by the one function that says the list
+// on its way, through its hold, by the one function that says the list
 // shows one (`showsAHold` of entries.ts), which the model's own chip send
-// asks too. hera keeps its chips offered until the session's next message
-// and refuses no second message, so nothing else would hold a second tap.
+// asks too, and while a message of John's waits in the outbox. hera keeps
+// its chips offered until the session's next message and refuses no second
+// message, so nothing else would hold a second tap: not while his first
+// word is in its hold, and not while it waits for hera to be heard, after
+// which hera would take both.
+//
+// The words of the strip are John's to change, in Settings, which may stand
+// in another tab while a chat stands in this one. A change of the list that
+// reaches a standing chat changes the words where they stood: that is a
+// move of the chat's bottom, which the screen has the chat's model told of
+// (`watchOwnReplies`, `ChatModel.ownRepliesChanged`).
+import type { Cell } from "../observe";
+import type { Settings } from "../store/settings";
 import { showsAHold } from "./entries";
 import type { ChatView } from "./model";
 
@@ -37,13 +50,29 @@ export interface OwnReplies { words: string[]; disabled: boolean }
 // under way.
 export function ownReplies(view: ChatView, pinnedOffersOptions: boolean, list: readonly string[], sending: boolean): OwnReplies {
   const drawn = view.quickReplies.length === 0 && !pinnedOffersOptions;
-  const disabled = view.draft !== "" || sending || showsAHold(view.entries) || view.waits || view.bottom.type === "needsPane" || !view.listed;
+  const disabled = view.draft !== "" || sending || showsAHold(view.entries) || view.queued || view.waits || view.bottom.type === "needsPane" || !view.listed;
   return { words: drawn ? [...list] : [], disabled: drawn && list.length > 0 && disabled };
 }
 
 // Whether the chat's own chips, in a drawing of `view`, take no tap and are
 // drawn waiting: the bottom's controls wait, a write of the bottom's own is
-// under way (`sending`), or the list shows a message of John's in its hold.
+// under way (`sending`), the list shows a message of John's in its hold, or
+// a message of his waits in the outbox.
 export function chipsWait(view: ChatView, sending: boolean): boolean {
-  return view.waits || sending || showsAHold(view.entries);
+  return view.waits || sending || showsAHold(view.entries) || view.queued;
+}
+
+// Tells `changed` each time `settings`, the session's, come to hold another
+// list of John's own quick replies than they held when last looked at:
+// other words, more or fewer of them, or another order. The settings are
+// set whole for any change of any of them, and one that leaves the list as
+// it was tells nothing. The function returned ends the watch.
+export function watchOwnReplies(settings: Cell<Settings>, changed: () => void): () => void {
+  let last = settings.get().quick_replies;
+  return settings.subscribe((now) => {
+    const list = now.quick_replies;
+    const same = list.length === last.length && list.every((word, at) => word === last[at]);
+    last = list;
+    if (!same) changed();
+  });
 }

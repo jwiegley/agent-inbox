@@ -7,14 +7,15 @@
 // The messages. No store holds a chat's messages (the design, 7.3): they are
 // read from hera into memory, `GET /v1/chats/{id}/messages`, at each `load`,
 // after a resync, and whenever the stream brings one it does not show whole.
-// A page that came is the chat, with what the stream brought while the page
-// was on its way; the stream's own messages join a personal chat between
+// A page that came is the chat from its oldest message on, with what the
+// stream brought while the page was on its way, and the earlier pages John
+// read back to stay under it wherever it does not contradict them
+// (`earlierUnder`); the stream's own messages join a personal chat between
 // pages, each by its id, the higher `rev` kept, and so does a page asked
-// only to say what became of a message that left the outbox (`landed`),
-// which leaves the earlier pages John read back to. Until a page has come the
-// chat is not listed: it shows no message, and takes no send (the design,
-// 7.7 point 6). Older pages are read one at a time, from the oldest message
-// placed (`loadEarlier`).
+// only to say what became of a message that left the outbox (`landed`).
+// Until a page has come the chat is not listed: it shows no message, and
+// takes no send (the design, 7.7 point 6). Older pages are read one at a
+// time, from the oldest message placed (`loadEarlier`).
 //
 // Where reading resumes. The first agent message above the mark the last
 // `load` read, said with that load's page and, where the chat was not listed,
@@ -71,7 +72,9 @@
 // second send, and in the outbox entry of a message that waits, whatever the
 // chat lists by then. A text that came back to the composer and is sent from
 // it again is a new tap, with what the list drew then. A tap that is none,
-// of a chat that is not listed, sends nothing and keeps nothing.
+// of a chat that is not listed, sends nothing and keeps nothing; and neither
+// does a tap of another chat's record, which names its chat: it is no press
+// on this chat, and the model does nothing at all for it.
 //
 // Every call is the flow's (`call`), which alone reads what a failed call
 // means. hera's 202 puts John's message into the list in its hold, until
@@ -121,11 +124,13 @@
 // - at its first drawing, and at the first drawing of each screen that takes
 //   the model after that (`drawnAnew`);
 // - when the chat becomes listed or stops being so;
-// - when the chips' words come, go or change;
+// - when the chips' words come, go or change, and when the words of John's
+//   own quick replies do, which whoever draws them says (`ownRepliesChanged`);
 // - when the newest agent message it lists is another: a chip and a quick
 //   reply answer that message's question, and their tap names it (the
 //   design, 7.7), so they wait before they name one that has just joined;
-// - when what stands under the composer becomes another control, and when
+// - when what stands under the composer becomes another control, when the
+//   Pane button comes or goes under a chat that takes no text, and when
 //   the composer's rows change, by which every panel pinned over it stands
 //   higher or lower: each but for John's own typing, under which nothing is
 //   held;
@@ -140,20 +145,34 @@
 // `view.waits` says that the controls that start a write wait, the
 // confirmation's Send among them, and the model sets the view again once
 // they no longer do. A chip's word also takes no tap while the list shows a
-// message of John's in its hold (`sendQuickReply`): hera keeps its chips
+// message of John's in its hold, and while one this model put into the
+// outbox waits there (`sendQuickReply`; `view.queued`): hera keeps its chips
 // until the session's next message, and would take the word a second time.
 //
 // Send is John's own text's, and none of these moves holds it. It waits a
-// settle time of its own, on a clock of its own, only after the model
-// itself joined a text to one the composer held (`joined`): the composer's
-// one message would then be words he typed and words he has not seen come
-// back, under a new id. `view.sendWaits` says so, `send` and `sendThenNext`
-// send nothing meanwhile, and a text into an empty composer, where Send was
-// disabled and the text goes under its kept id, holds nothing of it.
+// settle time of its own, on clocks of its own, in two cases, and
+// `view.sendWaits` says so, `send` and `sendThenNext` sending nothing
+// meanwhile:
+//
+// - after the model itself joined a text to one the composer held
+//   (`joined`): the composer's one message would then be words he typed and
+//   words he has not seen come back, under a new id. A text into an empty
+//   composer of a screen that stands, where Send was disabled and the text
+//   goes under its kept id, holds nothing of it;
+// - at a screen's first drawing of the chat that arms Send by text John did
+//   not type in that drawing (`armedUnread`): the stored draft and the texts
+//   the flow kept that a load puts into an empty composer, a text the flow
+//   hands into one within the settle time of that drawing (`takeBack`), and
+//   whatever the composer of a kept model holds when another screen takes
+//   it (`drawnAnew`). Send then stands where another screen stood a moment
+//   ago, over words he has not read there, and the second tap of a double
+//   tap on the chat's row would send them. His own next key ends that wait
+//   at once: the words are his in this drawing from then on.
 //
 // The view is one value, set whole, once for each change.
 import { bindsNothing, stripTitle, unsentLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
+import { paneSession } from "../item/canAct";
 import { withoutLoneSurrogates } from "../item/sheets";
 import * as L from "../lines";
 import { chatMessages, postMessage, resendMessage } from "../net/endpoints";
@@ -176,7 +195,7 @@ import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
 import { newestAgentFace } from "./drawn";
 import type { ShownAtTap } from "./drawn";
-import { chatEntries, firstUnread, ordered, showsAHold } from "./entries";
+import { chatEntries, firstUnread, ordered, placedBefore, showsAHold } from "./entries";
 import type { ChatEntry } from "./entries";
 import { composerRows } from "./bottom";
 import { BottomStill } from "./still";
@@ -256,9 +275,15 @@ export interface ChatView {
   line: string | null;
   // What leaving the chat is called: `Done for now` for a chat, `Mark read` for any other item.
   leaveTitle: string;
+  // Whether a message this model put into the outbox waits there, or has left it with no word yet of what became of
+  // it: the list shows nothing of such a message, and no chip sends another meanwhile.
+  queued: boolean;
+  // Whether the bottom offers Pane: the chat takes no text from the device, and a session asks it, whose pane that opens.
+  offersPane: boolean;
   // Whether the bottom's controls that start a write wait, the bottom having just moved.
   waits: boolean;
-  // Whether Send waits: the model has just joined a text to one the composer held.
+  // Whether Send waits: the model has just joined a text to one the composer held, or a screen's first drawing of
+  // the chat armed Send by text John did not type in it.
   sendWaits: boolean;
 }
 
@@ -405,7 +430,7 @@ function sameView(a: ChatView, b: ChatView): boolean {
   return a.id === b.id && a.title === b.title && a.navigationTitle === b.navigationTitle && a.positron === b.positron && a.listed === b.listed
     && a.more === b.more && a.entries === b.entries && a.firstUnreadId === b.firstUnreadId && a.draft === b.draft && sameBottom(a.bottom, b.bottom)
     && sameWords(a.quickReplies, b.quickReplies) && a.liveLine === b.liveLine && a.prompt === b.prompt && a.line === b.line
-    && a.leaveTitle === b.leaveTitle && a.waits === b.waits && a.sendWaits === b.sendWaits;
+    && a.leaveTitle === b.leaveTitle && a.queued === b.queued && a.offersPane === b.offersPane && a.waits === b.waits && a.sendWaits === b.sendWaits;
 }
 
 export class ChatModel {
@@ -424,6 +449,22 @@ export class ChatModel {
   #entries: ChatEntry[] = NO_ENTRIES;
   #listed = false;
   #more = false;
+  // Set from a resync, at which events were missed, until a page asked
+  // after it has come as the chat anew: the newest message the chat held
+  // when the first such resync was told, null for none, and the number of
+  // fetches begun when the last was (`since`). What joined the list since
+  // may stand apart from it, with messages between that the chat never
+  // took, so a page is judged to reach what the chat held by this message,
+  // and not by the newest it holds by then (`earlierUnder`). A page asked
+  // before the resync says nothing of what was missed, and leaves the note.
+  #missed: { newest: ChatMessage | null; since: number } | null = null;
+  // The `rev` the stream told of a message whose text it did not bring,
+  // where that is above the copy held, by message id, with the number of
+  // fetches begun when it was told: such a copy is hera's no longer, and
+  // stays under no page that does not bring the newer one (`earlierUnder`).
+  // A note goes when the messages go, and with a page asked after it that
+  // came as the chat anew.
+  readonly #outdated = new Map<string, { rev: number; since: number }>();
   // The seq of the last message John had seen, as the last load read it; and whether a load is under way, whose page
   // says where reading resumes, as the page that lists a chat not listed does.
   #seen: number | null = null;
@@ -485,6 +526,16 @@ export class ChatModel {
   // Send, and moved only when the model itself joins a text to one the
   // composer held (`joined`).
   readonly #sendStill: BottomStill;
+  // The clock of Send's wait at a first drawing: the same rule, moved when
+  // a screen's first drawing of the chat arms Send by text John did not
+  // type in it (`armedUnread`). His own next key ends that wait, by a clock
+  // made anew that nothing has moved (`typed`).
+  #firstStill: BottomStill;
+  // The clock of the first drawings themselves: moved as the model is made
+  // and as each later screen takes it (`drawnAnew`), and by nothing else.
+  // While it waits, a tap meant for the screen that stood there before may
+  // still be on its way (`takeBack`).
+  readonly #firstDrawn: BottomStill;
   // The confirmation hera asks for, and the message that waits for it under its id, with its tap.
   #prompt: ChatPrompt | null = null;
   #pending: Outgoing | null = null;
@@ -537,11 +588,14 @@ export class ChatModel {
     this.#heeded = deps.marksOf(chat.id);
     this.still = new BottomStill(deps.now);
     this.#sendStill = new BottomStill(deps.now);
+    this.#firstStill = new BottomStill(deps.now);
+    this.#firstDrawn = new BottomStill(deps.now);
     // The first drawing puts the bottom's controls where another screen's stood.
+    this.#firstDrawn.moved();
     this.still.moved();
     const first = this.#drawn();
     this.#face = this.#faceOf(first);
-    this.view = new Cell<ChatView>({ ...first, waits: this.still.waits(), sendWaits: this.#sendStill.waits() });
+    this.view = new Cell<ChatView>({ ...first, waits: this.still.waits(), sendWaits: this.#sendWaits() });
     this.#unwatch = this.still.watch(() => this.#set());
     this.#placeAsComposer();
     this.#unwatchOutbox = deps.flow.waitingMessages.subscribe(() => this.#outboxRead());
@@ -573,10 +627,28 @@ export class ChatModel {
   // constructor's. A model that no screen drew (`undrawn`) is the chat's
   // composer to the flow again, and what the flow kept for the chat
   // meanwhile is the model's at the load its screen makes.
+  //
+  // A composer that holds text arms Send in that first drawing by words
+  // John did not type in it: he typed them in an earlier drawing, or they
+  // came back while no screen drew the model. Send waits its settle time
+  // from here too (`armedUnread`).
   drawnAnew(): void {
     if (this.#closed) return;
     this.#undrawn = false;
     this.#placeAsComposer();
+    this.#firstDrawn.moved();
+    if (this.#draft !== "") this.#armedUnread();
+    this.still.moved();
+  }
+
+  // The words of John's own quick replies, the strip over the composer that
+  // his settings keep one list of for every chat, are another list: whoever
+  // draws the strip says so, as the change reaches a chat that stands
+  // (replies.ts, `watchOwnReplies`). The words changed where they stood, and
+  // the bottom moved: its controls that start a write wait their time from
+  // here, a reply of the new words among them.
+  ownRepliesChanged(): void {
+    if (this.#closed) return;
     this.still.moved();
   }
 
@@ -619,6 +691,15 @@ export class ChatModel {
   // screen's when the page may show text again, holds no write back: the
   // stored draft goes into an empty composer alone.
   //
+  // A load is a screen's first reading of the chat, or its reading again as
+  // the page comes back to the front. Where it puts text into a composer
+  // that was empty, the stored draft or a text the flow kept for the chat,
+  // Send is armed by words John did not type in this drawing, and waits its
+  // settle time from that moment (`armedUnread`), however long the read
+  // took. A text the flow hands the composer as it takes its place, a
+  // message that waited in the outbox for it, comes by `takeBack`, and arms
+  // Send so within the settle time of the first drawing.
+  //
   // A fetch hera refuses shows its `error.reason`; one that gets no answer
   // shows `Offline: opens when hera answers` while the chat is not listed,
   // and the connection's line once it is. Each store that cannot be read is
@@ -642,7 +723,7 @@ export class ChatModel {
     } else if (!this.#closed && !this.#chat.positron && this.#draft === "") {
       const kept = await this.#deps.drafts.get(id).catch(() => null);
       // What the store keeps is the composer's: nothing is written for it.
-      if (kept !== null && !this.#closed && !this.#chat.positron && this.#draft === "") this.#draft = kept;
+      if (kept !== null && !this.#closed && !this.#chat.positron && this.#draft === "") this.#fromStore(kept);
     }
     if (this.#closed) return;
     if (this.#chat.positron) {
@@ -653,7 +734,9 @@ export class ChatModel {
       this.#holdsText = true;
     }
     // Each before what the composer holds, so the newest goes first and they read oldest first.
+    const empty = this.#draft === "";
     for (const back of this.#deps.flow.takeTextsBack(id).reverse()) this.#putBack(back.text, L.notSentSend, back.id);
+    if (empty && this.#draft !== "") this.#armedUnread();
     this.#set();
     this.#opening = true;
     try {
@@ -699,20 +782,37 @@ export class ChatModel {
   // fetch, while the chat may hold its text. After a resync events were
   // missed, and the chat is fetched (the design, 7.3). A fetch that failed
   // runs again, as what it was asked for, where nothing else asks for one.
+  //
+  // Two things are noted for the page that then comes as the chat anew
+  // (`earlierUnder`), each with the number of fetches begun, so that only a
+  // page asked after it settles it. At a resync, before anything of the
+  // change joins the list: the newest message the chat holds, up to which
+  // its list is whole; an earlier resync's message stands while its note
+  // does. And of each message the stream brings without its text under a
+  // `rev` above the copy held, that `rev`: the copy is hera's no longer.
   changed(change: { messages: readonly ChatMessage[]; resynced: boolean; unread: boolean }): void {
     if (this.#closed) return;
     const again = this.#heard();
     let fetch = this.#takeSnapshot();
     let joined = false;
+    if (change.resynced && this.#listed) {
+      const newest = this.#missed === null ? ordered([...this.#messages.values()]).at(-1) ?? null : this.#missed.newest;
+      this.#missed = { newest, since: this.#fetchesBegun };
+    }
     for (const message of change.messages) {
       if (message.chat_id !== this.#chat.id) continue;
-      if (this.#chat.positron) {
-        if (this.#isNews(message)) fetch = true;
-      } else if (message.withheld) {
-        fetch = true;
-      } else if (keepNewer(this.#messages, message)) {
-        if (this.#meanwhile !== null) keepNewer(this.#meanwhile, message);
-        joined = true;
+      if (!this.#chat.positron && !message.withheld) {
+        if (keepNewer(this.#messages, message)) {
+          if (this.#meanwhile !== null) keepNewer(this.#meanwhile, message);
+          joined = true;
+        }
+        continue;
+      }
+      if (!this.#chat.positron || this.#isNews(message)) fetch = true;
+      const held = this.#messages.get(message.message_id);
+      if (held !== undefined && message.rev > held.rev) {
+        const rev = Math.max(message.rev, this.#outdated.get(message.message_id)?.rev ?? 0);
+        this.#outdated.set(message.message_id, { rev, since: this.#fetchesBegun });
       }
     }
     if (joined) this.#relist();
@@ -752,8 +852,14 @@ export class ChatModel {
   // back what the model put there. A personal chat's draft is kept in the
   // store as it changes, the empty text deleting it; for a Positron chat the
   // store is told so and keeps nothing (C1.6).
+  //
+  // His key ends Send's wait at a first drawing, where one runs: the words
+  // in the composer are his in this drawing from here (`armedUnread`).
+  // Send's wait after a join stands: it is of words that came back, and no
+  // key of his makes those read.
   typed(text: string): void {
     if (this.#closed || !this.#setDraft(withoutLoneSurrogates(text))) return;
+    if (this.#firstStill.waits()) this.#firstStill = new BottomStill(this.#deps.now);
     this.#deps.inputNoted?.();
     this.#set(true);
   }
@@ -771,10 +877,22 @@ export class ChatModel {
   // A text the model keeps under that id already is not taken again: a chat
   // that turned Positron took its queued messages back itself, and what the
   // flow then hands it of them is the same words.
+  //
+  // The flow hands a composer what waited for it as the composer takes its
+  // place, a message whose send was tried and that stayed in the outbox for
+  // its chat: a moment after the chat's screen was first drawn. A text
+  // handed into an empty composer within the settle time of a screen's
+  // first drawing arms Send there by words John did not type in that
+  // drawing, and Send waits for it (`armedUnread`). On a screen that has
+  // stood its time such a text holds nothing of Send, which was disabled
+  // until it came; and one that joins text the composer held holds Send as
+  // every join does (`joined`).
   takeBack(text: string, line: string | null, id: string | null = null): void {
     if (this.#closed) return;
     const fetch = this.#takeSnapshot();
+    const empty = this.#draft === "";
     this.#putBack(text, line, id);
+    if (empty && this.#draft !== "" && this.#firstDrawn.waits()) this.#armedUnread();
     if (fetch) void this.#fetch();
     this.#set();
   }
@@ -855,15 +973,18 @@ export class ChatModel {
   // the list as drawn. In this order:
   //
   // 1. While a message is on its way, nothing: one tap sends one message.
-  // 2. A confirmation still open is closed, and its message dropped.
-  // 3. A chat that takes no text: `Answer in the pane.`
-  // 4. No tap, the chat not listed: `Offline: opens when hera answers`, as
+  // 2. A tap of another chat, by the chat its record names (drawn.ts):
+  //    nothing at all. It is no press on this chat: nothing is sent or
+  //    kept, no line is said, and a confirmation that is open stays open.
+  // 3. A confirmation still open is closed, and its message dropped.
+  // 4. A chat that takes no text: `Answer in the pane.`
+  // 5. No tap, the chat not listed: `Offline: opens when hera answers`, as
   //    the connection's line. Nothing is sent and nothing is kept, whatever
   //    the connection (the design, 7.7 point 6).
-  // 5. Nothing but white space: `Nothing to send.` More than LONGEST_TEXT
+  // 6. Nothing but white space: `Nothing to send.` More than LONGEST_TEXT
   //    code points of the text as it stands, never fewer than hera counts
   //    once it has sanitized it: `Too long: at most 4000 characters.`
-  // 6. The message goes under the id kept with exactly this text, where one
+  // 7. The message goes under the id kept with exactly this text, where one
   //    is (`kept`), which is then kept no longer, else under a new one; with
   //    this tap's value either way, since a text sent again from the
   //    composer is a new tap (CC-74).
@@ -875,9 +996,11 @@ export class ChatModel {
   // a settle time after the model itself joined a text to one the composer
   // held (`joined`), nothing is sent at all: a press, or a chord, that was
   // on its way when the text came back would send words he has not seen
-  // there, joined to his own, as one message under a new id.
+  // there, joined to his own, as one message under a new id. And so for a
+  // settle time after a screen's first drawing of the chat armed Send by
+  // text he did not type in it (`armedUnread`), until his own next key.
   async send(tap: ShownAtTap | null): Promise<void> {
-    if (this.#sendStill.waits()) return;
+    if (this.#sendWaits()) return;
     await this.#post(this.#draft, true, tap);
   }
 
@@ -890,20 +1013,21 @@ export class ChatModel {
   // a model whose screen has gone all leave John in the chat, and so does
   // a press inside Send's own wait, which sends nothing.
   async sendThenNext(tap: ShownAtTap | null): Promise<boolean> {
-    if (this.#sendStill.waits()) return false;
+    if (this.#sendWaits()) return false;
     const taken = await this.#post(this.#draft, true, tap);
     return taken && !this.#closed && this.#drawn().bottom.type === "next";
   }
 
   // Sends `text`, a chip's word, as John's own message, by `send`'s rules,
-  // unless the bottom's controls wait (still.ts), or the chat's list shows a
-  // message of John's in its hold: from a tap until that send's outcome is
-  // known, its hold included, a chip sends nothing more, hera's as his own
-  // (the look, 4.2 read as its section 8). A word kept as `Not sent
+  // unless the bottom's controls wait (still.ts), the chat's list shows a
+  // message of John's in its hold, or a message this model put into the
+  // outbox waits there (`queuedStill`): from a tap until that send's outcome
+  // is known, its hold included, a chip sends nothing more, hera's as his
+  // own (the look, 4.2 read as its section 8). A word kept as `Not sent
   // \u00B7 Send`, and one whose hold John undoes, goes before what the
   // composer holds.
   async sendQuickReply(text: string, tap: ShownAtTap | null): Promise<void> {
-    if (this.still.waits() || showsAHold(this.#listed ? this.#entries : NO_ENTRIES)) return;
+    if (this.still.waits() || showsAHold(this.#listed ? this.#entries : NO_ENTRIES) || this.#queuedStill()) return;
     await this.#post(text, false, tap);
   }
 
@@ -936,17 +1060,19 @@ export class ChatModel {
   // with what `tap` took of the list at this tap, never what the message was
   // written under. hera decides whether it may go.
   //
-  // No tap, the chat not listed: `Offline: opens when hera answers`, and
-  // nothing is asked. A closed flow: `This device was revoked.` While hera
-  // cannot be reached, the connection's line, and nothing is asked. hera's
-  // 202 is a hold the flow tracks as a message's, whose Undo puts nothing in
-  // the composer: the text never left the chat. A refusal shows its
-  // `error.reason`, as the send's line; a call that got no answer shows the
-  // connection's line, and nothing is sent again by itself. One whose new id
-  // the journal could not keep was never signed: `Store could not be read.`,
-  // as the send's line, and the message stands in the list as it did.
+  // A tap of another chat, by the chat its record names: nothing at all,
+  // as for a send. No tap, the chat not listed: `Offline: opens when hera
+  // answers`, and nothing is asked. A closed flow: `This device was
+  // revoked.` While hera cannot be reached, the connection's line, and
+  // nothing is asked. hera's 202 is a hold the flow tracks as a message's,
+  // whose Undo puts nothing in the composer: the text never left the chat.
+  // A refusal shows its `error.reason`, as the send's line; a call that got
+  // no answer shows the connection's line, and nothing is sent again by
+  // itself. One whose new id the journal could not keep was never signed:
+  // `Store could not be read.`, as the send's line, and the message stands
+  // in the list as it did.
   async resend(messageId: string, tap: ShownAtTap | null): Promise<void> {
-    if (this.#closed) return;
+    if (this.#closed || this.#ofAnotherChat(tap)) return;
     const flow = this.#deps.flow;
     if (tap === null) {
       this.#setConnectionLine(L.offlineOpens);
@@ -997,7 +1123,7 @@ export class ChatModel {
   // says in which order. It says whether the message was taken, by hera's
   // 202 or by the outbox (`submit`).
   async #post(text: string, fromComposer: boolean, tap: ShownAtTap | null): Promise<boolean> {
-    if (this.#closed || this.#posting) return false;
+    if (this.#closed || this.#posting || this.#ofAnotherChat(tap)) return false;
     this.#prompt = null;
     this.#pending = null;
     if (paneLine(this.#chat) !== null) {
@@ -1013,6 +1139,24 @@ export class ChatModel {
     }
     this.#set();
     return false;
+  }
+
+  // Whether `tap` was taken of another chat's record than this chat's: the
+  // record names its chat (drawn.ts), and a tap of another's is no press on
+  // this chat. No tap is none of another's: a chat that is not listed gives
+  // it, and says so.
+  #ofAnotherChat(tap: ShownAtTap | null): boolean {
+    return tap !== null && tap.chat !== this.#chat.id;
+  }
+
+  // Whether a message this model put into the outbox waits there still, as
+  // far as the model knows: from the outbox's keeping of it until hera's
+  // list shows the message or its words are back in the composer. One that
+  // left the outbox unseen is among them until hera's page has said what
+  // became of it (`judgeAwaited`). The list shows nothing of such a
+  // message, so the view says it (`queued`).
+  #queuedStill(): boolean {
+    return this.#queued.size > 0;
   }
 
   // The id `text` goes under: the one kept with exactly this text, which is
@@ -1599,11 +1743,12 @@ export class ChatModel {
   // its way runs once that one ends, so that it reads what hera has by then.
   // Gives the fetch on its way; one that may not be made is over at once.
   //
-  // `anew` says that the page asked for is the chat anew, which replaces
-  // its list, as every fetch is but two: the one a departure asks for only
-  // to judge it (`departed`), and a fetch that failed, run again, which is
-  // what it was. A page is owed anew from such a call until a fetch begun
-  // after it has brought one.
+  // `anew` says that the page asked for is the chat anew, which is its
+  // list from the page's oldest message on (`landed`), as every fetch is
+  // but two: the one a departure asks for only to judge it (`departed`),
+  // and a fetch that failed, run again, which is what it was. A page is
+  // owed anew from such a call until a fetch begun after it has brought
+  // one.
   #fetch(anew: boolean = true): Promise<void> {
     if (!this.#mayFetch()) return Promise.resolve();
     if (anew) this.#anewOwed = true;
@@ -1679,27 +1824,39 @@ export class ChatModel {
   }
 
   // A page came. One asked as the chat anew (`anew`), and any page of a
-  // chat that is not listed, is the chat: its readable messages are the
-  // chat's, with what the stream brought while it was on its way, the
-  // higher `rev` of each standing, and `more` is the page's. A page asked
-  // only to judge a departure joins the list of a listed chat, as a message
-  // of the stream does: each of its readable messages is kept by its id,
-  // the higher `rev` standing, the messages of earlier pages stay, and
-  // `more` is as it was. Either way the chat is listed, and the connection's
-  // line goes. A load's page says where reading resumes, and so does the page
-  // that lists a chat not listed, whichever read brings it: the page of a
-  // read made again after the load's own got no answer, or after the chat
-  // turned Positron, is where the chat opens, and the mark the last load
-  // read still says what John has seen. `asked` is the fetch's number, by
-  // which the messages that left the outbox unseen are judged (`judgeAwaited`).
+  // chat that is not listed, is the chat from its oldest message on: its
+  // readable messages are the chat's, with what the stream brought while it
+  // was on its way, the higher `rev` of each standing, and whatever the
+  // chat held from that message's place on that the page does not list
+  // goes. The messages the chat held before that place, the earlier pages
+  // John read back to, stay under it where the page does not contradict
+  // them (`earlierUnder`), and `more` is then as it was; where none stays,
+  // `more` is the page's. A page asked only to judge a departure joins the
+  // list of a listed chat, as a message of the stream does: each of its
+  // readable messages is kept by its id, the higher `rev` standing, the
+  // messages of earlier pages stay, and `more` is as it was. Either way the
+  // chat is listed, and the connection's line goes. A load's page says
+  // where reading resumes, and so does the page that lists a chat not
+  // listed, whichever read brings it: the page of a read made again after
+  // the load's own got no answer, or after the chat turned Positron, is
+  // where the chat opens, and the mark the last load read still says what
+  // John has seen. `asked` is the fetch's number, by which the messages
+  // that left the outbox unseen are judged (`judgeAwaited`), and what was
+  // noted for a page asked anew is settled.
   #landed(page: MessagesPage, meanwhile: ReadonlyMap<string, ChatMessage>, asked: number, anew: boolean): void {
     const opens = this.#opening || !this.#listed;
     if (anew || !this.#listed) {
       const messages = new Map<string, ChatMessage>();
       for (const message of page.messages) if (message !== null) keepNewer(messages, message);
+      const earlier = this.#earlierUnder(messages, page.more);
+      // None of them is the page's: each stands before the page's oldest.
+      for (const message of earlier) messages.set(message.message_id, message);
       for (const message of meanwhile.values()) keepNewer(messages, message);
       this.#messages = messages;
-      this.#more = page.more;
+      if (earlier.length === 0) this.#more = page.more;
+      // What was noted before this page was asked is settled by it: the page was read after it.
+      if (this.#missed !== null && asked > this.#missed.since) this.#missed = null;
+      for (const [id, told] of [...this.#outdated]) if (asked > told.since) this.#outdated.delete(id);
     } else {
       // What the stream brought meanwhile is the chat's already.
       for (const message of page.messages) if (message !== null) keepNewer(this.#messages, message);
@@ -1709,6 +1866,42 @@ export class ChatModel {
     this.#relist();
     this.#judgeAwaited(asked);
     if (opens) this.#resume();
+  }
+
+  // The messages the chat holds that stay under `page`, the readable
+  // messages of a page asked as the chat anew, which says by `more` whether
+  // hera holds older ones: those placed before the page's oldest message,
+  // oldest first, the pages John read back to. None stays where the page
+  // contradicts them, and the page is then the chat by itself, as it is for
+  // a chat that is not listed:
+  //
+  // - The page says no older message remains: it is the whole chat, and
+  //   whatever was held before its oldest is hera's no longer.
+  // - The page does not reach what the chat held: its oldest message stands
+  //   after the newest the chat held, so messages between them may be in no
+  //   page the chat has, and John would read a list with a hole that no
+  //   earlier page fills. After a resync, at which events were missed, the
+  //   newest it held is the one noted then (`changed`): what joined since,
+  //   the resync's own messages among them, proves nothing of that. The
+  //   note stands for every page until one asked after the resync has come,
+  //   a page that was on its way at the resync included.
+  // - The stream has told a newer `rev` of one of them, without its text
+  //   (`changed`): the copy held is not what hera holds, and the page, of
+  //   newer messages, does not bring it. This is where a Positron chat's
+  //   earlier pages go, whose messages the stream never brings whole, and a
+  //   personal chat's under a withheld message.
+  //
+  // A Positron chat's earlier pages are in memory only while the model
+  // holds their text (C1.6): a purge takes every message, the chat is not
+  // listed, and the page that lists it again is the chat by itself.
+  #earlierUnder(page: ReadonlyMap<string, ChatMessage>, more: boolean): ChatMessage[] {
+    if (!this.#listed || !more) return [];
+    const oldest = ordered([...page.values()])[0];
+    const held = ordered([...this.#messages.values()]);
+    const reach = this.#missed === null ? held.at(-1) ?? null : this.#missed.newest;
+    if (oldest === undefined || reach === null || placedBefore(reach, oldest)) return [];
+    const earlier = held.filter((message) => placedBefore(message, oldest));
+    return earlier.some((message) => (this.#outdated.get(message.message_id)?.rev ?? message.rev) > message.rev) ? [] : earlier;
   }
 
   // One read of the page placed before the message whose seq is `before`.
@@ -1826,6 +2019,8 @@ export class ChatModel {
     this.#messages = new Map();
     this.#echoes.clear();
     this.#meanwhile?.clear();
+    this.#missed = null;
+    this.#outdated.clear();
     this.#entries = NO_ENTRIES;
     this.#listed = false;
     this.#more = false;
@@ -1877,18 +2072,52 @@ export class ChatModel {
   // what kind of chat it is by then. A model closed meanwhile is given its
   // draft and its owed write all the same, and shows nothing of it: the
   // words John typed in that moment are his.
+  //
+  // Send waits either way: after a join as after any (`joined`), and where
+  // the stored draft filled an empty composer because it arms Send at the
+  // chat's first drawing by words John did not type in it (`fromStore`).
   #endFirstRead(kept: string | null): void {
     this.#firstRead = "over";
     let owed = this.#draftOwed;
     this.#draftOwed = false;
     if (kept !== null && !this.#chat.positron && this.#draft !== kept) {
-      if (this.#draft !== "") {
+      if (this.#draft === "") {
+        this.#fromStore(kept);
+      } else {
         owed = true;
         this.#joined();
+        this.#draft = this.#draft + "\n" + kept;
       }
-      this.#draft = this.#draft === "" ? kept : this.#draft + "\n" + kept;
     }
     if (owed) this.#keepDraft();
+  }
+
+  // The stored draft `kept` is the composer's, which was empty: nothing is
+  // written for it, since what the store keeps is the composer's. It arms
+  // Send by no key of John's, as a load reads the chat (`armedUnread`).
+  #fromStore(kept: string): void {
+    this.#draft = kept;
+    if (kept !== "") this.#armedUnread();
+  }
+
+  // Send is armed, at a screen's first drawing of the chat, by text John
+  // did not type in that drawing: a stored draft or a text the flow kept
+  // that a load put into an empty composer, a text the flow handed into one
+  // within the first drawing's settle time (`takeBack`), or what the
+  // composer of a kept model holds as another screen takes it
+  // (`drawnAnew`). The screen that drew the chat stood where another did a
+  // moment ago, and Send takes no press for a settle time from here, so
+  // that the second tap of a double tap on the chat's row sends no words he
+  // has not read there. His own next key ends the wait (`typed`); the next
+  // setting of the view says it, and the view is set again once it has had
+  // its time.
+  #armedUnread(): void {
+    this.#firstStill.moved();
+  }
+
+  // Whether Send waits: after a join (`joined`), or at a first drawing that armed it (`armedUnread`).
+  #sendWaits(): boolean {
+    return this.#sendStill.waits() || this.#firstStill.waits();
   }
 
   // `text` comes back to the composer: it goes before what the composer
@@ -1973,7 +2202,9 @@ export class ChatModel {
       entries: this.#listed ? this.#entries : NO_ENTRIES, firstUnreadId: this.#firstUnreadId, draft: this.#draft, bottom,
       quickReplies: empty && reason === null ? chat.chat?.quick_replies ?? [] : [],
       liveLine: chat.chat?.turn === "agent" ? chat.chat.live_line : null, prompt: this.#prompt, line: this.#line,
-      leaveTitle: isChatId(chat.id) ? L.doneForNowAction : L.markReadAction,
+      leaveTitle: isChatId(chat.id) ? L.doneForNowAction : L.markReadAction, queued: this.#queuedStill(),
+      // The pane is the one of the session that asks the item (`paneSession`), as the item's own screen has it.
+      offersPane: reason !== null && paneSession(chat) !== null,
     };
   }
 
@@ -1992,12 +2223,13 @@ export class ChatModel {
       this.still.moved();
       return;
     }
-    const view: ChatView = { ...drawn, waits: this.still.waits(), sendWaits: this.#sendStill.waits() };
+    const view: ChatView = { ...drawn, waits: this.still.waits(), sendWaits: this.#sendWaits() };
     if (!sameView(view, this.view.get())) this.view.set(view);
-    // The view is set again once a wait has had its time, the bottom's or Send's, whichever ends first: by one timer, which is
-    // set again while either still runs.
+    // The view is set again once a wait has had its time, the bottom's or either of Send's, whichever ends first: by one
+    // timer, which is set again while any still runs.
     if (this.#settling !== null || (!view.waits && !view.sendWaits)) return;
-    const ends = Math.min(view.waits ? this.still.until : Infinity, view.sendWaits ? this.#sendStill.until : Infinity);
+    const ends = Math.min(view.waits ? this.still.until : Infinity, this.#sendStill.waits() ? this.#sendStill.until : Infinity,
+      this.#firstStill.waits() ? this.#firstStill.until : Infinity);
     this.#settling = { id: this.#deps.setTimeout(() => {
       this.#settling = null;
       this.#set();
@@ -2008,6 +2240,10 @@ export class ChatModel {
   //
   // - whether the chat is listed, which control stands under the composer,
   //   and the chips' words;
+  // - whether the bottom offers Pane, under a chat that takes no text: the
+  //   button comes and goes with the item's asker, and the writes that
+  //   stand beside it, Not a question and the leaving, stand further along
+  //   or back for it;
   // - the newest agent message it lists, as drawn.ts says it of what a tap
   //   would name (`newestAgentFace`), none while the chat is not listed: a
   //   chip and a quick reply answer that message's question, so one that
@@ -2021,6 +2257,6 @@ export class ChatModel {
   // John's own typing changes the control and the rows, and is no move
   // (`set`).
   #faceOf(view: Drawn): string {
-    return JSON.stringify([view.listed, view.bottom.type, view.quickReplies, newestAgentFace(view.entries), composerRows(view.draft), this.#ownMoves]);
+    return JSON.stringify([view.listed, view.bottom.type, view.offersPane, view.quickReplies, newestAgentFace(view.entries), composerRows(view.draft), this.#ownMoves]);
   }
 }

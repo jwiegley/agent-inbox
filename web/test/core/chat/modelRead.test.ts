@@ -1039,18 +1039,20 @@ describe("the fix wave's cases: the stored draft and what the composer took befo
     expect(view(model)).toMatchObject({ draft: "x", sendWaits: false });
     await loading;
     expect(view(model)).toMatchObject({ draft: "x\nold words", listed: true, sendWaits: true });
-    await model.send(tapOf([]));
-    expect(await model.sendThenNext(tapOf([]))).toBe(false);
+    await model.send(tapOf([], TALK));
+    expect(await model.sendThenNext(tapOf([], TALK))).toBe(false);
     expect(sent()).toBe(0);
     await clock.advance(SETTLE_MS);
     expect(view(model).sendWaits).toBe(false);
-    await model.send(tapOf([]));
+    await model.send(tapOf([], TALK));
     expect(sent()).toBe(1);
     model.close();
-    // A load that reads first puts the stored draft into an empty composer, which is no join: Send is not held.
+    // A load that reads first puts the stored draft into an empty composer, which is no join. It arms Send all the same,
+    // at the chat's first drawing and by no key of John's, and Send is held for that (W7's Task 22, which turned this
+    // case: modelSend.test.ts, `sendTakesNoPressForItsSettleTimeInAChatThatOpensOnAStoredDraft`).
     await drafts.set(TALK, "old words", { positron: false });
     const later = await open(item("chat-discussion"));
-    expect(view(later)).toMatchObject({ draft: "old words", sendWaits: false });
+    expect(view(later)).toMatchObject({ draft: "old words", sendWaits: true });
   });
 
   // What he typed in that moment is his own, and is stored with the draft though the chat's screen closed before the read ended.
@@ -1700,13 +1702,15 @@ describe("ChatModelContractTests.swift", () => {
     model.changed(NOTHING);
     await settle();
     expect(f.requests).toHaveLength(2);
-    // After a resync, events were missed: the page hera serves then is the chat.
+    // After a resync, events were missed: the page hera serves then is the chat from its oldest message on. The earlier
+    // pages John read back to stay under it, and `more` as it was (W7's Task 22, which turned this case: before, the
+    // page was the chat by itself, `["m-3", "m-4"]` with the page's `more`).
     const m4 = message("m-4", 4, { at: time(4) });
     f.on("GET", TALK_MESSAGES, page([m4, m3], true));
     model.changed({ messages: [], resynced: true, unread: false });
     await settle();
     expect(f.requests.at(-1)?.query).toBe("limit=200");
-    expect([ids(model), view(model).more]).toEqual([["m-3", "m-4"], true]);
+    expect([ids(model), view(model).more]).toEqual([["m-1", "m-2", "m-3", "m-4"], false]);
   });
 
   // Its second half: a read that failed shows its line and runs again once hera is heard.

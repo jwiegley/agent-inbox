@@ -26,7 +26,8 @@
 // - the record of what the list drew (chat/drawn.ts), which the list writes
 //   after each render and a tap on a control that sends reads (tap.ts), so
 //   that a message names what John had read and never what the model holds
-//   by then (7.7);
+//   by then (7.7). The record is made for this chat's id, which each tap
+//   taken of it names, and the model sends under no tap of another chat's;
 // - where the list stands (chat/scroll.ts): the record is made here, with
 //   the page's clock. The list's own adapter (listScroll.ts), which the list
 //   attaches to its element, tells the record of every scroll and makes the
@@ -53,7 +54,13 @@
 //   has its answer. Which of John's own replies stand, and whether they take
 //   a tap, is core's (chat/replies.ts), asked in each drawing with his list
 //   as the session's settings hold it, and with whether a pinned panel
-//   offers options;
+//   offers options. A change of that list while the chat stands, as his
+//   editor in another tab makes one, changes the strip's words where they
+//   stood: core watches the settings for it, and the model is told that its
+//   bottom moved;
+// - where a chat that is not listed says so: under its composer, by the
+//   model's one line, where every line of the model's stands (the design,
+//   7.3). The list is handed none of it, so the line shows once;
 // - the questions pinned over the composer (PinnedQuestions.tsx; core's
 //   chat/questions.ts): the open questions of the chat's session, each on
 //   the item screen's panel, collapsed while John writes. Their one list is
@@ -119,7 +126,7 @@ import type { ChatModel } from "../../core/chat/model";
 import { ChatOver } from "../../core/chat/over";
 import type { OpenChatSheet } from "../../core/chat/over";
 import { offersOptions } from "../../core/chat/questions";
-import { ownReplies } from "../../core/chat/replies";
+import { ownReplies, watchOwnReplies } from "../../core/chat/replies";
 import type { OwnReplies } from "../../core/chat/replies";
 import { ChatList } from "../../core/chat/scroll";
 import { titleBeforeLoading } from "../../core/chat/sessionChat";
@@ -314,7 +321,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   }, [session, model]);
 
   // The record of what the list drew, where the list stands, and the list's write controls: a session's own chat's, each.
-  const drawn = useMemo(() => new DrawnList(), [session, id]);
+  const drawn = useMemo(() => new DrawnList(id), [session, id]);
   const list = useMemo(() => new ChatList(now), [session, id, now]);
   // Whether the list stands at its end, as its scroll last said of that record; and the list's scroll, which the list puts here while its element stands.
   const standing = useMemo(() => signal(false), [list]);
@@ -405,6 +412,12 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const sending = writes.busy;
   const ownList = signalOf(session.settings).value.quick_replies;
   const replies = view === null ? NO_REPLIES : ownReplies(view, offersOptions(questions), ownList, sending);
+  // Another list of his, while the chat stands, is other words where the
+  // strip's stood: the model is told that its bottom moved, as the settings
+  // change and so before the drawing that shows the new words. The watch
+  // begins in the layout effect of the drawing that first has the model,
+  // before that drawing is painted.
+  useLayoutEffect(() => (model === null ? undefined : watchOwnReplies(session.settings, () => model.ownRepliesChanged())), [session, model]);
 
   // The list goes to its end at John's own act (S7.2): the move is the list's adapter's.
   const toEnd = (): void => scroll.current?.acted();
@@ -566,7 +579,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
       onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} pinned={props.pinned}
       onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
       <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
-        liveLine={view?.liveLine ?? null} unloaded={view !== null && !view.listed ? view.line : null}
+        liveLine={view?.liveLine ?? null}
         name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.waits}
         onUndo={undo} onSendAgain={sendAgain} listRef={listEl} onNearTop={() => void model?.loadEarlier()} onMoved={() => controls.moved()}
         onStanding={(atEnd) => {

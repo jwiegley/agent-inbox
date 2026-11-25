@@ -34,9 +34,12 @@ export const handover: ChatMessage[] = messagesOf("chat:e6f7a8b9-1794060000");
 // The tap of a chat whose list drew `messages`: a record that committed their
 // entries (`chatEntries(messages, "UTC")`) as listed, and the value a tap
 // takes of it. What a test's send names, where the Swift's read its model's
-// `entries` (the design, 7.7 point 2).
-export function tapOf(messages: readonly ChatMessage[]): ShownAtTap {
-  const drawn = new DrawnList();
+// `entries` (the design, 7.7 point 2). The record is the chat's whose
+// messages they are, by the first of them, and the handover chat's where
+// there is none, unless `chat` says whose: a model sends only under a tap of
+// its own chat's record.
+export function tapOf(messages: readonly ChatMessage[], chat: string = messages[0]?.chat_id ?? "chat:e6f7a8b9-1794060000"): ShownAtTap {
+  const drawn = new DrawnList(chat);
   drawn.commit(chatEntries(messages, "UTC"), true);
   const tap = drawn.takeAtTap();
   if (tap === null) throw new Error("a listed chat gives a tap");

@@ -126,7 +126,7 @@ const listed = (of: ChatModel): string[] => view(of).entries.map(entryId);
 // the view's entries, and whether the chat was listed, and the value a tap
 // takes of it; null for a chat that is not listed.
 function tapOn(of: ChatModel): ShownAtTap | null {
-  const drawn = new DrawnList();
+  const drawn = new DrawnList(view(of).id);
   drawn.commit(view(of).entries, view(of).listed);
   return drawn.takeAtTap();
 }
