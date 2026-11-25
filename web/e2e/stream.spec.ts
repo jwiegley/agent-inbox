@@ -429,7 +429,8 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   await lift();
   await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => member(body, "path"))).toEqual(["swipe"]);
-  await page.getByTestId("strip-undo").click();
+  // Undo, by a finger's tap: the strip ends a finger's tap on its own ground, and leaves its Undo's alone (Strip.tsx, tapTaken).
+  await page.getByTestId("strip-undo").tap();
   await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
 
   // The same swipe on a risky row names nothing and sends nothing: it leaves the one button, Open.
@@ -1262,6 +1263,12 @@ const TALL_LINE = "Too many requests: wait 30 s. The fixture's own refusal goes 
 // And how far inside the notice's lower edge the tap of that finding is made.
 const REACH_PX = 16;
 const EDGE_PX = 1.5;
+// The finding against the product that `aPressOnTheNoticeReachesNoRow` keeps, as the mark of that case says it in
+// WebKit's phone project, the one WebKit project the case runs in (Playwright's `test.fail`): the case fails
+// there, as expected, until the notice is mended, and from that day it fails for having passed, until the mark
+// is taken out.
+const NOTICE_EDGE_FINDING = "a finding against the product, not mended: in WebKit a tap within a finger's reach of the notice's lower edge, on the notice, "
+  + "is given to the row under the notice, which opens; the notice does not end a finger's tap on it, as the strip does now (Strip.tsx, tapTaken; Notice.tsx)";
 // The stream's route, and an item's, under its tag.
 const STREAM_URL = /\/stream$/;
 const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
@@ -1323,6 +1330,12 @@ async function notePresses(page: Page): Promise<() => Promise<string[]>> {
 // that stands there. The list is moved first until that row stands under the Undo with its foot: a row's own
 // buttons lie unseen over the end of its head, and Chromium shows them once the row has the focus, so that a tap
 // there lands between the row's control and a button, and opens nothing (gallery.spec.ts).
+//
+// And the strip is held to its edges, where WebKit took a tap from it (the first review of Task 18): a tap's
+// click went to the row under the strip wherever the tap came within a finger's reach of the strip's edge and
+// not on its Undo. So two taps more, each a pixel and a half inside an edge: on the strip's top edge over its
+// line, while the Undo stands, and on the top edge of the box the Undo had, inside the settle time. Each is the
+// strip's, opens no row and writes nothing; and no hold is undone, so none was the Undo's.
 test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: the strip is laid over the list's foot");
   test.setTimeout(STILLNESS_TEST_MS);
@@ -1340,6 +1353,10 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     const rows = page.getByTestId("row"), answered = rowOf(page, asked);
     await expect.poll(() => rows.count(), { message: "the rows of the long list", timeout: ROW_WAIT_MS }).toBeGreaterThanOrEqual(LONG_ROWS);
     await expect(answered).toBeVisible({ timeout: ROW_WAIT_MS });
+    // hera says a question just declared at one revision and then at the next, seconds later, and a row drawn
+    // anew for other words takes no swipe for a while: so the row is left until hera has said both (SECOND_WORD_MS).
+    await page.waitForTimeout(SECOND_WORD_MS);
+    await expect(answered).toBeVisible();
     const strip = page.getByTestId("strip"), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo"), item = page.getByTestId("item");
 
     // The page's clock stands, every row having stood at its place for the list's settle time, and the poll is answered by a full swipe.
@@ -1355,6 +1372,12 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     await expect(strip.locator("progress")).toBeVisible({ timeout: WRITE_WAIT_MS });
     const at = await middleOf(undo), under = (await rowUnder(page, at)) ?? "";
     expect(under, "the row under the strip's Undo is one of the long list's").toMatch(LONG_ROW);
+    // The Undo's own box, taken while it stands: its top edge is the nearest of its edges to an edge of the strip.
+    // And the strip's and its line's: the strip's top edge over the middle of the line is far from the Undo.
+    const box = await undo.boundingBox(), whole = await strip.boundingBox(), words = await line.boundingBox();
+    if (box === null || whole === null || words === null) throw new Error("the strip is not drawn with its line and its Undo");
+    const edge = { x: at.x, y: box.y + EDGE_PX }, brim = { x: words.x + words.width / 2, y: whole.y + EDGE_PX };
+    expect(box.x - brim.x, "how far the Undo stands from the tap on the strip's top edge").toBeGreaterThan(2 * REACH_PX);
     await rowOf(page, under).evaluate((row, point) => {
       const scroller = row.closest(".scroll");
       if (scroller === null) throw new Error("the list has no scroller");
@@ -1364,10 +1387,24 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     expect(await buttonAt(rowOf(page, under), at), "the row's own button under the strip's Undo").toBeNull();
     expect(await placeAt(page, at), "the strip with its Undo").toEqual({ holding: null, line: true, reached: "strip" });
 
+    const taken = await notePresses(page);
+    // A tap on the strip's top edge, a pixel and a half inside it, over the middle of the line and far from the
+    // Undo, which stands: it is the strip's, and neither the row's under the strip nor the Undo's. WebKit gives a
+    // tap's click to a control near the finger where what the finger is on takes no click, a control under it
+    // among them (the notice's case, below), and gave this one to the row, which it opened: the strip ends a
+    // finger's tap on its own ground, and no click comes of it (Strip.tsx, tapTaken). The page's clock stands and
+    // hera's does not, so no time is spent here that the hold has not got: what the tap wrote is held with the
+    // rest, below.
+    expect((await rowUnder(page, brim)) ?? "", "the row under the strip's top edge").toMatch(LONG_ROW);
+    await page.touchscreen.tap(brim.x, brim.y);
+    const onTheBrim = await taken();
+    await expect(page, "a tap on the strip's top edge, its Undo standing, opened a row, of " + JSON.stringify(onTheBrim)).toHaveURL(STREAM_URL);
+    expect(onTheBrim.length, "the page took the tap on the strip's top edge").toBeGreaterThan(0);
+    expect(onTheBrim.filter((one) => !one.endsWith("@strip")), "what took the tap on the strip's top edge besides the strip, of " + JSON.stringify(onTheBrim)).toEqual([]);
+
     // The hold ends: the clock is moved, a tenth of a second at a time, until the Undo has gone, by the page's own
     // tick or, where the machine was slow, by hera's word. Whichever ended it, less than SETTLE_MS of the page's
     // clock have passed since: a step at the most.
-    const taken = await notePresses(page);
     for (let step = 0; step < HOLD_STEPS && (await undo.count()) > 0; step += 1) await letPass(page, FRAMES_MS);
     await expect(undo).toHaveCount(0);
     // A tap at the Undo's point; then the time in which the page takes it, which is the machine's and none of
@@ -1384,6 +1421,22 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     expect(inside.length, "the page took the tap").toBeGreaterThan(0);
     expect(inside.filter((one) => !one.endsWith("@strip")), "what took the tap besides the strip, of " + JSON.stringify(inside)).toEqual([]);
     expect(await placeAt(page, at), "the strip's place inside its settle time").toEqual(expect.objectContaining({ holding: "true", reached: "strip" }));
+
+    // And a tap at the top edge of the box the Undo had, a pixel and a half inside it, where the strip's own edge
+    // is within a finger's reach and a row stands under both: the place is the strip's still, and as far as the
+    // tap goes it is the strip's whole. WebKit gave this tap's click to the row too, held as the place was: the
+    // strip ends the tap as it ends the one above, so it opens no row here either, and writes nothing.
+    expect((await rowUnder(page, edge)) ?? "", "the row under the top edge of the Undo's box").toMatch(LONG_ROW);
+    await page.touchscreen.tap(edge.x, edge.y);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    const atTheEdge = await taken();
+    await expect(page, "a tap at the top edge of the Undo's box as the hold ended opened a row, of " + JSON.stringify(atTheEdge)).toHaveURL(STREAM_URL);
+    expect(await placeAt(page, edge), "the strip's place at the tap on the top edge of the Undo's box").toEqual(expect.objectContaining({ holding: "true", reached: "strip" }));
+    await letPass(page, FRAMES_MS);
+    await expect(item).toHaveCount(0);
+    expect(itemWrites(seen), "a tap at the top edge of the Undo's box as the hold ended").toEqual([write(asked, "answer")]);
+    expect(atTheEdge.length, "the page took the tap at the edge").toBeGreaterThan(0);
+    expect(atTheEdge.filter((one) => !one.endsWith("@strip")), "what took the tap at the edge besides the strip, of " + JSON.stringify(atTheEdge)).toEqual([]);
 
     // The settle time has had its rest: the place says so no longer, and where the strip holds no line, the
     // outcome not having come yet, a press at the point reaches the row.
@@ -1403,6 +1456,7 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     expect(itemWrites(seen)).toEqual([write(asked, "answer")]);
     expect(seen.bodies("POST", write(asked, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: "swipe" })]);
     await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(seen.paths("DELETE"), "the holds undone: no tap was the Undo's").toEqual([]);
 
     // The poll's session takes its one answer in its pane.
     await page.clock.resume();
@@ -1422,12 +1476,18 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
 // the notice alone stands over the row and a notice that took no pointer would let the tap through. The refusal
 // waits until the page's clock stands, so that the line stands for as long as the test needs.
 //
-// And a finding of this case, measured at its end and held only to what holds in both engines: a tap a pixel and
-// a half inside the notice's lower edge. Chromium gives its click to the notice. WebKit, as Playwright builds
-// it, gives a tap's click to the control nearest the finger where what the finger is on is no control, a control
-// under the notice among them, and so opens the row; a tap sixteen pixels inside the notice makes no click at
-// all there. No button of a row takes either tap, and nothing is written.
-test("aPressOnTheNoticeReachesNoRow", async ({ fresh, guard }, info) => {
+// And a finding of this case against the product, kept at its end and marked: a tap a pixel and a half inside
+// the notice's lower edge is held to the same, that the notice took it and no row, and in WebKit it does not
+// hold. Chromium gives the tap's click to the notice. WebKit, as Playwright builds it, gives a tap's click to a
+// control near the finger where what the finger is on takes no click, a control under the notice among them,
+// and so opens the row; a tap sixteen pixels inside the notice makes no click at all there. No button of a row
+// takes either tap, and nothing is written. The strip had the same fault and ends a finger's tap on it now
+// (Strip.tsx, `tapTaken`); the notice's mend is Notice.tsx's, which is not this task's to change: the same
+// ending of a finger's tap on the notice's element was tried once there and held this case in WebKit. So in
+// WebKit the case is marked as one that fails (NOTICE_EDGE_FINDING), from its last three assertions on and not
+// before: a failure of anything above them fails the case as ever, and so does the day those three hold in
+// WebKit, when the mark is taken out.
+test("aPressOnTheNoticeReachesNoRow", async ({ fresh, guard, browserName }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
@@ -1500,18 +1560,21 @@ test("aPressOnTheNoticeReachesNoRow", async ({ fresh, guard }, info) => {
     expect(itemWrites(seen), "a tap on the notice over a row").toEqual([]);
     expect(seen.paths("GET").filter((path) => path.startsWith("/v1/items/")).length, "the items read whole after the tap").toBe(reads);
 
-    // The finding: a tap at the notice's lower edge, still on the notice and over the row. Where its click landed
-    // is measured, and what holds in both engines is held: no button of a row took it, and nothing was written.
+    // The finding: a tap at the notice's lower edge, still on the notice and over the row. What holds in both
+    // engines is held first: no button of a row took it, and nothing was written. Then what the case is for,
+    // under the mark in WebKit: the notice took it, and the row under it did not open.
     const edge = { x: at.x, y: bottom - EDGE_PX };
     expect([await standsAt(edge), await rowUnder(page, edge)], "what stands at the notice's lower edge, and the row under it, " + said).toEqual(["stream-line", underId]);
     await page.touchscreen.tap(edge.x, edge.y);
     await page.waitForTimeout(NOTHING_SENT_MS);
     await letPass(page, FRAMES_MS);
-    const atTheEdge = await taken(), opened = ITEM_URL.test(page.url());
-    info.annotations.push({ type: "measured", description: "a tap " + String(EDGE_PX) + " px inside the notice's lower edge: " + JSON.stringify(atTheEdge)
-      + (opened ? "; it opened the row under the notice" : "; it opened nothing") });
+    const atTheEdge = await taken();
     expect(atTheEdge.filter((one) => one.includes("-action")), "the buttons of a row that took the tap at the notice's edge, of " + JSON.stringify(atTheEdge)).toEqual([]);
     expect(itemWrites(seen), "a tap at the notice's lower edge").toEqual([]);
+    test.fail(browserName === "webkit", NOTICE_EDGE_FINDING);
+    expect(atTheEdge.filter((one) => !one.endsWith("@stream-line")), "what took the tap at the notice's lower edge besides the notice, of " + JSON.stringify(atTheEdge) + ", " + said).toEqual([]);
+    await expect(page, "a tap at the notice's lower edge opened the row under it").toHaveURL(STREAM_URL);
+    await expect(page.getByTestId("item")).toHaveCount(0);
 
     // The clock runs again.
     await page.clock.resume();

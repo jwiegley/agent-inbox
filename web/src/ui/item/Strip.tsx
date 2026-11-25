@@ -24,6 +24,17 @@
 // hold ends is the strip's still, and reaches no row of a list the strip is
 // laid over.
 //
+// And a finger's tap on the region that is not on its Undo ends at the
+// region (`tapTaken`): no click comes of it, for anything. WebKit gives a
+// tap's click to a control near the finger where what the finger is on
+// takes no click, and a control under that among them: a tap on the strip
+// within a finger's reach of its edge, on its top edge over the line while
+// the Undo stood, or on the top edge of the box the Undo had a moment
+// before, while the place was held, opened the row under the strip
+// (e2e/stream.spec.ts, aPressAsTheHoldEndsReachesNoRow). So a tap on the
+// strip is the Undo's where it came down on the Undo, and nothing's
+// otherwise; it is never a row's.
+//
 // The frame places it (Frame.tsx): under what is pinned in the one pane
 // under 700 CSS pixels, which on an item is the top of the item, and at the
 // top of the detail column from there. In the list's own pane the sheet lays
@@ -57,6 +68,22 @@ export function holdBar(strip: StripValue | null, wholeMs: number, nowMs: number
   return { left: Math.min(Math.max(strip.untilMs - nowMs, 0), wholeMs), whole: wholeMs };
 }
 
+// Whether a finger lifted from the region ends there, so that the browser
+// makes no click of it (above): where it came down on the region's own
+// ground, its line or its bar, and not on its Undo (`onUndo`), and the touch
+// can still be ended (`cancelable`). A touch on the Undo is left alone, and
+// is the Undo's press; so is one that can no longer be ended, a scroll's.
+export function tapEnds(cancelable: boolean, onUndo: boolean): boolean {
+  return cancelable && !onUndo;
+}
+
+// A finger lifted from the region: the touch is ended here where the rule
+// above says so. The Undo is the region's one button.
+function tapTaken(event: TouchEvent): void {
+  const on = event.target;
+  if (tapEnds(event.cancelable, on instanceof Element && on.closest("button") !== null)) event.preventDefault();
+}
+
 export interface StripRegionProps {
   // The flow's strip; null while there is none.
   strip: StripValue | null;
@@ -75,7 +102,7 @@ export interface StripRegionProps {
 export function StripRegion({ strip, bar, onUndo, holding }: StripRegionProps): VNode {
   return (
     <div class="strip" role="status" aria-live="polite" data-testid="strip" data-tone={strip?.tone} data-undoable={strip?.undoable === true ? "true" : undefined}
-      data-holding={holding === true ? "true" : undefined}>
+      data-holding={holding === true ? "true" : undefined} onTouchEnd={tapTaken}>
       {strip !== null && <p class="strip-line" data-testid="strip-line">{stripLine(strip)}</p>}
       {strip !== null && strip.undoable && <Button icon="undo" testid="strip-undo" onClick={onUndo}>{L.undo}</Button>}
       {bar !== null && <progress value={bar.left} max={bar.whole} />}
