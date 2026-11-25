@@ -8,8 +8,12 @@
 // Answered; a row that opens its item by its tag; the question asked before a
 // steward's decision is undone; the rows that stay while hera cannot be
 // heard, under the connection's line, which follows the connection at once;
-// and the line of a History that was hidden and is shown again with hera out
-// of reach, which has no row to show. The undo that hera takes, and types to
+// the line of a History that was hidden and is shown again with hera out
+// of reach, which has no row to show; and the search that is kept while a
+// screen pushed from the History is in front (John's decision J53): Back
+// from a result returns to the same words, results, selected row and scroll
+// place, with nothing asked of hera, and a hidden page or a History left by
+// the navigation keeps none of it. The undo that hera takes, and types to
 // the steward, is the last test of e2e/zz-steward.spec.ts, behind the one
 // answer the fleet's steward question is given (the pre-flight ruling F21).
 //
@@ -37,7 +41,7 @@ import { SEARCH_DEBOUNCE_MS } from "../src/core/history/search";
 import { STREAM_IDLE_MS } from "../src/core/net/stream";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
-import { answered, declaredPoll, LIMITED, noNotice, noticeRow, openHistory, PROSE, raiseNotice, toTheStream } from "./support/appPage";
+import { answered, declaredPoll, LIMITED, noNotice, noticeRow, openHistory, PROSE, raiseNotice, syncNow, toTheStream } from "./support/appPage";
 import { ownDevice } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
@@ -70,6 +74,22 @@ const WORD = /zebra/i;
 // The words whose characters need encoding, and the query they are signed and sent as.
 const ENCODED_WORDS = "fix: 50% of \"tests\" & more";
 const ENCODED_QUERY = "q=fix:%2050%25%20of%20%22tests%22%20%26%20more&limit=200";
+
+// The words of the search that is kept while a screen pushed from the History is in front (J53), the one request they
+// come to, and the word looked for wherever the page keeps anything and in every request it makes. No item of the fleet
+// holds them: what the search lists is what a test joins to hera's answer.
+const KEPT_WORDS = "quagga foal";
+const KEPT_ASKED = "/v1/history?q=quagga%20foal&limit=200";
+const KEPT_WORD = /quagga/i;
+// Every search of the history, whatever its words, and no read of its pages.
+const SEARCHES = "**/v1/history?q=*";
+// The wire sample that the rows joined to a search's answer are made of, how many of them there are, and the number
+// that their ids, tags and dedupe keys are counted from, which no other row of a run is made under.
+const JOINED_SAMPLE = "history-read";
+const JOINED_ROWS = 60;
+const JOINED_FROM = 0x4800_0000;
+// How far the scroller may stand from where it stood, in CSS pixels, and still be at the same place.
+const SAME_PLACE_PX = 2;
 
 // The sample `history-decision` as the fleet's own steward would have decided it: under a decision that the steward's
 // DECISIONS.md does not hold, so that hera refuses its undo as a decision it does not know (the pre-flight ruling F21).
@@ -228,6 +248,85 @@ async function decidedSample(): Promise<Record<string, unknown>> {
     answer: { ...answer, decision: DECISION, receipt: { ...objectOf(answer["receipt"]), text: "\u2713 Applied \u00B7 " + DECISION } },
   };
   return { ...item, display_digest: await digestOf({ item }) };
+}
+
+// Every request that `page` makes from now on whose address holds `word`, its query with it, each as its path and
+// its query, as it was sent.
+function requestsNaming(page: Page, word: RegExp): () => string[] {
+  const named: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (word.test(url)) named.push(URL.canParse(url) ? url.slice(new URL(url).origin.length) : url);
+  });
+  return () => [...named];
+}
+
+// From now on hera's answer to each search of `page` is joined by rows (`alter`), so that a search lists more than
+// its pane shows: JOINED_ROWS items of the wire sample `history-read`'s form, each with an id, a tag and a dedupe key
+// of its own and the digest that is its own, and, where `among` is an item as a page of the history served it,
+// that item in their middle: half of the rows left the stream in the milliseconds after it did, and half in those
+// before, so that the list, newest first, draws it low. With no such item the rows left the stream a moment ago.
+// hera holds none of the rows, so a test opens none of them. The ids of the rows, in the order they were made.
+async function joinedSearch(page: Page, among: unknown): Promise<string[]> {
+  const sample = objectOf(JSON.parse(fixture(JOINED_SAMPLE)));
+  const left = among === null ? Date.now() - 1_000 : Date.parse(String(member(member(among, "reason"), "at")));
+  const rows = await Promise.all(Array.from({ length: JOINED_ROWS }, async (_, place) => {
+    const number = (JOINED_FROM + place).toString(16), ahead = JOINED_ROWS / 2 - place;
+    const item = {
+      ...sample, id: "page:" + number.padStart(32, "0"), tag: number.padStart(16, "0"),
+      native: { ...objectOf(sample["native"]), dedupe_key: number.padStart(64, "0") },
+      reason: { ...objectOf(sample["reason"]), at: new Date(left + (ahead > 0 ? ahead : ahead - 1)).toISOString() },
+    };
+    return { ...item, display_digest: await digestOf({ item }) };
+  }));
+  await alter(page, SEARCHES, (answer) => {
+    const heras = objectOf(answer), items: unknown = heras["items"];
+    return { ...heras, items: [...(Array.isArray(items) ? items : []), ...rows, ...(among === null ? [] : [among])] };
+  });
+  return rows.map((row) => row.id);
+}
+
+// How far the scroller of the History's list is scrolled, in CSS pixels; and the scroller's whole measure: that
+// offset, the furthest it can be scrolled, and how many times its pane's height what it holds is.
+function scrolledTo(page: Page): Promise<number> {
+  return page.getByTestId("history").evaluate((list) => list.closest(".scroll")?.scrollTop ?? -1);
+}
+function scrollerOf(page: Page): Promise<{ offset: number; end: number; panes: number }> {
+  return page.getByTestId("history").evaluate((list) => {
+    const scroller = list.closest(".scroll");
+    if (scroller === null || scroller.clientHeight === 0) return { offset: -1, end: 0, panes: 0 };
+    return { offset: scroller.scrollTop, end: scroller.scrollHeight - scroller.clientHeight, panes: scroller.scrollHeight / scroller.clientHeight };
+  });
+}
+
+// What the page keeps and shows of itself outside its screen (`dump`), with `history.state` as the page itself reads it.
+async function keptOutsideTheScreen(page: Page): Promise<string> {
+  return (await dump(page)) + (await page.evaluate(() => JSON.stringify(history.state)));
+}
+
+// The History of `page`, read, with KEPT_WORDS typed into its search and found: a list of at least twice its pane's
+// height (`joinedSearch`), in which the row of the item `among` stands low, and is brought to the middle of the
+// pane, as John's scroll brings it. `among` is an item that hera's pages of the history hold, or null for a search
+// of the joined rows alone, the middle one of which is then the row brought into view. That row; the ids of the rows
+// drawn, in their order; those of the joined rows; and where the scroller stands, which is neither its top nor its end.
+async function searchedLow(page: Page, seen: Watched, among: string | null): Promise<{ row: Locator; rows: string[]; joined: string[]; offset: number }> {
+  await openHistory(page);
+  await historyRead(seen);
+  if (among !== null) await expect.poll(() => served(seen, among) !== undefined, { message: "a page of the history that hera served holds " + among, timeout: ACT_WAIT_MS }).toBe(true);
+  const joined = await joinedSearch(page, among === null ? null : served(seen, among));
+  const low = among ?? joined[JOINED_ROWS / 2] ?? "", row = listed(page, low), field = page.getByTestId("history-search");
+  await field.fill(KEPT_WORDS);
+  await expect(row, "the search's results, hera's answer and the rows joined to it").toBeAttached({ timeout: WRITE_WAIT_MS });
+  await expect(field).toHaveValue(KEPT_WORDS);
+  const rows = await drawn(page);
+  expect(rows, "the rows of the search: the joined ones" + (among === null ? "" : ", and the item among them")).toHaveLength(JOINED_ROWS + (among === null ? 0 : 1));
+  expect((await scrollerOf(page)).panes, "the list is at least twice its pane's height").toBeGreaterThanOrEqual(2);
+  await row.evaluate((drawnRow) => { drawnRow.scrollIntoView({ block: "center" }); });
+  await expect(row).toBeInViewport();
+  const { offset, end } = await scrollerOf(page);
+  expect(offset, "the list is scrolled from its top").toBeGreaterThan(SAME_PLACE_PX);
+  expect(offset, "and short of its end, at " + String(end)).toBeLessThan(end - SAME_PLACE_PX);
+  return { row, rows, joined, offset };
 }
 
 test.beforeEach(() => {
@@ -621,4 +720,119 @@ test("hiddenAndShownAgainOfflineItSaysNothingToShow", async ({ fresh, guard }, i
   }
   // What the engine wrote of the requests that were cut is the test's own doing.
   takeCutLines(guard);
+});
+
+// John's decision J53, "Keep the search" (W7's Task 48). The words are the page's memory alone the whole time: in
+// each of the three cases nothing the page keeps, and no entry of the browser's history, holds them.
+
+test("backFromAResultReturnsToTheSameWordsResultsRowAndPlace", async ({ fresh }, info) => {
+  test.setTimeout(HISTORY_TEST_MS);
+  const reason = reasonOf(info);
+  raiseNotice(reason);
+  try {
+    const { page, seen } = await ownDevice(fresh, NO_HOLD);
+    const named = requestsNaming(page, KEPT_WORD);
+    const notice = await readNotice(page, seen, reason);
+    // The search, a list of two panes and more, and the notice's row low in it, in view.
+    const { row, rows, offset } = await searchedLow(page, seen, notice);
+    const field = page.getByTestId("history-search"), item = page.getByTestId("item"), selected = page.locator('[data-testid="history-row"][data-selected="true"]');
+    expect(named(), "the one search").toEqual([KEPT_ASKED]);
+
+    // The row's own control: its item's screen, and the History's is gone. The words are in no entry and no store meanwhile.
+    await row.getByTestId("row-open").click();
+    await expect(item).toHaveAttribute("data-item", notice);
+    await expect(page.getByTestId("history")).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toMatch(/^\/item\/[0-9a-f]{16}$/);
+    expect(await keptOutsideTheScreen(page), "everything the page keeps, under the item's screen").not.toMatch(KEPT_WORD);
+
+    // The browser's Back: the same words, the same rows in the same order, the row that was opened selected, and the scroller where it stood.
+    await page.goBack();
+    await expect(page.getByTestId("history")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/history");
+    await expect(field).toHaveValue(KEPT_WORDS);
+    await expect(row).toBeVisible();
+    expect(await drawn(page), "the rows of the search, as before the item was opened").toEqual(rows);
+    await expect(row).toHaveAttribute("data-selected", "true");
+    await expect(row.getByTestId("row-open")).toHaveAttribute("aria-current", "true");
+    await expect(selected).toHaveCount(1);
+    await expect.poll(async () => Math.abs((await scrolledTo(page)) - offset), { message: "the scroller stands where it stood, at " + String(offset), timeout: ACT_WAIT_MS })
+      .toBeLessThanOrEqual(SAME_PLACE_PX);
+    await expect(row).toBeInViewport();
+
+    // Nothing was asked of hera for the search at the return, nor is anything once its pause would have had its time.
+    await waitedOut(page, SEARCH_DEBOUNCE_MS);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(named(), "the one search, and none at the return").toEqual([KEPT_ASKED]);
+    expect(await drawn(page)).toEqual(rows);
+    expect(Math.abs((await scrolledTo(page)) - offset), "the scroller, still where it stood").toBeLessThanOrEqual(SAME_PLACE_PX);
+    expect(await keptOutsideTheScreen(page), "everything the page keeps, at the return").not.toMatch(KEPT_WORD);
+  } finally {
+    noNotice();
+  }
+});
+
+test("aKeptSearchGoesWhenThePageWasHidden", async ({ fresh }, info) => {
+  test.setTimeout(HISTORY_TEST_MS);
+  const reason = reasonOf(info);
+  raiseNotice(reason);
+  try {
+    const { page, seen } = await ownDevice(fresh, NO_HOLD);
+    const named = requestsNaming(page, KEPT_WORD), asks = historyAsks(page);
+    const notice = await readNotice(page, seen, reason);
+    const { row, joined } = await searchedLow(page, seen, notice);
+    const field = page.getByTestId("history-search"), item = page.getByTestId("item");
+    await row.getByTestId("row-open").click();
+    await expect(item).toHaveAttribute("data-item", notice);
+    await expect(page.getByTestId("history")).toHaveCount(0);
+
+    // The page is hidden under the item's screen, which purges what the History holds (the design, 7.3), the search
+    // that was kept with it; and shown again. The History's next showing reads as many pages as its first: where
+    // the two and the search are more than hera gives a device at once, the rest is waited for.
+    const asked = asks.all().length, owed = 2 * (asked - 1) + 2 - PAGES_AT_ONCE;
+    if (owed > 0) await page.waitForTimeout(owed * PAGE_EARNED_MS);
+    await syncNow(page);
+    await expect(item).toHaveAttribute("data-item", notice, { timeout: LIVE_WAIT_MS });
+
+    // Back: the field is empty, and the list is the pages': the notice's row, read from hera anew, none of the
+    // rows that were joined to the search, no row selected, and the scroller at its top.
+    await page.goBack();
+    await expect(page.getByTestId("history")).toBeVisible();
+    await expect(field).toHaveValue("");
+    await expect(row).toBeVisible({ timeout: LIVE_WAIT_MS });
+    await historyRead(seen);
+    expect((await drawn(page)).filter((id) => joined.includes(id)), "the rows of the search that are still drawn").toEqual([]);
+    await expect(page.locator('[data-testid="history-row"][data-selected="true"]')).toHaveCount(0);
+    expect(await scrolledTo(page), "the scroller, at its top").toBe(0);
+    await waitedOut(page, SEARCH_DEBOUNCE_MS);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(named(), "the one search, and none after the page was hidden").toEqual([KEPT_ASKED]);
+    expect(asks.all().length, "the History read its pages again").toBeGreaterThan(asked);
+    expect(await keptOutsideTheScreen(page), "everything the page keeps").not.toMatch(KEPT_WORD);
+  } finally {
+    noNotice();
+  }
+});
+
+test("aSearchLeftByTheNavigationIsNotKept", async ({ fresh }) => {
+  test.setTimeout(HISTORY_TEST_MS);
+  const { page, seen } = await ownDevice(fresh, NO_HOLD);
+  const named = requestsNaming(page, KEPT_WORD);
+  // The search, found, with its list scrolled: the rows joined to hera's answer.
+  const { joined } = await searchedLow(page, seen, null);
+  const field = page.getByTestId("history-search");
+  expect(named(), "the one search").toEqual([KEPT_ASKED]);
+
+  // The navigation's Fleet, and its History again: nothing was pushed from the History, and its search went with its screen, as built.
+  await page.getByTestId("nav-fleet").click();
+  await expect(page.getByTestId("fleet")).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(page.getByTestId("history")).toHaveCount(0);
+  await openHistory(page);
+  await expect(field).toHaveValue("");
+  await expect(page.getByTestId("history-progress")).toHaveCount(0);
+  expect((await drawn(page)).filter((id) => joined.includes(id)), "the rows of the search that are still drawn").toEqual([]);
+  await expect(page.locator('[data-testid="history-row"][data-selected="true"]')).toHaveCount(0);
+  await waitedOut(page, SEARCH_DEBOUNCE_MS);
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(named(), "the one search, and none after the navigation").toEqual([KEPT_ASKED]);
+  expect(await keptOutsideTheScreen(page), "everything the page keeps").not.toMatch(KEPT_WORD);
 });

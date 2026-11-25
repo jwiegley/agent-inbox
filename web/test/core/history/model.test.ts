@@ -3,7 +3,8 @@
 // line, the search and its words, Recently Answered, the offline lines, the
 // two writes, and the stillness of the rows a screen draws. Groups of tests,
 // each named for where its cases come from: the plan's own, then this
-// client's, then the rows'.
+// client's, then the search kept while a screen pushed from the History is
+// in front (J53), then the rows'.
 //
 // The model takes its calls through a real answer flow over a real client on
 // a scripted hera, as the session wires it, so that what a failed call means
@@ -1129,6 +1130,148 @@ describe("the history's model, this client's own cases", () => {
     b.f.on("POST", "/v1/items/" + id + "/read", accepted(H, "unread", id));
     expect((await b.model.markUnread(withheld)).type).toBe("held");
     expect(b.flow.strip.get()!.text).toBe("Marked unread \u00B7 Undo");
+  });
+});
+
+// John's decision J53, "Keep the search" (W7's Task 48; the plan's decision
+// 22): a screen that goes because a screen it pushed itself came in front
+// says where it stood (`hide` with a place), and the model keeps the search,
+// its results and the words typed beside that place, in memory alone, until
+// the History is shown again, a purge comes, or the screen goes with nothing
+// pushed. Nothing is asked of hera for the search at the return.
+describe("the history's model: a search kept while a screen pushed from the History is in front (J53)", () => {
+  // The two items a search of `zebra` finds, as hera's one page of it: the decision, which is the newer, and the read notice.
+  const TWO = (): Scripted => page([raw("history-read"), raw("history-decision")], null);
+  // The ids of the items a search has found, in hera's order; null while it has found none.
+  const found = (b: Bench): string[] | null => {
+    const search = view(b).search;
+    return search?.type === "found" ? search.results.items.map((item) => item.id) : null;
+  };
+
+  // A bench that is shown, with `zebra` typed and found: the two items.
+  async function searched(): Promise<Bench> {
+    const b = await shown();
+    b.f.on("GET", HISTORY, TWO());
+    b.model.typed("zebra");
+    await b.clock.advance(400);
+    expect([view(b).search?.type, view(b).typed, ids(b), searches(b)]).toEqual(["found", "zebra", [DECISION, READ], ["q=zebra&limit=200"]]);
+    return b;
+  }
+
+  it("aSearchIsKeptWhileAScreenPushedFromTheHistoryIsInFront", async () => {
+    const b = await searched(), before = view(b).search, asked = reads(b).length;
+    b.model.hide({ selected: READ, offset: 640 });
+    // While the pushed screen is in front the model holds what it held.
+    expect([view(b).typed, view(b).search]).toEqual(["zebra", before]);
+    await b.model.show();
+    expect(view(b).typed).toBe("zebra");
+    expect(view(b).search).toEqual(before);
+    expect([view(b).search?.type, found(b), ids(b)]).toEqual(["found", [READ, DECISION], [DECISION, READ]]);
+    // Nothing was asked of hera since the hide: no search, and no page, the pages being a moment old.
+    expect([searches(b), reads(b).length - asked, b.clock.pending]).toEqual([["q=zebra&limit=200"], 0, 0]);
+    // The place is given once, and then forgotten.
+    expect(b.model.takePlace()).toEqual({ selected: READ, offset: 640 });
+    expect(b.model.takePlace()).toBeNull();
+    // The search given back is the field's search as before: a blank text ends it, and the pages show.
+    b.model.typed("");
+    expect([view(b).search, ids(b)]).toEqual([null, [ANSWERED, DECISION, READ]]);
+  });
+
+  it("aKeptSearchFollowsTheStreamWhileItsScreenIsAway", async () => {
+    const b = await searched(), asked = reads(b).length;
+    b.model.hide({ selected: READ, offset: 640 });
+    // The first item is back in its run while the pushed screen is in front.
+    b.model.departed([{ ...sample("history-decision"), stream: "rest", state: "open", reason: null }]);
+    await b.model.show();
+    expect([view(b).typed, view(b).search?.type, found(b), ids(b)]).toEqual(["zebra", "found", [READ], [READ]]);
+    expect([searches(b), reads(b).length - asked]).toEqual([["q=zebra&limit=200"], 0]);
+    expect(b.model.takePlace()).toEqual({ selected: READ, offset: 640 });
+  });
+
+  it("aSearchsAnswerThatComesWhileItsScreenIsAwayIsKept", async () => {
+    // The ask is out when the screen goes: it is not aborted, and its page is the search's.
+    const out = await shown(), held = gate(out.f, TWO());
+    out.model.typed("zebra");
+    await out.clock.advance(400);
+    expect([searches(out), view(out).search]).toEqual([["q=zebra&limit=200"], { type: "asking" }]);
+    out.model.hide({ selected: null, offset: 0 });
+    await settle();
+    expect([aborted(out), view(out).search, view(out).typed]).toEqual([[false], { type: "asking" }, "zebra"]);
+    held.open();
+    await settle();
+    await out.model.show();
+    expect([view(out).typed, view(out).search?.type, found(out), searches(out)]).toEqual(["zebra", "found", [READ, DECISION], ["q=zebra&limit=200"]]);
+
+    // The pause before the ask still runs when the screen goes: it is kept running, and hera is asked once at its end.
+    const paused = await shown();
+    paused.f.on("GET", HISTORY, TWO());
+    paused.model.typed("zebra");
+    await paused.clock.advance(399);
+    paused.model.hide({ selected: null, offset: 0 });
+    expect([searches(paused), paused.clock.pending]).toEqual([[], 1]);
+    await paused.clock.advance(1);
+    await paused.model.show();
+    expect([view(paused).typed, view(paused).search?.type, found(paused), searches(paused)]).toEqual(["zebra", "found", [READ, DECISION], ["q=zebra&limit=200"]]);
+  });
+
+  it("aKeptSearchGoesAtAPurge", async () => {
+    const b = await searched();
+    b.model.hide({ selected: READ, offset: 640 });
+    b.model.forget();
+    expect([view(b).typed, view(b).search, view(b).days]).toEqual(["", null, []]);
+    b.f.on("GET", HISTORY, THREE());
+    await b.model.show();
+    expect([view(b).typed, view(b).search, ids(b)]).toEqual(["", null, [ANSWERED, DECISION, READ]]);
+    expect(b.model.takePlace()).toBeNull();
+    // Nothing of the search is asked after the purge: the one search, and the pages read anew.
+    expect([searches(b), reads(b).at(-1)!.query]).toEqual([["q=zebra&limit=200"], "limit=100"]);
+  });
+
+  // The plan's decision 22: the memory is one, and J53's "place" covers a History with no search on.
+  it("aPlaceIsKeptWithNoSearchOn", async () => {
+    const b = await shown();
+    b.model.hide({ selected: ANSWERED, offset: 640 });
+    await b.model.show();
+    expect([view(b).typed, view(b).search, ids(b)]).toEqual(["", null, [ANSWERED, DECISION, READ]]);
+    expect(b.model.takePlace()).toEqual({ selected: ANSWERED, offset: 640 });
+    expect(b.model.takePlace()).toBeNull();
+    // A purge in the show's stead takes the place at once.
+    b.model.hide({ selected: ANSWERED, offset: 640 });
+    b.model.forget();
+    expect(b.model.takePlace()).toBeNull();
+    // And a screen that goes with nothing pushed leaves no place of an earlier going behind.
+    b.model.hide({ selected: ANSWERED, offset: 640 });
+    b.model.hide();
+    expect(b.model.takePlace()).toBeNull();
+  });
+
+  // `theWordsOfASearchAreKeptNowhereButTheModelAndTheRequest`, run across a hide with a place and a show: the same expectations.
+  it("theWordsOfAKeptSearchAreStillKeptNowhereButTheModelAndTheRequest", async () => {
+    const b = await shown();
+    b.model.typed("zebra crossing");
+    await b.clock.advance(400);
+    expect(searches(b).map((query) => new URLSearchParams(query).get("q"))).toEqual(["zebra crossing"]);
+    expect([view(b).search?.type, view(b).typed]).toEqual(["found", "zebra crossing"]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
+    b.model.hide({ selected: ANSWERED, offset: 640 });
+    // Kept, the words are the model's still, and in no store.
+    expect([view(b).search?.type, view(b).typed]).toEqual(["found", "zebra crossing"]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
+    await b.clock.advance(HISTORY_REREAD_MS);
+    await b.model.show();
+    expect([view(b).search?.type, view(b).typed]).toEqual(["found", "zebra crossing"]);
+    // The showing reads the pages, a minute on, and asks for no search: the one request that carried the words is the only one.
+    expect([reads(b).length, searches(b).length, reads(b).at(-1)!.query]).toEqual([3, 1, "limit=100"]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
+    // The place holds an item's id and a number, and none of the words.
+    const place = b.model.takePlace();
+    expect(place).toEqual({ selected: ANSWERED, offset: 640 });
+    expect(JSON.stringify(place)).not.toContain("zebra");
+    // The screen that then goes with nothing pushed takes the search and its words, as built.
+    b.model.hide();
+    expect([view(b).search, view(b).typed]).toEqual([null, ""]);
+    expect(ids(b), "the pages stay").toEqual([ANSWERED, DECISION, READ]);
+    expect(await everythingStored(b.db)).not.toContain("zebra");
   });
 });
 

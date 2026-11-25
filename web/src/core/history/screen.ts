@@ -162,6 +162,13 @@ export function historyScreen(view: HistoryView, nowMs: number, timeZone: string
 
 // The selected row of the History's list, which the keys act on: a screen's
 // own, held in memory, and by its item's id alone.
+//
+// A screen that goes because it pushed the screen now in front hands that id
+// to the model with its scroller's offset (HistoryPlace of model.ts; John's
+// decision J53), and the screen made anew at John's return sets its
+// selection from the place it takes (`select`). Such a row is selected on
+// the same terms as any: where the list draws it no more, having gone back
+// to its run or left a kept search meanwhile, the first `follow` lets it go.
 export class HistorySelection {
   // The id of the item whose row is selected; null while none is.
   readonly selected = new Cell<string | null>(null);
@@ -487,6 +494,12 @@ export class UndoAsked<O> {
 // read Positron text after the purge. The chat is then pushed at its own
 // tag's path with its id and nothing else, as a chat that was not held: no
 // held Chat's return stands over it.
+//
+// `push` is called here only, with every check behind it. The History's
+// screen hands its own, which notes that the screen is the one pushing
+// before it pushes (J53): so the History keeps its search, its selected row
+// and its place under a chat it did open, and under none that was refused,
+// had no path, or came back after John had gone elsewhere.
 export async function openHistoryChat(session: ChatAsker & Pick<InboxSession, "shows" | "heldChatPushed">, item: Item, inFront: () => boolean,
   push: (to: Route, state: JsonValue) => void): Promise<void> {
   const opened = await openChatFromList(session, { item, sessionId: null, from: "history" });

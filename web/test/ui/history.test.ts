@@ -386,9 +386,51 @@ describe("where the frame places the History (section 8; the pre-flight's F9)", 
 describe("the History's screen: its wiring", () => {
   const screen = readText("src/ui/history/HistoryScreen.tsx"), shell = readText("src/ui/App.tsx");
 
+  // J53 (W7's Task 48): the screen that goes tells the model where it stood, the selected row's id and its scroller's offset, where it
+  // pushed the screen that came in front itself, and nothing otherwise: a History left by the navigation, a key or a link drops its search.
   it("theScreenShowsTheModelWhileItStandsAndHidesItWhenItGoes", () => {
-    expect(screen).toMatch(/useEffect\(\(\) => \{\n\s+void history\.show\(\);\n\s+return \(\) => history\.hide\(\);\n\s+\}, \[history\]\);/);
+    expect(screen).toContain([
+      "  useEffect(() => {",
+      "    void history.show();",
+      "    return () => history.hide(pushing.current ? { selected: selection.selected.get(), offset: list.current?.closest(\".scroll\")?.scrollTop ?? 0 } : undefined);",
+      "  }, [history]);",
+    ].join("\n"));
     expect(screen.match(/history\.show\(\)/g)).toHaveLength(1);
+    expect(screen.match(/history\.hide\(/g)).toHaveLength(1);
+  });
+
+  // The screen wraps the router's push once: the one function notes that this screen is the one pushing, and then pushes. A row's open
+  // and the chat's opener are handed that function under the name `push`, so core's opener sets the mark only where it does push the
+  // chat, after its own checks. And the place the model kept is taken once, at the mount: its row selected, its offset owed to the list.
+  it("theScreenThatPushesSaysSoBeforeItPushesAndTakesItsPlaceOnce", () => {
+    expect(screen).toContain("export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pushRoute, keys }: HistoryScreenProps): VNode {");
+    expect(screen).toContain("const pushing = useRef(false);");
+    expect(screen).toContain("const push = (route: Route, state: JsonValue): void => { pushing.current = true; pushRoute(route, state); };");
+    expect(screen.match(/pushRoute\(/g)).toHaveLength(1);
+    // The mark is set in the wrapper alone and read by the cleanup alone: a screen that pushed has gone, and the next is made anew.
+    expect(screen.match(/pushing\.current/g)).toHaveLength(2);
+    expect(screen.match(/history\.takePlace\(\)/g)).toHaveLength(1);
+    expect(screen).toContain([
+      "  useLayoutEffect(() => {",
+      "    const place = history.takePlace();",
+      "    if (place === null) return;",
+      "    selection.select(place.selected);",
+      "    owed.current = place.offset;",
+      "  }, [history, selection]);",
+    ].join("\n"));
+    // The offset is put on the scroller in one place, after a drawing that holds rows, and then owed no more.
+    expect(screen).toContain([
+      "  useLayoutEffect(() => {",
+      "    if (owed.current === null || screen.ids.length === 0) return;",
+      "    const scroller = list.current?.closest(\".scroll\") ?? null;",
+      "    if (scroller !== null) scroller.scrollTop = owed.current;",
+      "    owed.current = null;",
+      "  });",
+    ].join("\n"));
+    expect(screen.match(/scrollTop = /g)).toHaveLength(1);
+    // Each is a call of the screen's own function, read from the parsed source: a comment that names one holds none.
+    const drawn = drawnInOrder(screen, "HistoryScreen");
+    for (const once of ["history.takePlace", "pushRoute", "history.hide", "history.show"]) expect(drawn.filter((name) => name === once), once).toHaveLength(1);
   });
 
   it("everyRecordIsKeyedOnTheSessionAndTheQuestionIsLetGoWithTheScreen", () => {

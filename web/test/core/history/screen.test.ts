@@ -20,7 +20,7 @@ import type { TagFound } from "../../../src/core/app/session";
 import type { SessionChatOpened } from "../../../src/core/chat/sessionChat";
 import { historyDays } from "../../../src/core/history/days";
 import { historyPlaces } from "../../../src/core/history/model";
-import type { HistoryView } from "../../../src/core/history/model";
+import type { HistoryPlace, HistoryView } from "../../../src/core/history/model";
 import { HistorySelection, HistoryWrites, UndoAsked, historyKeyEffect, historyRow, historyScreen, openHistoryChat } from "../../../src/core/history/screen";
 import type { OpenedChat } from "../../../src/core/item/answerFlow";
 import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
@@ -211,6 +211,33 @@ describe("the selected row and the History's keys: the plan's own cases", () => 
     expect([selection.selected.get(), told]).toEqual([null, [DECISION, null]]);
     selection.follow([]);
     expect(told).toHaveLength(2);
+  });
+
+  // J53 (W7's Task 48): the place the model kept while a screen pushed from the History was in front is given back to the
+  // screen that is made anew, which sets its selection from it. The place's row is selected only while the list draws it.
+  it("aPlaceGivenBackSelectsItsRowOnlyWhileTheListDrawsIt", () => {
+    const place: HistoryPlace = { selected: DECISION, offset: 640 };
+    // The list still draws the row: it is the selected one, and stays so drawing after drawing.
+    const kept = new HistorySelection();
+    kept.select(place.selected);
+    kept.follow(ROWS);
+    kept.follow(ROWS);
+    expect(kept.selected.get()).toBe(DECISION);
+    expect(historyKeyEffect(act("open"), { holder: HOLDS, rows: ROWS, selected: kept.selected.get(), asked: false, searchFocused: false })).toEqual({ type: "open", id: DECISION });
+    // The row left while the pushed screen was in front, as when its item went back to its run: the first drawing lets the selection go.
+    const gone = new HistorySelection(), told: (string | null)[] = [];
+    gone.selected.subscribe((id) => told.push(id));
+    gone.select(place.selected);
+    expect(gone.selected.get()).toBe(DECISION);
+    gone.follow([ANSWERED, READ]);
+    expect([gone.selected.get(), told]).toEqual([null, [DECISION, null]]);
+    // And no key then acts on the row that is not drawn: Return selects the first row John sees.
+    expect(historyKeyEffect(act("open"), { holder: HOLDS, rows: [ANSWERED, READ], selected: gone.selected.get(), asked: false, searchFocused: false })).toEqual({ type: "select", id: ANSWERED });
+    // A place with no row selected selects none.
+    const none = new HistorySelection(), nowhere: HistoryPlace = { selected: null, offset: 0 };
+    none.select(nowhere.selected);
+    none.follow(ROWS);
+    expect(none.selected.get()).toBeNull();
   });
 
   it("nextAndPreviousMoveTheSelectionOverTheRowsDrawn", () => {

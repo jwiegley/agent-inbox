@@ -1974,8 +1974,10 @@ declared for `dev-prose` and answered, a notice of `dev-limited`'s marked
 read, `dev-menu`'s menu answered in its pane; and a row's reason is held to
 the bytes that `GET /v1/history` served the page (`watch`).
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/history.spec.ts
---project=<name>` runs the file for one project, nine tests in a desktop
-project and ten in a phone project, in some two minutes.
+--project=<name>` runs the file for one project, twelve tests in a desktop
+project and thirteen in a phone project, in a little over four minutes (the
+three of the kept search, the parity pass's Task 48, are some fifty seconds
+of that).
 
 | Test | What it holds | Projects |
 |---|---|---|
@@ -1989,6 +1991,9 @@ project and ten in a phone project, in some two minutes.
 | `theDecisionsUndoAsksFirstAndSendsOnlyAfterTheAnswer` | the sample `history-decision`, as an item of `dev-steward` decided `D-9`, the first item of each page of the history (`alter`): its row offers `Undo D-9`; the press asks `Confirm: undo decision D-9.`; Cancel sends nothing; the confirmation sends `POST /v1/decisions/dev-steward/D-9/undo` once, `{"confirmed":true,"hold_ms":5000}`, which hera refuses 404 `unknown_decision`, and the strip reads `No such decision.` | all four; a tap in the phone projects |
 | `offlineItKeepsItsRowsAndSaysSo` | hera lost while the History is in front and the page not hidden: the freshness line reads `Offline`, and with the page's clock stopped from that moment, so that no minute begins, the History's own line begins `Offline` within the time one action has, over the rows as they stood, and no page was asked for; hera heard again, the line goes and the rows stay | all four |
 | `hiddenAndShownAgainOfflineItSaysNothingToShow` | the History in front and live, a notice's row in it; the page hidden, hera lost and the page shown (`goOffline`): with the page's clock stopped once the freshness line reads `Offline`, the History reads `Nothing to show while hera is unreachable`, draws no row and has asked for no page; hera heard again, the line is gone within the time a page has to go live, and the row is back | the phones |
+| `backFromAResultReturnsToTheSameWordsResultsRowAndPlace` | J53. A notice of `dev-limited`'s marked read; `quagga foal` typed, which no item of the fleet holds, and hera's answer to the search joined (`alter`) by the notice as a page of the history served it and by 60 rows of the wire sample `history-read`'s form, each with an id and a tag of its own, 30 that left the stream in the milliseconds after it and 30 before: 61 rows, a list of at least twice its pane's height, with the notice's row brought to the middle of the pane and the scroller short of its end. The row's own control: its item's screen, with nothing the page keeps (`dump`) and no `history.state` holding `quagga`. The browser's Back: `history-search` holds the same words; the same 61 ids in the same order; the notice's row carries `data-selected="true"` and its `row-open` `aria-current`, and no other row is selected; the scroller within 2 px of where it stood; and from the press to the end, the search's pause waited out, the page made one request whose address holds the word, `GET /v1/history?q=quagga%20foal&limit=200`, the one of the typing | all four |
+| `aKeptSearchGoesWhenThePageWasHidden` | J53. The same to the item's screen; the page hidden and shown under it (`syncNow`), which purges what the History holds; Back: `history-search` is empty, the list is the pages', read from hera anew, with the notice's row and none of the 60 joined rows, no row selected and the scroller at its top; no second request holds the word, and nothing the page keeps does | all four |
+| `aSearchLeftByTheNavigationIsNotKept` | J53. `quagga foal` typed and found, the 60 joined rows, the list scrolled to its middle; the navigation's Fleet and its History again: the field is empty, none of the joined rows is drawn, no row is selected, no second request holds the word, and nothing the page keeps does | all four |
 | `theStewardsDecisionIsUndoneForReal` (zz-steward) | behind the test that gave the decision: the History's row of `stq:dev-steward:dev-1` offers `Undo D-{n}`, the number read from the row; confirmed, hera answers 202, the strip reads `D-{n} undo \u00B7 dev-steward` with Undo, and once the hold of 5 s has passed the steward's pane was typed `> D-{n} undo` and no other line | chromium-desktop |
 
 What the tests found of the page, of hera and of the engines:
@@ -5529,7 +5534,11 @@ C3.2 to C3.4). The root `/history`, whose heading reads `Read`. It is read
 from hera and kept in memory: the model takes no database, so the items, a
 search's results and the words John typed live in it and nowhere else, the
 words besides in the signed request's query alone, and every purge and the
-session's close drop all of it. A showing reads hera's first page of 100 when
+session's close drop all of it. The search goes with its screen, but for one
+case since the parity pass's Task 48 (John's J53): while a screen pushed from
+the History is in front the model keeps it, and Back returns to the same
+words, results, selected row and scroll place (below, "What the parity
+pass's Task 48 built"). A showing reads hera's first page of 100 when
 nothing is held or the last read began 60 s ago or more, and goes on by the
 cursor while a page's last item still left the stream today, five pages at the
 most; `More` reads the page after. An item that leaves the stream while the
@@ -5674,6 +5683,71 @@ had each written out. Nothing John reads changed, and no line was added.
   files, and the eleven other files that had it written out take it from
   there. `test/ui/look.test.ts` holds the hook by its text, its seven
   callers, and that no second `flag` is written.
+
+**What the parity pass's Task 48 built: the History keeps its search while a
+screen pushed from it is in front** (John's decision J53 of 2026-11-23, "Keep
+the search"; the parity plan's decision 22; W5's parked `a search kept while a
+screen pushed from the History is in front`). A row's own control opens its
+item's screen, and a row's Chat a chat's; either takes the History's screen
+away, and Back used to make it anew with no words, no selected row and its
+list at the top.
+
+- **The rule.** The History's screen pushes through one function of its own,
+  which notes that this screen is the one pushing before it calls the
+  router's (`HistoryScreen.tsx`; a row's open and core's opener of a chat,
+  `openHistoryChat`, are handed that function, so the note is made only where
+  a chat is in fact pushed, after hera's answer and core's own checks). A
+  screen that goes with the note made tells the model where it stood,
+  `HistoryModel.hide({ selected, offset })`: the selected row's item id and
+  the offset of the list's scroller in CSS pixels, neither of them text. The
+  model then keeps the search, its results and the words typed, with that
+  place beside them: an ask that is on its way is left to answer, and the
+  pause before one that has not gone out runs on. The results follow the
+  stream meanwhile, as they do while shown (`departed`): a hit whose item is
+  back in its run leaves them.
+- **The return.** The History's next showing, by whatever way John comes back
+  to it, has the search again from its first drawing, the words in the
+  field, and **nothing is asked of hera for it**: the results are those
+  held, and the History's reads are ten a minute. (A showing still reads the
+  pages again where their last read began a minute ago or more, as every
+  showing does.) The screen takes the place once, at its mount
+  (`HistoryModel.takePlace()`): the row is selected again, with
+  `data-selected` on the row and `aria-current` on its control, and after the
+  first drawing that holds rows the scroller is put at its offset, before
+  the browser paints. A row that left meanwhile lets the selection go, as any
+  row that is drawn no more does. The focus is not moved: the keys act on the
+  selected row wherever the focus is.
+- **With no search on** the selected row and the scroll place are given back
+  in the same way where a screen was pushed from the History: the memory is
+  one, and J53's "place" covers it (decision 22).
+- **Where the words go.** They are the page's memory alone, the model's, the
+  whole time, and in the one signed request that asked for them; never in a
+  store, in `history.state`, in a URL or in the title, and the entry's state
+  is what a push always wrote, the item's id. A kept search goes where the
+  History's other text goes: at a hidden page, at the ten idle minutes'
+  purge and at the session's close (`forget()`, which drops the place with
+  the rest), and at a reload with the page's memory. So Back after the page
+  was hidden under the item's screen shows an empty field and the pages
+  read anew. Not built, by J53's own words: a kept search that survives a
+  hidden page.
+- **What is not kept.** A History left with nothing pushed over it, by the
+  navigation, a key (`G` then a letter, Cmd-1 to Cmd-3, the palette), a link
+  or a notification's tap, drops its search with its screen, as built: the
+  screen's cleanup calls `hide()` bare.
+- **Tests.** `test/core/history/model.test.ts`, the group named for J53:
+  `aSearchIsKeptWhileAScreenPushedFromTheHistoryIsInFront`,
+  `aKeptSearchFollowsTheStreamWhileItsScreenIsAway`,
+  `aSearchsAnswerThatComesWhileItsScreenIsAwayIsKept`,
+  `aKeptSearchGoesAtAPurge`, `aPlaceIsKeptWithNoSearchOn` and
+  `theWordsOfAKeptSearchAreStillKeptNowhereButTheModelAndTheRequest`;
+  `aPlaceGivenBackSelectsItsRowOnlyWhileTheListDrawsIt` of
+  `test/core/history/screen.test.ts`; the wiring pins
+  `theScreenShowsTheModelWhileItStandsAndHidesItWhenItGoes` and
+  `theScreenThatPushesSaysSoBeforeItPushesAndTakesItsPlaceOnce` of
+  `test/ui/history.test.ts`; and three cases of `e2e/history.spec.ts` in the
+  four projects (above, "The History's run"). No browser case opens a chat
+  from a row: that a chat keeps the search as an item does rests on the one
+  function both push through, which the wiring pins hold.
 
 **What the browser itself may keep of a field** (the fix wave's X16). The
 page keeps the search's words in the model and the signed request's query
@@ -6435,7 +6509,10 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
       made at the stream's first `health` frame or at the minute's tick.
       (Built by the parity pass's Task 27.)
     - `a search kept while a screen pushed from the History is in front`
-      (John's word).
+      (John's word). (Built by the parity pass's Task 48, "The History's
+      search kept while a screen pushed from it is in front", on John's
+      decision J53, "Keep the search": above, "What the parity pass's Task 48
+      built".)
     - `a showing's re-read keeps the furthest cursor, reach and unreadable
       count`. (Built by the parity pass's Task 27.)
     - `one record for a confirmation's wait and cover, one reader of a failed

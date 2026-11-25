@@ -15,6 +15,21 @@
 // it at every purge and at the session's close, and a reply is kept only in
 // the epoch its read began in.
 //
+// What is kept while a screen pushed from the History is in front (John's
+// decision J53; W7's Task 48). The screen that goes because it pushed the
+// screen now in front itself, an item's or a chat's, says where it stood
+// (`hide` with a place: the selected row's item id and its scroller's
+// offset, neither of them text). The search, its results and the words
+// typed then stay here, with that place beside them, and the History's next
+// showing has them again, by whatever way John returns to it: the same
+// words, results, row and scroll place, with nothing asked of hera for the
+// search, whose results followed the stream meanwhile (`departed`). The
+// place is kept with no search on too. All of it is this memory and goes
+// where the History's other text goes: at a hidden page, at the idle purge
+// and at the session's close (`forget()`), and at a reload with the page's
+// memory. A screen that goes with nothing pushed, by the navigation, a key
+// or a link, drops its search as it always did.
+//
 // The pages. A showing reads the first page of 100 when nothing has been
 // read since the last purge, when nothing is held, or when the last read
 // began 60 s ago or more, and goes on by the cursor while the page's last
@@ -178,6 +193,11 @@ export interface HistoryDeps {
   onFault?: (error: unknown) => void;
 }
 
+// Where a History screen stood as it went: the item id of its selected row,
+// null with none selected, and its scroller's offset, in CSS pixels. Neither
+// is text: the place names no word of an item and none John typed.
+export interface HistoryPlace { selected: string | null; offset: number }
+
 // A call that came to an answer the model reads as a failure, and shows a line for.
 type Failed = Exclude<CallResult<never>, { type: "accepted" | "unsent" | "dropped" }>;
 
@@ -261,6 +281,10 @@ export class HistoryModel {
   // The search whose later page did not come and is on its way again; null
   // when none is. It is never a search other than the one in `#search`.
   #again: HistorySearch | null = null;
+  // Where the screen stood that went because a screen it pushed itself came
+  // in front, kept until it is given back (`takePlace`), a purge comes or a
+  // screen goes with nothing pushed; null while none is kept.
+  #place: HistoryPlace | null = null;
   // Recently Answered is on.
   #recent = false;
   // What today's answers took, as the device's log last gave it.
@@ -276,21 +300,44 @@ export class HistoryModel {
   // The History's screen is shown: the day's median is read from the
   // device's log, and the pages are read when a read is due, as the head of
   // this file has it. It returns once both have ended; a showing that meets
-  // a read on its way waits for that one.
+  // a read on its way waits for that one. A search that was kept (`hide`
+  // with a place) is the view's search still, with its words: nothing is
+  // asked of hera for it here.
   async show(): Promise<void> {
     this.#shown = true;
     await Promise.all([this.#readDurations(), this.#readDue()]);
   }
 
-  // The screen went: the search and its words go, and so do the pause before
-  // it is asked for and the wait of a refused read. The pages stay.
-  hide(): void {
+  // The screen went. With no `over`: the search and its words go, and so do
+  // the pause before it is asked for and the wait of a refused read.
+  //
+  // With `over`, the place it stood at, the screen went because a screen it
+  // pushed itself came in front (J53): the search, its results and the words
+  // typed stay, an ask that is on its way is left to answer, the pause
+  // before one that has not gone out is kept running, and the place is kept
+  // beside them until `takePlace` gives it back. The wait of a refused read
+  // ends as above, and the view is what it was.
+  //
+  // The pages stay in both cases, and the latest going says what is kept: a
+  // screen that goes with nothing pushed leaves no place of an earlier one.
+  hide(over?: HistoryPlace): void {
     this.#shown = false;
     this.#paced?.abort();
     this.#paced = null;
+    this.#place = over ?? null;
+    if (over !== undefined) return;
     this.#endSearch();
     this.#typed = "";
     this.#publish();
+  }
+
+  // The place kept by the last `hide` that was handed one, given once and
+  // then forgotten; null where none is kept. The screen that is made anew
+  // takes it at its mount, for its selected row and its scroller.
+  takePlace(): HistoryPlace | null {
+    const place = this.#place;
+    this.#place = null;
+    return place;
   }
 
   // Each change's snapshots: one out of the stream that carries a reason
@@ -401,11 +448,12 @@ export class HistoryModel {
 
   // Drops everything held, at once and with nothing awaited: the items, the
   // cursor, the lines, the search and the words typed for it, the median's
-  // times, the pause of a search and the wait of a refused read. The session
-  // calls it at every purge and at its close. Recently Answered stays as
-  // John set it, and a screen that is still shown is read again at the next
-  // `refresh()` while the page may show text. A read that is on its way
-  // keeps nothing when it arrives.
+  // times, the pause of a search and the wait of a refused read; and with
+  // them a search that was kept while a pushed screen is in front, and the
+  // place kept beside it (J53). The session calls it at every purge and at
+  // its close. Recently Answered stays as John set it, and a screen that is
+  // still shown is read again at the next `refresh()` while the page may
+  // show text. A read that is on its way keeps nothing when it arrives.
   //
   // The model's own fields go first and the view is set after them, guarded:
   // a listener that throws stops nothing of it.
@@ -415,6 +463,7 @@ export class HistoryModel {
     this.#paced = null;
     this.#endSearch();
     this.#typed = "";
+    this.#place = null;
     this.#held.clear();
     this.#left.clear();
     this.#unreadable = 0;
@@ -727,8 +776,8 @@ export class HistoryModel {
   }
 
   // Waits out the search's pause, and then asks hera for the first page of
-  // `query`, unless John typed other words or the screen went meanwhile,
-  // which abort `signal`. It never rejects.
+  // `query`, unless John typed other words, the screen went with nothing
+  // pushed or a purge came meanwhile, which abort `signal`. It never rejects.
   async #askAfterPause(query: string, signal: AbortSignal): Promise<void> {
     try {
       await this.#deps.sleep(SEARCH_DEBOUNCE_MS, signal);
