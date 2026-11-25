@@ -11,6 +11,10 @@
 // the Fleet's list, whose second click falls where the detail's foot stands:
 // it opens the detail and no chat; and no line that comes and goes over a
 // detail moves its panels' options or a steward's Digest (W7's Task 17).
+// And, in the desktop projects, the Fleet's entry of the navigation pressed
+// on a session's detail, a steward's, a topic and a pane: each returns to
+// the Fleet's list by a new entry, from which one Back is that screen again
+// (W7's Task 19; the keys' case of the same name is keys.spec.ts's).
 // Rows 1 to 4, 9, 13, 14 and 17 are
 // fleet.spec.ts's, and the decision John gave the steward is read at the end
 // of zz-steward.spec.ts, behind the one test that gives it.
@@ -35,7 +39,7 @@ import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
-import { conductorRow, lastFleet, openFleet, openSession, sessionRow } from "./support/fleetPage";
+import { conductorRow, lastFleet, openFleet, openSession, sessionRow, topicRow } from "./support/fleetPage";
 import { ACT_WAIT_MS, HOLD_S, itemWrites, member, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { movedSince, outsideTheWindow, refuse, standsAtRest, STILL_PX, whatStands } from "./support/parity";
@@ -48,6 +52,8 @@ const WORDS: Readonly<Record<string, string>> = {
 // The fixture sessions these rows read, each by its title; the steward, by its conductor's name; and the pane of its session.
 const MENU = "dev-menu", PROSE = "dev-prose", PERMISSION = "dev-permission", WORKFLOW = "dev-workflow", DOORBELL = "dev-doorbell";
 const STEWARD = "dev-steward", QUIET_STEWARD = "dev-quiet-steward", STEWARD_PANE = "conductor-dev-steward";
+// A topic of the fleet, by its channel.
+const TOPIC = "dev-fleet";
 // The steward's question, which the fleet asks once.
 const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 // A session's id, as hera names one (C0.5), and the item's route, under a tag.
@@ -354,6 +360,72 @@ test("row15AnItemsHeaderOpensItsSessionOrItsSteward", async ({ page }, info) => 
   await page.getByTestId("detail-back").click();
   await expect(steward).toHaveCount(0);
   await expect(item).toHaveAttribute("data-item", STEWARD_QUESTION);
+});
+
+// W7's Task 19 (W4's parked item): the Fleet's entry of the navigation did
+// nothing while a detail or a pane stood on `/fleet`. It goes to the Fleet's
+// own list now, as a press from another root does: a new entry at the
+// Fleet's path whose state holds nothing, so that no side screen stands, and
+// the browser's Back returns to the screen it was pressed on. The pane is
+// the last, and is left by its own way back, so that no read of it runs on.
+// It types nothing and writes nothing: four reads of a detail and the reads
+// of one pane.
+test("theFleetsEntryReturnsToTheListFromADetailAndAPane", async ({ page }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects, as the keys' case of the same name: a list beside its detail, and the navigation beside both");
+  await openFleet(page);
+  const entry = page.getByTestId("nav-fleet"), list = page.getByTestId("fleet");
+  const session = page.getByTestId("session-detail"), steward = page.getByTestId("steward-detail"), topic = page.getByTestId("topic-screen"), pane = page.getByTestId("pane");
+  const sides = [session, steward, topic, pane];
+
+  // The Fleet's entry pressed while `screen` stands, whose entry holds `held`: the list alone, in a new entry; and one Back is that screen again.
+  const returns = async (screen: Locator, held: unknown, what: string): Promise<void> => {
+    await expect(screen, what).toBeVisible();
+    expect(await state(page), what + ": the entry that names it").toEqual(held);
+    await entry.click();
+    for (const side of sides) await expect(side, "the Fleet's entry pressed on " + what).toHaveCount(0);
+    await expect(list, "the Fleet's entry pressed on " + what).toBeVisible();
+    await expect(page.getByTestId("app")).toHaveAttribute("data-route", "fleet");
+    expect([new URL(page.url()).pathname, await state(page)], "the entry the press wrote, from " + what).toEqual(["/fleet", { v: 1 }]);
+    // A second press there writes nothing: the list is in front already, and one Back is still the screen.
+    await entry.click();
+    await page.goBack();
+    await expect(screen, "one Back after the Fleet's entry, from " + what).toBeVisible();
+    expect([new URL(page.url()).pathname, await state(page)], "the entry Back returned to, " + what).toEqual(["/fleet", held]);
+  };
+
+  // A session's detail.
+  const id = await openSession(page, PROSE);
+  await returns(session, { v: 1, session_id: id, view: "session" }, "a session's detail");
+  await expect(session).toHaveAttribute("data-session", id);
+  await page.getByTestId("detail-back").click();
+  await expect(session).toHaveCount(0);
+
+  // A steward's detail.
+  await conductorRow(page, QUIET_STEWARD).getByTestId("row-open").click();
+  await returns(steward, { v: 1, steward: QUIET_STEWARD }, "a steward's detail");
+  await expect(steward).toHaveAttribute("data-steward", QUIET_STEWARD);
+  await page.getByTestId("detail-back").click();
+  await expect(steward).toHaveCount(0);
+
+  // A topic.
+  await topicRow(page, TOPIC).getByTestId("row-open").click();
+  await returns(topic, { v: 1, topic: TOPIC }, "a topic");
+  await expect(topic).toHaveAttribute("data-topic", TOPIC);
+  await page.getByTestId("detail-back").click();
+  await expect(topic).toHaveCount(0);
+
+  // A session's pane, pushed over its detail: the entry returns to the list past both, and Back is the pane again.
+  expect(await openSession(page, PROSE)).toBe(id);
+  await session.getByTestId("detail-pane").click();
+  await expect(pane).toHaveAttribute("data-session", id);
+  await returns(pane, { v: 1, session_id: id, view: "pane" }, "a session's pane");
+  await expect(pane).toHaveAttribute("data-session", id);
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(session).toHaveAttribute("data-session", id);
+  await page.getByTestId("detail-back").click();
+  await expect(session).toHaveCount(0);
+  await expect(list).toBeVisible();
 });
 
 test("aDoubleClickOnALowRowOpensItsDetailAndNoChat", async ({ page, profile }, info) => {

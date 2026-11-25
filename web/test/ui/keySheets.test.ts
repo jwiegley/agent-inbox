@@ -315,9 +315,11 @@ describe("the two sheets and the page's keys: their wiring", () => {
     expect(shell).toContain("if (keyEvent(event, document.activeElement, inFrontNow(), inspectorSwitch, pageNow(null))) event.preventDefault();");
     expect(shell).toMatch(/const pageNow = \(opener: HTMLElement \| null\): PageKeys => \(\{\n\s+reader, over, palette: paletteKeys\.current, modal: modalNow\(\), route: route\.value\.name,/);
     expect(shell).toContain('const modalNow = (): boolean => document.querySelector("dialog[open]") !== null;');
-    // The page's hands: a sheet opens through core's record; a list is pushed with a state that holds nothing; and a search field takes the focus by its name.
+    // The page's hands: a sheet opens through core's record; a list is shown as its entry of the navigation shows it (W7's Task 19: rootStep of core/app/nav.ts,
+    // held by nav.test.ts), with a state that holds nothing; and a search field takes the focus by its name.
     expect(shell).toContain("open: (sheet) => void over?.open(sheet, opener),");
-    expect(shell).toMatch(/show: \(root, focus\) => \{\n\s+searchOwed\.current = focus;\n\s+push\(\{ name: root \}, \{ v: 1 \}\);\n\s+\},/);
+    expect(shell).toMatch(/show: \(root, focus\) => \{\n\s+searchOwed\.current = focus;\n\s+navigate\(root\);\n\s+\},/);
+    expect(shell).toContain("if (rootStep(route.value.name, root, entry.value).entry) pushRoute(history, { name: root });\n    stand({ name: root }, false);");
     expect(shell).toContain("focus: focusField,");
     expect(shell).toMatch(/useEffect\(\(\) => \{\n\s+const field = searchOwed\.current;\n\s+searchOwed\.current = null;\n\s+if \(field !== null\) focusField\(field\);\n\s+\}, \[shown\]\);/);
     // Health and Settings are handed to the listener with the one taker of a root that has no keys of its own, which stands there only while the frame does.

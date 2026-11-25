@@ -12,7 +12,11 @@
 // which goes back from the router review; Z on another screen than the one
 // the write was made on; Cmd-1 to Cmd-3 where the page receives them; and a
 // key held down, which acts once. In the phone projects, with no keyboard,
-// the two sheets open from Settings' foot.
+// the two sheets open from Settings' foot. And W7's Task 19, in the desktop
+// projects: J moves the pass and the history's entry follows it, so that a
+// reload shows the item the pass came to; and `G` then `F` and Cmd-3 return
+// to the Fleet's list from a session's detail and from its pane, with one
+// Back the way to that screen again.
 //
 // A test that shows the History pairs a device of its own. hera gives a
 // device ten pages of the history at once and one more every six seconds
@@ -38,8 +42,8 @@ import { LIMITED, noNotice, noticeRow, openHealth, openHistory, openSettings, PR
 import { openSessionChat, ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
-import { lastFleet, noteFleet } from "./support/fleetPage";
-import { HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_WAIT_MS, rowButton, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
+import { lastFleet, noteFleet, openFleet, openSession } from "./support/fleetPage";
+import { HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
 
 // The sessions of the fleet whose questions the tests select, open and reply to, by their titles.
 const MENU = "dev-menu";
@@ -64,6 +68,8 @@ const AFTER_G: readonly (readonly [string, List])[] = [["r", "history"], ["f", "
 // Cmd and a digit, and the list it shows.
 const COMMAND_DIGITS: readonly (readonly [string, List])[] = [["2", "history"], ["1", "stream"], ["3", "fleet"]];
 
+// An item's path: `/item/` and its opaque tag (E16).
+const ITEM_PATH = /^\/item\/[0-9a-f]{16}$/;
 // The two sheets that stand over the app, each by the word its dialog carries.
 const KEYS_SHEET = '[data-testid="sheet"][data-sheet="keys"]';
 const PALETTE_SHEET = '[data-testid="sheet"][data-sheet="palette"]';
@@ -556,6 +562,98 @@ test("commandOneToThreeActWhereThePageReceivesThem", async ({ fresh }, info) => 
     expect(await keydown(page, { key: digit, metaKey: true }), "Cmd-" + digit + " is kept from the browser").toEqual({ prevented: true, composing: false });
     await shows(page, list, "Cmd-" + digit);
   }
+});
+
+// W7's Task 19 (the plan's decision 7; John's J56): the history's entry
+// follows the pass. J moves the pass on from the item a row opened: the
+// entry in front takes the path and the id of the item now shown, and no
+// entry is written. The row of the item the pass left behind is then
+// another path's, a new entry, from which Back is the item the pass had come
+// to; and a reload shows that item, with the list one Back away as before.
+// It writes nothing: J leaves its item unread.
+test("theEntryFollowsThePassAndAReloadShowsTheItemItCameTo", async ({ page }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  await twoQuestions(page);
+  const item = page.getByTestId("item");
+  const first = await open(page, question(page, MENU));
+  const opened = await entryOf(page);
+  expect(opened.path).toMatch(ITEM_PATH);
+  expect(JSON.parse(opened.state), "the entry a row's open wrote").toEqual({ v: 1, item_id: first });
+
+  // J: the pass shows another item, and the entry in front is that item's, in the same place of the history.
+  await atHand(page);
+  await page.keyboard.press("j");
+  await expect(item, "J moves the pass on").not.toHaveAttribute("data-item", first);
+  const second = (await item.getAttribute("data-item")) ?? "";
+  expect(second, "the pass has another item to show").not.toBe("");
+  await expect(async () => {
+    const followed = await entryOf(page);
+    expect(followed.path, "the path after J").toMatch(ITEM_PATH);
+    expect([followed.path === opened.path, JSON.parse(followed.state), followed.entries]).toEqual([false, { v: 1, item_id: second }, opened.entries]);
+  }, "the entry follows the pass, and J writes no entry").toPass({ timeout: WRITE_WAIT_MS });
+  const followed = await entryOf(page);
+  await expect(item, "the pass is the same one: the item stays as the entry follows").toHaveAttribute("data-item", second);
+
+  // The row of the item the pass left behind: a new entry, and Back from it is the item the pass had come to.
+  await rowOf(page, first).getByTestId("row-open").click({ position: ROW_START });
+  await expect(item).toHaveAttribute("data-item", first);
+  expect(await entryOf(page), "the row of the item behind the pass").toEqual({ path: opened.path, entries: opened.entries + 1, state: opened.state });
+  await page.goBack();
+  await expect(item, "Back from the row's entry").toHaveAttribute("data-item", second);
+  expect([(await entryOf(page)).path, (await entryOf(page)).state]).toEqual([followed.path, followed.state]);
+
+  // A reload shows the item the pass had come to, and the way back from it is the list still.
+  await page.reload();
+  await expect(item, "the item a reload shows").toHaveAttribute("data-item", second, { timeout: LIVE_WAIT_MS });
+  expect([(await entryOf(page)).path, (await entryOf(page)).state]).toEqual([followed.path, followed.state]);
+  await atHand(page);
+  await page.keyboard.press("Escape");
+  await shows(page, "stream", "Escape on the item a reload showed");
+});
+
+// W7's Task 19 (W4's and W5's parked item): `G` then `F` and Cmd-3 did
+// nothing while a detail or a pane stood on `/fleet`. Each goes to the
+// Fleet's own list now, as the Fleet's entry of the navigation does
+// (fleet-detail.spec.ts's case of this name): a new entry at the Fleet's
+// path whose state holds nothing, from which one Back is the screen the
+// keys were pressed on. The pane is left by its own way back, so that no
+// read of it runs on. It types nothing and writes nothing.
+test("theFleetsEntryReturnsToTheListFromADetailAndAPane", async ({ page }, info) => {
+  test.skip(onAPhone(info), "the desktop projects: a keyboard");
+  await openFleet(page);
+  const detail = page.getByTestId("session-detail"), pane = page.getByTestId("pane");
+  const id = await openSession(page, MENU);
+
+  // The keys pressed while `screen` stands: the list alone, in a new entry; and one Back is that screen again.
+  const returns = async (screen: Locator, what: string, press: () => Promise<unknown>, keys: string): Promise<void> => {
+    await expect(screen, what).toHaveAttribute("data-session", id);
+    const held = await entryOf(page);
+    await atHand(page);
+    await press();
+    await expect(detail, keys + " on " + what).toHaveCount(0);
+    await expect(pane, keys + " on " + what).toHaveCount(0);
+    await shows(page, "fleet", keys + " on " + what);
+    expect(JSON.parse((await entryOf(page)).state), "the entry " + keys + " wrote, from " + what).toEqual({ v: 1 });
+    await page.goBack();
+    await expect(screen, "one Back after " + keys + ", from " + what).toHaveAttribute("data-session", id);
+    expect([(await entryOf(page)).path, (await entryOf(page)).state], "the entry Back returned to, " + what).toEqual([held.path, held.state]);
+  };
+  // A tab's browser keeps the real press of Cmd-3 for its own tabs: the event is made in the page, as an installed window hands it one.
+  const typed = (): Promise<unknown> => page.keyboard.type("gf");
+  const chord = async (): Promise<void> => {
+    expect(await keydown(page, { key: "3", metaKey: true }), "Cmd-3 is kept from the browser").toEqual({ prevented: true, composing: false });
+  };
+
+  await returns(detail, "a session's detail", typed, "G then F");
+  await returns(detail, "a session's detail", chord, "Cmd-3");
+  await detail.getByTestId("detail-pane").click();
+  await returns(pane, "a session's pane", typed, "G then F");
+  await returns(pane, "a session's pane", chord, "Cmd-3");
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(detail).toHaveAttribute("data-session", id);
+  await page.getByTestId("detail-back").click();
+  await expect(detail).toHaveCount(0);
 });
 
 test("aKeyHeldDownActsOnce", async ({ page, profile }, info) => {

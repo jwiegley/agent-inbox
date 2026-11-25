@@ -3,6 +3,9 @@
 // count beside the entry it describes, read with its unit and gone at zero.
 // How it is laid out at each width is the sheet's, and test/policy/sheets.test.ts's.
 import { describe, expect, it } from "vitest";
+import { NAV, rootStep } from "../../src/core/app/nav";
+import { cleanHistoryState, pushRoute } from "../../src/core/app/routes";
+import type { HistoryPort, HistoryState } from "../../src/core/app/routes";
 import { NoticeBoard } from "../../src/core/notice";
 import { Frame } from "../../src/ui/Frame";
 import { Nav } from "../../src/ui/Nav";
@@ -57,6 +60,45 @@ describe("the navigation", () => {
     for (const id of ["nav-fleet", "nav-stream"]) (byTestId(clicked, id).props.onClick as (event: unknown) => void)(event);
     expect(gone.map((one) => (one as unknown[])[0])).toEqual(["fleet", "stream"]);
     expect(gone.map((one) => (one as unknown[])[1] === event)).toEqual([true, true]);
+  });
+
+  // W7's Task 19: an entry of the navigation pressed for the root that is
+  // shown already, while a side screen stands on it, a session's detail, a
+  // steward's, a topic or a pane, goes to that root's own list by a new
+  // entry at the root's path, as a press from another root does: Back then
+  // returns to the side screen. Before, such a press did nothing.
+  const SIDE_SCREENS: readonly HistoryState[] = [{ v: 1, session_id: "48d63b54-1793914207", view: "session" }, { v: 1, session_id: "48d63b54-1793914207", view: "pane" },
+    { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" }, { v: 1, steward: "nix-steward" }, { v: 1, topic: "nix-config" }];
+
+  it("theRootsOwnEntryFromASideScreenIsANewEntryAtTheRoot", () => {
+    for (const state of SIDE_SCREENS) {
+      const entry = cleanHistoryState(state);
+      expect(entry, "the state is one an entry keeps").toStrictEqual(state);
+      // The Fleet's list under a row's screen, and the stream under a session's screen beside it.
+      for (const root of ["fleet", "stream"] as const) expect(rootStep(root, root, entry), root + " " + JSON.stringify(state)).toEqual({ entry: true });
+    }
+    // The entry written is the root's path with a state that holds nothing, so that the list is what stands there.
+    const calls: unknown[][] = [];
+    const history: HistoryPort = { state: SIDE_SCREENS[0], pushState: (...args) => void calls.push(["push", ...args]), replaceState: (...args) => void calls.push(["replace", ...args]) };
+    if (rootStep("fleet", "fleet", cleanHistoryState(history.state)).entry) pushRoute(history, { name: "fleet" });
+    expect(calls).toStrictEqual([["push", { v: 1 }, "", "/fleet"]]);
+    // From another root, and from an item's route or the pairing's, a press is a new entry as it always was, whatever the entry in front holds.
+    for (const entry of [cleanHistoryState(null), ...SIDE_SCREENS]) {
+      for (const shown of ["stream", "history", "fleet", "health", "settings", "item", "pair"] as const)
+        for (const { root } of NAV) if (shown !== root) expect(rootStep(shown, root, entry), shown + " to " + root).toEqual({ entry: true });
+    }
+  });
+
+  it("theRootsOwnEntryFromTheRootItselfWritesNone", () => {
+    for (const { root } of NAV) {
+      // The root itself: the entry holds nothing, or a screen's own number.
+      for (const state of [{ v: 1 }, { v: 1, scroll: 120 }] as const) expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: false });
+      // A state that names no side screen: an item's id alone, a session's with no word for its screen, and a word with no session.
+      for (const state of [{ v: 1, item_id: "qna:2b3b5c56de32" }, { v: 1, session_id: "48d63b54-1793914207" }, { v: 1, view: "pane" }, { v: 1, view: "session" }] as const)
+        expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: false });
+    }
+    // The router review over Health is no side screen (sideScreenOf): Health's entry pressed there is as it was built, and writes none.
+    expect(rootStep("health", "health", { v: 1, view: "review" })).toEqual({ entry: false });
   });
 
   // The coordinator's ruling 1: the frame draws no entry any more, in any

@@ -364,7 +364,9 @@ export const HISTORY_SEARCH = "history-search";
 export interface AppHands {
   // Opens the key map's sheet, or the command palette, over whatever screen is in front.
   open: (sheet: AppSheet) => void;
-  // Shows one of the three lists, as a screen pushed over the one shown; and where `focus` names a field, puts the focus in it once that list is drawn.
+  // Shows one of the three lists, as its entry of the navigation does (rootStep of core/app/nav.ts): a new entry of the history from another route, and from a side
+  // screen that stands on that list's own root, a session's detail, a steward's, a topic or a pane, so that the list is shown and Back returns to that screen; none
+  // where the list is in front already. And where `focus` names a field, puts the focus in it once that list is drawn.
   show: (root: "stream" | "history" | "fleet", focus: string | null) => void;
   // Puts the focus in the field named, where the page draws it now.
   focus: (field: string) => void;
@@ -378,7 +380,9 @@ export interface AppHands {
 // - search: on the Fleet's route the focus goes to the Fleet's own search;
 //   on the History's to the History's; and from anywhere else the History
 //   is shown, and its search takes the focus once it is drawn.
-// - showInbox, showRead, showFleet: the stream, the History and the Fleet.
+// - showInbox, showRead, showFleet: the stream, the History and the Fleet,
+//   each as its entry of the navigation shows it: `G` then `F` and Cmd-3
+//   return to the Fleet's list from a screen pushed over it.
 export function appKey(action: KeyAction, route: string, hands: AppHands): boolean {
   switch (action.type) {
     case "palette":
@@ -728,8 +732,8 @@ export function waitDrawn(busy: boolean, viewWaits: boolean): boolean {
 }
 
 // What the root hands the item's screen of the pass and of the entry in
-// front, each as it stands: `pass`, the count of the passes the root began
-// anew at the item the route names, on which that screen makes its model
+// front, each as it stands: `pass`, the count of the passes the root has
+// begun (passAt of core/app/routes.ts), on which that screen makes its model
 // again, and `entry`, what the entry's state holds (cleanHistoryState), of
 // which that screen reads the screen pushed over the item. Nothing is added
 // and nothing judged here.
@@ -737,16 +741,19 @@ export function passCounted(pass: number, entry: HistoryState): { pass: number; 
   return { pass, state: entry };
 }
 
-// The route's tag and the count of passes an item's screen stood under when
-// it said what it shows.
+// The tag an item's screen began its pass at and the count of passes, as it
+// stood under them when it said what it shows. The route's own tag follows
+// the pass, and is the item's in front; the tag here is the one that screen
+// was handed, which its pass keeps.
 export interface SaidUnder { tag: string; pass: number }
 
 // What the item's screen has said it shows, `said`, where it was said of the
-// item's screen as it stands now, under the route's tag `tag` (null on every
-// route but an item's) and the count of passes `pass`; null where it has
-// said nothing of it. That screen says what it shows in an effect, a drawing
-// after the root has drawn: what it said under another tag, or under an
-// earlier pass at this one, is of an item that is in front no more.
+// item's screen as it stands now, under the tag its pass began at, `tag`
+// (null on every route but an item's), and the count of passes `pass`; null
+// where it has said nothing of it. That screen says what it shows in an
+// effect, a drawing after the root has drawn: what it said under another
+// tag, or under an earlier pass at this one, is of an item that is in front
+// no more.
 export function saidUnder<S extends { under: SaidUnder }>(said: S | null, tag: string | null, pass: number): S | null {
   return said !== null && said.under.tag === tag && said.under.pass === pass ? said : null;
 }
@@ -762,10 +769,11 @@ export function saidUnder<S extends { under: SaidUnder }>(said: S | null, tag: s
 // which the drawing that opens an item already holds: a row's open, a
 // panel's and a chat's each push the item's id with its path. From then it
 // is what that screen says, since its pass moves on from the entry's item
-// and ends, which no drawing of the root can know. An entry that names no
-// item, as one opened by its link, gives none until the screen says. On
-// every other route nothing is in front, whatever a screen that is going
-// said last.
+// and ends, which no drawing of the root can know: the entry follows the
+// pass only once that screen has said (passOwed of core/app/routes.ts). An
+// entry that names no item, as one opened by its link, gives none until the
+// screen says. On every other route nothing is in front, whatever a screen
+// that is going said last.
 export function inFrontOf(route: Route, entry: HistoryState, shown: { id: string | null } | null): { itemId: string | null; sessionId: string | null } {
   if (route.name !== "item") return { itemId: null, sessionId: null };
   return { itemId: shown === null ? entry.item_id ?? null : shown.id, sessionId: entry.session_id ?? null };

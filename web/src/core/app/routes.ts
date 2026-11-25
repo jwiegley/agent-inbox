@@ -158,11 +158,15 @@ export function pushedOver(state: HistoryState): boolean {
 // gave it): whether a new entry is written, and whether the item's screen
 // begins a new pass at the route's item.
 //
-// An item's route keeps the tag of the item its pass began at, while the pass
-// moves the screen on to other items and tells the page which is in front
-// (`front`: its tag, null once the pass has ended; and null for the whole
-// while no item's screen has said). So a push to the path already shown is
-// one of four things:
+// The item's screen moves on to other items as its pass goes, and tells the
+// page which is in front (`front`: its tag, null once the pass has ended;
+// and null for the whole while no item's screen has said). The entry follows
+// the pass (passOwed, passStep), so an item's route names the item in front,
+// but for three whiles in which it names the one the pass showed before: the
+// drawing before the entry has followed; under a screen pushed over the
+// item, whose entry is that screen's, while the pass moves beneath it; and
+// once the pass has ended, which leaves the entry at its last item. So a
+// push to the path already shown is one of four things:
 //
 // - a screen pushed over the item, where the state names one (pushedOver):
 //   a new entry at the same path, as the item's own Pane button writes;
@@ -172,13 +176,17 @@ export function pushedOver(state: HistoryState): boolean {
 //   entry in front names the same view of the same item and session; the
 //   pane of another item of the pass, or of another session, is another
 //   screen, and an entry;
-// - the row of the item the route names, opened while the pass shows another
-//   item or has ended: no entry, since the path is that item's already, and a
-//   new pass at it, or the row would open nothing;
+// - the row of the item the route names, opened in one of those three
+//   whiles, while the item's screen shows another item or none: no entry,
+//   since the path is that item's already, and a new pass at it, or the row
+//   would open nothing;
 // - the item already in front: nothing.
 //
 // A push to any other path is a new entry, and the screen it names makes its
-// own pass.
+// own pass. The row of an item the pass has left behind is such a push, the
+// item the pass began at among them: the path is the item's in front, so
+// that row is a new entry, and Back from it returns to the item the pass had
+// come to.
 //
 // The same holds at every path, the Fleet's among them: a row of the Fleet's
 // list pushes its session's detail, its steward's or its topic at the
@@ -194,6 +202,74 @@ export function pushStep(shown: Route, to: Route, state: JsonValue, front: { tag
   const inFront = over.view === entry.view && over.item_id === entry.item_id && over.session_id === entry.session_id
     && over.steward === entry.steward && over.topic === entry.topic;
   return { entry: pushedOver(over) && !inFront, newPass: movedOn };
+}
+
+// The item the entry in front is owed, on a page whose route is `shown` and
+// whose entry in front holds `entry` (as cleanHistoryState gave it): the
+// entry follows the pass (the parity plan's decision 7; John's J56). `front`
+// is what the item's screen says its pass shows, the item's id and its tag,
+// each null once the pass has ended; null while that screen has said
+// nothing. The item's tag and id where the pass shows another item than the
+// path names; null where the entry is owed nothing:
+//
+// - on every route but an item's;
+// - while the item's screen has not said, once its pass has ended, which
+//   leaves the entry at the pass's last item, and for an item whose tag the
+//   page does not know;
+// - while the item in front is the one the path names;
+// - while a screen pushed over the item is in front (pushedOver): that entry
+//   is the screen's own, a pane's names the item it was pushed over, and the
+//   item's entry lies beneath it, where the page cannot write. That entry is
+//   owed the item the pass came to once it is in front again.
+export function passOwed(shown: Route, entry: HistoryState, front: { id: string | null; tag: string | null } | null): { tag: string; itemId: string } | null {
+  if (shown.name !== "item" || pushedOver(entry) || front === null || front.id === null || front.tag === null || front.tag === shown.tag) return null;
+  return { tag: front.tag, itemId: front.id };
+}
+
+// What the entry in front, which holds `entry`, is replaced with as the pass
+// moves to the item `to` (replaceWithPath): that item's path, and the state
+// with that item's id in the place of the one it named, its other members
+// kept. A move of the pass writes no new entry, so Back leaves the pass in
+// one step from wherever it stands; a reload shows the item John was on; and
+// a chat pushed from that item has that item's entry beneath it.
+//
+// An entry that names no item gains none: it is the page's first, an item
+// opened by its link, whose way back is the stream in its place (wayBack),
+// and it stays so while its pass moves. `entry` is left as it was. A tag out
+// of form makes no path, and this throws (routePath).
+export function passStep(entry: HistoryState, to: { tag: string; itemId: string }): { path: string; state: HistoryState } {
+  const path = routePath({ name: "item", tag: to.tag });
+  return { path, state: cleanHistoryState(entry.item_id === undefined ? entry : { ...entry, item_id: to.itemId }) };
+}
+
+// The pass that the item's screen walks, as the root keeps it: `tag`, the
+// tag of the item the pass began at, null on a route that is no item's, and
+// `count`, the passes begun so far. The item's screen makes its model anew,
+// on a new pass, whenever either changes. The route's own tag cannot tell
+// it: the entry follows the pass, and the path with it, while the pass is
+// the same one.
+export interface PassAt { tag: string | null; count: number }
+
+// The pass after the page, whose route was `shown` and whose pass was `at`,
+// came to stand at the route `to` by anything but the pass's own move: a
+// push, an entry of the navigation, the browser's Back or Forward, the
+// stream put in an item's place. `newPass` is pushStep's, for a push.
+//
+// - A route that is no item's has no pass; the count is kept, so that the
+//   next pass at the same item is another.
+// - The path already shown, with no new pass asked: the pass as it stands,
+//   the very record. A screen pushed over the item and the way back from it
+//   are that, and so the item under a pane keeps its pass.
+// - Anything else is a new pass at the item `to` names: another item's path,
+//   the item the pass before began at among them, and the path shown where
+//   pushStep asks for a new pass.
+//
+// The entry's own following of the pass (passStep) changes the route's tag
+// and not the pass: the root asks nothing here for it.
+export function passAt(at: PassAt, shown: Route, to: Route, newPass: boolean): PassAt {
+  if (to.name !== "item") return { tag: null, count: at.count };
+  if (!newPass && at.tag !== null && shown.name === "item" && shown.tag === to.tag) return at;
+  return { tag: to.tag, count: at.count + 1 };
 }
 
 // The way back from an item's screen, by what its entry's state holds
@@ -222,10 +298,11 @@ export function wayBack(state: HistoryState): "back" | "stream" {
 // The entry in place at `pathname` alone: a query or a fragment, the page's
 // own or one given with the path, is gone from the URL and so from the
 // browser's history, and the entry's state is what may be kept of the state
-// it had.
-export function replaceWithPath(history: HistoryPort, pathname: string): void {
+// it had; or, where `state` is handed in, as for an entry that follows the
+// pass (passStep), what may be kept of that.
+export function replaceWithPath(history: HistoryPort, pathname: string, state?: HistoryState): void {
   const end = pathname.search(/[?#]/);
-  history.replaceState(cleanHistoryState(history.state), "", end === -1 ? pathname : pathname.slice(0, end));
+  history.replaceState(cleanHistoryState(state ?? history.state), "", end === -1 ? pathname : pathname.slice(0, end));
 }
 
 // The page's title: `Positron item` while a Positron item's screen is shown,

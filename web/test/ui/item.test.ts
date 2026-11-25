@@ -615,7 +615,8 @@ describe("the frame's place for the item (3.2)", () => {
   });
 
   // The policy the screen and the app's root keep, and their wiring, read
-  // from their text: the model is made for the item the route's tag names,
+  // from their text: the model is made for the item of the tag its pass
+  // began at, which is the route's as the pass begins (W7's Task 19),
   // one and no second, and closed with its screen; a tag that names none goes
   // back to the stream with its line; the history is written through
   // routes.ts alone; the title is the root's; and no Drop is sent from the
@@ -671,11 +672,24 @@ describe("the frame's place for the item (3.2)", () => {
     const shell = readText("src/ui/App.tsx");
     expect(shell.match(/<ItemScreen /g)).toHaveLength(1);
     expect(shell).toContain("pushScreen(history, route.value, state);");
-    // What a push comes to is core's to say (pushStep, held by routes.test.ts): the root writes the entry it names, and counts the new pass it names, on which the item's screen makes its model anew.
-    expect(shell).toContain("const step = pushStep(route.value, to, state, inFront.value, entry.value);\n    if (step.entry) pushScreen(history, to, state);\n    if (step.newPass) pass.value += 1;");
-    // The count of those passes and what the entry in front holds are handed to the item's screen as they stand (passCounted of ui/keys.ts, held by keys.test.ts).
-    expect(shell).toContain("const handed = passCounted(pass.value, entry.value);");
-    expect(shell).toContain("tag={shownTag} pass={handed.pass} state={handed.state} hidden={covered.value}");
+    // What a push comes to is core's to say (pushStep, held by routes.test.ts): the root writes the entry it names, and stands at the route with the new pass it names.
+    expect(shell).toContain("const step = pushStep(route.value, to, state, inFront.value, entry.value);\n    if (step.entry) pushScreen(history, to, state);\n    stand(to, step.newPass);");
+    // Which pass the item's screen walks is core's too (passAt, held by routes.test.ts; W7's Task 19): the root keeps the tag the pass began at and the count of
+    // passes, and asks at every change of the route but the pass's own move.
+    expect(shell).toContain("const walked = useSignal<PassAt>(passAt({ tag: null, count: 0 }, route.peek(), route.peek(), false));");
+    expect(shell).toContain("walked.value = passAt(walked.value, route.value, to, newPass);\n    route.value = to;\n    entry.value = cleanHistoryState(history.state);");
+    expect(shell.match(/passAt\(/g)).toHaveLength(2);
+    expect(shell).toContain("const beganTag = walked.value.tag;\n  const passCount = walked.value.count;");
+    // The entry follows the pass: what it is owed and what it is replaced with are core's (passOwed and passStep), written by the one writer that replaces an entry,
+    // and the route's tag follows with it, while the pass, and so the item's screen's model, stays.
+    expect(shell).toContain("const owed = passOwed(route.value, entry.value, saidUnder(inFront.value, beganTag, passCount));");
+    // The effect asks again what is owed, of the page as it stands when it runs, so that a screen pushed over the item since the drawing is not replaced.
+    expect(shell).toContain("const owedNow = passOwed(route.value, entry.value, saidUnder(inFront.value, walked.value.tag, walked.value.count));\n    if (owedNow === null) return;\n"
+      + "    const step = passStep(entry.value, owedNow);\n    replaceWithPath(history, step.path, step.state);\n    route.value = { name: \"item\", tag: owedNow.tag };\n"
+      + "    entry.value = cleanHistoryState(history.state);\n  }, [owed?.tag, owed?.itemId]);");
+    // The tag the pass began at, the count of passes and what the entry in front holds are handed to the item's screen as they stand (passCounted of ui/keys.ts, held by keys.test.ts).
+    expect(shell).toContain("const handed = passCounted(passCount, entry.value);");
+    expect(shell).toContain("tag={beganTag} pass={handed.pass} state={handed.state} hidden={covered.value}");
     expect(text).toContain("}, [app, session, tag, pass, now, timeZone, model]);");
     expect(shell).toContain('replaceWithPath(history, routePath({ name: "stream" }));');
     expect(shell).toContain("(inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));");

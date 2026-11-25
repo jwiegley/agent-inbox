@@ -6,12 +6,16 @@
 // does to the item, is core's (item/screenModel.ts); this file keeps what
 // only a screen has, and tells the model what the screen sees:
 //
-// - the item the route's tag names (D14): the session resolves it, and a tag
-//   that names no item, one hera refuses for its rate, or none hera can be
-//   asked for, goes back to the stream with its line (core's `linkLine`).
-//   Each item is then one model on a new pass, which
-//   ends when the route names another item, when the page begins a new pass
-//   at the same item (`pass`), or when the screen goes;
+// - the item the tag names that the page hands in (D14), which is the
+//   route's when the pass begins: the session resolves it, and a tag that
+//   names no item, one hera refuses for its rate, or none hera can be asked
+//   for, goes back to the stream with its line (core's `linkLine`). Each
+//   item is then one model on a new pass, which ends when the page hands in
+//   another tag or another count of passes (`pass`), as it does when the
+//   route comes to name another item by anything but this pass's own move,
+//   or when the screen goes. The pass's own move changes neither: the page
+//   has the history's entry follow it, and the route's tag with it (passOwed
+//   and passAt of core/app/routes.ts);
 // - the model's signals: each change of the stream, of the device's marks,
 //   of the purges and of the connection, and once a minute for the ages;
 // - which item is on screen, for the page's title and the list's selected
@@ -131,9 +135,10 @@ export interface ItemScreenProps {
   app: InboxApp;
   // The session of the pairing in force.
   session: InboxSession;
-  // The tag the route names.
+  // The tag of the item the pass begins at: the route's when the page began the pass. The route's own tag then follows the pass, and this one stays while the pass is the
+  // same one.
   tag: string;
-  // Counts the passes the page began anew at the item the tag names, as when its row is opened while the pass shows another item: the screen makes a new model each time it moves.
+  // Counts the passes the page has begun, at this tag or another: the screen makes a new model each time it moves.
   pass: number;
   // What the entry's state holds: the screen pushed over the item, if any, by its word.
   state: HistoryState;
@@ -155,7 +160,7 @@ export interface ItemScreenProps {
   // The route's tag names no item this page can show: the stream is shown in its place.
   onGone: () => void;
   // Tells the page what the screen shows: the id and the tag of the item in front, each null once the pass has ended, and whether it is a Positron item; null once the
-  // screen has gone.
+  // screen has gone. The page has the history's entry follow what is said here.
   onShows: (shown: { id: string | null; tag: string | null; positron: boolean } | null) => void;
   // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
   pinned?: ComponentChildren;
@@ -348,14 +353,16 @@ export function ItemScreen(props: ItemScreenProps): VNode {
 
   // The way back is the page's to say: the browser's own Back where the page
   // pushed this entry, and the stream in its place where the item was opened
-  // by its link, with no entry of the page before it.
+  // by its link, with no entry of the page before it. A move of the pass
+  // wrote no entry, so the way back leaves the pass in one step from
+  // wherever it stands.
   const back = (): void => page.current.onBack();
 
   // After the pass has moved on, to the next item or back to one, the focus
   // goes to the new item's question, without scrolling: the control that had
   // it went with the item before. It is left alone where John has put it
   // outside this screen, as on a row of the list beside it, and where the
-  // route named another item, whose screen is a new pass.
+  // page began a new pass, whose screen is a new model.
   const passed = useRef<{ model: ItemScreenModel | null; id: string | null }>({ model: null, id: null });
   useEffect(() => {
     const before = passed.current;
@@ -372,11 +379,14 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);
   // The chat `chatId`, which hera opened or holds for the item `itemId`, by
   // a held Chat (`held`) or not, is pushed at its own tag's path, over the
-  // item. Chat was opened on the item, which the session is told (S5.6). A
-  // chat whose path cannot be had while hera is not heard says so, on the
-  // session's line, as a refusal does. hera has been waited for by then:
-  // whether the chat is still pushed, with what state, and what the session
-  // keeps of a held Chat, is core's to say (chatPush).
+  // item. The entry beneath it is this item's own, which follows the pass:
+  // so the chat's Back, its Next, its Done for now and a held Chat's Undo
+  // come back to the item the chat was opened from, and not to the one the
+  // pass began at. Chat was opened on the item, which the session is told
+  // (S5.6). A chat whose path cannot be had while hera is not heard says so,
+  // on the session's line, as a refusal does. hera has been waited for by
+  // then: whether the chat is still pushed, with what state, and what the
+  // session keeps of a held Chat, is core's to say (chatPush).
   const showChat = async (itemId: string, chatId: string, held: boolean): Promise<void> => {
     void session.chatOpenedOn(itemId);
     const found = await session.tagOf(chatId);
@@ -498,7 +508,9 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // A screen pushed over the item stands in the item's place, over a chat
   // as over any other item: the pane of a session, a session's detail, a
   // steward's or a topic, each the page's to draw, around what is pinned
-  // here. Nothing of the item is drawn under it.
+  // here. Nothing of the item is drawn under it. Its entry is its own and
+  // follows no pass: the item's entry beneath it takes the item the pass
+  // came to once that screen has gone.
   if (covering !== null) return <>{typeof props.side === "function" && props.side(props.pinned)}</>;
   const screen = view?.screen ?? null;
 

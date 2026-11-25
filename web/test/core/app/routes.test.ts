@@ -8,8 +8,9 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath, routeToldByWorker, wayBack } from "../../../src/core/app/routes";
-import type { HistoryPort } from "../../../src/core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, pushedOver, replaceWithPath, routePath, routeToldByWorker,
+  wayBack } from "../../../src/core/app/routes";
+import type { HistoryPort, HistoryState, PassAt, Route } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
 function recordedHistory(state: unknown): { history: HistoryPort; calls: unknown[][] } {
@@ -164,9 +165,13 @@ describe("what the page writes to the browser's history", () => {
 });
 
 // The screens' review, U9 (ruling Q18): what a push comes to on the page as
-// it stands. The route keeps the tag of the item a pass began at, while the
-// pass moves the screen on to other items; so a push to the path already
-// shown is not always a push to the item already shown.
+// it stands. The entry follows the pass (W7's Task 19, below), a drawing
+// behind it: its path is the item's that the pass last showed while the
+// item's own entry was in front. So the path shown is not the item in front
+// in the drawing before the entry has followed, under a screen pushed over
+// the item while the pass moves beneath it, and once the pass has ended; and
+// a push to the path already shown is not always a push to the item already
+// shown.
 describe("what a push comes to", () => {
   const A = { name: "item", tag: "4eb450bb3e22b520" } as const, B = { name: "item", tag: "2805c8d5d9dfcc11" } as const;
   const OPEN = { v: 1, item_id: "qna:2b3b5c56de32" }, PANE = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" };
@@ -192,7 +197,10 @@ describe("what a push comes to", () => {
     expect(pushStep({ name: "stream" }, { name: "stream" }, null, null, FIRST)).toEqual({ entry: false, newPass: false });
   });
 
-  // The dead row: John opened A, the pass moved on to B, and he clicks A's row in the list beside it.
+  // The dead row: the path is A's while the item's screen shows B, as in the
+  // drawing before the entry has followed the pass, and John clicks A's row
+  // in the list beside it. (Once the entry has followed, the path is B's,
+  // and A's row is a new entry: aRowOfAnItemBehindThePassIsANewEntry.)
   it("aPushToThePathShownStartsANewPassWhereThePassHasMovedOn", () => {
     expect(pushStep(A, A, OPEN, { tag: B.tag }, OPENED)).toEqual({ entry: false, newPass: true });
     // The pass has ended: no item is in front, and the row opens its item again.
@@ -273,6 +281,117 @@ describe("what a push comes to", () => {
     expect(pushStep(A, A, NIX, { tag: B.tag }, OPENED)).toEqual({ entry: true, newPass: true });
     expect(pushStep(A, A, NIX, { tag: A.tag }, cleanHistoryState(NIX))).toEqual({ entry: false, newPass: false });
     expect(pushStep(A, A, TOPIC, { tag: A.tag }, cleanHistoryState(NIX))).toEqual({ entry: true, newPass: false });
+  });
+});
+
+// W7's Task 19 (the plan's decision 7; John's J56): the history's entry
+// follows the pass. As J, K or Next moves the pass to another item, the
+// entry in front is replaced with that item's path and id, and no entry is
+// written: a reload then shows the item John was on, and a chat pushed from
+// that item has that item's entry beneath it. Only the item's own entry
+// follows; one of a screen pushed over the item is that screen's, and the
+// item's entry beneath it follows once it is in front again.
+describe("the entry follows the pass", () => {
+  const A = { tag: "4eb450bb3e22b520", itemId: "qna:2b3b5c56de32" }, B = { tag: "2805c8d5d9dfcc11", itemId: "qna:9f3c0d1e2a4b" };
+  const AT_A: Route = { name: "item", tag: A.tag }, AT_B: Route = { name: "item", tag: B.tag };
+  const OPENED = cleanHistoryState({ v: 1, item_id: A.itemId }), FIRST = cleanHistoryState(null);
+  const PANED = cleanHistoryState({ v: 1, item_id: A.itemId, session_id: "48d63b54-1793914207", view: "pane" });
+
+  it("aMoveOfThePassReplacesTheEntrysItemAndWritesNoEntry", () => {
+    const step = passStep(OPENED, B);
+    expect(step).toStrictEqual({ path: "/item/2805c8d5d9dfcc11", state: { v: 1, item_id: "qna:9f3c0d1e2a4b" } });
+    // App hands the step to the one writer that replaces an entry: one replace, and no push.
+    const { history, calls } = recordedHistory({ v: 1, item_id: A.itemId, ask: "Shall I?" });
+    replaceWithPath(history, step.path, step.state);
+    expect(calls).toStrictEqual([["replace", { v: 1, item_id: "qna:9f3c0d1e2a4b" }, "", "/item/2805c8d5d9dfcc11"]]);
+    // The state's other members are kept: where a chat was opened from, and a screen's own number.
+    expect(passStep({ v: 1, item_id: "chat:e6f7a8b9-1794060000", from: "item", scroll: 120 }, B).state).toStrictEqual({ v: 1, item_id: B.itemId, from: "item", scroll: 120 });
+    // The page's first entry, an item opened by its link, names no item and gains none: its way back stays the stream, and a pushed entry's stays Back.
+    const first = passStep(FIRST, B);
+    expect(first).toStrictEqual({ path: "/item/2805c8d5d9dfcc11", state: { v: 1 } });
+    expect([wayBack(first.state), wayBack(step.state)]).toEqual(["stream", "back"]);
+    // The entry handed in is left as it was.
+    expect([OPENED, FIRST]).toStrictEqual([{ v: 1, item_id: A.itemId }, { v: 1 }]);
+    // What is written is what a state may keep, whatever was handed in: a word is dropped where the entry is replaced.
+    replaceWithPath(history, step.path, { ...step.state, ask: "Shall I?" } as HistoryState);
+    expect(calls.at(-1)).toStrictEqual(["replace", { v: 1, item_id: B.itemId }, "", "/item/2805c8d5d9dfcc11"]);
+    // A tag out of form makes no path, and so no step (P9).
+    expect(() => passStep(OPENED, { tag: "Retry the shard", itemId: B.itemId })).toThrow("a tag out of form");
+    // With no state handed in the writer keeps the entry's own, as before.
+    replaceWithPath(history, "/stream");
+    expect(calls.at(-1)).toStrictEqual(["replace", { v: 1, item_id: A.itemId }, "", "/stream"]);
+  });
+
+  it("aReloadShowsTheItemThePassHadMovedTo", () => {
+    const step = passStep(OPENED, B);
+    // The path a reload loads is that item's route, and the state it reads back is the one written.
+    expect(parseRoute(step.path)).toEqual(AT_B);
+    const { history, calls } = recordedHistory(OPENED);
+    replaceWithPath(history, step.path, step.state);
+    const kept: unknown = JSON.parse(JSON.stringify(calls[0]?.[1]));
+    expect(cleanHistoryState(kept)).toStrictEqual({ v: 1, item_id: B.itemId });
+    expect(calls[0]?.[3]).toBe(routePath(AT_B));
+    // The page that loads there begins its pass at that item, and owes its entry nothing while it shows it.
+    expect(passAt({ tag: null, count: 0 }, AT_B, AT_B, false)).toEqual({ tag: B.tag, count: 1 });
+    expect(passOwed(AT_B, cleanHistoryState(kept), { id: B.itemId, tag: B.tag })).toBeNull();
+  });
+
+  it("aRowOfAnItemBehindThePassIsANewEntry", () => {
+    // John opened A, and the pass moved on to B: the entry is owed B, and takes it.
+    const owed = passOwed(AT_A, OPENED, { id: B.itemId, tag: B.tag });
+    expect(owed).toEqual(B);
+    const step = passStep(OPENED, B);
+    const shown = parseRoute(step.path);
+    expect(shown).toEqual(AT_B);
+    if (shown === null) throw new Error("the step's path is a route");
+    // A's row, clicked in the list beside the item: another path now, so a new entry, and its screen makes its own pass.
+    expect(pushStep(shown, AT_A, { v: 1, item_id: A.itemId }, { tag: B.tag }, step.state)).toEqual({ entry: true, newPass: false });
+    // B's own row, the item in front: nothing.
+    expect(pushStep(shown, AT_B, { v: 1, item_id: B.itemId }, { tag: B.tag }, step.state)).toEqual({ entry: false, newPass: false });
+    // Once the pass has ended on B, B's row opens it again on a new pass, with no entry, as before.
+    expect(pushStep(shown, AT_B, { v: 1, item_id: B.itemId }, { tag: null }, step.state)).toEqual({ entry: false, newPass: true });
+  });
+
+  it("theEntryIsOwedTheItemInFrontOnlyWhileItIsTheItemsOwn", () => {
+    // The item's own entry, a row's open or the page's first: owed the item the pass shows, where that is another than the path's.
+    for (const entry of [OPENED, FIRST]) {
+      expect(passOwed(AT_A, entry, { id: B.itemId, tag: B.tag })).toEqual(B);
+      expect(passOwed(AT_A, entry, { id: A.itemId, tag: A.tag })).toBeNull();
+      // The item's screen has not said what it shows; the pass has ended; the item in front has no tag the page knows.
+      expect([passOwed(AT_A, entry, null), passOwed(AT_A, entry, { id: null, tag: null }), passOwed(AT_A, entry, { id: B.itemId, tag: null })]).toEqual([null, null, null]);
+    }
+    // A screen pushed over the item is in front: the entry is that screen's, and names the item it was pushed over.
+    for (const entry of [PANED, cleanHistoryState({ v: 1, session_id: "48d63b54-1793914207", view: "session" }), cleanHistoryState({ v: 1, steward: "nix-steward" }),
+      cleanHistoryState({ v: 1, topic: "nix-config" })]) expect(passOwed(AT_A, entry, { id: B.itemId, tag: B.tag }), JSON.stringify(entry)).toBeNull();
+    // Once that screen has gone the item's own entry is in front again, and is owed the item the pass came to beneath it.
+    expect(passOwed(AT_A, OPENED, { id: B.itemId, tag: B.tag })).toEqual(B);
+    // On every other route no entry follows anything, whatever a screen that is going said last.
+    for (const name of ["stream", "history", "fleet", "health", "settings", "pair"] as const) expect(passOwed({ name }, OPENED, { id: B.itemId, tag: B.tag }), name).toBeNull();
+  });
+
+  // The pass the item's screen walks is the root's to keep, now that the
+  // route's tag moves with it: the tag the pass began at and a count, on
+  // which that screen makes its model anew. The pass's own move changes
+  // neither; every other change of the route's item begins a new pass.
+  it("aNewPassBeginsWhereTheRouteChangesByAnythingButThePassesOwnMove", () => {
+    const NONE: PassAt = { tag: null, count: 0 };
+    // A row's open, from the stream: a pass at A.
+    const atA = passAt(NONE, { name: "stream" }, AT_A, false);
+    expect(atA).toEqual({ tag: A.tag, count: 1 });
+    // The pass moved to B and the entry followed: the root asks nothing of passAt, and the pass is as it was.
+    // A screen pushed over the item, and Back from it, at the path shown: the same pass, and the very record.
+    expect(passAt(atA, AT_B, AT_B, false)).toBe(atA);
+    // A's row beside it, a new entry: a new pass at A, though the pass before began there too.
+    const again = passAt(atA, AT_B, AT_A, false);
+    expect(again).toEqual({ tag: A.tag, count: 2 });
+    // Back from that entry to B's: a new pass at B.
+    expect(passAt(again, AT_A, AT_B, false)).toEqual({ tag: B.tag, count: 3 });
+    // The row of the path's own item, opened where the pass has ended or has moved on from it (pushStep's newPass): a new pass at it.
+    expect(passAt(atA, AT_A, AT_A, true)).toEqual({ tag: A.tag, count: 2 });
+    expect(passAt(atA, AT_B, AT_B, true)).toEqual({ tag: B.tag, count: 2 });
+    // A root: no pass, and the count is kept, so that the next pass at the same item is another.
+    for (const name of ["stream", "history", "fleet", "health", "settings", "pair"] as const) expect(passAt(atA, AT_A, { name }, false), name).toEqual({ tag: null, count: 1 });
+    expect(passAt({ tag: null, count: 1 }, { name: "stream" }, AT_A, false)).toEqual({ tag: A.tag, count: 2 });
   });
 });
 

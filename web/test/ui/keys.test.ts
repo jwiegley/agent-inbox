@@ -24,7 +24,10 @@ import { FLEET_SEARCH, HISTORY_SEARCH, actOn, appKey, chatKey, detailTaker, esca
   takerOf, takesItsKeys, undoTaker, waitDrawn } from "../../src/ui/keys";
 import type { AppHands, ChatHands, ChatScreenState, ChatTaker, FleetHands, HistoryHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyFronted, KeyTaker, PageKeys, SideHands,
   SideTakers } from "../../src/ui/keys";
+import { rootStep } from "../../src/core/app/nav";
+import { sideScreenOf } from "../../src/core/side/screens";
 import { fixture, readText } from "../support/node";
+import { drawnInOrder } from "../support/parsed";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
@@ -1650,6 +1653,41 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
       expect(kept, screen).toEqual([[false, true], [false, true], [false, true]]);
       expect(done, screen).toEqual(["show:stream", "show:history", "show:fleet"]);
     }
+  });
+
+  // W7's Task 19: on the Fleet's route under a session's detail, a
+  // steward's, a topic or a pane, `G` then `F` and Cmd-3 are the page's
+  // still, whichever of the Fleet's screens is in front for the keys, and go
+  // to the hand that shows a list. That hand is the navigation's own
+  // (`navigate` of App.tsx), whose step there is a new entry at the Fleet's
+  // root (rootStep of core/app/nav.ts): the list is shown, and Back returns
+  // to the screen the keys were pressed on. Before, the hand pushed a screen
+  // (pushStep), which under a side screen at the same path wrote nothing.
+  it("gThenFReturnsToTheFleetsListFromADetail", () => {
+    const tops: readonly HistoryState[] = [{ v: 1, session_id: "48d63b54-1793914207", view: "session" }, { v: 1, steward: "nix-steward" }, { v: 1, topic: "nix-config" },
+      { v: 1, session_id: "48d63b54-1793914207", view: "pane" }];
+    for (const entry of tops) {
+      for (const layout of ["one", "two", "three"] as const) {
+        const { done, page } = pageOf("fleet");
+        const steps: string[] = [];
+        // The hand as the root makes it: the navigation's step for that root, on the route and under the entry the page stands at.
+        const hands: AppHands = { ...page.hands, show: (root) => void steps.push(root + ":" + (rootStep("fleet", root, entry).entry ? "entry" : "none")) };
+        const front = frontOf("fleet", null, null, { fleet: noting("fleet", done), top: noting("side", done), screen: sideScreenOf(entry), layout }, { history: null });
+        expect(front?.screen, layout).toBe("fleet");
+        const at = { ...page, hands };
+        expect([keyDown(BODY, pressOf(event("g")), front, undefined, at), keyDown(BODY, pressOf(event("f")), front, undefined, at),
+          keyDown(BODY, pressOf(event("3", { metaKey: true })), front, undefined, at)], layout).toEqual([false, true, true]);
+        // Each is a new entry at the Fleet's root, and neither the list nor the screen on top was handed a key.
+        expect([steps, done], layout + " " + JSON.stringify(entry)).toEqual([["fleet:entry", "fleet:entry"], []]);
+      }
+    }
+    // On the Fleet's list itself the same keys write no entry: the list is in front already.
+    expect(rootStep("fleet", "fleet", { v: 1 })).toEqual({ entry: false });
+    // The root's hand that shows a list, and its click on an entry of the navigation, both go by `navigate`, and push no screen.
+    const shell = readText("src/ui/App.tsx");
+    expect(drawnInOrder(shell, "pageNow").filter((name) => name === "navigate" || name === "push")).toEqual(["navigate"]);
+    expect(drawnInOrder(shell, "go").filter((name) => name === "navigate" || name === "push")).toEqual(["navigate"]);
+    expect(drawnInOrder(shell, "navigate")).toEqual(["rootStep", "pushRoute", "stand"]);
   });
 
   it("gThenAnyOtherKeyIsThatKeyAndTheLetterAloneIsTheScreens", () => {

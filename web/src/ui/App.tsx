@@ -9,7 +9,9 @@
 // On a paired page it draws the stream of the session in force, which the
 // frame places, and pushes the screen a row opens; and on the route of an
 // item it draws that item's screen, for the frame to give the detail to,
-// with what the entry's state holds of a screen pushed over the item. And it
+// with what the entry's state holds of a screen pushed over the item; it
+// keeps the pass that screen walks, and has the entry in front follow that
+// pass, by core's rules (passAt, passOwed and passStep of routes.ts). And it
 // holds the page's one listener for the keys that act (the design, section
 // 8): what a press does is the key map's to say, and the screen in front
 // does it. It draws the undo strip, on every paired screen, whose Undo is
@@ -59,13 +61,13 @@ import { KeyReader } from "../core/app/keyMap";
 import type { KeyAction } from "../core/app/keyMap";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
-import { badges, focusesHeading, plainClick, rootOf, titleCount } from "../core/app/nav";
+import { badges, focusesHeading, plainClick, rootOf, rootStep, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
 import { AppOver, screenNow, standsAt } from "../core/app/over";
 import type { ScreenHolder } from "../core/app/over";
 import type { PaletteTarget } from "../core/app/palette";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, wayBack } from "../core/app/routes";
-import type { HistoryState, Route } from "../core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, passAt, passOwed, passStep, pushRoute, pushScreen, pushStep, replaceWithPath, routePath, routeToldByWorker, wayBack } from "../core/app/routes";
+import type { HistoryState, PassAt, Route } from "../core/app/routes";
 import { takeEntry } from "../core/app/sheets";
 import type { ThemeController } from "../core/app/theme";
 import { reviewInFront } from "../core/health/reviewScreen";
@@ -132,6 +134,22 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // What the entry's state holds, as it may be trusted (routes.ts): the
   // identifiers of the screen and, for a screen pushed over an item, its word.
   const entry = useSignal<HistoryState>(cleanHistoryState(history.state));
+  // The pass the item's screen walks (passAt of routes.ts): the tag of the
+  // item it began at, null on a route that is no item's, and the count of
+  // the passes begun, on which that screen makes its model anew. The route's
+  // own tag does not say it: the entry follows the pass, and the path with
+  // it, while the pass is the same one.
+  const walked = useSignal<PassAt>(passAt({ tag: null, count: 0 }, route.peek(), route.peek(), false));
+  // The page stands at the route `to` from now on, by anything but the
+  // pass's own move: a push, an entry of the navigation, the browser's Back
+  // or Forward, the stream put in an item's place. The pass is what core
+  // says it then is, a new one with `newPass` (pushStep's), and the entry's
+  // state is read again.
+  const stand = (to: Route, newPass: boolean): void => {
+    walked.value = passAt(walked.value, route.value, to, newPass);
+    route.value = to;
+    entry.value = cleanHistoryState(history.state);
+  };
   const layout = useSignal<Layout>(layoutFor(window.innerWidth));
   // Whether the window has the room for the inspector beside the detail
   // (inspectorFits of core): read of the same width, at the same two places.
@@ -144,10 +162,7 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   const type = useSignal<TypeSize>(typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize)));
   useEffect(() => {
     // Back and Forward: the path and the state are the browser's, and the route follows them.
-    const moved = (): void => {
-      route.value = routeOf(location.pathname);
-      entry.value = cleanHistoryState(history.state);
-    };
+    const moved = (): void => stand(routeOf(location.pathname), false);
     const resized = (): void => {
       layout.value = layoutFor(window.innerWidth);
       fits.value = inspectorFits(window.innerWidth);
@@ -192,39 +207,38 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // `:root` in the sheets and the theme's attribute are on.
   useEffect(() => watchViewport(document.documentElement), []);
 
-  // A new history entry at the route's path, whose state holds nothing yet,
-  // and no load of the page. The route already shown gets no second entry.
-  const navigate = (to: Route): void => {
-    if (to.name !== route.value.name) pushRoute(history, to);
-    route.value = to;
-    entry.value = cleanHistoryState(history.state);
+  // One of the roots, by its entry of the navigation or by its keys: a new
+  // history entry at the root's path, whose state holds nothing yet, and no
+  // load of the page. Whether one is written is core's to say (rootStep of
+  // nav.ts): the root already shown gets no second entry, unless a side
+  // screen stands on it, a session's detail, a steward's, a topic or a pane,
+  // from which the press returns to the root's own list, with Back the way
+  // to that screen again.
+  const navigate = (root: Root): void => {
+    if (rootStep(route.value.name, root, entry.value).entry) pushRoute(history, { name: root });
+    stand({ name: root }, false);
   };
 
   // What the item's screen shows, as it says: the id and the tag of the item
-  // in front, which its pass moves on from the one the route names, and
-  // whether that item is a Positron item. Null while no such screen stands.
-  // It is said in an effect, a drawing after the root's own, so it is kept
-  // with the route's tag and the count of passes it was said under (`under`):
-  // by them a drawing tells what was said of the item's screen as it stands
-  // from what was said of the one before (saidUnder of ui/keys.ts).
+  // in front, which its pass moves on from the one it began at, and whether
+  // that item is a Positron item. Null while no such screen stands. It is
+  // said in an effect, a drawing after the root's own, so it is kept with
+  // the tag the pass began at and the count of passes it was said under
+  // (`under`): by them a drawing tells what was said of the item's screen as
+  // it stands from what was said of the one before (saidUnder of ui/keys.ts).
   const inFront = useSignal<{ id: string | null; tag: string | null; positron: boolean; under: SaidUnder } | null>(null);
-  // Counts the passes begun anew at the item the route already names: the
-  // item's screen makes a new model when it moves.
-  const pass = useSignal(0);
 
   // A screen pushed over the one shown, as a row's open does: a new entry at
   // the route's path, whose state is what may be kept of `state`, the
   // identifiers the screen is of. What a push to the path already shown comes
   // to is core's to say (pushStep of routes.ts): no second entry, but for a
   // screen pushed over the item that is not the one already in front, and a
-  // new pass at the route's item where the item's screen has moved on from
-  // it, so that its row in the list beside the item opens it again.
+  // new pass at the route's item where the item's screen shows another or
+  // none, so that its row in the list beside the item opens it again.
   const push = (to: Route, state: JsonValue): void => {
     const step = pushStep(route.value, to, state, inFront.value, entry.value);
     if (step.entry) pushScreen(history, to, state);
-    if (step.newPass) pass.value += 1;
-    route.value = to;
-    entry.value = cleanHistoryState(history.state);
+    stand(to, step.newPass);
   };
 
   // A card of a push that John clicked (the design, 10.2): the page's
@@ -253,8 +267,7 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // in its place, in the same entry, under the line the session shows.
   const toStream = (): void => {
     replaceWithPath(history, routePath({ name: "stream" }));
-    route.value = { name: "stream" };
-    entry.value = cleanHistoryState(history.state);
+    stand({ name: "stream" }, false);
   };
 
   // The way back from an item's screen, its Back, Escape and Review: the
@@ -363,16 +376,17 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // What the listener is handed of the page at a press, and what an action
   // that is the page's own does (appKey of ui/keys.ts): a sheet opens over
   // the app, with `opener` the control that asked for it, null for a key; a
-  // list is shown as a screen pushed over the one shown, its entry's state
-  // holding nothing; and a search field takes the focus by its name, now
-  // where it is drawn and else once its list is.
+  // list is shown as its entry of the navigation shows it (navigate), so
+  // that its keys return to the list from a side screen that stands on its
+  // root; and a search field takes the focus by its name, now where it is
+  // drawn and else once its list is.
   const pageNow = (opener: HTMLElement | null): PageKeys => ({
     reader, over, palette: paletteKeys.current, modal: modalNow(), route: route.value.name,
     hands: {
       open: (sheet) => void over?.open(sheet, opener),
       show: (root, focus) => {
         searchOwed.current = focus;
-        push({ name: root }, { v: 1 });
+        navigate(root);
       },
       focus: focusField,
     },
@@ -418,7 +432,7 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
     if (!plainClick(event)) return;
     event.preventDefault();
     headingOwedFocus.current = focusesHeading(layout.value, rootOf(route.value.name), root);
-    navigate({ name: root });
+    navigate(root);
   };
   // A click on the freshness line of a paired page (C10.2): Health is pushed,
   // with no load, as a screen is pushed over the one shown. Any other click
@@ -465,6 +479,32 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // in the stream's screen, which the frame draws anew at each return to the
   // Inbox and when one column becomes two.
   const shownTag = route.value.name === "item" ? route.value.tag : null;
+  // The tag the item's screen began its pass at, and the count of passes,
+  // by which that screen makes its model (`walked`): the tag is null on
+  // every route but an item's, and on an item's never. The path's tag,
+  // `shownTag`, is the item's in front once the entry has followed the pass.
+  const beganTag = walked.value.tag;
+  const passCount = walked.value.count;
+  // The entry follows the pass (the parity plan's decision 7; John's J56).
+  // What the item's screen has said of this pass tells which item is in
+  // front; where the item's own entry is in front and names another, core
+  // says what it is owed (passOwed), and the entry is replaced with that
+  // item's path and id (passStep), in the effect of the drawing that knew
+  // it: no entry is written, and the pass is the same one, so the item's
+  // screen keeps its model. Under a side screen pushed over the item nothing
+  // is owed, and the item's entry takes the item the pass came to once that
+  // screen has gone. The effect asks again what is owed, of the page as it
+  // stands when it runs: a screen pushed over the item since the drawing has
+  // put its own entry in front, which is not the item's to replace.
+  const owed = passOwed(route.value, entry.value, saidUnder(inFront.value, beganTag, passCount));
+  useEffect(() => {
+    const owedNow = passOwed(route.value, entry.value, saidUnder(inFront.value, walked.value.tag, walked.value.count));
+    if (owedNow === null) return;
+    const step = passStep(entry.value, owedNow);
+    replaceWithPath(history, step.path, step.state);
+    route.value = { name: "item", tag: owedNow.tag };
+    entry.value = cleanHistoryState(history.state);
+  }, [owed?.tag, owed?.itemId]);
   const link = useMemo(() => new LinkArrival(shownTag), []);
   // The place John comes back to (section 6): under 700 the item's screen
   // stands in the stream's place, so the root keeps the tag of the item last
@@ -599,15 +639,16 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // detail pane's on the stream's.
   const inspectorToggle = framed && inspectorOffered(layout.value, shown, fits.value) && <InspectorToggle on={inspecting.value} onToggle={turnInspector} />;
   // The screen of the item the route names, which the frame gives the detail
-  // to, around what it pins there. It is handed the count of passes and the
-  // entry's state as they stand (passCounted of ui/keys.ts), and what it says
-  // it shows is kept with the tag and the count of this drawing, which are
-  // the ones that screen stood under when it said so.
-  const handed = passCounted(pass.value, entry.value);
-  const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
-    <ItemScreen app={app} session={session} tag={shownTag} pass={handed.pass} state={handed.state} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
+  // to, around what it pins there. It is handed the tag its pass began at,
+  // the count of passes and the entry's state as they stand (passCounted of
+  // ui/keys.ts), and what it says it shows is kept with the tag and the
+  // count of this drawing, which are the ones that screen stood under when
+  // it said so.
+  const handed = passCounted(passCount, entry.value);
+  const item = framed && session !== null && beganTag !== null && ((pinned: ComponentChildren) => (
+    <ItemScreen app={app} session={session} tag={beganTag} pass={handed.pass} state={handed.state} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream}
       onShows={(shown) => {
-        inFront.value = shown === null ? null : { ...shown, under: { tag: shownTag, pass: handed.pass } };
+        inFront.value = shown === null ? null : { ...shown, under: { tag: beganTag, pass: handed.pass } };
       }} pinned={pinned} keys={itemKeys} size={type.value} inspector={inspectorToggle} />
   ));
   // The Fleet's list, which the frame places in the list on the Fleet's
@@ -654,7 +695,7 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
   // The selection is read only while the inspector is drawn, so that a move
   // of it draws the root again only then.
   const inspects = framed && session !== null && inspectorDrawn(inspecting.value, layout.value, shown, fits.value);
-  const front = inFrontOf(route.value, entry.value, saidUnder(inFront.value, shownTag, pass.value));
+  const front = inFrontOf(route.value, entry.value, saidUnder(inFront.value, beganTag, passCount));
   const inspectedId = inspects ? selectedRow(front.itemId, selected.value) : null;
   const inspector = inspects && <Inspector session={session} item={inspectedId === null ? null : session.stored(inspectedId)} top={top} now={now} timeZone={timeZone} />;
   // What stands over the app in this drawing, as core's record says: the
