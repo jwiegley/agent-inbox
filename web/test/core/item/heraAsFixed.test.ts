@@ -7,8 +7,7 @@
 // delivery lines, a hold dropped after it was applied, the outbox's messages
 // of a chat that turns Positron, and an item back in its run with its escapes
 // disabled. All 22 tests of the Swift file are here, each under its Swift
-// name, with the Swift's inputs and its expected values (but for two parts of
-// one, marked AS BUILT at the end of this head): the rule of each is
+// name, with the Swift's inputs and its expected values: the rule of each is
 // held elsewhere under other names and with other values (flowText.test.ts,
 // flowMessages.test.ts, the chat's modelRead.test.ts and modelSend.test.ts,
 // the app's session.test.ts), and no test there holds the inputs and the
@@ -66,19 +65,11 @@
 //   counts none.
 // - After hera's 409 `item_changed` the flow reads the item again by its own
 //   call, which a test scripts, where the Swift's flow is handed a closure.
-//
-// AS BUILT, PENDING THE PLAN'S TASK 20, and for no rule of the web's: two
-// parts of one test, `aQueuedMessageOfAChatWithNoScreenWaitsInMemoryForItsComposer`.
-// With no screen of a Positron chat open, what the flow keeps of John's
-// words for the chat's next composer stays through a purge of Positron text
-// in the build as it stands, where the Swift's flow lets go of it. No
-// decision of John's makes that the web's rule: J40 is of the words half
-// typed in an open composer while the page is hidden. J47 and the plan's
-// decision 8 say this memory goes at a hidden page, at ten idle minutes and
-// at every purge of Positron text, which is the Swift's rule, and Task 20
-// builds it. Until then those two parts hold what the build does, marked so
-// where they stand, with the Swift's values beside them: a product finding
-// of this file's, reported with it.
+// - The Swift's flow takes what its store's write removed from the outbox
+//   at the purge itself. Here the session's purge hands the flow what the
+//   cache's write removed (`InboxSession.purge`): the one test that purges
+//   before the flow has heard of a chat's turn calls the session's purge,
+//   where the Swift's calls its flow's.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the pane's record mark "\u23FA".
@@ -1287,31 +1278,14 @@ describe("HeraAsFixedContractTests.swift", () => {
   // in memory, for the chat's composer to take when it opens, once; the
   // store keeps none of it either way.
   //
-  // AS BUILT, PENDING THE PLAN'S TASK 20: the second and third parts, which
-  // do not hold the Swift's expected values. The Swift's flow lets go of the
-  // text at the app's next purge of Positron text, heard of or not, and
-  // expects it gone: in the second part the chat opens with the draft "" and
-  // no line; in the third it opens with the draft "" and the flow has no
-  // strip. The build as it stands keeps what the flow holds for a chat's
-  // next composer through a purge (`forgetPositronDrafts` of
-  // item/answerFlow.ts leaves the texts of `takeTextsBack` alone), so with
-  // the Swift's values the two parts fail, and they hold here what the build
-  // does instead: the text there for the chat's composer after the purge,
-  // with its line, and in no store.
-  //
-  // No decision of John's makes that the web's rule. J40 (2026-11-18) is of
-  // the words half typed in an open composer while the page is hidden, lost
-  // when the chat's screen closes; no screen of the chat is open in these
-  // parts. J47 (2026-11-22) and the plan's decision 8 say this memory of the
-  // flow's goes at a hidden page, at ten idle minutes and at every purge of
-  // Positron text, which is the Swift's rule, and Task 20 builds it: the
-  // task that empties the kept texts at the purge turns the second part red
-  // and puts the Swift's values in it. The third part is a second matter,
-  // for the coordinator's word: the Swift's flow takes what its store's
-  // write removed from the outbox at the purge itself, and lets it go; this
-  // client's flow is handed it by the session with the change (`tells`),
-  // which the test hands in after the purge, so the flow first holds the
-  // text once the purge is over and keeps it until the next.
+  // Round FR, FR1: with no screen of the chat open, the flow holds the text
+  // in memory, for the chat's composer to take when it opens, once, and lets
+  // go of it at the next purge of Positron text, heard of or not; no store
+  // keeps any of it either way. The second and third parts held the build as
+  // it stood until the parity pass's Task 20, which built the Swift's rule
+  // (the plan's decision 8; J47): they hold the Swift's values now. In the
+  // third the purge is the session's, which hands the flow what the cache's
+  // write removed, where the Swift's flow takes it from its store itself.
   it("aQueuedMessageOfAChatWithNoScreenWaitsInMemoryForItsComposer", async () => {
     const b = await world(), flow = b.session.flow;
     await queue(b, "Append speed, then.", held(b, PROSE_CHAT));
@@ -1329,27 +1303,23 @@ describe("HeraAsFixedContractTests.swift", () => {
     expect(view(model).draft).toBe("Append speed, then.\nAnd size least.");
     expect(view(await chat(b, PROSE_CHAT)).draft, "the text goes to one composer, once").toBe("");
 
-    // The purge comes first. AS BUILT, PENDING TASK 20. The Swift's values: nothing is left for the chat when it opens, its draft "" and its line
-    // null, the outbox empty and no stored draft. The build's, held here: the text and its line are there still, and in no store.
+    // The purge comes first: nothing is left for the chat when it opens.
     const v = await world();
     await queue(v, "Append speed, then.", held(v, PROSE_CHAT));
     await sync(v, [await listedAs(v, true)]);
     v.session.flow.forgetPositronDrafts();
     const late = await chat(v, PROSE_CHAT);
-    expect([view(late).draft, view(late).line]).toEqual(["Append speed, then.", NOT_SENT]);
+    expect([view(late).draft, view(late).line]).toEqual(["", null]);
     expect([await outboxOf(v), await storedDraft(v, PROSE_CHAT)]).toEqual([[], null]);
 
-    // The purge comes before the flow has heard of the sync that turned the chat. AS BUILT, PENDING TASK 20 and the coordinator's word. The
-    // Swift's values: the text goes all the same, the chat's draft "" and the flow's strip null. The build's, held here: the flow is handed
-    // the text after the purge, says NOT_SENT on its strip and keeps the text for the chat's composer, in no store.
+    // The purge comes before the flow has heard of the sync that turned the chat: the text goes all the same.
     const u = await world();
     await queue(u, "Append speed, then.", held(u, PROSE_CHAT));
     const turned = await stores(u, await listedAs(u, true));
     expect(await outboxOf(u)).toEqual([]);
-    u.session.flow.forgetPositronDrafts();
+    u.session.purge();
     await tells(u, [turned]);
-    expect(u.session.flow.strip.get()).toEqual(outcome(u, NOT_SENT, PROSE_CHAT));
-    expect(view(await chat(u, PROSE_CHAT)).draft).toBe("Append speed, then.");
+    expect([view(await chat(u, PROSE_CHAT)).draft, u.session.flow.strip.get()]).toEqual(["", null]);
     expect(await storedDraft(u, PROSE_CHAT)).toBeNull();
 
     // The chat turns back before it opens: a personal chat's composer takes the text, and its stored draft follows.

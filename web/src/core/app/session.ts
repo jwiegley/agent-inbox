@@ -435,8 +435,10 @@ export class InboxSession {
   readonly #supersessions = new Map<string, number>();
   // The engine's count of what it could not read, as the session was last told it (`couldNotRead`).
   #unreadable = 0;
-  // The chats open in this tab, by id: one model each, kept while a screen holds it or a hold of a message it sent is pending.
+  // The chats open in this tab, by id: one model each, kept while a screen holds it, a hold of a message it sent is pending, or a side screen covers the chat.
   readonly #chats = new Map<string, OpenChat>();
+  // The chats a side screen stands over, by id, as the item's screen says (`coverChat`).
+  readonly #covered = new Set<string>();
   // The panes open in this tab, by their session's id: one screen model each, kept while a screen holds it.
   readonly #panes = new Map<string, OpenPane>();
   // Whether a tick's read of what the fleet is due is on its way: no tick begins another until it has ended.
@@ -787,10 +789,10 @@ export class InboxSession {
   // screen draws its bottom where that screen's controls stood
   // (`drawnAnew`), so that the very first drawing that has it reads the
   // wait: one kept for a pending hold, one whose hold has settled and that
-  // no change has let go yet, and one another screen still holds, for which
-  // both screens then wait once: when one thing comes there, everything that
-  // remains is held. A listener of the model's view that throws keeps no
-  // screen from its model.
+  // no change has let go yet, one kept under a side screen (`coverChat`),
+  // and one another screen still holds, for which both screens then wait
+  // once: when one thing comes there, everything that remains is held. A
+  // listener of the model's view that throws keeps no screen from its model.
   openChat(chat: Item): ChatModel {
     const open = this.#chats.get(chat.id);
     if (open !== undefined) {
@@ -823,13 +825,35 @@ export class InboxSession {
 
   // A screen that took the model of the chat `chatId` closed. Once the last
   // such screen has, the model goes when no hold of a message it sent is
-  // pending: at once, or at the first change after the last of them
-  // settled, so that its own Undo still reaches its composer meanwhile.
+  // pending and no side screen covers the chat (`coverChat`): at once, or
+  // at the first change after the last of the holds settled, so that its
+  // own Undo still reaches its composer meanwhile. A Positron chat's model
+  // kept so, for its holds alone, is no composer: the words such an Undo
+  // brings back are kept by the flow, in memory, for the composer the chat
+  // opens next (John's J47; `releaseChats`).
   closeChat(chatId: string): void {
     const open = this.#chats.get(chatId);
     if (open === undefined) return;
     open.screens = Math.max(0, open.screens - 1);
     this.#releaseChats();
+  }
+
+  // A pane, a detail or a topic stands in the place of the chat `chatId`
+  // from now on (`covered`), or does so no longer. The chat's own screen
+  // goes while the side screen stands, and gives its model back
+  // (`closeChat`); the item's screen says that the chat is covered before
+  // that screen goes, and that it is covered no longer once the chat's
+  // screen has taken the model again, or the item's screen itself has gone.
+  // While the chat is covered its model is kept as it is and not closed, so
+  // that the half-typed words of a Positron chat, which live in that model
+  // alone, and the messages it lists stand when the side screen goes (John's
+  // J59 of 2026-11-24). A purge of Positron text still takes such a chat's
+  // words (`purge`). A model that nothing else holds goes as the cover ends.
+  // A closed session keeps nothing covered.
+  coverChat(chatId: string, covered: boolean): void {
+    if (this.#closed) return;
+    if (covered) this.#covered.add(chatId);
+    else if (this.#covered.delete(chatId)) this.#releaseChats();
   }
 
   // The model the session keeps of the chat `chatId`; null for a chat none is kept of.
@@ -1148,8 +1172,19 @@ export class InboxSession {
   // drops its Positron drafts and withholds the titles in its lines, the
   // strip's among them; the words kept of a Positron item's letter sheet go;
   // the rows' copies go; every chat's model drops what hera served of a
-  // Positron chat, John's own words for it staying, in memory
-  // (chat/model.ts); and `purges` moves on, for the screens that hold text.
+  // Positron chat, John's own words in the composer of a chat on screen
+  // staying, in memory (chat/model.ts); and `purges` moves on, for the
+  // screens that hold text.
+  //
+  // John's words that no screen shows go (the plan's decision 8; his J47 and
+  // J59): what the flow keeps for the next composer of a Positron chat, with
+  // what the cache's writes took out of the outbox for chats that turned
+  // Positron and no change has handed the flow yet, which is taken here and
+  // handed to the flow with its purge (`AnswerFlow.swift` takes it from its
+  // store there); and a Positron chat that a side screen covers
+  // (`coverChat`): its screen counts as closed, and its model is closed and
+  // let go with everything it holds, the half-typed words among them, so
+  // that the chat opens anew when the side screen goes.
   // The history and the router review are emptied with it, of everything
   // hera served for them and of the words John typed into the history's
   // search (the design, 7.3): a History that is still shown is read again at
@@ -1163,11 +1198,18 @@ export class InboxSession {
     this.#guarded(() => this.review.forget());
     this.#text.purge();
     this.#rows.forget();
-    this.flow.forgetPositronDrafts();
+    this.flow.forgetPositronDrafts(entriesOf(this.#cache.takeTurnedPositron(), this.#deviceId));
     this.flow.withholdPositronTitles();
     this.letters.forgetPositron();
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
-    for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
+    for (const [id, open] of [...this.#chats]) {
+      if (open.screens === 0 && this.#covered.has(id) && (open.model.chat.positron || this.stored(id)?.positron === true)) {
+        this.#chats.delete(id);
+        this.#guarded(() => open.model.close());
+      } else {
+        this.#guarded(() => open.model.forgetPositronText());
+      }
+    }
     // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
     this.#reads.forget();
     this.purges.set(this.purges.get() + 1);
@@ -1192,6 +1234,7 @@ export class InboxSession {
     this.#changedListeners.clear();
     const chats = [...this.#chats.values()];
     this.#chats.clear();
+    this.#covered.clear();
     for (const open of chats) this.#guarded(() => open.model.close());
     this.#marks.end();
     this.#drafts.end();
@@ -1325,14 +1368,21 @@ export class InboxSession {
     this.#releaseChats();
   }
 
-  // Lets go of each model that no screen holds and that has no hold of a
-  // message it sent pending: it is kept no longer, and closed, by which a
-  // Positron chat's model lets go of all it holds and tells its view's
-  // listeners (chat/model.ts): one that throws there keeps no other model
-  // from going.
+  // Lets go of each model that no screen holds, whose chat no side screen
+  // covers (`coverChat`), and that has no hold of a message it sent
+  // pending: it is kept no longer, and closed, by which a Positron chat's
+  // model lets go of all it holds and tells its view's listeners
+  // (chat/model.ts): one that throws there keeps no other model from going.
+  // A model that stays for its pending holds alone is told that no screen
+  // draws it (`undrawn`), so that a Positron chat's is no composer
+  // meanwhile.
   #releaseChats(): void {
     for (const [id, open] of [...this.#chats]) {
-      if (open.screens > 0 || open.model.pendingHolds > 0) continue;
+      if (open.screens > 0 || this.#covered.has(id)) continue;
+      if (open.model.pendingHolds > 0) {
+        this.#guarded(() => open.model.undrawn());
+        continue;
+      }
       this.#chats.delete(id);
       this.#guarded(() => open.model.close());
     }

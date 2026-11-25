@@ -36,7 +36,10 @@
 // hera served of it at every purge, and whatever a read on its way then
 // brings is dropped by an epoch read before the call; John's own words, the
 // composer's text and what came back to it, stay in memory through a purge,
-// and go when the chat's screen closes or the page is loaded anew. A chat is
+// and go when the chat's screen closes or the page is loaded anew. What
+// comes back for the chat once no screen draws its model, an undone
+// message's words (John's J47), is the flow's to keep for the composer the
+// chat opens next, in memory, until a purge (`undrawn`, `undone`). A chat is
 // the kind its newest snapshot says: one that turns Positron drops its
 // messages and is listed again only from a fetch, its composer's text kept
 // in memory alone; one that is Positron's no longer is a personal chat from
@@ -167,7 +170,7 @@ import { BottomStill } from "./still";
 //   means is read in one place; it tracks the hold of each message hera took
 //   (`track`), hands the chat's composer the texts that come back
 //   (`chatOpened`), and keeps those that came back while none was open
-//   (`takeTextsBack`).
+//   (`takeTextsBack`), a Positron chat's until a purge.
 // - outbox: where a personal chat's message waits while hera cannot be
 //   reached; offline: whether that is so now, read at each tap; newId: a
 //   message's id and a Send again's, a new UUID unless given.
@@ -449,15 +452,21 @@ export class ChatModel {
   // The timer by which the view is set again once the wait has had its time.
   #settling: { id: unknown } | null = null;
   #closed = false;
-  // What ends the model's watch of the bottom's clock, its place as the chat's composer, and its watch of the outbox's messages.
+  // What ends the model's watch of the bottom's clock, and its watch of the outbox's messages.
   readonly #unwatch: () => void;
-  readonly #leaveComposer: () => void;
   readonly #unwatchOutbox: () => void;
+  // What ends the model's place as the chat's composer with the flow; null
+  // while it has none: once it is closed, and for a Positron chat's model
+  // while no screen draws it (`undrawn`).
+  #leaveComposer: (() => void) | null = null;
+  // Whether no screen draws the model, which whoever keeps it kept for its pending holds alone (`undrawn`), until a screen takes it again (`drawnAnew`).
+  #undrawn = false;
 
   // A chat for `chat`, the item as its row or the session's read of it
   // whole gave it. From now until it is closed the model is the chat's
   // composer to the flow: every text of the chat that comes back is handed
-  // to `takeBack`.
+  // to `takeBack`. A Positron chat's model is none while no screen draws it
+  // (`undrawn`).
   constructor(chat: Item, deps: ChatDeps) {
     this.#chat = chat;
     this.#deps = deps;
@@ -470,7 +479,7 @@ export class ChatModel {
     this.#face = this.#faceOf(first);
     this.view = new Cell<ChatView>({ ...first, waits: this.still.waits(), sendWaits: this.#sendStill.waits() });
     this.#unwatch = this.still.watch(() => this.#set());
-    this.#leaveComposer = deps.flow.chatOpened(chat.id, (text, line, id) => this.takeBack(text, line, id));
+    this.#placeAsComposer();
     this.#unwatchOutbox = deps.flow.waitingMessages.subscribe(() => this.#outboxRead());
     this.#set();
   }
@@ -497,9 +506,29 @@ export class ChatModel {
   // that start a write wait their time from here, in that screen's first
   // drawing too. Whoever hands a kept model to a screen says so before it
   // does (the session's `openChat`); a new model's own first drawing is the
-  // constructor's.
+  // constructor's. A model that no screen drew (`undrawn`) is the chat's
+  // composer to the flow again, and what the flow kept for the chat
+  // meanwhile is the model's at the load its screen makes.
   drawnAnew(): void {
-    if (!this.#closed) this.still.moved();
+    if (this.#closed) return;
+    this.#undrawn = false;
+    this.#placeAsComposer();
+    this.still.moved();
+  }
+
+  // No screen draws the model from now on: whoever keeps it kept it for the
+  // holds of the messages it sent alone (the session's `closeChat`), and
+  // says so, as often as it likes, until a screen takes the model again
+  // (`drawnAnew`). A personal chat's model stays the chat's composer, and
+  // what comes back goes into it and so into the store of drafts. A
+  // Positron chat's model is no composer meanwhile: its composer's text
+  // goes when the model does, so what comes back for the chat, the words of
+  // an undone message among them, is the flow's to keep, in memory, for the
+  // composer the chat opens next (John's J47; `undone`).
+  undrawn(): void {
+    if (this.#closed) return;
+    this.#undrawn = true;
+    this.#placeAsComposer();
   }
 
   // Reading
@@ -512,8 +541,11 @@ export class ChatModel {
   // composer, and takes the flow's texts, the chat itself and its messages
   // only while the page may show Positron text: while it may not, nothing is
   // taken and nothing is asked, and the chat keeps its withheld form until a
-  // load once it may. An item that is no chat by its id asks hera nothing:
-  // hera serves messages of `chat:` ids alone.
+  // load once it may. Among the flow's texts are the words of a message
+  // John undid once no screen drew the chat (J47), which the flow kept in
+  // memory: they come back here as every text the flow kept does, once, and
+  // none is there after a purge. An item that is no chat by its id asks
+  // hera nothing: hera serves messages of `chat:` ids alone.
   //
   // The first load of a chat makes the first read of its stored draft, and
   // nothing the composer takes before that read has ended costs John the
@@ -1044,7 +1076,12 @@ export class ChatModel {
   // and its text goes back into the composer, before what was typed since,
   // the chat being first the kind its newest snapshot says, as for any text
   // that comes back. Once the model is closed the flow puts the text back:
-  // into the chat's open composer, else a personal chat's stored draft.
+  // into the chat's open composer, else a personal chat's stored draft, else,
+  // a Positron chat's, into its own memory, for the composer the chat opens
+  // next (J47). So it does for a Positron chat's model that no screen draws
+  // (`undrawn`), which is no composer: the message leaves its list, and the
+  // words are the flow's to keep, since this model's composer goes with it
+  // when its last hold has settled.
   #undone(message: Outgoing): void {
     this.#holds.delete(message.id);
     if (this.#closed) {
@@ -1053,7 +1090,8 @@ export class ChatModel {
     }
     this.#echoes.delete(message.id);
     const fetch = this.#takeSnapshot();
-    this.#comesBack(message.text);
+    if (this.#leaveComposer === null) void this.#deps.flow.putTextBack(message.text, this.#chat.id, null, false).catch(() => undefined);
+    else this.#comesBack(message.text);
     this.#relist();
     if (fetch) void this.#fetch();
     this.#set();
@@ -1199,6 +1237,25 @@ export class ChatModel {
     return this.#chat.positron || this.#deps.stored(this.#chat.id)?.positron === true;
   }
 
+  // Takes the model's place as the chat's composer with the flow, or leaves
+  // it, as the model stands now: it is the composer until it is closed, but
+  // for a Positron chat's model while no screen draws it (`undrawn`), the
+  // chat being Positron's by the model's own copy or by the session's
+  // snapshot. It is asked wherever one of those is said, and changes
+  // nothing where none has changed: whoever keeps a model that no screen
+  // draws says so again after each change (`undrawn`), so a chat that
+  // turned Positron meanwhile is taken as that.
+  #placeAsComposer(): void {
+    const composes = !this.#closed && !(this.#undrawn && this.#isPositrons());
+    if (composes === (this.#leaveComposer !== null)) return;
+    if (composes) {
+      this.#leaveComposer = this.#deps.flow.chatOpened(this.#chat.id, (text, line, id) => this.takeBack(text, line, id));
+    } else {
+      this.#leaveComposer?.();
+      this.#leaveComposer = null;
+    }
+  }
+
   // The message `id`, which this model queued, has left the outbox, and
   // neither this window's flow handed it back nor does hera's list show it.
   // Another window's flow, with no composer of the chat, may have moved its
@@ -1284,7 +1341,8 @@ export class ChatModel {
   // nothing, and keeps no timer; what a read on its way brings is dropped,
   // and the flow hands its texts to no composer of this model's. The hold
   // of a message it sent is the flow's still, and its Undo puts the text
-  // back where the flow can (`undone`).
+  // back where the flow can (`undone`): for a Positron chat into the flow's
+  // own memory, for the composer the chat opens next (J47).
   //
   // A personal chat's view stays as it was. A Positron chat's model, by its
   // own copy or by the session's snapshot, lets go of everything (C1.6):
@@ -1312,7 +1370,7 @@ export class ChatModel {
     this.#closed = true;
     this.#epoch += 1;
     this.#unwatch();
-    this.#leaveComposer();
+    this.#placeAsComposer();
     this.#unwatchOutbox();
     if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
     this.#settling = null;

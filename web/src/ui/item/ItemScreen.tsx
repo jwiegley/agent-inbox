@@ -24,9 +24,14 @@
 //   session's detail, a steward's or a topic. The entry's own state names it
 //   (sideScreenOf of core/side/screens.ts), and the item stays as it is
 //   beneath it with its clock stopped. Each is the page's to draw, and
-//   stands in this screen's place. The asker's title in the header leads
-//   where core says the item's header leads (detailAskedBy): to its
-//   steward's detail, or to its session's;
+//   stands in this screen's place. Where the item beneath is a chat, the
+//   session is told that the chat is covered, in the very drawing that puts
+//   the side screen in the chat's place and so before the chat's own screen
+//   goes and gives its model back: the session keeps that model, with the
+//   words John had half typed, until the side screen has gone and the
+//   chat's screen has taken it again (the session's coverChat). The asker's
+//   title in the header leads where core says the item's header leads
+//   (detailAskedBy): to its steward's detail, or to its session's;
 // - a chat, which is an item and opens at this route too: the chat's own
 //   screen is drawn in this one's place (ui/chat/ChatScreen.tsx), under this
 //   screen's model and in its pass;
@@ -504,6 +509,21 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       if (keys.current === taker) keys.current = null;
     };
   }, [keys, over]);
+
+  // The chat that a side screen stands over in this drawing; null where
+  // none does, and where the item beneath is no chat. The session is told
+  // here, in the drawing, and not in an effect: the chat's own screen goes
+  // as this drawing is committed, and gives its model back before any effect
+  // of this screen's runs, so only a word said now keeps that model (the
+  // session's coverChat, which keeps a set, so that saying it in every
+  // drawing costs nothing). The cover ends in an effect's cleanup: once the
+  // side screen has gone, after the chat's screen, drawn again in that
+  // drawing, has taken the model in its own effect, which runs before this
+  // screen's; when the pass has come to another item under the side screen;
+  // and when this screen itself goes.
+  const chatBeneath = covered && view?.screen?.item.kind === "chat" ? view.screen.item.id : null;
+  if (chatBeneath !== null) session.coverChat(chatBeneath, true);
+  useEffect(() => (chatBeneath === null ? undefined : () => session.coverChat(chatBeneath, false)), [session, chatBeneath]);
 
   // A screen pushed over the item stands in the item's place, over a chat
   // as over any other item: the pane of a session, a session's detail, a

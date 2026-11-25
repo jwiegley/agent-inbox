@@ -2098,6 +2098,55 @@ describe("the fix wave's cases: a Positron chat's model at its close and at a pu
     expect(view(model)).toMatchObject({ positron: false, listed: true, title: "archive-migrate" });
     expect(ids(model)).toHaveLength(4);
   });
+
+  // W7's Task 20 (John's J47). A model whose screen has gone, kept for the
+  // hold of a message it sent, is told that no screen draws it. A Positron
+  // chat's is then no composer to the flow: its composer goes with it once
+  // the hold has settled, so the words an Undo brings back, and every other
+  // text that comes back for the chat, are the flow's to keep, in memory,
+  // for the composer the chat opens next. A screen that takes the model
+  // again makes it the composer again, and its load takes what the flow
+  // kept. A personal chat's model stays the composer throughout.
+  it("aPositronChatsModelNoScreenDrawsIsNoComposerUntilAScreenTakesItAgain", async () => {
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    f.on("DELETE", holdOf(H), cancelled(H, TALK));
+    const chat = await open(item("chat-discussion", { positron: true }));
+    chat.typed("Retry the shard on gpu-7.");
+    await chat.send(tap(chat));
+    chat.typed("a half thought");
+    expect([chat.pendingHolds, ids(chat)]).toEqual([1, [M]]);
+    chat.undrawn();
+    chat.undrawn();
+    // A text that comes back for the chat is kept by the flow, and the message John undoes leaves the list with its words kept there too.
+    await flow.putTextBack("Came back.", TALK, null, false);
+    expect(view(chat).draft).toBe("a half thought");
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect([view(chat).draft, ids(chat), chat.pendingHolds]).toEqual(["a half thought", [], 0]);
+    // A screen takes the model again, and reads it: the words come back as every text the flow kept does, oldest first, once.
+    chat.drawnAnew();
+    await chat.load();
+    expect([view(chat).draft, view(chat).line, flow.takeTextsBack(TALK)]).toEqual(["Came back.\nRetry the shard on gpu-7.\na half thought", NOT_SENT, []]);
+    // From then on the model is the composer again.
+    await flow.putTextBack("And again.", TALK, null, false);
+    expect([view(chat).draft, flow.takeTextsBack(TALK)]).toEqual(["And again.\nCame back.\nRetry the shard on gpu-7.\na half thought", []]);
+    await settle();
+    expect(await recordsOf("drafts")).toEqual([]);
+
+    // A personal chat's model that no screen draws is the composer still: the text goes into it, and so into the store of drafts.
+    const personal = await open(item("chat-handover"));
+    personal.undrawn();
+    await flow.putTextBack("Keep it greppable.", CHAT, null, true);
+    await settle();
+    expect([view(personal).draft, await drafts.get(CHAT), flow.takeTextsBack(CHAT)]).toEqual(["Keep it greppable.", "Keep it greppable.", []]);
+    // A closed model is told nothing more.
+    personal.close();
+    personal.undrawn();
+    personal.drawnAnew();
+    await flow.putTextBack("After the close.", CHAT, null, true);
+    await settle();
+    expect([view(personal).draft, await drafts.get(CHAT)]).toEqual(["Keep it greppable.", "After the close.\nKeep it greppable."]);
+  });
 });
 
 describe("ChatModelTests.swift", () => {
@@ -2415,7 +2464,11 @@ describe("ChatModelContractTests.swift", () => {
     expect(await drafts.get(TALK)).toBe("Append speed most.\nAnd keep it greppable.");
   });
 
-  it("aClosedPositronChatsUndoneTextIsNeverStored", async () => {
+  // The Swift's `aClosedPositronChatsUndoneTextIsNeverStored`, with what John
+  // decided of the words since (J47): no store takes them, as in the Swift,
+  // and where the Swift's flow lets them go, this one keeps them in memory
+  // for the composer the chat opens next, and hands them out once.
+  it("aClosedPositronChatsUndoneTextIsNeverStoredAndIsHandedBackOnce", async () => {
     f.on("POST", TALK_POST, accepted(H, TALK));
     f.on("DELETE", holdOf(H), cancelled(H, TALK));
     const chat = await open(item("chat-discussion", { positron: true }));
@@ -2424,9 +2477,11 @@ describe("ChatModelContractTests.swift", () => {
     chat.close();
     await flow.undo();
     await settle();
-    // hera drops it, and the text does not reach the store: a Positron chat's draft lives in its model alone (C1.6).
+    // hera drops it, and the text does not reach the store: a Positron chat's words live in memory alone (C1.6).
     expect([f.requests.at(-1)!.method, flow.strip.get()]).toEqual(["DELETE", null]);
-    expect([await drafts.get(TALK), await recordsOf("drafts"), flow.takeTextsBack(TALK)]).toEqual([null, [], []]);
+    expect([await drafts.get(TALK), await recordsOf("drafts")]).toEqual([null, []]);
+    expect([flow.takeTextsBack(TALK), flow.takeTextsBack(TALK)]).toEqual([[{ text: "Retry the shard on gpu-7.", id: null }], []]);
+    expect(await recordsOf("drafts")).toEqual([]);
   });
 
   it("takeBackPutsTheTextBeforeWhatWasTypedAndShowsItsLine", async () => {

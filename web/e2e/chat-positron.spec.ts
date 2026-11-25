@@ -11,11 +11,15 @@
 // lists nothing until its text is read again; a page that is hidden is
 // covered and drops what hera served of the chat, while John's own
 // half-written message stays in the composer, in memory (John's ruling of
-// 2026-11-18, the pre-flight's D2); a message that could not be sent stays
-// in the composer and never waits in the outbox, and a chat that is not
-// listed sends nothing (the pre-flight's D30); and a Positron question
-// pinned over the composer offers no answer until its text is read, and is
-// then answered on the version John read, with that version's digest.
+// 2026-11-18, the pre-flight's D2); a pane pushed over the chat keeps that
+// half-written message too, in the chat's model, which the page keeps as it
+// is while the pane stands in the chat's place, and a page hidden meanwhile
+// loses it (John's J59 of 2026-11-24; W7's Task 20); a message that could
+// not be sent stays in the composer and never waits in the outbox, and a
+// chat that is not listed sends nothing (the pre-flight's D30); and a
+// Positron question pinned over the composer offers no answer until its
+// text is read, and is then answered on the version John read, with that
+// version's digest.
 //
 // What the page keeps is read from the page itself (`dump`): every record of
 // its database, the cache storage, the title, the URL and the state of the
@@ -34,7 +38,11 @@
 // runs on a device of its own (ownDevice), under no hold, and ends once
 // dev-positron's pane holds what it sent. In a project the file makes four
 // typed operations: three messages and one answer, each typed into
-// dev-positron's pane. It leaves the session at its prompt, with no declared
+// dev-positron's pane. One test declares no question and writes nothing to
+// hera's sessions: `aPaneOverAPositronChatKeepsItsHalfTypedWords` opens the
+// chat from the Fleet, by the session's detail and its Chat, which has hera
+// open the session's chat, or make it, and types nothing (C3.4), and sends
+// no message. The file leaves the session at its prompt, with no declared
 // question open, nothing held and nothing waiting. And it leaves
 // dev-positron's chat in the unread stream, in its rest run, as a Positron
 // row: hera made the chat for the first test's call and each message and
@@ -53,6 +61,7 @@ import { agentsAfter, message, ownDevice, recordLines, said, taps } from "./supp
 import { digestOf, HEX64 } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, paneText, scan, typedIn, typedOnce } from "./support/fleet";
+import { openSession } from "./support/fleetPage";
 import {
   dump, goOffline, goOnline, itemWrites, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, takeCutLines, WRITE_WAIT_MS,
 } from "./support/page";
@@ -362,6 +371,21 @@ async function chatFromTheMenu(page: Page): Promise<string> {
   return id;
 }
 
+// dev-positron's chat, opened with no question of the session's: from the
+// Fleet, by the session's detail and its Chat, which has hera open the chat
+// or make it and types nothing (C3.4), and awaited until it is listed: the
+// session's id, and the chat's.
+async function chatFromTheFleet(page: Page): Promise<{ session: string; chatId: string }> {
+  await page.getByTestId("nav-fleet").click();
+  await expect(page.getByTestId("fleet-header"), "the Fleet's own line names hera's sessions").toContainText("hera ", { timeout: LIVE_WAIT_MS });
+  const session = await openSession(page, POSITRON);
+  await page.getByTestId("detail-chat").click();
+  const chatId = "chat:" + session;
+  await expect(listedChat(page, chatId), "dev-positron's chat, listed").toBeVisible({ timeout: WRITE_WAIT_MS });
+  expect(chatId, "the chat's id").toMatch(CHAT_ID);
+  return { session, chatId };
+}
+
 // The question `id` stands pinned over the composer, its text read, with its options.
 async function pinnedWithItsOptions(page: Page, id: string): Promise<void> {
   await expect(pinnedOf(page, id), "the session's question, pinned over the composer").toHaveAttribute("data-bar", "options", { timeout: TEXT_WAIT_MS });
@@ -529,6 +553,69 @@ test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {
   await expect.poll(() => outside(page.locator(AGENTS).last(), list), "the session's reply, within the list").toBeLessThanOrEqual(STILL_PX);
   await expect(composer).toHaveValue(HALF_WRITTEN);
   await keepsNoWord(page, "once it is shown again", shown, [mine]);
+});
+
+// W7's Task 20 (John's J59; Review Focus 2). A pane pushed over a chat
+// stands in the chat's place, so the chat's own screen goes; the page keeps
+// the chat's model meanwhile, and the screen that comes back is given it as
+// it was: listed, before anything of the chat is read again, and with the
+// words John had half typed, which no store ever held. A page that is hidden
+// while the pane stands loses them, as J59 says: back on the chat, the
+// composer is empty and the chat is read anew.
+test("aPaneOverAPositronChatKeepsItsHalfTypedWords", async ({ fresh }) => {
+  test.setTimeout(POSITRON_TEST_MS);
+  const { page } = await ownDevice(fresh, 0);
+  const { session, chatId } = await chatFromTheFleet(page);
+  const { screen, composer } = chat(page);
+  const pane = page.getByTestId("pane"), paneWords = page.getByTestId("pane-text"), cover = page.getByTestId("cover");
+  await expect(screen).toHaveAttribute("data-positron", "true");
+
+  // Half a message is written and left, and nothing the page keeps holds a word of it.
+  await composer.fill(HALF_WRITTEN);
+  await expect(composer).toHaveValue(HALF_WRITTEN);
+  await keepsNoWord(page, "with half a message in the composer");
+
+  // The pane, from the chat's bar: it stands in the chat's place, with the session's text.
+  await page.getByTestId("chat-pane").click();
+  await expect(pane).toHaveAttribute("data-session", session);
+  await expect(screen).toHaveCount(0);
+  await expect(paneWords).toHaveText(/[\p{L}\p{Nd}]/u, { timeout: LIVE_WAIT_MS });
+  await keepsNoWord(page, "under the pane");
+
+  // The pane is closed, with every read of the chat held back from here: the chat is listed all the same, as the
+  // model that was kept lists it, and its composer holds the words. The screen then reads its model, as any does.
+  const reads = await holdBack(page, readsOf(chatId));
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(listedChat(page, chatId), "the chat, listed before anything of it is read again").toBeVisible();
+  await expect(composer).toHaveValue(HALF_WRITTEN);
+  await expect.poll(reads.asked, { message: "the chat's screen reads its model", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
+  await expect(listedChat(page, chatId)).toBeVisible();
+  const read = page.waitForResponse((response) => response.request().method() === "GET" && readsOf(chatId)(new URL(response.url())));
+  reads.letGo();
+  await read;
+  await expect(listedChat(page, chatId)).toBeVisible();
+  await expect(composer).toHaveValue(HALF_WRITTEN);
+  await keepsNoWord(page, "back on the chat");
+
+  // The pane again, and the page hidden under it and shown: the pane reads its text anew.
+  await page.getByTestId("chat-pane").click();
+  await expect(pane).toHaveAttribute("data-session", session);
+  await expect(paneWords).toHaveText(/[\p{L}\p{Nd}]/u, { timeout: LIVE_WAIT_MS });
+  await setVisibility(page, "hidden");
+  await expect(cover).toBeVisible();
+  await expect(paneWords).toHaveCount(0);
+  await keepsNoWord(page, "while it is hidden under the pane");
+  await setVisibility(page, "visible");
+  await expect(cover).toBeHidden();
+  await expect(paneWords).toHaveText(/[\p{L}\p{Nd}]/u, { timeout: LIVE_WAIT_MS });
+
+  // Back on the chat it is read anew, and its composer holds none of the words; nor did anything the page keeps, at any time.
+  await page.getByTestId("pane-back").click();
+  await expect(pane).toHaveCount(0);
+  await expect(listedChat(page, chatId)).toBeVisible({ timeout: TEXT_WAIT_MS });
+  await expect(composer).toHaveValue("");
+  await keepsNoWord(page, "once the chat is shown again");
 });
 
 test("offlineAPositronMessageStaysInItsComposer", async ({ fresh, guard, browserName }) => {

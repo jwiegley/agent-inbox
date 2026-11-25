@@ -11,7 +11,15 @@
 //
 // - the chat's one model in this tab, which the session keeps: taken when
 //   the screen comes, given back once when it goes, and read when it is
-//   taken. A personal chat is read again each time the page may show Positron
+//   taken. A side screen pushed over the chat, a pane, a detail or a topic,
+//   stands in this screen's place, so this screen goes and gives the model
+//   back; the item's screen has told the session by then that the chat is
+//   covered, and the session keeps the model as it is (coverChat of
+//   app/session.ts). The screen that comes when the side screen has gone is
+//   given that same model, with the messages it lists and what John had
+//   typed, a Positron chat's half-typed words among them, which live in the
+//   model alone; it reads the model as any screen does that takes one.
+//   A personal chat is read again each time the page may show Positron
 //   text again, as when it comes back to the front; a Positron chat that a
 //   screen shows is read again then by the session itself (app/session.ts);
 // - the record of what the list drew (chat/drawn.ts), which the list writes
@@ -250,7 +258,8 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // The chat's one model in this tab, the session's: taken on the chat as the
   // screen has it, read at once, and given back once when the screen goes or
   // shows another chat. It is drawn only while it is this session's model of
-  // this very chat.
+  // this very chat. Under a side screen the session keeps the model this
+  // screen gave back (coverChat), and the screen that follows takes it here.
   const taken = useSignal<{ session: InboxSession; id: string; model: ChatModel } | null>(null);
   useEffect(() => {
     const made = session.openChat(page.current.chat);

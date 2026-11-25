@@ -1626,6 +1626,118 @@ describe("the chats of a pairing: this client's own", () => {
     expect(await recordsOf(b.db, "drafts")).toEqual([]);
     expect([...(await everyStore(b)).values()].join("")).not.toMatch(/lane seven/);
   });
+
+  // A session with archive-migrate's chat as a Positron chat, opened and
+  // listed, and John's message `Skip them.` sent in it and held by hera for
+  // 3 s under H, whose Undo hera takes: the bench, and the chat's model.
+  async function sentInAPositronChat(): Promise<{ b: Bench; model: ChatModel }> {
+    const b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { positron: true, seq: 1013 });
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+    b.f.on("POST", chatOf(ARCHIVE), accepted(H, "message", ARCHIVE));
+    b.f.on("DELETE", holdOf(H), cancelled(H, "message", ARCHIVE));
+    await b.session.changed(page([withheldForm(archive)]));
+    const model = await opened(b, b.session.stored(ARCHIVE)!);
+    model.typed("Skip them.");
+    await model.send(tapOn(model));
+    expect([b.session.flow.strip.get()?.undoable, model.pendingHolds, view(model).draft]).toEqual([true, 1, ""]);
+    return { b, model };
+  }
+
+  // J47 (John, 2026-11-22; Review Focus 2): the Undo of a message sent in a
+  // Positron chat, pressed after the chat's screen closed, loses none of his
+  // words. The page keeps them in memory, in no store, and the chat's
+  // composer has them when the chat is opened again, once: whether the model
+  // that sent the message has gone by then, at the change that brings its
+  // hold's end, or is still kept and taken again.
+  it("sendCloseUndoAndTheChatOpenedAgainHasItsWords", async () => {
+    const { b, model } = await sentInAPositronChat();
+    b.session.closeChat(ARCHIVE);
+    expect(b.session.chatModel(ARCHIVE), "kept for its hold").toBe(model);
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect(deletes(b.f)).toEqual([holdOf(H)]);
+    // A change of the stream, the hold's end: the model, which no screen holds, goes, and nothing is left in it.
+    await b.session.changed(change({ holds: [hold(H, "message", ARCHIVE, "cancelled")] }));
+    expect([b.session.chatModel(ARCHIVE), view(model).draft]).toEqual([null, ""]);
+    // The chat is opened again: its composer has the words, as every text that was kept for it comes back, and no store holds them.
+    const again = await opened(b, b.session.stored(ARCHIVE)!);
+    expect([again === model, view(again).draft, view(again).line, view(again).listed]).toEqual([false, "Skip them.", NOT_SENT, true]);
+    await settle();
+    for (const [name, text] of await everyStore(b)) expect(text, name + " holds John's words").not.toContain("Skip them.");
+    expect(await recordsOf(b.db, "drafts")).toEqual([]);
+    // They were handed out once. The screen closes with them in its composer, and they go with it (J40): the next opening has none.
+    b.session.closeChat(ARCHIVE);
+    expect(b.session.chatModel(ARCHIVE)).toBeNull();
+    const third = await opened(b, b.session.stored(ARCHIVE)!);
+    expect([view(third).draft, view(third).line, b.session.flow.takeTextsBack(ARCHIVE)]).toEqual(["", null, []]);
+
+    // The chat is opened again before any change let the model go: the same model, and its composer has the words once it is read.
+    const v = await sentInAPositronChat();
+    v.b.session.closeChat(ARCHIVE);
+    expect(await v.b.session.flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    expect([v.b.session.chatModel(ARCHIVE) === v.model, view(v.model).draft], "no screen draws the model: the words are not put into it").toEqual([true, ""]);
+    expect(v.b.session.openChat(v.b.session.stored(ARCHIVE)!)).toBe(v.model);
+    await v.model.load();
+    expect([view(v.model).draft, view(v.model).line, v.b.session.flow.takeTextsBack(ARCHIVE)]).toEqual(["Skip them.", NOT_SENT, []]);
+    await settle();
+    expect(await recordsOf(v.b.db, "drafts")).toEqual([]);
+  });
+
+  // The plan's decision 8, in J47's own words: what the page keeps of an
+  // undone message's words is lost at a hidden page, at ten idle minutes,
+  // and when the pairing ends, as it is at a reload. Nothing is given back
+  // after any of them, and no store ever held the words.
+  it("theKeptWordsGoAtThePurgeAndAtARevocation", async () => {
+    // Words kept for the chat's next composer: the message sent, the screen closed, the Undo, and the hold's end in a change.
+    const kept = async (): Promise<Bench> => {
+      const { b } = await sentInAPositronChat();
+      b.session.closeChat(ARCHIVE);
+      expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+      await settle();
+      await b.session.changed(change({ holds: [hold(H, "message", ARCHIVE, "cancelled")] }));
+      expect(b.session.chatModel(ARCHIVE)).toBeNull();
+      return b;
+    };
+    const nothingStored = async (b: Bench): Promise<void> => {
+      await settle();
+      for (const [name, text] of await everyStore(b)) expect(text, name + " holds John's words").not.toContain("Skip them.");
+    };
+
+    // The page is hidden, and shown again.
+    const hidden = await kept();
+    hidden.session.setVisible(false);
+    hidden.session.setVisible(true);
+    const afterHide = await opened(hidden, hidden.session.stored(ARCHIVE)!);
+    expect([view(afterHide).draft, view(afterHide).line, hidden.session.flow.takeTextsBack(ARCHIVE)]).toEqual(["", null, []]);
+    await nothingStored(hidden);
+
+    // Ten idle minutes, and John's next input.
+    const idle = await kept();
+    await idle.clock.advance(600_000);
+    idle.session.tick(idle.clock.now());
+    expect(idle.session.shows.get()).toBe(false);
+    idle.session.inputNoted();
+    const afterIdle = await opened(idle, idle.session.stored(ARCHIVE)!);
+    expect([view(afterIdle).draft, view(afterIdle).line, idle.session.flow.takeTextsBack(ARCHIVE)]).toEqual(["", null, []]);
+    await nothingStored(idle);
+
+    // The pairing ends: the flow keeps nothing, and the model a screen is given afterwards takes nothing.
+    const revoked = await kept();
+    await revoked.session.close();
+    expect(revoked.session.flow.takeTextsBack(ARCHIVE)).toEqual([]);
+    const afterClose = revoked.session.openChat(revoked.session.stored(ARCHIVE) ?? withheldForm(item("chat-handover", { positron: true })));
+    await afterClose.load();
+    expect(view(afterClose).draft).toBe("");
+    await nothingStored(revoked);
+
+    // Without any of them the words are there: the three above are what took them.
+    const stays = await kept();
+    expect(view(await opened(stays, stays.session.stored(ARCHIVE)!)).draft).toBe("Skip them.");
+  });
 });
 
 // A second tab of `first`'s browser: a session of its own over the same
@@ -2481,10 +2593,11 @@ describe("InboxAppContractTests.swift", () => {
   });
 
   // The Swift's third part expects the text gone once the app has left the
-  // front. Here John's own words for a Positron chat stay in memory through
-  // a purge (the pre-flight's D2, as John ruled it): a chat opened while the
-  // page is hidden takes nothing, as the Swift's does, and has the text back
-  // once the page is visible again.
+  // front, and so it is here: what the flow keeps for the next composer of a
+  // Positron chat goes at a purge (the plan's decision 8 and J47; W7's Task
+  // 20, before which this client's flow kept it through one). A chat opened
+  // while the page is hidden takes nothing, as the Swift's does, and has
+  // nothing back once the page is visible again.
   it("aQueuedMessageOfAChatThatTurnsPositronGoesBackToItsComposerAndIsNeverSent", async () => {
     // The chat as its row gave it, and as hera holds it since it turned: every change to an item raises its `rev` (C1.1).
     const chat = sample(TALK), turned = sample(TALK, { positron: true, rev: 2 });
@@ -2530,9 +2643,11 @@ describe("InboxAppContractTests.swift", () => {
     const gone = await opened(purged, purged.session.stored(TALK)!);
     expect([view(gone).draft, view(gone).line]).toEqual(["", null]);
     expect(await nothingStoredOrSent(purged)).toBe(true);
+    // Shown again, the chat is read, and nothing comes back to it: the purge took what the flow kept for the chat's next composer
+    // (the plan's decision 8 and J47, built by W7's Task 20; the Swift's flow lets it go there too).
     purged.session.setVisible(true);
     await settle();
-    expect([view(gone).draft, view(gone).line]).toEqual(["Migrate it.", NOT_SENT]);
+    expect([view(gone).draft, view(gone).line, view(gone).listed]).toEqual(["", null, true]);
     expect(await nothingStoredOrSent(purged)).toBe(true);
   });
 

@@ -1,7 +1,10 @@
 // The chat of any session (the system design's S7.8; C3.4, `POST /v1/chats`):
 // what the call comes to, and a chat's title before anything of it is loaded.
 // Groups of tests, each named for where its tests come from: a Swift file's
-// tests translated, each under its Swift name, then this client's own.
+// tests translated, each under its Swift name, then this client's own. The
+// last group is the session's keeping of a chat's model while a side screen
+// stands in the chat's place (W7, Task 20), on a session of its own
+// (test/support/session.ts).
 //
 // Where the web test differs from the Swift's, each for a rule of the web's:
 // - hera's answers are scripted, in the order the Swift's fake gives them.
@@ -22,12 +25,18 @@ import { GatewayClient } from "../../../src/core/net/client";
 import { openDb } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { Outbox } from "../../../src/core/store/outbox";
-import { TestClock } from "../../support/clock";
+import type { ChatModel, ChatView } from "../../../src/core/chat/model";
+import { withheldForm } from "../../../src/core/wire/item";
+import type { Item } from "../../../src/core/wire/item";
+import { rawMessagesOf } from "../../support/chat";
+import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { refusal } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
+import { STREAM, bench, change, item, live, page, recordsOf, sample, sentTo, wholeOf } from "../../support/session";
+import type { Bench } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
@@ -112,5 +121,146 @@ describe("the chat of any session: this client's own", () => {
     flow.close();
     expect(await openSessionChat(flow, LISTED, offlineLine)).toEqual({ chatId: null, line: "This device was revoked." });
     expect(f.requests).toEqual([]);
+  });
+});
+
+// The session keeps one model of a chat while a screen holds it or a hold of
+// a message it sent is pending (test/core/app/session.test.ts). A pane, a
+// detail or a topic pushed over a chat stands in the chat's place, so the
+// chat's own screen goes: the item's screen tells the session that the chat
+// is covered (`coverChat`), and the model stays, with all it holds, until the
+// cover ends (John's J59 of 2026-11-24: the half-typed words of a Positron
+// chat are kept in memory while the side screen stands; lost at a reload, a
+// hidden page or ten idle minutes).
+describe("a chat under a side screen: this client's own (W7, Task 20)", () => {
+  // archive-migrate's chat, the sample chat-handover, and ingest-worker-3's, stream-basic's item 8.
+  const ARCHIVE = "chat:e6f7a8b9-1794060000", TALK = "chat:48d63b54-1793914207";
+  const HALF = "half a thought about lane seven";
+  const messagesOf = (id: string): string => "/v1/chats/" + id + "/messages";
+  const view = (of: ChatModel): ChatView => of.view.get();
+  // How often hera was asked for the chat's messages.
+  const readsOf = (b: Bench, id: string): number => sentTo(b.f, "GET", messagesOf(id)).length;
+  // The chat `id` as the session holds it.
+  const held = (b: Bench, id: string): Item => {
+    const found = b.session.stored(id);
+    if (found === null) throw new Error("the session holds no chat " + id);
+    return found;
+  };
+
+  // A session that holds archive-migrate's chat as a Positron chat and
+  // stream-basic's items, the page visible and hera heard; and the Positron
+  // chat's model, taken as a screen takes it and read, with half a message
+  // typed into its composer.
+  async function withAHalfTypedPositronChat(): Promise<{ b: Bench; model: ChatModel }> {
+    const b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { positron: true, seq: 1013 });
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", messagesOf(ARCHIVE), { status: 200, json: { messages: rawMessagesOf(ARCHIVE), more: false } });
+    b.f.on("GET", messagesOf(TALK), { status: 200, json: { messages: rawMessagesOf(TALK), more: false } });
+    await b.session.changed(page([...STREAM, withheldForm(archive)]));
+    const model = b.session.openChat(held(b, ARCHIVE));
+    await model.load();
+    model.typed(HALF);
+    expect([view(model).positron, view(model).listed, view(model).draft, readsOf(b, ARCHIVE)]).toEqual([true, true, HALF, 1]);
+    return { b, model };
+  }
+
+  // Review Focus 2.
+  it("aChatUnderASideScreenKeepsItsModelAndItsTypedWords", async () => {
+    const { b, model } = await withAHalfTypedPositronChat();
+    const listed = view(model).entries;
+    expect(listed.length).toBeGreaterThan(0);
+    // A side screen is pushed over the chat: the session is told before the chat's own screen goes.
+    b.session.coverChat(ARCHIVE, true);
+    b.session.closeChat(ARCHIVE);
+    expect(b.session.chatModel(ARCHIVE)).toBe(model);
+    // A release: each change of the stream lets go of the models that nothing holds. This one is held by its cover.
+    await b.session.changed(change());
+    await settle();
+    expect([b.session.chatModel(ARCHIVE) === model, view(model).draft, view(model).listed, view(model).entries === listed]).toEqual([true, HALF, true, true]);
+    // The side screen goes: the chat's screen takes the model again, and then the cover ends.
+    expect(b.session.openChat(held(b, ARCHIVE))).toBe(model);
+    b.session.coverChat(ARCHIVE, false);
+    expect([b.session.chatModel(ARCHIVE) === model, view(model).draft, view(model).listed, view(model).entries === listed]).toEqual([true, HALF, true, true]);
+    // Nothing of the cover asked hera for the messages a second time, and no store took a word.
+    expect(readsOf(b, ARCHIVE)).toBe(1);
+    await settle();
+    expect(await recordsOf(b.db, "drafts")).toEqual([]);
+
+    // A cover that ends with no screen on the chat, as when the item's screen goes under the side screen: the model goes then.
+    b.session.coverChat(ARCHIVE, true);
+    b.session.closeChat(ARCHIVE);
+    expect(b.session.chatModel(ARCHIVE)).toBe(model);
+    b.session.coverChat(ARCHIVE, false);
+    expect([b.session.chatModel(ARCHIVE), view(model).draft, view(model).listed]).toEqual([null, "", false]);
+    // And with no cover a screen's close lets the model go at once, as it did before: the cover of another chat keeps none of this one.
+    const again = b.session.openChat(held(b, ARCHIVE));
+    again.typed(HALF);
+    b.session.coverChat(TALK, true);
+    b.session.closeChat(ARCHIVE);
+    expect([b.session.chatModel(ARCHIVE), view(again).draft]).toEqual([null, ""]);
+
+    // A personal chat is kept under a side screen in the same way, its messages listed and nothing read again.
+    const talk = b.session.openChat(sample(TALK));
+    await talk.load();
+    talk.typed("a personal half thought");
+    b.session.closeChat(TALK);
+    await b.session.changed(change());
+    expect([b.session.chatModel(TALK) === talk, view(talk).draft, view(talk).listed, readsOf(b, TALK)]).toEqual([true, "a personal half thought", true, 1]);
+    b.session.coverChat(TALK, false);
+    expect(b.session.chatModel(TALK)).toBeNull();
+    // A session that has closed keeps nothing covered.
+    await b.session.close();
+    b.session.coverChat(ARCHIVE, true);
+    expect(b.session.chatModel(ARCHIVE)).toBeNull();
+  });
+
+  // J59's other half, and the plan's decision 8: under a side screen a
+  // Positron chat's words are memory of the page alone, so a purge takes
+  // them, at a hidden page and at ten idle minutes. The chat's screen counts
+  // as closed there: the model goes with everything it holds, and the chat
+  // opens anew when the side screen goes. A chat on screen keeps its
+  // half-typed words through a purge (J40; session.test.ts).
+  it("aCoveredPositronChatStillLosesItsWordsAtAPurge", async () => {
+    const { b, model } = await withAHalfTypedPositronChat();
+    b.session.coverChat(ARCHIVE, true);
+    b.session.closeChat(ARCHIVE);
+    expect([b.session.chatModel(ARCHIVE) === model, view(model).draft]).toEqual([true, HALF]);
+    // The page is hidden.
+    b.session.setVisible(false);
+    expect([b.session.chatModel(ARCHIVE), view(model).draft, view(model).listed, view(model).entries]).toEqual([null, "", false, []]);
+    b.session.setVisible(true);
+    await settle();
+    // The side screen goes: the chat's screen is given a model anew, which reads the chat again and holds no word of John's.
+    const again = b.session.openChat(held(b, ARCHIVE));
+    await again.load();
+    b.session.coverChat(ARCHIVE, false);
+    expect([again === model, view(again).draft, view(again).line, view(again).listed, b.session.flow.takeTextsBack(ARCHIVE)]).toEqual([false, "", null, true, []]);
+    expect([b.session.chatModel(ARCHIVE) === again, readsOf(b, ARCHIVE)]).toEqual([true, 2]);
+    await settle();
+    expect(await recordsOf(b.db, "drafts")).toEqual([]);
+
+    // Ten idle minutes do the same.
+    const idle = await withAHalfTypedPositronChat();
+    idle.b.session.coverChat(ARCHIVE, true);
+    idle.b.session.closeChat(ARCHIVE);
+    await idle.b.clock.advance(600_000);
+    idle.b.session.tick(idle.b.clock.now());
+    expect([idle.b.session.shows.get(), idle.b.session.chatModel(ARCHIVE), view(idle.model).draft]).toEqual([false, null, ""]);
+
+    // A covered personal chat is left as it is by a purge: its words are in the store of drafts, and its model stays.
+    const p = await withAHalfTypedPositronChat();
+    const talk = p.b.session.openChat(sample(TALK));
+    await talk.load();
+    talk.typed("a personal half thought");
+    p.b.session.coverChat(TALK, true);
+    p.b.session.closeChat(TALK);
+    p.b.session.setVisible(false);
+    expect([p.b.session.chatModel(TALK) === talk, view(talk).draft, view(talk).listed]).toEqual([true, "a personal half thought", true]);
+    // And the Positron chat of that session, which a screen still shows, keeps John's half-typed words (J40).
+    expect([p.b.session.chatModel(ARCHIVE) === p.model, view(p.model).draft, view(p.model).listed]).toEqual([true, HALF, false]);
+    await settle();
+    expect(await recordsOf(p.b.db, "drafts")).toEqual(["a personal half thought"]);
   });
 });

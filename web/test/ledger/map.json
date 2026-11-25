@@ -520,5 +520,12 @@
     "bodiesCompareByEveryField": {
       "none": "Swift's own form, a type's equality: a request's body is a plain object here, with no equality of its own to test; `everyBodyWritesEveryKeyItsCallNames` of test/core/net/endpoints.test.ts compares each body by its canonical bytes."
     }
+  },
+  "ChatModelContractTests.swift": {
+    "aClosedPositronChatsUndoneTextIsNeverStored": {
+      "as": [
+        "test/core/chat/modelSend.test.ts#aClosedPositronChatsUndoneTextIsNeverStoredAndIsHandedBackOnce"
+      ]
+    }
   }
 }
