@@ -480,6 +480,31 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect(waiting(w)).toEqual([]);
   });
 
+  // W7's Task 22, its first review: a chat's chips wait while a message to that chat waits in the outbox, whichever model
+  // or window put it there, so the flow says of a chat what its last reading of the outbox held for it. An answer is no
+  // message, and a listener of `waitingMessages` is told once the flow answers by the reading it is told of.
+  it("theFlowSaysOfAChatWhetherAMessageToItWaitsInTheOutbox", async () => {
+    const of = (): boolean[] => [CHAT, TALK, STQ].map((id) => flow.messageWaitsFor(id));
+    const told: boolean[][] = [];
+    flow.waitingMessages.subscribe(() => told.push(of()));
+    expect(of()).toEqual([false, false, false]);
+    await queue(tapOf(handover));
+    await outbox.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: B, givenAt: formatWireTime(clock.now()), holdMs: 3000, tried: false });
+    expect(of(), "the outbox was not read since").toEqual([false, false, false]);
+    await flow.refreshQueued();
+    expect(of()).toEqual([true, false, false]);
+    await queueMessage(w);
+    await flow.refreshQueued();
+    expect([of(), waiting(w).sort()]).toEqual([[true, true, false], [A, M]]);
+    // The plan's chat's message leaves the outbox, as by another window's send: the next reading says so.
+    await outbox.remove(M);
+    expect(of()).toEqual([true, true, false]);
+    await flow.refreshQueued();
+    expect([of(), told]).toEqual([[false, true, false], [[true, false, false], [true, true, false], [false, true, false]]]);
+    flow.close();
+    expect(of()).toEqual([false, false, false]);
+  });
+
   // The pre-flight's D11: what a failed call means is read in the flow's
   // `call` alone, which a chat's own calls go through.
   it("aCallSaysWhatItCameTo", async () => {

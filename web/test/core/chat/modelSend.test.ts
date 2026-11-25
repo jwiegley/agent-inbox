@@ -1182,6 +1182,130 @@ describe("the fix wave's cases: once only, and nothing lost", () => {
     expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "No"]);
   });
 
+  // W7's Task 22, its first review: the word waits in the outbox, and not in the model that put it there. Whoever keeps a
+  // chat's model lets it go as its screen closes unless a hold is pending, and a queued word has none: the chat opened
+  // again has another model, which never sent the word. Its chips wait all the same, by the flow's reading of the outbox,
+  // until the word has left it; hera's list then shows what became of it.
+  it("aChipOfAChatOpenedAgainSendsNoSecondWhileItsFirstWordWaitsInTheOutbox", async () => {
+    nextIds = [M, A];
+    const chat = item("chat-discussion");
+    const first = await open(chat, [asks()]);
+    await settled();
+    offline = true;
+    await first.sendQuickReply("Yes", tap(first));
+    const waiting = async (): Promise<unknown[]> => (await outbox.all()).map((entry) => [entry.id, entry.text]);
+    expect([view(first).queued, first.pendingHolds, await waiting()]).toEqual([true, 0, [[M, "Yes"]]]);
+    first.close();
+    // hera is heard again, and the chat is opened again before a flush has sent the word.
+    offline = false;
+    const again = await open(chat, [asks()]);
+    await settled();
+    expect([view(again).listed, view(again).waits, view(again).quickReplies, showsAHold(view(again).entries)]).toEqual([true, false, chat.chat!.quick_replies, false]);
+    expect([view(again).queued, chipsWait(view(again), false), ownReplies({ ...view(again), quickReplies: [] }, false, ["Go ahead"], false)])
+      .toEqual([true, true, { words: ["Go ahead"], disabled: true }]);
+    await again.sendQuickReply("Yes", tap(again));
+    await again.sendQuickReply("No", tap(again));
+    expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
+    // The flush sends the word, and the next reading shows it gone: the view says so by itself. The stream brings hera's
+    // copy, sent on, and a chip sends again.
+    f.on("POST", TALK_POST, inTurn(accepted(H, TALK, { message_id: M }), accepted(G, TALK)));
+    await flow.flush();
+    await ticks(flow);
+    expect([posts().length, await waiting(), view(again).queued]).toEqual([1, [], false]);
+    incoming(again, sentOn(M, 5, "Yes"));
+    await settled();
+    expect([ids(again), chipsWait(view(again), false)]).toEqual([["m-2004", M], false]);
+    await again.sendQuickReply("No", tap(again));
+    expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([2, A, "No"]);
+  });
+
+  // The same of a second window (the design, 7.8; the parity plan's Review Focus 1): two flows over the one database, the
+  // chat open in both. The word one window queued holds the other's chips from that window's next reading of the outbox,
+  // which a visible tab makes each second, until a reading shows the word gone.
+  it("aChipInAnotherWindowSendsNoSecondWhileTheFirstWindowsWordWaitsInTheOutbox", async () => {
+    nextIds = [M, A];
+    const locks = new TestLocks(), theirs = new Outbox(db, DEVICE);
+    const mine = await flowOver({ locks });
+    const other = await flowOver({ locks, outbox: theirs, drafts: new DraftStore(db) });
+    const chat = item("chat-discussion");
+    const here = await open(chat, [asks()], depsOver(mine, outbox));
+    const there = await open(chat, [asks()], depsOver(other, theirs));
+    await settled();
+    offline = true;
+    await here.sendQuickReply("Yes", tap(here));
+    const waiting = async (): Promise<unknown[]> => (await outbox.all()).map((entry) => [entry.id, entry.text]);
+    expect([view(here).queued, await waiting()]).toEqual([true, [[M, "Yes"]]]);
+    await ticks(other);
+    await settled();
+    expect([view(there).waits, view(there).quickReplies, view(there).queued, chipsWait(view(there), false)]).toEqual([false, chat.chat!.quick_replies, true, true]);
+    await there.sendQuickReply("Yes", tap(there));
+    await there.sendQuickReply("No", tap(there));
+    expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
+    // hera answers, and the first window's flush sends the word: the other window's next reading shows it gone.
+    offline = false;
+    f.on("POST", TALK_POST, accepted(H, TALK, { message_id: M }));
+    f.on("GET", TALK_POST, page([asks(), sentOn(M, 5, "Yes")]));
+    await mine.flush();
+    await ticks(other);
+    expect([posts().length, await waiting(), view(there).queued]).toEqual([1, [], false]);
+  });
+
+  // And of a page loaded again: its flow reads the outbox as it starts, before any chat has a model, so the word an
+  // earlier page left there holds the chips from the chat's first drawing.
+  it("aChipOfAPageLoadedAgainSendsNoSecondWhileTheEarlierPagesWordWaitsInTheOutbox", async () => {
+    nextIds = [M, A];
+    const chat = item("chat-discussion");
+    const before = await open(chat, [asks()]);
+    await settled();
+    offline = true;
+    await before.sendQuickReply("Yes", tap(before));
+    const waiting = async (): Promise<unknown[]> => (await outbox.all()).map((entry) => [entry.id, entry.text]);
+    expect(await waiting()).toEqual([[M, "Yes"]]);
+    // The page that queued it is gone, with its flow and its model: another flow starts over the same stores.
+    offline = false;
+    const kept = new Outbox(db, DEVICE);
+    const model = await open(chat, [asks()], depsOver(await flowOver({ outbox: kept, drafts: new DraftStore(db) }), kept));
+    expect(view(model).queued).toBe(true);
+    await settled();
+    expect([view(model).waits, view(model).quickReplies, chipsWait(view(model), false)]).toEqual([false, chat.chat!.quick_replies, true]);
+    await model.sendQuickReply("Yes", tap(model));
+    expect([await waiting(), posts().length]).toEqual([[[M, "Yes"]], 0]);
+  });
+
+  // The tap of a list of the chat `chatId` that drew it listed, with no message.
+  function tapOfNone(chatId: string): ShownAtTap {
+    const drawn = new DrawnList(chatId);
+    drawn.commit([], true);
+    return drawn.takeAtTap()!;
+  }
+
+  // A word that waits for another chat holds nothing here: the reading is asked of this chat's messages alone.
+  it("aWordThatWaitsInTheOutboxForAnotherChatHoldsNoChipOfThisOne", async () => {
+    await outbox.enqueueMessage(item("prose-chat"), { messageId: A, text: "Yes", givenAt: formatWireTime(clock.now()), holdMs: 3000,
+      tap: tapOfNone(PROSE), tried: false });
+    await ticks(flow);
+    expect([[...flow.waitingMessages.get()], flow.messageWaitsFor(PROSE), flow.messageWaitsFor(TALK)]).toEqual([[A], true, false]);
+    const model = await open(item("chat-discussion"), [asks()]);
+    await settled();
+    expect([view(model).queued, chipsWait(view(model), false)]).toEqual([false, false]);
+    f.on("POST", TALK_POST, accepted(H, TALK));
+    await model.sendQuickReply("Yes", tap(model));
+    expect([posts().length, sentBody(-1).message_id, sentBody(-1).text]).toEqual([1, M, "Yes"]);
+  });
+
+  // A Positron chat's messages wait in no outbox (C1.6, C3.4): what a reading older than the chat's turn still shows of
+  // it holds nothing of a Positron chat's view, which is then the composer's again by the turn itself.
+  it("aReadingOfTheOutboxHoldsNothingOfAPositronChat", async () => {
+    await outbox.enqueueMessage(item("chat-discussion"), { messageId: A, text: "Yes", givenAt: formatWireTime(clock.now()), holdMs: 3000,
+      tap: tapOfNone(TALK), tried: false });
+    await ticks(flow);
+    expect(flow.messageWaitsFor(TALK)).toBe(true);
+    const turned = item("chat-discussion", { positron: true });
+    snapshots.set(TALK, turned);
+    const model = await open(turned, [asks()]);
+    expect([view(model).positron, view(model).queued]).toEqual([true, false]);
+  });
+
   // W4: a second window is a supported daily mode (the design, 7.8), and both tick and flush: which of them gets the lock
   // `outbox` is chance. Two flows over the one database under one lock manager, as two tabs' are, the Swift tests' chat open
   // on the first alone; and `text`, typed there and sent while hera is not heard, so that it waits in the outbox under M.

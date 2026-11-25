@@ -1961,6 +1961,19 @@ export class AnswerFlow {
     return this.#inOutbox(async () => {}, () => this.#moveExpiredSoon());
   }
 
+  // Whether a message of this device's to the chat `chatId` waited in the
+  // outbox when the flow last read it, whoever put it there: the model the
+  // chat has now, one an earlier screen of the chat had, or another window
+  // of the browser. A chat's chips send nothing while one does (the chat's
+  // model, `queued`): hera keeps a question's chips offered until the
+  // session's next message and would take a second word as readily as the
+  // first once the outbox sends. It is of the reading `waitingMessages`
+  // tells of, and says so already when that cell's listeners are told; a
+  // closed flow holds no reading, and says no.
+  messageWaitsFor(chatId: string): boolean {
+    return this.#waiting.messages.some((entry) => entry.target === chatId);
+  }
+
   // Begins a move of the expired messages where the outbox, as last read,
   // holds one to move, and no move a reading began is under way.
   #moveExpiredSoon(): void {

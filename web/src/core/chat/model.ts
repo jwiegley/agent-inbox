@@ -145,9 +145,12 @@
 // `view.waits` says that the controls that start a write wait, the
 // confirmation's Send among them, and the model sets the view again once
 // they no longer do. A chip's word also takes no tap while the list shows a
-// message of John's in its hold, and while one this model put into the
-// outbox waits there (`sendQuickReply`; `view.queued`): hera keeps its chips
-// until the session's next message, and would take the word a second time.
+// message of John's in its hold, and while a message of his to this chat
+// waits in the outbox (`sendQuickReply`; `view.queued`), whoever put it
+// there, this model, one an earlier screen of the chat had, or another
+// window, by the flow's reading of the outbox (`messageWaitsFor`): hera
+// keeps its chips until the session's next message, and would take the word
+// a second time.
 //
 // Send is John's own text's, and none of these moves holds it. It waits a
 // settle time of its own, on clocks of its own, in two cases, and
@@ -275,8 +278,9 @@ export interface ChatView {
   line: string | null;
   // What leaving the chat is called: `Done for now` for a chat, `Mark read` for any other item.
   leaveTitle: string;
-  // Whether a message this model put into the outbox waits there, or has left it with no word yet of what became of
-  // it: the list shows nothing of such a message, and no chip sends another meanwhile.
+  // Whether a message of John's to this chat waits in the outbox, by the flow's last reading of it, whoever put it
+  // there, or one this model put there has left it with no word yet of what became of it: the list shows nothing of
+  // such a message, and no chip sends another meanwhile.
   queued: boolean;
   // Whether the bottom offers Pane: the chat takes no text from the device, and a session asks it, whose pane that opens.
   offersPane: boolean;
@@ -1020,10 +1024,12 @@ export class ChatModel {
 
   // Sends `text`, a chip's word, as John's own message, by `send`'s rules,
   // unless the bottom's controls wait (still.ts), the chat's list shows a
-  // message of John's in its hold, or a message this model put into the
-  // outbox waits there (`queuedStill`): from a tap until that send's outcome
-  // is known, its hold included, a chip sends nothing more, hera's as his
-  // own (the look, 4.2 read as its section 8). A word kept as `Not sent
+  // message of John's in its hold, or a message of his to this chat waits
+  // in the outbox, this model's or any other's (`queuedStill`): from a tap
+  // until that send's outcome is known, its hold included, a chip sends
+  // nothing more, hera's as his own (the look, 4.2 read as its section 8),
+  // and none sends a second word behind one that a model now gone, or
+  // another window, left to wait. A word kept as `Not sent
   // \u00B7 Send`, and one whose hold John undoes, goes before what the
   // composer holds.
   async sendQuickReply(text: string, tap: ShownAtTap | null): Promise<void> {
@@ -1149,14 +1155,25 @@ export class ChatModel {
     return tap !== null && tap.chat !== this.#chat.id;
   }
 
-  // Whether a message this model put into the outbox waits there still, as
-  // far as the model knows: from the outbox's keeping of it until hera's
-  // list shows the message or its words are back in the composer. One that
-  // left the outbox unseen is among them until hera's page has said what
-  // became of it (`judgeAwaited`). The list shows nothing of such a
-  // message, so the view says it (`queued`).
+  // Whether a message of John's to this chat waits in the outbox still, as
+  // far as the model knows. The list shows nothing of such a message, so
+  // the view says it (`queued`).
+  //
+  // - One this model put there: from the outbox's keeping of it until
+  //   hera's list shows the message or its words are back in the composer.
+  //   One that left the outbox unseen is among them until hera's page has
+  //   said what became of it (`judgeAwaited`).
+  // - One anyone put there, by the flow's last reading of the outbox
+  //   (`messageWaitsFor`): the model an earlier screen of the chat had,
+  //   which whoever kept it let go once its screen closed, a queued word
+  //   having no hold; an earlier load of the page; or another window of the
+  //   browser, whose word this window's flow reads at its next tick. The
+  //   model sets its view again at each such reading that changed
+  //   (`outboxRead`). Never of a Positron chat, whose messages wait in no
+  //   outbox (C1.6, C3.4): what a reading older than the chat's turn still
+  //   shows is the composer's again by that turn.
   #queuedStill(): boolean {
-    return this.#queued.size > 0;
+    return this.#queued.size > 0 || (!this.#chat.positron && this.#deps.flow.messageWaitsFor(this.#chat.id));
   }
 
   // The id `text` goes under: the one kept with exactly this text, which is
@@ -1468,16 +1485,17 @@ export class ChatModel {
   // `takeBack` nor been listed by hera, has departed, by this window's flush
   // or by another window's flush or move. Those one reading shows as
   // departed are judged together, oldest first (`departed`).
+  //
+  // And the view is set again: whether a message to this chat waits in the
+  // outbox is the reading's to say, of one this model never sent too
+  // (`queuedStill`), and the chips wait or take a tap by it.
   #outboxRead(): void {
     if (this.#closed) return;
     const waiting = this.#deps.flow.waitingMessages.get();
     const id = this.#queuedId;
-    if (id !== null && waiting.has(id)) {
-      this.#queuedSeen = true;
-    } else if (id !== null && this.#queuedSeen) {
-      this.#setSendLine(null);
-      this.#set();
-    }
+    if (id !== null && waiting.has(id)) this.#queuedSeen = true;
+    else if (id !== null && this.#queuedSeen) this.#setSendLine(null);
+    this.#set();
     for (const shown of [...this.#shownWaiting]) if (!this.#queued.has(shown)) this.#shownWaiting.delete(shown);
     const departed: string[] = [];
     for (const queued of [...this.#queued.keys()]) {
