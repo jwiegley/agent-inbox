@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { COMPONENTS, STATES } from "../../e2e/gallery/states";
 import { buildGallery, galleryBuildArgs } from "../../e2e/support/gallery";
 import { keyHelpScreen } from "../../src/core/app/sheets";
+import { tapTaken } from "../../src/ui/look/tapEnds";
 import { exists, listFiles, nodePath, readText, removeDir, run, tempDir, webRoot, writeText } from "../support/node";
 import { all, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
@@ -817,7 +818,12 @@ describe("the gallery's states", () => {
     const runs = (nodes: Node[]): string[] => nodes.flatMap((node) => typeof node === "string" ? [node] : runs(node.children));
     expect(runs(tree).filter((run) => run.includes("<"))).toEqual(Array.from({ length: 7 }, () => HOSTILE));
     expect(all(tree, (el) => ["img", "script", "iframe", "a", "object", "embed"].includes(el.tag))).toEqual([]);
-    expect(all(tree, (el) => Object.keys(el.props).some((name) => /^on|^href$|^src$|^srcdoc$|^style$/i.test(name)))).toEqual([]);
+    expect(all(tree, (el) => Object.keys(el.props).some((name) => /^href$|^src$|^srcdoc$|^style$/i.test(name)))).toEqual([]);
+    // And the one listener in the tree is the notice's own for a finger's lifting, a function of the look's (look/tapEnds.ts) that reads
+    // nothing of the text: it is held by what it is, so that nothing else, and no string, is a handler here.
+    const listeners = all(tree, (el) => Object.keys(el.props).some((name) => /^on/i.test(name)))
+      .map((el) => [el.props.class, Object.entries(el.props).filter(([name]) => /^on/i.test(name))]);
+    expect(listeners).toEqual([["notice", [["onTouchEnd", tapTaken]]]]);
     // It is given as a child, which Preact draws as text: the gallery's files name no way to make markup of a string.
     expect(readText("e2e/gallery/states.tsx") + readText("e2e/gallery/main.tsx")).not.toMatch(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|DOMParser|document\.write/);
   });

@@ -429,7 +429,7 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   await lift();
   await expect(line).toHaveText("Answered 1 \u00B7 dev-menu");
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => member(body, "path"))).toEqual(["swipe"]);
-  // Undo, by a finger's tap: the strip ends a finger's tap on its own ground, and leaves its Undo's alone (Strip.tsx, tapTaken).
+  // Undo, by a finger's tap: the strip ends a finger's tap on its own ground, and leaves its Undo's alone (look/tapEnds.ts, tapTaken).
   await page.getByTestId("strip-undo").tap();
   await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
 
@@ -1260,15 +1260,9 @@ const TALL_LINE = "Too many requests: wait 30 s. The fixture's own refusal goes 
   + "and then for a little longer, so that the notice over the list stands taller than a run's heading, and a row of the list stands under it alone.";
 // How far inside the notice, at the least, the tap that must be the notice's is made, in CSS pixels: WebKit gave a
 // tap that far inside no click at all, where one a pixel and a half inside went to the control nearest the finger.
-// And how far inside the notice's lower edge the tap of that finding is made.
+// And how far inside an edge of the notice or of the strip a tap at that edge is made.
 const REACH_PX = 16;
 const EDGE_PX = 1.5;
-// The finding against the product that `aPressOnTheNoticeReachesNoRow` keeps, as the mark of that case says it in
-// WebKit's phone project, the one WebKit project the case runs in (Playwright's `test.fail`): the case fails
-// there, as expected, until the notice is mended, and from that day it fails for having passed, until the mark
-// is taken out.
-const NOTICE_EDGE_FINDING = "a finding against the product, not mended: in WebKit a tap within a finger's reach of the notice's lower edge, on the notice, "
-  + "is given to the row under the notice, which opens; the notice does not end a finger's tap on it, as the strip does now (Strip.tsx, tapTaken; Notice.tsx)";
 // The stream's route, and an item's, under its tag.
 const STREAM_URL = /\/stream$/;
 const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
@@ -1392,7 +1386,7 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
     // Undo, which stands: it is the strip's, and neither the row's under the strip nor the Undo's. WebKit gives a
     // tap's click to a control near the finger where what the finger is on takes no click, a control under it
     // among them (the notice's case, below), and gave this one to the row, which it opened: the strip ends a
-    // finger's tap on its own ground, and no click comes of it (Strip.tsx, tapTaken). The page's clock stands and
+    // finger's tap on its own ground, and no click comes of it (look/tapEnds.ts, tapTaken). The page's clock stands and
     // hera's does not, so no time is spent here that the hold has not got: what the tap wrote is held with the
     // rest, below.
     expect((await rowUnder(page, brim)) ?? "", "the row under the strip's top edge").toMatch(LONG_ROW);
@@ -1476,18 +1470,15 @@ test("aPressAsTheHoldEndsReachesNoRow", async ({ fresh }, info) => {
 // the notice alone stands over the row and a notice that took no pointer would let the tap through. The refusal
 // waits until the page's clock stands, so that the line stands for as long as the test needs.
 //
-// And a finding of this case against the product, kept at its end and marked: a tap a pixel and a half inside
-// the notice's lower edge is held to the same, that the notice took it and no row, and in WebKit it does not
-// hold. Chromium gives the tap's click to the notice. WebKit, as Playwright builds it, gives a tap's click to a
-// control near the finger where what the finger is on takes no click, a control under the notice among them,
-// and so opens the row; a tap sixteen pixels inside the notice makes no click at all there. No button of a row
-// takes either tap, and nothing is written. The strip had the same fault and ends a finger's tap on it now
-// (Strip.tsx, `tapTaken`); the notice's mend is Notice.tsx's, which is not this task's to change: the same
-// ending of a finger's tap on the notice's element was tried once there and held this case in WebKit. So in
-// WebKit the case is marked as one that fails (NOTICE_EDGE_FINDING), from its last three assertions on and not
-// before: a failure of anything above them fails the case as ever, and so does the day those three hold in
-// WebKit, when the mark is taken out.
-test("aPressOnTheNoticeReachesNoRow", async ({ fresh, guard, browserName }, info) => {
+// And the notice is held to its edge, where this case found a fault of the product: a tap a pixel and a half
+// inside the notice's lower edge is held to the same, that the notice took it and no row. WebKit, as Playwright
+// builds it, gives a tap's click to a control near the finger where what the finger is on takes no click, a
+// control under the notice among them, and so opened the row under the notice; a tap sixteen pixels inside the
+// notice made no click at all there, and Chromium gave either tap's click to the notice. The strip had the same
+// fault, and the mend is the one rule of both: the notice ends a finger's tap on it, and no click comes of it,
+// for the notice or for anything (look/tapEnds.ts, `tapTaken`; Notice.tsx). So nothing but the notice takes
+// either tap, by a finger coming down or by a click, in either engine; no row opens, and nothing is written.
+test("aPressOnTheNoticeReachesNoRow", async ({ fresh, guard }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
@@ -1560,21 +1551,23 @@ test("aPressOnTheNoticeReachesNoRow", async ({ fresh, guard, browserName }, info
     expect(itemWrites(seen), "a tap on the notice over a row").toEqual([]);
     expect(seen.paths("GET").filter((path) => path.startsWith("/v1/items/")).length, "the items read whole after the tap").toBe(reads);
 
-    // The finding: a tap at the notice's lower edge, still on the notice and over the row. What holds in both
-    // engines is held first: no button of a row took it, and nothing was written. Then what the case is for,
-    // under the mark in WebKit: the notice took it, and the row under it did not open.
+    // And a tap at the notice's lower edge, a pixel and a half inside it, still on the notice and over the row,
+    // where WebKit gave the tap's click to the row: the notice took it, and nothing else; no button of a row took
+    // it, the row under it did not open, nothing was written, and no item was read whole.
     const edge = { x: at.x, y: bottom - EDGE_PX };
     expect([await standsAt(edge), await rowUnder(page, edge)], "what stands at the notice's lower edge, and the row under it, " + said).toEqual(["stream-line", underId]);
     await page.touchscreen.tap(edge.x, edge.y);
     await page.waitForTimeout(NOTHING_SENT_MS);
     await letPass(page, FRAMES_MS);
     const atTheEdge = await taken();
+    expect(atTheEdge.length, "the page took the tap at the notice's lower edge").toBeGreaterThan(0);
     expect(atTheEdge.filter((one) => one.includes("-action")), "the buttons of a row that took the tap at the notice's edge, of " + JSON.stringify(atTheEdge)).toEqual([]);
-    expect(itemWrites(seen), "a tap at the notice's lower edge").toEqual([]);
-    test.fail(browserName === "webkit", NOTICE_EDGE_FINDING);
     expect(atTheEdge.filter((one) => !one.endsWith("@stream-line")), "what took the tap at the notice's lower edge besides the notice, of " + JSON.stringify(atTheEdge) + ", " + said).toEqual([]);
     await expect(page, "a tap at the notice's lower edge opened the row under it").toHaveURL(STREAM_URL);
     await expect(page.getByTestId("item")).toHaveCount(0);
+    await expect(notice).toHaveText(TALL_LINE);
+    expect(itemWrites(seen), "a tap at the notice's lower edge").toEqual([]);
+    expect(seen.paths("GET").filter((path) => path.startsWith("/v1/items/")).length, "the items read whole after the tap at the notice's lower edge").toBe(reads);
 
     // The clock runs again.
     await page.clock.resume();

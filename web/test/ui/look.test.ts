@@ -27,6 +27,7 @@ import { Button } from "../../src/ui/look/Button";
 import { Notice } from "../../src/ui/look/Notice";
 import { RootHeading } from "../../src/ui/look/RootHeading";
 import { SheetShell } from "../../src/ui/look/SheetShell";
+import { tapEnds, tapTaken } from "../../src/ui/look/tapEnds";
 import { Time } from "../../src/ui/look/Time";
 import { PairFailed } from "../../src/ui/pair/PairScreen";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
@@ -582,19 +583,30 @@ describe("the freshness line (4.10)", () => {
 describe("the notice line (4.9)", () => {
   it("aNoticeIsAStatusLineThatIsAlwaysThere", () => {
     // With no text: the one element, which a reader's software watches, and nothing in it. The sheet hides it while it is empty.
+    // It listens for a finger's lifting, with a text and without (below).
     expect(expand(Notice({ view: { text: null, tone: "neutral" } }))).toEqual([
-      { tag: "div", props: { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line" }, children: [] }]);
+      { tag: "div", props: { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line", "onTouchEnd": tapTaken }, children: [] }]);
     // With a text: that text alone as its child, and the tone as its attribute.
     expect(expand(Notice({ view: { text: "No item for that link.", tone: "neutral" } }))).toEqual([
-      { tag: "div", props: { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line" }, children: ["No item for that link."] }]);
+      { tag: "div", props: { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line", "onTouchEnd": tapTaken }, children: ["No item for that link."] }]);
     for (const tone of ["success", "warning"] as const) {
       const [toned] = expand(Notice({ view: { text: "Id copied", tone } })) as [El];
       expect([toned.props["data-tone"], toned.children], tone).toEqual([tone, ["Id copied"]]);
     }
     // Another place's line has its own test id, and is the same element.
     const [elsewhere] = expand(Notice({ view: { text: null, tone: "neutral" }, testid: "chat-line" })) as [El];
-    expect(elsewhere.props).toEqual({ "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "chat-line" });
+    expect(elsewhere.props).toEqual({ "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "chat-line", "onTouchEnd": tapTaken });
     expect(readText("src/ui/look/Notice.tsx")).not.toMatch(/useState|useEffect|useRef|useSignal|style=/);
+  });
+
+  // A finger lifted from the notice, which came down on it: the touch is ended there, and no click comes of it for a row the notice is
+  // laid over (look/tapEnds.ts; a browser's own engine proves it, e2e/stream.spec.ts, aPressOnTheNoticeReachesNoRow). The notice holds
+  // no button, so every tap on it is one on its own ground; a touch that can no longer be ended, a scroll's of a notice of many lines,
+  // is left alone. It is the one rule the strip's region has, by the one listener.
+  it("aFingersTapOnTheNoticeEndsAtTheNotice", () => {
+    const [shown] = expand(Notice({ view: { text: "No item for that link.", tone: "neutral" } })) as [El];
+    expect(shown.props.onTouchEnd).toBe(tapTaken);
+    expect([tapEnds(true, false), tapEnds(false, false)]).toEqual([true, false]);
   });
 
   // The frame draws the board's notice directly under the freshness line in
@@ -611,7 +623,7 @@ describe("the notice line (4.9)", () => {
       const panes = drawn(layout, route);
       const notice = byTestId(panes, "stream-line");
       expect([notice.tag, notice.props, notice.children], layout + " " + route.name).toEqual([
-        "div", { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line" }, []]);
+        "div", { "class": "notice", "role": "status", "data-tone": "neutral", "data-testid": "stream-line", "onTouchEnd": tapTaken }, []]);
       // In the list it is the pane's own child, directly after the freshness line; in a detail's one pane it is the first
       // child of the part laid over the scroller, which stands directly before the scroller; and no pane scrolls it away.
       const pane = byTestId(panes, which);

@@ -25,14 +25,15 @@
 // laid over.
 //
 // And a finger's tap on the region that is not on its Undo ends at the
-// region (`tapTaken`): no click comes of it, for anything. WebKit gives a
-// tap's click to a control near the finger where what the finger is on
-// takes no click, and a control under that among them: a tap on the strip
-// within a finger's reach of its edge, on its top edge over the line while
-// the Undo stood, or on the top edge of the box the Undo had a moment
-// before, while the place was held, opened the row under the strip
-// (e2e/stream.spec.ts, aPressAsTheHoldEndsReachesNoRow). So a tap on the
-// strip is the Undo's where it came down on the Undo, and nothing's
+// region (look/tapEnds.ts, `tapTaken`, the notice's rule too): no click
+// comes of it, for anything. WebKit gives a tap's click to a control near
+// the finger where what the finger is on takes no click, and a control
+// under that among them: a tap on the strip within a finger's reach of its
+// edge, on its top edge over the line while the Undo stood, or on the top
+// edge of the box the Undo had a moment before, while the place was held,
+// opened the row under the strip (e2e/stream.spec.ts,
+// aPressAsTheHoldEndsReachesNoRow). So a tap on the strip is the Undo's
+// where it came down on the Undo, the region's one button, and nothing's
 // otherwise; it is never a row's.
 //
 // The frame places it (Frame.tsx): under what is pinned in the one pane
@@ -50,6 +51,7 @@ import type { Strip as StripValue } from "../../core/item/strip";
 import * as L from "../../core/lines";
 import { signalOf } from "../cells";
 import { Button } from "../look/Button";
+import { tapTaken } from "../look/tapEnds";
 
 // How often the bar of a hold is drawn again while the hold runs.
 const BAR_TICK_MS = 100;
@@ -66,22 +68,6 @@ export interface HoldBar { left: number; whole: number }
 export function holdBar(strip: StripValue | null, wholeMs: number, nowMs: number): HoldBar | null {
   if (strip === null || !strip.undoable || strip.holdId === null || strip.untilMs === null || wholeMs <= 0) return null;
   return { left: Math.min(Math.max(strip.untilMs - nowMs, 0), wholeMs), whole: wholeMs };
-}
-
-// Whether a finger lifted from the region ends there, so that the browser
-// makes no click of it (above): where it came down on the region's own
-// ground, its line or its bar, and not on its Undo (`onUndo`), and the touch
-// can still be ended (`cancelable`). A touch on the Undo is left alone, and
-// is the Undo's press; so is one that can no longer be ended, a scroll's.
-export function tapEnds(cancelable: boolean, onUndo: boolean): boolean {
-  return cancelable && !onUndo;
-}
-
-// A finger lifted from the region: the touch is ended here where the rule
-// above says so. The Undo is the region's one button.
-function tapTaken(event: TouchEvent): void {
-  const on = event.target;
-  if (tapEnds(event.cancelable, on instanceof Element && on.closest("button") !== null)) event.preventDefault();
 }
 
 export interface StripRegionProps {

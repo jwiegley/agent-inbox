@@ -42,9 +42,10 @@ import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { Panel } from "../../src/ui/item/Panel";
 import { Sheet } from "../../src/ui/item/Sheet";
-import { holdBar, StripRegion, tapEnds } from "../../src/ui/item/Strip";
+import { holdBar, StripRegion } from "../../src/ui/item/Strip";
 import { itemKey, keyDown, pressOf, takerOf } from "../../src/ui/keys";
 import { SheetShell } from "../../src/ui/look/SheetShell";
+import { tapEnds, tapTaken } from "../../src/ui/look/tapEnds";
 import { Markdown } from "../../src/ui/markdown/Markdown";
 import { TestClock } from "../support/clock";
 import { decl, rules } from "../support/css";
@@ -751,12 +752,12 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   };
 
   // The region is there with no strip, and holds nothing, so that it takes no room and a reader hears each line that comes into it.
-  // It listens for a finger's lifting, with a strip and without: a tap on its own ground is ended there (Strip.tsx, tapTaken), which
-  // a browser's own engine proves (e2e/stream.spec.ts, aPressAsTheHoldEndsReachesNoRow).
+  // It listens for a finger's lifting, with a strip and without: a tap on its own ground is ended there (look/tapEnds.ts, tapTaken),
+  // which a browser's own engine proves (e2e/stream.spec.ts, aPressAsTheHoldEndsReachesNoRow).
   it("theRegionIsInThePageWithNoStripAndHoldsNothing", () => {
     const empty = drawn(null, null);
     expect([empty.tag, empty.props, empty.children]).toEqual([
-      "div", { "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "onTouchEnd": expect.any(Function) }, []]);
+      "div", { "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "onTouchEnd": tapTaken }, []]);
   });
 
   // While the write is held: the line without the Undo its template ends in, the Undo button, and under them the bar of the hold.
@@ -764,7 +765,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     const undone: string[] = [];
     const held = drawn(HELD, { left: 1_200, whole: 3_000 }, () => undone.push("undo"));
     expect(held.props).toEqual({
-      "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true", "onTouchEnd": expect.any(Function) });
+      "class": "strip", "role": "status", "aria-live": "polite", "data-testid": "strip", "data-tone": "neutral", "data-undoable": "true", "onTouchEnd": tapTaken });
     expect((held.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-testid"]])).toEqual([
       ["p", "strip-line", "strip-line"], ["button", "btn", "strip-undo"], ["progress", undefined, undefined]]);
     const [line, undo, bar] = held.children as [El, El, El];
@@ -809,7 +810,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
   });
 
   // A finger lifted from the region, which came down on the region's own ground, its line or its bar: the touch is ended there, and no
-  // click comes of it for a row under the strip (Strip.tsx, tapTaken). One that came down on the Undo is the Undo's press and is left
+  // click comes of it for a row under the strip (look/tapEnds.ts, tapTaken). One that came down on the Undo is the Undo's press and is left
   // alone; and so is one that can no longer be ended, a scroll's, whatever it came down on.
   it("aTapOnTheStripsOwnGroundEndsAtTheStrip", () => {
     expect(tapEnds(true, false)).toBe(true);
