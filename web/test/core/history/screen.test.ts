@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import type { KeyAction } from "../../../src/core/app/keyMap";
 import type { Route } from "../../../src/core/app/routes";
 import type { TagFound } from "../../../src/core/app/session";
+import type { SessionChatOpened } from "../../../src/core/chat/sessionChat";
 import { historyDays } from "../../../src/core/history/days";
 import { historyPlaces } from "../../../src/core/history/model";
 import type { HistoryView } from "../../../src/core/history/model";
@@ -531,22 +532,27 @@ describe("the question before `D-n undo`: the plan's own cases (the pre-flight's
   });
 });
 
-// The pre-flight's F14: the History's Chat is one function. hera opens the
-// chat through the flow; a refusal's line goes to the session's passing
-// line; Chat opened on the item is a correction, which the session is told;
-// the path is had of the session; and the chat is pushed only while the
-// History is still in front and the page may show text.
+// The pre-flight's F14: the History's Chat is one function. hera is asked by
+// the one opener of a chat asked from a list (W7's Task 25), whose own test
+// holds what it asks and the lines it says, a refusal's and that of a path
+// that cannot be had among them (test/core/app/openChat.test.ts,
+// everyListOpensAChatByTheOneOpener). What is the History's own stands here:
+// Chat opened on the item is a correction, which the session is told, and
+// the chat is pushed only while the History is still in front and the page
+// may show text.
 describe("the chat a row of the history opens: the plan's own cases (the pre-flight's F14)", () => {
   const CHAT = "chat:3c4d5e6f-1793950500", TAG = "0123456789abcdef";
 
   // A session as the function reads it, with what was asked of it noted.
-  function fixtureOf(given: { opened?: OpenedChat; tag?: () => Promise<TagFound>; shows?: boolean } = {}) {
+  function fixtureOf(given: { tag?: () => Promise<TagFound>; shows?: boolean } = {}) {
     const pushed: [Route, JsonValue][] = [], asked: string[] = [];
     const session = {
       flow: { openChat: (item: Item): Promise<OpenedChat> => {
         asked.push("open:" + item.id);
-        return Promise.resolve(given.opened ?? { type: "opened", chatId: CHAT });
+        return Promise.resolve({ type: "opened", chatId: CHAT });
       } },
+      // A row of the History asks for its item's chat, and for no session's.
+      fleet: { openChat: (): Promise<SessionChatOpened> => Promise.reject(new Error("the History's chat names no session")) },
       line: new Cell<string | null>(null), shows: new Cell<boolean>(given.shows ?? true),
       heldChatPushed: new Cell<HeldChatReturn | null>({ itemId: "qna:2b3b5c56de32", chatId: "chat:1" }),
       chatOpenedOn: (itemId: string): Promise<void> => {
@@ -569,21 +575,6 @@ describe("the chat a row of the history opens: the plan's own cases (the pre-fli
     expect(s.asked).toEqual(["open:" + DECISION, "corrected:" + DECISION, "tag:" + CHAT]);
     // The chat was opened unheld: no held Chat's return stands over it.
     expect([s.session.heldChatPushed.get(), s.session.line.get()]).toEqual([null, null]);
-  });
-
-  it("aRefusalsLineGoesToTheSessionsLineAndNothingElseIsAsked", async () => {
-    const s = fixtureOf({ opened: { type: "refused", line: "hera is restarting." } });
-    await openHistoryChat(s.session, sample("history-decision"), () => true, s.push);
-    expect([s.session.line.get(), s.pushed, s.asked]).toEqual(["hera is restarting.", [], ["open:" + DECISION]]);
-    expect(s.session.heldChatPushed.get()).not.toBeNull();
-  });
-
-  it("aChatWhosePathCannotBeHadSaysTheLineItIsGivenAndPushesNothing", async () => {
-    for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
-      const s = fixtureOf({ tag: () => Promise.resolve({ tag: null, line }) });
-      await openHistoryChat(s.session, sample("history-decision"), () => true, s.push);
-      expect([s.session.line.get(), s.pushed]).toEqual([line, []]);
-    }
   });
 
   it("theChatIsPushedOnlyWhileTheHistoryIsStillInFront", async () => {

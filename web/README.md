@@ -2178,12 +2178,16 @@ What the tests found of the page, of hera and of the engines:
   but a new device's, which the next test's page acknowledges.
 
 **The keys and the palette, across the screens** (`e2e/keys.spec.ts`; the
-design's section 8, its key rows; S11; the addendum's section 7). Twelve
-tests against the fixture fleet: eleven in the two desktop projects, by the
+design's section 8, its key rows; S11; the addendum's section 7). Sixteen
+tests against the fixture fleet: fifteen in the two desktop projects, by the
 keyboard, and one in the two phone projects, which have none.
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/keys.spec.ts
---project=<name>` runs the file for one project, a desktop's eleven tests
-in under two minutes and a phone's one in seconds.
+--project=<name>` runs the file for one project, a desktop's fifteen tests
+in four to seven minutes on a loaded hera and a phone's one in seconds. The
+table lists W5's twelve and the two of the parity pass's Task 25; the file
+holds two more, of its Task 19 (`theEntryFollowsThePassAndAReloadShowsTheItemItCameTo`
+and `theFleetsEntryReturnsToTheListFromADetailAndAPane`), which the spec's
+own head describes.
 
 | Test | What it holds | Projects |
 |---|---|---|
@@ -2191,14 +2195,16 @@ in under two minutes and a phone's one in seconds.
 | `slashReachesTheSearchOfTheListInFront` | on the stream and on an item's screen `/` shows the History with the focus in `history-search`, into which the key wrote nothing; on the Fleet the focus goes to `fleet-search` and the Fleet stays; typed there, `/` is the field's character | the desktops |
 | `aQuestionMarkShowsTheHelpTheMapGenerates` | `?`: the sheet titled `Keys`, whose groups are those of `keyHelp()`, which the spec imports from `src/core/app/keyMap.ts`, each with as many rows; under `Anywhere` a row `?` beside `Key map` and a row `G`, `I` beside `Inbox`, and under `Stream` a row `J` beside `Next item`. Under the sheet `J` moves no selection; Escape closes it, and `J` then goes on from the row that was selected | the desktops |
 | `aKeyPressedWhileComposingIsNotRead` | a `keydown` of `J` made in the page with `isComposing` is left to the browser and moves no selection, and the same event without it selects the next row. Under a Reply that holds text, the send key and Escape made with `isComposing` are not read either: nothing is written to any item and the sheet stands with its text; Escape with no composition, made the same way, closes it | the desktops |
-| `thePaletteFindsAnActionASessionAndAnItemById` | Cmd-K: the palette, the focus in its field, its first entry the one Return takes, and the down arrow moves that by one. `fleet` and Return: the Fleet. Ctrl-K, which opens it outside a field, the first eight characters of `dev-prose`'s id as hera's snapshot served it, and Return: that session's detail. Cmd-K, the id of `dev-menu`'s question and Return: its screen. What is held of the words typed is said below | the desktops |
+| `thePaletteFindsAnActionASessionAndAnItemById` | Cmd-K: the palette, the focus in its field, its first entry the one Return takes, and the down arrow moves that by one; on the stream's root it lists no `Back`, and nothing is taken until the fleet's sessions, which it asked for as it opened, have stood for the settle time (the parity pass's Task 25). `fleet` and Return: the Fleet. Ctrl-K, which opens it outside a field, the first eight characters of `dev-prose`'s id as hera's snapshot served it, and Return: that session's detail. Cmd-K, the id of `dev-menu`'s question and Return: its screen. What is held of the words typed is said below | the desktops |
 | `commandKWorksInsideAFieldAndABareKeyDoesNot` | with the focus in `history-search`: `J` is the field's text and selects no row; Ctrl-K opens nothing, and the field keeps its focus and its text; Cmd-K opens the palette, the field's text as it was typed | the desktops |
 | `aComposerKeepsItsKeysWithControl` | on a device of the test's own, in the composer of `dev-menu`'s chat, opened from its question's menu, with `jk` typed: Ctrl-A, Ctrl-N and Ctrl-K are each a `keydown` that no listener of the page kept from the browser (`defaultPrevented` false, read by a listener of the test's on the window a task later); the composer keeps the focus, no palette opens, and the chat and the history's entry stand as they stood. Cmd-K from the same field opens the palette, and that `keydown` was kept from the browser, which the same record reads | the desktops |
 | `escapeIsTheBrowsersOnTheHistorysListAndGoesBackFromTheReview` | on a device of the test's own. On the History, the focus outside its search: Escape is a `keydown` that the page keeps from no one, and `location.pathname`, `history.length` and `history.state` are what they were, the History still in front. On the router review, pushed over Health: Escape goes back, the review is gone and Health stands at `/health` | the desktops |
 | `zUndoesOnEveryScreen` | under a hold of 5 s a notice of `dev-limited`'s is marked read on the stream, by its row's own button, and leaves; `G` then `R`, and `Z` on the History: hera's hold `cancelled`; `G` then `I`: the notice is in the stream | the desktops |
 | `commandOneToThreeActWhereThePageReceivesThem` | a `keydown` made in the page with `metaKey`, since a tab's browser keeps the real press: `2` shows the History, `1` the stream and `3` the Fleet, each kept from the browser | the desktops |
 | `aKeyHeldDownActsOnce` | `J` held through four repeats selects the first row and no other; pressed again, the second. The send key held through four repeats under a Reply that holds text, Cmd-Return in WebKit and Ctrl-Return in Chromium: one `POST /v1/items/{id}/reply`, no sheet again, and the Reply undone inside its hold | the desktops |
-| `theTwoSheetsOpenFromSettings` | `open-key-map` at Settings' foot shows `key-map`, which the sheet's close button closes; `open-palette` shows `palette`, and a tap on its entry `Inbox` closes it and shows the stream | the phones |
+| `theKeySheetNamesThePanesKeysUnderPane` | the parity pass's Task 25. `?` over a pane pushed over `dev-menu`'s item by P, and over `dev-prose`'s pane pushed over the Fleet's list from its detail: the sheet's groups are those of `keyHelp()`, `anywhere`, `stream`, `item`, `chat`, `fleet` and `pane`, each with as many rows, and under `Pane` stand J, the down arrow, K, the up arrow, Return, O, C, P and I, each beside its action; `C` beside `Chat` still stands under `Fleet`. Escape closes the sheet and the pane stands. The palette opened beside the first pane lists `Back`, and a click on it, once the fleet's sessions have stood for the settle time, goes back to the item; Escape, the sheet closed, goes back from the second pane to the detail | the desktops |
+| `thePaletteTakesNothingThatJustArrived` | the parity pass's Task 25 and its Review Focus 1, on a device of the test's own whose clock is the test's. The palette's read of the fleet, the page's first, is held on its way to hera (`holdBack`); the first eight characters of a session's id that no listed entry holds are typed, and nothing is found. The clock stopped, the read is let go: the session is listed and highlighted. Return at once and a click on the entry take nothing, the palette standing with the entry in front as it was, and so does Return 299 ms on; 300 ms on (`SETTLE_MS`) Return takes it, and the session's detail stands. With `if (!highlight.takes(now())) return;` taken out of `Palette.tsx` and put back, it failed in `chromium-desktop`: the first Return took the session | the desktops |
+| `theTwoSheetsOpenFromSettings` | `open-key-map` at Settings' foot shows `key-map`, which the sheet's close button closes; `open-palette` shows `palette`, and a tap on its entry `Inbox`, made once the fleet's sessions have stood for the settle time (the parity pass's Task 25), closes it and shows the stream | the phones |
 
 What the tests found of the page and of the engines:
 
@@ -4898,7 +4904,9 @@ hide a fourth pane, whose switch is the tab's own. In a narrower window of
 three panes, from 1,100, there is no button, the key is the browser's, and
 a switch left on brings the inspector back with the width.
 Beside a chat the button stands in the chat's bar and the pane is drawn,
-and the key does nothing there. It shows the item the detail shows, or
+and the key turns the switch there too while no field has the focus (since
+the parity pass's Task 25; in the composer the letter is text). It shows the
+item the detail shows, or
 else the stream's selected row: that item's status line at once, and, once
 the selection has rested on it for a second, its session's word and reason,
 its last response and its pane, so that J and K through the stream ask
@@ -5108,6 +5116,7 @@ focuses in a browser where the unit tests hold them in core:
 | `thePaneScrollsInItsOwnBoxAndOpensAtItsFoot` | pane | in a window 480 CSS pixels tall the pane's text is taller than its box, and the box stands within 2 pixels of its foot; the text's `white-space` is `pre` and it can be selected; the document is no wider than the window; and the pane's screen holds no field | all four |
 | `row16TheWideFleetWithAKeyboard` | fleet-wide | S11: the layout of three panes; the sidebar's four entries, each of which brings its section's heading into view and gives it the focus; J, J, K over the rows, and a key held down with its repeats moves one row; Return and O each open the selected row's screen beside the list with the selection kept, and two rows opened are two entries of the history (E11); by status the run's rows stand in C3.8's precedence, by last activity newest first by what hera served, and by host the hosts' sections are back; with `dev-prose`'s detail open, P opens its pane, Escape returns, and C asks hera for its chat, once. The order by last activity is the exact order of times the test serves in each snapshot, a minute apart and none for one session of the run, which stands last, and is first held to be neither the order by status nor the one by host | desktop |
 | `theInspectorFollowsTheSelectedItem` | fleet-wide | S11: I shows the inspector and its button says so; J pressed three times within 600 ms over the stream, read off the page's own record of the inspected session: each session the selection passed was left within the inspector's second, and hera was asked for the one it rested on and for no other; `dev-menu`'s item opened, the status line stands at once, and within 4 s the word and the reason are what hera served, the last response and the pane's text are drawn; P shows the pane in the detail, the inspector draws none, and over 8 s the page makes from three to five reads of it, one view's; Escape gives the inspector its pane back; no button beside the Fleet; beside a chat the button stands in the chat's bar, pressed; I again hides the inspector; and at 900 CSS pixels wide, and at 1,435, a pixel under the room the inspector needs, there is no button, and I changes nothing: back at the project's 1,440 the switch is as it was left | desktop |
+| `iOpensTheInspectorBesideAChat` | fleet-wide | the parity pass's Task 25, in `dev-prose`'s chat, opened by the detail's Chat: the bar's inspector button reads not pressed and no field has the focus; I shows the inspector and the button reads pressed; typed in the composer the letter is the composer's text and the switch stands, and the text is taken out again; Escape leaves the composer and I hides the inspector, the chat standing | desktop |
 | `theArrowsStayInTheInspectorsPaneWhileItsBoxHasTheFocus` | fleet-wide | with the inspector's pane box focused: on the stream, with the selection on `dev-menu`'s question, Down, Up and Down leave the selected row and the session the inspector shows as they were, a second on; and on that item, once its wait is over, in a window short enough that the pane's text is taller than the inspector's box, Up and then Down each leave the item in front, a second on, and in Chromium one of the two scrolls the box | desktop |
 | `cActsOnlyOnASelectedRowJohnSeesAndFromTheRowThatHasTheFocus` | fleet-wide | in a window 480 CSS pixels tall, with no detail open: `dev-prose`'s row selected by J and the list then scrolled until the row is out of its box, C asks hera for nothing and brings the row back, selected and focused; C again asks once for that session's chat; and with the focus put on `conductor-dev-ops`'s row, that row is the selected one and C asks for its session's chat | desktop |
 | `escapeInTheSearchClearsItThenLeavesItAndOnlyThenGoesBack` | fleet-wide | with `dev-prose`'s detail beside the list and words typed in the search: Escape empties the field, which keeps the focus; Escape again leaves the field; the detail stands through both, and a third Escape goes back from it | desktop |
@@ -5323,7 +5332,7 @@ parked by name):
   - The answering keys of the stream's list, the digits, Y, N and E, while
     a session's or a steward's detail, a topic or a pane covers the item
     beside it: they do nothing there, which costs one Escape.
-  - The key I on a chat.
+  - The key I on a chat. (Built by the parity pass's Task 25.)
   - A reader that takes pane text with a lone surrogate in it: such a
     pane reads the offline line at every poll today. Brought forward by the
     first pane in real use that reads Offline while hera is Live.
@@ -5605,11 +5614,77 @@ before `Undo D-n` it cancels; with the focus anywhere else it used to rewrite
 the History's entry to the stream (`wayBack` answers `stream` for an entry
 that names no item), which lost the browser's Forward and left a second
 entry of the stream after every use. `G` then `I`, Cmd-1 and the navigation
-leave the History. The palette still lists Back on the History, Health and
-Settings, where taking it does nothing: that is with W7's parked item on
-what the palette lists. What is typed into the palette is matched in memory and goes
-nowhere; a chat that hera refuses to open from it shows its line as the page's
-notice, and the palette closes.
+leave the History. What is typed into the palette is matched in memory and
+goes nowhere; a chat that hera refuses to open from it shows its line as the
+page's notice, and the palette closes (ruled so, and no longer parked: the
+parity plan's decision 13; the notice is the one place for that line).
+
+**Keys, since the parity pass's Task 25.** The palette opens by Cmd-K and by
+Ctrl-K, and the key help names the first alone: `lines.ts` composes a cap for
+Command and for Shift and none for Control, so the sheet `Keys` has no row
+for Ctrl-K (the plan's decision 11). The rest of what that task built:
+
+- **The pane is a screen of the key map's own** (`KeyContext.screen`'s
+  `pane`; `paneKey` of `app/keyMap.ts`). W4 read a pane under the Fleet's
+  name, so the map could give the help's group `pane` no row. A pane on top
+  is now in front under its own name wherever it was opened from, over an
+  item beside the stream as over the Fleet's list (`frontOf` of
+  `ui/keys.ts`), and `side/keys.ts` names it `pane` among the detail's tops,
+  where it was the native `other`. Which screen takes each key is as it was:
+  a pane has no key of its own but Escape, its way back, and Z; J, K, the
+  arrows, Return and O are the list's beside it from 700, C and P the
+  selected row's beside the Fleet's list, and I the inspector's beside a
+  pane over an item. The sheet `Keys` draws those nine under `Pane`, its
+  last group, whatever screen it is opened over. A session's detail, a
+  steward's and a topic stay under `Fleet`.
+- **I beside a chat.** The inspector is offered beside a chat as beside an
+  item, with its button in the chat's bar, and the map now makes its key
+  there while no field has the focus (`chatKey`); in the composer the letter
+  is text. The help's `Chat` group names it.
+- **The palette takes nothing that just arrived**
+  (`PaletteHighlight.found(ids, query, nowMs)` and `takes(nowMs)` of
+  `app/palette.ts`). The highlight was already held by its entry's id. An
+  arrival still moves entries under the pointer, and gives the highlight to
+  the first found where nothing was found before or the highlighted entry
+  went. For `SETTLE_MS`, 300 ms, after the entries changed under the same
+  text, Return and a click take nothing; the press is dropped and nothing is
+  drawn of the wait. A new text begins no wait, the first of an open palette
+  among them, and ends none: a wait an arrival began runs its time whatever
+  is typed meanwhile, since the first found for the new text may be the
+  entry that just arrived. The palette asks the fleet for its snapshot as it
+  opens, so on a page that has shown no Fleet the first Return within 300 ms
+  of that read's landing is dropped; a spec that takes an entry waits for
+  the sessions and that time first (`settledPalette` of `e2e/keys.spec.ts`).
+- **Back is listed only where it goes somewhere**
+  (`offeredOn(action, screen, wouldAct)` of `app/palette.ts`; `backGoes` of
+  `ui/keys.ts`). The map makes Escape on every screen, so the palette listed
+  Back on the stream's root, the Fleet's list, the History, Health and
+  Settings, where no screen takes it (X15) and the entry did nothing. The
+  root now says whether Back goes somewhere from where the page stands: from
+  an item's route always, and from a screen pushed over another, a detail, a
+  pane or the router review; from a root, nowhere, and Back is not listed.
+  On the stream's root Escape still closes a sheet, a row's menu, the
+  filter's panel and Select, by the key; the palette offers no entry for it.
+- **One opener for a chat asked from a list** (`openChatFromList` of
+  `app/openChat.ts`). A row of the stream, an item's screen, a row of the
+  History and the Fleet's list with its details and the palette's conductors
+  each asked hera for a chat by steps of their own. They are one function:
+  it asks hera, through the flow for an item's own chat and through the
+  fleet's model for a session's, puts the line on the page's notice where no
+  chat comes, tells the session that Chat was opened on an item where it was
+  asked on an item's screen or on a row of the History (S5.6), and has the
+  chat's tag of the session. It takes the item as its list drew it, where
+  the plan's signature named the item's id, since the flow refuses an item
+  whose Chat is no such call before anything is sent, and it gives the tag
+  beside the chat's id, since the path a list pushes is the tag's. Whether
+  the chat still arrives is each list's own to judge after it, and so is
+  what a held Chat's return becomes at that push. An item's menu's Chat with
+  the session goes through it too, and so through the fleet's model, which
+  asks hera once at a time for one session. A row of the stream's Chat tells
+  the session of no correction, as before; the native app's one opener
+  tells it for every list, which is the coordinator's to rule. The four
+  copies' cases are one, `everyListOpensAChatByTheOneOpener` of
+  `test/core/app/openChat.test.ts`.
 
 **The installable app** (`public/manifest.webmanifest`, `public/icons/`; the
 design's 9.1) is above, "The manifest and the icons": the manifest, the four
@@ -6108,7 +6183,9 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
     today.
   - A group for the pane in the key help, and a screen `pane` in the key map:
     W4 reads the pane and the details under the name `fleet`, so the map can
-    give that group no row.
+    give that group no row. (Built by the parity pass's Task 25, for the
+    pane; the details stay under `Fleet`. Above, "Keys, since the parity
+    pass's Task 25".)
   - A search that is cancelled on the wire once John has typed past it: its
     late answer is dropped today, and still counts against hera's ten history
     reads a minute.
@@ -6121,8 +6198,11 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
     gallery states for the key map's sheet and for the palette, with W4's
     parked rows for the details.
   - One opener for a chat that is asked for from a list: the stream's, the
-    History's and the Fleet's are three today.
+    History's and the Fleet's are three today. (Built by the parity pass's
+    Task 25, with the item's as the fourth.)
   - A refused chat's line shown inside the palette, the palette staying open.
+    (Ruled, not built: the notice is the one place for that line; the parity
+    plan's decision 13.)
   - A notification's tap for the item or the stream that already stands under
     a detail or a pane: whether it should bring that item to the front. One
     unit case states what happens today, which is nothing.
@@ -6145,7 +6225,7 @@ the fix slice and the fix wave parked by name), as the fix wave leaves it:
       flag`.
     - `the palette takes nothing for a settle time after its entries moved by
       arrival`, with what the palette lists: Back where the taker in front
-      refuses it.
+      refuses it. (Both built by the parity pass's Task 25.)
     - `an audit page that stops short of its head with no more is read as a
       break`.
     - `the audit's first verification paced under the device's request

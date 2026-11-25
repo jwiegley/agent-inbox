@@ -1424,13 +1424,15 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // The list's stillness is told where a pointer is seen over the list, moving or coming down, and over which row.
     expect(text).toMatch(/const seen = \(event: PointerEvent\): void => \{\n\s+const id = event\.target instanceof Element \? event\.target\.closest\("li\[data-item\]"\)\?\.getAttribute\("data-item"\) \?\? null : null;\n\s+writes\.still\.pointer\(id, event\.clientX, event\.clientY\);/);
     expect(text).toMatch(/hold\(true, "touch"\);\n\s+seen\(event\);/);
-    // Chat opens the chat hera names and pushes its item; a refusal's line is the stream's passing line.
-    expect(text).toContain("const opened = await session.flow.openChat(item);");
-    expect(text).toContain('if (opened.type === "refused") return session.line.set(opened.line);');
-    expect(text).toContain('push({ name: "item", tag }, { v: 1, item_id: opened.chatId });');
+    // Chat opens the chat hera names and pushes its item. hera is asked by the one opener of a chat asked from a list (W7's Task 25; openChatFromList, held by
+    // openChat.test.ts), as the stream's, on the item as its row was drawn: it says a refusal's line and that of a path that cannot be had on the stream's passing
+    // line, and the screen asks hera for no chat and no tag itself.
+    expect(text).toContain('const opened = await openChatFromList(session, { item, sessionId: null, from: "stream" });');
+    expect(text.match(/openChatFromList\(/g)).toHaveLength(1);
+    expect(text).not.toMatch(/flow\.openChat\(|fleet\.openChat\(|startChat\(|tagOf\(/);
     // The chat's screen is pushed only where the page still stands where the press was made (stillWhere, held by screen.test.ts): the screen notes where it stands at each drawing, and that it has gone.
     expect(text).toContain("const item = writes.item(itemId), began = shownTag;");
-    expect(text).toContain('if (stillWhere(began, standing.current)) push({ name: "item", tag }, { v: 1, item_id: opened.chatId });');
+    expect(text).toContain('if (opened.chatId !== null && stillWhere(began, standing.current)) push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });');
     expect(text).toMatch(/standing\.current = \{ tag: shownTag \};\n\s+useEffect\(\(\) => \(\) => \{\n\s+standing\.current = null;\n\s+\}, \[\]\);/);
     // Open pane pushes the item's screen with the session's id and the word of its view; Copy id copies the id.
     expect(text).toContain('push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });');

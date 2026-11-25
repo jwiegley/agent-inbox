@@ -16,10 +16,11 @@
 // the item it asks about only until it is answered, the root is covered or
 // the session purges.
 import type { KeyAction } from "../app/keyMap";
+import { openChatFromList } from "../app/openChat";
+import type { ChatAsker } from "../app/openChat";
 import type { Route } from "../app/routes";
 import type { InboxSession } from "../app/session";
 import { BottomStill } from "../chat/still";
-import type { AnswerFlow } from "../item/answerFlow";
 import * as L from "../lines";
 import { Cell } from "../observe";
 import type { KeyHolder } from "../side/keys";
@@ -502,14 +503,14 @@ export class UndoAsked<O> {
 // pushes the chat's screen (S5.4, S6.9; C3.3): an answered question cannot
 // be unanswered, so the history offers Chat, to send a correction.
 //
-// hera is asked through the flow, which reads a failed call in its one
-// place. A refusal's line goes to the session's passing line, the page's
-// notice, as it stands, and nothing else is asked. Chat opened on the item
-// is a correction of John's answer to it, which the session is told (S5.6).
-// A chat whose path cannot be had puts the line the session gives for it
-// there too (`tagOf`).
+// hera is asked by the one opener of a chat asked from a list
+// (openChatFromList of app/openChat.ts), as the History's: it asks through
+// the flow, says a refusal's line and the line of a chat whose path cannot
+// be had on the session's passing line, the page's notice, and tells the
+// session that Chat opened on the item is a correction of John's answer to
+// it (S5.6).
 //
-// Each of the two waits may last seconds. Only with both behind it is it
+// Each of its two waits may last seconds. Only with both behind it is it
 // judged whether the chat is still pushed: while the History is still in
 // front (`inFront`, the screen's to say, false once it has gone), so that a
 // chat asked on the History never comes over a root or an item John has
@@ -518,15 +519,10 @@ export class UndoAsked<O> {
 // read Positron text after the purge. The chat is then pushed at its own
 // tag's path with its id and nothing else, as a chat that was not held: no
 // held Chat's return stands over it.
-export async function openHistoryChat(session: Pick<InboxSession, "line" | "shows" | "heldChatPushed" | "chatOpenedOn" | "tagOf"> & { flow: Pick<AnswerFlow, "openChat"> },
-  item: Item, inFront: () => boolean, push: (to: Route, state: JsonValue) => void): Promise<void> {
-  const opened = await session.flow.openChat(item);
-  if (opened.type === "refused") return session.line.set(opened.line);
-  void session.chatOpenedOn(item.id);
-  const found = await session.tagOf(opened.chatId);
-  if (found.tag === null) return session.line.set(found.line);
-  const tag = found.tag;
-  if (!inFront() || !session.shows.get()) return;
+export async function openHistoryChat(session: ChatAsker & Pick<InboxSession, "shows" | "heldChatPushed">, item: Item, inFront: () => boolean,
+  push: (to: Route, state: JsonValue) => void): Promise<void> {
+  const opened = await openChatFromList(session, { item, sessionId: null, from: "history" });
+  if (opened.chatId === null || !inFront() || !session.shows.get()) return;
   session.heldChatPushed.set(null);
-  push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
+  push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });
 }

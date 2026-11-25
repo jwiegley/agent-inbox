@@ -16,9 +16,10 @@
 // going to the hand of what the list already does (fleetKey), and a side
 // screen pushed over another, a session's detail, a steward's, a topic or
 // the pane, holds its own in one column and shares them with the list beside
-// it from 700 (frontOf's fourth argument, sideKey). The inspector's key is
-// no screen's: the listener takes it itself (inspectorKey). The History's
-// list takes the keys of the History's route (frontOf's fifth argument),
+// it from 700 (frontOf's fourth argument, sideKey); the pane among them is
+// in front under the key map's own name for it. The inspector's key is no
+// screen's: the listener takes it itself (inspectorKey). The History's list
+// takes the keys of the History's route (frontOf's fifth argument),
 // each effect of a key going to the hand of what the list already does
 // (historyKey). Health and Settings have no key of their own but Z
 // (rootTaker), and the router review, pushed over Health, takes Escape as
@@ -28,7 +29,8 @@
 // the three lists itself (appKey), hands the key map's sheet and the palette
 // their own keys while one of them stands over the app, and leaves every key
 // to a modal dialog that no taker speaks for. An action takes effect in one
-// place, for a key and for the palette alike (actOn).
+// place, for a key and for the palette alike (actOn), and the palette lists
+// Back only where it goes somewhere from where the page stands (backGoes).
 //
 // And what a screen decided in a line of its own, which no test could run
 // (W7's Task 16), each as the screen had it: what an item's screen hands its
@@ -42,6 +44,7 @@ import { SCROLL_REGION, keyAction } from "../core/app/keyMap";
 import type { KeyAction, KeyContext, KeyPress } from "../core/app/keyMap";
 import type { AppSheet } from "../core/app/over";
 import type { Layout } from "../core/app/layout";
+import { pushedOver } from "../core/app/routes";
 import type { HistoryState, Route } from "../core/app/routes";
 import { MOST_IN_A_BATCH, canBatch } from "../core/history/noticeActions";
 import type { HistoryKeyEffect } from "../core/history/screen";
@@ -294,8 +297,9 @@ function besideASideScreen(list: KeyTaker | null, top: KeyTaker): KeyTaker {
 //    Fleet's list on the Fleet's route, which says itself where C, P and
 //    Escape go, and on any other route the list beside the side screen with
 //    that screen (besideASideScreen). Each is in front under the key map's
-//    name for the Fleet, so that no key that answers an item is made while a
-//    side screen covers it.
+//    name for the Fleet, and the pane under the map's name for a pane,
+//    wherever it was opened from (W7's Task 25), so that no key that answers
+//    an item is made while a side screen covers it.
 // 3. Else, on the Fleet's route, the Fleet's list: also under a side screen
 //    whose taker does not stand, as in the moment before it is drawn, so
 //    that Escape still goes back from it.
@@ -316,15 +320,17 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
   const historyList = route === "history" ? roots?.history ?? null : null;
   if (side !== undefined) {
     const ofTheFleet = (taker: KeyTaker | null): KeyFronted | null => (taker === null ? null : { screen: "fleet", taker });
-    if (side.top !== null && side.top.sheetOpen()) return ofTheFleet(side.top);
+    // What the side screen on top is read as: a pane under its own name, and a session's detail, a steward's and a topic under the Fleet's.
+    const ofTheSide = (taker: KeyTaker | null): KeyFronted | null => (taker === null ? null : { screen: side.screen?.type === "pane" ? "pane" : "fleet", taker });
+    if (side.top !== null && side.top.sheetOpen()) return ofTheSide(side.top);
     // An item's or a chat's own open sheet is in front as it was: the rule below answers for it.
     const itemsOwn = route === "item" && detail !== null && detail.sheetOpen();
     if (!itemsOwn) {
       const beside = route === "fleet" ? side.fleet : route === "stream" || route === "item" ? list : historyList;
       if (beside !== null && beside.sheetOpen()) return { screen: route === "fleet" ? "fleet" : route === "history" ? "history" : "stream", taker: beside };
       if (side.screen !== null && side.top !== null) {
-        if (side.layout === "one") return ofTheFleet(side.top);
-        return ofTheFleet(route === "fleet" ? side.fleet : besideASideScreen(beside, side.top));
+        if (side.layout === "one") return ofTheSide(side.top);
+        return ofTheSide(route === "fleet" ? side.fleet : besideASideScreen(beside, side.top));
       }
       if (route === "fleet") return ofTheFleet(side.fleet);
     }
@@ -345,14 +351,30 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
 // press, and what turns the switch.
 export interface InspectorSwitch { offered: () => boolean; toggle: () => void }
 
-// The inspector's key, I, made where the key map makes it. It is the page's
-// and no screen's: where the inspector is offered its switch is turned and
-// the key is kept from the browser; elsewhere nothing is turned, and the key
-// is the browser's.
+// The inspector's key, I, made where the key map makes it: on the stream,
+// on an item, beside a chat while no field has the focus, on the Fleet and
+// beside a pane. It is the page's and no screen's: where the inspector is
+// offered its switch is turned and the key is kept from the browser;
+// elsewhere nothing is turned, and the key is the browser's.
 export function inspectorKey(inspector: InspectorSwitch): boolean {
   if (!inspector.offered()) return false;
   inspector.toggle();
   return true;
+}
+
+// Whether Back goes somewhere from where the page stands, on the route named
+// `route` with the entry in front holding `entry` (as cleanHistoryState gave
+// it): from an item's route always, whose every screen, an item's, a chat's
+// and one pushed over either, has a way back (itemKey, chatKey, sideKey);
+// and from a screen pushed over another on any other route (pushedOver of
+// core/app/routes.ts), a session's detail, a steward's, a topic or a pane
+// over the Fleet's list, and the router review over Health. From a root it
+// goes nowhere: Escape is not the stream's, the Fleet's list's, the
+// History's, Health's or Settings' to take (W5's fix wave, X15). The palette
+// lists Back by this (offeredOn of core/app/palette.ts), so that it offers
+// no entry that would do nothing.
+export function backGoes(route: string, entry: HistoryState): boolean {
+  return route === "item" || pushedOver(entry);
 }
 
 // The names of the two search fields, as their screens draw them: the Fleet's and the History's.

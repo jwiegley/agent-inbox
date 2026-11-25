@@ -103,10 +103,13 @@ describe("the plan's own cases", () => {
 
 // The chat a row or a detail of the fleet opens (S7.8, S11; the pre-flight's
 // ruling E21): one function for the list's key and for a detail's button.
-// hera is asked through the fleet's model; a line goes to the page's notice,
-// which is the session's passing line; and the chat's screen is pushed only
-// once every wait is behind it, while what was on top when it was asked is
-// still on top and the page may show text.
+// hera is asked by the one opener of a chat asked from a list (W7's Task
+// 25), whose own test holds what it asks and the lines it says, a target
+// with no session, hera's refusal and a path that cannot be had among them
+// (test/core/app/openChat.test.ts, everyListOpensAChatByTheOneOpener). What
+// is the Fleet's own stands here: the chat's screen is pushed only once
+// every wait is behind it, while what was on top when it was asked is still
+// on top and the page may show text.
 describe("the chat a screen of the fleet opens: the plan's own cases", () => {
   const CHAT = "chat:" + IDS.andoria, TAG = "0123456789abcdef";
 
@@ -114,14 +117,16 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
   // every session hera is asked for; a tag for every chat, unless `tag` says
   // otherwise; and what was set on the line, pushed and asked, noted.
   async function fixture(given: { tag?: (chatId: string) => Promise<TagFound> } = {}) {
-    const { f, model } = await fleetFixture();
+    const { f, model, flow } = await fleetFixture();
     scriptFleet(f);
     f.on("POST", "/v1/chats", { status: 200, json: { chat_id: CHAT, created: true } });
     await model.show({ type: "fleet" });
     const pushed: [Route, JsonValue][] = [], tagsAsked: string[] = [];
     const session = {
-      fleet: model, line: new Cell<string | null>(null), shows: new Cell<boolean>(true),
+      flow, fleet: model, line: new Cell<string | null>(null), shows: new Cell<boolean>(true),
       heldChatPushed: new Cell<HeldChatReturn | null>({ itemId: "qna:2b3b5c56de32", chatId: "chat:1" }),
+      // No item is named on the Fleet: a Chat opened there corrects nothing.
+      chatOpenedOn: (): Promise<void> => Promise.reject(new Error("the Fleet's chat names no item")),
       tagOf: (chatId: string): Promise<TagFound> => {
         tagsAsked.push(chatId);
         return given.tag === undefined ? Promise.resolve({ tag: TAG, line: null }) : given.tag(chatId);
@@ -140,32 +145,6 @@ describe("the chat a screen of the fleet opens: the plan's own cases", () => {
     expect(s.tagsAsked).toEqual([CHAT]);
     // The chat was opened unheld: no held Chat's return stands over it.
     expect([s.session.heldChatPushed.get(), s.session.line.get(), s.chats()]).toEqual([null, null, 1]);
-  });
-
-  it("aTargetWithNoSessionSaysSoOnThePagesNoticeAndAsksNothing", async () => {
-    const s = await fixture();
-    const none: FleetKeyTarget = { chatSession: null, positron: false, pane: null };
-    await openFleetChat(s.session, none, () => "list", s.push);
-    expect([s.session.line.get(), s.pushed, s.chats(), s.tagsAsked]).toEqual(["Chat with this session in the pane for now.", [], 0, []]);
-    // What a held Chat's return was is left as it stood: nothing was pushed.
-    expect(s.session.heldChatPushed.get()).toEqual({ itemId: "qna:2b3b5c56de32", chatId: "chat:1" });
-  });
-
-  it("aRefusedOpeningsLineIsHerasAsItStandsAndNothingIsPushed", async () => {
-    const s = await fixture();
-    s.f.on("POST", "/v1/chats", { status: 503, json: { error: { code: "restarting", reason: "hera is restarting.", retry_after_s: null, details: null } } });
-    await openFleetChat(s.session, s.target, () => "list", s.push);
-    expect([s.session.line.get(), s.pushed, s.tagsAsked]).toEqual(["hera is restarting.", [], []]);
-  });
-
-  // The line is the session's own for a path it could not have (`tagOf`): that the item opens when hera answers, or
-  // hera's own for a read it refused for its rate. Either is said as it stands, and nothing is pushed.
-  it("aChatWhosePathCannotBeHadSaysTheLineItIsGivenAndPushesNothing", async () => {
-    for (const line of ["Offline: that item opens when hera answers.", "Too many requests: wait 1 s."]) {
-      const s = await fixture({ tag: () => Promise.resolve({ tag: null, line }) });
-      await openFleetChat(s.session, s.target, () => "list", s.push);
-      expect([s.session.line.get(), s.pushed]).toEqual([line, []]);
-    }
   });
 
   // S11: a chat asked beside one screen never comes over another that John has opened meanwhile, nor once the Fleet's screen has gone.

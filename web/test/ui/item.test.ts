@@ -650,20 +650,31 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text).toContain("const held = await current.chatAboutThis();");
     expect(text).not.toMatch(/\.heldChat\(/);
     // Every chat the screen asks hera for is pushed by its one hand, whose push is core's to allow and to word (chatPush, held by canAct.test.ts): the state it gives,
-    // of the item this screen shows then, with the session told of the held Chat whose Undo comes back here, and of the Chat opened on the item.
+    // of the item this screen shows then, with the session told of the held Chat whose Undo comes back here.
     expect(text.match(/\.push\(\{ name: "item"/g)).toHaveLength(1);
-    expect(text).toContain("const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });\n"
+    expect(text).toContain("const pushChat = (itemId: string, chatId: string, chatTag: string, held: boolean): void => {\n"
+      + "    const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });\n"
       + "    if (push === null) return;\n    session.heldChatPushed.set(push.pushed);\n    page.current.push({ name: \"item\", tag: chatTag }, push.state);");
     expect(text).toContain("const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);");
-    expect(text).toContain("void session.chatOpenedOn(itemId);");
     expect(text.match(/heldChatPushed/g)).toHaveLength(1);
-    // The three ways to a chat: Chat that types nothing, a held Chat (Chat about this, and a No, then chat that hera holds), and the menu's Chat with the session.
-    expect(text).toContain("await showChat(item.id, opened.chatId, false);");
-    expect(text).toContain("if (held !== null && held.chatId !== null) await showChat(screen.item.id, held.chatId, true);");
-    expect(text).toContain("if (stillOpen && ended === \"sent\" && open.text.chatId !== null) await showChat(open.itemId, open.text.chatId, true);");
-    expect(text).toContain("const opened = await session.startChat(asking);\n    if (opened.chatId !== null) return showChat(item.id, opened.chatId, false);\n    if (opened.line !== null) session.line.set(opened.line);");
+    // The three ways to a chat. Chat that types nothing and the menu's Chat with the session ask by the one opener of a chat asked from a list (W7's Task 25;
+    // openChatFromList, held by openChat.test.ts), as the item's, with the session named for the second: it says the line where no chat comes, tells the session
+    // of the Chat opened on the item and has the tag, and the chat is pushed unheld. The screen asks hera for no chat itself.
+    expect(text).toContain("const opened = await openChatFromList(session, { item, sessionId, from: \"item\" });\n    if (opened.chatId !== null) pushChat(item.id, opened.chatId, opened.tag, false);");
+    expect(text.match(/openChatFromList\(/g)).toHaveLength(1);
+    expect(text).not.toMatch(/flow\.openChat\(|fleet\.openChat\(|startChat\(/);
+    expect(text).toContain("void during(() => openChat(screen.item, null));");
+    expect(text).toContain("const asking = paneSession(item);\n    if (asking !== null) await openChat(item, asking);");
     expect(text).toContain("case \"chat\": return void (screen === null ? undefined : during(() => chatWithSession(screen.item)));");
-    expect(text.match(/showChat\(/g)).toHaveLength(4);
+    // A held Chat (Chat about this, and a No, then chat that hera holds) is the model's and the sheet's: its chat is pushed held, with the session told of the Chat
+    // opened on the item and the tag had of the session, once, here.
+    expect(text).toContain("const showHeldChat = async (itemId: string, chatId: string): Promise<void> => {\n    void session.chatOpenedOn(itemId);\n"
+      + "    const found = await session.tagOf(chatId);\n    if (found.tag === null) return session.line.set(found.line);\n    pushChat(itemId, chatId, found.tag, true);");
+    expect([text.match(/chatOpenedOn\(/g), text.match(/tagOf\(/g), text.match(/pushChat\(/g)].map((found) => found?.length)).toEqual([1, 1, 2]);
+    expect(text).toContain("if (held !== null && held.chatId !== null) await showHeldChat(screen.item.id, held.chatId);");
+    expect(text).toContain("if (stillOpen && ended === \"sent\" && open.text.chatId !== null) await showHeldChat(open.itemId, open.text.chatId);");
+    expect(text.match(/showHeldChat\(/g)).toHaveLength(2);
+    expect(text).not.toMatch(/showChat\(/);
     // The item's own panel is never collapsed.
     expect(text).toContain("busy={holds} collapsed={null} actions={actions} />");
     expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);

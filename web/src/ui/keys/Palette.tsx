@@ -22,7 +22,9 @@
 //   memory, is sent nowhere, and goes when the palette closes;
 // - the highlight (PaletteHighlight of core/app/palette.ts), the entry
 //   Return takes, held by its id and told of each drawing in the drawing,
-//   so that the fleet's arrival never moves Return to another entry;
+//   with the page's clock, so that the fleet's arrival never moves Return to
+//   another entry, and so that for a settle time after an arrival moved what
+//   is listed nothing is taken, by Return or by a click (`takes`);
 // - its taker, by which the page's one key listener moves the highlight for
 //   the down arrow and the up arrow in the field (ui/keys.ts): this file
 //   hears no key itself. Return in the field is its form's submit;
@@ -133,6 +135,8 @@ export interface PaletteProps {
   session: InboxSession;
   // The screen in front under the key map's name for it, whose keys' actions the palette lists; null where no screen takes keys.
   screen: KeyContext["screen"] | null;
+  // Whether Back goes somewhere from where the page stands (backGoes of ui/keys.ts): the palette lists Back only then.
+  backGoes: boolean;
   // The control that opened the palette, which takes the focus back; null for a palette a key opened.
   opener: HTMLElement | null;
   // The page's clock, in milliseconds since 1970.
@@ -147,7 +151,7 @@ export interface PaletteProps {
   onClose: () => void;
 }
 
-export function Palette({ session, screen, opener, now, timeZone, keys, onChoose, onClose }: PaletteProps): VNode {
+export function Palette({ session, screen, backGoes, opener, now, timeZone, keys, onChoose, onClose }: PaletteProps): VNode {
   // The text in the field: the open palette's own, and nowhere else.
   const text = useSignal("");
   // The entry Return takes, for as long as this palette is open.
@@ -165,12 +169,14 @@ export function Palette({ session, screen, opener, now, timeZone, keys, onChoose
   // found is kept from one drawing to the next.
   const fleet = signalOf(session.fleet.state).value;
   void signalOf(session.stream.view).value;
-  const found = paletteFound({ query: text.value, screen, snapshot: fleet.snapshot, rows: session.stream.rows, local: signalOf(session.local).value, nowMs: now(), timeZone });
+  const drawnAt = now();
+  const found = paletteFound({ query: text.value, screen, backGoes, snapshot: fleet.snapshot, rows: session.stream.rows, local: signalOf(session.local).value, nowMs: drawnAt, timeZone });
   const ids = found.map((entry) => entry.id);
-  // The highlight is told of the drawing in the drawing itself: a new text
-  // highlights the first found, and the same text keeps the entry that was
-  // highlighted wherever the fleet's arrival has moved it.
-  highlight.found(ids, text.value);
+  // The highlight is told of the drawing in the drawing itself, and when it
+  // was: a new text highlights the first found, and the same text keeps the
+  // entry that was highlighted wherever the fleet's arrival has moved it,
+  // and begins the settle time in which nothing is taken.
+  highlight.found(ids, text.value, drawnAt);
   // How many times an arrow has moved the highlight: each move draws the palette again.
   const arrows = moved.value;
   const drawn = paletteScreen(found, highlight.entry(ids), fleet.line);
@@ -197,8 +203,12 @@ export function Palette({ session, screen, opener, now, timeZone, keys, onChoose
     if (arrows > 0) document.querySelector('[data-testid="palette-entry"][data-highlighted="true"]')?.scrollIntoView({ block: "nearest" });
   }, [arrows]);
 
-  // An entry is taken by its id, among what this drawing found: what taking it does goes to the root.
+  // An entry is taken by its id, among what this drawing found: what taking
+  // it does goes to the root. Nothing is taken for a settle time after an
+  // arrival moved what is listed, the clock read at the press: a Return or
+  // a click made for what stood there a moment ago takes nothing.
   const take = (id: string | null): void => {
+    if (!highlight.takes(now())) return;
     const entry = found.find((one) => one.id === id);
     if (entry !== undefined) onChoose(entry.target);
   };

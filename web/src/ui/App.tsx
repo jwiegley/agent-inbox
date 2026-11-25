@@ -92,7 +92,7 @@ import { ReviewScreen } from "./health/ReviewScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { Strip } from "./item/Strip";
-import { actOn, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker, rootTaker, saidUnder, sheetStands, undoTaker } from "./keys";
+import { actOn, backGoes, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker, rootTaker, saidUnder, sheetStands, undoTaker } from "./keys";
 import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker, SaidUnder } from "./keys";
 import { KeyMapSheet } from "./keys/KeyMapSheet";
 import { Palette } from "./keys/Palette";
@@ -712,8 +712,8 @@ export function App({ app, theme, notices, screen, now, timeZone }: AppProps) {
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {standing?.sheet === "keys" && <KeyMapSheet opener={standing.opener} onClose={() => void over?.shut()} />}
       {standing?.sheet === "palette" && session !== null && (
-        <Palette session={session} screen={inFrontNow()?.screen ?? null} opener={standing.opener} now={now} timeZone={timeZone} keys={paletteKeys}
-          onChoose={(target) => void over?.choose(target)} onClose={() => void over?.shut()} />
+        <Palette session={session} screen={inFrontNow()?.screen ?? null} backGoes={backGoes(route.value.name, entry.value)} opener={standing.opener} now={now} timeZone={timeZone}
+          keys={paletteKeys} onChoose={(target) => void over?.choose(target)} onClose={() => void over?.shut()} />
       )}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}
       <div class="cover" data-testid="cover" aria-hidden="true">

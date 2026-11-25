@@ -66,6 +66,7 @@ import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
 import type { Layout } from "../../core/app/layout";
+import { openChatFromList } from "../../core/app/openChat";
 import type { Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
 import { paneSession } from "../../core/item/canAct";
@@ -461,20 +462,18 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   };
 
   // Chat, where it types nothing (S6.9): hera opens the chat, and the chat's
-  // item is pushed. A refusal's line is this screen's to show, for 2 s, and
-  // so is the line of a chat whose path cannot be had while hera is not heard.
-  // Each of the two may wait on hera for seconds: the chat's screen is pushed
-  // only where the page still stands where the press was made, and never
-  // over an item John has opened meanwhile or a root he has gone to.
+  // item is pushed. hera is asked by the one opener of a chat asked from a
+  // list (openChatFromList of core/app/openChat.ts), as the stream's: a
+  // refusal's line is the session's passing line, shown for 2 s, and so is
+  // the line of a chat whose path cannot be had while hera is not heard.
+  // Each of its two waits may last seconds: the chat's screen is pushed only
+  // where the page still stands where the press was made, and never over an
+  // item John has opened meanwhile or a root he has gone to.
   const chat = async (itemId: string): Promise<void> => {
     const item = writes.item(itemId), began = shownTag;
     if (item === null) return;
-    const opened = await session.flow.openChat(item);
-    if (opened.type === "refused") return session.line.set(opened.line);
-    const found = await session.tagOf(opened.chatId);
-    if (found.tag === null) return session.line.set(found.line);
-    const tag = found.tag;
-    if (stillWhere(began, standing.current)) push({ name: "item", tag }, { v: 1, item_id: opened.chatId });
+    const opened = await openChatFromList(session, { item, sessionId: null, from: "stream" });
+    if (opened.chatId !== null && stillWhere(began, standing.current)) push({ name: "item", tag: opened.tag }, { v: 1, item_id: opened.chatId });
   };
 
   // Open pane: the pane of the session that asks the item, pushed over it.

@@ -32,17 +32,19 @@ import { POLL, POLL_TAG, POSITRON, STREAM, sample } from "../../support/session"
 const LA = "America/Los_Angeles";
 
 describe("the key help (the addendum, section 7)", () => {
-  it("eachGroupIsNamedByItsLineAndThePaneHasNone", () => {
+  // The pane's group stands last, under its own heading (W7's Task 25): the map knows the pane as a screen, so its group has rows.
+  it("eachGroupIsNamedByItsLineThePanesAmongThem", () => {
     expect([groupTitle("anywhere"), groupTitle("stream"), groupTitle("item"), groupTitle("chat"), groupTitle("fleet"), groupTitle("pane")])
       .toEqual(["Anywhere", "Stream", "Item", "Chat", "Fleet", "Pane"]);
-    expect(keyHelpScreen().map((group) => [group.group, group.title])).toEqual([["anywhere", "Anywhere"], ["stream", "Stream"], ["item", "Item"], ["chat", "Chat"], ["fleet", "Fleet"]]);
+    expect(keyHelpScreen().map((group) => [group.group, group.title])).toEqual([["anywhere", "Anywhere"], ["stream", "Stream"], ["item", "Item"], ["chat", "Chat"], ["fleet", "Fleet"],
+      ["pane", "Pane"]]);
   });
 
   // There is no second list to drift: the screen is the map's own help, row for row, each press as its cap and each action under its name.
   it("theScreenIsTheMapsOwnHelpRowForRow", () => {
     const help = keyHelp(), screen = keyHelpScreen();
     expect(screen.map((group) => group.rows.length)).toEqual(help.map((group) => group.rows.length));
-    expect(screen.map((group) => group.rows.length)).toEqual([11, 19, 23, 7, 9]);
+    expect(screen.map((group) => group.rows.length)).toEqual([11, 19, 23, 8, 9, 9]);
     for (const [at, group] of help.entries())
       for (const [place, row] of group.rows.entries())
         expect(screen[at]?.rows[place]?.caps, group.group + " " + String(place)).toEqual(row.presses.map((press) => L.keyCap(press.key, press)));
@@ -59,7 +61,9 @@ describe("the key help (the addendum, section 7)", () => {
     const groups = keyHelpScreen();
     const of = (group: string): [string[], string][] => (groups.find((one) => one.group === group)?.rows ?? []).map((row) => [row.caps, row.action]);
     expect(of("chat")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["C"], "Chat"], [["P"], "Pane"], [["E"], "Mark read or Done for now"],
-      [["\u2318Return"], "Send"], [["\u2318\u21E7Return"], "Send and next"]]);
+      [["\u2318Return"], "Send"], [["\u2318\u21E7Return"], "Send and next"], [["I"], "Inspector"]]);
+    expect(of("pane")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["K"], "Previous item"], [["\u2191"], "Previous item"], [["Return"], "Open"], [["O"], "Open"],
+      [["C"], "Chat"], [["P"], "Pane"], [["I"], "Inspector"]]);
     expect(of("item")).toContainEqual([["Return"], "Confirm"]);
     expect(of("item")).toContainEqual([["\u21E7Space"], "Page up"]);
     expect(of("stream")).toContainEqual([["Return"], "Open"]);
@@ -78,8 +82,9 @@ describe("the key help (the addendum, section 7)", () => {
   });
 });
 
-// What is shown, with `over` in the place of some of it: the fleet's sample, the stream's sample, on the stream's list.
-const shown = (over: Partial<PaletteShown> = {}): PaletteShown => ({ query: "", screen: "stream", snapshot: fleetFull(), rows: STREAM, local: NO_MARKS, nowMs: T0, timeZone: LA, ...over });
+// What is shown, with `over` in the place of some of it: the fleet's sample, the stream's sample, on the stream's list, a root, from which Back goes nowhere.
+const shown = (over: Partial<PaletteShown> = {}): PaletteShown => ({ query: "", screen: "stream", backGoes: false, snapshot: fleetFull(), rows: STREAM, local: NO_MARKS, nowMs: T0,
+  timeZone: LA, ...over });
 const idsOf = (entries: readonly PaletteEntry[], section: string): string[] => entries.filter((entry) => entry.section === section).map((entry) => entry.id);
 
 describe("what the palette finds (S11; section 8)", () => {
@@ -94,7 +99,7 @@ describe("what the palette finds (S11; section 8)", () => {
     expect(idsOf(found, "items")).toEqual(STREAM.map((item) => "item-" + item.id));
     // It is paletteEntries over those lists, and nothing of its own beside.
     expect(found).toEqual(paletteEntries({
-      query: "", offered: (action) => offeredOn("stream", action),
+      query: "", offered: (action) => offeredOn(action, "stream", false),
       conductors: [{ name: "director", sessionId: IDS.director }, { name: "nix-steward", sessionId: IDS.steward }],
       sessions: fleetFull().sessions.map((session) => ({ id: session.id, title: session.title, host: session.host })),
       items: found.filter((entry) => entry.section === "items").map((entry) => ({ id: entry.id.slice("item-".length), title: entry.title })),
@@ -115,12 +120,19 @@ describe("what the palette finds (S11; section 8)", () => {
   });
 
   it("theActionsAreThoseTheScreenInFrontOffersAndNoneWithNoScreenInFront", () => {
-    for (const screen of ["stream", "item", "chat", "fleet", "history", "health", "settings"] as const) {
-      const actions = paletteFound(shown({ screen })).filter((entry) => entry.section === "actions");
-      expect(actions.length, screen).toBeGreaterThan(0);
-      for (const entry of actions) expect(entry.target.type === "action" && offeredOn(screen, entry.target.action), screen + " " + entry.id).toBe(true);
+    for (const screen of ["stream", "item", "chat", "fleet", "pane", "history", "health", "settings"] as const) {
+      for (const backGoes of [false, true]) {
+        const actions = paletteFound(shown({ screen, backGoes })).filter((entry) => entry.section === "actions");
+        expect(actions.length, screen).toBeGreaterThan(0);
+        for (const entry of actions) expect(entry.target.type === "action" && offeredOn(entry.target.action, screen, backGoes), screen + " " + entry.id).toBe(true);
+        // Back is listed only where the page says it goes somewhere (W7's Task 25).
+        expect(actions.some((entry) => entry.id === "action-Back"), screen).toBe(backGoes);
+      }
     }
-    expect(idsOf(paletteFound(shown({ screen: "health" })), "actions")).toEqual(["action-Inbox", "action-Read", "action-Fleet", "action-Back", "action-Search", "action-Key map", "action-Undo"]);
+    // On Health's root, and under the router review pushed over it, from which Back goes.
+    expect(idsOf(paletteFound(shown({ screen: "health" })), "actions")).toEqual(["action-Inbox", "action-Read", "action-Fleet", "action-Search", "action-Key map", "action-Undo"]);
+    expect(idsOf(paletteFound(shown({ screen: "health", backGoes: true })), "actions"))
+      .toEqual(["action-Inbox", "action-Read", "action-Fleet", "action-Back", "action-Search", "action-Key map", "action-Undo"]);
     expect(idsOf(paletteFound(shown({ screen: "item" })), "actions")).toContain("action-Reply");
     expect(idsOf(paletteFound(shown({ screen: "stream" })), "actions")).not.toContain("action-Reply");
     const none = paletteFound(shown({ screen: null }));
@@ -144,7 +156,8 @@ describe("what the palette finds (S11; section 8)", () => {
 });
 
 describe("the palette as one value (section 8)", () => {
-  const found = paletteFound(shown({ screen: "health" }));
+  // On Health under the router review, from which Back goes: seven actions.
+  const found = paletteFound(shown({ screen: "health", backGoes: true }));
 
   it("theSectionsStandInTheirOrderEachUnderItsLineAndOneWithNoEntryIsLeftOut", () => {
     const screen = paletteScreen(found, null, null);
@@ -189,13 +202,15 @@ describe("what taking an entry of the palette comes to (ruling F14)", () => {
   // chat for every session hera is asked for and a tag for every id, unless
   // `tag` says otherwise; and what was done, pushed and asked, noted.
   async function fixture(given: { tag?: (id: string) => Promise<TagFound> } = {}) {
-    const { f, model } = await fleetFixture();
+    const { f, model, flow } = await fleetFixture();
     scriptFleet(f);
     f.on("POST", "/v1/chats", { status: 200, json: { chat_id: CHAT, created: true } });
     await model.show({ type: "fleet" });
     const pushed: [Route, JsonValue][] = [], tagsAsked: string[] = [], done: KeyAction[] = [];
     const session = {
-      fleet: model, line: new Cell<string | null>(null), shows: new Cell<boolean>(true), heldChatPushed: new Cell<HeldChatReturn | null>(null),
+      flow, fleet: model, line: new Cell<string | null>(null), shows: new Cell<boolean>(true), heldChatPushed: new Cell<HeldChatReturn | null>(null),
+      // A conductor's chat names no item: it corrects nothing.
+      chatOpenedOn: (): Promise<void> => Promise.reject(new Error("the palette's chat names no item")),
       tagOf: (id: string): Promise<TagFound> => {
         tagsAsked.push(id);
         return given.tag === undefined ? Promise.resolve({ tag: TAG, line: null }) : given.tag(id);

@@ -13,7 +13,9 @@
 // draws no pane that the detail already shows, and keeps the arrows for its
 // pane's box while that box has the focus. A phone has neither the inspector
 // nor a sort, which this file's last test holds in the phone projects, where
-// it is the only one that runs.
+// it is the only one that runs. And, since W7's Task 25, I beside a chat,
+// which turns the inspector's switch while no field has the focus and is a
+// letter in the composer.
 //
 // The native row's Cmd-3 is G then F, a later plan's: `nav-fleet` stands for
 // it here. Its "Fleet in a window of its own" is a second tab, which
@@ -21,8 +23,8 @@
 //
 // The run has one fleet, which the four projects use one after another.
 // Nothing here types into a pane or sets the fleet. What stays standing is
-// the chat of dev-prose, which row 16, the inspector's test and the test of
-// C open, or open again, and write nothing into; the chat of
+// the chat of dev-prose, which row 16, the inspector's two tests and the
+// test of C open, or open again, and write nothing into; the chat of
 // conductor-dev-ops, which the test of C opens as row 13 of fleet.spec.ts
 // does; and dev-menu's open menu.
 import type { Locator, Page, TestInfo } from "@playwright/test";
@@ -515,6 +517,53 @@ test("theInspectorFollowsTheSelectedItem", async ({ page }, info) => {
   // took it back, each the hand-over's wait after the tab let the pane go (PANE_HANDOVER_MS of
   // src/core/side/paneLease.ts). hera served every read: none met its second for a device's captures.
   expect(panes.statuses.filter((status) => status !== SERVED), "the reads of a pane that hera did not serve").toEqual([]);
+});
+
+// W7's Task 25: beside a chat the inspector is offered as beside an item,
+// with its button in the chat's bar, and its key, I, turns the same switch
+// while no field has the focus. In the composer the letter is text. The
+// chat is dev-prose's, which the Fleet's Chat opens or opens again; nothing
+// is sent, and what was typed into the composer is taken out again.
+test("iOpensTheInspectorBesideAChat", async ({ page }, info) => {
+  test.skip(isPhone(info), DESKTOP_ONLY);
+  test.setTimeout(ROW16_MS);
+  await openFleet(page);
+  const app = page.getByTestId("app"), inspector = page.getByTestId("inspector"), toggle = page.getByTestId("chat-bar").getByTestId("inspector-toggle");
+  await expect(app).toHaveAttribute("data-layout", "three");
+  const prose = await openSession(page, PROSE);
+  await page.getByTestId("detail-chat").click();
+  const chat = page.getByTestId("chat"), composer = page.getByTestId("composer");
+  await expect(chat).toHaveAttribute("data-item", "chat:" + prose, { timeout: WRITE_WAIT_MS });
+  // The switch is off at first, and no field has the focus.
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(inspector).toHaveCount(0);
+  await expect(composer).toBeVisible();
+  await expect(composer).not.toBeFocused();
+
+  // I: the inspector, beside the chat, and the bar's button says so.
+  await page.keyboard.press("i");
+  await expect(inspector).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(app).toHaveAttribute("data-inspector", "true");
+
+  // In the composer the letter is typed, and the switch stands as it was. What was typed is taken out again: no draft is left.
+  await composer.click();
+  await expect(composer).toBeFocused();
+  await page.keyboard.press("i");
+  await expect(composer).toHaveValue("i");
+  await expect(inspector).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await composer.fill("");
+  await expect(composer).toHaveValue("");
+
+  // Escape leaves the composer, and I, with no field focused, hides the inspector again; the chat stands.
+  await page.keyboard.press("Escape");
+  await expect(composer).not.toBeFocused();
+  await page.keyboard.press("i");
+  await expect(inspector).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(app).not.toHaveAttribute("data-inspector", "true");
+  await expect(chat).toHaveAttribute("data-item", "chat:" + prose);
 });
 
 test("theArrowsStayInTheInspectorsPaneWhileItsBoxHasTheFocus", async ({ page, browserName }, info) => {

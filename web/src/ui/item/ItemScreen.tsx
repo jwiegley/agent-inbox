@@ -54,9 +54,11 @@
 //   memory. What a sheet holds and what its Send does is core's too
 //   (item/sheets.ts); the screen opens the one that Reply and Chat name
 //   (item/escapeAction.ts), closes it once its write is taken, and opens the
-//   chat hera names for a No, then chat it holds. Every chat this screen
-//   asks hera for, by Chat, held or not, and by the menu's Chat with the
-//   session, is pushed over the item by one hand (showChat), whose push is
+//   chat hera names for a No, then chat it holds. A chat asked for with
+//   nothing typed, by Chat and by the menu's Chat with the session, is asked
+//   by the one opener of every list (openChatFromList of
+//   core/app/openChat.ts). Every chat this screen asks hera for, held or
+//   not, is pushed over the item by one hand (pushChat), whose push is
 //   core's to allow and to word (chatPush of item/escapeAction.ts): only
 //   while this screen still shows the item the press was made on, with the
 //   word that an item's screen lies beneath, and with the session told of
@@ -96,6 +98,7 @@ import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import type { KeyAction } from "../../core/app/keyMap";
+import { openChatFromList } from "../../core/app/openChat";
 import type { HistoryState, Route } from "../../core/app/routes";
 import { linkLine } from "../../core/app/session";
 import type { InboxSession } from "../../core/app/session";
@@ -385,24 +388,31 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // session has taken its place.
   const showing = (): string | null => (page.current.session === session ? model.value?.view.get().id ?? null : null);
   // The chat `chatId`, which hera opened or holds for the item `itemId`, by
-  // a held Chat (`held`) or not, is pushed at its own tag's path, over the
-  // item. The entry beneath it is this item's own, which follows the pass:
-  // so the chat's Back, its Next, its Done for now and a held Chat's Undo
-  // come back to the item the chat was opened from, and not to the one the
-  // pass began at. Chat was opened on the item, which the session is told
-  // (S5.6). A chat whose path cannot be had while hera is not heard says so,
-  // on the session's line, as a refusal does. hera has been waited for by
-  // then: whether the chat is still pushed, with what state, and what the
-  // session keeps of a held Chat, is core's to say (chatPush).
-  const showChat = async (itemId: string, chatId: string, held: boolean): Promise<void> => {
-    void session.chatOpenedOn(itemId);
-    const found = await session.tagOf(chatId);
-    if (found.tag === null) return session.line.set(found.line);
-    const chatTag = found.tag;
+  // a held Chat (`held`) or not, is pushed at its own tag's path, `chatTag`,
+  // over the item. The entry beneath it is this item's own, which follows
+  // the pass: so the chat's Back, its Next, its Done for now and a held
+  // Chat's Undo come back to the item the chat was opened from, and not to
+  // the one the pass began at. hera has been waited for by then: whether
+  // the chat is still pushed, with what state, and what the session keeps of
+  // a held Chat, is core's to say (chatPush).
+  const pushChat = (itemId: string, chatId: string, chatTag: string, held: boolean): void => {
     const push = chatPush({ itemId, chatId, held, shownId: showing(), covered: sideScreenOf(page.current.state) !== null, shows: session.shows.get() });
     if (push === null) return;
     session.heldChatPushed.set(push.pushed);
     page.current.push({ name: "item", tag: chatTag }, push.state);
+  };
+  // The chat `chatId` that a held Chat on the item `itemId` named, Chat
+  // about this or a No, then chat that hera holds: Chat was opened on the
+  // item, which the session is told (S5.6), and the chat is pushed at its
+  // tag. A chat whose path cannot be had while hera is not heard says so, on
+  // the session's line, as a refusal does. A chat asked for with nothing
+  // typed does not come here: the one opener of every list has told the
+  // session and has the tag (openChat below).
+  const showHeldChat = async (itemId: string, chatId: string): Promise<void> => {
+    void session.chatOpenedOn(itemId);
+    const found = await session.tagOf(chatId);
+    if (found.tag === null) return session.line.set(found.line);
+    pushChat(itemId, chatId, found.tag, true);
   };
   // What a text sheet's Send, or its Yes to hera's question, came to: a
   // sheet that has ended closes, where it is still the one open; the model is
@@ -417,7 +427,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     const stillOpen = over.isOpen(open);
     if (stillOpen) over.close();
     current?.sheetEnded(open.itemId, ended, open.text.chatId);
-    if (stillOpen && ended === "sent" && open.text.chatId !== null) await showChat(open.itemId, open.text.chatId, true);
+    if (stillOpen && ended === "sent" && open.text.chatId !== null) await showHeldChat(open.itemId, open.text.chatId);
   };
   // The letter sheet's Send, which is the model's answer on the version on
   // screen: once the flow has taken it the sheet closes, and the model goes
@@ -569,21 +579,23 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     }
   };
 
-  // Chat where it types nothing (S6.9): hera opens the chat, and it is pushed.
-  const openChat = async (item: Item): Promise<void> => {
-    const opened = await session.flow.openChat(item);
-    if (opened.type === "refused") return session.line.set(opened.line);
-    await showChat(item.id, opened.chatId, false);
+  // Chat where it types nothing (S6.9): hera opens the chat, and it is
+  // pushed. hera is asked by the one opener of a chat asked from a list
+  // (openChatFromList of core/app/openChat.ts), as the item's: the item's
+  // own chat with no session named (C3.3), and the chat of the session
+  // `sessionId` where one is (C3.4). No chat comes with the line said on the
+  // session's line; the chat that comes was opened on the item, which that
+  // opener has told the session, and is pushed unheld.
+  const openChat = async (item: Item, sessionId: string | null): Promise<void> => {
+    const opened = await openChatFromList(session, { item, sessionId, from: "item" });
+    if (opened.chatId !== null) pushChat(item.id, opened.chatId, opened.tag, false);
   };
   // The menu's Chat with the session (S7.8; C3.4): hera opens the chat of
   // the session that asks the item, or makes it, with nothing typed and
-  // nothing held, and it is pushed. No chat comes with the line to show.
+  // nothing held, and it is pushed.
   const chatWithSession = async (item: Item): Promise<void> => {
     const asking = paneSession(item);
-    if (asking === null) return;
-    const opened = await session.startChat(asking);
-    if (opened.chatId !== null) return showChat(item.id, opened.chatId, false);
-    if (opened.line !== null) session.line.set(opened.line);
+    if (asking !== null) await openChat(item, asking);
   };
   // The bar's Chat, as escapeAction decides it: the session's chat, opened
   // with nothing typed; or Chat about this, the model's held Chat on the
@@ -598,12 +610,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         return;
       case "openChat":
       case "ownChat":
-        void during(() => openChat(screen.item));
+        void during(() => openChat(screen.item, null));
         return;
       case "heldChat":
         void during(async () => {
           const held = await current.chatAboutThis();
-          if (held !== null && held.chatId !== null) await showChat(screen.item.id, held.chatId, true);
+          if (held !== null && held.chatId !== null) await showHeldChat(screen.item.id, held.chatId);
         });
         return;
       default:
